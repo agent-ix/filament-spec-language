@@ -89,18 +89,19 @@ pub trait NativeGeneralLongRunControl: Sized {
         &self,
         identity: filament_semantic_value::identity_limits::IdentityLimits,
         budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
-        cancel: &filament_exact::Cancel,
+        exec: &Exec<'_>,
     ) -> Result<Self, ModelKeyError>;
 
     /// Validate and write the closed monitor. Complete references are admitted
     /// structurally; source membership and immutable-law comparison are separate.
-    fn to_json(&self) -> Result<Value, ProbabilityDocumentError>;
+    fn to_json(&self, exec: &Exec<'_>) -> Result<Value, ProbabilityDocumentError>;
 
     /// Read a closed General monitor using the caller's existing byte limits.
     /// No field here authenticates a source clock, draw or probability law.
     fn from_json(
         value: &Value,
         limits: ProbabilityDocumentLimits,
+        exec: &Exec<'_>,
     ) -> Result<Self, ProbabilityDocumentError>;
 
     /// Admit an existing complete General key's canonical octets and return its
@@ -108,6 +109,7 @@ pub trait NativeGeneralLongRunControl: Sized {
     fn from_key(
         key: &ProbabilityProductKey,
         limits: ProbabilityDocumentLimits,
+        exec: &Exec<'_>,
     ) -> Result<Self, ProbabilityDocumentError>;
 
     /// Read a native key's typed control under its original caller admission.
@@ -118,7 +120,7 @@ pub trait NativeGeneralLongRunControl: Sized {
         key: &ProbabilityProductKey,
         identity: filament_semantic_value::identity_limits::IdentityLimits,
         budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
-        cancel: &filament_exact::Cancel,
+        exec: &Exec<'_>,
     ) -> Result<Self, ModelKeyError>;
 
     /// Read complete unpadded KeyText through the existing eight-slot native
@@ -126,6 +128,7 @@ pub trait NativeGeneralLongRunControl: Sized {
     fn read_key(
         text: &str,
         limits: ProbabilityDocumentLimits,
+        exec: &Exec<'_>,
     ) -> Result<ProbabilityProductKey, ProbabilityDocumentError>;
 
     /// Read a complete General key under the original caller's key admission.
@@ -136,7 +139,7 @@ pub trait NativeGeneralLongRunControl: Sized {
         text: &str,
         identity: filament_semantic_value::identity_limits::IdentityLimits,
         budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
-        cancel: &filament_exact::Cancel,
+        exec: &Exec<'_>,
     ) -> Result<ProbabilityProductKey, ModelKeyError>;
 }
 
@@ -153,12 +156,12 @@ impl NativeGeneralLongRunControl for GeneralLongRunControl {
         &self,
         identity: filament_semantic_value::identity_limits::IdentityLimits,
         budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
-        cancel: &filament_exact::Cancel,
+        exec: &Exec<'_>,
     ) -> Result<Self, ModelKeyError> {
-        let scope = ModelKeyScope::new(identity, budget, cancel);
-        scope.work(1)?;
+        let scope = ModelKeyScope::new(identity, budget, exec);
+        scope.poll()?;
         let key = |key: &ProbabilityProductKey| -> Result<ProbabilityProductKey, ModelKeyError> {
-            scope.work(key.as_bytes().len())?;
+            scope.poll()?;
             let mut bytes = scope.vector(key.as_bytes().len())?;
             bytes.extend_from_slice(key.as_bytes());
             Ok(ProbabilityProductKey::from_canonical_bytes(bytes))
@@ -170,7 +173,7 @@ impl NativeGeneralLongRunControl for GeneralLongRunControl {
         let given = |rows: &[(Schedule, u64)]| -> Result<Vec<(Schedule, u64)>, ModelKeyError> {
             let mut copied = scope.vector(rows.len())?;
             for (identity, delay) in rows {
-                scope.work(1)?;
+                scope.poll()?;
                 copied.push((schedule(identity)?, *delay));
             }
             Ok(copied)
@@ -178,7 +181,7 @@ impl NativeGeneralLongRunControl for GeneralLongRunControl {
         let due = |identities: &[Schedule]| -> Result<Vec<Schedule>, ModelKeyError> {
             let mut copied = scope.vector(identities.len())?;
             for identity in identities {
-                scope.work(1)?;
+                scope.poll()?;
                 copied.push(schedule(identity)?);
             }
             Ok(copied)
@@ -244,8 +247,8 @@ impl NativeGeneralLongRunControl for GeneralLongRunControl {
     /// Validate and write the closed monitor. Complete references are admitted
     /// structurally; source membership and immutable-law comparison are separate.
     #[implements("FR-920-AC-11", "FSpec-FR-725-AC-14")]
-    fn to_json(&self) -> Result<Value, ProbabilityDocumentError> {
-        let bytes = with_default_admission(transport_limits(), |scope| {
+    fn to_json(&self, exec: &Exec<'_>) -> Result<Value, ProbabilityDocumentError> {
+        let bytes = with_default_admission(transport_limits(), exec, |scope| {
             let bytes = scope.encode(&ControlEvents {
                 control: self,
                 bytes: scope.identity.input_bytes,
@@ -263,8 +266,9 @@ impl NativeGeneralLongRunControl for GeneralLongRunControl {
     fn from_json(
         value: &Value,
         limits: ProbabilityDocumentLimits,
+        exec: &Exec<'_>,
     ) -> Result<Self, ProbabilityDocumentError> {
-        with_default_admission(limits, |scope| {
+        with_default_admission(limits, exec, |scope| {
             let bytes = scope.encode(value)?;
             let parsed = scope.read(&bytes)?;
             from_node_with_scope(parsed.root(), scope)
@@ -278,8 +282,9 @@ impl NativeGeneralLongRunControl for GeneralLongRunControl {
     fn from_key(
         key: &ProbabilityProductKey,
         limits: ProbabilityDocumentLimits,
+        exec: &Exec<'_>,
     ) -> Result<Self, ProbabilityDocumentError> {
-        with_default_admission(limits, |scope| {
+        with_default_admission(limits, exec, |scope| {
             let parsed = scope.read(key.as_bytes())?;
             super::key::admit_general_node_with_scope(parsed.root(), scope)
         })
@@ -294,9 +299,9 @@ impl NativeGeneralLongRunControl for GeneralLongRunControl {
         key: &ProbabilityProductKey,
         identity: filament_semantic_value::identity_limits::IdentityLimits,
         budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
-        cancel: &filament_exact::Cancel,
+        exec: &Exec<'_>,
     ) -> Result<Self, ModelKeyError> {
-        let scope = ModelKeyScope::new(identity, budget, cancel);
+        let scope = ModelKeyScope::new(identity, budget, exec);
         let parsed = scope.read(key.as_bytes())?;
         super::key::admit_general_node_with_scope(parsed.root(), &scope)
     }
@@ -308,8 +313,9 @@ impl NativeGeneralLongRunControl for GeneralLongRunControl {
     fn read_key(
         text: &str,
         limits: ProbabilityDocumentLimits,
+        exec: &Exec<'_>,
     ) -> Result<ProbabilityProductKey, ProbabilityDocumentError> {
-        with_default_admission(limits, |scope| {
+        with_default_admission(limits, exec, |scope| {
             read_key_with_scope(text, scope).map(|(key, _)| key)
         })
     }
@@ -323,9 +329,9 @@ impl NativeGeneralLongRunControl for GeneralLongRunControl {
         text: &str,
         identity: filament_semantic_value::identity_limits::IdentityLimits,
         budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
-        cancel: &filament_exact::Cancel,
+        exec: &Exec<'_>,
     ) -> Result<ProbabilityProductKey, ModelKeyError> {
-        read_key_with_scope(text, &ModelKeyScope::new(identity, budget, cancel)).map(|(key, _)| key)
+        read_key_with_scope(text, &ModelKeyScope::new(identity, budget, exec)).map(|(key, _)| key)
     }
 }
 
@@ -334,7 +340,7 @@ pub(crate) fn from_node_with_scope(
     node: NodeRef<'_>,
     scope: &ModelKeyScope<'_>,
 ) -> Result<GeneralLongRunControl, ModelKeyError> {
-    scope.work(1)?;
+    scope.poll()?;
     let Node::Array(parts) = node.node() else {
         return Err(bad_control());
     };
@@ -410,14 +416,22 @@ pub(crate) fn from_node_with_scope(
 #[implements("FR-920-AC-11", "FSpec-FR-725-AC-14")]
 pub(crate) fn validate_monitor(
     value: &Value,
+    exec: &Exec<'_>,
 ) -> Result<GeneralLongRunControl, ProbabilityDocumentError> {
-    GeneralLongRunControl::from_json(value, transport_limits())
+    GeneralLongRunControl::from_json(value, transport_limits(), exec)
 }
 
 #[implements("FR-920-AC-11", "FSpec-FR-725-AC-14")]
-pub(crate) fn validate_key(key: &ProbabilityProductKey) -> Result<(), ProbabilityDocumentError> {
-    GeneralLongRunControl::read_key(&URL_SAFE_NO_PAD.encode(key.as_bytes()), transport_limits())
-        .map(|_| ())
+pub(crate) fn validate_key(
+    key: &ProbabilityProductKey,
+    exec: &Exec<'_>,
+) -> Result<(), ProbabilityDocumentError> {
+    GeneralLongRunControl::read_key(
+        &URL_SAFE_NO_PAD.encode(key.as_bytes()),
+        transport_limits(),
+        exec,
+    )
+    .map(|_| ())
 }
 
 fn bad_control() -> ModelKeyError {
@@ -427,21 +441,19 @@ fn bad_control() -> ModelKeyError {
 #[implements("FR-920-AC-11", "FR-196-AC-28", "FSpec-FR-725-AC-14")]
 fn with_default_admission<T>(
     limits: ProbabilityDocumentLimits,
+    exec: &Exec<'_>,
     operation: impl FnOnce(&ModelKeyScope<'_>) -> Result<T, ModelKeyError>,
 ) -> Result<T, ProbabilityDocumentError> {
-    let cancel = filament_exact::Cancel::new();
-    let mut meter = limits.accounting_meter(&cancel);
     let mut storage = 0;
     let mut admission = super::super::ProbabilityKeyAdmission::new(
-        &mut meter,
+        exec,
         &mut storage,
         limits.storage_bytes,
-        &cancel,
     );
     let identity = filament_semantic_value::identity_limits::IdentityLimits {
         input_bytes: limits.bytes,
     };
-    let result = operation(&ModelKeyScope::new(identity, &mut admission, &cancel));
+    let result = operation(&ModelKeyScope::new(identity, &mut admission, exec));
     result.map_err(|error| match error {
         ModelKeyError::Unsupported(_) => ProbabilityDocumentError::Malformed,
         other => admission.refusal(other),
@@ -453,7 +465,7 @@ fn read_key_with_scope(
     text: &str,
     scope: &ModelKeyScope<'_>,
 ) -> Result<(ProbabilityProductKey, GeneralLongRunControl), ModelKeyError> {
-    scope.work(text.len())?;
+    scope.poll()?;
     let remainder = match text.len() % 4 {
         0 => 0,
         2 => 1,
@@ -500,7 +512,7 @@ fn given_from_node(
     };
     let mut given: Vec<(Schedule, u64)> = scope.vector(rows.len())?;
     for row in rows {
-        scope.work(1)?;
+        scope.poll()?;
         let Node::Array(mut pair) = row.node() else {
             return Err(bad_control());
         };
@@ -535,7 +547,7 @@ fn due_from_node(
     }
     let mut due: Vec<Schedule> = scope.vector(rows.len())?;
     for row in rows {
-        scope.work(1)?;
+        scope.poll()?;
         let schedule = Schedule::from_node_with_scope(row, scope)?;
         if let Some(previous) = due.last() {
             if !scope
@@ -557,7 +569,7 @@ pub(in crate::probability_certificate) fn count_node(
     let Node::String(text) = node.node() else {
         return Err(bad_control());
     };
-    scope.work(text.len())?;
+    scope.poll()?;
     if text.is_empty()
         || text.len() > 1 && text.starts_with('0')
         || !text.bytes().all(|byte| byte.is_ascii_digit())
@@ -714,7 +726,6 @@ fn transport_limits() -> ProbabilityDocumentLimits {
         states: usize::MAX,
         edges: usize::MAX,
         scalar_bits: u64::MAX,
-        accounting: crate::AccountingLimits::default().0,
     }
 }
 
@@ -722,9 +733,9 @@ fn transport_limits() -> ProbabilityDocumentLimits {
 pub(in crate::probability_certificate) fn owns(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
-    cancel: &crate::Cancel,
+    exec: &Exec<'_>,
 ) -> Result<bool, ProbabilityDocumentError> {
-    Ok(super::profile_dispatch(bytes, limits, cancel)? == super::ProfileDispatch::GeneralLongRun)
+    Ok(super::profile_dispatch(bytes, limits, exec)? == super::ProfileDispatch::GeneralLongRun)
 }
 
 #[cfg(test)]
@@ -737,7 +748,7 @@ mod tests {
         ActivationPhase, ClaimClock, ClockPlace, Corner, DigitalTail, ProductAction, RegionClock,
         RegionKey,
     };
-    use filament_exact::{Cancel, ObjectId, ObjectReference};
+    use filament_exact::{ObjectId, ObjectReference};
     use ix_trace_rs::trace;
     use serde_json::json;
 
@@ -782,7 +793,7 @@ mod tests {
             clocks: Vec::new(),
             claim_clocks: Vec::new(),
             tail: DigitalTail::Running,
-            monitor: Some(control.to_json().unwrap().into()),
+            monitor: Some(control.to_json(&crate::exec_fixture::Root::new().exec()).unwrap().into()),
             accumulator: None,
             pending: None,
             corner: Some(Corner {
@@ -825,7 +836,8 @@ mod tests {
     #[test]
     fn native_each_reference_actions_and_general_roles_round_trip() {
         use super::super::{LongRunOptimization, LongRunPolicyChoice, LongRunPolicyRow};
-        let cancel = Cancel::new();
+        let cancel_root = crate::exec_fixture::Root::new();
+        let exec = cancel_root.exec();
         let origin = key(&GeneralLongRunControl::Ready { held: false });
         let mut phases = Vec::new();
         for phase in [ActivationPhase::Waiting, ActivationPhase::Active] {
@@ -834,7 +846,7 @@ mod tests {
                 &reference(),
                 phase,
                 crate::ProbabilityDocumentIoLimits::default(),
-                &cancel,
+                &exec,
             )
             .unwrap();
             let native: Value = serde_json::from_slice(activated.as_bytes()).unwrap();
@@ -851,10 +863,9 @@ mod tests {
                 bytes
             );
             let choice = crate::ProbabilisticSchedulerChoice::Deterministic(action.clone());
-            let body = write_scheduler_choice(&choice, limits(), &cancel).unwrap();
-            let mut meter = limits().accounting_meter(&cancel);
+            let body = write_scheduler_choice(&choice, limits(), &exec).unwrap();
             assert_eq!(
-                read_scheduler_choice(&body, limits(), &cancel, (&mut meter, &mut 0)).unwrap(),
+                read_scheduler_choice(&body, limits(), &exec, &mut 0).unwrap(),
                 choice
             );
             let mut document = envelope_document(
@@ -870,10 +881,10 @@ mod tests {
                 choice: LongRunPolicyChoice::Deterministic(action),
             }];
             let bytes =
-                write_general_long_run_probability_certificate(&document, limits(), &cancel)
+                write_general_long_run_probability_certificate(&document, limits(), &exec)
                     .unwrap();
             assert_eq!(
-                read_general_long_run_probability_certificate(&bytes, limits(), &cancel).unwrap(),
+                read_general_long_run_probability_certificate(&bytes, limits(), &exec).unwrap(),
                 document
             );
             phases.push(activated);
@@ -892,10 +903,10 @@ mod tests {
             choice: LongRunPolicyChoice::Deterministic(ProductAction::PostState(phases[1].clone())),
         }];
         let bytes =
-            write_general_long_run_reset_probability_certificate(&reset, 2, limits(), &cancel)
+            write_general_long_run_reset_probability_certificate(&reset, 2, limits(), &exec)
                 .unwrap();
         assert_eq!(
-            read_general_long_run_reset_probability_certificate(&bytes, 2, limits(), &cancel)
+            read_general_long_run_reset_probability_certificate(&bytes, 2, limits(), &exec)
                 .unwrap(),
             reset
         );
@@ -909,7 +920,7 @@ mod tests {
             &reference(),
             ActivationPhase::Waiting,
             crate::ProbabilityDocumentIoLimits::default(),
-            &Cancel::new(),
+            &crate::exec_fixture::Root::new().exec(),
         )
         .unwrap();
         for malformed in [
@@ -999,15 +1010,15 @@ mod tests {
         ];
         for (control, key) in controls {
             assert_eq!(
-                GeneralLongRunControl::from_json(&control.to_json().unwrap(), limits()).unwrap(),
+                GeneralLongRunControl::from_json(&control.to_json(&crate::exec_fixture::Root::new().exec()).unwrap(), limits(), &crate::exec_fixture::Root::new().exec()).unwrap(),
                 control
             );
             assert_eq!(
-                GeneralLongRunControl::from_key(&key, limits()).unwrap(),
+                GeneralLongRunControl::from_key(&key, limits(), &crate::exec_fixture::Root::new().exec()).unwrap(),
                 control
             );
             assert_eq!(
-                GeneralLongRunControl::read_key(&URL_SAFE_NO_PAD.encode(key.as_bytes()), limits())
+                GeneralLongRunControl::read_key(&URL_SAFE_NO_PAD.encode(key.as_bytes()), limits(), &crate::exec_fixture::Root::new().exec())
                     .unwrap(),
                 key
             );
@@ -1019,7 +1030,7 @@ mod tests {
                 raw[1].is_array(),
                 "only PostState carries the raw complete key array"
             );
-            let monitor = control.to_json().unwrap();
+            let monitor = control.to_json(&crate::exec_fixture::Root::new().exec()).unwrap();
             if !matches!(control, GeneralLongRunControl::Ready { .. }) {
                 assert!(
                     monitor[3].is_string(),
@@ -1041,7 +1052,7 @@ mod tests {
             ready: ready.clone(),
             given: vec![(schedule("A"), 0), (schedule("B"), 3)],
         }
-        .to_json()
+        .to_json(&crate::exec_fixture::Root::new().exec())
         .unwrap();
         let mut malformed = Vec::new();
         let mut value = valid.clone();
@@ -1068,26 +1079,26 @@ mod tests {
         let mut value = valid.clone();
         value[3] = json!(URL_SAFE_NO_PAD.encode(fire_key.as_bytes()));
         malformed.push(value);
-        let mut value = fire(&ready).to_json().unwrap();
+        let mut value = fire(&ready).to_json(&crate::exec_fixture::Root::new().exec()).unwrap();
         value[5] = json!([]);
         malformed.push(value);
-        let mut value = fire(&ready).to_json().unwrap();
+        let mut value = fire(&ready).to_json(&crate::exec_fixture::Root::new().exec()).unwrap();
         value[5].as_array_mut().unwrap().reverse();
         malformed.push(value);
-        let mut value = fire(&ready).to_json().unwrap();
+        let mut value = fire(&ready).to_json(&crate::exec_fixture::Root::new().exec()).unwrap();
         value[5][1] = value[5][0].clone();
         malformed.push(value);
         let mut value = GeneralLongRunControl::Wait {
             held: true,
             fire: fire_key,
         }
-        .to_json()
+        .to_json(&crate::exec_fixture::Root::new().exec())
         .unwrap();
         value[3] = json!(URL_SAFE_NO_PAD.encode(ready.as_bytes()));
         malformed.push(value);
         for value in malformed {
             assert!(
-                GeneralLongRunControl::from_json(&value, limits()).is_err(),
+                GeneralLongRunControl::from_json(&value, limits(), &crate::exec_fixture::Root::new().exec()).is_err(),
                 "malformed monitor admitted: {value}"
             );
         }
@@ -1096,7 +1107,7 @@ mod tests {
             tie.reverse();
         }
         assert!(
-            reversed.to_json().is_err(),
+            reversed.to_json(&crate::exec_fixture::Root::new().exec()).is_err(),
             "the typed writer enforces the same canonical sets"
         );
     }
@@ -1111,7 +1122,7 @@ mod tests {
                 &reference(),
                 phase,
                 crate::ProbabilityDocumentIoLimits::default(),
-                &Cancel::new(),
+                &crate::exec_fixture::Root::new().exec(),
             )
             .unwrap();
             let wire: Value = serde_json::from_slice(activated.as_bytes()).unwrap();
@@ -1126,7 +1137,7 @@ mod tests {
             );
             assert_eq!(wire.as_array().unwrap().len(), 8);
             assert_eq!(
-                GeneralLongRunControl::from_key(&activated, limits()).unwrap(),
+                GeneralLongRunControl::from_key(&activated, limits(), &crate::exec_fixture::Root::new().exec()).unwrap(),
                 GeneralLongRunControl::Ready { held: false }
             );
         }
@@ -1135,12 +1146,11 @@ mod tests {
             &reference(),
             ActivationPhase::Waiting,
             crate::ProbabilityDocumentIoLimits::default(),
-            &Cancel::new(),
+            &crate::exec_fixture::Root::new().exec(),
         )
         .unwrap();
         assert!(GeneralLongRunControl::from_key(
-            &changed(&waiting, |value| value[5][2] = json!(true)),
-            limits()
+            &changed(&waiting, |value| value[5][2] = json!(true)), limits(), &crate::exec_fixture::Root::new().exec()
         )
         .is_err());
         let control = GeneralLongRunControl::Operation {
@@ -1160,7 +1170,7 @@ mod tests {
         ]));
         let key = pending.encode().unwrap();
         assert_eq!(
-            GeneralLongRunControl::from_key(&key, limits()).unwrap(),
+            GeneralLongRunControl::from_key(&key, limits(), &crate::exec_fixture::Root::new().exec()).unwrap(),
             control
         );
         for malformed in [
@@ -1176,12 +1186,11 @@ mod tests {
             }),
             changed(&key, |value| value[3] = json!("active")),
         ] {
-            assert!(GeneralLongRunControl::from_key(&malformed, limits()).is_err());
+            assert!(GeneralLongRunControl::from_key(&malformed, limits(), &crate::exec_fixture::Root::new().exec()).is_err());
         }
         let model_only = serde_json::from_slice::<Value>(origin.as_bytes()).unwrap()[4].clone();
         assert!(GeneralLongRunControl::read_key(
-            &URL_SAFE_NO_PAD.encode(super::super::canonical(&model_only, limits().bytes).unwrap()),
-            limits()
+            &URL_SAFE_NO_PAD.encode(super::super::canonical(&model_only, limits().bytes).unwrap()), limits(), &crate::exec_fixture::Root::new().exec()
         )
         .is_err());
         assert!(
@@ -1223,11 +1232,10 @@ mod tests {
         assert_eq!(wire[4][1][4][1][0], identity("z", 1));
         assert_eq!(wire[4][1][5], json!(["commit", "2", "0", "1"]));
         assert_eq!(wire[4][1][7], json!(["0", "2", "1"]));
-        assert!(GeneralLongRunControl::from_key(&key, limits()).is_ok());
+        assert!(GeneralLongRunControl::from_key(&key, limits(), &crate::exec_fixture::Root::new().exec()).is_ok());
         for role in ["deadline", "elapsed"] {
             assert!(GeneralLongRunControl::from_key(
-                &changed(&key, |value| value[4][1][5][0] = json!(role)),
-                limits()
+                &changed(&key, |value| value[4][1][5][0] = json!(role)), limits(), &crate::exec_fixture::Root::new().exec()
             )
             .is_err());
         }
@@ -1245,7 +1253,7 @@ mod tests {
                 value[4][1][7].as_array_mut().unwrap().pop();
             }),
         ] {
-            assert!(GeneralLongRunControl::from_key(&malformed, limits()).is_err());
+            assert!(GeneralLongRunControl::from_key(&malformed, limits(), &crate::exec_fixture::Root::new().exec()).is_err());
         }
         source.claim_clocks = vec![ClaimClock::Deadline {
             limit: 2,
@@ -1314,14 +1322,13 @@ mod tests {
 
     fn reset_root(key: &ProbabilityProductKey, root: u32, roots: usize) -> ProbabilityProductKey {
         let limits = limits();
-        let cancel = Cancel::new();
-        let mut meter = limits.accounting_meter(&cancel);
+        let cancel_root = crate::exec_fixture::Root::new();
+        let exec = cancel_root.exec();
         let mut storage = 0;
         let mut admission = crate::ProbabilityKeyAdmission::new(
-            &mut meter,
+            &exec,
             &mut storage,
             limits.storage_bytes,
-            &cancel,
         );
         reset_product_key_with_budget(
             key,
@@ -1331,7 +1338,7 @@ mod tests {
                 input_bytes: limits.bytes,
             },
             &mut admission,
-            &cancel,
+            &exec,
         )
         .unwrap()
     }
@@ -1346,13 +1353,14 @@ mod tests {
     #[test]
     fn general_reset_role_keeps_root_identity_and_refuses_source_role_confusion() {
         use super::super::{LongRunOptimization, LongRunPolicyChoice, LongRunPolicyRow};
-        let cancel = Cancel::new();
+        let cancel_root = crate::exec_fixture::Root::new();
+        let exec = cancel_root.exec();
         let original = activated_product_key(
             &key(&GeneralLongRunControl::Ready { held: false }),
             &reference(),
             ActivationPhase::Waiting,
             crate::ProbabilityDocumentIoLimits::default(),
-            &cancel,
+            &exec,
         )
         .unwrap();
         assert_eq!(reset_root(&original, 0, 1), original);
@@ -1361,7 +1369,7 @@ mod tests {
         assert_ne!(first, second);
         let first_wire: Value = serde_json::from_slice(first.as_bytes()).unwrap();
         assert_eq!(first_wire[8], json!(0));
-        assert!(GeneralLongRunControl::from_key(&first, limits()).is_err());
+        assert!(GeneralLongRunControl::from_key(&first, limits(), &crate::exec_fixture::Root::new().exec()).is_err());
         let post = format!(
             "[\"post-state\",{}]",
             std::str::from_utf8(first.as_bytes()).unwrap()
@@ -1381,10 +1389,10 @@ mod tests {
             choice: LongRunPolicyChoice::Deterministic(ProductAction::Reset),
         }];
         let bytes =
-            write_general_long_run_reset_probability_certificate(&document, 2, limits(), &cancel)
+            write_general_long_run_reset_probability_certificate(&document, 2, limits(), &exec)
                 .unwrap();
         assert_eq!(
-            read_general_long_run_reset_probability_certificate(&bytes, 2, limits(), &cancel)
+            read_general_long_run_reset_probability_certificate(&bytes, 2, limits(), &exec)
                 .unwrap(),
             document
         );
@@ -1394,7 +1402,7 @@ mod tests {
         for member in ["components", "realization", "conditional"] {
             assert!(wire.get(member).is_none());
         }
-        assert!(read_general_long_run_probability_certificate(&bytes, limits(), &cancel).is_err());
+        assert!(read_general_long_run_probability_certificate(&bytes, limits(), &exec).is_err());
         for kind in ["long-run", "conditional"] {
             let mut wrong_role = wire.clone();
             wrong_role["kind"] = json!(kind);
@@ -1404,16 +1412,16 @@ mod tests {
                     &wrong_role,
                     2,
                     limits(),
-                    &cancel
+                    &exec
                 ),
                 Err(ProbabilityDocumentError::MalformedMember("kind"))
             ));
         }
         assert!(
-            write_general_long_run_probability_certificate(&document, limits(), &cancel).is_err()
+            write_general_long_run_probability_certificate(&document, limits(), &exec).is_err()
         );
         assert!(matches!(
-            read_general_long_run_reset_probability_certificate(&bytes, 1, limits(), &cancel),
+            read_general_long_run_reset_probability_certificate(&bytes, 1, limits(), &exec),
             Err(ProbabilityDocumentError::MalformedMember("values"))
         ));
         for member in ["values", "policy", "ranking"] {
@@ -1421,7 +1429,7 @@ mod tests {
             malformed[member][0]["state"] = json!(URL_SAFE_NO_PAD.encode(original.as_bytes()));
             let malformed = super::super::canonical(&malformed, limits().bytes).unwrap();
             assert!(
-                matches!(read_general_long_run_reset_probability_certificate(&malformed, 2, limits(), &cancel),
+                matches!(read_general_long_run_reset_probability_certificate(&malformed, 2, limits(), &exec),
                 Err(ProbabilityDocumentError::MalformedMember(at)) if at == member)
             );
         }
@@ -1432,7 +1440,7 @@ mod tests {
                 &super::super::canonical(&extra, limits().bytes).unwrap(),
                 2,
                 limits(),
-                &cancel
+                &exec
             ),
             Err(ProbabilityDocumentError::MalformedMember("components"))
         ));
@@ -1442,13 +1450,14 @@ mod tests {
     #[test]
     fn general_reset_non_reset_choices_retain_post_state_and_ordinary_support() {
         use super::super::{LongRunOptimization, LongRunPolicyChoice, LongRunPolicyRow};
-        let cancel = Cancel::new();
+        let cancel_root = crate::exec_fixture::Root::new();
+        let exec = cancel_root.exec();
         let original = activated_product_key(
             &key(&GeneralLongRunControl::Ready { held: false }),
             &reference(),
             ActivationPhase::Waiting,
             crate::ProbabilityDocumentIoLimits::default(),
-            &cancel,
+            &exec,
         )
         .unwrap();
         for action in [
@@ -1473,11 +1482,11 @@ mod tests {
                 &document,
                 1,
                 limits(),
-                &cancel,
+                &exec,
             )
             .unwrap();
             assert_eq!(
-                read_general_long_run_reset_probability_certificate(&bytes, 1, limits(), &cancel)
+                read_general_long_run_reset_probability_certificate(&bytes, 1, limits(), &exec)
                     .unwrap(),
                 document
             );
@@ -1499,7 +1508,7 @@ mod tests {
             policy: component.policy.clone().unwrap(),
         });
         assert!(matches!(
-            write_general_long_run_probability_certificate(&document, limits(), &Cancel::new()),
+            write_general_long_run_probability_certificate(&document, limits(), &crate::exec_fixture::Root::new().exec()),
             Err(ProbabilityDocumentError::MalformedMember("components"))
         ));
     }
@@ -1508,7 +1517,8 @@ mod tests {
     #[test]
     fn general_envelope_round_trips_all_five_optimizations_and_directional_readings() {
         use super::super::LongRunOptimization;
-        let cancel = Cancel::new();
+        let cancel_root = crate::exec_fixture::Root::new();
+        let exec = cancel_root.exec();
         for (optimization, reading, label) in [
             (
                 LongRunOptimization::Minimum,
@@ -1543,10 +1553,10 @@ mod tests {
         ] {
             let expected = envelope_document(optimization, reading);
             let bytes =
-                write_general_long_run_probability_certificate(&expected, limits(), &cancel)
+                write_general_long_run_probability_certificate(&expected, limits(), &exec)
                     .unwrap();
             assert_eq!(
-                read_general_long_run_probability_certificate(&bytes, limits(), &cancel).unwrap(),
+                read_general_long_run_probability_certificate(&bytes, limits(), &exec).unwrap(),
                 expected
             );
             let wire: Value = serde_json::from_slice(&bytes).unwrap();
@@ -1564,14 +1574,15 @@ mod tests {
     #[test]
     fn general_conditional_codec_preserves_roles_and_forbids_outer_component_recipes() {
         use super::super::{LongRunOptimization, ProbabilityConditional};
-        let cancel = Cancel::new();
+        let cancel_root = crate::exec_fixture::Root::new();
+        let exec = cancel_root.exec();
         let part = write_general_long_run_probability_certificate(
             &envelope_document(
                 LongRunOptimization::Maximum,
                 ProbabilityLimitReading::Limsup,
             ),
             limits(),
-            &cancel,
+            &exec,
         )
         .unwrap();
         for conditional in [
@@ -1595,10 +1606,10 @@ mod tests {
             }
             expected.conditional = Some(conditional);
             let bytes =
-                write_general_long_run_probability_certificate(&expected, limits(), &cancel)
+                write_general_long_run_probability_certificate(&expected, limits(), &exec)
                     .unwrap();
             assert_eq!(
-                read_general_long_run_probability_certificate(&bytes, limits(), &cancel).unwrap(),
+                read_general_long_run_probability_certificate(&bytes, limits(), &exec).unwrap(),
                 expected
             );
             let wire: Value = serde_json::from_slice(&bytes).unwrap();
@@ -1617,14 +1628,13 @@ mod tests {
                 assert!(read_general_long_run_probability_certificate(
                     &super::super::canonical(&altered, limits().bytes).unwrap(),
                     limits(),
-                    &cancel
+                    &exec
                 )
                 .is_err());
                 altered[member] = Value::Null;
                 let bytes = super::super::canonical(&altered, limits().bytes).unwrap();
-                let mut meter = limits().accounting_meter(&cancel);
                 assert!(
-                    identity_with_budget(&bytes, limits(), &cancel, &mut meter, &mut 0).is_err(),
+                    identity_with_budget(&bytes, limits(), &exec, &mut 0).is_err(),
                     "a forbidden null {member} is still a present outer member"
                 );
             }
@@ -1636,7 +1646,7 @@ mod tests {
             .certificate
             .components;
             assert!(
-                write_general_long_run_probability_certificate(&expected, limits(), &cancel)
+                write_general_long_run_probability_certificate(&expected, limits(), &exec)
                     .is_err()
             );
         }
@@ -1646,14 +1656,15 @@ mod tests {
     #[test]
     fn general_envelope_rejects_mixed_recipes_wrong_direction_and_policy_aliases() {
         use super::super::LongRunOptimization;
-        let cancel = Cancel::new();
+        let cancel_root = crate::exec_fixture::Root::new();
+        let exec = cancel_root.exec();
         let bytes = write_general_long_run_probability_certificate(
             &envelope_document(
                 LongRunOptimization::Maximum,
                 ProbabilityLimitReading::Limsup,
             ),
             limits(),
-            &cancel,
+            &exec,
         )
         .unwrap();
         let original: Value = serde_json::from_slice(&bytes).unwrap();
@@ -1689,7 +1700,7 @@ mod tests {
             edit(&mut wire);
             let bytes = super::super::canonical(&wire, limits().bytes).unwrap();
             assert!(
-                read_general_long_run_probability_certificate(&bytes, limits(), &cancel).is_err(),
+                read_general_long_run_probability_certificate(&bytes, limits(), &exec).is_err(),
                 "admitted malformed envelope {wire}"
             );
         }
@@ -1697,39 +1708,22 @@ mod tests {
 
     #[trace("FR-920-AC-12", "FR-921-AC-33", "FSpec-FR-725-AC-13")]
     #[test]
-    fn general_decoder_preserves_the_callers_consumed_work_and_storage() {
+    fn general_decoder_preserves_the_callers_storage() {
         use super::super::LongRunOptimization;
-        let cancel = Cancel::new();
+        let cancel_root = crate::exec_fixture::Root::new();
+        let exec = cancel_root.exec();
         let bytes = write_general_long_run_probability_certificate(
             &envelope_document(
                 LongRunOptimization::Maximum,
                 ProbabilityLimitReading::Limsup,
             ),
             limits(),
-            &cancel,
+            &exec,
         )
         .unwrap();
-        let mut limits = limits();
-        limits.accounting.work_units = 5;
-        let scope = filament_exact::WorkScope::new(limits.accounting);
-        let mut meter = scope.meter();
-        meter
-            .charge(
-                filament_exact::Charge::new(filament_exact::ChargePoint::GraphEdge)
-                    .work(filament_exact::Integer::from(4_u64)),
-            )
-            .unwrap();
-        let mut storage = 17;
-        assert!(matches!(
-            read_with_budget(&bytes, limits, &cancel, &mut meter, &mut storage),
-            Err(ProbabilityDocumentError::Accounting(_))
-        ));
-        assert_eq!(scope.consumed_work(), 4);
-        assert_eq!(storage, 17);
-        let mut meter = self::limits().accounting_meter(&cancel);
         let mut storage = self::limits().storage_bytes;
         assert!(matches!(
-            read_with_budget(&bytes, self::limits(), &cancel, &mut meter, &mut storage),
+            read_with_budget(&bytes, self::limits(), &exec, &mut storage),
             Err(ProbabilityDocumentError::Limit {
                 limit: super::super::ProbabilityDocumentLimit::StorageBytes,
                 ..
@@ -1741,13 +1735,14 @@ mod tests {
     #[test]
     fn general_identity_header_leaves_objective_and_numerical_rows_for_original_instancing() {
         use super::super::LongRunOptimization;
-        let cancel = Cancel::new();
+        let cancel_root = crate::exec_fixture::Root::new();
+        let exec = cancel_root.exec();
         let expected = envelope_document(
             LongRunOptimization::Maximum,
             ProbabilityLimitReading::Limsup,
         );
         let bytes =
-            write_general_long_run_probability_certificate(&expected, limits(), &cancel).unwrap();
+            write_general_long_run_probability_certificate(&expected, limits(), &exec).unwrap();
         let wire: Value = serde_json::from_slice(&bytes).unwrap();
         for edit in [
             (|wire: &mut Value| wire["values"][0]["value"] = json!({"not-a-rational":true}))
@@ -1757,21 +1752,19 @@ mod tests {
             let mut altered = wire.clone();
             edit(&mut altered);
             let bytes = super::super::canonical(&altered, limits().bytes).unwrap();
-            let mut meter = limits().accounting_meter(&cancel);
             let mut storage = 0;
             assert_eq!(
-                identity_with_budget(&bytes, limits(), &cancel, &mut meter, &mut storage).unwrap(),
+                identity_with_budget(&bytes, limits(), &exec, &mut storage).unwrap(),
                 expected.certificate.identity
             );
             assert!(
-                read_general_long_run_probability_certificate(&bytes, limits(), &cancel).is_err()
+                read_general_long_run_probability_certificate(&bytes, limits(), &exec).is_err()
             );
         }
         let mut altered = wire;
         altered["invented_member"] = json!([]);
         let bytes = super::super::canonical(&altered, limits().bytes).unwrap();
-        let mut meter = limits().accounting_meter(&cancel);
-        assert!(identity_with_budget(&bytes, limits(), &cancel, &mut meter, &mut 0).is_err());
+        assert!(identity_with_budget(&bytes, limits(), &exec, &mut 0).is_err());
     }
     #[trace("FR-196-AC-15", "FR-920-AC-12", "FR-921-AC-33", "FSpec-FR-725-AC-15")]
     #[test]
@@ -1780,14 +1773,15 @@ mod tests {
             ExactProbabilityValue, ProbabilityCertificateDocument, ProbabilityObjective,
             TimedProbabilityForm, TimedProbabilityObjective, TimedProbabilityRoute,
         };
-        let cancel = Cancel::new();
+        let cancel_root = crate::exec_fixture::Root::new();
+        let exec = cancel_root.exec();
         let origin = key(&GeneralLongRunControl::Ready { held: false });
         let waiting = activated_product_key(
             &origin,
             &reference(),
             ActivationPhase::Waiting,
             crate::ProbabilityDocumentIoLimits::default(),
-            &cancel,
+            &exec,
         )
         .unwrap();
         let active = activated_product_key(
@@ -1795,7 +1789,7 @@ mod tests {
             &reference(),
             ActivationPhase::Active,
             crate::ProbabilityDocumentIoLimits::default(),
-            &cancel,
+            &exec,
         )
         .unwrap();
         let mut keys = [waiting, active.clone()];
@@ -1822,14 +1816,14 @@ mod tests {
         let bytes = super::super::write_general_activation_probability_certificate(
             &expected,
             limits(),
-            &cancel,
+            &exec,
         )
         .unwrap();
         assert_eq!(
             super::super::read_general_activation_probability_certificate(
                 &bytes,
                 limits(),
-                &cancel
+                &exec
             )
             .unwrap(),
             expected
@@ -1847,22 +1841,20 @@ mod tests {
                     super::super::read_general_activation_probability_certificate(
                         &changed,
                         limits(),
-                        &cancel
+                        &exec
                     ),
                     Err(ProbabilityDocumentError::MalformedMember("values"))
                 ),
                 "activation probabilities remain finite and canonically ordered"
             );
         }
-        let mut meter = limits().accounting_meter(&cancel);
         let mut storage = limits().storage_bytes;
         assert!(
             matches!(
                 super::super::read_general_activation_with_budget(
                     &bytes,
                     limits(),
-                    &cancel,
-                    &mut meter,
+                    &exec,
                     &mut storage
                 ),
                 Err(ProbabilityDocumentError::Limit {
@@ -1874,7 +1866,7 @@ mod tests {
         );
         assert_eq!(storage, limits().storage_bytes);
         assert!(
-            super::super::read_probability_certificate(&bytes, limits(), &cancel).is_err(),
+            super::super::read_probability_certificate(&bytes, limits(), &exec).is_err(),
             "ordinary exact admission remains closed to General/Each keys"
         );
         for member in ["policy", "reward", "event"] {
@@ -1893,7 +1885,7 @@ mod tests {
                 super::super::read_general_activation_probability_certificate(
                     &changed,
                     limits(),
-                    &cancel
+                    &exec
                 )
                 .is_err(),
                 "unexpected {member} widens activation role"
@@ -1905,7 +1897,7 @@ mod tests {
             super::super::write_general_activation_probability_certificate(
                 &forged,
                 limits(),
-                &cancel
+                &exec
             )
             .is_err()
         );
@@ -1915,7 +1907,7 @@ mod tests {
             super::super::write_general_activation_probability_certificate(
                 &forged,
                 limits(),
-                &cancel
+                &exec
             )
             .is_err()
         );
@@ -1925,7 +1917,7 @@ mod tests {
             super::super::read_general_activation_probability_certificate(
                 &super::super::canonical(&wire, limits().bytes).unwrap(),
                 limits(),
-                &cancel
+                &exec
             )
             .is_err()
         );
@@ -1937,7 +1929,7 @@ mod tests {
             super::super::write_general_activation_probability_certificate(
                 &forged,
                 limits(),
-                &cancel
+                &exec
             )
             .is_err(),
             "ninth slots belong only to reset roots"

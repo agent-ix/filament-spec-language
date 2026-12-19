@@ -12,6 +12,7 @@
 use super::chain::{self, ChainState};
 use super::*;
 use crate::probability_certificate::ChainRefusal;
+use fsl_foundation::exec::Exec;
 use ix_trace_rs::implements;
 
 fn refuse(cause: ChainRefusal) -> ProbabilityDocumentError {
@@ -35,10 +36,10 @@ fn branches_of(
     timed: &TimedSystem<'_, '_>,
     delayed: &TimedState,
     operation: &str,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<Vec<(String, TimedState, Rational)>, ProbabilityDocumentError> {
     let actions = system
-        .actions_with_cancel(delayed.discrete(), cancel)
+        .actions_with_cancel(delayed.discrete(), exec.bounds().cancel())
         .map_err(|_| ProbabilityDocumentError::Unsupported)?
         .map_err(|_| ProbabilityDocumentError::Unsupported)?;
     let mut chosen = actions
@@ -96,8 +97,7 @@ pub(super) fn solve(
     binding: Option<&filament_exact::ObjectReference>,
     chain: &TimedChain,
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    exec: &Exec<'_>,
 ) -> Result<Rational, ProbabilityDocumentError> {
     // A clock-reading target needs TS-5 observation edges and the original
     // recurrent continuation; a concrete delay/operation chain has neither.
@@ -129,7 +129,7 @@ pub(super) fn solve(
     let mut pending = vec![initial];
     let mut solved: Vec<Option<ChainState>> = vec![None; size];
     while let Some(at) = pending.pop() {
-        charge_work(meter, cancel, 1)?;
+        poll(exec)?;
         let stated = &chain.states[at];
         let Some(current) = rebuilt[at].clone() else {
             return Err(refuse(ChainRefusal::Malformed));
@@ -137,7 +137,7 @@ pub(super) fn solve(
         if key_text(timed, &current)? != stated.state {
             return Err(refuse(ChainRefusal::StateDiffers));
         }
-        if mean_target(timed, predicate, binding, &current, cancel)? != stated.goal {
+        if mean_target(timed, predicate, binding, &current, exec)? != stated.goal {
             return Err(refuse(ChainRefusal::GoalDiffers));
         }
         if stated.goal {
@@ -155,7 +155,7 @@ pub(super) fn solve(
             .delay(&current, &stated.delay)
             .map_err(|_| ProbabilityDocumentError::Unsupported)?
             .ok_or_else(|| refuse(ChainRefusal::DelayNotAdmitted))?;
-        let recomputed = branches_of(system, timed, &delayed, &stated.action, cancel)?;
+        let recomputed = branches_of(system, timed, &delayed, &stated.action, exec)?;
         if recomputed.len() != stated.branches.len() {
             return Err(refuse(ChainRefusal::BranchesDiffer));
         }
@@ -189,5 +189,5 @@ pub(super) fn solve(
         .into_iter()
         .collect::<Option<_>>()
         .ok_or_else(|| refuse(ChainRefusal::Malformed))?;
-    chain::expected_elapsed(&states, initial, |units| charge_work(meter, cancel, units))
+    chain::expected_elapsed(&states, initial, || poll(exec))
 }

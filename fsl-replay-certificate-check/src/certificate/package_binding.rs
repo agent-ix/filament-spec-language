@@ -11,7 +11,8 @@
 use filament_checked::model::hyper::CheckedHyperClause;
 use filament_checked::model::state_graph::CheckedStateGraphClaim;
 use filament_contract_model::CheckedPackageV2;
-use filament_exact::Cancel;
+use filament_exact::Stop;
+use fsl_foundation::exec::Exec;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::diagnostic::StageFailure;
 use fsl_package_base::CheckedPackage;
@@ -77,7 +78,7 @@ pub(crate) fn admitted_clause_occurrence(
 /// # Errors
 ///
 /// [`ClauseRootRefusal`] when `claim` carries no occurrence, the package does
-/// not emit or read back, or the lookup does not find `expected`; or `cancel`
+/// not emit or read back, or the lookup does not find `expected`; or `exec`
 /// stopped the emission.
 #[implements("FR-621-AC-31")]
 pub(crate) fn confirms_state_graph(
@@ -86,7 +87,7 @@ pub(crate) fn confirms_state_graph(
     domain_packages: &fsl_semantics::model::intake::ModelPackageInput,
     claim: &CheckedStateGraphClaim,
     expected: &OccurrenceKey,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
     read_limits: V2ReadLimits,
 ) -> Result<bool, ClauseRootRefusal> {
     claim
@@ -94,7 +95,7 @@ pub(crate) fn confirms_state_graph(
         .ok_or_else(|| ClauseRootRefusal::Undeclared {
             name: claim.name().to_owned(),
         })?;
-    let read = read_back(package, domain_packages, cancel, read_limits, provision)?;
+    let read = read_back(package, domain_packages, exec, read_limits, provision)?;
     match read.lookup(EmissionIdentityKind::StateGraph, expected)? {
         Lookup::Retained => Ok(true),
         Lookup::Admitted(admitted) => {
@@ -112,7 +113,7 @@ pub(crate) fn confirms_state_graph(
 /// # Errors
 ///
 /// [`ClauseRootRefusal`] when the package does not assemble the clause or read
-/// back its claim root, or when `cancel` stops emission.
+/// back its claim root, or when `exec` stops emission.
 #[implements("FR-621-AC-31")]
 pub(crate) fn confirms_hyper(
     package: &CheckedPackage,
@@ -120,7 +121,7 @@ pub(crate) fn confirms_hyper(
     domain_packages: &fsl_semantics::model::intake::ModelPackageInput,
     clause: &CheckedHyperClause,
     expected: &OccurrenceKey,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
     read_limits: V2ReadLimits,
 ) -> Result<bool, ClauseRootRefusal> {
     let undeclared = || ClauseRootRefusal::Undeclared {
@@ -140,7 +141,7 @@ pub(crate) fn confirms_hyper(
     if hyper_clause_has_reference_literal(package.checker_record(), clause) {
         return Ok(assembled.occurrence() == Some(expected));
     }
-    let read = read_back(package, domain_packages, cancel, read_limits, provision)?;
+    let read = read_back(package, domain_packages, exec, read_limits, provision)?;
     match read.lookup(EmissionIdentityKind::Hyper, expected)? {
         Lookup::Retained => Ok(true),
         Lookup::Admitted(admitted) => {
@@ -190,25 +191,26 @@ impl Read {
     }
 }
 
-/// `package` emitted under `cancel` and read back through the I2 reader.
+/// `package` emitted under `exec` and read back through the I2 reader.
 #[implements("FR-621-AC-31")]
 fn read_back(
     package: &CheckedPackage,
     domain_packages: &fsl_semantics::model::intake::ModelPackageInput,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
     read_limits: V2ReadLimits,
     provision: &PackageProvision,
 ) -> Result<Read, ClauseRootRefusal> {
-    if let Some(cause) = cancel.poll().then(|| cancel.cause()).flatten() {
-        return Err(ClauseRootRefusal::Cancelled(cause));
-    }
+    exec.poll().map_err(ClauseRootRefusal::Stopped)?;
     let emission = match &provision.emission {
         AnalysisEmission::Complete(emission) => emission,
         AnalysisEmission::GraphOnly { graph, .. } => {
             return Ok(Read::Retained(Box::new(graph.clone())))
         }
         AnalysisEmission::Refused(EmitRefusal::Cancelled { cause }) => {
-            return Err(ClauseRootRefusal::Cancelled(*cause))
+            return Err(match exec.stop_record(Stop::Cancelled { cause: *cause }) {
+                Ok(record) => ClauseRootRefusal::Stopped(record),
+                Err(refusal) => ClauseRootRefusal::Package(format!("{refusal:?}")),
+            })
         }
         AnalysisEmission::Refused(other) => {
             return Err(ClauseRootRefusal::Package(other.to_string()))

@@ -16,13 +16,13 @@ mod catalogue_verdicts {
 
     use filament_exact::Cancel;
     use fsl_analyze::model_check::{check_model, ModelCheckRequest};
+    use fsl_analyze::test_context::TestRoot;
     use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
     use fsl_eval::simulation::TransitionSystem;
     use fsl_replay::{InvariantClause, ModelCheckItem, ModelCheckLimits, ModelCheckOutcome};
     use fsl_route::reductions::Reductions;
     use ix_trace_rs::trace;
 
-    use crate::counter::UNLIMITED;
     use crate::state_space_catalogue::{Case, Family};
 
     fn reachable(case: &Case) -> BTreeSet<Vec<i64>> {
@@ -46,7 +46,7 @@ mod catalogue_verdicts {
         };
         check_model(
             ModelCheckRequest {
-                subject: world.subject(&["x"], UNLIMITED),
+                subject: world.subject(&["x"]),
                 workers: 1,
                 temporal_clock_selections: &[],
                 fingerprint: None,
@@ -59,6 +59,7 @@ mod catalogue_verdicts {
                 smt_run: Default::default(),
             },
             &Cancel::new(),
+            &TestRoot::new().exec(),
         )
         .expect("the finite model is checked")
     }
@@ -75,8 +76,8 @@ mod catalogue_verdicts {
         world: &crate::graph_world::World,
         counterexample: &fsl_replay::TemporalCounterexample,
     ) -> Vec<Vec<i64>> {
-        let system = ModelSystem::new(world.subject(&["x"], UNLIMITED).simulation)
-            .expect("the subject admits");
+        let system =
+            ModelSystem::new(world.subject(&["x"]).simulation).expect("the subject admits");
         let mut current = system
             .try_initial()
             .expect("the fixture native initial domain constructs")[counterexample.initial_state]
@@ -180,7 +181,7 @@ mod catalogue_verdicts {
                 .expect("the invariant is checked");
             let actual = check_model(
                 ModelCheckRequest {
-                    subject: world.subject(&["x"], UNLIMITED),
+                    subject: world.subject(&["x"]),
                     workers: 1,
                     temporal_clock_selections: &[],
                     fingerprint: None,
@@ -195,6 +196,7 @@ mod catalogue_verdicts {
                     smt_run: Default::default(),
                 },
                 &Cancel::new(),
+                &TestRoot::new().exec(),
             )
             .expect("the invariant item is checked");
             let expected = reachable(&case)
@@ -289,7 +291,7 @@ mod catalogue_verdicts {
             .expect("the invariant checks");
         let finite = check_model(
             ModelCheckRequest {
-                subject: world.subject(&["x"], UNLIMITED),
+                subject: world.subject(&["x"]),
                 workers: 1,
                 temporal_clock_selections: &[],
                 fingerprint: None,
@@ -304,6 +306,7 @@ mod catalogue_verdicts {
                 smt_run: Default::default(),
             },
             &Cancel::new(),
+            &TestRoot::new().exec(),
         )
         .expect("checked");
         let ModelCheckOutcome::Violated {
@@ -401,7 +404,7 @@ mod catalogue_verdicts {
         };
         let lasso = check_model(
             ModelCheckRequest {
-                subject: world.subject(&["x"], UNLIMITED),
+                subject: world.subject(&["x"]),
                 workers: 1,
                 temporal_clock_selections: &crate::fill::tcb_01_event_position_selection(
                     &world.package,
@@ -419,6 +422,7 @@ mod catalogue_verdicts {
                 smt_run: Default::default(),
             },
             &Cancel::new(),
+            &TestRoot::new().exec(),
         )
         .expect("checked");
         let ModelCheckOutcome::Violated {
@@ -480,7 +484,7 @@ mod catalogue_verdicts {
             _atom: filament_checked::model::temporal::FormulaNodeId,
             instance: &fsl_eval::model_subject::ModelInstance,
             state: &ModelSimState,
-            _meter: &mut filament_exact::Meter,
+            _exec: &fsl_foundation::exec::Exec<'_>,
         ) -> Result<fsl_eval::temporal::AtomReading, fsl_eval::model_subject::AtomStop> {
             Ok(
                 if self.target == Some(self.world.value(state, &instance.key, "f0")) {
@@ -611,10 +615,10 @@ mod catalogue_verdicts {
     #[trace("FR-126-AC-3")]
     #[test]
     fn liveness_verdicts_equal_the_lasso_enumerator() {
-        use filament_exact::Meter;
         use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters};
         use fsl_eval::simulation::model::ModelSimState;
         use fsl_eval::temporal::AtomReading;
+        use fsl_foundation::exec::Exec;
         use fsl_replay::ModelCheckItem;
 
         struct RingLetters<'a> {
@@ -636,7 +640,7 @@ mod catalogue_verdicts {
                 _atom: filament_checked::model::temporal::FormulaNodeId,
                 instance: &ModelInstance,
                 state: &ModelSimState,
-                _meter: &mut Meter,
+                _exec: &Exec<'_>,
             ) -> Result<AtomReading, AtomStop> {
                 Ok(
                     if self.target == Some(self.world.value(state, &instance.key, "f0")) {
@@ -725,7 +729,7 @@ mod catalogue_verdicts {
             };
             let actual = check_model(
                 ModelCheckRequest {
-                    subject: world.subject(&["x"], UNLIMITED),
+                    subject: world.subject(&["x"]),
                     workers: 1,
                     temporal_clock_selections: &crate::fill::tcb_01_event_position_selection(
                         &world.package,
@@ -743,6 +747,7 @@ mod catalogue_verdicts {
                     smt_run: Default::default(),
                 },
                 &Cancel::new(),
+                &TestRoot::new().exec(),
             )
             .expect("the finite liveness product is checked");
             let expected_holds = !has_property_avoiding_cycle(&case, target, !fairness.is_empty());

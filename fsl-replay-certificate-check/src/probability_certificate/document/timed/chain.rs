@@ -29,14 +29,13 @@ fn integer(value: i64) -> Rational {
 
 /// The expected elapsed time from `initial` to the goal, solved exactly.
 ///
-/// `charge` is the caller's meter, in units of one matrix cell for each row
-/// built and one for each row an elimination step rewrites; its refusal stops
-/// the solve before that work is done.
+/// `step` is called once for each row built and each row an elimination step
+/// rewrites; its refusal stops the solve before that work is done.
 #[implements("FR-922-AC-7")]
 pub(super) fn expected_elapsed<E: From<ChainRefusal>>(
     states: &[ChainState],
     initial: usize,
-    mut charge: impl FnMut(u64) -> Result<(), E>,
+    mut step: impl FnMut() -> Result<(), E>,
 ) -> Result<Rational, E> {
     let size = states.len();
     if initial >= size {
@@ -70,10 +69,9 @@ pub(super) fn expected_elapsed<E: From<ChainRefusal>>(
     let unknowns: Vec<usize> = (0..size).filter(|at| !states[*at].goal).collect();
     let column_of = |state: usize| unknowns.iter().position(|at| *at == state);
     let width = unknowns.len() + 1;
-    let cells = u64::try_from(width).unwrap_or(u64::MAX);
     let mut rows: Vec<Vec<Rational>> = Vec::new();
     for at in &unknowns {
-        charge(cells)?;
+        step()?;
         let mut row = vec![integer(0); width];
         row[column_of(*at).unwrap_or(0)] = integer(1);
         for (target, probability) in &states[*at].branches {
@@ -99,14 +97,14 @@ pub(super) fn expected_elapsed<E: From<ChainRefusal>>(
             if at == column || row[column].is_zero() {
                 continue;
             }
-            charge(1)?;
+            step()?;
             let factor = row[column].clone();
             for (cell, pivot_cell) in row.iter_mut().zip(&pivot_row) {
                 *cell = cell.sub(&factor.mul(pivot_cell));
             }
         }
         rows[column] = pivot_row;
-        charge(1)?;
+        step()?;
     }
     let at = column_of(initial).ok_or(ChainRefusal::Malformed)?;
     Ok(rows[at][width - 1].clone())
@@ -137,7 +135,7 @@ mod tests {
         }
     }
 
-    fn unmetered(_: u64) -> Result<(), ChainRefusal> {
+    fn no_refusal() -> Result<(), ChainRefusal> {
         Ok(())
     }
 
@@ -154,31 +152,8 @@ mod tests {
     #[trace("FR-922-AC-6")]
     #[test]
     fn the_retry_loop_chain_solves_to_98_over_25() {
-        let value = expected_elapsed(&retry_loop(ratio(49, 25)), 0, unmetered).expect("solves");
+        let value = expected_elapsed(&retry_loop(ratio(49, 25)), 0, no_refusal).expect("solves");
         assert_eq!(value, ratio(98, 25));
-    }
-
-    /// The retry loop's solve is 10 units: two rows of width 3, two row
-    /// rewrites and two pivot columns. One under that, the checker's meter
-    /// stops the solve with its accounting limit.
-    #[trace("FR-922-AC-6")]
-    #[test]
-    fn the_chain_solve_stops_at_the_accounting_work_limit() {
-        let solve = |work_units: u64| {
-            let mut scalar = crate::AccountingLimits::default().0;
-            scalar.work_units = work_units;
-            let mut meter = filament_exact::Meter::new(scalar);
-            let cancel = filament_exact::Cancel::new();
-            expected_elapsed(&retry_loop(ratio(49, 25)), 0, |units| {
-                super::super::charge_work(&mut meter, &cancel, units)
-            })
-        };
-        assert!(matches!(solve(10), Ok(value) if value == ratio(98, 25)));
-        let stopped = solve(9);
-        assert!(
-            matches!(stopped, Err(crate::ProbabilityDocumentError::Accounting(_))),
-            "{stopped:?}"
-        );
     }
 
     #[trace("FR-922-AC-6")]
@@ -189,7 +164,7 @@ mod tests {
             state(ratio(1, 4), vec![(2, integer(1))]),
             goal(),
         ];
-        assert_eq!(expected_elapsed(&path, 0, unmetered), Ok(ratio(7, 4)));
+        assert_eq!(expected_elapsed(&path, 0, no_refusal), Ok(ratio(7, 4)));
     }
 
     #[trace("FR-922-AC-7")]
@@ -197,7 +172,7 @@ mod tests {
     fn a_branch_probability_that_does_not_sum_to_one_is_refused() {
         let chain = vec![state(integer(1), vec![(1, ratio(1, 2))]), goal()];
         assert_eq!(
-            expected_elapsed(&chain, 0, unmetered),
+            expected_elapsed(&chain, 0, no_refusal),
             Err(ChainRefusal::ProbabilitiesDoNotSumToOne)
         );
     }
@@ -207,7 +182,7 @@ mod tests {
     fn a_closed_class_that_never_reaches_the_goal_is_improper() {
         let chain = vec![state(integer(1), vec![(0, integer(1))]), goal()];
         assert_eq!(
-            expected_elapsed(&chain, 0, unmetered),
+            expected_elapsed(&chain, 0, no_refusal),
             Err(ChainRefusal::Improper)
         );
     }
@@ -217,7 +192,7 @@ mod tests {
     fn a_branch_to_a_missing_state_is_refused() {
         let chain = vec![state(integer(1), vec![(5, integer(1))]), goal()];
         assert_eq!(
-            expected_elapsed(&chain, 0, unmetered),
+            expected_elapsed(&chain, 0, no_refusal),
             Err(ChainRefusal::TargetOutOfRange)
         );
     }
@@ -225,17 +200,17 @@ mod tests {
     #[trace("FR-922-AC-7")]
     #[test]
     fn a_chain_over_the_work_bound_is_limit_reached() {
-        // The meter refuses the second unit, so no solve runs to its end.
+        // The step hook refuses the second step, so no solve runs to its end.
         let mut spent = 0;
-        let metered = |units: u64| {
-            spent += units;
+        let refuses_second_step = || {
+            spent += 1;
             if spent > 1 {
                 return Err(ChainRefusal::LimitReached);
             }
             Ok(())
         };
         assert_eq!(
-            expected_elapsed(&retry_loop(ratio(49, 25)), 0, metered),
+            expected_elapsed(&retry_loop(ratio(49, 25)), 0, refuses_second_step),
             Err(ChainRefusal::LimitReached)
         );
     }

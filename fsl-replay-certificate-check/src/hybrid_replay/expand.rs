@@ -23,7 +23,7 @@ use fsl_semantics::check::{ArithmeticOp, CheckedFunctionRef, CompareOp, HybridTe
 use ix_trace_rs::implements;
 
 use super::counterexample::TermLocus;
-use super::{HybridReplayMeter, HybridReplayRefusal};
+use super::{HybridReplayRefusal, HybridVisits};
 
 fn child_locus(locus: &TermLocus, position: usize) -> TermLocus {
     let mut child = locus.clone();
@@ -826,14 +826,10 @@ impl<'g> Expander<'g> {
         }
     }
 
-    fn charge(meter: &mut HybridReplayMeter) -> Result<(), HybridReplayRefusal> {
-        meter.charge()
-    }
-
     fn expand<'t>(
         &mut self,
         initial: Task<'t, 'g>,
-        meter: &mut HybridReplayMeter,
+        visits: &HybridVisits<'_, '_>,
         mut frames: Vec<Frame>,
     ) -> Result<Exp, HybridReplayRefusal> {
         let mut pending = vec![initial];
@@ -841,7 +837,7 @@ impl<'g> Expander<'g> {
         while let Some(task) = pending.pop() {
             match task {
                 Task::Term { term, locus } => {
-                    Self::charge(meter)?;
+                    visits.visit()?;
                     match term {
                         HybridTerm::Variable(index) => values.push(Exp::Variable(index.get())),
                         HybridTerm::ActivationVariable(index) => {
@@ -928,7 +924,7 @@ impl<'g> Expander<'g> {
                     frame,
                     locus,
                 } => {
-                    Self::charge(meter)?;
+                    visits.visit()?;
                     let locus = node_locus(&locus, node.id().index());
                     let unsupported = ExpansionGap::UnsupportedBodyForm {
                         function,
@@ -1269,18 +1265,18 @@ impl<'g> Expander<'g> {
         recursive
     }
 
-    /// Expand a source term using caller-supplied work fuel.
+    /// Expand a source term, counting each node as one visit.
     pub(crate) fn term(
         &mut self,
         term: &HybridTerm,
-        meter: &mut HybridReplayMeter,
+        visits: &HybridVisits<'_, '_>,
     ) -> Result<Exp, HybridReplayRefusal> {
         self.expand(
             Task::Term {
                 term,
                 locus: TermLocus::default(),
             },
-            meter,
+            visits,
             Vec::new(),
         )
     }
@@ -1291,7 +1287,7 @@ impl<'g> Expander<'g> {
         function: CheckedFunctionRef,
         arguments: Vec<Exp>,
         locus: &TermLocus,
-        meter: &mut HybridReplayMeter,
+        visits: &HybridVisits<'_, '_>,
     ) -> Result<Exp, HybridReplayRefusal> {
         let state = self
             .functions
@@ -1308,7 +1304,7 @@ impl<'g> Expander<'g> {
                 frame: 0,
                 locus: in_body_locus(locus, function, state.body().id().index()),
             },
-            meter,
+            visits,
             vec![Frame { slots }],
         )
     }

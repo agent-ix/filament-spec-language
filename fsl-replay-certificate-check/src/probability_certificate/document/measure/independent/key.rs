@@ -111,13 +111,6 @@ pub(super) fn validate_descriptor(
             &mut Reservation(&budget),
         )
         .map_err(encoding_error)?;
-        budget
-            .borrow_mut()
-            .work(
-                u64::try_from(actual.len().min(expected.len()).saturating_add(1))
-                    .map_err(|_| Stop::Key(ModelKeyError::SizeOverflow))?,
-            )
-            .map_err(|_| Stop::Key(ModelKeyError::Denied))?;
         if actual != expected {
             return Err(Stop::Malformed("accumulator"));
         }

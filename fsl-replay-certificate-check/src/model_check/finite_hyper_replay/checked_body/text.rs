@@ -5,27 +5,29 @@ use std::cmp::Ordering;
 use std::str::FromStr;
 
 use filament_exact::{
-    Charge, ChargePoint, Decimal, DecimalType, FloatType, IeeeFlag, IeeeFlags, IeeeValue,
-    IeeeWidth, Integer, LimitKind, Meter, Quantity, Rational, Refusal, RoundingMode, TextProfile,
-    Undefined, Value, ValueType,
+    Decimal, DecimalType, FloatType, IeeeFlag, IeeeFlags, IeeeValue, IeeeWidth, Integer, LimitKind,
+    Quantity, Rational, Refusal, RoundingMode, TextProfile, Undefined, Value, ValueType,
 };
 use filament_semantic_value::declaration::TypeEnvironment;
 use filament_semantic_value::loss::ValueLoss;
 use filament_semantic_value::quantity::UnitScope;
 use filament_semantic_value::stop::Stop;
+use fsl_foundation::exec::Exec;
+
+use super::stop::{admit_size, poll};
 use ix_trace_rs::implements;
 use num_bigint::BigUint;
 use num_integer::Integer as _;
 use num_traits::{ToPrimitive, Zero};
 
-/// Convert the retained text, charging only FR-478's declared boundaries.
+/// Convert the retained text, admitting only FR-478's declared boundaries.
 #[implements("FSpec-FR-478-AC-1", "FSpec-FR-478-AC-5", "FSpec-FR-478-AC-11")]
 pub(super) fn convert(
     types: &TypeEnvironment,
     units: &UnitScope<'_>,
     target: &ValueType,
     source: &Value,
-    meter: &mut Meter,
+    exec: &Exec<'_>,
 ) -> Result<(Value, Option<ValueLoss>), Stop> {
     let (input, retained, profile) = match source {
         Value::String(value) => (value.as_str(), value.as_str(), None),
@@ -36,7 +38,7 @@ pub(super) fn convert(
         ),
         _ => return Err(malformed()),
     };
-    charge_text(input, retained, profile, meter)?;
+    admit_text(input, retained, profile, exec)?;
     let value = match target {
         ValueType::Integer => Value::Integer(integer(retained).ok_or_else(malformed)?),
         ValueType::Int(domain) => {
@@ -57,8 +59,8 @@ pub(super) fn convert(
             }
             Value::Rational(value)
         }
-        ValueType::Decimal(domain) => return decimal(retained, domain, meter),
-        ValueType::Float(domain) => return float(retained, domain, meter),
+        ValueType::Decimal(domain) => return decimal(retained, domain, exec),
+        ValueType::Float(domain) => return float(retained, domain, exec),
         ValueType::Quantity(unit) => {
             let name = unit
                 .declared_key()
@@ -87,29 +89,22 @@ pub(super) fn convert(
 }
 
 #[implements("FSpec-FR-478-AC-5", "FSpec-FR-478-AC-11")]
-fn charge_text(
+fn admit_text(
     input: &str,
     retained: &str,
     profile: Option<TextProfile>,
-    meter: &mut Meter,
+    exec: &Exec<'_>,
 ) -> Result<(), Stop> {
     let count = |length| u64::try_from(length).unwrap_or(u64::MAX);
-    meter.charge(
-        Charge::new(ChargePoint::TextInputBytes)
-            .size(LimitKind::TextInputBytes, count(input.len())),
-    )?;
-    meter.charge(
-        Charge::new(ChargePoint::TextDecodeScalars)
-            .size(LimitKind::TextScalars, count(input.chars().count())),
-    )?;
+    poll(exec)?;
+    admit_size(exec, LimitKind::TextInputBytes, count(input.len()))?;
+    admit_size(exec, LimitKind::TextScalars, count(input.chars().count()))?;
     if profile.is_some_and(|profile| profile.normalization().is_some()) {
-        meter.charge(Charge::new(ChargePoint::TextNormalizeInput))?;
-        for scalars in 1..=count(retained.chars().count()) {
-            meter.charge(
-                Charge::new(ChargePoint::TextNormalizeOutput)
-                    .size(LimitKind::NormalizedScalars, scalars),
-            )?;
-        }
+        admit_size(
+            exec,
+            LimitKind::NormalizedScalars,
+            count(retained.chars().count()),
+        )?;
     }
     Ok(())
 }
@@ -181,7 +176,7 @@ fn rational(text: &str) -> Option<Rational> {
 fn decimal(
     text: &str,
     target: &DecimalType,
-    meter: &mut Meter,
+    exec: &Exec<'_>,
 ) -> Result<(Value, Option<ValueLoss>), Stop> {
     let (coefficient, scale, _) = decimal_parts(text, false).ok_or_else(malformed)?;
     let parsed = Decimal::new(coefficient, scale);
@@ -201,11 +196,8 @@ fn decimal(
         .take(usize::try_from(scale - target.max_scale()).unwrap_or(usize::MAX))
         .any(|digit| digit != b'0');
     if discarded && target.rounding() != RoundingMode::Exact {
-        meter.charge(
-            Charge::new(ChargePoint::DecimalRounding)
-                .size(LimitKind::IntegerBits, coefficient.magnitude_bits())
-                .size(LimitKind::DecimalDigits, coefficient.decimal_digits()),
-        )?;
+        admit_size(exec, LimitKind::IntegerBits, coefficient.magnitude_bits())?;
+        admit_size(exec, LimitKind::DecimalDigits, coefficient.decimal_digits())?;
     }
     let exact = parsed.representation().to_rational();
     let result = target
@@ -300,7 +292,7 @@ fn float_input(text: &str) -> Option<FloatInput> {
 fn float(
     text: &str,
     target: &FloatType,
-    meter: &mut Meter,
+    exec: &Exec<'_>,
 ) -> Result<(Value, Option<ValueLoss>), Stop> {
     let width = target.width();
     let (fraction, _, _, sign) = format(width);
@@ -320,10 +312,7 @@ fn float(
             None,
         )),
         FloatInput::Finite(value, negative_zero) => {
-            meter.charge(
-                Charge::new(ChargePoint::IeeeRound)
-                    .size(LimitKind::IntegerBits, u64::from(width.bits())),
-            )?;
+            admit_size(exec, LimitKind::IntegerBits, u64::from(width.bits()))?;
             let (encoded, flags) = if negative_zero {
                 (bits(width, sign), IeeeFlags::EMPTY)
             } else {
@@ -487,31 +476,16 @@ fn round_binary(
 
 #[cfg(test)]
 mod tests {
-    use filament_exact::{Cancel, CancelCause, ScalarLimits};
+    use filament_exact::{Cancel, CancelCause, ValueLimits};
     use ix_trace_rs::trace;
 
     use super::*;
-
-    fn limits(work_units: u64) -> ScalarLimits {
-        ScalarLimits {
-            integer_bits: 4096,
-            decimal_digits: 1000,
-            scale_expansion: 1000,
-            text_input_bytes: 1000,
-            text_scalars: 1000,
-            normalized_scalars: 1000,
-            unit_edges: 100,
-            value_occurrences: 1000,
-            work_units,
-            result_units: 1000,
-            projection_bytes: 1000,
-        }
-    }
+    use crate::exec_fixture::{Root, LIMITS};
 
     fn run(
         text: &str,
         target: &ValueType,
-        meter: &mut Meter,
+        exec: &Exec<'_>,
     ) -> Result<(Value, Option<ValueLoss>), Stop> {
         let types = TypeEnvironment::new([], []).expect("empty type environment");
         convert(
@@ -519,7 +493,7 @@ mod tests {
             &UnitScope::new(types.units()),
             target,
             &Value::String(text.to_owned()),
-            meter,
+            exec,
         )
     }
 
@@ -594,8 +568,9 @@ mod tests {
         ];
         for &(text, width, mode, expected, flags) in cases {
             let target = ValueType::Float(FloatType::new(width, mode));
-            let (Value::Float(value), loss) = run(text, &target, &mut Meter::new(limits(3)))
-                .expect("the declared text conversion charges fit")
+            let root = Root::new();
+            let (Value::Float(value), loss) =
+                run(text, &target, &root.exec()).expect("the declared text conversion fits")
             else {
                 panic!("expected IEEE value");
             };
@@ -652,16 +627,17 @@ mod tests {
 
     #[trace("FSpec-FR-478-AC-6")]
     #[test]
-    fn decimal_rounding_keeps_native_loss_and_the_single_outer_charge() {
+    fn decimal_rounding_keeps_native_loss() {
         let target = |mode| {
             ValueType::Decimal(
                 DecimalType::new(Integer::zero(), Integer::from(1000_i64), 0, 2, mode)
                     .expect("decimal target"),
             )
         };
-        let mut meter = Meter::new(limits(3));
+        let root = Root::new();
+        let exec = root.exec();
         let (Value::Decimal(value), Some(ValueLoss::Decimal(loss))) =
-            run("1.555", &target(RoundingMode::NearestEven), &mut meter).expect("rounded")
+            run("1.555", &target(RoundingMode::NearestEven), &exec).expect("rounded")
         else {
             panic!("decimal and native loss");
         };
@@ -672,45 +648,35 @@ mod tests {
         assert_eq!(value.representation().scale(), 2);
         assert_eq!(loss.exact(), rational("1.555").expect("exact decimal"));
         assert_eq!(loss.rounded_coefficient(), &Integer::from(156_i64));
-        assert_eq!(meter.consumed(LimitKind::WorkUnits), 3);
-        assert_eq!(meter.consumed(LimitKind::ResultUnits), 0);
-        let mut meter = Meter::new(limits(2));
         assert!(matches!(
-            run("1.555", &target(RoundingMode::Exact), &mut meter),
+            run("1.555", &target(RoundingMode::Exact), &exec),
             Err(Stop::Refused(_))
         ));
-        assert_eq!(meter.consumed(LimitKind::WorkUnits), 2);
-        assert!(run(
-            "1.500",
-            &target(RoundingMode::Exact),
-            &mut Meter::new(limits(2))
-        )
-        .is_ok());
+        assert!(run("1.500", &target(RoundingMode::Exact), &exec).is_ok());
     }
 
     #[trace("FR-898-AC-6", "FSpec-FR-478-AC-5", "FSpec-FR-478-AC-9")]
     #[test]
-    fn text_calls_keep_cumulative_spend_and_original_cancellation() {
+    fn a_value_limit_or_a_cancel_stops_the_conversion_without_a_verdict() {
         let target = ValueType::Float(FloatType::new(
             IeeeWidth::Binary64,
             RoundingMode::NearestEven,
         ));
-        let mut meter = Meter::new(limits(5));
-        assert!(run("0.1", &target, &mut meter).is_ok());
-        let Err(Stop::Incomplete(stop)) = run("0.1", &target, &mut meter) else {
-            panic!("the second conversion cannot pay ieee.round");
-        };
-        assert_eq!(stop.charge_point, ChargePoint::IeeeRound);
-        assert_eq!(stop.limit_kind, LimitKind::WorkUnits);
-        assert_eq!(meter.consumed(LimitKind::WorkUnits), 5);
+        let stopped = |result: Result<(Value, Option<ValueLoss>), Stop>| matches!(&result, Err(stop) if !matches!(stop, Stop::Refused(_) | Stop::Undefined(_)));
         let cancel = Cancel::new();
-        let mut meter = Meter::new(limits(3)).with_cancel(cancel.clone());
+        let root = Root::with_cancel(&cancel);
+        let exec = root.exec();
+        assert!(run("0.1", &target, &exec).is_ok());
+        let narrow = Root::with_limits(
+            ValueLimits {
+                text_input_bytes: 2,
+                ..LIMITS
+            },
+            &Cancel::new(),
+        );
+        assert!(stopped(run("0.1", &target, &narrow.exec())));
         cancel.cancel(CancelCause::Requested);
-        assert!(matches!(
-            run("0.1", &target, &mut meter),
-            Err(Stop::Incomplete(_))
-        ));
+        assert!(stopped(run("0.1", &target, &exec)));
         assert_eq!(cancel.tripped(), Some(CancelCause::Requested));
-        assert_eq!(meter.consumed(LimitKind::WorkUnits), 0);
     }
 }

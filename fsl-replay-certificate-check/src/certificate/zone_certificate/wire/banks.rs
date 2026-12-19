@@ -6,13 +6,7 @@ use super::{
     TaskProductShapeRefusal, TimedSystem, Value, WireResources, ZoneCertificateWireError,
 };
 use crate::certificate::task_product::TaskClosureMethod;
-use filament_exact::{
-    Cancel, Charge, ChargePoint, IntegerDecimalBudget, LimitKind, Meter, Reservation,
-    ReservationDenied,
-};
-use fsl_eval::simulation::model::{
-    ModelKeyBudget, ModelKeyError, ModelRestoreBudget, ModelRestoreError,
-};
+use fsl_eval::simulation::model::{ModelKeyError, ModelRestoreError};
 use fsl_replay_base::reference_codec::ReferenceScopeExt as _;
 use ix_trace_rs::implements;
 
@@ -157,84 +151,65 @@ impl<'a, 's, 'm> Names<'a, 's, 'm> {
         &self,
         index: usize,
         node: &CertNode,
-        meter: Option<&mut Meter>,
         resources: &mut WireResources<'_, '_, '_, '_, '_, E>,
     ) -> Result<Layout<'_>, E> {
         let source = match self {
             Self::Flat(names, _) => return Ok(Layout::Flat(names)),
             Self::Nested(source) => *source,
         };
-        let meter = meter.ok_or(ZoneCertificateWireError::Unsupported("bounds"))?;
         let at = resources.child("/nodes", index)?;
         let pointer = resources.child(&at, "state")?;
         let system = source.system();
-        let (identity, cancel) = match resources.references.as_deref() {
-            Some(r) => fsl_replay_base::reference_codec::ReferenceScopeExt::resource_identity(r),
-            None => (
-                system.identity_limits(),
-                system.plan_cancel_handle().unwrap_or_else(Cancel::new),
-            ),
+        let identity = match resources.references.as_deref() {
+            Some(r) => fsl_replay_base::reference_codec::ReferenceScopeExt::resource_identity(r).0,
+            None => system.identity_limits(),
         };
-        let mut budget = Admission {
-            resources,
-            meter,
-            at: &pointer,
-            stop: None,
-        };
+        let exec = resources.exec();
         let result = system
-            .restore_state_key_with_budget(
-                node.state_key.as_bytes(),
-                identity,
-                &mut budget,
-                &cancel,
-            )
+            .restore_state_key(node.state_key.as_bytes(), identity, exec)
             .and_then(|state| {
-                fsl_eval::simulation::model::TimedSystem::resolved_clock_place_identities_with_budget(
-                        source,
-                        &state,
-                        identity,
-                        &mut budget,
-                        &cancel,
-                    )
-                    .map_err(Into::into)
+                fsl_eval::simulation::model::TimedSystem::resolved_clock_place_identities(
+                    source, &state, identity, exec,
+                )
+                .map_err(Into::into)
             });
-        if let Some(stop) = budget.stop {
-            return Err(stop);
-        }
         result
             .map(Layout::Nested)
             .map_err(|error| failure(resources, pointer, error))
     }
 }
 
-/// Borrow the wire owner's work/storage and the source's scalar owner.
-/// Without a reference carrier the source meter admits all three.
+/// The wire owner's work and storage admission for one argument rewrite.
+/// A route without a reference carrier has no wire accounting and admits
+/// every request; cancellation is observed through the route's context.
 pub(super) struct Admission<'b, 'a, 's, 'c, 'm, 'r, E> {
     resources: &'b mut WireResources<'a, 's, 'c, 'm, 'r, E>,
-    meter: &'b mut Meter,
     at: &'b str,
     stop: Option<E>,
+}
+
+/// What the argument rewrite asks of its admission.
+pub(super) trait Admit {
+    fn work(&mut self, units: usize) -> Result<(), ModelKeyError>;
+    fn reserve(&mut self, bytes: usize) -> Result<(), ModelKeyError>;
 }
 
 impl<E: From<ZoneCertificateWireError>> Admission<'_, '_, '_, '_, '_, '_, E> {
     pub(super) fn run<T>(
         resources: &mut WireResources<'_, '_, '_, '_, '_, E>,
-        source: &TimedSystem<'_, '_>,
         at: &str,
-        apply: impl FnOnce(&mut dyn IntegerDecimalBudget) -> Result<T, ModelKeyError>,
+        apply: impl FnOnce(&mut dyn Admit) -> Result<T, ModelKeyError>,
     ) -> Result<T, E> {
-        if let Some(cause) = source.system().plan_cancel_cause() {
+        if let Some(cause) = resources.exec().bounds().cancel().cause() {
             return Err(failure(
                 resources,
                 at.into(),
                 ModelKeyError::Cancelled(cause).into(),
             ));
         }
-        let mut meter = source.system().evaluation_meter();
         let mut budget = Admission {
             resources,
             at,
-            meter: &mut meter,
             stop: None,
         };
         let result = apply(&mut budget);
@@ -244,71 +219,23 @@ impl<E: From<ZoneCertificateWireError>> Admission<'_, '_, '_, '_, '_, '_, E> {
         result.map_err(|error| failure(resources, at.into(), error.into()))
     }
 
-    #[implements("FR-230-AC-78")]
-    fn charge(&mut self, charge: Charge) -> Result<(), ReservationDenied> {
-        self.meter.charge(charge).map_err(|cause| {
-            self.stop = Some(failure(
-                self.resources,
-                self.at.into(),
-                ModelRestoreError::Accounting(Box::new(cause)),
-            ));
-            ReservationDenied
-        })
+    fn denied(&mut self, error: E) -> ModelKeyError {
+        self.stop = Some(error);
+        ModelKeyError::Denied
     }
 }
 
-impl<E: From<ZoneCertificateWireError>> Reservation for Admission<'_, '_, '_, '_, '_, '_, E> {
+impl<E: From<ZoneCertificateWireError>> Admit for Admission<'_, '_, '_, '_, '_, '_, E> {
     #[implements("FR-230-AC-78")]
-    fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
-        if self.resources.references.is_none() {
-            return self.charge(
-                Charge::new(ChargePoint::GraphResultRetain)
-                    .results(u64::try_from(bytes).map_err(|_| ReservationDenied)?),
-            );
-        }
-        reserve(self.resources, bytes, self.at).map_err(|error| {
-            self.stop = Some(error);
-            ReservationDenied
-        })
-    }
-}
-
-impl<E: From<ZoneCertificateWireError>> IntegerDecimalBudget
-    for Admission<'_, '_, '_, '_, '_, '_, E>
-{
-    #[implements("FR-230-AC-78")]
-    fn work(&mut self, units: u64) -> Result<(), ReservationDenied> {
-        if self.resources.references.is_none() {
-            return self.charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(units)));
-        }
+    fn work(&mut self, units: usize) -> Result<(), ModelKeyError> {
         self.resources
-            .work(
-                self.at,
-                usize::try_from(units).map_err(|_| ReservationDenied)?,
-            )
-            .map_err(|error| {
-                self.stop = Some(error);
-                ReservationDenied
-            })
+            .work(self.at, units)
+            .map_err(|error| self.denied(error))
     }
-}
 
-impl<E: From<ZoneCertificateWireError>> ModelKeyBudget for Admission<'_, '_, '_, '_, '_, '_, E> {
     #[implements("FR-230-AC-78")]
-    fn integer(&mut self, value: &Integer) -> Result<(), ReservationDenied> {
-        self.charge(
-            Charge::new(ChargePoint::GraphResultRetain)
-                .size(LimitKind::IntegerBits, value.magnitude_bits()),
-        )
-    }
-}
-
-impl<E: From<ZoneCertificateWireError>> ModelRestoreBudget
-    for Admission<'_, '_, '_, '_, '_, '_, E>
-{
-    #[implements("FR-230-AC-78")]
-    fn meter(&mut self) -> &mut Meter {
-        self.meter
+    fn reserve(&mut self, bytes: usize) -> Result<(), ModelKeyError> {
+        reserve(self.resources, bytes, self.at).map_err(|error| self.denied(error))
     }
 }
 

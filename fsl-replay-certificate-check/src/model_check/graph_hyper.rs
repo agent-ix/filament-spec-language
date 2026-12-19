@@ -9,7 +9,7 @@ use filament_checked::model::hyper::HyperForm;
 use filament_checked::model::state_graph::PredicateRole;
 use filament_checked::model::temporal::FormulaNode;
 use filament_checked::model::temporal::{FormulaNodeId, TemporalProfile};
-use filament_exact::{Cancel, LimitKind, Meter, ScalarLimits, ValueType};
+use filament_exact::ValueType;
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::fairness::FairnessGranularity;
 use filament_semantic_value::location::ExpressionLocation;
@@ -31,6 +31,7 @@ use fsl_eval::temporal::{
     evaluate_tuple, AtomReading, ComponentPosition, ComponentTrace, LetterStop, TemporalOutcome,
     TemporalPosition, TupleLetters,
 };
+use fsl_foundation::exec::Exec;
 use ix_trace_rs::implements;
 
 use crate::execute::refusal::ReplayRefusal;
@@ -61,7 +62,6 @@ pub struct ExistentialCheckSubject<'a> {
     system: ModelSystem<'a>,
     package: Option<&'a fsl_package_base::CheckedPackage>,
     max_candidates: u64,
-    meter: ScalarLimits,
 }
 
 impl<'a> ExistentialCheckSubject<'a> {
@@ -93,7 +93,6 @@ impl<'a> ExistentialCheckSubject<'a> {
             system,
             package,
             max_candidates,
-            meter: request.meter,
         })
     }
 
@@ -119,7 +118,7 @@ impl<'a> ExistentialCheckSubject<'a> {
         contract: Option<&str>,
         evidence: &GraphEvidence,
         limits: &ModelCheckLimits,
-        cancel: &Cancel,
+        exec: &Exec<'_>,
     ) -> Result<GraphReplayResult, ReplayRefusal> {
         // This typed entry bypasses the FR-393 wire reader.
         if self.clause.profile() == TemporalProfile::EventPositionFalseExtension
@@ -139,8 +138,7 @@ impl<'a> ExistentialCheckSubject<'a> {
             limits.limits.max_transitions,
             limits.max_automaton_states,
             self.max_candidates,
-            self.meter,
-            cancel,
+            exec,
         )
     }
 }
@@ -159,8 +157,7 @@ pub(super) fn replay_evidence<S>(
     max_transitions: usize,
     max_automaton_states: u64,
     max_candidates: u64,
-    accounting: ScalarLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<GraphReplayResult, ReplayRefusal> {
     if clause.form() != Some(HyperForm::SingleExistential) {
         return Err(refused(ModelTraceRefusal::HyperShape {
@@ -188,8 +185,7 @@ pub(super) fn replay_evidence<S>(
                 instance: &bindings,
                 letters: &letters,
                 matcher: &matcher,
-                meter: accounting,
-                cancel,
+                exec,
             },
             horizon: horizon(clause.formula())
                 .ok_or_else(|| fault("a-closed-body-has-a-horizon"))?,
@@ -230,8 +226,7 @@ pub(super) fn replay_evidence<S>(
                     &bindings,
                     lasso,
                     quantifier.variable(),
-                    accounting,
-                    cancel,
+                    exec,
                 )? {
                     Some(true) => {}
                     Some(false) | None => {
@@ -271,8 +266,7 @@ pub(super) fn replay_evidence<S>(
                 max_transitions,
                 max_automaton_states,
                 max_candidates,
-                accounting,
-                cancel,
+                exec,
             )
         }
         GraphEvidence::Trap { .. } => Err(refused(ModelTraceRefusal::HyperShape {
@@ -291,8 +285,7 @@ pub(super) fn replay_evidence<S>(
                 &bindings,
                 &positions,
                 undefined,
-                accounting,
-                cancel,
+                exec,
             )?;
             Ok(if reproduced {
                 result(GraphReplaySettlement::Reproduced, Vec::new(), None, None)
@@ -327,15 +320,8 @@ fn closed_shape(reason: &'static str) -> ReplayRefusal {
     refused(ModelTraceRefusal::HyperShape { reason })
 }
 
-#[implements("FR-170-AC-12")]
-fn closed_poll(cancel: &Cancel) -> Result<(), ReplayRefusal> {
-    if cancel.poll() {
-        return Err(cancel
-            .tripped()
-            .map(ReplayRefusal::Cancelled)
-            .unwrap_or_else(|| fault("a-cancelled-closed-replay-has-a-cause")));
-    }
-    Ok(())
+fn closed_poll(exec: &Exec<'_>) -> Result<(), ReplayRefusal> {
+    exec.poll().map_err(ReplayRefusal::Stopped)
 }
 
 /// A single tree has one fewer edge than nodes. Check each edge before
@@ -364,7 +350,7 @@ fn closed_limit(
 impl ClosedReplay<'_, '_> {
     #[implements("FR-170-AC-12")]
     fn check<S>(&self, evidence: &GraphEvidence<S>) -> Result<GraphReplayResult, ReplayRefusal> {
-        closed_poll(self.inputs.cancel)?;
+        closed_poll(self.inputs.exec)?;
         let initials = self
             .system
             .try_initial()
@@ -453,7 +439,7 @@ impl ClosedReplay<'_, '_> {
         };
         let identity = self.system.identity_limits();
         loop {
-            closed_poll(self.inputs.cancel)?;
+            closed_poll(self.inputs.exec)?;
             let current = trace
                 .states
                 .last()
@@ -468,7 +454,6 @@ impl ClosedReplay<'_, '_> {
                         return graph_halt_result(
                             HyperProductHalt::Expansion { component: 0, stop },
                             self.max_candidates,
-                            self.inputs.meter,
                         )
                     }
                 };
@@ -488,7 +473,7 @@ impl ClosedReplay<'_, '_> {
                 }
                 let mut reached = Vec::new();
                 for (transition, next) in successors {
-                    closed_poll(self.inputs.cancel)?;
+                    closed_poll(self.inputs.exec)?;
                     if transition != step.transition {
                         continue;
                     }
@@ -542,17 +527,8 @@ impl ClosedReplay<'_, '_> {
                             fsl_eval::temporal::TemporalRefusal::NativeConstruction(outcome),
                         ))
                     }
-                    ClosedVerdict::Incomplete {
-                        limit, cancelled, ..
-                    } => {
-                        if let Some(cause) = cancelled {
-                            return Err(ReplayRefusal::Cancelled(cause));
-                        }
-                        return graph_halt_result(
-                            HyperProductHalt::Meter(limit),
-                            self.max_candidates,
-                            self.inputs.meter,
-                        );
+                    ClosedVerdict::Stopped(record) => {
+                        return Err(ReplayRefusal::Stopped(record));
                     }
                     ClosedVerdict::FamilyIncomplete(cause) => {
                         return Err(ReplayRefusal::FamilyIncomplete(cause))
@@ -655,7 +631,7 @@ impl TupleLetters for OneTraceLetters<'_> {
         atom: filament_checked::model::temporal::FormulaNodeId,
         _joint: TemporalPosition,
         components: &[ComponentPosition],
-        meter: &mut Meter,
+        exec: &Exec<'_>,
     ) -> Result<AtomReading, LetterStop> {
         let [component] = components else {
             return Err(LetterStop::Fault(
@@ -682,7 +658,7 @@ impl TupleLetters for OneTraceLetters<'_> {
                 ))
             })?;
         self.letters
-            .atom(atom, self.instance, &[state], meter)
+            .atom(atom, self.instance, &[state], exec)
             .map_err(LetterStop::from)
     }
 }
@@ -695,8 +671,7 @@ fn replay_lasso(
     bindings: &[ParameterBinding],
     lasso: &ModelLasso,
     variable: &str,
-    accounting: ScalarLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<Option<bool>, ReplayRefusal> {
     let positions = replay_path(system, &lasso.path)?;
     let entry =
@@ -772,20 +747,15 @@ fn replay_lasso(
         instance: bindings,
         positions: &positions,
     };
-    let mut meter = Meter::new(accounting).with_cancel(cancel.clone());
+
     let evaluator_clause = clause;
-    match evaluate_tuple(
-        evaluator_clause,
-        &[component],
-        &mut tuple_letters,
-        &mut meter,
-    )
-    .map_err(|_| fault("the-HP-5-body-evaluates-on-its-lasso"))?
+    match evaluate_tuple(evaluator_clause, &[component], &mut tuple_letters, exec)
+        .map_err(|_| fault("the-HP-5-body-evaluates-on-its-lasso"))?
     {
         TemporalOutcome::Holds => Ok(Some(true)),
         TemporalOutcome::Violated { .. } => Ok(Some(false)),
-        TemporalOutcome::Incomplete(_)
-        | TemporalOutcome::FamilyIncomplete(_)
+        TemporalOutcome::Stopped(record) => Err(ReplayRefusal::Stopped(record)),
+        TemporalOutcome::FamilyIncomplete(_)
         | TemporalOutcome::FamilyIncompleteShared(_)
         | TemporalOutcome::WindowLimitReached(_) => Ok(None),
         TemporalOutcome::Undefined(_) => Ok(Some(false)),
@@ -820,8 +790,7 @@ fn replay_undefined(
     bindings: &[ParameterBinding],
     positions: &[Position],
     undefined: &crate::model_check::state_graph::GraphUndefined,
-    accounting: ScalarLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<bool, ReplayRefusal> {
     let Some((_, state_key)) = positions.last() else {
         return Err(fault("an-HP-5-undefined-path-has-an-initial-state"));
@@ -876,7 +845,7 @@ fn replay_undefined(
     if undefined.predicate != Some(PredicateRole::Target) || undefined.transition.is_some() {
         return Ok(false);
     }
-    let mut meter = Meter::new(accounting).with_cancel(cancel.clone());
+
     for (position_index, (state, _)) in positions.iter().enumerate() {
         for (index, node) in clause.formula().nodes().iter().enumerate() {
             if !matches!(node, FormulaNode::Holds) {
@@ -891,7 +860,7 @@ fn replay_undefined(
             };
             let evaluator_atom =
                 filament_checked::model::temporal::FormulaNodeId::from_arena_index(atom.index());
-            let reading = match letters.atom(evaluator_atom, bindings, &[state], &mut meter) {
+            let reading = match letters.atom(evaluator_atom, bindings, &[state], exec) {
                 Ok(reading) => reading,
                 Err(AtomStop::Encoding(error)) => {
                     return Err(ReplayRefusal::ObservedTemporalRefusal(
@@ -902,7 +871,8 @@ fn replay_undefined(
                 Err(AtomStop::FamilyIncomplete(cause)) => {
                     return Err(ReplayRefusal::FamilyIncomplete(cause));
                 }
-                Err(AtomStop::Incomplete(_) | AtomStop::Refused(_) | AtomStop::Unobservable(_)) => {
+                Err(AtomStop::Stopped(record)) => return Err(ReplayRefusal::Stopped(record)),
+                Err(AtomStop::Refused(_) | AtomStop::Unobservable(_)) => {
                     return Ok(false);
                 }
             };
@@ -936,8 +906,7 @@ fn replay_product_trap(
     max_transitions: usize,
     max_automaton_states: u64,
     max_candidates: u64,
-    accounting: ScalarLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<GraphReplayResult, ReplayRefusal> {
     let evaluator_clause = clause;
     let built = HyperProduct::new(HyperInputs {
@@ -949,8 +918,7 @@ fn replay_product_trap(
         letters,
         matcher: None,
         max_automaton_states,
-        meter: accounting,
-        cancel,
+        exec,
         copy_swap: None,
         key_generators: Vec::new(),
         constraint: None,
@@ -960,13 +928,15 @@ fn replay_product_trap(
         Err(fsl_eval::automaton::AutomatonError::StateLimit { limit }) => {
             return Ok(stopped_result(ModelCheckLimit::MaxAutomatonStates, limit));
         }
-        Err(fsl_eval::automaton::AutomatonError::Cancelled(cause)) => {
-            return Err(ReplayRefusal::Cancelled(cause));
+        Err(fsl_eval::automaton::AutomatonError::Cancelled(_)) => {
+            return Err(exec.poll().map_or_else(ReplayRefusal::Stopped, |()| {
+                fault("a-cancelled-HP-5-product-has-a-stop")
+            }));
         }
         Err(_) => return Err(fault("the-HP-5-body-translates")),
     };
     if product.start().is_err() {
-        return product_halt_result(&product, max_candidates, accounting);
+        return product_halt_result(&product, max_candidates);
     }
     let initials = system
         .try_initial()
@@ -1048,9 +1018,7 @@ fn replay_product_trap(
     }
     let mut transitions = 0usize;
     while let Some(id) = queue.pop_front() {
-        if let Some(cause) = cancel.cause() {
-            return Err(ReplayRefusal::Cancelled(cause));
-        }
+        exec.poll().map_err(ReplayRefusal::Stopped)?;
         let state = nodes
             .get(id)
             .map(|node| node.state.clone())
@@ -1076,7 +1044,7 @@ fn replay_product_trap(
         }
         let expansion = match product.successors(&state) {
             Ok(expansion) => expansion,
-            Err(_) => return product_halt_result(&product, max_candidates, accounting),
+            Err(_) => return product_halt_result(&product, max_candidates),
         };
         if state_has_open_finding(&expansion.findings) {
             return Ok(result(
@@ -1133,14 +1101,13 @@ fn replay_product_trap(
     }
     let (fair, constraints, vertices) = fairness_graph(system, clause, &product, &nodes)?;
     let within: BTreeSet<Vertex> = vertices.iter().copied().collect();
-    let fair =
-        has_fair_cycle(&fair, &within, &constraints, cancel).map_err(|error| match error {
-            fsl_eval::fairness::FairnessError::Cancelled => cancel
-                .tripped()
-                .map(ReplayRefusal::Cancelled)
-                .unwrap_or_else(|| fault("a-cancelled-fairness-filter-has-its-original-cause")),
-            _ => fault("the-HP-5-fairness-filter-completes"),
-        })?;
+    let fair = has_fair_cycle(&fair, &within, &constraints, exec).map_err(|error| match error {
+        fsl_eval::fairness::FairnessError::Cancelled => match exec.poll() {
+            Err(record) => ReplayRefusal::Stopped(record),
+            Ok(()) => fault("a-cancelled-fairness-filter-has-its-original-cause"),
+        },
+        _ => fault("the-HP-5-fairness-filter-completes"),
+    })?;
     if fair {
         Ok(result(
             inconclusive(Category::Violation, Category::Success),
@@ -1334,19 +1301,17 @@ fn fairness_constraints(
 fn product_halt_result(
     product: &HyperProduct<'_, '_>,
     max_candidates: u64,
-    accounting: ScalarLimits,
 ) -> Result<GraphReplayResult, ReplayRefusal> {
     let halt = product
         .take_halt()
         .ok_or_else(|| fault("a-stopped-HP-5-product-records-its-halt"))?;
-    graph_halt_result(halt, max_candidates, accounting)
+    graph_halt_result(halt, max_candidates)
 }
 
 #[implements("FR-255-AC-1")]
 fn graph_halt_result(
     halt: fsl_eval::hyper::HyperProductHalt,
     max_candidates: u64,
-    accounting: ScalarLimits,
 ) -> Result<GraphReplayResult, ReplayRefusal> {
     use fsl_eval::hyper::HyperProductHalt;
     let reached = match halt {
@@ -1364,18 +1329,14 @@ fn graph_halt_result(
             return Err(crate::model_check::replay::native_construction(stop))
         }
         HyperProductHalt::Automaton(value) => Some((ModelCheckLimit::MaxAutomatonStates, value)),
-        HyperProductHalt::Expansion { stop, .. } => stop.limit.map(|limit| match limit {
-            ExpansionLimit::MaxCandidates => (ModelCheckLimit::MaxCandidates, max_candidates),
-            ExpansionLimit::EvaluationMeter(counter) => (
-                ModelCheckLimit::EvaluationMeter { counter },
-                accounting_value(accounting, counter),
-            ),
-        }),
-        HyperProductHalt::Meter(counter) => Some((
-            ModelCheckLimit::EvaluationMeter { counter },
-            accounting_value(accounting, counter),
-        )),
-        HyperProductHalt::Cancelled(cause) => return Err(ReplayRefusal::Cancelled(cause)),
+        HyperProductHalt::Expansion { stop, .. } => match (stop.stopped, stop.limit) {
+            (Some(record), _) => return Err(ReplayRefusal::Stopped(record)),
+            (None, Some(ExpansionLimit::MaxCandidates)) => {
+                Some((ModelCheckLimit::MaxCandidates, max_candidates))
+            }
+            (None, _) => None,
+        },
+        HyperProductHalt::Stopped(record) => return Err(ReplayRefusal::Stopped(record)),
         HyperProductHalt::Atom(AtomStop::FamilyIncomplete(cause))
         | HyperProductHalt::ConstraintFamilyIncomplete(cause) => {
             return Err(ReplayRefusal::FamilyIncomplete(cause));
@@ -1401,24 +1362,6 @@ fn graph_halt_result(
             None,
             None,
         )),
-    }
-}
-
-fn accounting_value(limits: ScalarLimits, counter: LimitKind) -> u64 {
-    match counter {
-        LimitKind::IntegerBits => limits.integer_bits,
-        LimitKind::DecimalDigits => limits.decimal_digits,
-        LimitKind::ScaleExpansion => limits.scale_expansion,
-        LimitKind::TextInputBytes => limits.text_input_bytes,
-        LimitKind::TextScalars => limits.text_scalars,
-        LimitKind::NormalizedScalars => limits.normalized_scalars,
-        LimitKind::UnitEdges => limits.unit_edges,
-        LimitKind::ValueOccurrences => limits.value_occurrences,
-        LimitKind::WorkUnits => limits.work_units,
-        LimitKind::ResultUnits => limits.result_units,
-        LimitKind::ProjectionBytes => limits.projection_bytes,
-        // The live-occurrence cap is session-level and is not in ScalarLimits.
-        LimitKind::LiveOccurrences => 1_048_576,
     }
 }
 
@@ -1481,7 +1424,7 @@ mod identity_halt_tests {
         use fsl_replay_spine::spine::source_fixture::{
             fixture_check, fixture_package, fixture_selections,
         };
-        let cancel = Cancel::new();
+        let cancel = filament_exact::Cancel::new();
         let limits = spine::SpineLimits::default();
         let parsed = spine::parse(
             &spine::ParseRequest {
@@ -1535,7 +1478,6 @@ mod identity_halt_tests {
         });
         let snapshots =
             DocumentProvision::from([(selected.clone(), serde_json::to_vec(&snapshot).unwrap())]);
-        let meter = spine::default_accounting(1_000_000);
         let simulation = ModelSimulationRequest {
             input: ModelCheckInput::source(checked_package),
             packages: &packages,
@@ -1551,7 +1493,6 @@ mod identity_halt_tests {
                 expansion: ExpansionLimits {
                     max_candidates: 10_000,
                 },
-                meter,
                 emit: fsl_package_base::EmitLimits::new(16_777_216),
             },
         };
@@ -1564,7 +1505,6 @@ mod identity_halt_tests {
                     .clone(),
                 position_limit: u64::MAX,
             },
-            meter,
         };
         let subject = ExistentialCheckSubject::from_request(&request)
             .expect("the initial ConfigVersion admits");
@@ -1585,7 +1525,9 @@ mod identity_halt_tests {
         use fsl_eval::simulation::{SampleProvenance, StopReason};
 
         with_closed_subject(2, |subject, instance| {
-            let cancel = Cancel::new();
+            let cancel = filament_exact::Cancel::new();
+            let root = crate::exec_fixture::Root::with_cancel(&cancel);
+            let exec = root.exec();
             let [execution]: [ClosedExecution; 1] = fsl_eval::hyper::closed_executions(
                 &subject.system,
                 2,
@@ -1616,7 +1558,7 @@ mod identity_halt_tests {
                         over: vec![instance.clone()],
                     },
                     &ModelCheckLimits::default(),
-                    &cancel,
+                    &exec,
                 )
             };
             assert!(matches!(
@@ -1646,9 +1588,11 @@ mod identity_halt_tests {
     /// Target 3 is unreachable at the horizon.
     #[test]
     #[trace("FR-170-AC-12")]
-    fn closed_trap_charges_prefixes_and_preserves_the_callers_cancel() {
+    fn closed_trap_stops_at_its_limits_and_a_cancel_is_a_stop() {
         with_closed_subject(3, |subject, instance| {
-            let cancel = Cancel::new();
+            let cancel = filament_exact::Cancel::new();
+            let root = crate::exec_fixture::Root::with_cancel(&cancel);
+            let exec = root.exec();
             let evidence: GraphEvidence = GraphEvidence::Trap {
                 stem: ModelPath {
                     initial: 0,
@@ -1657,7 +1601,7 @@ mod identity_halt_tests {
                 closure: TrapClosure::Product,
                 over: vec![instance],
             };
-            let run = |states, edges, cancel: &Cancel| {
+            let run = |states, edges| {
                 let limits = ModelCheckLimits {
                     limits: fsl_eval::simulation::ExplorationLimits {
                         max_states: states,
@@ -1666,9 +1610,9 @@ mod identity_halt_tests {
                     max_automaton_states: 0,
                     ..Default::default()
                 };
-                subject.replay(None, &evidence, &limits, cancel)
+                subject.replay(None, &evidence, &limits, &exec)
             };
-            let replayed = run(3, 2, &cancel).unwrap();
+            let replayed = run(3, 2).unwrap();
             assert!(
                 matches!(replayed.settlement, GraphReplaySettlement::Reproduced),
                 "{replayed:?}"
@@ -1678,7 +1622,7 @@ mod identity_halt_tests {
                 (1, 2, ModelCheckLimit::MaxStates),
                 (3, 1, ModelCheckLimit::MaxTransitions),
             ] {
-                let replayed = run(states, edges, &cancel).unwrap();
+                let replayed = run(states, edges).unwrap();
                 assert!(
                     matches!(replayed.settlement, GraphReplaySettlement::Stopped(ReachedLimit {limit, value:1}) if limit == expected),
                     "{replayed:?}"
@@ -1686,15 +1630,40 @@ mod identity_halt_tests {
             }
             cancel.cancel(filament_exact::CancelCause::Requested);
             assert!(matches!(
-                run(3, 2, &cancel),
-                Err(ReplayRefusal::Cancelled(
-                    filament_exact::CancelCause::Requested
-                ))
+                run(3, 2),
+                Err(ReplayRefusal::Stopped(record)) if record.cause == fsl_foundation::stop_record::StopCause::Cancelled
             ));
             assert_eq!(
                 cancel.tripped(),
                 Some(filament_exact::CancelCause::Requested)
             );
+        });
+    }
+
+    /// A deadline observed by the route's context stops the replay; it is
+    /// neither a reproduced verdict nor an invalid trace.
+    #[test]
+    #[trace("FR-170-AC-12", "FR-255-AC-1")]
+    fn a_deadline_stops_a_replay_entry_instead_of_settling_it() {
+        with_closed_subject(3, |subject, instance| {
+            let cancel = filament_exact::Cancel::new();
+            let root = crate::exec_fixture::Root::with_cancel(&cancel);
+            let exec = root.exec();
+            cancel.cancel(filament_exact::CancelCause::Deadline);
+            let evidence: GraphEvidence = GraphEvidence::Trap {
+                stem: ModelPath {
+                    initial: 0,
+                    steps: Vec::new(),
+                },
+                closure: TrapClosure::Product,
+                over: vec![instance],
+            };
+            let result = subject.replay(None, &evidence, &ModelCheckLimits::default(), &exec);
+            assert!(matches!(
+                result,
+                Err(ReplayRefusal::Stopped(record))
+                    if record.cause == fsl_foundation::stop_record::StopCause::Deadline
+            ));
         });
     }
 
@@ -1705,7 +1674,6 @@ mod identity_halt_tests {
         let Err(ReplayRefusal::ModelTrace(refusal)) = graph_halt_result(
             HyperProductHalt::Encoding(EncodingRefusal::Limit(limit.clone())),
             1,
-            fsl_replay_base::test_support::scalar_limits(),
         ) else {
             panic!("the graph halt must refuse with the typed identity limit");
         };

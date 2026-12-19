@@ -37,11 +37,11 @@ fn slots(
 }
 
 /// A different value in each component exposes a swapped or default component
-/// assignment. Compare every admitted charge, including its ordering.
-/// Covers only AC-17's atom value/charge portion, not analysis or certificates.
+/// assignment.
+/// Covers only AC-17's atom value portion, not analysis or certificates.
 #[trace("TC-2958", "FR-940-AC-17", "FR-487-AC-3")]
 #[test]
-fn package_hyper_atom_has_source_values_and_complete_charge_logs() {
+fn package_hyper_atom_has_source_values() {
     let (ws, handoff, mut budget) = handoff_of("package-hyper-atom", ASYMMETRIC);
     let bare = BarePackage::new(&handoff.admitted)
         .with_supply(
@@ -70,15 +70,15 @@ fn package_hyper_atom_has_source_values_and_complete_charge_logs() {
     for (left, right, expected) in [(0, 3, false), (3, 0, true), (0, 2, true), (3, 3, false)] {
         let environments = [objects(&handoff, left), objects(&handoff, right)];
         let components = [&environments[0], &environments[1]];
-        let mut source_meter = Meter::new(UNLIMITED);
-        let mut bare_meter = Meter::new(UNLIMITED);
+        let root = TestRoot::new();
+        let exec = root.exec();
         let source_result = source_package
             .evaluate_hyper_holds(
                 &source,
                 atom(&source),
                 slots(&source, &components),
                 &components,
-                &mut source_meter,
+                &exec,
             )
             .expect("source atom");
         let bare_result = bare
@@ -87,7 +87,7 @@ fn package_hyper_atom_has_source_values_and_complete_charge_logs() {
                 atom(&rebuilt),
                 slots(&rebuilt, &components),
                 &components,
-                &mut bare_meter,
+                &exec,
             )
             .expect("package atom");
         assert_eq!(
@@ -96,65 +96,15 @@ fn package_hyper_atom_has_source_values_and_complete_charge_logs() {
             "source ({left}, {right})"
         );
         assert_eq!(boolean(&bare_result), expected, "package ({left}, {right})");
-        assert!(!source_meter.admitted_charges().is_empty());
-        assert!(!source_meter.charge_log_truncated());
-        assert!(!bare_meter.charge_log_truncated());
-        assert_eq!(
-            bare_meter.admitted_charges(),
-            source_meter.admitted_charges(),
-            "complete ordered charge log at ({left}, {right})"
-        );
-        for bound in [
-            0,
-            source_meter
-                .consumed(LimitKind::WorkUnits)
-                .saturating_sub(1),
-        ] {
-            let limits = ScalarLimits {
-                work_units: bound,
-                ..UNLIMITED
-            };
-            let mut source_meter = Meter::new(limits);
-            let mut bare_meter = Meter::new(limits);
-            let source_result = source_package
-                .evaluate_hyper_holds(
-                    &source,
-                    atom(&source),
-                    slots(&source, &components),
-                    &components,
-                    &mut source_meter,
-                )
-                .expect("bounded source atom");
-            let bare_result = bare
-                .evaluate_hyper_holds(
-                    &rebuilt,
-                    atom(&rebuilt),
-                    slots(&rebuilt, &components),
-                    &components,
-                    &mut bare_meter,
-                )
-                .expect("bounded package atom");
-            assert!(matches!(
-                source_result.outcome,
-                filament_eval::FamilyOutcome::Evaluated(filament_exact::Outcome::Incomplete(_))
-            ));
-            assert_eq!(outcome(&bare_result), outcome(&source_result));
-            assert_eq!(
-                bare_meter.admitted_charges(),
-                source_meter.admitted_charges()
-            );
-            assert!(!bare_meter.charge_log_truncated());
-            assert!(!source_meter.charge_log_truncated());
-        }
     }
 }
 
-/// An absent slot retains the model evaluator's absent-object outcome and
-/// exact charge sequence independently in either component.
-/// Covers only AC-17's atom outcome/charge portion, not request parity.
+/// An absent slot retains the model evaluator's absent-object outcome
+/// independently in either component.
+/// Covers only AC-17's atom outcome portion, not request parity.
 #[trace("TC-2958", "FR-940-AC-17")]
 #[test]
-fn package_hyper_atom_preserves_absent_object_outcomes_and_charges() {
+fn package_hyper_atom_preserves_absent_object_outcomes() {
     let (_ws, handoff, mut budget) = handoff_of("package-hyper-absent", ASYMMETRIC);
     let bare = BarePackage::new(&handoff.admitted)
         .with_supply(
@@ -204,15 +154,15 @@ fn package_hyper_atom_preserves_absent_object_outcomes_and_charges() {
                 })
                 .collect()
         };
-        let mut source_meter = Meter::new(UNLIMITED);
-        let mut bare_meter = Meter::new(UNLIMITED);
+        let root = TestRoot::new();
+        let exec = root.exec();
         let source_result = source_package
             .evaluate_hyper_holds(
                 &source,
                 atom(&source),
                 bindings(&source),
                 &components,
-                &mut source_meter,
+                &exec,
             )
             .expect("source absent atom");
         let bare_result = bare
@@ -221,7 +171,7 @@ fn package_hyper_atom_preserves_absent_object_outcomes_and_charges() {
                 atom(&rebuilt),
                 bindings(&rebuilt),
                 &components,
-                &mut bare_meter,
+                &exec,
             )
             .expect("package absent atom");
         assert!(matches!(
@@ -231,20 +181,13 @@ fn package_hyper_atom_preserves_absent_object_outcomes_and_charges() {
             ))
         ));
         assert_eq!(outcome(&bare_result), outcome(&source_result));
-        assert_eq!(source_meter.admitted_charges().is_empty(), missing == 0);
-        assert_eq!(
-            bare_meter.admitted_charges(),
-            source_meter.admitted_charges()
-        );
-        assert!(!bare_meter.charge_log_truncated());
-        assert!(!source_meter.charge_log_truncated());
     }
 }
 
 /// Invalid slot and component vector lengths fail before evaluating any node.
 #[trace("TC-2958", "FR-487-AC-3")]
 #[test]
-fn package_hyper_atom_refuses_wrong_binding_shapes_without_charges() {
+fn package_hyper_atom_refuses_wrong_binding_shapes() {
     let (_ws, handoff, mut budget) = handoff_of("package-hyper-shape", ASYMMETRIC);
     let bare = BarePackage::new(&handoff.admitted)
         .with_supply(
@@ -274,14 +217,18 @@ fn package_hyper_atom_refuses_wrong_binding_shapes_without_charges() {
             vec![&environment],
         ),
     ] {
-        let mut meter = Meter::new(UNLIMITED);
-        let result =
-            bare.evaluate_hyper_holds(&rebuilt, atom(&rebuilt), bindings, &components, &mut meter);
+        let root = TestRoot::new();
+        let result = bare.evaluate_hyper_holds(
+            &rebuilt,
+            atom(&rebuilt),
+            bindings,
+            &components,
+            &root.exec(),
+        );
         assert!(
             matches!(result, Err(filament_eval::CallFailure::Fault(_))),
             "{result:?}"
         );
-        assert!(meter.admitted_charges().is_empty());
     }
     assert!(matches!(bare.project_hyper_holds(claim, usize::MAX),
         Err(fsl_package::BareClauseRefusal::Selection(fsl_package::BareSelectionFailure::Slot(
@@ -293,7 +240,7 @@ fn package_hyper_atom_refuses_wrong_binding_shapes_without_charges() {
 /// This covers the atom portion of AC-17, not its analysis/certificate path.
 #[trace("FR-940-AC-17", "FR-488-AC-16", "FR-487-AC-9")]
 #[test]
-fn package_hyper_local_aliases_preserve_component_values_and_complete_charges() {
+fn package_hyper_local_aliases_preserve_component_values() {
     let document = include_bytes!("../../../../examples/config-version/model.semantic-ir.json");
     let packages = fsl_model_intake::package_input([document.as_slice()])
         .expect("the ConfigVersion model admits");
@@ -410,15 +357,15 @@ fn package_hyper_local_aliases_preserve_component_values_and_complete_charges() 
                         })
                         .collect()
                 };
-                let mut source_meter = Meter::new(UNLIMITED);
-                let mut bare_meter = Meter::new(UNLIMITED);
+                let root = TestRoot::new();
+                let exec = root.exec();
                 let source_result = package
                     .evaluate_hyper_holds(
                         &source_clause,
                         atom(&source_clause),
                         bindings(&source_clause),
                         &components,
-                        &mut source_meter,
+                        &exec,
                     )
                     .expect("source Linked atom");
                 let bare_result = bare
@@ -427,7 +374,7 @@ fn package_hyper_local_aliases_preserve_component_values_and_complete_charges() 
                         atom(&rebuilt),
                         bindings(&rebuilt),
                         &components,
-                        &mut bare_meter,
+                        &exec,
                     )
                     .expect("package Linked atom");
                 assert_eq!(
@@ -436,14 +383,6 @@ fn package_hyper_local_aliases_preserve_component_values_and_complete_charges() 
                     "source @{trace}: {alias}"
                 );
                 assert_eq!(boolean(&bare_result), expected, "package @{trace}: {alias}");
-                assert!(!source_meter.admitted_charges().is_empty());
-                assert!(!source_meter.charge_log_truncated());
-                assert!(!bare_meter.charge_log_truncated());
-                assert_eq!(
-                    source_meter.admitted_charges(),
-                    bare_meter.admitted_charges(),
-                    "@{trace}: {alias}"
-                );
             }
         }
     }

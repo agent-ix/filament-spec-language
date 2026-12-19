@@ -4,6 +4,7 @@ use crate::execute::recompile::{compile_unit, request_limits, Recompiled, SpineU
 use crate::execute::ReplayRefusal;
 use crate::spine::compile::{CompileRequest, CompileUnit};
 use crate::spine::{self, EmittedUnit};
+use fsl_foundation::exec::Exec;
 use fsl_replay_spine::spine::DependencyInputExt as _;
 use fsl_replay_spine::spine::SourceWriter;
 use fsl_semantics::library::LibraryName;
@@ -21,8 +22,9 @@ use fsl_semantics::library::LibraryName;
 /// reader limit.
 pub fn compile_package<W: SourceWriter>(
     request: CompileRequest<'_>,
+    exec: &Exec<'_>,
 ) -> Result<EmittedUnit, ReplayRefusal> {
-    Ok(recompile_request::<W>(request)?.emitted)
+    Ok(recompile_request::<W>(request, exec)?.emitted)
 }
 
 /// The one compile [`compile_package`] and the admission facade both
@@ -30,12 +32,14 @@ pub fn compile_package<W: SourceWriter>(
 #[doc(hidden)]
 pub fn recompile_request<W: SourceWriter>(
     request: CompileRequest<'_>,
+    exec: &Exec<'_>,
 ) -> Result<Recompiled, ReplayRefusal> {
     with_inputs(request, |inputs| {
         compile_unit(
             inputs,
             |subject, options| spine::check_for_continuation::<W>(subject, options, None),
             spine::package_with_temporal_selections::<W>,
+            exec,
         )
     })
 }
@@ -60,11 +64,7 @@ fn with_inputs(
         limits,
         replay_limits,
     } = request;
-    let limits = request_limits(
-        &limits,
-        crate::limits::AccountingLimits::default().0,
-        replay_limits,
-    )?;
+    let limits = request_limits(&limits, replay_limits)?;
     dependencies
         .check_unit_owner(&source)
         .map_err(ReplayRefusal::DependencyInput)?;
@@ -92,8 +92,10 @@ pub(crate) mod fixtures {
     use fsl_replay_spine::spine::source_fixture::{fixture_continuation, fixture_package};
 
     pub(crate) fn compile(request: CompileRequest<'_>) -> Result<Recompiled, ReplayRefusal> {
+        let root = crate::exec_fixture::Root::new();
+        let exec = root.exec();
         with_inputs(request, |inputs| {
-            compile_unit(inputs, fixture_continuation, fixture_package)
+            compile_unit(inputs, fixture_continuation, fixture_package, &exec)
         })
     }
 
@@ -102,5 +104,4 @@ pub(crate) mod fixtures {
     ) -> Result<EmittedUnit, ReplayRefusal> {
         Ok(compile(request)?.emitted)
     }
-
 }

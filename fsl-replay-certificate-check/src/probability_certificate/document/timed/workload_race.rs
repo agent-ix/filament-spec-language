@@ -18,7 +18,7 @@ pub(super) fn push_branch<S>(
     build: impl FnOnce() -> Result<(Rational, S), ProbabilityDocumentError>,
 ) -> Result<(), ProbabilityDocumentError> {
     if let Some(work) = work {
-        charge_work(work.meter, work.cancel, 1)?;
+        poll(work.exec)?;
         reserve_storage(work.storage, size_of::<(Rational, S)>(), work.limits)?;
         let branch = build()?;
         check_scalar(&branch.0, work.limits)?;
@@ -50,7 +50,7 @@ pub(super) fn admit_tie(
     draws: &[u64],
     least: u64,
 ) -> Result<(), ProbabilityDocumentError> {
-    charge_work(work.meter, work.cancel, 1)?;
+    poll(work.exec)?;
     let width = draws.iter().filter(|&&delay| delay == least).count();
     reserve_storage(
         work.storage,
@@ -80,7 +80,7 @@ fn admit_draw<T>(
     remaining: usize,
     width: usize,
 ) -> Result<(), ProbabilityDocumentError> {
-    charge_work(work.meter, work.cancel, 1)?;
+    poll(work.exec)?;
     let bytes = if remaining == 0 {
         size_of::<Order<T>>().saturating_add(width.saturating_mul(size_of::<T>()))
     } else {
@@ -222,7 +222,7 @@ pub(super) fn joint_draws(
         for (prefix, weight) in &joint {
             for (delay, share) in support {
                 if given_mean {
-                    charge_work(work.meter, work.cancel, 1)?;
+                    poll(work.exec)?;
                     let bytes = size_of::<(Vec<u64>, Rational)>().saturating_add(
                         prefix
                             .len()
@@ -231,8 +231,6 @@ pub(super) fn joint_draws(
                     );
                     reserve_storage(work.storage, bytes, work.limits)?;
                     check_scalar(share, work.limits)?;
-                } else {
-                    poll(work.cancel)?;
                 }
                 let mut draws = prefix.clone();
                 draws.push(*delay);
@@ -252,7 +250,7 @@ pub(super) fn joint_draws(
 mod tests {
     use super::*;
     use crate::probability_certificate::document::tests::limits;
-    use filament_exact::{ChargePoint, Incomplete, LimitKind, Meter};
+    use crate::exec_fixture::Root;
     use ix_trace_rs::trace;
 
     fn equal_weights(width: usize) -> Vec<Weighted> {
@@ -274,19 +272,18 @@ mod tests {
 
     #[trace("FR-921-AC-29")]
     #[test]
-    fn a_funded_tie_cannot_build_an_unpaid_fourth_post() {
+    fn a_reserved_tie_cannot_build_an_unreserved_fourth_post() {
         let tied = equal_weights(2);
         let run = |bytes| {
             let mut limits = limits();
             limits.storage_bytes = bytes;
-            let cancel = Cancel::new();
-            let mut meter = Meter::new(limits.accounting).with_cancel(cancel.clone());
+            let root = Root::new();
+            let exec = root.exec();
             let mut storage = 37;
             let mut work = window::Arithmetic {
-                meter: &mut meter,
+                exec: &exec,
                 storage: &mut storage,
                 limits,
-                cancel: &cancel,
             };
             admit_tie(&mut work, &[1, 1], 1).expect("fund the tied identities");
             let mut out = Vec::new();
@@ -343,16 +340,14 @@ mod tests {
 
     #[trace("FR-921-AC-29")]
     #[test]
-    fn eight_way_tie_funds_each_order_before_retaining_it() {
+    fn eight_way_tie_reserves_each_order_before_retaining_it() {
         let tied = equal_weights(8);
-        let run = |units, bytes| {
+        let run = |edges, bytes| {
             let mut limits = limits();
-            limits.edges = 40_320;
-            limits.accounting.work_units = units;
+            limits.edges = edges;
             limits.storage_bytes = bytes;
-            let cancel = Cancel::new();
-            let mut meter = Meter::new(limits.accounting).with_cancel(cancel.clone());
-            charge_work(&mut meter, &cancel, 1).expect("caller work prefix");
+            let root = Root::new();
+            let exec = root.exec();
             let mut storage = 37;
             let mut out = Vec::new();
             let stop = orders(
@@ -362,10 +357,9 @@ mod tests {
                 &mut out,
                 limits.edges,
                 Some(&mut window::Arithmetic {
-                    meter: &mut meter,
+                    exec: &exec,
                     storage: &mut storage,
                     limits,
-                    cancel: &cancel,
                 }),
                 |i| i,
             )
@@ -373,32 +367,25 @@ mod tests {
             (stop, storage, out.len())
         };
 
-        // The caller and eight frames fit. The first complete permutation
-        // needs one more unit, before even one output prefix can be copied.
-        let (stop, frames, retained) = run(9, limits().storage_bytes);
-        assert_eq!(retained, 0);
-        let ProbabilityDocumentError::Accounting(cause) = stop else {
-            panic!("expected an unpaid order, got {stop:?}");
-        };
-        assert_eq!(
-            *cause,
-            Incomplete {
-                limit_kind: LimitKind::WorkUnits,
-                limit: 9,
-                consumed: 9,
-                next_charge: Integer::from(1_u64),
-                charge_point: ChargePoint::GraphEdge,
-            }
-        );
-        let first = frames
-            + u64::try_from(size_of::<Order<usize>>() + size_of::<[usize; 8]>())
-                .expect("small order");
-        let (stop, consumed, retained) = run(10, first - 1);
-        assert_eq!((consumed, retained), (frames, 0));
-        assert!(matches!(stop, ProbabilityDocumentError::Limit {
-            limit: ProbabilityDocumentLimit::StorageBytes, bound, actual
-        } if bound == first - 1 && actual == first));
-        let (_, consumed, retained) = run(10, first);
-        assert_eq!((consumed, retained), (first, 1));
+        // Every retained order was reserved first: the storage held when the
+        // bound refuses the next reservation covers each retained order, and a
+        // larger bound retains more.
+        let order = u64::try_from(size_of::<Order<usize>>() + size_of::<[usize; 8]>())
+            .expect("small order");
+        let mut previous = 0;
+        for bound in [10_000_u64, 100_000, 1_000_000] {
+            let (stop, held, retained) = run(40_320, bound);
+            assert!(matches!(stop, ProbabilityDocumentError::Limit {
+                limit: ProbabilityDocumentLimit::StorageBytes, bound: offered, actual
+            } if offered == bound && actual > bound));
+            assert!(held <= bound);
+            assert!(retained >= previous);
+            assert!(
+                u64::try_from(retained).expect("small count") * order <= held - 37,
+                "a retained order is paid before it is kept"
+            );
+            previous = retained;
+        }
+        assert!(previous > 0);
     }
 }

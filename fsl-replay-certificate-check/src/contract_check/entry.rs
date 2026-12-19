@@ -4,6 +4,7 @@
 use filament_contract_model::CheckedOccurrenceRole;
 use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::simulation::model::{ModelSystem, PackageModelInput};
+use fsl_foundation::exec::Exec;
 use fsl_package_base::CheckedPackage;
 use fsl_package_read::analysis_view::AnalysisView;
 use fsl_semantics::model::observation::DocumentRef;
@@ -41,8 +42,9 @@ pub(super) fn selection(error: ContractSelection) -> ContractRefusal {
 pub fn replay_contract_counterexample(
     request: &ContractReplayRequest<'_>,
     counterexample: &ContractCounterexample,
+    exec: &Exec<'_>,
 ) -> Result<Option<ReproducedContractViolation>, ContractRefusal> {
-    with_target(request, |target| {
+    with_target(request, exec, |target| {
         contract_target_replay(target, counterexample)
     })
 }
@@ -57,11 +59,12 @@ pub fn replay_contract_counterexample(
 pub fn read_contract_counterexample_document(
     request: &ContractReplayRequest<'_>,
     document: &ContractCounterexampleDocument,
+    exec: &Exec<'_>,
 ) -> Result<ReadDocument, ContractRefusal> {
     if document.bound {
         return Ok(ReadDocument::ReplayRefused);
     }
-    with_target(request, |target| {
+    with_target(request, exec, |target| {
         contract_target_read_document(target, document)
     })
 }
@@ -99,11 +102,12 @@ impl Simulation<'_> {
 #[implements("FR-1051-AC-4")]
 fn with_target<R>(
     request: &ContractReplayRequest<'_>,
+    exec: &Exec<'_>,
     read: impl FnOnce(&ContractTargetData<'_, '_>) -> Result<R, super::ContractCheckError>,
 ) -> Result<R, ContractRefusal> {
     match request.subject.package {
         SubjectPackage::Source { package, .. } => {
-            let claim = select_contract(package, &request.claim).map_err(selection)?;
+            let claim = select_contract(package, &request.claim, exec).map_err(selection)?;
             if let Some(reason) = contract_claim_refusal(&claim) {
                 return Err(ContractRefusal::Unsupported(claim.form, reason));
             }
@@ -144,7 +148,7 @@ fn with_target<R>(
                 .map_err(ContractRefusal::Fault)?
                 .map_err(|reason| {
                     ContractRefusal::Unsupported(
-                        select_contract(package, &request.claim)
+                        select_contract(package, &request.claim, exec)
                             .map(|claim| claim.form)
                             .unwrap_or(ContractForm::Clause),
                         reason,
@@ -152,7 +156,7 @@ fn with_target<R>(
                 })?;
             read(&target).map_err(ContractRefusal::from)
         }
-        SubjectPackage::Package(owner) => with_package(request, owner, read),
+        SubjectPackage::Package(owner) => with_package(request, owner, exec, read),
     }
 }
 
@@ -162,6 +166,7 @@ fn with_target<R>(
 fn with_package<R>(
     request: &ContractReplayRequest<'_>,
     owner: &PackageModelInput<'_>,
+    exec: &Exec<'_>,
     read: impl FnOnce(&ContractTargetData<'_, '_>) -> Result<R, super::ContractCheckError>,
 ) -> Result<R, ContractRefusal> {
     let package = owner.package();
@@ -190,7 +195,7 @@ fn with_package<R>(
     let view = package
         .operation_contract_refinement_view(&declaration.node_id)
         .map_err(|_| fault("package-simulation-refinement-is-readable"))?;
-    let refinement = read_package_refinement(view, package, owner, crate::OpenArgumentRows::Admit)
+    let refinement = read_package_refinement(view, package, owner, crate::OpenArgumentRows::Admit, exec)
         .map_err(|_| fault("package-simulation-refinement-is-readable"))?;
     let ordinal = usize::try_from(request.claim.origin().ordinal())
         .map_err(|_| fault("package-simulation-ordinal-is-in-range"))?;

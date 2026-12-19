@@ -6,7 +6,7 @@ use fsl_replay_base::request::{ReplayPackage, StateEnvironment};
 use fsl_replay_certificate_check::request::decoder::ReplayRequestWire;
 use fsl_replay_base::target::RequestTargetWire;
 use fsl_replay_base::result::ReplaySource;
-use filament_exact::{Identifier, ScalarLimits};
+use filament_exact::{Identifier, NodeKey, PathSegment, Stop, ValueLimits};
 use filament_semantic_value::value_path::ObservationIdentity;
 use fsl_foundation::QualifiedName;
 use std::collections::BTreeMap;
@@ -21,8 +21,8 @@ pub(crate) fn raw_package_descriptor(name: &str, sources: &[SourceRefWire]) -> R
     ReplayPackage::read(&bytes, u64::MAX).unwrap()
 }
 
-fn scalar_limits(seed: u64) -> ScalarLimits {
-    ScalarLimits {
+fn value_limits(seed: u64) -> ValueLimits {
+    ValueLimits {
         integer_bits: seed,
         decimal_digits: seed,
         scale_expansion: seed,
@@ -31,10 +31,21 @@ fn scalar_limits(seed: u64) -> ScalarLimits {
         normalized_scalars: seed,
         unit_edges: seed,
         value_occurrences: seed,
-        work_units: seed,
-        result_units: seed,
-        projection_bytes: seed,
     }
+}
+
+/// A fixture identifier admitted under the fixture root's limits.
+pub(crate) fn ident(text: &str) -> Result<Identifier, Stop> {
+    let root = crate::exec_fixture::Root::new();
+    let exec = root.exec();
+    Identifier::construct(text.to_owned(), exec.bounds(), exec.storage().budget())
+}
+
+/// A fixture node key admitted under the fixture root's limits.
+pub(crate) fn node_key(package: &str, path: Vec<PathSegment>, ordinal: u64) -> Result<NodeKey, Stop> {
+    let root = crate::exec_fixture::Root::new();
+    let exec = root.exec();
+    NodeKey::construct(package.to_owned(), path, ordinal, exec.bounds(), exec.storage().budget())
 }
 
 fn stage_limits(seed: u64) -> BTreeMap<String, u64> {
@@ -67,14 +78,14 @@ pub(crate) fn wire(stage_seed: u64) -> ReplayRequestWire {
         dependencies: Vec::new(),
         replay_target: RequestTargetWire::function(
             QualifiedName::new(vec![
-                Identifier::new("module").unwrap(),
-                Identifier::new("f").unwrap(),
+                ident("module").unwrap(),
+                ident("f").unwrap(),
             ])
             .unwrap(),
             fsl_replay_base::target::test_key(),
         ),
         source: ReplaySource::Input(vec![fsl_replay_base::witness::CanonicalAssignment {
-            parameter: filament_exact::NodeKey::new(
+            parameter: node_key(
                 "fixture",
                 vec![filament_exact::PathSegment::Text("node".into())],
                 9,
@@ -88,7 +99,7 @@ pub(crate) fn wire(stage_seed: u64) -> ReplayRequestWire {
         obligation_identity: fsl_package_base::ObligationIdentity::new(fsl_replay_base::test_support::fixture_node(1), None, 0),
         backend: "kani-backend-1".to_owned(),
         state_environment: StateEnvironment::new(vec![("x".to_owned(), "1".to_owned())]),
-        accounting_limits: scalar_limits(128),
+        accounting_limits: value_limits(128),
         stage_limits: stage_limits(stage_seed),
         supplied_limits: None,
         object_environment: None,

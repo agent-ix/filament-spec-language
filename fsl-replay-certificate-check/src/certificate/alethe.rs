@@ -854,7 +854,7 @@ pub(crate) enum Reading {
     Read(Proof),
     /// The proof is not a sequence of well-formed Alethe commands.
     Malformed,
-    /// A charge was refused, and the read stopped.
+    /// A count was refused, and the read stopped.
     Stopped,
 }
 
@@ -916,7 +916,7 @@ fn anchor_arguments(value: Option<&Sexpr>, names: &mut Names) -> Option<Vec<Entr
 }
 
 /// Read `bytes` as an Alethe proof of `query`, numbering its commands.
-/// `charge` is called with the edge count of each command (one, plus one per
+/// `admit` is called with the edge count of each command (one, plus one per
 /// `:premises` and `:discharge` entry) before the command is read, and stops
 /// the read when it returns `false`.
 /// `#[string_edge]`: reads the Alethe proof's command keywords and attributes.
@@ -924,7 +924,7 @@ fn anchor_arguments(value: Option<&Sexpr>, names: &mut Names) -> Option<Vec<Entr
 pub(crate) fn read_proof(
     bytes: &[u8],
     query: &Query,
-    charge: &mut dyn FnMut(u64) -> bool,
+    admit: &mut dyn FnMut(u64) -> bool,
 ) -> Reading {
     let Ok(text) = std::str::from_utf8(bytes) else {
         return Reading::Malformed;
@@ -959,7 +959,7 @@ pub(crate) fn read_proof(
             },
             _ => 1,
         };
-        if !charge(cost) {
+        if !admit(cost) {
             return Reading::Stopped;
         }
         match (&**head, &items[1..]) {
@@ -1306,9 +1306,9 @@ impl Proof {
     pub(crate) fn invalid_step(
         &self,
         query: &Query,
-        charge: &mut impl FnMut(u64) -> bool,
+        admit: &mut impl FnMut(u64) -> bool,
     ) -> Result<Option<u64>, ()> {
-        self.first(query, Check::Fails, charge)
+        self.first(query, Check::Fails, admit)
     }
 
     /// FR-314's last-command rule: the index of a last command that does
@@ -1324,9 +1324,9 @@ impl Proof {
     pub(crate) fn outcome(
         &self,
         query: &Query,
-        charge: &mut impl FnMut(u64) -> bool,
+        admit: &mut impl FnMut(u64) -> bool,
     ) -> Result<ProofOutcome, ()> {
-        match self.first(query, Check::Undecided, charge)? {
+        match self.first(query, Check::Undecided, admit)? {
             Some(step) => Ok(ProofOutcome::Unverifiable { step }),
             None => Ok(ProofOutcome::Refutes),
         }
@@ -1336,10 +1336,10 @@ impl Proof {
         &self,
         query: &Query,
         wanted: Check,
-        charge: &mut impl FnMut(u64) -> bool,
+        admit: &mut impl FnMut(u64) -> bool,
     ) -> Result<Option<u64>, ()> {
         for (command, index) in self.commands.iter().zip(0_u64..) {
-            if command.judge(query, charge)? == wanted {
+            if command.judge(query, admit)? == wanted {
                 return Ok(Some(index));
             }
         }
@@ -1365,15 +1365,15 @@ type Polynomial = std::collections::BTreeMap<Vec<Rc<Term>>, Integer>;
 fn polynomial_equality(
     term: &Term,
     query: &Query,
-    charge: &mut impl FnMut(u64) -> bool,
+    admit: &mut impl FnMut(u64) -> bool,
 ) -> Result<Option<(Polynomial, Polynomial)>, ()> {
     let Some([left, right]) = term.args_of("=").and_then(two) else {
         return Ok(None);
     };
-    let Some(left_poly) = polynomial(left, query, charge)? else {
+    let Some(left_poly) = polynomial(left, query, admit)? else {
         return Ok(None);
     };
-    let Some(right_poly) = polynomial(right, query, charge)? else {
+    let Some(right_poly) = polynomial(right, query, admit)? else {
         return Ok(None);
     };
     Ok(Some((left_poly, right_poly)))
@@ -1383,7 +1383,7 @@ fn polynomial_rule(
     step: &Step,
     rule: Rule,
     query: &Query,
-    charge: &mut impl FnMut(u64) -> bool,
+    admit: &mut impl FnMut(u64) -> bool,
 ) -> Result<Check, ()> {
     let clause = match step.clause.as_slice() {
         [literal] => literal,
@@ -1399,7 +1399,7 @@ fn polynomial_rule(
         if equality_arguments.len() != 2 {
             return Ok(Check::Fails);
         }
-        let Some((left, right)) = polynomial_equality(clause, query, charge)? else {
+        let Some((left, right)) = polynomial_equality(clause, query, admit)? else {
             return Ok(Check::Undecided);
         };
         (left, right)
@@ -1408,20 +1408,20 @@ fn polynomial_rule(
             return Ok(Check::Undecided);
         }
         let Some((premise_left, premise_right)) =
-            polynomial_equality(&step.premises[0][0], query, charge)?
+            polynomial_equality(&step.premises[0][0], query, admit)?
         else {
             return Ok(Check::Undecided);
         };
-        if !polynomial_equal(&premise_left, &premise_right, charge)? {
+        if !polynomial_equal(&premise_left, &premise_right, admit)? {
             return Ok(Check::Fails);
         }
         let Some((left_op, left, right_op, right)) =
-            relation_polynomial(step.poly_relations.as_ref(), query, charge)?
+            relation_polynomial(step.poly_relations.as_ref(), query, admit)?
         else {
             return Ok(Check::Undecided);
         };
-        if relation_scale(&premise_left, &left, charge)?.is_none()
-            || relation_scale(&premise_right, &right, charge)?.is_none()
+        if relation_scale(&premise_left, &left, admit)?.is_none()
+            || relation_scale(&premise_right, &right, admit)?.is_none()
         {
             return Ok(Check::Fails);
         }
@@ -1434,21 +1434,21 @@ fn polynomial_rule(
                     | (AtomRelation::Ge, AtomRelation::Le)
             );
             return Ok(
-                if reversed && relation_scale(&left, &right, charge)? == Some(false) {
+                if reversed && relation_scale(&left, &right, admit)? == Some(false) {
                     Check::Undecided
                 } else {
                     Check::Fails
                 },
             );
         }
-        return Ok(match relation_scale(&left, &right, charge)? {
+        return Ok(match relation_scale(&left, &right, admit)? {
             Some(true) => Check::Holds,
             Some(false) if left_op == AtomRelation::Eq => Check::Undecided,
             Some(false) => Check::Fails,
             None => Check::Fails,
         });
     };
-    Ok(if polynomial_equal(&left, &right, charge)? {
+    Ok(if polynomial_equal(&left, &right, admit)? {
         Check::Holds
     } else {
         Check::Fails
@@ -1534,7 +1534,7 @@ impl RareRewrite {
 fn relation_polynomial(
     relations: Option<&PolyRelations>,
     query: &Query,
-    charge: &mut impl FnMut(u64) -> bool,
+    admit: &mut impl FnMut(u64) -> bool,
 ) -> Result<Option<(AtomRelation, Polynomial, AtomRelation, Polynomial)>, ()> {
     let Some(relations) = relations else {
         return Ok(None);
@@ -1547,23 +1547,23 @@ fn relation_polynomial(
     };
     let (ll, lr) = &relations.left;
     let (rl, rr) = &relations.right;
-    let Some(mut first) = polynomial(ll, query, charge)? else {
+    let Some(mut first) = polynomial(ll, query, admit)? else {
         return Ok(None);
     };
-    let Some(second) = polynomial(lr, query, charge)? else {
+    let Some(second) = polynomial(lr, query, admit)? else {
         return Ok(None);
     };
-    add_polynomial(&mut first, second, &Integer::from(-1_i64), charge)?;
-    let Some(mut third) = polynomial(rl, query, charge)? else {
+    add_polynomial(&mut first, second, &Integer::from(-1_i64), admit)?;
+    let Some(mut third) = polynomial(rl, query, admit)? else {
         return Ok(None);
     };
-    let Some(fourth) = polynomial(rr, query, charge)? else {
+    let Some(fourth) = polynomial(rr, query, admit)? else {
         return Ok(None);
     };
-    add_polynomial(&mut third, fourth, &Integer::from(-1_i64), charge)?;
+    add_polynomial(&mut third, fourth, &Integer::from(-1_i64), admit)?;
     if left_op == AtomRelation::Eq {
-        first = canonical_equality_difference(first, charge)?;
-        third = canonical_equality_difference(third, charge)?;
+        first = canonical_equality_difference(first, admit)?;
+        third = canonical_equality_difference(third, admit)?;
     }
     Ok(Some((left_op, first, right_op, third)))
 }
@@ -1572,7 +1572,7 @@ fn relation_polynomial(
 /// orientation. Choose one exact representative before comparing scales.
 fn canonical_equality_difference(
     polynomial: Polynomial,
-    charge: &mut impl FnMut(u64) -> bool,
+    admit: &mut impl FnMut(u64) -> bool,
 ) -> Result<Polynomial, ()> {
     // Choose the representative whose first coefficient is positive. Both
     // maps have the same keys, so inspect the first coefficient and avoid
@@ -1585,7 +1585,7 @@ fn canonical_equality_difference(
     }
     let mut negative = Polynomial::new();
     for (monomial, coefficient) in polynomial {
-        if !charge(1) {
+        if !admit(1) {
             return Err(());
         }
         negative.insert(monomial, coefficient.neg());
@@ -1599,9 +1599,9 @@ fn canonical_equality_difference(
 fn relation_scale(
     left: &Polynomial,
     right: &Polynomial,
-    charge: &mut impl FnMut(u64) -> bool,
+    admit: &mut impl FnMut(u64) -> bool,
 ) -> Result<Option<bool>, ()> {
-    if !charge(
+    if !admit(
         u64::try_from(left.len().saturating_add(right.len()))
             .unwrap_or(u64::MAX)
             .max(1),
@@ -1635,9 +1635,9 @@ fn relation_scale(
 fn polynomial_equal(
     left: &Polynomial,
     right: &Polynomial,
-    charge: &mut impl FnMut(u64) -> bool,
+    admit: &mut impl FnMut(u64) -> bool,
 ) -> Result<bool, ()> {
-    if !charge(
+    if !admit(
         u64::try_from(left.len().saturating_add(right.len()))
             .unwrap_or(u64::MAX)
             .max(1),
@@ -1651,10 +1651,10 @@ fn add_polynomial(
     into: &mut Polynomial,
     from: Polynomial,
     factor: &Integer,
-    charge: &mut impl FnMut(u64) -> bool,
+    admit: &mut impl FnMut(u64) -> bool,
 ) -> Result<(), ()> {
     for (monomial, coefficient) in from {
-        if !charge(1) {
+        if !admit(1) {
             return Err(());
         }
         let total = into
@@ -1683,7 +1683,7 @@ impl From<bool> for Check {
 
 impl Command {
     /// FR-314's test of one command.
-    fn judge(&self, query: &Query, charge: &mut impl FnMut(u64) -> bool) -> Result<Check, ()> {
+    fn judge(&self, query: &Query, admit: &mut impl FnMut(u64) -> bool) -> Result<Check, ()> {
         if !self.premises_visible {
             return Ok(Check::Fails);
         }
@@ -1698,8 +1698,8 @@ impl Command {
             // A formula the checker cannot type leaves the step at most
             // `Undecided`, still `Fails` when its rule shows it wrong.
             CommandKind::Step(step) => match formulas_sorted(&step.clause, query, &self.context) {
-                Check::Holds => step.judge(&self.context, query, charge)?,
-                Check::Undecided => match step.judge(&self.context, query, charge)? {
+                Check::Holds => step.judge(&self.context, query, admit)?,
+                Check::Undecided => match step.judge(&self.context, query, admit)? {
                     Check::Fails => Check::Fails,
                     Check::Holds | Check::Undecided => Check::Undecided,
                 },
@@ -1725,7 +1725,7 @@ impl Step {
         &self,
         context: &[Entry],
         query: &Query,
-        charge: &mut impl FnMut(u64) -> bool,
+        admit: &mut impl FnMut(u64) -> bool,
     ) -> Result<Check, ()> {
         let Some(rule) = checked_rule(&self.rule) else {
             return Ok(Check::Undecided);
@@ -1734,7 +1734,7 @@ impl Step {
             if self.closes.is_some() {
                 return Ok(Check::Fails);
             }
-            return polynomial_rule(self, rule, query, charge);
+            return polynomial_rule(self, rule, query, admit);
         }
         match rule {
             Rule::RareRewrite | Rule::Evaluate | Rule::AciSimp => {
@@ -1742,9 +1742,9 @@ impl Step {
                     return Ok(Check::Fails);
                 }
                 return match rule {
-                    Rule::RareRewrite => self.rare_rewrite(query, charge),
-                    Rule::Evaluate => self.evaluate(charge),
-                    Rule::AciSimp => self.aci_simp(query, charge),
+                    Rule::RareRewrite => self.rare_rewrite(query, admit),
+                    Rule::Evaluate => self.evaluate(admit),
+                    Rule::AciSimp => self.aci_simp(query, admit),
                     _ => Ok(Check::Undecided),
                 };
             }
@@ -1771,7 +1771,7 @@ impl Step {
         })
     }
 
-    fn charge_work(&self, charge: &mut impl FnMut(u64) -> bool) -> Result<(), ()> {
+    fn admit_work(&self, admit: &mut impl FnMut(u64) -> bool) -> Result<(), ()> {
         let work = self
             .clause
             .iter()
@@ -1779,7 +1779,7 @@ impl Step {
             .map(|term| term_nodes(term))
             .fold(0_u64, u64::saturating_add)
             .max(1);
-        if charge(work) {
+        if admit(work) {
             Ok(())
         } else {
             Err(())
@@ -1806,7 +1806,7 @@ impl Step {
     fn rare_rewrite(
         &self,
         query: &Query,
-        charge: &mut impl FnMut(u64) -> bool,
+        admit: &mut impl FnMut(u64) -> bool,
     ) -> Result<Check, ()> {
         if !self.premises.is_empty() {
             return Ok(Check::Fails);
@@ -1825,7 +1825,7 @@ impl Step {
         {
             return Ok(Check::Undecided);
         }
-        self.charge_work(charge)?;
+        self.admit_work(admit)?;
         let arithmetic_arguments = match (name, arguments) {
             (RareRewrite::ArithElimLt, [value, bound])
             | (RareRewrite::ArithElimLeq, [bound, value])
@@ -1886,11 +1886,11 @@ impl Step {
         Ok(holds.into())
     }
 
-    fn evaluate(&self, charge: &mut impl FnMut(u64) -> bool) -> Result<Check, ()> {
+    fn evaluate(&self, admit: &mut impl FnMut(u64) -> bool) -> Result<Check, ()> {
         if !self.premises.is_empty() || !self.args.is_empty() {
             return Ok(Check::Fails);
         }
-        self.charge_work(charge)?;
+        self.admit_work(admit)?;
         let Some((left, right)) = self.equality() else {
             return Ok(Check::Fails);
         };
@@ -1903,11 +1903,11 @@ impl Step {
         Ok((left == right).into())
     }
 
-    fn aci_simp(&self, query: &Query, charge: &mut impl FnMut(u64) -> bool) -> Result<Check, ()> {
+    fn aci_simp(&self, query: &Query, admit: &mut impl FnMut(u64) -> bool) -> Result<Check, ()> {
         if !self.premises.is_empty() || !self.args.is_empty() {
             return Ok(Check::Fails);
         }
-        self.charge_work(charge)?;
+        self.admit_work(admit)?;
         let Some((left, right)) = self.equality() else {
             return Ok(Check::Fails);
         };

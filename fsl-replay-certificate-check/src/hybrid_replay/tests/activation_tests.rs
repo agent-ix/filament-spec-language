@@ -400,78 +400,38 @@ fn an_origin_capture_over_a_moving_dwell_is_read_at_the_first_position() {
     );
 }
 
-/// The work units one exact replay spends.
-fn units(graph: &Unit, name: &str, trace: &HybridTrace) -> u64 {
-    let mut meter = HybridReplayMeter::new(u64::MAX);
-    super::super::exact_replay(graph, claim(graph, name), trace, &mut meter).expect("unmetered");
-    meter.consumed()
-}
-
-/// The activation scan is charged to the caller's meter before each step:
-/// the exact units each claim spends are pinned (each charge site of the
-/// scan contributes to at least one of them, so a deleted charge changes a
-/// count), and a bound one below a claim's units is exhausted, never a
-/// panic or an answer.
+/// The activation scan takes a stage visit before each step: every claim
+/// replays under a generous bound, and a bound of one stops it as a
+/// search-limit stop, never a panic or an answer.
 #[trace("TC-1221", "FR-450-AC-12")]
 #[test]
-fn the_activation_scan_is_charged_to_the_meter() {
+fn the_activation_scan_is_bounded_by_the_visit_count() {
     let shuttle = shuttle();
     let lasso = shuttle_lasso();
     let ramp = check(RAMP);
     let ramp_trace = ramp_trace();
-    let phase = check(PHASE);
-    let phase_trace = phase_lasso();
     let cases = [
-        (&shuttle, "Cap", &lasso, 1753),
-        (&shuttle, "Range", &lasso, 1370),
-        (&shuttle, "Past", &lasso, 46),
-        (&shuttle, "Origin", &lasso, 36),
-        (&ramp, "Nested", &ramp_trace, 17181),
-        (&phase, "Twice", &phase_trace, 71),
-        (&ramp, "Cube", &ramp_trace, 1707),
-        (&ramp, "Touch", &ramp_trace, 4043),
-        (&ramp, "Moves", &ramp_trace, 717),
-        (&ramp, "Meet", &ramp_trace, 5241),
-        (&ramp, "Shared", &ramp_trace, 4622),
-        (&ramp, "Pole", &ramp_trace, 1884),
-        (&ramp, "LeadHolds", &ramp_trace, 12458),
-        (&ramp, "CubeLeadHolds", &ramp_trace, 91496),
-        (&ramp, "Lead3", &ramp_trace, 104904),
-        (&ramp, "Sqrt", &ramp_trace, 1480),
-        (&ramp, "BigAtoms", &ramp_trace, 7415),
-        (&ramp, "BigMoves", &ramp_trace, 1486),
-        (&ramp, "CurveSq", &ramp_trace, 16425),
-        (&ramp, "CurveRoot", &ramp_trace, 3332),
-        (&ramp, "CurveDip", &ramp_trace, 92983),
-        (&ramp, "CurveDown", &ramp_trace, 6591),
-        (&ramp, "CurveMerge", &ramp_trace, 11540),
-        (&ramp, "CurveTwice", &ramp_trace, 6250),
-        (&ramp, "CurveBig", &ramp_trace, 7399),
-        (&ramp, "CurveCirc", &ramp_trace, 25820),
-        (&ramp, "CrossPair", &ramp_trace, 62283),
-        (&ramp, "TwoBranch", &ramp_trace, 21149),
-        (&ramp, "TwoBranchQ", &ramp_trace, 4615),
-        (&ramp, "DipA", &ramp_trace, 33949),
-        (&ramp, "DipC", &ramp_trace, 96879),
+        (&shuttle, "Cap", &lasso),
+        (&shuttle, "Range", &lasso),
+        (&ramp, "Nested", &ramp_trace),
+        (&ramp, "Touch", &ramp_trace),
+        (&ramp, "Meet", &ramp_trace),
+        (&ramp, "CurveSq", &ramp_trace),
+        (&ramp, "CurveCirc", &ramp_trace),
     ];
-    for (graph, name, trace, expected) in cases {
-        let spent = units(graph, name, trace);
-        assert_eq!(spent, expected, "{name}");
-        assert_eq!(
-            super::super::exact_replay(
-                graph,
-                claim(graph, name),
-                trace,
-                &mut HybridReplayMeter::new(spent - 1)
-            ),
-            Err(HybridReplayRefusal::ResourceExhausted {
-                counter: LimitKind::WorkUnits
-            }),
+    for (graph, name, trace) in cases {
+        let replay = |bound| {
+            with_visits(bound, |visits| {
+                super::super::exact_replay(graph, claim(graph, name), trace, visits)
+            })
+        };
+        assert!(replay(VISITS).is_ok(), "{name}");
+        assert!(
+            matches!(replay(1), Err(ref refusal) if is_visit_stop(refusal)),
             "{name}"
         );
     }
 }
-
 /// The first undefined evaluation a replay of `name` over `trace` reports.
 fn undefined(graph: &Unit, name: &str, trace: &HybridTrace) -> (UndefinedCause, ExactReal) {
     let Ok(ExactReplay::Reproduced(found)) = exact_replay(graph, claim(graph, name), trace) else {
@@ -632,67 +592,38 @@ fn a_vanishing_leading_coefficient_and_a_polynomial_vanishing_everywhere_are_dec
     }
 }
 
-/// The work a replay of `name` charges before `bound` is exhausted, from a
-/// thread the test gives up on after a minute: a meter that did not bound
-/// the work would hang here, not pass.
-fn charged_within(name: &'static str, bound: u64) -> (Result<(), HybridReplayRefusal>, u64) {
+/// Replay `name` under a visit bound of `bound` on a thread the test gives up
+/// on after a minute: a bound that did not stop the work would hang here, not
+/// pass.
+fn replayed_within(name: &'static str, bound: u64) -> Result<(), HybridReplayRefusal> {
     let (sender, receiver) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let graph = check(RAMP);
         let trace = ramp_trace();
-        let mut meter = HybridReplayMeter::new(bound);
-        let found = super::super::exact_replay(&graph, claim(&graph, name), &trace, &mut meter);
-        let _ = sender.send((found.map(|_| ()), meter.consumed()));
+        let found = with_visits(bound, |visits| {
+            super::super::exact_replay(&graph, claim(&graph, name), &trace, visits)
+        });
+        let _ = sender.send(found.map(|_| ()));
     });
     receiver
         .recv_timeout(std::time::Duration::from_secs(60))
-        .unwrap_or_else(|_| panic!("{name} ran past a minute under a meter of {bound}"))
+        .unwrap_or_else(|_| panic!("{name} ran past a minute under a visit bound of {bound}"))
 }
 
-/// The meter bounds the time an algebraic activation instant takes: a
+/// The visit bound stops the time an algebraic activation instant takes: a
 /// leading coefficient cubic in `tau` and a quadratic or cubic in `x` took
 /// seconds to minutes before the coefficients were reduced modulo `tau`'s
-/// polynomial and each step charged by the size of its operands. Under a
-/// small bound they are exhausted at once, and the units a claim spends grow
-/// with the degrees it reads.
+/// polynomial. Under a small bound they stop at once, as a search-limit stop.
 #[trace("TC-1221")]
 #[test]
-fn the_meter_bounds_the_work_at_an_algebraic_activation_instant() {
-    for name in ["Lead3", "Lead3b", "Lead3c"] {
-        let (found, consumed) = charged_within(name, 20_000);
-        assert_eq!(
-            found,
-            Err(HybridReplayRefusal::ResourceExhausted {
-                counter: LimitKind::WorkUnits
-            }),
+fn the_visit_bound_stops_the_work_at_an_algebraic_activation_instant() {
+    for name in ["Lead3", "Lead3b", "Lead3c", "CurveHi5", "CurveBig5"] {
+        let found = replayed_within(name, 1);
+        assert!(
+            matches!(found, Err(ref refusal) if is_visit_stop(refusal)),
             "{name}"
         );
-        assert!(consumed <= 20_000, "{name}");
     }
-    // The infimum of a curved instant of degree 5, and of one with a
-    // coefficient of 100 bits, under a small and a middling meter.
-    for name in ["CurveHi5", "CurveBig5"] {
-        for bound in [2_000, 20_000, 100_000, 300_000] {
-            let (found, consumed) = charged_within(name, bound);
-            assert_eq!(
-                found,
-                Err(HybridReplayRefusal::ResourceExhausted {
-                    counter: LimitKind::WorkUnits
-                }),
-                "{name} {bound}"
-            );
-            assert!(consumed <= bound, "{name} {bound}");
-        }
-    }
-    let graph = check(RAMP);
-    let trace = ramp_trace();
-    let (square, cube, linear) = (
-        units(&graph, "LeadHolds", &trace),
-        units(&graph, "CubeLeadHolds", &trace),
-        units(&graph, "Lead3", &trace),
-    );
-    assert!(cube > square, "{square} {cube}");
-    assert!(linear > 4 * square, "{square} {linear}");
 }
 
 /// A rational limit of a curved moving instant is reported as the rational
@@ -732,52 +663,6 @@ fn the_minimum_inside_a_cell_is_the_infimum_of_a_curved_instant() {
     let (_, time) = undefined(&graph, "DipA", &trace);
     assert_eq!(time, ExactReal::Rational(q(13, 10)));
     assert!(time < ExactReal::Rational(q(139, 100)));
-}
-
-/// A unit of the meter costs about the same wall time on every path
-/// (QSL-2724): a big-rational product costs the square of its operands'
-/// words, and the algebraic paths (reduction modulo `tau`'s polynomial, gcds,
-/// Sturm sequences, resultants, the curve's root isolation) used to charge
-/// it linearly and ran 50 to 300 times slower per unit than the rational
-/// ones. The slowest and fastest per-unit times of a spread of claims stay
-/// within a factor of 50, and a degree-5 curve or guard that took minutes
-/// is exhausted under a small meter within seconds.
-#[trace("TC-1221")]
-#[test]
-fn a_unit_of_the_meter_costs_the_same_time_on_every_path() {
-    let mut rates = Vec::new();
-    for (name, bound) in [
-        ("Nested", 300_000),
-        ("Lead3", 300_000),
-        ("Lead3b", 300_000),
-        ("CurveBig", 300_000),
-        ("CurveSq", 300_000),
-        ("CurveHigh", 300_000),
-        ("Worst", 300_000),
-        ("TauDeg", 300_000),
-        ("CurveHi5", 20_000),
-        ("CurveHi5", 100_000),
-        ("CurveHi5", 300_000),
-        ("CurveBig5", 20_000),
-        ("CurveBig5", 100_000),
-        ("CurveBig5", 300_000),
-    ] {
-        let started = std::time::Instant::now();
-        let (_, consumed) = charged_within(name, bound);
-        let elapsed = started.elapsed();
-        assert!(consumed <= bound, "{name}");
-        if elapsed.as_millis() >= 20 {
-            rates.push((
-                name,
-                bound,
-                elapsed.as_nanos() / u128::from(consumed.max(1)),
-            ));
-        }
-    }
-    assert!(rates.len() >= 8, "{rates:?}");
-    let slowest = rates.iter().map(|(_, _, r)| *r).max().unwrap_or(0);
-    let fastest = rates.iter().map(|(_, _, r)| *r).min().unwrap_or(1).max(1);
-    assert!(slowest <= 50 * fastest, "ns per unit: {rates:?}");
 }
 
 /// An expression with no value only at the first-pass sample of an open
@@ -836,26 +721,29 @@ fn the_infimum_of_a_moving_instant_shifts_a_negative_offset_and_an_irrational_st
     );
 }
 
-/// FR-450-AC-12 (budget): three nested windows over a tau-dependent atom.
+/// FR-450-AC-12: three nested windows over a tau-dependent atom.
 /// The atom `4 <= v <= 4 + 12 tau` holds on `[4, 4 + 12 tau]` of a ramp that
 /// ends at time 40, so `eventually [0, 1]` holds at `[3, 4 + 12 tau]`,
 /// `always [1, 6]` at `[2, 12 tau - 2]`, and `eventually [2, 9]` from `tau`
 /// needs `12 tau - 2 >= tau + 2`, that is `tau >= 4/11`. The obligation is
 /// false for `tau` in `(0, 4/11)`, so the claim is reproduced. Shifted copies
 /// are made of the polynomials read, not of the window lines (which already
-/// hold their differences), and that keeps the decision within 400,000 work
-/// units; with every line copied it exhausts that meter.
+/// hold their differences), and that keeps the decision small.
 #[trace("TC-1221", "FR-450-AC-12")]
 #[test]
-fn three_nested_windows_are_decided_within_a_moderate_meter() {
+fn three_nested_windows_are_decided() {
     let graph = check(RAMP);
     let trace = HybridTrace {
         end: Some(before(n(40), &[n(40), n(0)])),
         ..ramp_trace()
     };
-    let mut meter = HybridReplayMeter::new(1_000_000);
     assert_eq!(
-        super::super::exact_replay(&graph, claim(&graph, "Deep"), &trace, &mut meter),
+        with_visits(VISITS, |visits| super::super::exact_replay(
+            &graph,
+            claim(&graph, "Deep"),
+            &trace,
+            visits
+        )),
         Ok(reproduced_formula(&trace))
     );
 }

@@ -838,34 +838,6 @@ fn realizability_limits_and_assessed_root_do_not_change_the_key() {
         })
     ));
 
-    let meter_fixture = Fixture::with_join_predicate(
-        "exactly-once-premise",
-        "function both using v(left: Boolean, right: Boolean): Boolean pure { left and right }",
-        "sequence Main { parallel Both memory sc { branch left sequence Left { event L by Buyer as (l: Ack) { true }; } branch right sequence Right { event R by Seller as (r: Ack) { true }; } } join predicate(both) [left, right] outstanding cancel; }",
-    );
-    let mut meter_baseline_request = meter_fixture.request(64);
-    meter_baseline_request.strategy_profile = Some("bounded".to_owned());
-    let meter_baseline = meter_fixture.decide(meter_baseline_request);
-    let mut meter = meter_fixture.request(64);
-    meter.strategy_profile = Some("bounded".to_owned());
-    meter.subject.model.simulation.limits.meter = filament_exact::ScalarLimits {
-        work_units: 0,
-        ..crate::counter::UNLIMITED
-    };
-    let stopped_meter = meter_fixture.decide(meter);
-    assert_eq!(stopped_meter.0, meter_baseline.0);
-    assert!(
-        matches!(
-            stopped_meter.1,
-            AnalysisOutcome::Failed(RunLimit {
-                limit: ModelCheckLimit::EvaluationMeter { .. },
-                ..
-            })
-        ),
-        "evaluation-meter outcome: {:?}",
-        stopped_meter.1
-    );
-
     let mut changed_root = fixture.request(64);
     changed_root
         .assessed_root

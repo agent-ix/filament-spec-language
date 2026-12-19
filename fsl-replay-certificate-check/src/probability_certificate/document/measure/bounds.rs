@@ -45,10 +45,10 @@ pub(in crate::probability_certificate) fn is_bound(
 pub(super) fn admit(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
     storage: &mut u64,
 ) -> Result<(), ProbabilityDocumentError> {
-    poll(cancel)?;
+    poll(exec)?;
     if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > limits.bytes {
         return Err(exceeded(
             ProbabilityDocumentLimit::Bytes,
@@ -58,7 +58,7 @@ pub(super) fn admit(
     }
     let admission = RefCell::new(writer::Admission::with_used(
         limits.storage_bytes,
-        cancel,
+        exec,
         *storage,
     ));
     let parsed = filament_canonical::read_with_reservation(
@@ -83,9 +83,9 @@ pub(super) fn admit(
 pub(in crate::probability_certificate) fn admit_subsystem(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<(), ProbabilityDocumentError> {
-    poll(cancel)?;
+    poll(exec)?;
     if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > limits.bytes {
         return Err(exceeded(
             ProbabilityDocumentLimit::Bytes,
@@ -94,17 +94,16 @@ pub(in crate::probability_certificate) fn admit_subsystem(
         ));
     }
     if !is_bound(bytes)? {
-        read_measure_probability_certificate(bytes, limits, cancel)?;
+        read_measure_probability_certificate(bytes, limits, exec)?;
         return Ok(());
     }
     let mut storage = 0;
-    admit(bytes, limits, cancel, &mut storage)?;
+    admit(bytes, limits, exec, &mut storage)?;
     let wire: WireBound =
         serde_json::from_slice(bytes).map_err(|_| ProbabilityDocumentError::Malformed)?;
     if wire.objective.profile != PROFILE {
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     }
-    let mut meter = limits.accounting_meter(cancel);
     let document = read_wire(
         WireDocument {
             identity: wire.identity,
@@ -115,22 +114,21 @@ pub(in crate::probability_certificate) fn admit_subsystem(
             conditional: None,
         },
         limits,
-        cancel,
-        &mut meter,
+        exec,
         &mut storage,
         0,
     )?;
-    validate_ranges(&document, cancel, &mut meter)
+    validate_ranges(&document, exec)
 }
 
 fn policy_action(
     choice: &str,
     state: &State,
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
     storage: &mut u64,
 ) -> Result<Option<usize>, ProbabilityDocumentError> {
-    poll(cancel)?;
+    poll(exec)?;
     charge(
         storage,
         limits.storage_bytes,
@@ -156,11 +154,10 @@ pub(super) fn check(
     bytes: &[u8],
     scheduler: &[(ProbabilityProductKey, crate::ProductAction)],
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
+    exec: &Exec<'_>,
 ) -> Result<MeanRefutationCheck, ProbabilityDocumentError> {
     let mut storage = 0;
-    admit(bytes, limits, cancel, &mut storage)?;
+    admit(bytes, limits, exec, &mut storage)?;
     charge(
         &mut storage,
         limits.storage_bytes,
@@ -178,14 +175,12 @@ pub(super) fn check(
         "upper" => false,
         _ => return Err(ProbabilityDocumentError::MalformedMember("kind")),
     };
-    let mut meter = limits.accounting_meter_in_scope(cancel, work);
     let selected = plan(
         system,
         claim,
         MeasurePayoffKind::Fraction,
         limits,
-        cancel,
-        &mut meter,
+        exec,
         &mut storage,
     )?;
     // A refutation bound has the opposite direction to a proof of the claim.
@@ -218,8 +213,7 @@ pub(super) fn check(
             conditional: None,
         },
         limits,
-        cancel,
-        &mut meter,
+        exec,
         &mut storage,
         0,
     )?;
@@ -236,11 +230,10 @@ pub(super) fn check(
         &document,
         &selected,
         limits,
-        cancel,
-        &mut meter,
+        exec,
         &mut storage,
     )?;
-    validate_ranges(&document, cancel, &mut meter)?;
+    validate_ranges(&document, exec)?;
     let named = document
         .values
         .iter()
@@ -251,8 +244,7 @@ pub(super) fn check(
         claim,
         &selected,
         limits,
-        cancel,
-        &mut meter,
+        exec,
         &mut storage,
         if lower {
             Scope::Restored(&named)
@@ -264,8 +256,7 @@ pub(super) fn check(
         graph.states.keys(),
         document.values.iter().map(|row| &row.state),
         limits,
-        cancel,
-        &mut meter,
+        exec,
         &mut storage,
     )? {
         return Ok(MeanRefutationCheck::Rejected(malformed_values()));
@@ -310,8 +301,7 @@ pub(super) fn check(
             &row.state,
             &selected.objective,
             limits,
-            cancel,
-            &mut meter,
+            exec,
             &mut storage,
         )?;
         if policy
@@ -328,7 +318,7 @@ pub(super) fn check(
         if state.terminal.is_some() {
             return Err(ProbabilityDocumentError::MalformedMember("policy"));
         }
-        let Some(index) = policy_action(row.choice.get(), state, limits, cancel, &mut storage)?
+        let Some(index) = policy_action(row.choice.get(), state, limits, exec, &mut storage)?
         else {
             return Ok(rejection(ProbabilityCertificateRule::InequalityFails, key));
         };
@@ -337,22 +327,11 @@ pub(super) fn check(
     let zero = super::super::rational(0);
     let mut selected_policy = Vec::new();
     for (key, value) in &values {
-        poll(cancel)?;
+        poll(exec)?;
         let state = graph
             .states
             .get(key)
             .ok_or(ProbabilityDocumentError::MalformedMember("values"))?;
-        if lower {
-            meter
-                .charge(
-                    filament_exact::Charge::new(filament_exact::ChargePoint::GraphEdge).work(
-                        Integer::from(u64::from(
-                            usize::BITS.saturating_sub(document.ranking.len().leading_zeros()),
-                        )),
-                    ),
-                )
-                .map_err(|error| ProbabilityDocumentError::Accounting(Box::new(error)))?;
-        }
         if lower
             && document
                 .ranking
@@ -425,19 +404,17 @@ pub(super) fn check(
                 let target = values.get(&edge.target).unwrap_or(&zero);
                 let term = arithmetic(
                     filament_exact::RationalArithmetic::Multiply(&edge.probability, target),
-                    &mut meter,
-                    cancel,
+                    exec,
                 )?;
                 sum = arithmetic(
                     filament_exact::RationalArithmetic::Add(&sum, &term),
-                    &mut meter,
-                    cancel,
+                    exec,
                 )?;
             }
             let holds = if lower {
-                ordered(Order::LessOrEqual, value, &sum, &mut meter, cancel)?
+                ordered(Order::LessOrEqual, value, &sum, exec)?
             } else {
-                ordered(Order::LessOrEqual, &sum, value, &mut meter, cancel)?
+                ordered(Order::LessOrEqual, &sum, value, exec)?
             };
             if !holds && (!needs_policy || policy.contains_key(key)) {
                 return Ok(rejection(
@@ -520,14 +497,14 @@ pub(super) fn check(
         .get(&graph.initial)
         .ok_or(ProbabilityDocumentError::MalformedMember("values"))?;
     if !match &selected.bound {
-        Bound::AtLeast(threshold) => ordered(Order::Less, value, threshold, &mut meter, cancel)?,
-        Bound::AtMost(threshold) => ordered(Order::Greater, value, threshold, &mut meter, cancel)?,
+        Bound::AtLeast(threshold) => ordered(Order::Less, value, threshold, exec)?,
+        Bound::AtMost(threshold) => ordered(Order::Greater, value, threshold, exec)?,
     } {
         return Ok(rejection(
             ProbabilityCertificateRule::ThresholdMissed,
             graph.initial,
         ));
     }
-    poll(cancel)?;
+    poll(exec)?;
     Ok(MeanRefutationCheck::AcceptedBounds(selected_policy))
 }

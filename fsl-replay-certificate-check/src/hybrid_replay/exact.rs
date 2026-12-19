@@ -30,7 +30,7 @@ use super::signal::{Piece, Signal, Span, Timeline, Window};
 use super::trace::{before_pointer, jump_pointer, loop_pointer, state_pointer, zero};
 use super::{
     ExactCheck, ExactGap, ExactReplay, ExpressionLocus, ExpressionSite, HybridCounterexample,
-    HybridCounterexampleKind, HybridReplayMeter, HybridReplayRefusal, HybridTrace, JsonPointer,
+    HybridCounterexampleKind, HybridReplayRefusal, HybridTrace, HybridVisits, JsonPointer,
     UndefinedCause, UndefinedInstant,
 };
 
@@ -382,17 +382,17 @@ fn window(interval: Option<&HybridInterval>) -> Window {
 
 pub(super) struct Converter<'x, 'g> {
     expander: &'x mut Expander<'g>,
-    meter: &'x mut HybridReplayMeter,
+    visits: &'x HybridVisits<'x, 'x>,
     atoms: Vec<Exp>,
     period: Option<Period>,
 }
 
 impl<'x, 'g> Converter<'x, 'g> {
     /// A converter of a claim formula with no lasso.
-    pub(super) fn new(expander: &'x mut Expander<'g>, meter: &'x mut HybridReplayMeter) -> Self {
+    pub(super) fn new(expander: &'x mut Expander<'g>, visits: &'x HybridVisits<'x, 'x>) -> Self {
         Self {
             expander,
-            meter,
+            visits,
             atoms: Vec::new(),
             period: None,
         }
@@ -426,7 +426,7 @@ impl Converter<'_, '_> {
             match step {
                 Step::Enter(node) => match node {
                     HybridFormula::Holds(term) => {
-                        let exp = self.expander.term(term, self.meter)?;
+                        let exp = self.expander.term(term, self.visits)?;
                         self.atoms.push(exp);
                         let onset = self.period.as_ref().map_or_else(zero, |p| p.onset.clone());
                         done.push((Formula::Atom(self.atoms.len() - 1), onset));
@@ -630,7 +630,7 @@ fn rational_of(value: &RatFunc) -> Option<Rational> {
 struct Replay<'m, 'x, 'g> {
     model: &'m CheckedHybridModel,
     expander: &'x mut Expander<'g>,
-    meter: &'x mut HybridReplayMeter,
+    visits: &'x HybridVisits<'x, 'x>,
     points: PointTrace,
     flows: BTreeMap<usize, Flow>,
     invariants: BTreeMap<usize, Exp>,
@@ -677,7 +677,7 @@ impl Replay<'_, '_, '_> {
             if initial.mode.get() != mode {
                 continue;
             }
-            let condition = self.expander.term(&initial.condition, self.meter)?;
+            let condition = self.expander.term(&initial.condition, self.visits)?;
             let condition = Self::point_value(&condition, &start)?;
             match (&condition, &invariant) {
                 (Ev::Boolean(true), Ev::Boolean(true)) => {
@@ -795,7 +795,7 @@ impl Replay<'_, '_, '_> {
         let before = self.points.befores[k].clone();
         let (target, reached) = self.state(k + 1).clone();
         let at = ExactReal::Rational(before.time.clone());
-        let guard = self.expander.term(&transition.guard, self.meter)?;
+        let guard = self.expander.term(&transition.guard, self.visits)?;
         match Self::point_value(&guard, &before)? {
             Ev::Boolean(false) => return Ok(false),
             Ev::Number(_) => return Err(ExactGap::IllKindedTerm.into()),
@@ -818,7 +818,7 @@ impl Replay<'_, '_, '_> {
         for (constraint, reset) in transition.resets.iter().enumerate() {
             let variable = reset.variable.get();
             constrained[variable] = true;
-            let value = self.expander.term(&reset.value, self.meter)?;
+            let value = self.expander.term(&reset.value, self.visits)?;
             match Self::point_value(&value, &before)? {
                 Ev::Number(value) => {
                     let value = rational_of(&value).ok_or(ExactGap::IllKindedTerm)?;
@@ -921,7 +921,7 @@ impl Replay<'_, '_, '_> {
         let count = |k: usize| Rational::from_integer(k.into());
         let mut segments = Vec::new();
         for k in 0..n {
-            self.meter.charge()?;
+            self.visits.visit()?;
             segments.push(if steps {
                 self.step_segment(k, count(k))
             } else {
@@ -929,7 +929,7 @@ impl Replay<'_, '_, '_> {
             });
         }
         let Some(loop_to) = lasso else {
-            self.meter.charge()?;
+            self.visits.visit()?;
             if steps {
                 segments.push(self.step_segment(n, count(n)));
                 return Ok((segments, count(n + 1).into()));
@@ -968,7 +968,7 @@ impl Replay<'_, '_, '_> {
         loop {
             let shift = period.mul(&count(copy));
             for k in loop_to..n {
-                self.meter.charge()?;
+                self.visits.visit()?;
                 segments.push(if steps {
                     self.step_segment(k, count(k).add(&shift))
                 } else {
@@ -1033,11 +1033,11 @@ impl Claim<'_> {
         &self,
         segments: &[ClaimSegment],
         tail: ExactReal,
-        meter: &mut HybridReplayMeter,
+        visits: &HybridVisits<'_, '_>,
         records: &mut Records,
     ) -> Result<Tri, HybridReplayRefusal> {
         if let Some(obligations) = &self.each {
-            return self.each_time(obligations, segments, &tail, meter, records);
+            return self.each_time(obligations, segments, &tail, visits, records);
         }
         let timeline = Timeline {
             spans: segments.iter().map(|s| s.span.clone()).collect(),
@@ -1380,16 +1380,16 @@ impl Replay<'_, '_, '_> {
     ) -> Result<Enablement, HybridReplayRefusal> {
         let model = self.model;
         let declared = &model.modes[source].transitions[transition];
-        let guard = self.expander.term(&declared.guard, self.meter)?;
+        let guard = self.expander.term(&declared.guard, self.visits)?;
         let target = self
             .expander
-            .term(&model.modes[declared.target.get()].invariant, self.meter)?;
+            .term(&model.modes[declared.target.get()].invariant, self.visits)?;
         let mut resets = Vec::with_capacity(declared.resets.len());
         for reset in &declared.resets {
             resets.push((
                 reset.variable.get(),
                 reset.relation,
-                self.expander.term(&reset.value, self.meter)?,
+                self.expander.term(&reset.value, self.visits)?,
             ));
         }
         let free: BTreeSet<usize> = resets
@@ -1490,7 +1490,7 @@ impl Replay<'_, '_, '_> {
 struct Enabled<'a> {
     enablements: &'a [Enablement],
     solution: &'a [Poly],
-    meter: &'a mut HybridReplayMeter,
+    visits: &'a HybridVisits<'a, 'a>,
 }
 
 impl Enabled<'_> {
@@ -1528,7 +1528,7 @@ impl Enabled<'_> {
             }
         }
         let before: Vec<Poly2> = self.solution.iter().cloned().map(Poly2::constant).collect();
-        let section = Section::new(at, &mut *self.meter);
+        let section = Section::new(at, self.visits);
         for (free, body) in &quantified.free {
             let mut after = before.clone();
             after[*free] = Poly2::variable();
@@ -1538,13 +1538,13 @@ impl Enabled<'_> {
                 activation: &before,
             };
             let (satisfied, read) = section.has_witness(body, &env)?;
-            decisions.extend(projection(&read, &mut |work| section.charge_by(work))?);
+            decisions.extend(projection(&read, &mut |bits| section.grow(bits))?);
             if !satisfied {
                 return Ok(false);
             }
         }
         for joint in &quantified.joint {
-            if !joint.has_witness(&env, at, decisions, &mut *self.meter)? {
+            if !joint.has_witness(&env, at, decisions, self.visits)? {
                 return Ok(false);
             }
         }
@@ -1553,8 +1553,8 @@ impl Enabled<'_> {
 }
 
 impl Evaluate for Enabled<'_> {
-    fn charge(&mut self, work: u64) -> Result<(), HybridReplayRefusal> {
-        self.meter.charge_by(work)
+    fn visit(&mut self) -> Result<(), HybridReplayRefusal> {
+        self.visits.visit()
     }
 
     fn at(&mut self, at: &ExactReal) -> Result<(Vec<Ev>, Vec<Poly>), HybridReplayRefusal> {
@@ -1571,7 +1571,7 @@ impl Evaluate for Enabled<'_> {
                     Self::holds(exp, &env, at, &mut decisions)?
                 }
                 Enablement::Quantified(quantified) => {
-                    self.meter.charge()?;
+                    self.visits.visit()?;
                     self.quantified(quantified, at, &mut decisions)?
                 }
             };
@@ -1629,7 +1629,7 @@ fn fair(
                 let mut enabled = Enabled {
                     enablements: &enablements,
                     solution: &solution,
-                    meter: &mut *replay.meter,
+                    visits: replay.visits,
                 };
                 for cell in cells_of(&mut enabled, &low.into(), &high.into(), true)? {
                     let any = cell.values.iter().any(|v| matches!(v, Ev::Boolean(true)));
@@ -1656,19 +1656,19 @@ pub(super) fn replay(
     claim: &CheckedHybridClaim,
     expander: &mut Expander<'_>,
     trace: &HybridTrace,
-    meter: &mut HybridReplayMeter,
+    visits: &HybridVisits<'_, '_>,
 ) -> Result<ExactReplay, HybridReplayRefusal> {
     let Some(points) = PointTrace::of(trace) else {
         return Ok(ExactReplay::NotExact);
     };
-    meter.charge()?;
+    visits.visit()?;
     let n = points.befores.len();
     let lasso = trace.loop_to.and_then(|l| usize::try_from(l).ok());
     // Every mode the trace visits has a polynomial flow: the last state of a
     // trace without `end` is still dwelled in (FSpec FR-193 "Exact replay").
     let mut flows = BTreeMap::new();
     for (mode, _) in &points.states[..=n] {
-        meter.charge()?;
+        visits.visit()?;
         let mode = *mode;
         if flows.contains_key(&mode) {
             continue;
@@ -1676,7 +1676,7 @@ pub(super) fn replay(
         let rates = model.modes[mode]
             .rates
             .iter()
-            .map(|rate| expander.term(rate, meter))
+            .map(|rate| expander.term(rate, visits))
             .collect::<Result<Vec<_>, _>>()?;
         let Some(flow) = Flow::of(rates) else {
             return Ok(ExactReplay::NotExact);
@@ -1688,7 +1688,7 @@ pub(super) fn replay(
     let mut invariants = BTreeMap::new();
     for (mode, _) in &points.states {
         if !invariants.contains_key(mode) {
-            invariants.insert(*mode, expander.term(&model.modes[*mode].invariant, meter)?);
+            invariants.insert(*mode, expander.term(&model.modes[*mode].invariant, visits)?);
         }
     }
     evaluated.extend(invariants.values().cloned());
@@ -1697,25 +1697,25 @@ pub(super) fn replay(
         .iter()
         .filter(|e| e.mode.get() == points.states[0].0)
     {
-        evaluated.push(expander.term(&initial.condition, meter)?);
+        evaluated.push(expander.term(&initial.condition, visits)?);
     }
     for k in 0..n {
-        meter.charge()?;
+        visits.visit()?;
         let transition = &model.modes[points.states[k].0].transitions[points.transitions[k]];
-        evaluated.push(expander.term(&transition.guard, meter)?);
+        evaluated.push(expander.term(&transition.guard, visits)?);
         for reset in &transition.resets {
-            evaluated.push(expander.term(&reset.value, meter)?);
+            evaluated.push(expander.term(&reset.value, visits)?);
         }
     }
     let captures = claim
         .captures
         .iter()
-        .map(|capture| expander.term(&capture.value, meter))
+        .map(|capture| expander.term(&capture.value, visits))
         .collect::<Result<Vec<_>, _>>()?;
     let guard = match &claim.activation {
         HybridActivation::Each {
             guard: Some(guard), ..
-        } => Some(expander.term(guard, meter)?),
+        } => Some(expander.term(guard, visits)?),
         HybridActivation::Each { guard: None, .. } | HybridActivation::Origin => None,
     };
     let period = match lasso {
@@ -1731,7 +1731,7 @@ pub(super) fn replay(
     };
     let mut converter = Converter {
         expander,
-        meter,
+        visits,
         atoms: Vec::new(),
         period: period.clone(),
     };
@@ -1762,7 +1762,7 @@ pub(super) fn replay(
         if let Some(period) = &period {
             // The prefix and `1 + ceil(R / P)` periods, `R` the formula's
             // past reach: later obligations agree with earlier ones.
-            always.upper = Some(activation::decided_until(&body_formula, period, meter)?);
+            always.upper = Some(activation::decided_until(&body_formula, period, visits)?);
         }
         formula = Formula::Unary {
             window: always,
@@ -1781,7 +1781,7 @@ pub(super) fn replay(
     let mut replay = Replay {
         model,
         expander,
-        meter,
+        visits,
         points,
         flows,
         invariants,
@@ -1794,7 +1794,7 @@ pub(super) fn replay(
         return not_reproduced(state_pointer(0), ExactCheck::Initial);
     }
     for k in 0..n {
-        replay.meter.charge()?;
+        replay.visits.visit()?;
         if !replay.dwell_holds(k)? {
             return not_reproduced(before_pointer(k), ExactCheck::Dwell);
         }
@@ -1803,7 +1803,7 @@ pub(super) fn replay(
         }
     }
     if replay.points.end.is_some() {
-        replay.meter.charge()?;
+        replay.visits.visit()?;
         if !replay.dwell_holds(n)? {
             return not_reproduced(JsonPointer::root().key("end"), ExactCheck::Loop);
         }
@@ -1823,7 +1823,7 @@ pub(super) fn replay(
     let each = if by_state {
         Some(Obligations {
             until: match &period {
-                Some(period) => Some(activation::decided_until(&formula, period, replay.meter)?),
+                Some(period) => Some(activation::decided_until(&formula, period, replay.visits)?),
                 None => None,
             },
         })
@@ -1851,7 +1851,7 @@ pub(super) fn replay(
         each,
     };
     let mut records = std::mem::take(&mut replay.records);
-    let value = claim_reading.value(&segments, tail, &mut *replay.meter, &mut records)?;
+    let value = claim_reading.value(&segments, tail, replay.visits, &mut records)?;
     let reproduced = |kind| {
         Ok(ExactReplay::Reproduced(Box::new(HybridCounterexample {
             kind,
@@ -1886,7 +1886,7 @@ pub(super) fn replay(
             let (kept, tail) =
                 cut_segments(&segments, &cut, claim.clock == HybridClock::ModelSteps);
             let before =
-                claim_reading.value(&kept, tail, &mut *replay.meter, &mut Records::default())?;
+                claim_reading.value(&kept, tail, replay.visits, &mut Records::default())?;
             if before == Tri::False {
                 reproduced(HybridCounterexampleKind::Formula)
             } else {
@@ -1904,6 +1904,7 @@ pub(super) mod probe {
     //! claim's value over a prefix cut at an instant.
 
     use super::*;
+    use crate::exec_fixture::Root;
 
     /// The solution of `mode`'s flow from `start`, in local time, or `None`
     /// when the flow is not polynomial.
@@ -1913,11 +1914,13 @@ pub(super) mod probe {
         mode: usize,
         start: &[Rational],
     ) -> Option<Vec<Poly>> {
-        let mut meter = HybridReplayMeter::new(u64::MAX);
+        let root = Root::new();
+        let exec = root.exec();
+        let visits = HybridVisits::new(&exec, 1 << 40);
         let rates = model.modes[mode]
             .rates
             .iter()
-            .map(|rate| expander.term(rate, &mut meter))
+            .map(|rate| expander.term(rate, &visits))
             .collect::<Result<Vec<_>, _>>()
             .ok()?;
         Flow::of(rates).map(|flow| flow.solve(start))
@@ -1930,6 +1933,7 @@ mod deep_tests {
 
     use super::super::deep::{and_chain, not_chain, on_small_stack, unary_chain, DEPTH};
     use super::*;
+    use crate::exec_fixture::Root;
 
     /// TC-902: the reach, the signal, the conjuncts and the drop of 100,000
     /// nested operators are read on a 512 KiB stack.
@@ -1963,12 +1967,14 @@ mod deep_tests {
         on_small_stack(|| {
             let graph = super::super::tests::graph_for_class_walk();
             let mut expander = Expander::new(&graph);
-            let mut meter = HybridReplayMeter::new(u64::MAX);
+            let root = Root::new();
+            let exec = root.exec();
+            let visits = HybridVisits::new(&exec, 1 << 40);
             let mut formula = HybridFormula::Holds(fsl_semantics::check::HybridTerm::Boolean(true));
             for _ in 0..DEPTH {
                 formula = HybridFormula::Not(Box::new(formula));
             }
-            let mut converter = Converter::new(&mut expander, &mut meter);
+            let mut converter = Converter::new(&mut expander, &visits);
             let (converted, onset) = converter.convert(&formula).expect("the formula converts");
             assert_eq!(onset, zero());
             assert_eq!(converter.into_atoms().len(), 1);

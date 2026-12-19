@@ -128,7 +128,6 @@ fn bindings(context: &Value, model: &[u8], snapshot: &[u8]) -> SubjectBindings {
         expansion: ExpansionLimits {
             max_candidates: subject["max_candidates"].as_u64().expect("candidate bound"),
         },
-        meter: crate::counter::UNLIMITED,
         emit: fsl_package::EmitLimits::fixture(),
     }
 }

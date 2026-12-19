@@ -15,9 +15,9 @@ use filament_checked::model::temporal::{
     Activation, BinaryTemporal, CheckedFormula, CheckedInterval, CheckedTemporalClause,
     FormulaNode, FormulaNodeId, UnaryTemporal,
 };
-use filament_exact::{Charge, ChargePoint, Meter};
+use fsl_foundation::exec::Exec;
 use filament_semantic_value::bound::TemporalUpper;
-use fsl_eval::automaton::{grow_policy_storage, PolicyStateError};
+use fsl_eval::automaton::grow_policy_storage;
 use fsl_eval::simulation::model::PlanRegionFailure;
 use ix_trace_rs::implements;
 
@@ -200,23 +200,21 @@ pub(super) fn invariant(invariant: &'static str) -> AutomatonError {
 }
 
 struct LoweringStorage<'a, W> {
-    meter: Option<&'a mut Meter>,
+    exec: Option<&'a Exec<'a>>,
     plan_keys: Vec<(Node<W>, AutomatonNodeId)>,
 }
 
 impl<W: Copy + Ord> LoweringStorage<'_, W> {
     fn visit(&mut self) -> Result<(), PlanRegionFailure> {
-        if let Some(meter) = self.meter.as_mut() {
-            meter
-                .charge(Charge::new(ChargePoint::TemporalVisit))
-                .map_err(PolicyStateError::Accounting)?;
+        if let Some(exec) = self.exec {
+            exec.poll().map_err(PlanRegionFailure::Stopped)?;
         }
         Ok(())
     }
 
     fn reserve<T>(&mut self, slots: &mut Vec<T>, extra: usize) -> Result<(), PlanRegionFailure> {
-        if let Some(meter) = self.meter.as_mut() {
-            grow_policy_storage(slots, extra, meter)?;
+        if let Some(exec) = self.exec {
+            grow_policy_storage(slots, extra, exec)?;
         }
         Ok(())
     }
@@ -228,14 +226,6 @@ impl<W: Copy + Ord> LoweringStorage<'_, W> {
     ) -> Result<Vec<T>, PlanRegionFailure> {
         let mut slots = Vec::new();
         self.reserve(&mut slots, size)?;
-        if let Some(meter) = self.meter.as_mut() {
-            meter
-                .charge(
-                    Charge::new(ChargePoint::ModelCandidate)
-                        .work(filament_exact::Integer::from(size)),
-                )
-                .map_err(PolicyStateError::Accounting)?;
-        }
         slots.resize(size, initial);
         Ok(slots)
     }
@@ -247,9 +237,9 @@ impl<W: Copy + Ord> LoweringStorage<'_, W> {
         future: bool,
         core: Option<AutomatonNodeId>,
     ) -> Result<AutomatonNodeId, PlanRegionFailure> {
-        if self.meter.is_none() {
+        let Some(exec) = self.exec else {
             return Ok(ir.intern(node, future, core));
-        }
+        };
         let (mut start, mut end) = (0, self.plan_keys.len());
         while start < end {
             self.visit()?;
@@ -264,18 +254,7 @@ impl<W: Copy + Ord> LoweringStorage<'_, W> {
         self.reserve(&mut ir.nodes, 1)?;
         self.reserve(&mut ir.has_future, 1)?;
         self.reserve(&mut ir.cores, 1)?;
-        let meter = self
-            .meter
-            .as_mut()
-            .ok_or_else(|| invariant("metered-arena-has-original-session"))?;
-        meter
-            .charge(
-                Charge::new(ChargePoint::ModelCandidate).work(filament_exact::Integer::from(
-                    self.plan_keys.len() - start + 1,
-                )),
-            )
-            .map_err(PolicyStateError::Accounting)?;
-        grow_policy_storage(&mut self.plan_keys, 1, meter)?;
+        grow_policy_storage(&mut self.plan_keys, 1, exec)?;
         let id = AutomatonNodeId(ir.nodes.len());
         ir.nodes.push(node);
         ir.has_future.push(future);
@@ -395,7 +374,7 @@ impl<W: Copy + Ord> Ir<W> {
         self.not_using(
             operand,
             &mut LoweringStorage {
-                meter: None,
+                exec: None,
                 plan_keys: Vec::new(),
             },
         )
@@ -446,7 +425,7 @@ impl<W: Copy + Ord> Ir<W> {
             right,
             conjunction,
             &mut LoweringStorage {
-                meter: None,
+                exec: None,
                 plan_keys: Vec::new(),
             },
         )
@@ -563,7 +542,7 @@ impl<W: Copy + Ord> Ir<W> {
             right,
             shifted,
             &mut LoweringStorage {
-                meter: None,
+                exec: None,
                 plan_keys: Vec::new(),
             },
         )
@@ -742,13 +721,13 @@ pub(super) struct LoweredPlan<W> {
 pub(super) fn lower_plan(
     formula: &CheckedFormula,
     past_over_future: bool,
-    meter: &mut Meter,
+    exec: &Exec<'_>,
 ) -> Result<LoweredPlan<usize>, PlanRegionFailure> {
     let (ir, atoms, pairs) = lower_pairs(
         formula,
         false,
         past_over_future,
-        Some(meter),
+        Some(exec),
         |position, _| Ok((position, None)),
     )?;
     let (_, negative) = root_pair(formula, &pairs)?;
@@ -776,12 +755,12 @@ fn lower_pairs<W: Copy + Ord>(
     formula: &CheckedFormula,
     normal: bool,
     past_over_future: bool,
-    meter: Option<&mut Meter>,
+    exec: Option<&Exec<'_>>,
     mut window: impl FnMut(usize, Option<&CheckedInterval>) -> Result<(W, Option<W>), AutomatonError>,
 ) -> Result<LoweredPairs<W>, PlanRegionFailure> {
     let mut ir = if normal { Ir::normal() } else { Ir::default() };
     let mut storage = LoweringStorage {
-        meter,
+        exec,
         plan_keys: Vec::new(),
     };
     let mut atoms = Vec::new();

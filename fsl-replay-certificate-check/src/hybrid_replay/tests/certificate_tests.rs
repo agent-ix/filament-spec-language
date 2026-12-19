@@ -106,14 +106,9 @@ fn run_with(
     let claim = claim(unit, name);
     let model = &unit.hybrid_models()[claim.model.get()];
     let read = read_certificate(model, expect, certificate)?;
-    Ok(check_certificate(
-        &unit.graph,
-        claim,
-        &read,
-        coverage,
-        trace,
-        &mut HybridReplayMeter::new(work),
-    )
+    Ok(with_visits(work, |visits| {
+        check_certificate(&unit.graph, claim, &read, coverage, trace, visits)
+    })
     .expect("the checked model is sound"))
 }
 
@@ -131,7 +126,7 @@ fn proof(
         expect,
         coverage.as_ref(),
         None,
-        u64::MAX,
+        VISITS,
     ))
 }
 
@@ -217,7 +212,7 @@ fn witness_verdict(unit: &Unit, name: &str, witness: &Value, trace: &HybridTrace
         Expect::Witness(trace),
         None,
         Some(trace),
-        u64::MAX,
+        VISITS,
     ))
 }
 
@@ -449,7 +444,10 @@ fn a_check_the_work_limit_stops_is_rejected_at_work_limit_never_accepted() {
         None,
         1,
     ));
-    assert_eq!(outcome, rejected(R::WorkLimit, "/certificate/boxes/Moving"));
+    assert!(
+        matches!(&outcome, Verdict::Rejected(R::WorkLimit, at) if at.starts_with("/certificate")),
+        "{outcome:?}"
+    );
 }
 
 // -- FSpec FR-652-AC-5, AC-9, AC-10: the flowpipe core -----------------------
@@ -1558,7 +1556,7 @@ fn a_witness_check_the_work_limit_stops_is_rejected_at_work_limit() {
         Expect::Witness(&trace),
         None,
         Some(&trace),
-        20,
+        1,
     ));
     assert!(
         matches!(&outcome, Verdict::Rejected(R::WorkLimit, at) if at.starts_with("/certificate")),
@@ -1584,14 +1582,16 @@ fn settle_provider(
             output_bytes: u64::MAX,
         },
     );
-    crate::hybrid::HybridSettlement::from_provider_certified(
-        &unit.graph,
-        claim,
-        HybridCounterexample { kind, trace },
-        Some(&read),
-        &mut HybridReplayMeter::new(work),
-        &mut output_owner,
-    )
+    with_visits(work, |visits| {
+        crate::hybrid::HybridSettlement::from_provider_certified(
+            &unit.graph,
+            claim,
+            HybridCounterexample { kind, trace },
+            Some(&read),
+            visits,
+            &mut output_owner,
+        )
+    })
     .expect("the checked model is sound")
 }
 
@@ -1611,7 +1611,7 @@ fn a_witness_settles_a_not_exact_provider_refutation() {
         HybridCounterexampleKind::Formula,
         trace.clone(),
         &witness(vec![grow_dwell(9)]),
-        u64::MAX,
+        VISITS,
     );
     assert!(matches!(
         accepted.value.native_value(),
@@ -1630,7 +1630,7 @@ fn a_witness_settles_a_not_exact_provider_refutation() {
         HybridCounterexampleKind::Formula,
         trace.clone(),
         &witness(vec![grow_dwell(8)]),
-        u64::MAX,
+        VISITS,
     );
     assert!(cut.counterexample.is_none());
     assert!(matches!(
@@ -1665,7 +1665,7 @@ fn a_witness_settles_a_not_exact_provider_refutation() {
         claimed,
         trace.clone(),
         &witness(vec![grow_dwell(9)]),
-        u64::MAX,
+        VISITS,
     );
     assert!(disagreeing.counterexample.is_none());
     assert!(matches!(
@@ -1679,7 +1679,7 @@ fn a_witness_settles_a_not_exact_provider_refutation() {
         HybridCounterexampleKind::Formula,
         trace,
         &witness(vec![grow_dwell(9)]),
-        40,
+        1,
     );
     assert!(
         matches!(&stopped.value, TerminalValue::Incomplete(_)),
@@ -1716,17 +1716,19 @@ fn provider_witness_retention_denial_is_not_relabelled_as_work_exhaustion() {
         },
     );
 
-    let refusal = crate::hybrid::HybridSettlement::from_provider_certified(
-        &unit.graph,
-        claim,
-        HybridCounterexample {
-            kind: HybridCounterexampleKind::Formula,
-            trace,
-        },
-        Some(&certificate),
-        &mut HybridReplayMeter::new(u64::MAX),
-        &mut output_owner,
-    )
+    let refusal = with_visits(VISITS, |visits| {
+        crate::hybrid::HybridSettlement::from_provider_certified(
+            &unit.graph,
+            claim,
+            HybridCounterexample {
+                kind: HybridCounterexampleKind::Formula,
+                trace,
+            },
+            Some(&certificate),
+            visits,
+            &mut output_owner,
+        )
+    })
     .expect_err("retaining the rejected certificate locus exceeds output funding");
 
     let HybridReplayRefusal::CertificateRetention { rejection, failure } = refusal else {

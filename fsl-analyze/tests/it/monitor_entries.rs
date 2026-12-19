@@ -8,9 +8,10 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use filament_eval::FamilyOutcome;
-use filament_exact::{Meter, Outcome, Rational, ScalarLimits, Value};
+use filament_exact::{Outcome, Rational, Value};
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_analyze::monitor_entries::{render, spec_from_plan, EntrySpec, Expr};
+use fsl_analyze::test_context::TestRoot;
 use fsl_eval::temporal::{TickBound, TickMonitorReference, TickMonitorSpec, TickOutcome, TickStep};
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::QualifiedName;
@@ -91,20 +92,6 @@ fn the_generated_declarations_check() {
 // The differential (FR-251-AC-7): the generated entries, run by fsl-eval's
 // function evaluator under a simulated runtime, against the tick-trace
 // reference evaluator.
-
-const UNLIMITED: ScalarLimits = ScalarLimits {
-    integer_bits: u64::MAX,
-    decimal_digits: u64::MAX,
-    scale_expansion: u64::MAX,
-    text_input_bytes: u64::MAX,
-    text_scalars: u64::MAX,
-    normalized_scalars: u64::MAX,
-    unit_edges: u64::MAX,
-    value_occurrences: u64::MAX,
-    work_units: u64::MAX,
-    result_units: u64::MAX,
-    projection_bytes: u64::MAX,
-};
 
 /// The `holds` atoms of `plan`'s formula, by formula index.
 pub(crate) fn atoms_of(plan: &TimedMonitorPlan) -> Vec<usize> {
@@ -349,13 +336,13 @@ fn run_entries_core(
         )
     });
     let package = package_of(&format!("{}\n{helpers}{probe_fn}\n{body}", render(spec)));
-    let mut meter = Meter::new(UNLIMITED);
+    let root = TestRoot::new();
     let evaluation = package
         .call(
             &QualifiedName::unqualified("scenario").expect("an identifier"),
             Vec::new(),
             &ObjectEnvironment::default(),
-            &mut meter,
+            &root.exec(),
         )
         .expect("the call runs");
     let FamilyOutcome::Evaluated(Outcome::Completed(Value::Collection(flat))) = evaluation.outcome
@@ -1564,13 +1551,13 @@ fn two_monitors_from_one_plan_share_no_state() {
         render(&spec)
     );
     let package = package_of(&source);
-    let mut meter = Meter::new(UNLIMITED);
+    let root = TestRoot::new();
     let evaluation = package
         .call(
             &QualifiedName::unqualified("scenario").unwrap(),
             Vec::new(),
             &ObjectEnvironment::default(),
-            &mut meter,
+            &root.exec(),
         )
         .unwrap();
     let FamilyOutcome::Evaluated(Outcome::Completed(Value::Collection(sizes))) = evaluation.outcome

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! [`ReplayRefusal`] and its source-free internal fault.
 
-use filament_exact::{CancelCause, NodeKey};
+use filament_exact::NodeKey;
 use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::declaration::EnvironmentFailure;
@@ -681,6 +681,12 @@ pub enum ReplayRefusal {
     /// An executor or S6a invariant broke.
     #[error("internal fault in {}: {}", .0.stage(), .0.invariant())]
     Fault(InternalFault),
+}
+
+impl From<Box<fsl_foundation::stop_record::StopRecord>> for ReplayRefusal {
+    fn from(record: Box<fsl_foundation::stop_record::StopRecord>) -> Self {
+        Self::Stopped(record)
+    }
 }
 
 // The envelopes carry a refusal's code and limit, not `ReplayRefusal`, so

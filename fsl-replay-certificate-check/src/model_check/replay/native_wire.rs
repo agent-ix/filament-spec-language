@@ -52,7 +52,6 @@ impl<'a> CheckedItemSource<'a> {
                 normalization: self.limits.spine.model,
                 observation: self.limits.observation,
                 expansion: subject.expansion,
-                meter: self.limits.accounting.0,
                 emit: self.limits.spine.package.emit(),
             },
         }
@@ -167,11 +166,10 @@ pub fn replay_model_wire(
     subject: &ModelTraceSubject,
     wire: &ModelCounterexampleWire,
     item: &OccurrenceKey,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
     let package = source.package;
-    let meter = source.limits.accounting.0;
-    poll_cancel(cancel)?;
+    poll_cancel(exec)?;
     refuse_model_alphabet_for_a_task_item(names_task_product_item(package, item))?;
     let mut payload = wire.counterexample().clone();
     let undefined = wire.undefined_claim().is_some();
@@ -199,11 +197,11 @@ pub fn replay_model_wire(
     let system = if resolved_deadlock(&shell, clause.is_none()) {
         ModelSystem::new_over_read_identities(simulation)
     } else {
-        ModelSystem::new_with_cancel(simulation, cancel)
+        ModelSystem::new_with_cancel(simulation, exec.bounds().cancel())
     }
     .map_err(ReplayRefusal::Admission)?;
-    system.cancel_plan_with(cancel);
-    poll_cancel(cancel)?;
+    system.cancel_plan_with(exec.bounds().cancel());
+    poll_cancel(exec)?;
     let evaluator_clause = clause;
     let letters = clause
         .map(|clause| own_clause_letters(&system, clause, item))
@@ -215,7 +213,7 @@ pub fn replay_model_wire(
             .map(|(clause, letters)| FormulaReplay {
                 clause,
                 letters,
-                meter,
+                exec,
             })
     };
     let original = (|| -> Result<ModelTraceReplayResult, ReplayRefusal> {
@@ -287,7 +285,7 @@ pub fn replay_model_wire(
                 &payload,
                 formula(),
                 &reading.exploration,
-                cancel,
+                exec,
             )
             .map_err(native_wire_refusal)?,
             None => settle(&system, &payload, formula(), subject.stutter_closure)
@@ -308,7 +306,7 @@ struct WireRun<'r> {
     subject: &'r ProtocolTraceSubject,
     clause: Option<&'r filament_checked::model::temporal::CheckedTemporalClause>,
     inputs: FairnessInputs,
-    meter: ScalarLimits,
+    exec: &'r Exec<'r>,
     item: &'r OccurrenceKey,
     over: ObjectReference,
 }
@@ -395,7 +393,7 @@ impl WireRun<'_> {
             inputs: self.inputs.clone(),
             clause: self.clause,
             claim: self.item,
-            meter: self.meter,
+            exec: self.exec,
         }
         .settle(system)
     }
@@ -566,9 +564,9 @@ pub fn replay_protocol_wire(
     subject: &ProtocolTraceSubject,
     wire: &ProtocolCounterexampleWire,
     item: &OccurrenceKey,
+    exec: &Exec<'_>,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
     let package = source.package;
-    let meter = source.limits.accounting.0;
     if wire
         .subject()
         .max_live_instances
@@ -625,7 +623,7 @@ pub fn replay_protocol_wire(
         subject,
         clause,
         inputs: FairnessInputs::of(&protocol_subject),
-        meter,
+        exec,
         item,
         over,
     };
@@ -992,14 +990,14 @@ pub(super) fn global_original_stop(
 pub(super) fn global_state_key<M: MemoryModel>(
     system: &ProtocolSystem<'_, M>,
     state: &ProtocolState<M>,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<StateKey, ReplayRefusal> {
     let Some(original) = system.model().input().reference_budget() else {
         return state_key_of(system, state);
     };
     let original = (std::sync::Arc::clone(original.0), original.1);
     let result = (|| {
-        let actual_cancel = verify_native_protocol_owner(system, &original, cancel)?;
+        let actual_cancel = verify_native_protocol_owner(system, &original, exec.bounds().cancel())?;
         let scope = NativeProtocolPrefixScope {
             original: &original,
             cancel: &actual_cancel,

@@ -4,6 +4,7 @@
 use super::*;
 use crate::{ClassDelta, FreeDelay, FreeDelayRow, ProductAction};
 use fsl_eval::simulation::model::ScheduledIdentity;
+use fsl_foundation::exec::Exec;
 use ix_trace_rs::implements;
 
 struct Point {
@@ -55,7 +56,7 @@ fn retain_point(
         .saturating_add(region_bytes(coordinates))
         .saturating_add(action_count.saturating_mul(std::mem::size_of::<usize>()));
     reserve_temporary(storage, temporary, bytes, limits)?;
-    // Charge spare slots before geometric growth; enabled identities remain
+    // Reserve spare slots before geometric growth; enabled identities remain
     // borrowed through indices rather than cloned into every chain point.
     out.reserve_exact(capacity.saturating_sub(out.len()));
     let mut indices = Vec::with_capacity(action_count);
@@ -189,7 +190,7 @@ impl Race<'_, '_> {
                     start.phase.clone(),
                     elapsed,
                     self.run.deadline,
-                    self.run.cancel,
+                    self.run.exec,
                 )?;
                 state.phase = phase;
                 state.elapsed = elapsed;
@@ -205,7 +206,7 @@ impl Race<'_, '_> {
         current: &RegionState,
         timer_cap: u64,
         actions: &[fsl_eval::simulation::model::Action],
-        meter: &mut filament_exact::Meter,
+        exec: &Exec<'_>,
         storage: &mut u64,
         temporary: &mut u64,
     ) -> Result<Vec<Point>, ProbabilityDocumentError> {
@@ -225,7 +226,7 @@ impl Race<'_, '_> {
             .ok_or(ProbabilityDocumentError::Malformed)?;
         let mut out = Vec::new();
         loop {
-            charge_work(meter, self.run.cancel, 1)?;
+            poll(exec)?;
             if out.len() >= self.run.limits.states {
                 return Err(ProbabilityDocumentError::Limit {
                     limit: ProbabilityDocumentLimit::States,
@@ -258,14 +259,10 @@ impl Race<'_, '_> {
                         self.run.timed,
                         &delayed,
                         self.run.claim,
-                        self.run.cancel,
+                        self.run.exec,
                     )?;
                     for (at, action) in actions.iter().enumerate() {
-                        charge_work(
-                            meter,
-                            self.run.cancel,
-                            u64::try_from(enabled.len()).unwrap_or(u64::MAX).max(1),
-                        )?;
+                        poll(exec)?;
                         if enabled
                             .iter()
                             .any(|candidate| candidate.identity == action.identity)
@@ -311,7 +308,7 @@ impl Race<'_, '_> {
         &self,
         current: &RegionState,
         actions: &[fsl_eval::simulation::model::Action],
-        meter: &mut filament_exact::Meter,
+        exec: &Exec<'_>,
         storage: &mut u64,
         reached: &mut BTreeMap<ProbabilityProductKey, RegionState>,
         pending: &mut VecDeque<ProbabilityProductKey>,
@@ -320,7 +317,7 @@ impl Race<'_, '_> {
         let result = self.choices_inner(
             current,
             actions,
-            meter,
+            exec,
             storage,
             reached,
             pending,
@@ -336,7 +333,7 @@ impl Race<'_, '_> {
         &self,
         current: &RegionState,
         actions: &[fsl_eval::simulation::model::Action],
-        meter: &mut filament_exact::Meter,
+        exec: &Exec<'_>,
         storage: &mut u64,
         reached: &mut BTreeMap<ProbabilityProductKey, RegionState>,
         pending: &mut VecDeque<ProbabilityProductKey>,
@@ -367,7 +364,7 @@ impl Race<'_, '_> {
                 .checked_add(1)
                 .ok_or(ProbabilityDocumentError::Unsupported)?,
             actions,
-            meter,
+            exec,
             storage,
             temporary,
         )?;
@@ -446,8 +443,7 @@ impl Race<'_, '_> {
                 scale: self.run.scale,
                 deadline: self.run.deadline,
                 limits: self.run.limits,
-                cancel: self.run.cancel,
-                meter,
+                exec,
                 storage,
                 reached,
                 pending,
@@ -470,7 +466,7 @@ impl Race<'_, '_> {
                 .collect::<Vec<_>>(),
             &sets,
             self.run.limits.states,
-            self.run.cancel,
+            self.run.exec,
             &mut assignments,
             &mut |count| {
                 let bytes = count.saturating_mul(row_bytes);
@@ -487,7 +483,7 @@ impl Race<'_, '_> {
         let mut selected = vec![0; given.len()];
         let mut per_draw: Vec<Vec<(Vec<ProbabilityEdge>, FreeDelayRow)>> = Vec::new();
         loop {
-            charge_work(meter, self.run.cancel, 1)?;
+            poll(exec)?;
             let mut probability = one();
             let mut drawn = Vec::new();
             let mut winner: Option<ClassDelta> = None;
@@ -505,7 +501,7 @@ impl Race<'_, '_> {
             }
             let mut options = Vec::new();
             for assignment in &assignments {
-                charge_work(meter, self.run.cancel, 1)?;
+                poll(exec)?;
                 let least = assignment
                     .iter()
                     .copied()
@@ -600,7 +596,7 @@ impl Race<'_, '_> {
             selected[at] += 1;
             selected[at + 1..].fill(0);
         }
-        self.row_choices(&per_draw, meter, storage, temporary)
+        self.row_choices(&per_draw, exec, storage, temporary)
     }
 
     #[implements("FR-204-AC-9", "FR-204-AC-11", "FR-923-AC-3")]
@@ -674,7 +670,7 @@ impl Race<'_, '_> {
                 self.run.caps,
                 self.run.scale,
                 self.run.deadline,
-                self.run.cancel,
+                self.run.exec,
             )? {
                 out.push((share.mul(&branch), state));
             }
@@ -690,10 +686,10 @@ fn enumerate_classes(
     instants: &[bool],
     sets: &[Vec<u32>],
     limit: usize,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
     out: &mut Vec<Vec<ClassDelta>>,
 ) -> Result<(), ProbabilityDocumentError> {
-    enumerate_classes_accounted(instants, sets, limit, cancel, out, &mut |_| Ok(()))
+    enumerate_classes_accounted(instants, sets, limit, exec, out, &mut |_| Ok(()))
 }
 
 #[implements("FR-204-AC-9", "FR-204-AC-11")]
@@ -701,7 +697,7 @@ pub(super) fn enumerate_classes_accounted(
     instants: &[bool],
     sets: &[Vec<u32>],
     limit: usize,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
     out: &mut Vec<Vec<ClassDelta>>,
     account: &mut impl FnMut(usize) -> Result<(), ProbabilityDocumentError>,
 ) -> Result<(), ProbabilityDocumentError> {
@@ -709,7 +705,7 @@ pub(super) fn enumerate_classes_accounted(
         instants,
         sets,
         limit,
-        cancel,
+        exec,
         out,
         account,
         |account, actual| account(actual),
@@ -740,7 +736,7 @@ pub(super) fn enumerate_classes_with_buffers<C>(
     instants: &[bool],
     sets: &[Vec<u32>],
     limit: usize,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
     out: &mut Vec<Vec<ClassDelta>>,
     context: &mut C,
     mut account: impl FnMut(&mut C, usize) -> Result<(), ProbabilityDocumentError>,
@@ -794,7 +790,7 @@ pub(super) fn enumerate_classes_with_buffers<C>(
     }
     let mut pending = pending(context)?;
     'prefix: while let Some(chosen) = pending.pop() {
-        poll(cancel)?;
+        poll(exec)?;
         let identity = chosen.len();
         if identity == sets.len() {
             if out.len() >= limit {
@@ -971,12 +967,11 @@ impl Race<'_, '_> {
     fn row_choices(
         &self,
         per_draw: &[Vec<(Vec<ProbabilityEdge>, FreeDelayRow)>],
-        meter: &mut filament_exact::Meter,
+        exec: &Exec<'_>,
         storage: &mut u64,
         temporary: &mut u64,
     ) -> Result<DigitalWorkloadChoices, ProbabilityDocumentError> {
         let limits = self.run.limits;
-        let cancel = self.run.cancel;
         let edge_limit = limits.edges;
         if per_draw.is_empty() || per_draw.iter().any(Vec::is_empty) {
             return Ok((Vec::new(), Vec::new()));
@@ -986,7 +981,7 @@ impl Race<'_, '_> {
         let mut edges = 0usize;
         for options in per_draw {
             for (distribution, row) in options {
-                poll(cancel)?;
+                poll(exec)?;
                 edges = edges.saturating_add(distribution.len());
                 if edges > edge_limit {
                     return Err(ProbabilityDocumentError::Limit {
@@ -999,10 +994,9 @@ impl Race<'_, '_> {
                 let result = {
                     let mut admission =
                         crate::probability_certificate::ProbabilityKeyAdmission::new(
-                            meter,
+                            exec,
                             storage,
                             limits.storage_bytes,
-                            cancel,
                         );
                     super::source_action::free_delays(
                         self.run.system,
@@ -1011,7 +1005,7 @@ impl Race<'_, '_> {
                             input_bytes: limits.bytes,
                         },
                         &mut admission,
-                        cancel,
+                        exec,
                     )
                     .map_err(|error| admission.refusal(error))
                 };
@@ -1158,8 +1152,7 @@ pub(super) fn check_values(
     bound: &Bound,
     relation: super::super::super::ValueRelation,
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    exec: &Exec<'_>,
     storage: &mut u64,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     let public = certificate
@@ -1188,7 +1181,7 @@ pub(super) fn check_values(
             bound,
             super::super::super::GraphCycles::CollapseNonprogressive,
             relation,
-            cancel,
+            exec,
             &mut super::super::super::GraphWork::default(),
         )
         .map_err(ProbabilityDocumentError::Graph);
@@ -1255,7 +1248,7 @@ pub(super) fn check_values(
         };
         let mut root = Vec::new();
         for (at, group) in groups.into_iter().enumerate() {
-            charge_work(meter, cancel, group.alternatives.len() as u64)?;
+            poll(exec)?;
             if evaluated.states.len() >= limits.states {
                 return Err(ProbabilityDocumentError::Limit {
                     limit: ProbabilityDocumentLimit::States,
@@ -1280,7 +1273,7 @@ pub(super) fn check_values(
                 let mut choice = Vec::new();
                 let mut expected = zero();
                 for edge in &state.choices[selected] {
-                    charge_work(meter, cancel, 1)?;
+                    poll(exec)?;
                     let probability = edge
                         .probability
                         .div(&group.probability)
@@ -1349,7 +1342,7 @@ pub(super) fn check_values(
         bound,
         super::super::super::GraphCycles::CollapseNonprogressive,
         relation,
-        cancel,
+        exec,
         &mut super::super::super::GraphWork::default(),
     )
     .map_err(ProbabilityDocumentError::Graph)?;
@@ -1381,7 +1374,7 @@ pub(super) fn check_values(
 pub(super) fn selected_graph<'a>(
     graph: &'a CheckerGraph,
     witness: &super::super::super::ProbabilisticCounterexample,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<std::borrow::Cow<'a, CheckerGraph>, ProbabilityDocumentError> {
     let mut rows_present = false;
     for key in graph.states.keys() {
@@ -1395,7 +1388,7 @@ pub(super) fn selected_graph<'a>(
         let Some(groups) = graph_rows(graph, owner)? else {
             continue;
         };
-        poll(cancel)?;
+        poll(exec)?;
         let supplied = witness
             .scheduler
             .iter()
@@ -1486,17 +1479,19 @@ pub(super) fn selected_graph<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::exec_fixture::Root;
+    use filament_exact::Cancel;
     use ix_trace_rs::trace;
 
     fn native_vector<T>(
         admission: &mut crate::ProbabilityKeyAdmission<'_>,
         capacity: usize,
     ) -> Result<Vec<T>, ProbabilityDocumentError> {
-        let cancel = admission.cancel();
+        let exec = admission.exec();
         let result = crate::probability_certificate::ModelKeyScope::new(
             filament_semantic_value::identity_limits::IdentityLimits::default(),
             admission,
-            cancel,
+            exec,
         )
         .vector(capacity);
         result.map_err(|error| admission.refusal(error))
@@ -1516,7 +1511,7 @@ mod tests {
         instants: &[bool],
         sets: &[Vec<u32>],
         limit: usize,
-        cancel: &Cancel,
+        exec: &Exec<'_>,
         out: &mut Vec<Vec<ClassDelta>>,
         admission: &mut crate::ProbabilityKeyAdmission<'_>,
     ) -> Result<(), ProbabilityDocumentError> {
@@ -1524,7 +1519,7 @@ mod tests {
             instants,
             sets,
             limit,
-            cancel,
+            exec,
             out,
             admission,
             |admission, _| native_work(admission, 1),
@@ -1579,22 +1574,17 @@ mod tests {
     #[test]
     #[trace("FR-204-AC-9", "FR-204-AC-11", "FR-921-AC-29", "FR-204-AC-45")]
     fn admitted_class_buffers_preserve_all_thirteen_weak_orders_and_native_29_rows() {
-        let cancel = Cancel::new();
+        let root = Root::new();
+        let exec = root.exec();
         let limits = crate::probability_certificate::document::tests::limits();
-        let mut meter = limits.accounting_meter(&cancel);
         let mut storage = 17;
-        let mut admission = crate::ProbabilityKeyAdmission::new(
-            &mut meter,
-            &mut storage,
-            limits.storage_bytes,
-            &cancel,
-        );
+        let mut admission = crate::ProbabilityKeyAdmission::new(&exec, &mut storage, limits.storage_bytes);
         let mut rows = Vec::new();
         native_classes(
             &[false],
             &[vec![0], vec![0], vec![0]],
             20,
-            &cancel,
+            &exec,
             &mut rows,
             &mut admission,
         )
@@ -1631,12 +1621,12 @@ mod tests {
         let enabled = vec![2, 3, 4, 5, 6];
         let sets = [enabled.clone(), enabled];
         let mut legacy = Vec::new();
-        enumerate_classes(&instants, &sets, 100, &cancel, &mut legacy).unwrap();
-        let mut funded = Vec::new();
-        native_classes(&instants, &sets, 100, &cancel, &mut funded, &mut admission).unwrap();
-        assert_eq!(funded.len(), 29);
+        enumerate_classes(&instants, &sets, 100, &exec, &mut legacy).unwrap();
+        let mut native = Vec::new();
+        native_classes(&instants, &sets, 100, &exec, &mut native, &mut admission).unwrap();
+        assert_eq!(native.len(), 29);
         assert_eq!(
-            funded, legacy,
+            native, legacy,
             "native vector callbacks preserve original row order and ranks"
         );
         drop(admission);
@@ -1650,7 +1640,8 @@ mod tests {
     #[trace("FR-921-AC-29", "FR-204-AC-45")]
     fn admitted_class_buffers_keep_spent_prefix_and_deny_seed_copy_append_frontier_or_output_first()
     {
-        let cancel = Cancel::new();
+        let root = Root::new();
+        let exec = root.exec();
         let limits = crate::probability_certificate::document::tests::limits();
         let row = u64::try_from(std::mem::size_of::<Vec<ClassDelta>>()).unwrap();
         let class = u64::try_from(std::mem::size_of::<ClassDelta>()).unwrap();
@@ -1685,12 +1676,11 @@ mod tests {
                 17 + 3 * row + 2 * class,
             ),
         ] {
-            let mut meter = limits.accounting_meter(&cancel);
             let mut storage = 17;
             let mut rows = Vec::new();
             let mut admission =
-                crate::ProbabilityKeyAdmission::new(&mut meter, &mut storage, bound, &cancel);
-            let error = native_classes(&instants, &sets, 100, &cancel, &mut rows, &mut admission)
+                crate::ProbabilityKeyAdmission::new(&exec, &mut storage, bound);
+            let error = native_classes(&instants, &sets, 100, &exec, &mut rows, &mut admission)
                 .unwrap_err();
             assert!(
                 matches!(error,ProbabilityDocumentError::Limit {
@@ -1715,14 +1705,15 @@ mod tests {
     fn class_buffer_factor_preserves_legacy_limit_error_partial_output_and_account_order() {
         let instants = [false];
         let sets = [vec![0], vec![0], vec![0]];
-        let cancel = Cancel::new();
+        let root = Root::new();
+        let exec = root.exec();
         let mut old_rows = Vec::new();
         let mut old_counts = Vec::new();
         let old = enumerate_classes_accounted(
             &instants,
             &sets,
             12,
-            &cancel,
+            &exec,
             &mut old_rows,
             &mut |count| {
                 old_counts.push(count);
@@ -1735,7 +1726,7 @@ mod tests {
             &instants,
             &sets,
             12,
-            &cancel,
+            &exec,
             &mut rows,
             &mut counts,
             |counts, count| {
@@ -1804,7 +1795,7 @@ mod tests {
             &[],
             &[Vec::new()],
             0,
-            &cancel,
+            &exec,
             &mut empty,
             &mut calls,
             |_, _| panic!("empty enabled set does not account"),
@@ -1836,16 +1827,11 @@ mod tests {
         expected.sort();
         let pointer = rows.as_ptr();
         let capacity = rows.capacity();
-        let cancel = Cancel::new();
+        let root = Root::new();
+        let exec = root.exec();
         let limits = crate::probability_certificate::document::tests::limits();
-        let mut meter = limits.accounting_meter(&cancel);
         let mut storage = 17;
-        let mut admission = crate::ProbabilityKeyAdmission::new(
-            &mut meter,
-            &mut storage,
-            limits.storage_bytes,
-            &cancel,
-        );
+        let mut admission = crate::ProbabilityKeyAdmission::new(&exec, &mut storage, limits.storage_bytes);
         sort_class_rows_with(&mut rows, &mut admission, native_work).unwrap();
         drop(admission);
         assert_eq!(
@@ -1862,40 +1848,21 @@ mod tests {
 
     #[test]
     #[trace("FR-921-AC-29", "FR-204-AC-45")]
-    fn fallible_class_heap_sort_stops_on_original_first_work_denial_or_late_cancel_before_swap() {
+    fn fallible_class_heap_sort_stops_on_late_cancel_before_swap() {
         let original = vec![
             vec![ClassDelta { steps: 0, rank: 0 }],
             vec![ClassDelta { steps: 1, rank: 0 }],
         ];
         let cancel = Cancel::new();
-        let mut limits = crate::probability_certificate::document::tests::limits();
-        limits.accounting.work_units = 0;
-        let mut meter = limits.accounting_meter(&cancel);
+        let root = Root::with_cancel(&cancel);
+        let exec = root.exec();
+        let limits = crate::probability_certificate::document::tests::limits();
         let mut storage = 17;
         let mut rows = original.clone();
         let mut admission = crate::ProbabilityKeyAdmission::new(
-            &mut meter,
+            &exec,
             &mut storage,
             limits.storage_bytes,
-            &cancel,
-        );
-        let error = sort_class_rows_with(&mut rows, &mut admission, native_work).unwrap_err();
-        assert!(matches!(error, ProbabilityDocumentError::Accounting(_)));
-        assert_eq!(
-            rows, original,
-            "first comparison denial precedes the heap's first swap"
-        );
-        drop(admission);
-        assert_eq!(storage, 17);
-        let cancel = Cancel::new();
-        let limits = crate::probability_certificate::document::tests::limits();
-        let scope = filament_exact::WorkScope::new(limits.accounting);
-        let mut meter = scope.meter();
-        let mut admission = crate::ProbabilityKeyAdmission::new(
-            &mut meter,
-            &mut storage,
-            limits.storage_bytes,
-            &cancel,
         );
         let mut visits = 0;
         let error = sort_class_rows_with(&mut rows, &mut admission, |admission, amount| {
@@ -1908,15 +1875,11 @@ mod tests {
         .unwrap_err();
         assert!(matches!(
             error,
-            ProbabilityDocumentError::Cancelled(filament_exact::CancelCause::Deadline)
+            ProbabilityDocumentError::Stopped(_)
         ));
         assert_eq!(
             visits, 3,
             "no comparator or move continues after the first native refusal"
-        );
-        assert!(
-            scope.consumed_work() > 0,
-            "cancellation happens after paid comparisons"
         );
         assert_eq!(
             rows, original,
@@ -1930,32 +1893,32 @@ mod tests {
     #[trace("FR-921-AC-29", "FR-204-AC-45")]
     fn admitted_class_buffers_preserve_precancel_and_empty_enabled_set_early_return() {
         let cancel = Cancel::new();
+        let root = Root::with_cancel(&cancel);
+        let exec = root.exec();
         let limits = crate::probability_certificate::document::tests::limits();
-        let mut meter = limits.accounting_meter(&cancel);
         let mut storage = 17;
         let mut rows = Vec::new();
         cancel.cancel(filament_exact::CancelCause::Deadline);
         let mut admission = crate::ProbabilityKeyAdmission::new(
-            &mut meter,
+            &exec,
             &mut storage,
             limits.storage_bytes,
-            &cancel,
         );
         let error = native_classes(
             &[false],
             &[vec![0]],
             100,
-            &cancel,
+            &exec,
             &mut rows,
             &mut admission,
         )
         .unwrap_err();
         assert!(matches!(
             error,
-            ProbabilityDocumentError::Cancelled(filament_exact::CancelCause::Deadline)
+            ProbabilityDocumentError::Stopped(_)
         ));
         assert!(rows.is_empty() && rows.capacity() == 0);
-        native_classes(&[], &[Vec::new()], 0, &cancel, &mut rows, &mut admission).unwrap();
+        native_classes(&[], &[Vec::new()], 0, &exec, &mut rows, &mut admission).unwrap();
         drop(admission);
         assert_eq!(
             storage, 17,
@@ -2036,8 +1999,9 @@ mod tests {
             states: 100,
             edges: 100,
             scalar_bits: 128,
-            accounting: crate::AccountingLimits::default().0,
         };
+        let route = Root::new();
+        let exec = route.exec();
         for (objective, value) in [
             (ProbabilityObjective::Maximum, part(3, 4)),
             (ProbabilityObjective::Minimum, part(1, 4)),
@@ -2052,8 +2016,6 @@ mod tests {
                 .map(|(state, value)| ExactProbabilityValue { state, value })
                 .collect(),
             };
-            let cancel = Cancel::new();
-            let mut meter = limits.accounting_meter(&cancel);
             let checked = check_values(
                 &graph,
                 &certificate,
@@ -2061,8 +2023,7 @@ mod tests {
                 &Bound::AtMost(one()),
                 super::super::super::super::ValueRelation::Exact,
                 limits,
-                &cancel,
-                &mut meter,
+                &exec,
                 &mut 0,
             )
             .expect("independent row evaluation");
@@ -2078,13 +2039,14 @@ mod tests {
     #[test]
     #[trace("FR-921-AC-29")]
     fn race_class_rows_refuse_before_retained_bytes_exceed_the_document_limit() {
+        let root = Root::new();
+        let exec = root.exec();
         let limits = ProbabilityDocumentLimits {
             bytes: 1_000_000,
             storage_bytes: 40,
             states: 100,
             edges: 100,
             scalar_bits: 128,
-            accounting: crate::AccountingLimits::default().0,
         };
         let mut storage = 0;
         let mut temporary = 0;
@@ -2094,7 +2056,7 @@ mod tests {
             &[true, false, true],
             &[vec![0, 1, 2]],
             100,
-            &Cancel::new(),
+            &exec,
             &mut rows,
             &mut |count| {
                 let bytes = count * 32;
@@ -2132,7 +2094,6 @@ mod tests {
             states: 1_000_000,
             edges: 1_000_000,
             scalar_bits: 128,
-            accounting: crate::AccountingLimits::default().0,
         };
         let mut region = region::CheckerRegion::from_places(
             &[1_000_001, 1_000_001],
@@ -2181,13 +2142,15 @@ mod tests {
     #[test]
     #[trace("FR-204-AC-11")]
     fn a_large_deterministic_class_row_uses_no_recursive_call_stack() {
+        let root = Root::new();
+        let exec = root.exec();
         let identities = 100_000;
         let mut rows = Vec::new();
         enumerate_classes(
             &[true],
             &vec![vec![0]; identities],
             1,
-            &Cancel::new(),
+            &exec,
             &mut rows,
         )
         .expect("one joint instantaneous row");
@@ -2201,6 +2164,8 @@ mod tests {
     #[test]
     #[trace("FR-204-AC-9", "FR-204-AC-11")]
     fn class_sets_preserve_25_actions_and_29_joint_classes() {
+        let root = Root::new();
+        let exec = root.exec();
         let instants = [true, false, true, false, true, false, true];
         let enabled = vec![2, 3, 4, 5, 6];
         let mut one = Vec::new();
@@ -2208,7 +2173,7 @@ mod tests {
             &instants,
             std::slice::from_ref(&enabled),
             100,
-            &Cancel::new(),
+            &exec,
             &mut one,
         )
         .expect("one identity");
@@ -2218,7 +2183,7 @@ mod tests {
             &instants,
             &[enabled.clone(), enabled],
             100,
-            &Cancel::new(),
+            &exec,
             &mut two,
         )
         .expect("two identities");
@@ -2231,12 +2196,14 @@ mod tests {
     #[test]
     #[trace("FR-204-AC-11")]
     fn saturated_class_keeps_all_weak_orders_and_stops_before_the_limit() {
+        let root = Root::new();
+        let exec = root.exec();
         let mut rows = Vec::new();
         enumerate_classes(
             &[false],
             &[vec![0], vec![0], vec![0]],
             20,
-            &Cancel::new(),
+            &exec,
             &mut rows,
         )
         .expect("three identities");
@@ -2245,7 +2212,7 @@ mod tests {
             &[false],
             &[vec![0], vec![0], vec![0]],
             12,
-            &Cancel::new(),
+            &exec,
             &mut Vec::new(),
         )
         .expect_err("the thirteenth row exceeds the limit");

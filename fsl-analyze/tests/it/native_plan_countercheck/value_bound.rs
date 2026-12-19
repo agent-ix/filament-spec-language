@@ -101,7 +101,6 @@ fn direct_request<'a>(
             universes: binding.universes.clone(),
         }),
         expansion: limits.subject.expansion,
-        accounting: limits.subject.meter,
         normalization: limits.subject.normalization,
         observation: limits.subject.observation,
         emit: limits.subject.emit,

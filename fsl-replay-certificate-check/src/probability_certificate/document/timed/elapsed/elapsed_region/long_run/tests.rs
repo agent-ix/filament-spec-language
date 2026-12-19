@@ -2,6 +2,8 @@
 use super::*;
 use crate::probability_certificate::document::general_long_run::NativeGeneralLongRunControl;
 use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
+use crate::exec_fixture::Root;
+use fsl_foundation::stop_record::StopCause;
 use ix_trace_rs::trace;
 
 #[trace("FR-204-AC-45", "FR-921-AC-33", "FSpec-FR-725-AC-16")]
@@ -20,14 +22,13 @@ fn native_guarded_query_uses_original_spent_prefix_and_cancel_owner() {
     let claim = &world.package.checked().probabilistic_model().claims()[0];
     let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
     let cancel = crate::Cancel::new();
-    let mut limits = crate::probability_certificate::document::tests::limits();
-    limits.accounting = system.meter_limits();
-    let mut meter = limits.accounting_meter(&cancel);
+    let limits = crate::probability_certificate::document::tests::limits();
+    let root = Root::with_cancel(&cancel);
+    let exec = root.exec();
     let mut storage = 23;
     let mut budget = Budget {
         limits,
-        cancel: &cancel,
-        meter: &mut meter,
+        exec: &exec,
         storage: &mut storage,
     };
     let initial = budget.initial_states(&timed).unwrap().remove(0);
@@ -55,7 +56,7 @@ fn native_guarded_query_uses_original_spent_prefix_and_cancel_owner() {
     cancel.cancel(filament_exact::CancelCause::Requested);
     assert!(matches!(
         physical_expansion(&frame, &timed, &mut budget),
-        Err(Error::Cancelled(filament_exact::CancelCause::Deadline))
+        Err(Error::Stopped(record)) if record.cause == StopCause::Deadline
     ));
     assert_eq!(
         *budget.storage, spent,
@@ -90,14 +91,13 @@ fn native_undefined_post_candidate_key_keeps_first_storage_stop_and_cancel() {
     let claim = &world.package.checked().probabilistic_model().claims()[0];
     let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
     let cancel = crate::Cancel::new();
-    let mut limits = crate::probability_certificate::document::tests::limits();
-    limits.accounting = system.meter_limits();
-    let mut meter = limits.accounting_meter(&cancel);
+    let limits = crate::probability_certificate::document::tests::limits();
+    let root = Root::with_cancel(&cancel);
+    let exec = root.exec();
     let mut storage = 23;
     let mut budget = Budget {
         limits,
-        cancel: &cancel,
-        meter: &mut meter,
+        exec: &exec,
         storage: &mut storage,
     };
     let grid = grid::reconstruct(&timed, claim, &mut budget).unwrap();
@@ -105,17 +105,16 @@ fn native_undefined_post_candidate_key_keeps_first_storage_stop_and_cancel() {
     let frame = Frame::initial(&timed, &initial, &grid.caps, &mut budget).unwrap();
     let finding = {
         let mut admission = ProbabilityKeyAdmission::new(
-            budget.meter,
+            budget.exec,
             budget.storage,
             budget.limits.storage_bytes,
-            budget.cancel,
         );
         timed
             .guarded_expansion_with_budget(
                 &frame.state,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
                 &mut admission,
-                budget.cancel,
+                budget.exec.bounds().cancel(),
             )
             .unwrap()
             .unwrap()
@@ -142,7 +141,7 @@ fn native_undefined_post_candidate_key_keeps_first_storage_stop_and_cancel() {
     cancel.cancel(filament_exact::CancelCause::Requested);
     assert!(matches!(
         physical_expansion(&frame, &timed, &mut budget),
-        Err(Error::Cancelled(filament_exact::CancelCause::Deadline))
+        Err(Error::Stopped(record)) if record.cause == StopCause::Deadline
     ));
     assert_eq!(*budget.storage, spent);
 }
@@ -166,16 +165,13 @@ fn general_actual_ready_frame_keeps_fraction_order_and_original_physical_clocks(
     let claim = &world.package.checked().probabilistic_model().claims()[0];
     let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
     let cancel = crate::Cancel::new();
-    let limits = crate::ProbabilityDocumentLimits::for_exact(
-        &crate::ExactProbLimits::default(),
-        system.meter_limits(),
-    );
-    let mut meter = limits.accounting_meter(&cancel);
+    let limits = crate::ProbabilityDocumentLimits::for_exact(&crate::ExactProbLimits::default());
+    let root = Root::with_cancel(&cancel);
+    let exec = root.exec();
     let mut storage = 0;
     let mut budget = Budget {
         limits,
-        cancel: &cancel,
-        meter: &mut meter,
+        exec: &exec,
         storage: &mut storage,
     };
     let fraction = |n, d| Rational::new(Integer::from(n), Integer::from(d)).unwrap();
@@ -241,11 +237,10 @@ fn general_actual_ready_frame_retains_original_spent_prefix_and_cancellation() {
     super::super::source_lock::tests::original_source(
         true,
         false,
-        |timed, _, limits, cancel, meter, storage| {
+        |timed, _, limits, exec, storage| {
             let mut budget = Budget {
                 limits,
-                cancel,
-                meter,
+                exec,
                 storage,
             };
             let initial = budget.initial_states(timed).unwrap().remove(0);
@@ -270,10 +265,10 @@ fn general_actual_ready_frame_retains_original_spent_prefix_and_cancellation() {
                     if bound == prefix && actual > prefix)
             );
             assert_eq!(*budget.storage, prefix);
-            cancel.cancel(filament_exact::CancelCause::Deadline);
+            exec.bounds().cancel().cancel(filament_exact::CancelCause::Deadline);
             assert!(matches!(
                 Frame::at_point(timed, &actual, &[2], 1, &mut budget),
-                Err(Error::Cancelled(filament_exact::CancelCause::Deadline))
+                Err(Error::Stopped(record)) if record.cause == StopCause::Deadline
             ));
             assert_eq!(*budget.storage, prefix);
         },
@@ -290,9 +285,10 @@ fn general_fairness_enabledness_requires_every_original_positive_draw() {
     );
     let base = world.system();
     let cancel = filament_exact::Cancel::new();
-    let work = filament_exact::WorkScope::new(base.meter_limits());
+    let root = Root::with_cancel(&cancel);
+    let exec = root.exec();
     let system = base
-        .scoped_probability_worker(work.clone(), &cancel)
+        .scoped_probability_worker(&exec)
         .unwrap();
     let claim = world
         .package
@@ -303,16 +299,11 @@ fn general_fairness_enabledness_requires_every_original_positive_draw() {
         .find(|claim| claim.name() == "Lower")
         .unwrap();
     let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
-    let limits = crate::ProbabilityDocumentLimits::for_exact(
-        &crate::ExactProbLimits::default(),
-        system.meter_limits(),
-    );
-    let mut meter = work.meter().with_cancel(cancel.clone());
+    let limits = crate::ProbabilityDocumentLimits::for_exact(&crate::ExactProbLimits::default());
     let mut storage = 0;
     let mut budget = Budget {
         limits,
-        cancel: &cancel,
-        meter: &mut meter,
+        exec: &exec,
         storage: &mut storage,
     };
     let grid = grid::reconstruct(&timed, claim, &mut budget).unwrap();
@@ -367,9 +358,10 @@ fn general_reused_race_templates_requalify_each_actual_clock_point() {
     let world = crate::timed_world::world(&document, crate::timed_hand_models::PROFILES, &body);
     let base = world.system();
     let cancel = filament_exact::Cancel::new();
-    let work = filament_exact::WorkScope::new(base.meter_limits());
+    let root = Root::with_cancel(&cancel);
+    let exec = root.exec();
     let system = base
-        .scoped_probability_worker(work.clone(), &cancel)
+        .scoped_probability_worker(&exec)
         .unwrap();
     let claim = world
         .package
@@ -380,16 +372,11 @@ fn general_reused_race_templates_requalify_each_actual_clock_point() {
         .find(|claim| claim.name() == "Upper")
         .unwrap();
     let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
-    let limits = crate::probability_certificate::document::ProbabilityDocumentLimits::for_exact(
-        &crate::ExactProbLimits::default(),
-        system.meter_limits(),
-    );
-    let mut meter = work.meter().with_cancel(cancel.clone());
+    let limits = crate::probability_certificate::document::ProbabilityDocumentLimits::for_exact(&crate::ExactProbLimits::default());
     let mut storage = 0;
     let mut budget = Budget {
         limits,
-        cancel: &cancel,
-        meter: &mut meter,
+        exec: &exec,
         storage: &mut storage,
     };
     let initial = budget.initial_states(&timed).unwrap().remove(0);
@@ -532,7 +519,7 @@ fn general_reused_race_templates_requalify_each_actual_clock_point() {
     let point = enabled_point.expect("an enabled original clock point");
     let prefix = *budget.storage;
     let mut admission =
-        ProbabilityKeyAdmission::new(budget.meter, budget.storage, prefix, budget.cancel);
+        ProbabilityKeyAdmission::new(budget.exec, budget.storage, prefix);
     let error = timed
         .guarded_step_enabled_with_budget(
             &point,
@@ -552,7 +539,7 @@ fn general_reused_race_templates_requalify_each_actual_clock_point() {
     );
     cancel.cancel(filament_exact::CancelCause::Deadline);
     let mut admission =
-        ProbabilityKeyAdmission::new(budget.meter, budget.storage, prefix, budget.cancel);
+        ProbabilityKeyAdmission::new(budget.exec, budget.storage, prefix);
     let error = timed
         .guarded_step_enabled_with_budget(
             &point,
@@ -564,7 +551,7 @@ fn general_reused_race_templates_requalify_each_actual_clock_point() {
         .unwrap_err();
     assert!(matches!(
         admission.refusal(error),
-        Error::Cancelled(filament_exact::CancelCause::Deadline)
+        Error::Stopped(record) if record.cause == StopCause::Deadline
     ));
 }
 
@@ -578,9 +565,10 @@ fn original_node_copy_source(
         "<= rational(1,4)",
     );
     let base = world.system();
-    let work = filament_exact::WorkScope::new(base.meter_limits());
+    let root = Root::with_cancel(cancel);
+    let exec = root.exec();
     let system = base
-        .scoped_probability_worker(work.clone(), cancel)
+        .scoped_probability_worker(&exec)
         .unwrap();
     let original = world
         .package
@@ -591,16 +579,11 @@ fn original_node_copy_source(
         .find(|claim| claim.name() == "Lower")
         .unwrap();
     let timed = TimedSystem::for_subject(&system, original.subject()).unwrap();
-    let limits = crate::ProbabilityDocumentLimits::for_exact(
-        &crate::ExactProbLimits::default(),
-        system.meter_limits(),
-    );
-    let mut meter = work.meter().with_cancel(cancel.clone());
+    let limits = crate::ProbabilityDocumentLimits::for_exact(&crate::ExactProbLimits::default());
     let mut storage = 0;
     let mut budget = Budget {
         limits,
-        cancel,
-        meter: &mut meter,
+        exec: &exec,
         storage: &mut storage,
     };
     let grid = grid::reconstruct(&timed, original, &mut budget).unwrap();
@@ -652,7 +635,7 @@ fn general_template_buffer_growth_preserves_spent_prefix_and_full_requested_capa
         let error = budget.reserve_vector(&mut values, 0).unwrap_err();
         assert!(matches!(
             error,
-            Error::Cancelled(crate::CancelCause::Deadline)
+            Error::Stopped(record) if record.cause == StopCause::Deadline
         ));
         assert_eq!(values, [11, 17, 23]);
         assert_eq!(*budget.storage, prefix + requested);
@@ -706,14 +689,14 @@ fn general_source_clock_cache_preserves_distinct_and_known_whole_keys() {
         ));
         budget.limits.storage_bytes = original_bound;
         let identities = source
-            .identities(budget, |_, budget| budget.work(1))
+            .identities(budget, |_, budget| budget.work())
             .unwrap();
         let pointer = identities.as_ptr();
         let prefix = *budget.storage;
         budget.limits.storage_bytes = prefix;
         assert_eq!(
             source
-                .identities(budget, |_, budget| budget.work(1))
+                .identities(budget, |_, budget| budget.work())
                 .unwrap()
                 .as_ptr(),
             pointer
@@ -727,9 +710,9 @@ fn general_source_clock_cache_preserves_distinct_and_known_whole_keys() {
 
 #[trace("FR-204-AC-45")]
 #[test]
-fn general_source_clock_cache_retains_spent_storage_work_and_precancel() {
-    use filament_exact::{CancelCause, Charge, ChargePoint, LimitKind};
-    for case in 0..4 {
+fn general_source_clock_cache_retains_spent_storage_and_precancel() {
+    use filament_exact::CancelCause;
+    for case in [0, 2, 3] {
         let cancel = crate::Cancel::new();
         original_node_copy_source(&cancel, |_, source, budget| {
             budget.retain(17).unwrap();
@@ -744,20 +727,12 @@ fn general_source_clock_cache_retains_spent_storage_work_and_precancel() {
                     .size();
                 budget.limits.storage_bytes = prefix + u64::try_from(descriptors).unwrap();
             }
-            if case == 1 {
-                let remaining = budget.limits.accounting.work_units
-                    - budget.meter.consumed(LimitKind::WorkUnits);
-                budget
-                    .meter
-                    .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(remaining)))
-                    .unwrap();
-            }
             if case == 2 {
                 cancel.cancel(CancelCause::Deadline);
             }
             let bound = budget.limits.storage_bytes;
             let error = source
-                .identities(budget, |_, budget| budget.work(1))
+                .identities(budget, |_, budget| budget.work())
                 .unwrap_err();
             match (case, error) {
                 (
@@ -768,10 +743,7 @@ fn general_source_clock_cache_retains_spent_storage_work_and_precancel() {
                         ..
                     },
                 ) => assert_eq!(actual_bound, bound),
-                (1, Error::Accounting(record)) => {
-                    assert_eq!(record.limit_kind, LimitKind::WorkUnits)
-                }
-                (2, Error::Cancelled(CancelCause::Deadline)) => (),
+                (2, Error::Stopped(record)) if record.cause == StopCause::Deadline => (),
                 (_, error) => panic!("the original metadata refusal survives: {error:?}"),
             }
             assert!(source.clock_identities.get().is_none());
@@ -806,10 +778,11 @@ fn general_source_clock_cache_stops_a_slot_visit_before_the_next_identity() {
         ),
     );
     let base = world.system();
-    let work = filament_exact::WorkScope::new(base.meter_limits());
     let cancel = crate::Cancel::new();
+    let root = Root::with_cancel(&cancel);
+    let exec = root.exec();
     let system = base
-        .scoped_probability_worker(work.clone(), &cancel)
+        .scoped_probability_worker(&exec)
         .unwrap();
     let original = world
         .package
@@ -820,26 +793,20 @@ fn general_source_clock_cache_stops_a_slot_visit_before_the_next_identity() {
         .find(|claim| claim.name() == "Q")
         .unwrap();
     let timed = TimedSystem::for_subject(&system, original.subject()).unwrap();
-    let limits = crate::ProbabilityDocumentLimits::for_exact(
-        &crate::ExactProbLimits::default(),
-        system.meter_limits(),
-    );
-    let mut meter = work.meter().with_cancel(cancel.clone());
+    let limits = crate::ProbabilityDocumentLimits::for_exact(&crate::ExactProbLimits::default());
     let mut storage = 0;
     let mut budget = Budget {
         limits,
-        cancel: &cancel,
-        meter: &mut meter,
+        exec: &exec,
         storage: &mut storage,
     };
     let grid = grid::reconstruct(&timed, original, &mut budget).unwrap();
     assert_eq!(grid.caps.len(), 2, "two actual timed places");
     {
         let mut admission = ProbabilityKeyAdmission::new(
-            budget.meter,
+            budget.exec,
             budget.storage,
             budget.limits.storage_bytes,
-            budget.cancel,
         );
         timed
             .clock_place_identity_bytes_with_budget(
@@ -853,10 +820,9 @@ fn general_source_clock_cache_stops_a_slot_visit_before_the_next_identity() {
     let before = *budget.storage;
     {
         let mut admission = ProbabilityKeyAdmission::new(
-            budget.meter,
+            budget.exec,
             budget.storage,
             budget.limits.storage_bytes,
-            budget.cancel,
         );
         timed
             .clock_place_identity_bytes_with_budget(
@@ -923,7 +889,7 @@ fn general_source_clock_cache_keeps_late_cancel_uninstalled_without_refund() {
         let prefix = *budget.storage;
         armed.store(true, Ordering::SeqCst);
         source
-            .identities(budget, |_, budget| budget.work(1))
+            .identities(budget, |_, budget| budget.work())
             .unwrap();
         armed.store(false, Ordering::SeqCst);
         let total_polls = polls.swap(0, Ordering::SeqCst);
@@ -933,8 +899,8 @@ fn general_source_clock_cache_keeps_late_cancel_uninstalled_without_refund() {
         stop_at.store(total_polls - 1, Ordering::SeqCst);
         armed.store(true, Ordering::SeqCst);
         assert!(matches!(
-            fresh.identities(budget, |_, budget| budget.work(1)),
-            Err(Error::Cancelled(filament_exact::CancelCause::Deadline))
+            fresh.identities(budget, |_, budget| budget.work()),
+            Err(Error::Stopped(record)) if record.cause == StopCause::Deadline
         ));
         armed.store(false, Ordering::SeqCst);
         assert!(fresh.clock_identities.get().is_none());
@@ -1160,11 +1126,11 @@ fn general_source_control_fork_funds_fields_after_the_original_frame_and_first_d
         );
         assert!(!node.pending.as_ref().unwrap().is_empty());
         assert!(matches!(&node.payload, Payload::Operation { posts, .. } if !posts.is_empty()));
-        budget.cancel.cancel(CancelCause::Deadline);
-        budget.cancel.cancel(CancelCause::Requested);
+        budget.exec.bounds().cancel().cancel(CancelCause::Deadline);
+        budget.exec.bounds().cancel().cancel(CancelCause::Requested);
         assert!(matches!(
             node.fork_controls(context.timed, budget),
-            Err(Error::Cancelled(CancelCause::Deadline))
+            Err(Error::Stopped(record)) if record.cause == StopCause::Deadline
         ));
         assert_eq!(*budget.storage, bound);
     });
@@ -1266,7 +1232,6 @@ fn general_source_node_fork_keeps_original_spent_prefix_denial_and_late_cancel()
                     if !remaining.is_empty() && !posts.is_empty())
             })
             .unwrap();
-        budget.work(7).unwrap();
         let original_ceiling = budget.limits.storage_bytes;
         let prefix = *budget.storage;
         assert!(prefix > 0);
@@ -1307,7 +1272,7 @@ fn general_source_node_fork_keeps_original_spent_prefix_denial_and_late_cancel()
         armed.store(true, Ordering::SeqCst);
         assert!(matches!(
             node.fork(context.timed, budget),
-            Err(Error::Cancelled(filament_exact::CancelCause::Deadline))
+            Err(Error::Stopped(record)) if record.cause == StopCause::Deadline
         ));
         assert!(
             *budget.storage > spent,
@@ -1318,7 +1283,7 @@ fn general_source_node_fork_keeps_original_spent_prefix_denial_and_late_cancel()
         cancel.cancel(filament_exact::CancelCause::Requested);
         assert!(matches!(
             node.fork(context.timed, budget),
-            Err(Error::Cancelled(filament_exact::CancelCause::Deadline))
+            Err(Error::Stopped(record)) if record.cause == StopCause::Deadline
         ));
         assert_eq!(
             *budget.storage, spent,
@@ -1345,16 +1310,13 @@ fn original_action_copy_source(
         .find(|claim| claim.name() == "Lower")
         .unwrap();
     let timed = TimedSystem::for_subject(&system, original.subject()).unwrap();
-    let limits = crate::ProbabilityDocumentLimits::for_exact(
-        &crate::ExactProbLimits::default(),
-        system.meter_limits(),
-    );
-    let mut meter = limits.accounting_meter(cancel);
+    let limits = crate::ProbabilityDocumentLimits::for_exact(&crate::ExactProbLimits::default());
+    let root = Root::with_cancel(cancel);
+    let exec = root.exec();
     let mut storage = 0;
     let mut budget = Budget {
         limits,
-        cancel,
-        meter: &mut meter,
+        exec: &exec,
         storage: &mut storage,
     };
     let grid = grid::reconstruct(&timed, original, &mut budget).unwrap();
@@ -1417,7 +1379,6 @@ fn general_source_action_fork_preserves_owned_fields_and_original_spent_prefix()
             assert_eq!(copied.taken, source.taken);
             assert_eq!(copied.observed, source.observed);
         }
-        budget.work(7).unwrap();
         let prefix = *budget.storage;
         assert!(prefix > 0);
         let original_ceiling = budget.limits.storage_bytes;
@@ -1444,7 +1405,7 @@ fn general_source_action_fork_preserves_owned_fields_and_original_spent_prefix()
         cancel.cancel(filament_exact::CancelCause::Requested);
         assert!(matches!(
             action.fork(timed, budget),
-            Err(Error::Cancelled(filament_exact::CancelCause::Requested))
+            Err(Error::Stopped(record)) if record.cause == StopCause::Cancelled
         ));
         assert_eq!(
             *budget.storage, spent,
@@ -1505,7 +1466,7 @@ fn general_source_action_fork_keeps_first_denial_and_late_cancel() {
         armed.store(true, Ordering::SeqCst);
         assert!(matches!(
             action.fork(timed, budget),
-            Err(Error::Cancelled(filament_exact::CancelCause::Deadline))
+            Err(Error::Stopped(record)) if record.cause == StopCause::Deadline
         ));
         assert!(
             *budget.storage > spent,
@@ -1515,7 +1476,7 @@ fn general_source_action_fork_keeps_first_denial_and_late_cancel() {
         cancel.cancel(filament_exact::CancelCause::Requested);
         assert!(matches!(
             action.fork(timed, budget),
-            Err(Error::Cancelled(filament_exact::CancelCause::Deadline))
+            Err(Error::Stopped(record)) if record.cause == StopCause::Deadline
         ));
         assert_eq!(
             *budget.storage, after_cancel,
@@ -1530,11 +1491,10 @@ fn general_frame_fork_retains_original_spent_prefix_and_denial_cause() {
     super::super::source_lock::tests::original_source(
         false,
         false,
-        |timed, _original, limits, cancel, meter, storage| {
+        |timed, _original, limits, exec, storage| {
             let mut budget = Budget {
                 limits,
-                cancel,
-                meter,
+                exec,
                 storage,
             };
             let initial = budget
@@ -1547,7 +1507,6 @@ fn general_frame_fork_retains_original_spent_prefix_and_denial_cause() {
                 .unwrap()
                 .begin_plan(timed, &[2], 1, &mut budget)
                 .unwrap();
-            budget.work(7).unwrap();
             let prefix = *budget.storage;
             assert!(prefix > 0);
             let copied = frame.fork(timed, &mut budget).unwrap();
@@ -1558,10 +1517,9 @@ fn general_frame_fork_retains_original_spent_prefix_and_denial_cause() {
             assert_eq!(copied.commit, frame.commit);
             let copied_key = {
                 let mut admission = ProbabilityKeyAdmission::new(
-                    budget.meter,
+                    exec,
                     budget.storage,
                     budget.limits.storage_bytes,
-                    cancel,
                 );
                 timed
                     .system()
@@ -1569,17 +1527,16 @@ fn general_frame_fork_retains_original_spent_prefix_and_denial_cause() {
                         &copied.state,
                         filament_semantic_value::identity_limits::IdentityLimits::default(),
                         &mut admission,
-                        cancel,
+                        exec.bounds().cancel(),
                     )
                     .map_err(|error| admission.refusal(error))
                     .unwrap()
             };
             let original_key = {
                 let mut admission = ProbabilityKeyAdmission::new(
-                    budget.meter,
+                    exec,
                     budget.storage,
                     budget.limits.storage_bytes,
-                    cancel,
                 );
                 timed
                     .system()
@@ -1587,7 +1544,7 @@ fn general_frame_fork_retains_original_spent_prefix_and_denial_cause() {
                         &frame.state,
                         filament_semantic_value::identity_limits::IdentityLimits::default(),
                         &mut admission,
-                        cancel,
+                        exec.bounds().cancel(),
                     )
                     .map_err(|error| admission.refusal(error))
                     .unwrap()
@@ -1611,18 +1568,18 @@ fn general_frame_fork_retains_original_spent_prefix_and_denial_cause() {
                 "the final corner allocation is denied before growth, retaining prior paid stages"
             );
             // Continue from the consumed denied prefix; never rewind the
-            // original storage or scalar meter to arrange an exact fit.
+            // original storage to arrange an exact fit.
             let exact_ceiling = *budget.storage + copy_bytes;
             assert!(exact_ceiling <= limits.storage_bytes);
             budget.limits.storage_bytes = exact_ceiling;
             frame.fork(timed, &mut budget).unwrap();
             assert_eq!(*budget.storage, exact_ceiling);
             let denied_prefix = *budget.storage;
-            cancel.cancel(filament_exact::CancelCause::Deadline);
+            exec.bounds().cancel().cancel(filament_exact::CancelCause::Deadline);
             let error = frame.fork(timed, &mut budget).err().unwrap();
             assert!(matches!(
                 error,
-                Error::Cancelled(filament_exact::CancelCause::Deadline)
+                Error::Stopped(record) if record.cause == StopCause::Deadline
             ));
             assert_eq!(
                 *budget.storage, denied_prefix,
@@ -1668,13 +1625,12 @@ fn general_every_free_source_graph_rereads_clock_p_on_noop_and_qualified_idle_ob
     limits.states = 2048;
     limits.edges = 16384;
     limits.storage_bytes = 256_000_000;
-    limits.accounting = system.meter_limits();
-    let mut meter = limits.accounting_meter(&cancel);
+    let root = Root::with_cancel(&cancel);
+    let exec = root.exec();
     let mut storage = 0;
     let mut budget = Budget {
         limits,
-        cancel: &cancel,
-        meter: &mut meter,
+        exec: &exec,
         storage: &mut storage,
     };
     let graph = enumerate_every_free(&timed, claim, 1, &[2], &mut budget).unwrap();
@@ -2050,13 +2006,12 @@ fn general_lock_requires_an_empty_original_race_inventory() {
         limits.states = 16384;
         limits.edges = 65536;
         limits.storage_bytes = 512_000_000;
-        limits.accounting = system.meter_limits();
-        let mut meter = limits.accounting_meter(&cancel);
+        let root = Root::with_cancel(&cancel);
+    let exec = root.exec();
         let mut storage = 0;
         let mut budget = Budget {
             limits,
-            cancel: &cancel,
-            meter: &mut meter,
+            exec: &exec,
             storage: &mut storage,
         };
         let grid = grid::reconstruct(&timed, claim, &mut budget).unwrap();
@@ -2213,13 +2168,12 @@ fn general_source_activation_reads_original_instance_only_at_actual_positions() 
     limits.states = 16384;
     limits.edges = 65536;
     limits.storage_bytes = 512_000_000;
-    limits.accounting = system.meter_limits();
-    let mut meter = limits.accounting_meter(&cancel);
+    let root = Root::with_cancel(&cancel);
+    let exec = root.exec();
     let mut storage = 0;
     let mut budget = Budget {
         limits,
-        cancel: &cancel,
-        meter: &mut meter,
+        exec: &exec,
         storage: &mut storage,
     };
     let graph = enumerate_every_free(&timed, claim, 1, &[2], &mut budget).unwrap();
@@ -2312,13 +2266,12 @@ fn general_given_source_publishes_whole_vectors_then_waits_and_keeps_original_du
     limits.states = 16384;
     limits.edges = 65536;
     limits.storage_bytes = 512_000_000;
-    limits.accounting = system.meter_limits();
-    let mut meter = limits.accounting_meter(&cancel);
+    let root = Root::with_cancel(&cancel);
+    let exec = root.exec();
     let mut storage = 0;
     let mut budget = Budget {
         limits,
-        cancel: &cancel,
-        meter: &mut meter,
+        exec: &exec,
         storage: &mut storage,
     };
     let reconstructed_grid = grid::reconstruct(&timed, claim, &mut budget).unwrap();
@@ -2405,10 +2358,9 @@ fn general_given_source_publishes_whole_vectors_then_waits_and_keeps_original_du
         .unwrap();
     {
         let mut admission = ProbabilityKeyAdmission::new(
-            budget.meter,
+            budget.exec,
             budget.storage,
             limits.storage_bytes,
-            &cancel,
         );
         assert!(GeneralLongRunControl::from_key_with_budget(
             &forged_law,
@@ -2490,10 +2442,9 @@ fn general_given_source_publishes_whole_vectors_then_waits_and_keeps_original_du
         .unwrap();
     {
         let mut admission = ProbabilityKeyAdmission::new(
-            budget.meter,
+            budget.exec,
             budget.storage,
             limits.storage_bytes,
-            &cancel,
         );
         assert!(GeneralLongRunControl::from_key_with_budget(
             &foreign_key,
@@ -2602,14 +2553,13 @@ fn general_grid_keeps_reset_and_given_denominators_out_of_constraint_caps() {
         .unwrap();
     let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
     let cancel = filament_exact::Cancel::new();
-    let mut limits = crate::probability_certificate::document::tests::limits();
-    limits.accounting = system.meter_limits();
-    let mut meter = limits.accounting_meter(&cancel);
+    let limits = crate::probability_certificate::document::tests::limits();
+    let root = Root::with_cancel(&cancel);
+    let exec = root.exec();
     let mut storage = 0;
     let mut budget = Budget {
         limits,
-        cancel: &cancel,
-        meter: &mut meter,
+        exec: &exec,
         storage: &mut storage,
     };
     let grid = grid::reconstruct(&timed, claim, &mut budget).unwrap();

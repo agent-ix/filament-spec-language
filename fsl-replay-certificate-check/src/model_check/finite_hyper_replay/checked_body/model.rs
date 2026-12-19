@@ -3,9 +3,8 @@
 
 use super::bare_cursor::Cursor;
 use super::bare_cursor::World;
-use super::collections::charge_visit;
 use super::hyper::Stack;
-use super::stop::{fault as invariant, Halt};
+use super::stop::{admit_size, fault as invariant, poll, Halt};
 use super::{composite, slot_admission};
 use filament_checked::key::DeclarationKey;
 use filament_checked::node::{AuthoredBound, EndSide, NodeKind};
@@ -13,9 +12,9 @@ use filament_eval::{
     FamilyResult, ProtocolReferenceUnsupported, ReferenceUnresolved, StateModelUndefined,
 };
 use filament_exact::{
-    form, form_grouped, BoundViolation, CardinalityBound, Charge, ChargePoint, CollectionKind,
-    FieldValue, LimitKind, Meter, NodeKey, ObjectReference, OptionValue, PathSegmentView,
-    PopulationId, Refusal, Value, ValueType,
+    form, form_grouped, BoundViolation, CardinalityBound, CollectionKind, FieldValue, LimitKind,
+    NodeKey, ObjectReference, OptionValue, PathSegmentView, PopulationId, Refusal, Value,
+    ValueType,
 };
 use filament_semantic_value::catalog::{render_identity, InternalFault};
 use filament_semantic_value::declaration::{FieldDeclaration, FieldRef};
@@ -25,6 +24,7 @@ use fsl_eval::value::{
     ClockOriginUnavailable, HistoryUnresolved, ModelQueryRefusal, NamedPopulationIncomplete,
     NavigationRefusal, ObjectFieldIllTyped,
 };
+use fsl_foundation::exec::Exec;
 use fsl_semantics::model::key::PopulationKey;
 use fsl_semantics::model::model_query::{evaluate_all_instances, evaluate_lookup, ModelQueryHalt};
 use fsl_semantics::model::{
@@ -35,7 +35,7 @@ use std::collections::{BTreeSet, VecDeque};
 pub(super) struct Model<'a, 'run> {
     pub(super) world: World<'a>,
     pub(super) objects: &'a ObjectEnvironment,
-    pub(super) meter: &'run mut Meter,
+    pub(super) exec: &'run Exec<'run>,
     pub(super) stack: Stack<'a, 'run>,
 }
 
@@ -85,26 +85,8 @@ fn same_node_key(left: &NodeKey, right: &NodeKey) -> bool {
     true
 }
 
-fn charge_named(meter: &mut Meter, point: ChargePoint) -> Result<(), Stop> {
-    Ok(meter.charge(Charge::new(point))?)
-}
-
-fn charge_model_read(meter: &mut Meter, point: ChargePoint) -> Result<(), Stop> {
-    Ok(meter.charge(Charge::new(point).size(LimitKind::ValueOccurrences, 1))?)
-}
-
-fn charge_graph_expand(meter: &mut Meter, discovered: u64) -> Result<(), Stop> {
-    Ok(meter.charge(
-        Charge::new(ChargePoint::GraphExpand).size(LimitKind::ValueOccurrences, discovered),
-    )?)
-}
-
 fn discovered_count(discovered: &BTreeSet<ObjectReference>) -> u64 {
     u64::try_from(discovered.len()).unwrap_or(u64::MAX)
-}
-
-fn charge_graph_result_retain(meter: &mut Meter) -> Result<(), Stop> {
-    Ok(meter.charge(Charge::new(ChargePoint::GraphResultRetain).results(1))?)
 }
 
 fn single_target(
@@ -265,7 +247,7 @@ impl<'a> Model<'a, '_> {
                 };
                 let binding = self.resolve_population(id, *maximum)?;
                 Self::require_complete_population(self.objects, binding.population_key())?;
-                Ok(evaluate_all_instances(binding, collection, self.meter)?)
+                Ok(evaluate_all_instances(binding, collection, self.exec)?)
             }
             NodeKind::Lookup {
                 population,
@@ -305,7 +287,7 @@ impl<'a> Model<'a, '_> {
                     value,
                     *absence,
                     node.value_type(),
-                    self.meter,
+                    self.exec,
                 )?)
             }
             NodeKind::Navigate {
@@ -365,7 +347,12 @@ impl<'a> Model<'a, '_> {
         };
 
         let elements = members.iter().cloned().map(Value::Reference).collect();
-        Ok(outcome_into_stop(form(result_type, elements, self.meter))?)
+        Ok(outcome_into_stop(form(
+            result_type,
+            elements,
+            self.exec.bounds(),
+            self.exec.storage().budget(),
+        ))?)
     }
 
     fn named_all_instances<C: Cursor<'a>>(
@@ -385,17 +372,20 @@ impl<'a> Model<'a, '_> {
         let listed = self.named_members(node, population)?;
         let mut selected = Vec::new();
         for reference in listed {
-            charge_named(self.meter, ChargePoint::PopulationVisit)?;
+            poll(self.exec)?;
             if types.conforms(reference.object_type().clone(), target.clone()) {
                 selected.push(Value::Reference(reference.clone()));
             }
         }
         let count = u64::try_from(selected.len()).unwrap_or(u64::MAX);
-        self.meter.charge(
-            Charge::new(ChargePoint::CollectionBound).size(LimitKind::ValueOccurrences, count),
-        )?;
+        admit_size(self.exec, LimitKind::ValueOccurrences, count)?;
 
-        Ok(outcome_into_stop(form(result_type, selected, self.meter))?)
+        Ok(outcome_into_stop(form(
+            result_type,
+            selected,
+            self.exec.bounds(),
+            self.exec.storage().budget(),
+        ))?)
     }
 
     fn named_covers(
@@ -468,16 +458,12 @@ impl<'a> Model<'a, '_> {
                 ),
             ))));
         }
-        self.meter
-            .charge(Charge::new(ChargePoint::LookupKey).size(LimitKind::ValueOccurrences, 1))?;
+        poll(self.exec)?;
         let present = self.named_members(node, population)?.contains(&reference);
 
-        let retain = |meter: &mut Meter, occurrences: u64| -> Result<(), Halt> {
-            Ok(meter.charge(
-                Charge::new(ChargePoint::LookupResultRetain)
-                    .size(LimitKind::ValueOccurrences, occurrences)
-                    .results(occurrences),
-            )?)
+        let retain = |exec: &Exec<'_>, occurrences: u64| -> Result<(), Halt> {
+            admit_size(exec, LimitKind::ValueOccurrences, occurrences)?;
+            Ok(poll(exec)?)
         };
         let payload = || match node.value_type() {
             ValueType::Option(payload) => Ok((**payload).clone()),
@@ -486,18 +472,18 @@ impl<'a> Model<'a, '_> {
         let key = render_identity(reference.object().as_str().as_bytes());
         match (present, absence) {
             (true, AbsenceMode::Empty) => {
-                retain(self.meter, 2)?;
+                retain(self.exec, 2)?;
                 Ok(OptionValue::from_admitted(
                     payload()?,
                     Some(Value::Reference(reference)),
                 ))
             }
             (true, AbsenceMode::Undefined | AbsenceMode::Refused) => {
-                retain(self.meter, 1)?;
+                retain(self.exec, 1)?;
                 Ok(Value::Reference(reference))
             }
             (false, AbsenceMode::Empty) => {
-                retain(self.meter, 1)?;
+                retain(self.exec, 1)?;
                 Ok(OptionValue::from_admitted(payload()?, None))
             }
             (false, AbsenceMode::Undefined) => Err(Halt::Family(FamilyResult::Undefined(
@@ -562,7 +548,7 @@ impl<'a> Model<'a, '_> {
         let Value::Reference(receiver) = self.pop()? else {
             return Err(invariant("navigate-reference-value-expected"));
         };
-        charge_model_read(self.meter, ChargePoint::ModelNavigate)?;
+        poll(self.exec)?;
         let objects = self.objects_for(node)?;
         let refuse =
             |cause: NavigationRefusal| Halt::Family(FamilyResult::Refused(Box::new(cause)));
@@ -602,7 +588,7 @@ impl<'a> Model<'a, '_> {
                 }
             }
             if multi_valued {
-                charge_visit(self.meter)?;
+                poll(self.exec)?;
             }
             elements.push(Value::Reference(target.clone()));
         }
@@ -610,7 +596,8 @@ impl<'a> Model<'a, '_> {
             ValueType::Collection(collection_type) => Ok(outcome_into_stop(form_grouped(
                 collection_type,
                 elements,
-                self.meter,
+                self.exec.bounds(),
+                self.exec.storage().budget(),
             ))?),
             ValueType::Reference(_) => {
                 let reference = single_target(elements, 1, 1, unique)?;
@@ -635,7 +622,7 @@ impl<'a> Model<'a, '_> {
         target: &ObjectReference,
         edge: &FieldRef,
     ) -> Result<bool, Halt> {
-        charge_named(self.meter, ChargePoint::GraphExpand)?;
+        poll(self.exec)?;
         let mut discovered: BTreeSet<ObjectReference> = BTreeSet::new();
         discovered.insert(source.clone());
         let mut queue: VecDeque<ObjectReference> = VecDeque::new();
@@ -643,18 +630,18 @@ impl<'a> Model<'a, '_> {
         let mut found = false;
         'walk: while let Some(current) = queue.pop_front() {
             for next in self.edge_targets(node, &current, edge)? {
-                charge_named(self.meter, ChargePoint::GraphEdge)?;
+                poll(self.exec)?;
                 if next == *target {
                     found = true;
                     break 'walk;
                 }
                 if discovered.insert(next.clone()) {
-                    charge_named(self.meter, ChargePoint::GraphExpand)?;
+                    poll(self.exec)?;
                     queue.push_back(next);
                 }
             }
         }
-        charge_named(self.meter, ChargePoint::GraphResultRetain)?;
+        poll(self.exec)?;
         Ok(found)
     }
 
@@ -670,7 +657,7 @@ impl<'a> Model<'a, '_> {
         let objects = self.objects_for(node)?;
         // FR-380: a population with an authored bound holds at most that
         // many objects; more refuses `cardinality_out_of_bound` before any
-        // charge, and is no resource outcome (ADR-014 B-1).
+        // evaluation step, and is no resource outcome (ADR-014 B-1).
         if let Some(bound) = population {
             check_authored_bound(objects, bound)?;
         }
@@ -698,7 +685,7 @@ impl<'a> Model<'a, '_> {
             None => Ok(()),
         };
         decide(source)?;
-        charge_graph_expand(self.meter, 1)?;
+        admit_size(self.exec, LimitKind::ValueOccurrences, 1)?;
         let Some(extents) = extents.filter(|extents| extents.complete(relationship)) else {
             return Err(refuse(NavigationRefusal::ExtentIncomplete {
                 relationship: relationship.clone(),
@@ -717,18 +704,22 @@ impl<'a> Model<'a, '_> {
             };
             for next in neighbours {
                 decide(next)?;
-                charge_named(self.meter, ChargePoint::GraphEdge)?;
+                poll(self.exec)?;
                 if next == target {
                     found = true;
                     break 'walk;
                 }
                 if discovered.insert(next.clone()) {
-                    charge_graph_expand(self.meter, discovered_count(&discovered))?;
+                    admit_size(
+                        self.exec,
+                        LimitKind::ValueOccurrences,
+                        discovered_count(&discovered),
+                    )?;
                     queue.push_back(next.clone());
                 }
             }
         }
-        charge_graph_result_retain(self.meter)?;
+        poll(self.exec)?;
         Ok(found)
     }
 

@@ -11,7 +11,7 @@
 //! whatever order the caller's environment gave the attributes.
 //!
 //! [`admit_objects`] admits the whole environment at a call or expression
-//! entry, before any charge. [`admits_slot`] is the same check for one read;
+//! entry, before any evaluation. [`admits_slot`] is the same check for one read;
 //! the reads keep it because the protocol, temporal and clause entries reach
 //! the evaluator without passing [`admit_objects`]. The walks are explicit
 //! worklists, so a deep value cannot overflow the stack.
@@ -35,11 +35,11 @@ use fsl_semantics::model::observation::OutOfRange;
 /// for it has an admitted slot ([`admits_slot`]), and the caller declared no
 /// attribute the package does not. A defect is caller input and refuses
 /// `invalid_runtime_input`/`wrong-value-kind` naming the object and the
-/// attribute; nothing is charged to the meter.
+/// attribute.
 ///
 /// This finite entry borrows the request cancellation handle. Projection
 /// already admitted the values, and this structural environment check creates
-/// no supplied-value run, reference allowance or scalar accounting meter.
+/// no supplied-value run or reference allowance.
 #[implements("FR-049-AC-2", "FR-049-AC-3")]
 pub(super) fn admit_objects(
     objects: &ObjectEnvironment,

@@ -7,7 +7,8 @@ use filament_contract_model::{
     CheckedLiteralRead, CheckedLiteralValue, CheckedNodeId, CheckedSchedulabilityKind,
     CheckedSchedulingPolicy, CheckedTaskArrival, CheckedTaskCriticality,
 };
-use filament_exact::{Cancel, Identifier, Integer, Rational};
+use filament_exact::{Identifier, Integer, Rational};
+use fsl_foundation::exec::Exec;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_package_read::bare::BarePackage;
 use ix_trace_rs::implements;
@@ -191,15 +192,15 @@ impl CheckedSchedule {
 
     /// Recompute `outcome`'s evidence over the admitted subject.
     #[implements("FR-248-AC-1", "FR-248-AC-2", "FR-248-AC-3", "FR-248-AC-6")]
-    pub fn recompute(&self, outcome: &ClosedFormOutcome, cancel: &Cancel) -> ClosedFormCheck {
-        super::recompute::recompute(&self.subject, outcome, cancel)
+    pub fn recompute(&self, outcome: &ClosedFormOutcome, exec: &Exec<'_>) -> ClosedFormCheck {
+        super::recompute::recompute(&self.subject, outcome, exec)
     }
 
     /// The verdict `outcome` settles as once the checker has recomputed it
     /// over the admitted subject (FR-248), with the claim it admitted.
     #[implements("FR-248-AC-1", "FR-248-AC-2", "FR-248-AC-3", "FR-248-AC-6")]
-    pub fn settle(&self, outcome: ClosedFormOutcome, cancel: &Cancel) -> ClosedFormSettlement {
-        super::settle::settle(&self.subject, self.claim.clone(), outcome, cancel)
+    pub fn settle(&self, outcome: ClosedFormOutcome, exec: &Exec<'_>) -> ClosedFormSettlement {
+        super::settle::settle(&self.subject, self.claim.clone(), outcome, exec)
     }
 }
 

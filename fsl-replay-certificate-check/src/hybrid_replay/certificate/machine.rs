@@ -3,10 +3,11 @@
 //! evaluation over a box, definedness, the contractor, guarded parts and
 //! post images, tubes and advances, boundary faces and strictly decided
 //! conditionals. Each evaluation of one expression over one box is one unit
-//! of the item's work meter ("Work limit").
+//! of the stage's visit bound ("Work limit").
 
 use filament_checked::model::function::CheckedFunctions;
 use filament_exact::Rational;
+use fsl_foundation::stop_record::StopCause;
 use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{CheckedHybridModel, CompareOp, HybridTerm, LogicOp};
 use ix_trace_rs::implements;
@@ -15,14 +16,14 @@ use super::super::counterexample::TermLocus;
 use super::super::expand::{Exp, Expander, RangeRole};
 use super::super::interval::{IValue, Interval, IntervalEvaluator, Tri};
 use super::super::trace::zero;
-use super::super::{HybridReplayMeter, HybridReplayRefusal, UndefinedCause};
+use super::super::{HybridReplayRefusal, HybridVisits, UndefinedCause};
 
 pub(super) type Bx = Vec<Interval>;
 
 /// Why a read stopped before it decided.
 #[derive(Debug)]
 pub(super) enum Stop {
-    /// The item's work meter stopped the check.
+    /// The stage's visit bound stopped the check.
     WorkLimit,
     /// A fault of the checked model.
     Fault(HybridReplayRefusal),
@@ -31,7 +32,9 @@ pub(super) enum Stop {
 impl From<HybridReplayRefusal> for Stop {
     fn from(refusal: HybridReplayRefusal) -> Self {
         match refusal {
-            HybridReplayRefusal::ResourceExhausted { .. } => Self::WorkLimit,
+            HybridReplayRefusal::Stopped(ref record) if record.cause == StopCause::SearchLimit => {
+                Self::WorkLimit
+            }
             other => Self::Fault(other),
         }
     }
@@ -147,35 +150,31 @@ fn excludes_zero(interval: &Interval) -> bool {
 /// The reading machine over one checked graph.
 pub(super) struct Machine<'g, 'w> {
     pub(super) expander: Expander<'g>,
-    pub(super) scratch: HybridReplayMeter,
-    work: &'w mut HybridReplayMeter,
+    pub(super) work: &'w HybridVisits<'w, 'w>,
 }
 
 impl<'g, 'w> Machine<'g, 'w> {
-    pub(super) fn new(graph: &'g SourceCheckedGraph, work: &'w mut HybridReplayMeter) -> Self {
+    pub(super) fn new(graph: &'g SourceCheckedGraph, work: &'w HybridVisits<'w, 'w>) -> Self {
         Self::with_functions(Some(graph.checked().functions()), work)
     }
 
     pub(super) fn with_functions(
         functions: Option<&'g CheckedFunctions>,
-        work: &'w mut HybridReplayMeter,
+        work: &'w HybridVisits<'w, 'w>,
     ) -> Self {
-        let mut scratch = HybridReplayMeter::new(u64::MAX);
-        scratch.cancel = work.cancel.clone();
         Self {
             expander: Expander::with_functions(functions),
-            scratch,
             work,
         }
     }
 
-    /// Charge one evaluation to the item's meter.
+    /// Take one visit for one evaluation.
     pub(super) fn unit(&mut self) -> Result<(), Stop> {
-        self.work.charge().map_err(Stop::from)
+        self.work.visit().map_err(Stop::from)
     }
 
     pub(super) fn expand(&mut self, term: &HybridTerm) -> Result<Exp, Stop> {
-        Ok(self.expander.term(term, &mut self.scratch)?)
+        Ok(self.expander.term(term, self.work)?)
     }
 
     pub(super) fn expand_model(&mut self, model: &CheckedHybridModel) -> Result<ModelX, Stop> {
@@ -231,7 +230,7 @@ impl<'g, 'w> Machine<'g, 'w> {
     #[implements("FR-356-AC-5")]
     fn raw_value(&mut self, exp: &Exp, bx: &[Interval]) -> Result<IValue, Stop> {
         Ok(
-            IntervalEvaluator::new(&mut self.expander, zero(), &mut self.scratch)
+            IntervalEvaluator::new(&mut self.expander, zero(), self.work)
                 .evaluate(exp.map_reads(&|_| None), bx)?,
         )
     }
@@ -833,6 +832,7 @@ mod deep_tests {
     use ix_trace_rs::trace;
 
     use super::super::super::deep::{and_chain, negate_chain, on_small_stack, sum_chain, DEPTH};
+    use crate::exec_fixture::Root;
     use super::*;
 
     /// TC-902: the conjuncts and the definedness of 100,000-deep terms are
@@ -842,8 +842,10 @@ mod deep_tests {
     fn deep_terms_are_read_on_a_small_stack() {
         on_small_stack(|| {
             let graph = super::super::super::tests::graph_for_class_walk();
-            let mut work = HybridReplayMeter::new(u64::MAX);
-            let mut machine = Machine::new(&graph, &mut work);
+            let root = Root::new();
+            let exec = root.exec();
+            let work = HybridVisits::new(&exec, 1 << 40);
+            let mut machine = Machine::new(&graph, &work);
             let conjunction = and_chain(DEPTH);
             let mut out = Vec::new();
             conjuncts(&conjunction, &mut out);

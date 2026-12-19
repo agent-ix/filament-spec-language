@@ -10,60 +10,41 @@ use std::cmp::Ordering;
 use filament_checked::node::Visit;
 use filament_exact::{
     compare_keys, evaluate_decimal, evaluate_integer_arithmetic, evaluate_rational_arithmetic,
-    form, form_grouped, member_equal, Charge, ChargePoint, CollectionKind, CollectionType,
+    form, form_grouped, member_equal, CollectionKind, CollectionType,
     CollectionValue, Decimal, DecimalOperation, Integer, IntegerArithmetic, IntegerInterval,
-    LimitKind, Meter, Rational, RationalArithmetic, Refusal, Undefined, Value, ValueType,
+    Rational, RationalArithmetic, Refusal, Undefined, Value, ValueType,
 };
 use filament_semantic_value::stop::{outcome_into_stop, Stop};
+use fsl_foundation::exec::Exec;
 
-/// A visit: one `collection.visit` work unit.
+use super::stop::poll;
+
+/// A scalar result: the route's context is polled before it is returned.
 ///
 /// # Errors
-/// The meter's denial.
-pub(super) fn charge_visit(meter: &mut Meter) -> Result<(), Stop> {
-    Ok(meter.charge(Charge::new(ChargePoint::CollectionVisit))?)
-}
-
-/// One `collection.element` before a literal element.
-///
-/// # Errors
-/// The meter's denial.
-pub(super) fn charge_element(meter: &mut Meter) -> Result<(), Stop> {
-    Ok(meter.charge(Charge::new(ChargePoint::CollectionElement))?)
-}
-
-/// A scalar retain: `collection.result-retain` with one result unit.
-///
-/// # Errors
-/// The meter's denial.
-pub(super) fn retain_scalar(value: Value, meter: &mut Meter) -> Result<Value, Stop> {
-    meter.charge(Charge::new(ChargePoint::CollectionResultRetain).results(1))?;
+/// The context's stop.
+pub(super) fn retain_scalar(value: Value, exec: &Exec<'_>) -> Result<Value, Stop> {
+    poll(exec)?;
     Ok(value)
 }
 
-/// An accumulator retain: `collection.result-retain` with `occ(result)` value
-/// occurrences and result units.
+/// An accumulator result, polled as a scalar is.
 ///
 /// # Errors
-/// The meter's denial.
-pub(super) fn retain_accumulator(value: Value, meter: &mut Meter) -> Result<Value, Stop> {
-    let occ = value.occ();
-    meter.charge(
-        Charge::new(ChargePoint::CollectionResultRetain)
-            .exact_size(LimitKind::ValueOccurrences, occ.clone())
-            .exact_results(occ),
-    )?;
+/// The context's stop.
+pub(super) fn retain_accumulator(value: Value, exec: &Exec<'_>) -> Result<Value, Stop> {
+    poll(exec)?;
     Ok(value)
 }
 
 /// `size(collection)`.
 ///
 /// # Errors
-/// The meter's denial.
-pub(super) fn size(collection: &CollectionValue, meter: &mut Meter) -> Result<Value, Stop> {
+/// The context's stop.
+pub(super) fn size(collection: &CollectionValue, exec: &Exec<'_>) -> Result<Value, Stop> {
     retain_scalar(
         Value::Integer(Integer::from(collection.elements().len())),
-        meter,
+        exec,
     )
 }
 
@@ -74,7 +55,7 @@ pub(super) fn size(collection: &CollectionValue, meter: &mut Meter) -> Result<Va
 pub(super) fn contains(
     item: &Value,
     collection: &CollectionValue,
-    meter: &mut Meter,
+    exec: &Exec<'_>,
 ) -> Result<Value, Stop> {
     let bag = collection.collection_type().kind() == CollectionKind::Bag;
     let mut found = false;
@@ -87,12 +68,12 @@ pub(super) fn contains(
         if repeated {
             continue;
         }
-        if outcome_into_stop(member_equal(item, member, meter))? {
+        if outcome_into_stop(member_equal(item, member, exec.bounds(), exec.storage().budget()))? {
             found = true;
             break;
         }
     }
-    retain_scalar(Value::Boolean(found), meter)
+    retain_scalar(Value::Boolean(found), exec)
 }
 
 /// `flatten(outer)` into the collection type `result_type`.
@@ -103,7 +84,7 @@ pub(super) fn contains(
 pub(super) fn flatten(
     result_type: &ValueType,
     outer: &CollectionValue,
-    meter: &mut Meter,
+    exec: &Exec<'_>,
 ) -> Result<Value, ValueCollectionHalt> {
     let ValueType::Collection(result_type) = result_type else {
         return Err(ValueCollectionHalt::Fault(
@@ -112,18 +93,18 @@ pub(super) fn flatten(
     };
     let mut produced = Vec::new();
     for inner in outer.elements() {
-        charge_visit(meter).map_err(ValueCollectionHalt::Stop)?;
+        poll(exec).map_err(ValueCollectionHalt::Stop)?;
         let Value::Collection(inner) = inner else {
             return Err(ValueCollectionHalt::Fault(
                 "flatten-inner-collection-expected",
             ));
         };
         for element in inner.elements() {
-            charge_visit(meter).map_err(ValueCollectionHalt::Stop)?;
+            poll(exec).map_err(ValueCollectionHalt::Stop)?;
             produced.push(element.clone());
         }
     }
-    outcome_into_stop(form(result_type, produced, meter)).map_err(ValueCollectionHalt::Stop)
+    outcome_into_stop(form(result_type, produced, exec.bounds(), exec.storage().budget())).map_err(ValueCollectionHalt::Stop)
 }
 
 /// The conversion of `source` to the collection type `target`: the value and,
@@ -135,7 +116,7 @@ pub(super) fn convert(
     target: &CollectionType,
     source: &CollectionValue,
     keep: bool,
-    meter: &mut Meter,
+    exec: &Exec<'_>,
 ) -> Result<(Value, Option<Vec<Value>>), Stop> {
     let source_kind = source.collection_type().kind();
     let distinct = source_kind == CollectionKind::Bag && target.kind().is_unique();
@@ -148,16 +129,16 @@ pub(super) fn convert(
         if repeated {
             continue;
         }
-        charge_visit(meter)?;
+        poll(exec)?;
         produced.push(element.clone());
     }
     // Only a traced run reads the kept elements again.
     let kept = keep.then(|| produced.clone());
     let value =
         if source_kind == CollectionKind::Sequence && target.kind() != CollectionKind::Sequence {
-            outcome_into_stop(form(target, produced, meter))?
+            outcome_into_stop(form(target, produced, exec.bounds(), exec.storage().budget()))?
         } else {
-            outcome_into_stop(form_grouped(target, produced, meter))?
+            outcome_into_stop(form_grouped(target, produced, exec.bounds(), exec.storage().budget()))?
         };
     Ok((value, kept))
 }
@@ -201,7 +182,7 @@ pub(super) fn sum_exact(
     value_type: &ValueType,
     total: Option<Value>,
     summand: Value,
-    meter: &mut Meter,
+    exec: &Exec<'_>,
 ) -> Option<Result<(Value, Option<filament_exact::DecimalLoss>), ValueCollectionHalt>> {
     if !is_exact_sum(value_type) {
         return None;
@@ -222,7 +203,8 @@ pub(super) fn sum_exact(
         ) => match outcome_into_stop(evaluate_integer_arithmetic(
             IntegerArithmetic::Add(&total, &summand),
             sum_domain(value_type),
-            meter,
+            exec.bounds(),
+            exec.storage().budget(),
         )) {
             Err(Stop::Refused(Refusal::IntegerOutOfDomain { .. })) => Err(out_of_domain()),
             Err(stop) => Err(ValueCollectionHalt::Stop(stop)),
@@ -232,7 +214,8 @@ pub(super) fn sum_exact(
             match outcome_into_stop(evaluate_rational_arithmetic(
                 RationalArithmetic::Add(&total, &summand),
                 Some(domain),
-                meter,
+                exec.bounds(),
+                exec.storage().budget(),
             )) {
                 Err(Stop::Refused(Refusal::RationalOutOfDomain { .. })) => Err(out_of_domain()),
                 Err(stop) => Err(ValueCollectionHalt::Stop(stop)),
@@ -243,7 +226,8 @@ pub(super) fn sum_exact(
             match outcome_into_stop(evaluate_decimal(
                 DecimalOperation::Add(&total, &summand),
                 target,
-                meter,
+                exec.bounds(),
+                exec.storage().budget(),
             )) {
                 Err(Stop::Refused(Refusal::DecimalOutOfDomain { .. })) => Err(out_of_domain()),
                 Err(stop) => Err(ValueCollectionHalt::Stop(stop)),
@@ -266,7 +250,7 @@ pub(super) fn iteration_start(
     source: ValueArc<CollectionValue>,
     identity: Option<Value>,
     reduce: bool,
-    meter: &mut Meter,
+    exec: &Exec<'_>,
 ) -> Result<Iteration, ValueCollectionHalt> {
     if spec.shape == Shape::Query(Visit::Only) {
         // FR-139: `only` evaluates the body for the sole element of
@@ -295,7 +279,7 @@ pub(super) fn iteration_start(
                 .ok_or(ValueCollectionHalt::Stop(Stop::Undefined(
                     Undefined::EmptyReduction,
                 )))?;
-        charge_visit(meter).map_err(ValueCollectionHalt::Stop)?;
+        poll(exec).map_err(ValueCollectionHalt::Stop)?;
         iteration.accumulator = Some(first);
         iteration.next = 1;
     }
@@ -370,13 +354,13 @@ pub(super) fn iteration_absorb<E: From<ValueCollectionHalt>>(
 pub(super) fn iteration_next(
     state: &mut Iteration,
     spec: &Spec<'_>,
-    meter: &mut Meter,
+    exec: &Exec<'_>,
 ) -> Result<Flow, ValueCollectionHalt> {
     let Some(element) = state.source.elements().get(state.next).cloned() else {
         return Ok(Flow::Exhausted);
     };
     if !spec.only_over_filter {
-        charge_visit(meter).map_err(ValueCollectionHalt::Stop)?;
+        poll(exec).map_err(ValueCollectionHalt::Stop)?;
     }
     state.next = state.next.saturating_add(1);
     state.awaiting = true;
@@ -390,7 +374,7 @@ pub(super) fn iteration_finish(
     state: Iteration,
     spec: &Spec<'_>,
     keep: bool,
-    meter: &mut Meter,
+    exec: &Exec<'_>,
 ) -> Result<Finished, ValueCollectionHalt> {
     let plain = |value| Finished {
         value,
@@ -406,19 +390,19 @@ pub(super) fn iteration_finish(
                 };
                 let produced = keep.then(|| (state.sources, state.results.clone()));
                 let value = if visit == Visit::Map {
-                    outcome_into_stop(form(result_type, state.results, meter))
+                    outcome_into_stop(form(result_type, state.results, exec.bounds(), exec.storage().budget()))
                         .map_err(ValueCollectionHalt::Stop)?
                 } else {
-                    outcome_into_stop(form_grouped(result_type, state.results, meter))
+                    outcome_into_stop(form_grouped(result_type, state.results, exec.bounds(), exec.storage().budget()))
                         .map_err(ValueCollectionHalt::Stop)?
                 };
                 Finished { value, produced }
             }
             Visit::Forall => plain(
-                retain_scalar(Value::Boolean(true), meter).map_err(ValueCollectionHalt::Stop)?,
+                retain_scalar(Value::Boolean(true), exec).map_err(ValueCollectionHalt::Stop)?,
             ),
             Visit::Exists => plain(
-                retain_scalar(Value::Boolean(false), meter).map_err(ValueCollectionHalt::Stop)?,
+                retain_scalar(Value::Boolean(false), exec).map_err(ValueCollectionHalt::Stop)?,
             ),
             Visit::Sum => {
                 // Every non-empty total was decided as a running total;
@@ -437,7 +421,7 @@ pub(super) fn iteration_finish(
                     }
                     Some(total) => total,
                 };
-                plain(retain_scalar(total, meter).map_err(ValueCollectionHalt::Stop)?)
+                plain(retain_scalar(total, exec).map_err(ValueCollectionHalt::Stop)?)
             }
             Visit::Only => plain(
                 state
@@ -457,7 +441,7 @@ pub(super) fn iteration_finish(
                     }
                 }
                 plain(
-                    retain_scalar(Value::Integer(state.count), meter)
+                    retain_scalar(Value::Integer(state.count), exec)
                         .map_err(ValueCollectionHalt::Stop)?,
                 )
             }
@@ -467,7 +451,7 @@ pub(super) fn iteration_finish(
                 .accumulator
                 .ok_or(ValueCollectionHalt::Fault("fold-accumulator-missing"))?;
             Ok(plain(
-                retain_accumulator(accumulator, meter).map_err(ValueCollectionHalt::Stop)?,
+                retain_accumulator(accumulator, exec).map_err(ValueCollectionHalt::Stop)?,
             ))
         }
     }
@@ -485,7 +469,7 @@ pub(super) fn sequence_new(low: Integer, high: Integer) -> Sequence {
 pub(super) fn sequence_step(
     state: &mut Sequence,
     result: Option<Value>,
-    meter: &mut Meter,
+    exec: &Exec<'_>,
 ) -> Result<Option<Integer>, Stop> {
     if state.awaiting {
         state.awaiting = false;
@@ -496,7 +480,7 @@ pub(super) fn sequence_step(
     if state.next > state.high {
         return Ok(None);
     }
-    charge_visit(meter)?;
+    poll(exec)?;
     let bound = state.next.clone();
     state.next = state.next.add(&Integer::one());
     state.awaiting = true;
@@ -506,10 +490,10 @@ pub(super) fn sequence_step(
 pub(super) fn sequence_finish(
     state: Sequence,
     value_type: &ValueType,
-    meter: &mut Meter,
+    exec: &Exec<'_>,
 ) -> Result<Value, ValueCollectionHalt> {
     let ValueType::Collection(result_type) = value_type else {
         return Err(ValueCollectionHalt::Fault("seq-collection-result-expected"));
     };
-    outcome_into_stop(form(result_type, state.results, meter)).map_err(ValueCollectionHalt::Stop)
+    outcome_into_stop(form(result_type, state.results, exec.bounds(), exec.storage().budget())).map_err(ValueCollectionHalt::Stop)
 }

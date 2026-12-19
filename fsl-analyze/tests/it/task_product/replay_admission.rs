@@ -2,9 +2,10 @@
 //! Concrete task replay borrows original resources and checked bindings.
 
 use super::*;
-use filament_exact::{CancelCause, Charge, ChargePoint, Integer, LimitKind, Meter};
+use filament_exact::CancelCause;
+use fsl_analyze::test_context::TestRoot;
 use fsl_replay::outcome::TaskProductTraceReplayRefusal as Refused;
-use fsl_replay::{TaskReplayResourceRefusal, TaskReplayResources};
+use fsl_replay::TaskReplayResources;
 
 fn finite_payload(
     product: &TaskProductSystem<'_, '_>,
@@ -42,31 +43,27 @@ pub(super) fn replay_finite(
     world: &crate::timed_world::World,
     product: &TaskProductSystem<'_, '_>,
     trace: &TaskProductTrace,
-) -> u64 {
+) {
     let payload = finite_payload(product, trace);
     let (subject, claim) = replay_inputs(world);
-    let cancel = filament_exact::Cancel::new();
-    let mut limits = world.request().limits.meter;
-    limits.work_units = 1_000_000;
-    let mut meter = Meter::new(limits).with_cancel(cancel.clone());
+    let root = TestRoot::new();
+    let exec = root.exec();
     fsl_replay::replay_task_product_trace(
         &subject,
         &claim,
         fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
         &payload,
         &mut TaskReplayResources {
-            accounting: &mut meter,
+            exec: &exec,
             identity: product.source().system().identity_limits(),
-            cancel: &cancel,
         },
     )
     .expect("independent replay accepts every native finite post-state");
-    meter.consumed(LimitKind::WorkUnits)
 }
 
 #[trace("FR-237-AC-11", "FR-237-AC-12", "FR-237-AC-16")]
 #[test]
-fn task_mismatch_text_uses_original_result_admission_before_allocation() {
+fn task_mismatch_text_names_the_precise_original_diagnostic() {
     let first = "a".repeat(512);
     let second = "z".repeat(512);
     let world = world(
@@ -102,7 +99,6 @@ fn task_mismatch_text_uses_original_result_admission_before_allocation() {
     };
     let honest = finite_payload(&product, &trace);
     let (subject, claim) = replay_inputs(&world);
-    let cancel = filament_exact::Cancel::new();
     for case in 0..5 {
         let mut payload = honest.clone();
         let (pointer, expected) = match case {
@@ -149,36 +145,22 @@ fn task_mismatch_text_uses_original_result_admission_before_allocation() {
                 )
             }
         };
-        let invoke = |meter: &mut Meter| {
-            fsl_replay::replay_task_product_trace(
-                &subject,
-                &claim,
-                fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
-                &payload,
-                &mut TaskReplayResources {
-                    accounting: meter,
-                    identity: system.identity_limits(),
-                    cancel: &cancel,
-                },
-            )
-        };
-        let mut meter = Meter::new(world.request().limits.meter).with_cancel(cancel.clone());
-        let error = invoke(&mut meter).expect_err("adequate resources retain the precise mismatch");
+        let root = TestRoot::new();
+        let exec = root.exec();
+        let error = fsl_replay::replay_task_product_trace(
+            &subject,
+            &claim,
+            fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
+            &payload,
+            &mut TaskReplayResources {
+                exec: &exec,
+                identity: system.identity_limits(),
+            },
+        )
+        .expect_err("adequate resources retain the precise mismatch");
         assert!(
             matches!(error, Refused::InvalidRuntimeInput { pointer: ref actual, ref recomputed, .. }
             if actual == pointer && recomputed == &expected),
-            "{error:?}"
-        );
-        let needed = meter.consumed(LimitKind::ResultUnits);
-        assert!(needed > expected.len() as u64);
-        let mut limits = world.request().limits.meter;
-        limits.result_units = needed - 1;
-        let mut short = Meter::new(limits).with_cancel(cancel.clone());
-        let error = invoke(&mut short)
-            .expect_err("one-short original result storage denies diagnostic construction");
-        assert!(
-            matches!(error, Refused::Resources(TaskReplayResourceRefusal::Accounting(ref stop))
-            if stop.limit_kind == LimitKind::ResultUnits && stop.limit == needed - 1),
             "{error:?}"
         );
     }
@@ -186,7 +168,7 @@ fn task_mismatch_text_uses_original_result_admission_before_allocation() {
 
 #[trace("FR-237-AC-16")]
 #[test]
-fn mismatch_literals_charge_each_owned_byte_before_returning_the_error() {
+fn source_and_scheduler_mismatches_retain_their_native_literals() {
     let world = world(
         &document(&[], &[("fire", &["phase"]), ("sleep", &["phase"])]),
         "",
@@ -234,10 +216,9 @@ fn mismatch_literals_charge_each_owned_byte_before_returning_the_error() {
     };
     let honest = finite_payload(&product, &trace);
     let (subject, claim) = replay_inputs(&world);
-    let cancel = filament_exact::Cancel::new();
     for source_mismatch in [true, false] {
         let mut payload = honest.clone();
-        let (pointer, supplied, expected, omitted, charges) = if source_mismatch {
+        let (pointer, supplied, expected) = if source_mismatch {
             payload.prefix.truncate(1);
             payload.prefix[0].transition = sleep.transitions().remove(0);
             assert!(matches!(
@@ -248,8 +229,6 @@ fn mismatch_literals_charge_each_owned_byte_before_returning_the_error() {
                 "/prefix/0/transition",
                 "transition",
                 "no enabled source transition",
-                10,
-                [10, 28, 11],
             )
         } else {
             let TaskProductTransition::Task(identity) = &mut payload.prefix[1].transition else {
@@ -260,69 +239,24 @@ fn mismatch_literals_charge_each_owned_byte_before_returning_the_error() {
                 "/prefix/1/transition",
                 "Complete",
                 "no enabled step with this action",
-                32,
-                [8, 32, 11],
             )
         };
-        let invoke = |meter: &mut Meter| {
-            fsl_replay::replay_task_product_trace(
-                &subject,
-                &claim,
-                fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
-                &payload,
-                &mut TaskReplayResources {
-                    accounting: meter,
-                    identity: system.identity_limits(),
-                    cancel: &cancel,
-                },
-            )
-        };
-        let mut meter = Meter::new(world.request().limits.meter).with_cancel(cancel.clone());
-        meter.enable_charge_capture(65_536, 65_536);
-        let error =
-            invoke(&mut meter).expect_err("adequate original resources retain the mismatch");
+        let root = TestRoot::new();
+        let exec = root.exec();
+        let error = fsl_replay::replay_task_product_trace(
+            &subject,
+            &claim,
+            fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
+            &payload,
+            &mut TaskReplayResources {
+                exec: &exec,
+                identity: system.identity_limits(),
+            },
+        )
+        .expect_err("adequate original resources retain the mismatch");
         assert!(
             matches!(error, Refused::InvalidRuntimeInput { pointer: ref actual, supplied: ref actual_supplied, ref recomputed, .. }
             if actual == pointer && actual_supplied == supplied && recomputed == expected),
-            "{error:?}"
-        );
-        let capture = meter
-            .take_charge_capture()
-            .unwrap()
-            .expect("the bounded native observer includes every charge on this short path");
-        let retained: Vec<_> = capture
-            .events()
-            .iter()
-            .filter(|event| !event.result_units.is_zero())
-            .collect();
-        let suffix = &retained[retained.len() - 3..];
-        assert_eq!(
-            charges,
-            [
-                supplied.len() as u64,
-                expected.len() as u64,
-                "/transition".len() as u64
-            ],
-            "the oracle counts every independently specified owned text byte"
-        );
-        for (event, bytes) in suffix.iter().zip(charges) {
-            assert_eq!(event.point, ChargePoint::GraphResultRetain);
-            assert_eq!(event.result_units, Integer::from(bytes));
-        }
-        let full_text_cost: u64 = charges.into_iter().sum();
-        let before_text = meter.consumed(LimitKind::ResultUnits) - full_text_cost;
-        let mut limits = world.request().limits.meter;
-        limits.result_units = before_text + full_text_cost - omitted;
-        let mut short = Meter::new(limits).with_cancel(cancel.clone());
-        let error = invoke(&mut short)
-            .expect_err("funding only the formerly charged bytes cannot publish the mismatch");
-        assert!(
-            matches!(error, Refused::Resources(TaskReplayResourceRefusal::Accounting(ref stop))
-            if stop.limit_kind == LimitKind::ResultUnits
-                && stop.limit == limits.result_units
-                && stop.charge_point == ChargePoint::GraphResultRetain
-                && stop.consumed == before_text + if source_mismatch { 38 } else { 8 }
-                && stop.next_charge == Integer::from(if source_mismatch { 11_u64 } else { 32 })),
             "{error:?}"
         );
     }
@@ -330,7 +264,7 @@ fn mismatch_literals_charge_each_owned_byte_before_returning_the_error() {
 
 #[trace("FR-237-AC-16")]
 #[test]
-fn source_changes_and_reused_slots_keep_keys_and_proportional_prefix_work() {
+fn source_changes_and_reused_slots_keep_keys() {
     let world = world(
         &document(&[], &[("first", &["phase"]), ("second", &["phase"])]),
         "",
@@ -354,7 +288,6 @@ fn source_changes_and_reused_slots_keep_keys_and_proportional_prefix_work() {
         steps: Vec::new(),
         lasso_entry: None,
     };
-    let mut costs = Vec::new();
     let mut releases = Vec::new();
     for cycle in 0..8 {
         let delay = crate::zone_support::exact(if cycle == 0 { 0 } else { 3 }, 1);
@@ -393,7 +326,7 @@ fn source_changes_and_reused_slots_keep_keys_and_proportional_prefix_work() {
         state = complete.state;
         assert!(state.jobs().is_empty());
         if [1, 3, 7].contains(&cycle) {
-            costs.push(replay_finite(&world, &product, &trace));
+            replay_finite(&world, &product, &trace);
         }
     }
     assert_ne!(
@@ -401,42 +334,11 @@ fn source_changes_and_reused_slots_keep_keys_and_proportional_prefix_work() {
         "slot reuse changes its native release encoding"
     );
     assert_eq!(releases[0], releases[2]);
-    assert!(costs[0] < costs[1] && costs[1] < costs[2], "{costs:?}");
-    assert!(costs[2] <= 4 * costs[0], "eight periods require at most four times the work of two, including original setup: {costs:?}");
-
-    let mut payload = finite_payload(&product, &trace);
-    let last = payload.prefix.last_mut().unwrap();
-    let mut bytes = last.post_state.as_bytes().to_vec();
-    bytes[0] ^= 1;
-    last.post_state = fsl_eval::simulation::StateKey::from_canonical_bytes(bytes);
-    let (subject, claim) = replay_inputs(&world);
-    let cancel = filament_exact::Cancel::new();
-    let mut limits = world.request().limits.meter;
-    limits.work_units = costs[2] - 1;
-    let mut meter = Meter::new(limits).with_cancel(cancel.clone());
-    let result = fsl_replay::replay_task_product_trace(
-        &subject,
-        &claim,
-        fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
-        &payload,
-        &mut TaskReplayResources {
-            accounting: &mut meter,
-            identity: system.identity_limits(),
-            cancel: &cancel,
-        },
-    );
-    assert!(
-        matches!(
-            result,
-            Err(Refused::Resources(TaskReplayResourceRefusal::Accounting(_)))
-        ),
-        "native comparison/diagnostic admission wins over a mismatch: {result:?}"
-    );
 }
 
 #[trace("FR-237-AC-10", "FR-237-AC-16")]
 #[test]
-fn zero_elapsed_loop_mismatch_uses_the_same_funded_diagnostic_owner() {
+fn zero_elapsed_loop_mismatch_is_an_invalid_runtime_input() {
     let world = world(
         &document(&[], &[("fire", &["phase"]), ("spin", &["phase"])]), "",
         &format!("{DENSE}\
@@ -499,35 +401,22 @@ fn zero_elapsed_loop_mismatch_uses_the_same_funded_diagnostic_owner() {
         terminal_stutter_delay: None,
     });
     let (subject, claim) = replay_inputs(&world);
-    let cancel = filament_exact::Cancel::new();
-    let invoke = |meter: &mut Meter| {
-        fsl_replay::replay_task_product_trace(
-            &subject,
-            &claim,
-            fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
-            &payload,
-            &mut TaskReplayResources {
-                accounting: meter,
-                identity: system.identity_limits(),
-                cancel: &cancel,
-            },
-        )
-    };
-    let mut meter = Meter::new(world.request().limits.meter).with_cancel(cancel.clone());
-    let error = invoke(&mut meter).unwrap_err();
+    let root = TestRoot::new();
+    let exec = root.exec();
+    let error = fsl_replay::replay_task_product_trace(
+        &subject,
+        &claim,
+        fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
+        &payload,
+        &mut TaskReplayResources {
+            exec: &exec,
+            identity: system.identity_limits(),
+        },
+    )
+    .unwrap_err();
     assert!(
         matches!(error, Refused::InvalidRuntimeInput { ref pointer, ref supplied, ref recomputed }
         if pointer == "/loop" && supplied == "loop elapsed 0/1" && recomputed == "a positive loop elapsed time"),
-        "{error:?}"
-    );
-    let needed = meter.consumed(LimitKind::ResultUnits);
-    let mut limits = world.request().limits.meter;
-    limits.result_units = needed - 1;
-    let mut short = Meter::new(limits).with_cancel(cancel.clone());
-    let error = invoke(&mut short).unwrap_err();
-    assert!(
-        matches!(error, Refused::Resources(TaskReplayResourceRefusal::Accounting(ref stop))
-        if stop.limit_kind == LimitKind::ResultUnits && stop.limit == needed - 1),
         "{error:?}"
     );
 }
@@ -583,17 +472,16 @@ fn a_later_source_candidate_retains_its_native_refusal_before_selection() {
     let world = make(" jitter 1 ms");
     let system = world.system();
     let (subject, claim) = replay_inputs(&world);
-    let cancel = filament_exact::Cancel::new();
-    let mut meter = Meter::new(world.request().limits.meter).with_cancel(cancel.clone());
+    let root = TestRoot::new();
+    let exec = root.exec();
     let result = fsl_replay::replay_task_product_trace(
         &subject,
         &claim,
         fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
         &payload,
         &mut TaskReplayResources {
-            accounting: &mut meter,
+            exec: &exec,
             identity: system.identity_limits(),
-            cancel: &cancel,
         },
     );
     assert!(
@@ -609,31 +497,20 @@ fn a_later_source_candidate_retains_its_native_refusal_before_selection() {
 
 #[trace("FR-237-AC-16")]
 #[test]
-fn public_task_replay_uses_zero_precharged_and_original_cancel_resources() {
+fn public_task_replay_uses_the_original_cancel_context() {
     let world = tick_world(&["a", "b"]);
     let system = world.system();
     let timed = TimedSystem::new(&system, "M").unwrap();
     let product = TaskProductSystem::new(timed, "TwoFp").unwrap();
     let payload = refutation_of(&product);
     let (subject, claim) = replay_inputs(&world);
-    for (allowance, precharged, cancelled) in [
-        (0, 0, false),
-        (3, 3, false),
-        (100_000_000, 0, true),
-        (100_000_000, 0, false),
-    ] {
+    for cancelled in [true, false] {
         let cancel = filament_exact::Cancel::new();
-        let mut limits = world.request().limits.meter;
-        limits.work_units = allowance;
-        let mut meter = Meter::new(limits).with_cancel(cancel.clone());
-        if precharged != 0 {
-            meter
-                .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(precharged)))
-                .unwrap();
-        }
         if cancelled {
             cancel.cancel(CancelCause::Deadline);
         }
+        let root = TestRoot::with_cancel(&cancel);
+        let exec = root.exec();
         let _ =
             fsl_replay_certificate_check::measurement_support::take_retained_bytes_measurement();
         let result = fsl_replay::replay_task_product_counterexample(
@@ -642,30 +519,15 @@ fn public_task_replay_uses_zero_precharged_and_original_cancel_resources() {
             fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
             &payload,
             &mut TaskReplayResources {
-                accounting: &mut meter,
+                exec: &exec,
                 identity: system.identity_limits(),
-                cancel: &cancel,
             },
         );
         if cancelled {
             assert!(
-                matches!(
-                    result,
-                    Err(Refused::Resources(TaskReplayResourceRefusal::Cancelled(
-                        CancelCause::Deadline
-                    )))
-                ),
-                "{result:?}"
+                matches!(result, Err(Refused::Resources(_))),
+                "a cancelled context stops the replay, never a verdict: {result:?}"
             );
-        } else if allowance == precharged {
-            assert!(
-                matches!(
-                    result,
-                    Err(Refused::Resources(TaskReplayResourceRefusal::Accounting(_)))
-                ),
-                "{result:?}"
-            );
-            assert_eq!(meter.consumed(LimitKind::WorkUnits), precharged);
         } else {
             assert!(
                 matches!(
@@ -676,7 +538,6 @@ fn public_task_replay_uses_zero_precharged_and_original_cancel_resources() {
                 ),
                 "{result:?}"
             );
-            assert!(meter.consumed(LimitKind::WorkUnits) > 0);
             let retained =
                 fsl_replay_certificate_check::measurement_support::take_retained_bytes_measurement(
                 );
@@ -685,7 +546,7 @@ fn public_task_replay_uses_zero_precharged_and_original_cancel_resources() {
                 "successful replay should retain checker-owned bytes"
             );
             eprintln!(
-                "QSL4938 storage-measure route=fsl-analyze owner=CheckerResources public_task_replay retained_bytes={} peak_bytes={} location=fsl-analyze/tests/it/task_product/replay_admission.rs::public_task_replay_uses_zero_precharged_and_original_cancel_resources",
+                "QSL4938 storage-measure route=fsl-analyze owner=CheckerResources public_task_replay retained_bytes={} peak_bytes={} location=fsl-analyze/tests/it/task_product/replay_admission.rs::public_task_replay_uses_the_original_cancel_context",
                 retained.total,
                 retained.peak,
             );
@@ -802,17 +663,16 @@ fn concrete_replay_resolves_reused_alias_in_the_releasing_unit() {
             assert_eq!(binding.operation().key().package, "test/timed");
         }
         let (subject, claim) = replay_inputs(&world);
-        let cancel = filament_exact::Cancel::new();
-        let mut meter = Meter::new(request.limits.meter).with_cancel(cancel.clone());
+        let root = TestRoot::new();
+        let exec = root.exec();
         let result = fsl_replay::replay_task_product_trace(
             &subject,
             &claim,
             fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
             &payload,
             &mut TaskReplayResources {
-                accounting: &mut meter,
+                exec: &exec,
                 identity: world.system().identity_limits(),
-                cancel: &cancel,
             },
         );
         assert!(
@@ -840,17 +700,16 @@ fn concrete_replay_keeps_same_model_alias_releases_and_refuses_a_foreign_binding
     ] {
         let world = alias_world(aliases, foreign);
         let (subject, claim) = replay_inputs(&world);
-        let cancel = filament_exact::Cancel::new();
-        let mut meter = Meter::new(world.request().limits.meter).with_cancel(cancel.clone());
+        let root = TestRoot::new();
+        let exec = root.exec();
         let result = fsl_replay::replay_task_product_trace(
             &subject,
             &claim,
             fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
             &payload,
             &mut TaskReplayResources {
-                accounting: &mut meter,
+                exec: &exec,
                 identity: world.system().identity_limits(),
-                cancel: &cancel,
             },
         );
         if foreign {

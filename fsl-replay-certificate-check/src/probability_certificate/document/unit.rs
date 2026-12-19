@@ -10,10 +10,10 @@ use std::cell::RefCell;
 pub(super) fn read(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<Option<UnitId>, ProbabilityDocumentError> {
-    poll(cancel)?;
-    let admission = RefCell::new(writer::Admission::new(limits.storage_bytes, cancel));
+    poll(exec)?;
+    let admission = RefCell::new(writer::Admission::new(limits.storage_bytes, exec));
     let result = filament_canonical::read_with_reservation(
         bytes,
         limits.bytes,
@@ -48,7 +48,7 @@ pub(super) fn read(
             };
             let mut terms = Vec::new();
             for term in items {
-                poll(cancel)?;
+                poll(exec)?;
                 let Node::Object(members) = term.node() else {
                     return Err(ProbabilityDocumentError::Malformed);
                 };

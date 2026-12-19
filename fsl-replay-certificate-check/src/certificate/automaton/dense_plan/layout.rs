@@ -107,7 +107,7 @@ fn invalid() -> Stop {
 
 pub(super) fn compile(
     clause: &CheckedTemporalClause,
-    owner: &mut PlanZones<'_, '_>,
+    owner: &mut PlanZones<'_, '_, '_>,
 ) -> Result<Program, Stop> {
     if clause.profile() != TemporalProfile::Timed || !clause.fairness().is_empty() {
         return Err(AutomatonError::ProfileNotTranslated {
@@ -115,10 +115,7 @@ pub(super) fn compile(
         }
         .into());
     }
-    let lowered = {
-        let mut meter = owner.system.evaluation_meter();
-        lower_plan(clause.formula(), false, &mut meter)?
-    };
+    let lowered = lower_plan(clause.formula(), false, owner.exec)?;
     let each = matches!(clause.activation(), Activation::Each { .. });
     if each {
         Atom::new(lowered.atoms.len())?;

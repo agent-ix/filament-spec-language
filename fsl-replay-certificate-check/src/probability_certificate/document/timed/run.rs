@@ -691,8 +691,7 @@ fn class_row_operations(
     step: &super::super::super::ProbabilityWitnessStep,
     row: &crate::FreeDelayActionRow,
     post: &Keyed,
-    cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    exec: &Exec<'_>,
 ) -> Result<Option<Operations>, ProbabilityDocumentError> {
     let (before, from) = predecessor;
     if subject.route != TimedProbabilityRoute::Region
@@ -801,7 +800,7 @@ fn class_row_operations(
         |_, state| {
             subject
                 .system
-                .actions_with_cancel(state, cancel)
+                .actions_with_cancel(state, exec.bounds().cancel())
                 .map_err(|_| ProbabilityDocumentError::Unsupported)?
                 .map_err(|_| ProbabilityDocumentError::Unsupported)
         },
@@ -828,7 +827,7 @@ fn class_row_operations(
         maximum,
         given_max,
         &mut chain,
-        || charge_work(meter, cancel, 1),
+        || poll(exec),
         |region| Ok(region.successor()),
         |chain, region| {
             chain.push(region);
@@ -990,10 +989,9 @@ fn class_row_operations(
 fn discrete_of(
     system: &ModelSystem<'_>,
     state: &ModelSimState,
-    cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    exec: &Exec<'_>,
 ) -> Result<JsonValue, ProbabilityDocumentError> {
-    charge_work(meter, cancel, 1)?;
+    poll(exec)?;
     let (bytes, _) = system
         .state_key(
             state,
@@ -1010,12 +1008,11 @@ fn records(
     step: &super::super::super::ProbabilityWitnessStep,
     state: &ModelSimState,
     discrete: &JsonValue,
-    cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    exec: &Exec<'_>,
 ) -> Result<bool, ProbabilityDocumentError> {
     Ok(state.anchor() == step.post.anchor()
         && state.reached_by() == step.post.reached_by()
-        && discrete_of(subject.system, &step.post, cancel, meter)? == *discrete)
+        && discrete_of(subject.system, &step.post, exec)? == *discrete)
 }
 
 /// The digital key of `reached`, `None` when a clock it holds unsaturated is
@@ -1232,15 +1229,14 @@ fn holds(
     subject: &RunSubject<'_, '_, '_>,
     post: &Keyed,
     reached: &Reached,
-    cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    exec: &Exec<'_>,
 ) -> Result<bool, ProbabilityDocumentError> {
     use filament_checked::model::probabilistic::BoundedMeasure;
     use filament_checked::model::probabilistic::Event;
     use filament_checked::model::probabilistic::ProbForm;
     use filament_checked::model::probabilistic::Weighting;
 
-    charge_work(meter, cancel, 1)?;
+    poll(exec)?;
     // The claim clock's kind and whether it runs are all the key writer takes
     // from a phase for these members.
     let phase = match (&subject.steps, &reached.steps) {
@@ -1341,8 +1337,7 @@ fn apply(
     operations: &Operations,
     step: &super::super::super::ProbabilityWitnessStep,
     from: &Taking,
-    cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    exec: &Exec<'_>,
 ) -> Result<Vec<Taking>, ProbabilityDocumentError> {
     let system = subject.system;
     let stop = |_| ProbabilityDocumentError::Unsupported;
@@ -1362,17 +1357,17 @@ fn apply(
         }
     };
     let actions = system
-        .actions_with_cancel(from.state.discrete(), cancel)
+        .actions_with_cancel(from.state.discrete(), exec.bounds().cancel())
         .map_err(|_| ProbabilityDocumentError::Unsupported)?
         .map_err(|_| ProbabilityDocumentError::Unsupported)?;
     let mut clocked = Vec::new();
     for (operation, target) in subject.timed.steps(&from.state).map_err(stop)? {
-        let discrete = discrete_of(system, target.discrete(), cancel, meter)?;
+        let discrete = discrete_of(system, target.discrete(), exec)?;
         clocked.push((operation, target, discrete));
     }
     let mut reached = Vec::new();
     for action in &actions {
-        charge_work(meter, cancel, 1)?;
+        poll(exec)?;
         if !admitted(&action.identity) {
             continue;
         }
@@ -1395,9 +1390,9 @@ fn apply(
                 {
                     continue;
                 }
-                let wanted = discrete_of(system, post, cancel, meter)?;
+                let wanted = discrete_of(system, post, exec)?;
                 for (operation, target, discrete) in &clocked {
-                    charge_work(meter, cancel, 1)?;
+                    poll(exec)?;
                     if operation.transition() != transition || *discrete != wanted {
                         continue;
                     }
@@ -1413,7 +1408,7 @@ fn apply(
                                 target.discrete(),
                                 &from.elapsed,
                                 true,
-                                cancel,
+                                exec.bounds().cancel(),
                             )
                         })
                         .transpose()?;
@@ -1480,7 +1475,7 @@ fn apply(
                                 target.discrete(),
                                 &from.elapsed,
                                 true,
-                                cancel,
+                                exec.bounds().cancel(),
                             )
                         })
                         .transpose()?;
@@ -1508,8 +1503,7 @@ fn follow(
     from: &Reached,
     step: &super::super::super::ProbabilityWitnessStep,
     post: &Keyed,
-    cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    exec: &Exec<'_>,
 ) -> Result<Vec<Reached>, ProbabilityDocumentError> {
     if let crate::ProductAction::FreeDelays(rows) = &step.choice {
         if rows.iter().any(|row| {
@@ -1519,14 +1513,14 @@ fn follow(
         }) {
             let mut reached: Vec<Reached> = Vec::new();
             for row in rows {
-                charge_work(meter, cancel, 1)?;
+                poll(exec)?;
                 let Some(operations) =
-                    class_row_operations(subject, (before, from), step, row, post, cancel, meter)?
+                    class_row_operations(subject, (before, from), step, row, post, exec)?
                 else {
                     continue;
                 };
                 for candidate in
-                    follow_operations(subject, from, step, post, operations, cancel, meter)?
+                    follow_operations(subject, from, step, post, operations, exec)?
                 {
                     if !reached.iter().any(|known| known.same(&candidate)) {
                         reached.push(candidate);
@@ -1548,7 +1542,7 @@ fn follow(
     ) else {
         return Ok(Vec::new());
     };
-    follow_operations(subject, from, step, post, operations, cancel, meter)
+    follow_operations(subject, from, step, post, operations, exec)
 }
 
 #[implements("FR-202-AC-8", "FR-204-AC-38")]
@@ -1558,8 +1552,7 @@ fn follow_operations(
     step: &super::super::super::ProbabilityWitnessStep,
     post: &Keyed,
     operations: Operations,
-    cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    exec: &Exec<'_>,
 ) -> Result<Vec<Reached>, ProbabilityDocumentError> {
     let elapsed = from.elapsed.add(&step.elapsed);
     let steps = match (&subject.steps, &from.steps) {
@@ -1580,8 +1573,7 @@ fn follow_operations(
     let mut matching: Vec<Reached> = Vec::new();
     let mut keep = |state: &TimedState,
                     discrete: &JsonValue,
-                    steps: Option<StepsPhase>,
-                    meter: &mut filament_exact::Meter|
+                    steps: Option<StepsPhase>|
      -> Result<(), ProbabilityDocumentError> {
         let reached = Reached {
             discrete: discrete.clone(),
@@ -1590,11 +1582,11 @@ fn follow_operations(
             elapsed: elapsed.clone(),
             steps,
         };
-        if !holds(subject, post, &reached, cancel, meter)? {
+        if !holds(subject, post, &reached, exec)? {
             return Ok(());
         }
         for known in &matching {
-            charge_work(meter, cancel, 1)?;
+            poll(exec)?;
             if reached.same(known) {
                 return Ok(());
             }
@@ -1602,7 +1594,7 @@ fn follow_operations(
         matching.push(reached);
         Ok(())
     };
-    let discrete = discrete_of(subject.system, delayed.discrete(), cancel, meter)?;
+    let discrete = discrete_of(subject.system, delayed.discrete(), exec)?;
     let start = Taking {
         state: delayed,
         discrete,
@@ -1620,7 +1612,7 @@ fn follow_operations(
                 start.state.discrete(),
                 &elapsed,
                 false,
-                cancel,
+                exec.bounds().cancel(),
             )?),
             (Some(_), None) => return Ok(Vec::new()),
             (None, _) => None,
@@ -1630,21 +1622,20 @@ fn follow_operations(
             step,
             start.state.discrete(),
             &start.discrete,
-            cancel,
-            meter,
+            exec,
         )? {
-            keep(&start.state, &start.discrete, steps, meter)?;
+            keep(&start.state, &start.discrete, steps)?;
         }
         return Ok(matching);
     }
     // Each level applies one more identity, so the levels end with the
-    // identities the choice admits; the meter bounds the states between.
+    // identities the choice admits; each level polls the context.
     let mut frontier = vec![start];
     while !frontier.is_empty() {
-        poll(cancel)?;
+        poll(exec)?;
         let mut next: Vec<Taking> = Vec::new();
         for from in &frontier {
-            for taking in apply(subject, &operations, step, from, cancel, meter)? {
+            for taking in apply(subject, &operations, step, from, exec)? {
                 // The post-state a step records is the first operation's.
                 if from.taken.is_empty()
                     && !records(
@@ -1652,15 +1643,14 @@ fn follow_operations(
                         step,
                         taking.state.discrete(),
                         &taking.discrete,
-                        cancel,
-                        meter,
+                        exec,
                     )?
                 {
                     continue;
                 }
                 let mut known = false;
                 for other in &next {
-                    charge_work(meter, cancel, 1)?;
+                    poll(exec)?;
                     if other.discrete == taking.discrete
                         && other.state.clocks() == taking.state.clocks()
                         && other.taken.len() == taking.taken.len()
@@ -1676,7 +1666,7 @@ fn follow_operations(
             }
         }
         for taking in &next {
-            keep(&taking.state, &taking.discrete, taking.steps.clone(), meter)?;
+            keep(&taking.state, &taking.discrete, taking.steps.clone())?;
         }
         frontier = next;
     }
@@ -1716,10 +1706,9 @@ pub(super) fn paths_run(
     subject: &RunSubject<'_, '_, '_>,
     witness: &super::super::super::ProbabilisticCounterexample,
     kept: &[usize],
-    cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    exec: &Exec<'_>,
 ) -> Result<bool, ProbabilityDocumentError> {
-    paths_run_clocks(subject, witness, kept, cancel, meter, None)
+    paths_run_clocks(subject, witness, kept, exec, None)
 }
 
 /// [`paths_run`], also recording into `finals` each live clock valuation the
@@ -1730,8 +1719,7 @@ pub(super) fn paths_run_clocks(
     subject: &RunSubject<'_, '_, '_>,
     witness: &super::super::super::ProbabilisticCounterexample,
     kept: &[usize],
-    cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    exec: &Exec<'_>,
     mut finals: Option<&mut Vec<Vec<Rational>>>,
 ) -> Result<bool, ProbabilityDocumentError> {
     let initial = subject.timed.initial()?;
@@ -1748,16 +1736,16 @@ pub(super) fn paths_run_clocks(
         || key.claim_active())
     .then(zero);
     let stated = &witness.initial;
-    let stated_discrete = discrete_of(subject.system, stated, cancel, meter)?;
+    let stated_discrete = discrete_of(subject.system, stated, exec)?;
     let mut selected = None;
     for initial in initial {
-        charge_work(meter, cancel, 1)?;
+        poll(exec)?;
         if stated.anchor() != initial.discrete().anchor()
             || stated.reached_by() != initial.discrete().reached_by()
         {
             continue;
         }
-        let discrete = discrete_of(subject.system, initial.discrete(), cancel, meter)?;
+        let discrete = discrete_of(subject.system, initial.discrete(), exec)?;
         if discrete != stated_discrete {
             continue;
         }
@@ -1768,7 +1756,7 @@ pub(super) fn paths_run_clocks(
                 initial.discrete(),
                 &zero(),
                 false,
-                cancel,
+                exec.bounds().cancel(),
             )?),
             None => None,
         };
@@ -1779,7 +1767,7 @@ pub(super) fn paths_run_clocks(
             elapsed: zero(),
             steps,
         };
-        if holds(subject, &key, &reached, cancel, meter)? {
+        if holds(subject, &key, &reached, exec)? {
             selected = Some(reached);
             break;
         }
@@ -1796,16 +1784,16 @@ pub(super) fn paths_run_clocks(
         let mut frontier = vec![first.clone()];
         let mut predecessor = key.clone();
         for step in &path.steps {
-            poll(cancel)?;
+            poll(exec)?;
             let Some(post) = Keyed::read(&step.post_key) else {
                 return Ok(false);
             };
             let mut next: Vec<Reached> = Vec::new();
             for from in &frontier {
-                for reached in follow(subject, &predecessor, from, step, &post, cancel, meter)? {
+                for reached in follow(subject, &predecessor, from, step, &post, exec)? {
                     let mut known = false;
                     for other in &next {
-                        charge_work(meter, cancel, 1)?;
+                        poll(exec)?;
                         if reached.same(other) {
                             known = true;
                             break;
@@ -1861,14 +1849,14 @@ pub(super) fn paths_run_clocks(
 #[cfg(test)]
 mod class_row_successor_tests {
     use super::*;
+    use crate::exec_fixture::Root;
     use ix_trace_rs::trace;
 
     #[trace("FR-202-AC-8", "FR-204-AC-9", "FR-204-AC-11")]
     #[test]
     fn original_support_timer_cap_preserves_later_classes_and_every_given_boundary() {
-        let cancel = Cancel::new();
-        let limits = crate::probability_certificate::document::tests::limits();
-        let mut meter = limits.accounting_meter(&cancel);
+        let root = Root::new();
+        let exec = root.exec();
         let source =
             region::CheckerRegion::from_places(&[1], &[crate::ClockPlace::Integer(0)]).unwrap();
         // Original available supports reach 9 even when this row's drawn G is 1.
@@ -1879,7 +1867,7 @@ mod class_row_successor_tests {
             4,
             1,
             &mut chain,
-            || charge_work(&mut meter, &cancel, 1),
+            || poll(&exec),
             |region| Ok(region.successor()),
             |chain, region| {
                 chain.push(region);
@@ -1902,7 +1890,7 @@ mod class_row_successor_tests {
             4,
             1,
             &mut conditioned_cap,
-            || charge_work(&mut meter, &cancel, 1),
+            || poll(&exec),
             |region| Ok(region.successor()),
             |chain, region| {
                 chain.push(region);
@@ -1921,7 +1909,7 @@ mod class_row_successor_tests {
             0,
             9,
             &mut given,
-            || charge_work(&mut meter, &cancel, 1),
+            || poll(&exec),
             |region| Ok(region.successor()),
             |chain, region| {
                 chain.push(region);
@@ -1998,8 +1986,8 @@ mod class_row_successor_tests {
         .unwrap());
         assert!(chain.is_empty() && chain.capacity() == 0);
         let cancel = Cancel::new();
-        let limits = crate::probability_certificate::document::tests::limits();
-        let mut meter = limits.accounting_meter(&cancel);
+        let root = Root::with_cancel(&cancel);
+        let exec = root.exec();
         cancel.cancel(filament_exact::CancelCause::Deadline);
         assert!(matches!(
             class_row_successors(
@@ -2008,13 +1996,11 @@ mod class_row_successor_tests {
                 0,
                 0,
                 &mut chain,
-                || charge_work(&mut meter, &cancel, 1),
+                || poll(&exec),
                 |_| panic!("original cancellation precedes successor allocation"),
                 |_, _| panic!("original cancellation precedes chain allocation")
             ),
-            Err(ProbabilityDocumentError::Cancelled(
-                filament_exact::CancelCause::Deadline
-            ))
+            Err(ProbabilityDocumentError::Stopped(_))
         ));
         assert!(chain.is_empty() && chain.capacity() == 0);
     }

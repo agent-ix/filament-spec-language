@@ -2,8 +2,8 @@
 //! Direct infinite-trace labels on a checker-owned acyclic model graph.
 
 use super::*;
-use ix_trace_rs::implements;
 use fsl_eval::simulation::model::PredicateReading;
+use ix_trace_rs::implements;
 
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-203-AC-23")]
@@ -13,7 +13,7 @@ pub(super) fn enumerate(
     binding: Option<&ObjectReference>,
     workload: Option<&Workload>,
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
     acyclic: bool,
     failure: &mut impl FnMut(crate::ExactProbBuildIssue),
 ) -> Result<
@@ -46,7 +46,7 @@ pub(super) fn enumerate(
                 bytes: limits.bytes,
                 storage_bytes: limits.storage_bytes,
             },
-            cancel,
+            exec,
         )
         .map_err(|error| {
             *key_error.borrow_mut() = Some(error);
@@ -60,7 +60,7 @@ pub(super) fn enumerate(
         workload,
         limits.states,
         limits.edges,
-        cancel,
+        exec,
         false,
         &key_of,
         &mut |key, state| {
@@ -90,13 +90,13 @@ pub(super) fn enumerate(
     // Proof admission is about the original graph, even beyond an initial
     // boundary; FR-202's counterexample role also admits a cyclic subject.
     if acyclic {
-        topological_order(&graph, cancel)?;
+        topological_order(&graph, exec)?;
     }
     let mut pending = VecDeque::from(graph.initial_states.clone());
     let mut stopped = BTreeMap::new();
     let mut failures = Vec::new();
     while let Some(key) = pending.pop_front() {
-        poll_cancel(cancel)?;
+        poll_cancel(exec)?;
         if stopped.contains_key(&key) {
             continue;
         }
@@ -113,7 +113,7 @@ pub(super) fn enumerate(
             binding,
             &model,
             state.choices.is_empty(),
-            cancel,
+            exec,
             #[cfg(feature = "test-support")]
             &mut |_| {},
         )?;
@@ -144,7 +144,7 @@ pub(super) fn outcome(
     binding: Option<&ObjectReference>,
     model: &ModelSimState,
     terminal: bool,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
     #[cfg(feature = "test-support")] observe: &mut dyn FnMut(ProbabilityWitnessSemanticPhase),
 ) -> Result<(Option<bool>, bool), ProbabilityDocumentError> {
     // The test-only observer makes this closure mutable in that build.
@@ -152,12 +152,16 @@ pub(super) fn outcome(
     let mut read = |predicate| -> Result<bool, ProbabilityDocumentError> {
         #[cfg(feature = "test-support")]
         observe(ProbabilityWitnessSemanticPhase::PredicateEntered);
-        let readings = system.state_predicates_with_cancel(model, &[(predicate, binding)], cancel);
+        let readings = system.state_predicates_with_cancel(
+            model,
+            &[(predicate, binding)],
+            exec.bounds().cancel(),
+        );
         #[cfg(feature = "test-support")]
-        if cancel.tripped().is_none() {
+        if exec.bounds().cancel().tripped().is_none() {
             observe(ProbabilityWitnessSemanticPhase::PredicateReturned);
         }
-        poll_cancel(cancel)?;
+        poll_cancel(exec)?;
         let readings = readings.map_err(|error| {
             ProbabilityDocumentError::Build(Box::new(crate::ExactProbBuildIssue::Expansion(error)))
         })?;

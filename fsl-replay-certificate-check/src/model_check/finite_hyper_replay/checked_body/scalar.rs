@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Checker-owned scalar operation dispatch over the caller's accounting meter.
+//! Checker-owned scalar operation dispatch over the route's execution context.
 
 use ix_trace_rs::implements;
 
@@ -10,14 +10,15 @@ use filament_checked::node::{Arithmetic, IntegerDivisionOperator, NodeKind};
 use filament_eval::modulo as integer_modulo;
 use filament_exact::{
     compare_ieee, evaluate_decimal, evaluate_ieee, evaluate_integer_arithmetic,
-    evaluate_rational_arithmetic, ArithmeticOperator, Charge, ChargePoint, Decimal,
-    DecimalOperation, DecimalType, DivisionMember, IeeeComparison, IeeeFlags, IeeeOperation,
-    Integer, IntegerArithmetic, IntegerDomain, IntegerInterval, LimitKind, Meter, Quantity,
-    Rational, RationalArithmetic, Refusal, Undefined, Value, ValueType,
+    evaluate_rational_arithmetic, ArithmeticOperator, Decimal, DecimalOperation, DecimalType,
+    DivisionMember, IeeeComparison, IeeeFlags, IeeeOperation, Integer, IntegerArithmetic,
+    IntegerDomain, IntegerInterval, Quantity, Rational, RationalArithmetic, Refusal, Undefined,
+    Value, ValueType,
 };
 use filament_semantic_value::loss::{LocatedLoss, ValueLoss};
 use filament_semantic_value::quantity::{evaluate_quantity_unit, QuantityOperation, UnitScope};
 use filament_semantic_value::stop::{outcome_into_stop, Stop};
+use fsl_foundation::exec::Exec;
 use fsl_semantics::value::divide as integer_divide;
 
 use super::stop::{fault as invariant, Halt};
@@ -27,7 +28,7 @@ pub(super) struct Scalar<'a, 'run> {
     pub(super) units: &'run mut UnitScope<'a>,
     pub(super) stack: Stack<'a, 'run>,
     pub(super) losses: &'run mut Vec<LocatedLoss>,
-    pub(super) meter: &'run mut Meter,
+    pub(super) exec: &'run Exec<'run>,
 }
 
 fn unresolved_unit() -> Halt {
@@ -63,7 +64,10 @@ impl<'a> Scalar<'a, '_> {
                     Arithmetic::Multiply => IntegerArithmetic::Multiply(&left, &right),
                 };
                 Value::Integer(outcome_into_stop(evaluate_integer_arithmetic(
-                    operation, None, self.meter,
+                    operation,
+                    None,
+                    self.exec.bounds(),
+                    self.exec.storage().budget(),
                 ))?)
             }
             NodeKind::IntegerDivision {
@@ -95,7 +99,7 @@ impl<'a> Scalar<'a, '_> {
                                 .map_or(IntegerDomain::Mathematical, |domain| {
                                     IntegerDomain::Bounded(domain.clone())
                                 }),
-                            self.meter,
+                            self.exec,
                         )
                     }
                     IntegerDivisionOperator::Mod => integer_modulo(
@@ -106,7 +110,7 @@ impl<'a> Scalar<'a, '_> {
                             .map_or(IntegerDomain::Mathematical, |domain| {
                                 IntegerDomain::Bounded(domain.clone())
                             }),
-                        self.meter,
+                        self.exec,
                     ),
                 };
                 Value::Integer(outcome_into_stop(outcome)?)
@@ -117,7 +121,8 @@ impl<'a> Scalar<'a, '_> {
                     Value::Integer(outcome_into_stop(evaluate_integer_arithmetic(
                         IntegerArithmetic::Negate(&operand),
                         None,
-                        self.meter,
+                        self.exec.bounds(),
+                        self.exec.storage().budget(),
                     ))?)
                 }
                 ValueType::Float(float) => {
@@ -128,8 +133,13 @@ impl<'a> Scalar<'a, '_> {
                         return Err(invariant("ieee-profile-unresolved"));
                     }
                     let result = outcome_into_stop(
-                        evaluate_ieee(IeeeOperation::Negate(operand), float.rounding(), self.meter)
-                            .map_err(|_| invariant("ieee-operation-rejected"))?,
+                        evaluate_ieee(
+                            IeeeOperation::Negate(operand),
+                            float.rounding(),
+                            self.exec.bounds(),
+                            self.exec.storage().budget(),
+                        )
+                        .map_err(|_| invariant("ieee-operation-rejected"))?,
                     )?;
                     if result.flags() != IeeeFlags::EMPTY {
                         self.record(node, ValueLoss::IeeeFlags(result.flags()))?;
@@ -163,7 +173,8 @@ impl<'a> Scalar<'a, '_> {
                 Value::Rational(outcome_into_stop(evaluate_rational_arithmetic(
                     RationalArithmetic::Divide(&left, &right),
                     Some(domain),
-                    self.meter,
+                    self.exec.bounds(),
+                    self.exec.storage().budget(),
                 ))?)
             }
             NodeKind::Rational {
@@ -180,7 +191,8 @@ impl<'a> Scalar<'a, '_> {
                 Value::Rational(outcome_into_stop(evaluate_rational_arithmetic(
                     operation,
                     Some(domain),
-                    self.meter,
+                    self.exec.bounds(),
+                    self.exec.storage().budget(),
                 ))?)
             }
             NodeKind::RationalNegate(_, domain) => {
@@ -188,7 +200,8 @@ impl<'a> Scalar<'a, '_> {
                 Value::Rational(outcome_into_stop(evaluate_rational_arithmetic(
                     RationalArithmetic::Negate(&operand),
                     Some(domain),
-                    self.meter,
+                    self.exec.bounds(),
+                    self.exec.storage().budget(),
                 ))?)
             }
             NodeKind::Decimal {
@@ -242,8 +255,13 @@ impl<'a> Scalar<'a, '_> {
                     return Err(invariant("ieee-profile-unresolved"));
                 }
                 let result = outcome_into_stop(
-                    evaluate_ieee(operation, *rounding, self.meter)
-                        .map_err(|_| invariant("ieee-operation-rejected"))?,
+                    evaluate_ieee(
+                        operation,
+                        *rounding,
+                        self.exec.bounds(),
+                        self.exec.storage().budget(),
+                    )
+                    .map_err(|_| invariant("ieee-operation-rejected"))?,
                 )?;
                 if result.flags() != IeeeFlags::EMPTY {
                     self.record(node, ValueLoss::IeeeFlags(result.flags()))?;
@@ -258,8 +276,13 @@ impl<'a> Scalar<'a, '_> {
                     return Err(invariant("ieee-profile-unresolved"));
                 }
                 let result = outcome_into_stop(
-                    evaluate_ieee(IeeeOperation::SquareRoot(operand), *rounding, self.meter)
-                        .map_err(|_| invariant("ieee-operation-rejected"))?,
+                    evaluate_ieee(
+                        IeeeOperation::SquareRoot(operand),
+                        *rounding,
+                        self.exec.bounds(),
+                        self.exec.storage().budget(),
+                    )
+                    .map_err(|_| invariant("ieee-operation-rejected"))?,
                 )?;
                 if result.flags() != IeeeFlags::EMPTY {
                     self.record(node, ValueLoss::IeeeFlags(result.flags()))?;
@@ -279,7 +302,8 @@ impl<'a> Scalar<'a, '_> {
                     evaluate_ieee(
                         IeeeOperation::FusedMultiplyAdd(left, right, addend),
                         *rounding,
-                        self.meter,
+                        self.exec.bounds(),
+                        self.exec.storage().budget(),
                     )
                     .map_err(|_| invariant("ieee-operation-rejected"))?,
                 )?;
@@ -301,8 +325,14 @@ impl<'a> Scalar<'a, '_> {
                     return Err(invariant("ieee-profile-unresolved"));
                 }
                 Value::Boolean(outcome_into_stop(
-                    compare_ieee(comparison, left, right, self.meter)
-                        .map_err(|_| invariant("ieee-operation-rejected"))?,
+                    compare_ieee(
+                        comparison,
+                        left,
+                        right,
+                        self.exec.bounds(),
+                        self.exec.storage().budget(),
+                    )
+                    .map_err(|_| invariant("ieee-operation-rejected"))?,
                 )?)
             }
             NodeKind::Quantity(operator, _, _) => {
@@ -320,8 +350,12 @@ impl<'a> Scalar<'a, '_> {
                     ArithmeticOperator::Multiply => QuantityOperation::Multiply(l, r),
                     ArithmeticOperator::Divide => QuantityOperation::Divide(l, r),
                 };
-                let (outcome, unit) = evaluate_quantity_unit(operation, self.meter)
-                    .map_err(|_| invariant("quantity-operation-rejected"))?;
+                let (outcome, unit) = evaluate_quantity_unit(
+                    operation,
+                    self.exec.bounds(),
+                    self.exec.storage().budget(),
+                )
+                .map_err(|_| invariant("quantity-operation-rejected"))?;
                 let quantity = outcome_into_stop(outcome)?;
                 // A later operation reads this result's unit by its id; the
                 // scope keeps one entry per distinct unit.
@@ -370,26 +404,12 @@ impl<'a> Scalar<'a, '_> {
                 } else {
                     RationalArithmetic::Multiply(quantity.magnitude(), &factor)
                 };
-                self.meter.charge(
-                    Charge::new(ChargePoint::UnitIdentityRead)
-                        .size(LimitKind::ValueOccurrences, 1)
-                        .size(LimitKind::IntegerBits, quantity.magnitude().max_part_bits()),
-                )?;
-                self.meter
-                    .charge(Charge::new(ChargePoint::UnitRationalArithmetic).exact_size(
-                        LimitKind::IntegerBits,
-                        filament_exact::rational_arithmetic_bits(operation),
-                    ))?;
-                let magnitude = if division {
-                    quantity
-                        .magnitude()
-                        .div(&factor)
-                        .ok_or(Stop::Undefined(Undefined::DivisionByZero))?
-                } else {
-                    quantity.magnitude().mul(&factor)
-                };
-                self.meter
-                    .charge(Charge::new(ChargePoint::UnitResultRetain).results(1))?;
+                let magnitude = outcome_into_stop(evaluate_rational_arithmetic(
+                    operation,
+                    None,
+                    self.exec.bounds(),
+                    self.exec.storage().budget(),
+                ))?;
                 Value::Quantity(Quantity::new(magnitude, quantity.unit().clone()))
             }
             NodeKind::QuantityNegate(_) => {
@@ -399,9 +419,12 @@ impl<'a> Scalar<'a, '_> {
                 let Some(unit_operand) = self.units.resolve(&operand) else {
                     return Err(unresolved_unit());
                 };
-                let (outcome, unit) =
-                    evaluate_quantity_unit(QuantityOperation::Negate(unit_operand), self.meter)
-                        .map_err(|_| invariant("quantity-operation-rejected"))?;
+                let (outcome, unit) = evaluate_quantity_unit(
+                    QuantityOperation::Negate(unit_operand),
+                    self.exec.bounds(),
+                    self.exec.storage().budget(),
+                )
+                .map_err(|_| invariant("quantity-operation-rejected"))?;
                 let quantity = outcome_into_stop(outcome)?;
                 self.units.form(unit);
                 Value::Quantity(quantity)
@@ -416,7 +439,8 @@ impl<'a> Scalar<'a, '_> {
                 };
                 let (outcome, unit) = evaluate_quantity_unit(
                     QuantityOperation::Power(unit_base, &exponent),
-                    self.meter,
+                    self.exec.bounds(),
+                    self.exec.storage().budget(),
                 )
                 .map_err(|_| invariant("quantity-operation-rejected"))?;
                 let quantity = outcome_into_stop(outcome)?;
@@ -470,7 +494,12 @@ impl<'a> Scalar<'a, '_> {
         operation: DecimalOperation<'_>,
         target: &DecimalType,
     ) -> Result<Value, Halt> {
-        let result = outcome_into_stop(evaluate_decimal(operation, target, self.meter))?;
+        let result = outcome_into_stop(evaluate_decimal(
+            operation,
+            target,
+            self.exec.bounds(),
+            self.exec.storage().budget(),
+        ))?;
         if let Some(loss) = result.loss() {
             self.record(node, ValueLoss::Decimal(loss.clone()))?;
         }

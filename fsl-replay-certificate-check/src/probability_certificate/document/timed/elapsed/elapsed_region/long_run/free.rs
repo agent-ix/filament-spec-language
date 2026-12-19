@@ -134,7 +134,7 @@ fn qualify_with(
     let zero = Rational::from_integer(Integer::from(0_u64));
     let mut targets = BTreeSet::new();
     for (key, node) in &graph.nodes {
-        budget.work(1)?;
+        budget.work()?;
         let Some(original) = ready(node) else {
             continue;
         };
@@ -148,7 +148,7 @@ fn qualify_with(
         }
         let mut complete = graph.proven_physical_lock(node, timed, scale, budget)?;
         for action in &node.actions {
-            budget.work(1)?;
+            budget.work()?;
             // Free primitives are deterministic accounting or finish choices.
             // Refuse an unexpected stochastic row rather than pruning support.
             let [(target, probability)] = action.successors.as_slice() else {
@@ -178,7 +178,7 @@ fn qualify_with(
     )?;
     let mut excluded = BTreeSet::new();
     for (key, node) in &graph.nodes {
-        budget.work(1)?;
+        budget.work()?;
         if ready(node).is_some() && !lawful.contains(key) {
             budget.retain(key.as_bytes().len().saturating_add(128))?;
             excluded.insert(key.clone());
@@ -187,7 +187,7 @@ fn qualify_with(
     if let Some(caps) = race {
         let source = SourceContext::new(timed, caps, scale);
         for key in &excluded {
-            budget.work(1)?;
+            budget.work()?;
             let node = graph.nodes.get(key).ok_or_else(unavailable)?;
             let Some(original) = ready(node) else {
                 continue;
@@ -226,7 +226,7 @@ fn qualify_with(
         }
         for action in &node.actions {
             for (target, probability) in &action.successors {
-                budget.work(1)?;
+                budget.work()?;
                 if probability > &zero && excluded.contains(target) {
                     return Err(unavailable());
                 }
@@ -234,7 +234,7 @@ fn qualify_with(
         }
     }
     for node in graph.nodes.values_mut() {
-        budget.work(node.actions.len())?;
+        budget.work()?;
         if ready(node).is_some() {
             node.actions.retain(|action| {
                 !action
@@ -252,7 +252,7 @@ fn qualify_with(
         pending.push_back(key.clone());
     }
     while let Some(key) = pending.pop_front() {
-        budget.work(1)?;
+        budget.work()?;
         if reached.contains(&key) {
             continue;
         }
@@ -261,7 +261,7 @@ fn qualify_with(
         reached.insert(key);
         for action in &node.actions {
             for (target, probability) in &action.successors {
-                budget.work(1)?;
+                budget.work()?;
                 if probability > &zero && !reached.contains(target) {
                     budget.retain(target.as_bytes().len().saturating_add(128))?;
                     pending.push_back(target.clone());
@@ -270,7 +270,7 @@ fn qualify_with(
         }
     }
     for (key, node) in &graph.nodes {
-        budget.work(1)?;
+        budget.work()?;
         if ready(node).is_none() && !reached.contains(key) {
             return Err(unavailable());
         }
@@ -281,7 +281,7 @@ fn qualify_with(
     let mut edges = 0_usize;
     for node in graph.nodes.values() {
         for action in &node.actions {
-            budget.work(action.successors.len())?;
+            budget.work()?;
             edges = edges
                 .checked_add(action.successors.len())
                 .ok_or(Error::KeySizeOverflow)?;
@@ -331,18 +331,17 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
                 .find(|claim| claim.name() == "Upper")
                 .unwrap();
             let timed = TimedSystem::for_subject(&system, original.subject()).unwrap();
-            let cancel = crate::Cancel::new();
+            let root = crate::exec_fixture::Root::new();
+            let exec = root.exec();
             let mut limits = crate::probability_certificate::document::tests::limits();
             limits.states = 16384;
             limits.edges = 65536;
             limits.storage_bytes = 512_000_000;
-            limits.accounting = system.meter_limits();
-            let mut meter = limits.accounting_meter(&cancel);
+
             let mut storage = 0;
             let mut budget = Budget {
                 limits,
-                cancel: &cancel,
-                meter: &mut meter,
+                exec: &exec,
                 storage: &mut storage,
             };
             let grid = grid::reconstruct(&timed, original, &mut budget).unwrap();
@@ -469,18 +468,17 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
                 .find(|claim| claim.name() == "Zero")
                 .unwrap();
             let timed = TimedSystem::for_subject(&system, original.subject()).unwrap();
-            let cancel = crate::Cancel::new();
+            let root = crate::exec_fixture::Root::new();
+            let exec = root.exec();
             let mut limits = crate::probability_certificate::document::tests::limits();
             limits.states = 16384;
             limits.edges = 65536;
             limits.storage_bytes = 512_000_000;
-            limits.accounting = system.meter_limits();
-            let mut meter = limits.accounting_meter(&cancel);
+
             let mut storage = 0;
             let mut budget = Budget {
                 limits,
-                cancel: &cancel,
-                meter: &mut meter,
+                exec: &exec,
                 storage: &mut storage,
             };
             let grid = grid::reconstruct(&timed, original, &mut budget).unwrap();
@@ -541,18 +539,17 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
                 .find(|claim| claim.name() == "Zero")
                 .unwrap();
             let timed = TimedSystem::for_subject(&system, original.subject()).unwrap();
-            let cancel = crate::Cancel::new();
+            let root = crate::exec_fixture::Root::new();
+            let exec = root.exec();
             let mut limits = crate::probability_certificate::document::tests::limits();
             limits.states = 16384;
             limits.edges = 65536;
             limits.storage_bytes = 512_000_000;
-            limits.accounting = system.meter_limits();
-            let mut meter = limits.accounting_meter(&cancel);
+
             let mut storage = 0;
             let mut budget = Budget {
                 limits,
-                cancel: &cancel,
-                meter: &mut meter,
+                exec: &exec,
                 storage: &mut storage,
             };
             let grid = grid::reconstruct(&timed, original, &mut budget).unwrap();

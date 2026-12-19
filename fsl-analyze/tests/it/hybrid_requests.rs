@@ -18,12 +18,12 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use filament_exact::{Integer, Rational, ScalarLimits};
+use filament_exact::{Integer, Rational};
 use fsl_analyze::analyze::Engine;
 use fsl_analyze::provider::{HybridAnswer, HybridProvider, HybridSolveRequest, HybridVerdict};
 use fsl_foundation::SourceIdentity;
 use fsl_replay::settle::replay_result_function_json;
-use fsl_replay::{ExactReplay, HybridReplayMeter};
+use fsl_replay::{ExactReplay, HybridVisits};
 use fsl_semantics::check::ModeIndex;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -39,7 +39,7 @@ fn replay(
             .expect("the replay fixture's model documents admit");
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: wire.accounting_limits.work_units,
+            work_units: fsl_replay::spine::DEFAULT_WORK_UNITS,
             output_bytes: u64::MAX,
         },
     );
@@ -403,17 +403,9 @@ fn inventory_hybrid_model_compares_the_certified_source_result() {
 
 #[test]
 #[trace("FR-447-AC-20", "FR-751-AC-1", "FR-751-AC-8")]
-fn package_hybrid_rechecks_enclosure_and_preserves_the_work_stop() {
+fn package_hybrid_rechecks_enclosure() {
     let unit = braking(&claim("Bounded", "always holds(h.v < 30)"));
-    for (upper, extra, rule, exit) in [
-        ("19", json!({}), "a", 22),
-        (
-            "20",
-            json!({"limits": {"accounting": {"work_units": 1}}}),
-            "work-limit",
-            22,
-        ),
-    ] {
+    for (upper, extra, rule, exit) in [("19", json!({}), "a", 22)] {
         let providers = || {
             let certificate = inductive_entry(upper)["certificate"].clone();
             vec![
@@ -443,14 +435,7 @@ fn package_hybrid_rechecks_enclosure_and_preserves_the_work_stop() {
         assert_eq!(item["certificate"]["rule"], rule);
         assert_eq!(item["certificate"]["at"], "/certificate/boxes/Moving");
         assert!(item["record"].get("certification").is_none());
-        assert_eq!(
-            item["record"]["result"],
-            if rule == "a" {
-                "inconclusive"
-            } else {
-                "incomplete"
-            }
-        );
+        assert_eq!(item["record"]["result"], "inconclusive");
     }
 }
 
@@ -1609,10 +1594,12 @@ fn package_hybrid_reproduces_undefined_evaluation_at_an_ambiguous_transition() {
             answering("hybrid-fixture", move |request| {
                 let mut trace = point_counterexample().trace;
                 trace.jumps[0].transition = 1;
+                let root = fsl_analyze::test_context::TestRoot::new();
+                let exec = root.exec();
                 let ExactReplay::Reproduced(found) = fsl_replay::exact_replay_for(
                     request.input,
                     &trace,
-                    &mut HybridReplayMeter::new(1_000_000),
+                    &HybridVisits::new(&exec, 1_000_000),
                 )
                 .expect("replay runs through the second transition") else {
                     panic!("the guard divides by zero at the jump")
@@ -2212,10 +2199,7 @@ fn hybrid_replay_request_for(
         obligation_identity: crate::fixture_ids::obligation_identity(),
         backend: "hybrid-fixture".to_owned(),
         state_environment: fsl_replay::StateEnvironment::new(Vec::new()),
-        accounting_limits: ScalarLimits {
-            work_units: 100_000,
-            ..crate::counter::UNLIMITED
-        },
+        accounting_limits: fsl_analyze::test_context::value_limits(),
         stage_limits: std::collections::BTreeMap::new(),
         supplied_limits: None,
         object_environment: None,
@@ -2339,31 +2323,6 @@ fn a_flowpipe_step_violating_picard_is_rejected() {
 #[trace("TC-705", "FR-250-AC-2")]
 fn a_delta_complete_proof_with_a_rejected_certificate_is_not_proved() {
     assert_rejected_picard("hybrid-250-2", &picard_violating_entry("delta-complete", 3));
-}
-
-/// FR-751-AC-3 and FSpec FR-652-AC-4: a check under a work limit of one unit
-/// is rejected `work-limit`, never accepted, and the item settles
-/// `incomplete` (FR-751-AC-8).
-#[test]
-#[trace("TC-2101", "FR-751-AC-3", "FR-751-AC-8")]
-#[trace("FSpec-TC-1605", "FSpec-FR-652-AC-4")]
-fn a_work_limited_certificate_check_is_rejected() {
-    let unit = braking(&claim("Bounded", "always holds(h.v < 30)"));
-    let (_, item) = first_item(
-        "hybrid-751-3",
-        &unit,
-        named("Bounded", "hybrid-fixture"),
-        json!({"limits": {"accounting": {"work_units": 1}}}),
-        vec![hybrid_fixture("hybrid-fixture", &inductive_entry("20"))],
-    );
-    assert_eq!(item["certificate"]["accepted"], false, "{item}");
-    assert_eq!(item["certificate"]["rule"], "work-limit", "{item}");
-    assert_eq!(
-        item["certificate"]["at"], "/certificate/boxes/Moving",
-        "{item}"
-    );
-    assert_eq!(item["record"]["result"], "incomplete", "{item}");
-    assert_eq!(item["record"]["cause"]["kind"], "limit-reached", "{item}");
 }
 
 /// FSpec FR-652-AC-4: a `flowpipe` certificate on an `inductive-solver`
@@ -2674,11 +2633,13 @@ fn a_trace_cut_by_end_replays_to_its_bad_prefix() {
                     counterexample.trace.end.is_some(),
                     "end survives wire read-back"
                 );
+                let root = fsl_analyze::test_context::TestRoot::new();
+                let exec = root.exec();
                 let replay = fsl_replay::exact_replay(
                     request.input.source_graph().unwrap(),
                     request.input.claim(),
                     &counterexample.trace,
-                    &mut HybridReplayMeter::new(1_000_000),
+                    &HybridVisits::new(&exec, 1_000_000),
                 );
                 let bad_prefix = counterexample
                     .trace
@@ -2720,7 +2681,7 @@ fn a_trace_cut_by_end_replays_to_its_bad_prefix() {
 #[trace("TC-3035", "FR-750-AC-9")]
 fn an_undefined_evaluation_counterexample_reads_back() {
     use fsl_replay::{
-        ExactInterval, ExactReplay, HybridReplayMeter, HybridTrace, TraceBefore, TraceState,
+        ExactInterval, ExactReplay, HybridTrace, HybridVisits, TraceBefore, TraceState,
     };
 
     let unit = "language \"ix:native\" edition \"1-draft\";\n\
@@ -4049,8 +4010,7 @@ fn braking_witness_missing_start() -> Value {
 }
 
 /// FR-750-AC-16: exact replay settles before any witness; a malformed
-/// witness refuses at its `/replay/certificate/...` pointer; a witness check
-/// the `work_units` bound stops writes the `incomplete` row; and the analyze
+/// witness refuses at its `/replay/certificate/...` pointer; and the analyze
 /// path records a certificate it does not rest on unchecked.
 #[test]
 #[trace("TC-3035", "FR-750-AC-16")]
@@ -4112,11 +4072,6 @@ fn exact_replay_settles_before_any_witness_and_a_bad_witness_refuses() {
         error.pointer().as_deref(),
         Some("/replay/certificate/dwells")
     );
-
-    let mut limited = grow_replay(Some(grow_witness(9)));
-    limited.accounting_limits.work_units = 40;
-    let wire = row(limited);
-    assert_eq!(wire["category"], "incomplete", "{wire}");
 
     // A `bounded-solver` proof FR-193 settles `insufficient-horizon` records
     // its flowpipe unchecked: `form` and `identity`, no `accepted`.

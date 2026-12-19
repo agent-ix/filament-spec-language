@@ -3,7 +3,7 @@
 
 use filament_checked::model::temporal::Activation;
 use filament_checked::model::temporal::CheckedTemporalClause;
-use filament_exact::{Cancel, NodeKey, ValueType};
+use filament_exact::{NodeKey, ValueType};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::fairness::PropertyForm;
 use filament_semantic_value::identity_limits::IdentityLimits;
@@ -13,6 +13,7 @@ use fsl_eval::automaton::{
 };
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::{ModelCheckInput, ModelSystem};
+use fsl_foundation::exec::Exec;
 use ix_trace_rs::implements;
 
 use super::super::shape::{closure_shape, invariant_atom};
@@ -81,7 +82,7 @@ pub(crate) fn instances_for(
     input: &ModelCheckInput<'_>,
     system: &ModelSystem<'_>,
     options: TranslationOptions,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<Vec<(Option<ModelInstance>, Translation)>, ItemRefusal> {
     let TranslationOptions {
         subject_kind,
@@ -123,6 +124,7 @@ pub(crate) fn instances_for(
                     "a-clause-item-has-its-clause",
                 ))
             })?;
+            let cancel = exec.bounds().cancel();
             if cancel.poll() {
                 let cause = cancel.cause().ok_or_else(|| {
                     ItemRefusal::Fault(InternalFault::new(

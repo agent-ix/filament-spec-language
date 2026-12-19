@@ -677,7 +677,6 @@ fn bounded_probability_neighbour_of_qsl_3414_is_not_proved_above_the_reference_v
         states: 128,
         edges: 1024,
         scalar_bits: 128,
-        accounting: fsl_replay::AccountingLimits::default().0,
     };
     let mut candidate =
         fsl_replay::read_probability_certificate(proof_bytes, limits, &Cancel::new())

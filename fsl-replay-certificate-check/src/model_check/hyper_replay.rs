@@ -76,7 +76,7 @@ use std::collections::BTreeSet;
 
 use filament_checked::model::hyper::CheckedHyperClause;
 use filament_checked::model::hyper::HyperForm;
-use filament_exact::{Cancel, CancelCause, LimitKind, Meter, ScalarLimits};
+use fsl_foundation::exec::Exec;
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::model_transition::ModelTransition;
 use ix_trace_rs::implements;
@@ -168,8 +168,6 @@ pub(crate) struct HyperReplay<'a, 's> {
     pub letters: HyperAtoms<'a>,
     /// The checker-owned reader of `μ_U` and `μ_E`.
     pub matcher: &'a matcher::MatchReader<'a, 's>,
-    /// The budget of each atom or `μ_U` evaluation.
-    pub meter: ScalarLimits,
     /// The most members one witness set may reach (FR-184) when a
     /// `WitnessExhausted` counterexample recomputes its sets.
     pub max_witness_set: u64,
@@ -180,8 +178,8 @@ pub(crate) struct HyperReplay<'a, 's> {
     /// `max_states`) when a `Closed` counterexample of an HP-3 clause
     /// recomputes the existential variables' executions.
     pub max_states: u64,
-    /// The replay's cancellation handle.
-    pub cancel: &'a Cancel,
+    /// The route's execution context: value bounds, cancellation and storage.
+    pub exec: &'a Exec<'a>,
 }
 
 /// Source-free inputs for replaying the same HP-1 execution tuple.
@@ -192,10 +190,8 @@ pub(crate) struct ModelRelationReplayInput<'a, 's> {
     pub evaluator: &'a dyn ModelEvaluator,
     /// One original model system per execution in binding order.
     pub systems: Vec<&'a ModelSystem<'s>>,
-    /// A fresh relation-body evaluation budget.
-    pub meter: ScalarLimits,
-    /// The replay cancellation handle.
-    pub cancel: &'a Cancel,
+    /// The route's execution context: value bounds, cancellation and storage.
+    pub exec: &'a Exec<'a>,
 }
 
 /// Replay an FR-179 `step-tuple` counterexample against the checked relation.
@@ -270,7 +266,7 @@ fn replay_model_relation_on(
         {
             return Err(shape_error("does not name the checked execution tuple"));
         }
-        let positions = match reexecute(system, trace, TraceEdges::Relation(replay.cancel))? {
+        let positions = match reexecute(system, trace, TraceEdges::Relation(replay.exec))? {
             Some(positions) => positions,
             None => return Ok(no_value()),
         };
@@ -328,7 +324,7 @@ fn replay_model_relation_on(
                 pre: &pre,
                 post: &post,
             },
-            &mut Meter::new(replay.meter).with_cancel(replay.cancel.clone()),
+            replay.exec,
         )
         .map_err(|_| fault("checked-relation-body-evaluates"))?;
     Ok(match (undefined_claim, evaluation) {
@@ -383,7 +379,7 @@ fn replay_model_relation_on(
 /// stutter (`HyperShape`); a joint step at which `μ_U` is false
 /// (`HyperUnmatched`); and a trace that is unfair on its own loop
 /// (`HyperUnfair`). An expansion that stops, a
-/// meter that runs out or a cancellation completes no value; a witness set
+/// stop that ends the replay completes no value; a witness set
 /// that would pass `max_witness_set` stops the replay at that limit.
 ///
 /// # Errors
@@ -735,7 +731,7 @@ fn execute(
 #[derive(Clone, Copy)]
 enum TraceEdges<'a> {
     Ordinary,
-    Relation(&'a Cancel),
+    Relation(&'a Exec<'a>),
 }
 
 /// Re-execute `trace` from its initial state (FR-128's rules).
@@ -762,13 +758,9 @@ fn reexecute(
         let current = positions.last().ok_or_else(|| fault("a-position-exists"))?;
         let expanded = match edges {
             TraceEdges::Ordinary => expand(system, &current.state)?,
-            TraceEdges::Relation(cancel) => {
-                if cancel.poll() {
-                    if let Some(cause) = cancel.cause() {
-                        return Err(ReplayRefusal::Cancelled(cause));
-                    }
-                }
-                match system.relation_successors(&current.state, cancel) {
+            TraceEdges::Relation(exec) => {
+                exec.poll().map_err(ReplayRefusal::Stopped)?;
+                match system.relation_successors(&current.state, exec.bounds().cancel()) {
                     Ok(expansion) => Ok(fsl_eval::simulation::Expansion {
                         successors: expansion
                             .successors
@@ -778,9 +770,7 @@ fn reexecute(
                         findings: expansion.findings,
                     }),
                     Err(stop) => {
-                        if let Some(cause) = cancel.cause() {
-                            return Err(ReplayRefusal::Cancelled(cause));
-                        }
+                        exec.poll().map_err(ReplayRefusal::Stopped)?;
                         if stop.is_internal_failure() {
                             return Err(fault("model-expansion"));
                         }
@@ -880,20 +870,22 @@ fn matched(
     let labels: Vec<StepLabel<'_>> = (0..fsl_semantics::source::hyper_universals(replay.clause))
         .map(|component| label(counterexample, component, joint))
         .collect();
-    Ok(universal_reading(replay, &labels))
+    universal_reading(replay, &labels)
 }
 
-/// `μ_U` over the universal components' step `labels`; `None` when its
-/// evaluation is refused or incomplete.
+/// `μ_U` over the universal components' step `labels`; a stop of the route's
+/// context ends the replay.
 fn universal_reading(
     replay: &HyperReplay<'_, '_>,
     labels: &[StepLabel<'_>],
-) -> Option<MatchReading> {
-    let mut meter = Meter::new(replay.meter);
-    replay
+) -> Result<Option<MatchReading>, ReplayRefusal> {
+    match replay
         .matcher
-        .universal(replay.instance, labels, &mut meter)
-        .ok()
+        .universal(replay.instance, labels, replay.exec)
+    {
+        Ok(reading) => Ok(Some(reading)),
+        Err(stop) => Err(ReplayRefusal::Stopped(stop.record)),
+    }
 }
 
 /// `μ_E` over joint step `joint`, which reads every component's step.
@@ -901,18 +893,20 @@ fn matched_existentially(
     replay: &HyperReplay<'_, '_>,
     counterexample: &HyperCounterexample,
     joint: usize,
-) -> Option<MatchReading> {
+) -> Result<Option<MatchReading>, ReplayRefusal> {
     if !fsl_semantics::source::has_existential_match(replay.clause) {
-        return Some(MatchReading::Holds);
+        return Ok(Some(MatchReading::Holds));
     }
     let labels: Vec<StepLabel<'_>> = (0..counterexample.traces.len())
         .map(|component| label(counterexample, component, joint))
         .collect();
-    let mut meter = Meter::new(replay.meter);
-    replay
+    match replay
         .matcher
-        .existential(replay.instance, &labels, &mut meter)
-        .ok()
+        .existential(replay.instance, &labels, replay.exec)
+    {
+        Ok(reading) => Ok(Some(reading)),
+        Err(stop) => Err(ReplayRefusal::Stopped(stop.record)),
+    }
 }
 
 /// The states of joint position `joint`, one per trace variable.
@@ -942,7 +936,7 @@ impl TupleLetters for Reexecuted<'_> {
         atom: filament_checked::model::temporal::FormulaNodeId,
         _joint: TemporalPosition,
         components: &[ComponentPosition],
-        meter: &mut Meter,
+        exec: &Exec<'_>,
     ) -> Result<AtomReading, LetterStop> {
         let mut states: Vec<&ModelSimState> = Vec::with_capacity(components.len());
         for (component, read) in components.iter().enumerate() {
@@ -956,7 +950,7 @@ impl TupleLetters for Reexecuted<'_> {
             states.push(&position.state);
         }
         self.letters
-            .atom(atom, self.instance, &states, meter)
+            .atom(atom, self.instance, &states, exec)
             .map_err(LetterStop::from)
     }
 }
@@ -1043,12 +1037,11 @@ fn lockstep(
         instance: replay.instance,
         executed,
     };
-    let mut meter = Meter::new(replay.meter).with_cancel(replay.cancel.clone());
     let outcome = evaluate_tuple(
         &replay.evaluator_clause,
         &components,
         &mut letters,
-        &mut meter,
+        replay.exec,
     )
     .map_err(|refusal| match refusal {
         refusal @ fsl_eval::temporal::TemporalRefusal::NativeConstruction(_) => {
@@ -1061,7 +1054,8 @@ fn lockstep(
             value: ModelTraceValue::Truth(false),
             trace_position: Some(at.index()),
         },
-        TemporalOutcome::Incomplete(_) | TemporalOutcome::WindowLimitReached(_) => no_value(),
+        TemporalOutcome::Stopped(record) => return Err(ReplayRefusal::Stopped(record)),
+        TemporalOutcome::WindowLimitReached(_) => no_value(),
         other => ModelTraceObservation::Inconclusive(disagreement(other.category())),
     })
 }
@@ -1100,14 +1094,13 @@ fn witness_exhausted(
         existential_match: has_existential_match(evaluator_clause).then_some(replay.matcher),
         max_automaton_states: u64::MAX,
         max_witness_set: replay.max_witness_set,
-        meter: replay.meter,
-        cancel: replay.cancel,
+        exec: replay.exec,
     }) {
         Ok(product) => product,
-        Err(
-            fsl_eval::automaton::AutomatonError::Work { .. }
-            | fsl_eval::automaton::AutomatonError::Cancelled(_),
-        ) => return Ok(no_value()),
+        Err(fsl_eval::automaton::AutomatonError::Cancelled(_)) => {
+            replay.exec.poll().map_err(ReplayRefusal::Stopped)?;
+            return Ok(no_value());
+        }
         Err(_) => return Err(fault("the-recompiled-body-translates")),
     };
     if product.start().is_err() {
@@ -1386,7 +1379,7 @@ fn undefined(
                 Some(MatchReading::Fault(_)) => return Err(fault("the-match-evaluates")),
                 Some(MatchReading::Refused { .. }) | None => return Ok(no_value()),
             }
-            match matched_existentially(replay, counterexample, joint) {
+            match matched_existentially(replay, counterexample, joint)? {
                 Some(MatchReading::Holds) => {}
                 Some(MatchReading::Undefined { conjunct, cause }) => {
                     found = Some(Found {
@@ -1420,8 +1413,7 @@ fn undefined(
         }
         let at = states(executed, joint)?;
         for atom in automaton.atoms() {
-            let mut meter = Meter::new(replay.meter);
-            match replay.letters.atom(*atom, replay.instance, &at, &mut meter) {
+            match replay.letters.atom(*atom, replay.instance, &at, replay.exec) {
                 Ok(AtomReading::Undefined(cause)) => {
                     found = Some(Found {
                         position: joint,
@@ -1541,8 +1533,7 @@ fn closed_undefined(
         instance: replay.instance,
         letters: replay.letters,
         matcher: replay.matcher,
-        meter: replay.meter,
-        cancel: replay.cancel,
+        exec: replay.exec,
     };
     let tuple: Vec<&ClosedExecution> = executions.iter().collect();
     let Some(found) = first_closed_undefined(&inputs, &replay.systems, &tuple)? else {
@@ -1558,8 +1549,8 @@ fn closed_undefined(
             }));
         }
         ClosedFirst::NoValue => return Ok(no_value()),
-        ClosedFirst::Meter(limit, cancelled) => {
-            return closed_meter_stop(inputs.meter, limit, cancelled);
+        ClosedFirst::Stopped(record) => {
+            return Err(ReplayRefusal::Stopped(record));
         }
         ClosedFirst::FamilyIncomplete(cause) => {
             return Ok(ModelTraceObservation::FamilyIncomplete(*cause));
@@ -1626,8 +1617,8 @@ enum ClosedFirst {
     Unmatched,
     /// The reading stopped before it found a value.
     NoValue,
-    /// The caller's evaluation meter stopped the reading.
-    Meter(LimitKind, Option<CancelCause>),
+    /// The route's context stopped the reading.
+    Stopped(Box<fsl_foundation::stop_record::StopRecord>),
     /// A semantic family incomplete result.
     FamilyIncomplete(Box<fsl_foundation::semantic_incomplete::SemanticIncomplete>),
     /// A semantic family incomplete result retained in its original Arc.
@@ -1683,10 +1674,8 @@ fn first_closed_undefined(
         ClosedVerdict::MatchUndetermined { .. } => {
             return Ok(Some(ClosedFirst::NoValue));
         }
-        ClosedVerdict::Incomplete {
-            limit, cancelled, ..
-        } => {
-            return Ok(Some(ClosedFirst::Meter(limit, cancelled)));
+        ClosedVerdict::Stopped(record) => {
+            return Ok(Some(ClosedFirst::Stopped(record)));
         }
         ClosedVerdict::FamilyIncomplete(cause) => {
             return Ok(Some(ClosedFirst::FamilyIncomplete(cause)));
@@ -1881,7 +1870,7 @@ fn projected(
         let reading = if !fsl_semantics::source::has_universal_match(replay.clause) {
             Some(MatchReading::Holds)
         } else {
-            universal_reading(replay, &labels)
+            universal_reading(replay, &labels)?
         };
         match reading {
             Some(MatchReading::Holds) => {}
@@ -1919,12 +1908,11 @@ fn projected(
             executed: &executed,
             entered: &entered,
         };
-        let mut meter = Meter::new(replay.meter).with_cancel(replay.cancel.clone());
         evaluate_projected_prefix(
             &replay.evaluator_clause,
             u64::try_from(len).unwrap_or(u64::MAX),
             &mut letters,
-            &mut meter,
+            replay.exec,
         )
         .map_err(|refusal| match refusal {
             refusal @ fsl_eval::temporal::TemporalRefusal::NativeConstruction(_) => {
@@ -1938,7 +1926,8 @@ fn projected(
     // replay (`Verdicts` or `ReplayParity`); this follows FR-183 (QSL-1044).
     match evaluate(longest)? {
         TemporalOutcome::Violated { .. } => {}
-        TemporalOutcome::Incomplete(_) | TemporalOutcome::WindowLimitReached(_) => {
+        TemporalOutcome::Stopped(record) => return Err(ReplayRefusal::Stopped(record)),
+        TemporalOutcome::WindowLimitReached(_) => {
             return Ok(no_value());
         }
         other => {
@@ -1956,7 +1945,8 @@ fn projected(
         let middle = low + (high - low) / 2;
         match evaluate(middle)? {
             TemporalOutcome::Violated { .. } => high = middle,
-            TemporalOutcome::Incomplete(_) | TemporalOutcome::WindowLimitReached(_) => {
+            TemporalOutcome::Stopped(record) => return Err(ReplayRefusal::Stopped(record)),
+            TemporalOutcome::WindowLimitReached(_) => {
                 return Ok(no_value());
             }
             _ => low = middle,
@@ -2025,7 +2015,7 @@ impl TupleLetters for ProjectedLetters<'_> {
         atom: filament_checked::model::temporal::FormulaNodeId,
         _joint: TemporalPosition,
         components: &[ComponentPosition],
-        meter: &mut Meter,
+        exec: &Exec<'_>,
     ) -> Result<AtomReading, LetterStop> {
         let mut states: Vec<&ModelSimState> = Vec::with_capacity(components.len());
         for (component, read) in components.iter().enumerate() {
@@ -2040,7 +2030,7 @@ impl TupleLetters for ProjectedLetters<'_> {
             states.push(&position.state);
         }
         self.letters
-            .atom(atom, self.instance, &states, meter)
+            .atom(atom, self.instance, &states, exec)
             .map_err(LetterStop::from)
     }
 }
@@ -2161,8 +2151,7 @@ fn closed(
         instance: replay.instance,
         letters: replay.letters,
         matcher: replay.matcher,
-        meter: replay.meter,
-        cancel: replay.cancel,
+        exec: replay.exec,
     };
     let reproduced = |position: u64| {
         if position == counterexample.trace_position {
@@ -2193,10 +2182,8 @@ fn closed(
             }
             ClosedVerdict::Fault(_) => return Err(fault("the-closed-tuple-evaluates")),
             ClosedVerdict::MatchUndetermined { .. } | ClosedVerdict::Undefined(_) => no_value(),
-            ClosedVerdict::Incomplete {
-                limit, cancelled, ..
-            } => {
-                return closed_meter_stop(inputs.meter, limit, cancelled);
+            ClosedVerdict::Stopped(record) => {
+                return Err(ReplayRefusal::Stopped(record));
             }
             ClosedVerdict::FamilyIncomplete(cause) => {
                 ModelTraceObservation::FamilyIncomplete(*cause)
@@ -2209,7 +2196,13 @@ fn closed(
     let mut lists = Vec::new();
     for (component, system) in replay.systems.iter().enumerate().skip(traced) {
         let limit = usize::try_from(replay.max_states).unwrap_or(usize::MAX);
-        match closed_executions(system, horizon, limit, &BTreeSet::new(), replay.cancel) {
+        match closed_executions(
+            system,
+            horizon,
+            limit,
+            &BTreeSet::new(),
+            replay.exec.bounds().cancel(),
+        ) {
             Ok(list) => lists.push(list),
             Err(ClosedStop::Executions { .. }) => {
                 return Ok(ModelTraceObservation::Stopped {
@@ -2250,35 +2243,16 @@ fn closed(
             PartnerSearch::Stopped(ClosedVerdict::Fault(_)) => {
                 return Err(fault("the-closed-tuple-evaluates"));
             }
-            PartnerSearch::Stopped(ClosedVerdict::Incomplete {
-                limit, cancelled, ..
-            }) => {
-                return closed_meter_stop(inputs.meter, limit, cancelled);
+            PartnerSearch::Stopped(ClosedVerdict::Stopped(record)) => {
+                return Err(ReplayRefusal::Stopped(record));
             }
             PartnerSearch::Stopped(_) | PartnerSearch::Undefined { .. } => no_value(),
-            PartnerSearch::Cancelled => no_value(),
+            PartnerSearch::Cancelled => {
+                replay.exec.poll().map_err(ReplayRefusal::Stopped)?;
+                no_value()
+            }
         },
     )
-}
-
-/// Return the stop observed by the closed body's meter. A later poll must
-/// not replace an already observed limit with cancellation.
-#[implements("FR-255-AC-1", "FR-183-AC-1")]
-fn closed_meter_stop(
-    meter: ScalarLimits,
-    counter: LimitKind,
-    cancelled: Option<CancelCause>,
-) -> Result<ModelTraceObservation, ReplayRefusal> {
-    if let Some(cause) = cancelled {
-        return Err(ReplayRefusal::Cancelled(cause));
-    }
-    Ok(ModelTraceObservation::Stopped {
-        reached: ReachedLimit {
-            limit: ModelCheckLimit::EvaluationMeter { counter },
-            value: fsl_replay_base::model_check::limits::meter_bound(&meter, counter),
-        },
-        count: None,
-    })
 }
 
 #[cfg(test)]

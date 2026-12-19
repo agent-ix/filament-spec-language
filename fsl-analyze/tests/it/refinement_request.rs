@@ -22,7 +22,7 @@ use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::trace;
 
 use crate::derived_request_support::derived_items;
-use crate::refinement_fixture::{cas_refines_counter, mutated, World, UNLIMITED};
+use crate::refinement_fixture::{cas_refines_counter, mutated, World};
 
 const ENSURE: &str = "ensure fair weak each Spec::Counter::inc;\n";
 
@@ -49,7 +49,7 @@ fn record(world: &World) -> (&OccurrenceKey, &RequirementRecord) {
 
 fn subject(world: &World) -> ModelSubject<'_> {
     ModelSubject {
-        simulation: world.concrete_request(UNLIMITED),
+        simulation: world.concrete_request(),
         proof_bounds: Vec::new(),
     }
 }
@@ -286,7 +286,9 @@ fn the_abstract_initial_states_are_part_of_the_obligation() {
 /// The safety half of `world`'s refinement against `initial`, which must
 /// fail `InitialNotAbstract`, settled through its replay.
 fn settle(world: &World, initial: &DocumentRef) -> TerminalValue {
-    let concrete = world.concrete_request(UNLIMITED);
+    let concrete = world.concrete_request();
+    let root = fsl_analyze::test_context::TestRoot::new();
+    let exec = root.exec();
     let outcome = check_refinement(
         RefinementCheckRequest {
             concrete_protocol_binding: None,
@@ -302,6 +304,7 @@ fn settle(world: &World, initial: &DocumentRef) -> TerminalValue {
             retained: None,
         },
         &Cancel::new(),
+        &exec,
     )
     .expect("the refinement is checked");
     let SafetyOutcome::Violated { counterexample, .. } = &outcome.safety else {
@@ -313,6 +316,7 @@ fn settle(world: &World, initial: &DocumentRef) -> TerminalValue {
     );
     let replay_request = fsl_replay::RefinementReplayRequest {
         cancel: &filament_exact::Cancel::new(),
+        exec: &exec,
         subject: SimulationCertificateRequest {
             concrete_protocol_binding: None,
             abstract_protocol_binding: None,

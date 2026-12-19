@@ -179,7 +179,7 @@ impl<S: ClauseConstraints> Check<'_, S> {
                 continue;
             }
             for (transition, state_key, state) in self.ordered(expansion.successors)? {
-                self.charge_edge()?;
+                self.count_edge()?;
                 let counted = self.system.counts_step(&transition);
                 let position = self.capture_position(Some(&transition));
                 let lanes = self.capture_step(
@@ -272,12 +272,7 @@ impl<S: ClauseConstraints> Check<'_, S> {
 
     fn capture_stop(&self, stop: AtomStop) -> Halt {
         match stop {
-            AtomStop::Incomplete(incomplete) => stopped(
-                ModelCheckLimit::EvaluationMeter {
-                    counter: incomplete.limit_kind,
-                },
-                crate::meter_bound(&self.meter, incomplete.limit_kind),
-            ),
+            AtomStop::Stopped(record) => record_halt(record),
             AtomStop::FamilyIncomplete(cause) => family_incomplete(*cause),
             AtomStop::Encoding(error) => ClosureRefusal::Canonical(error).into(),
             AtomStop::Fault(internal) => ClosureRefusal::Fault(internal).into(),
@@ -312,7 +307,7 @@ impl<S: ClauseConstraints> Check<'_, S> {
         let atom_state = self.system.atom_state(state);
         let active = if matches!(clause.activation(), Activation::Each { guarded: true }) {
             match letters
-                .activation(binding, &atom_state, &mut Meter::new(self.meter))
+                .activation(binding, &atom_state, self.exec)
                 .map_err(|stop| self.capture_stop(stop))?
             {
                 AtomReading::True => true,
@@ -358,7 +353,7 @@ impl<S: ClauseConstraints> Check<'_, S> {
         let mut forks = Vec::new();
         if activates {
             let (reading, values) = letters
-                .capture_values(binding, &atom_state, &mut Meter::new(self.meter))
+                .capture_values(binding, &atom_state, self.exec)
                 .map_err(|stop| self.capture_stop(stop))?;
             if !matches!(reading, CaptureReading::Fixed) {
                 return Err(self.capture_bad_state(keys, state)?);
@@ -464,7 +459,7 @@ impl<S: ClauseConstraints> Check<'_, S> {
                     binding,
                     &self.system.atom_state(state),
                     &lane.values,
-                    &mut Meter::new(self.meter),
+                    self.exec,
                 )
                 .map_err(|stop| self.capture_stop(stop))?
             {

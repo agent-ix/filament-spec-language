@@ -6,9 +6,10 @@
 
 mod completion_boundaries;
 
-use filament_exact::{Cancel, CancelCause, ScalarLimits};
+use filament_exact::{Cancel, CancelCause};
 use filament_semantic_value::checking::CheckMode;
 use fsl_analyze::model_check::{check_refinement, RefinementCheckRequest};
+use fsl_analyze::test_context::TestRoot;
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{operation_identity_text, ModelSimState, ModelSystem};
 use fsl_eval::simulation::{StateKeyMap, TransitionSystem};
@@ -30,13 +31,13 @@ use crate::certificate_rejection_support::state_locus;
 use crate::provider_schema_support::{assert_valid, provider_definition};
 use crate::refinement_fixture::{
     cas_refines_counter, cas_state, key, lost_update_refinement, mutated, Variant, World, CAS,
-    SPEC, UNLIMITED,
+    SPEC,
 };
 
 fn request(world: &World) -> SimulationCertificateRequest<'_> {
     SimulationCertificateRequest {
         concrete: fsl_analyze::analyze::checked_subject(
-            &world.concrete_request(UNLIMITED),
+            &world.concrete_request(),
             Vec::new(),
         )
         .expect("the concrete input names its package"),
@@ -106,13 +107,15 @@ pub(crate) fn protocol_request(world: &World) -> SimulationCertificateRequest<'_
 }
 
 pub(crate) fn protocol_outcome(world: &World) -> SafetyOutcome {
+    let root = TestRoot::new();
+    let exec = root.exec();
     check_refinement(
         RefinementCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
             refinement: &world.refinement(),
             concrete: ModelSubject {
-                simulation: world.concrete_request(UNLIMITED),
+                simulation: world.concrete_request(),
                 proof_bounds: Vec::new(),
             },
             abstract_package: world.package(),
@@ -124,6 +127,7 @@ pub(crate) fn protocol_outcome(world: &World) -> SafetyOutcome {
             retained: None,
         },
         &Cancel::new(),
+        &exec,
     )
     .expect("concrete protocol opens")
     .safety
@@ -140,13 +144,15 @@ fn safety_only() -> World {
 
 /// The outcome of the safety run of `world`.
 fn run(world: &World) -> SafetyOutcome {
+    let root = TestRoot::new();
+    let exec = root.exec();
     check_refinement(
         RefinementCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
             refinement: &world.refinement(),
             concrete: ModelSubject {
-                simulation: world.concrete_request(UNLIMITED),
+                simulation: world.concrete_request(),
                 proof_bounds: Vec::new(),
             },
             abstract_package: world.package(),
@@ -158,6 +164,7 @@ fn run(world: &World) -> SafetyOutcome {
             retained: None,
         },
         &Cancel::new(),
+        &exec,
     )
     .expect("the refinement is checked")
     .safety
@@ -180,7 +187,9 @@ fn check_with(
     certificate: &SimulationCertificate,
     limits: &ModelCheckLimits,
 ) -> TemporalCertificateCheck {
-    check_simulation_certificate(&request(world), certificate, limits, &Cancel::new())
+    let root = TestRoot::new();
+    let exec = root.exec();
+    check_simulation_certificate(&request(world), certificate, limits, &exec)
         .expect("the certificate is checked")
 }
 
@@ -218,11 +227,13 @@ fn protocol_certificate(world: &World) -> SimulationCertificate {
 }
 
 fn check_protocol(world: &World, proof: &SimulationCertificate) -> TemporalCertificateCheck {
+    let root = TestRoot::new();
+    let exec = root.exec();
     check_simulation_certificate(
         &protocol_request(world),
         proof,
         &ModelCheckLimits::default(),
-        &Cancel::new(),
+        &exec,
     )
     .expect("the checker opens the protocol independently")
 }
@@ -253,12 +264,14 @@ fn protocol_certificate_baseline_is_accepted() {
         .expect("selected")
         .roles;
     roles.push(roles[0].clone());
+    let root = TestRoot::new();
+    let exec = root.exec();
     assert!(matches!(
         check_simulation_certificate(
             &duplicate,
             &proof,
             &ModelCheckLimits::default(),
-            &Cancel::new()
+            &exec
         ),
         Err(SimulationRefusal::Subject(_))
     ));
@@ -269,7 +282,7 @@ fn protocol_certificate_baseline_is_accepted() {
         .expect("concrete protocol")
         .protocol = "Another".into();
     assert!(matches!(
-        check_simulation_certificate(&wrong, &proof, &ModelCheckLimits::default(), &Cancel::new()),
+        check_simulation_certificate(&wrong, &proof, &ModelCheckLimits::default(), &exec),
         Err(SimulationRefusal::Subject(_))
     ));
 }
@@ -486,8 +499,11 @@ fn protocol_lasso_with_drifting_queue_does_not_close() {
         final_delay: None,
         closure_stutters: Vec::new(),
     };
+    let root = TestRoot::new();
+    let exec = root.exec();
     let request = RefinementReplayRequest {
         cancel: &Cancel::new(),
+        exec: &exec,
         subject: protocol_request(&world),
         limits: ModelCheckLimits::default(),
         retained: None,
@@ -519,7 +535,7 @@ fn state_key(system: &ModelSystem<'_>, state: &ModelState) -> fsl_eval::simulati
 /// The index of the certificate position of the concrete state
 /// `(value, tmpA, busyA, tmpB, busyB)`.
 fn position_of(world: &World, certificate: &SimulationCertificate, at: [i64; 5]) -> u64 {
-    let concrete = world.concrete_system(UNLIMITED);
+    let concrete = world.concrete_system();
     let wanted = state_key(
         &concrete,
         &cas_state(at[0], at[1], at[2] == 1, at[3], at[4] == 1),
@@ -832,7 +848,7 @@ fn a_malformed_certificate_is_rejected() {
 fn listed(world: &World) -> SimulationCertificate {
     let systems = open_systems(
         &world.refinement(),
-        &world.concrete_request(UNLIMITED),
+        &world.concrete_request(),
         world.package(),
         vec![world.abstract_initial()],
     )
@@ -1054,11 +1070,13 @@ fn another_refinement_is_refused_and_a_check_repeats() {
     assert_accepted(check(&world, &certificate));
     assert_accepted(check(&world, &certificate));
     certificate.refinement = "OtherRefinement".to_owned();
+    let root = TestRoot::new();
+    let exec = root.exec();
     let refusal = check_simulation_certificate(
         &request(&world),
         &certificate,
         &ModelCheckLimits::default(),
-        &Cancel::new(),
+        &exec,
     )
     .expect_err("the certificate names another refinement");
     assert!(matches!(refusal, SimulationRefusal::Undeclared { .. }));
@@ -1076,12 +1094,15 @@ fn an_accepted_certificate_settles_certified() {
     let world = safety_only();
     let outcome = run(&world);
     let mut output_owner = output_admission();
+    let root = TestRoot::new();
+    let exec = root.exec();
     let record = settle_refinement_safety(
         outcome,
         &fsl_replay::RefinementReplayRequest {
             subject: request(&world),
             limits: ModelCheckLimits::default(),
             cancel: &Cancel::new(),
+            exec: &exec,
             retained: None,
         },
         &mut output_owner,
@@ -1116,12 +1137,15 @@ fn a_rejected_certificate_settles_inconclusive() {
     let edge = edge_of(&certificate, from, "commitA");
     edge_mut(&mut certificate, from, edge).taken = Taken::Stutter;
     let mut output_owner = output_admission();
+    let root = TestRoot::new();
+    let exec = root.exec();
     let record = settle_refinement_safety(
         SafetyOutcome::Holds { certificate, stats },
         &fsl_replay::RefinementReplayRequest {
             subject: request(&world),
             limits: ModelCheckLimits::default(),
             cancel: &Cancel::new(),
+            exec: &exec,
             retained: None,
         },
         &mut output_owner,
@@ -1161,6 +1185,8 @@ fn a_stale_or_stopped_check_settles_without_a_proof() {
     let mut limits = ModelCheckLimits::default();
     limits.limits.max_transitions = 1;
     let mut output_owner = output_admission();
+    let root = TestRoot::new();
+    let exec = root.exec();
     let stopped = settle_refinement_safety(
         SafetyOutcome::Holds {
             certificate: certificate.clone(),
@@ -1170,6 +1196,7 @@ fn a_stale_or_stopped_check_settles_without_a_proof() {
             subject: request(&world),
             limits,
             cancel: &Cancel::new(),
+            exec: &exec,
             retained: None,
         },
         &mut output_owner,
@@ -1191,6 +1218,7 @@ fn a_stale_or_stopped_check_settles_without_a_proof() {
             subject: request(&world),
             limits: ModelCheckLimits::default(),
             cancel: &Cancel::new(),
+            exec: &exec,
             retained: None,
         },
         &mut output_owner,
@@ -1221,13 +1249,15 @@ fn terminal_world() -> World {
 }
 
 fn run_to(world: &World, max_depth: Option<usize>) -> SafetyOutcome {
+    let root = TestRoot::new();
+    let exec = root.exec();
     check_refinement(
         RefinementCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
             refinement: &world.refinement(),
             concrete: ModelSubject {
-                simulation: world.concrete_request(UNLIMITED),
+                simulation: world.concrete_request(),
                 proof_bounds: Vec::new(),
             },
             abstract_package: world.package(),
@@ -1239,6 +1269,7 @@ fn run_to(world: &World, max_depth: Option<usize>) -> SafetyOutcome {
             retained: None,
         },
         &Cancel::new(),
+        &exec,
     )
     .expect("the refinement is checked")
     .safety
@@ -1330,103 +1361,19 @@ fn a_cancelled_check_stops() {
     let (certificate, _) = certificate(&world);
     let cancel = Cancel::new();
     cancel.cancel(CancelCause::Requested);
+    let root = TestRoot::with_cancel(&cancel);
+    let exec = root.exec();
     let check = check_simulation_certificate(
         &request(&world),
         &certificate,
         &ModelCheckLimits::default(),
-        &cancel,
+        &exec,
     )
     .expect("the certificate is checked");
     assert!(matches!(
         check,
         TemporalCertificateCheck::Stopped(IncompleteCause::Cancelled {
             source: CancelCause::Requested
-        })
-    ));
-}
-
-fn request_under(world: &World, work: u64) -> SimulationCertificateRequest<'_> {
-    SimulationCertificateRequest {
-        concrete: fsl_analyze::analyze::checked_subject(
-            &world.concrete_request(ScalarLimits {
-                work_units: work,
-                ..UNLIMITED
-            }),
-            Vec::new(),
-        )
-        .expect("the concrete input names its package"),
-        ..request(world)
-    }
-}
-
-fn check_under(
-    world: &World,
-    certificate: &SimulationCertificate,
-    work: u64,
-) -> TemporalCertificateCheck {
-    check_simulation_certificate(
-        &request_under(world, work),
-        certificate,
-        &ModelCheckLimits::default(),
-        &Cancel::new(),
-    )
-    .expect("the certificate is checked")
-}
-
-/// `CasRefinesCounter` without its `ensure` row, with `extra` contract
-/// clauses before its refinement.
-fn with_contracts(extra: &str) -> World {
-    let text = mutated(
-        &cas_refines_counter(),
-        "ensure fair weak each Spec::Counter::inc;",
-        "",
-    );
-    World::new(&format!("{extra}\n{text}"))
-}
-
-/// A `beginA` precondition that is true and costs about 150 conjuncts.
-fn heavy_contract() -> String {
-    let conjuncts = vec!["self.value >= 0"; 150].join(" and ");
-    format!("pre HeavyBegin using v on Impl::Counter::beginA {{ {conjuncts} }}")
-}
-
-/// The least work-unit meter under which the plain certificate is accepted:
-/// `B`, big enough for every mapping row and ordinary contract.
-fn least_meter(world: &World, certificate: &SimulationCertificate) -> u64 {
-    let (mut low, mut high) = (1, 1 << 20);
-    while low < high {
-        let middle = low + (high - low) / 2;
-        if matches!(
-            check_under(world, certificate, middle),
-            TemporalCertificateCheck::Accepted
-        ) {
-            high = middle;
-        } else {
-            low = middle + 1;
-        }
-    }
-    low
-}
-
-/// FR-149-AC-5 (c) (TC-556): a certificate of a model whose concrete
-/// contract costs more than `B`, checked under `B` where every mapping row
-/// fits, stops naming `EvaluationMeter`, never `Rejected`.
-#[trace("TC-556", "FR-149-AC-5")]
-#[test]
-fn a_concrete_contract_over_the_budget_stops_the_check() {
-    let plain = safety_only();
-    let (certificate, _) = certificate(&plain);
-    let b = least_meter(&plain, &certificate);
-    let heavy = with_contracts(&heavy_contract());
-    assert_accepted(check_under(&heavy, &certificate, UNLIMITED.work_units));
-    assert!(matches!(
-        check_under(&heavy, &certificate, b),
-        TemporalCertificateCheck::Stopped(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::EvaluationMeter {
-                counter: filament_exact::LimitKind::WorkUnits,
-            },
-            value: _b,
-            required: None,
         })
     ));
 }
@@ -1442,19 +1389,22 @@ fn a_subject_with_no_initial_state_settles_no_initial_state() {
     };
     let empty = SimulationCertificateRequest {
         concrete: fsl_analyze::analyze::checked_subject(
-            &world.request(CAS, Vec::new(), UNLIMITED),
+            &world.request(CAS, Vec::new()),
             Vec::new(),
         )
         .expect("the concrete input names its package"),
         ..request(&world)
     };
     let mut output_owner = output_admission();
+    let root = TestRoot::new();
+    let exec = root.exec();
     let record = settle_refinement_safety(
         SafetyOutcome::Holds { certificate, stats },
         &fsl_replay::RefinementReplayRequest {
             subject: empty,
             limits: ModelCheckLimits::default(),
             cancel: &Cancel::new(),
+            exec: &exec,
             retained: None,
         },
         &mut output_owner,
@@ -1752,7 +1702,7 @@ fn a_refinement_the_checked_package_does_not_declare_is_not_accepted() {
     );
     let request = SimulationCertificateRequest {
         concrete: fsl_analyze::analyze::checked_subject(
-            &package.concrete_request(UNLIMITED),
+            &package.concrete_request(),
             Vec::new(),
         )
         .expect("the concrete input names its package"),
@@ -1761,11 +1711,13 @@ fn a_refinement_the_checked_package_does_not_declare_is_not_accepted() {
         concrete_protocol_binding: None,
         abstract_protocol_binding: None,
     };
+    let root = TestRoot::new();
+    let exec = root.exec();
     let outcome = check_simulation_certificate(
         &request,
         &certificate,
         &ModelCheckLimits::default(),
-        &Cancel::new(),
+        &exec,
     );
     assert!(
         !matches!(outcome, Ok(TemporalCertificateCheck::Accepted)),

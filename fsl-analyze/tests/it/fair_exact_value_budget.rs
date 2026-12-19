@@ -41,6 +41,7 @@ fn settle_with_budget(world: &World, claim: &str, max_rational_bits: u64) -> Ana
             vec![exact_probabilistic_item(
                 fsl_foundation::RequestIndex::new(0),
                 request,
+                fsl_analyze::test_context::value_limits(),
             )],
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,
@@ -425,6 +426,8 @@ fn a_cyclic_fair_product_proves_value_bounds_past_the_rational_budget() {
                         row["rank"] = serde_json::json!(0);
                     }
                 }
+                let root = fsl_analyze::test_context::TestRoot::new();
+                let exec = root.exec();
                 let checked = world
                     .checker()
                     .check_document_as(
@@ -432,11 +435,8 @@ fn a_cyclic_fair_product_proves_value_bounds_past_the_rational_budget() {
                         &claim_identity(world.claim(claim)).expect("claim identity"),
                         &serde_json::to_vec(&forged).expect("JSON"),
                         fsl_replay::CertificateRole::Counterpart,
-                        fsl_replay::ProbabilityDocumentLimits::for_interval(
-                            &request_limits,
-                            prob_world::UNLIMITED,
-                        ),
-                        &Cancel::new(),
+                        fsl_replay::ProbabilityDocumentLimits::for_interval(&request_limits),
+                        &exec,
                     )
                     .expect("the forged upper is checked");
                 let ExactProbabilityCertificateCheck::Rejected(rejection) = &checked else {

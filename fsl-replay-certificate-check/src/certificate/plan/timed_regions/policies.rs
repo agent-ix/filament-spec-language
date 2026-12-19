@@ -14,7 +14,7 @@ use crate::plan_certificate_transport::TimedCertificateCell;
 type Cell = Zone<Integer>;
 
 pub(in crate::certificate::plan) fn schedules(
-    owner: &mut PlanZones<'_, '_>,
+    owner: &mut PlanZones<'_, '_, '_>,
     rules: &mut impl PlanRules,
     undecided: Vec<Cell>,
     histories: &[Vec<&ModelSimState>],
@@ -39,7 +39,7 @@ pub(in crate::certificate::plan) fn schedules(
 }
 
 fn classify(
-    owner: &mut PlanZones<'_, '_>,
+    owner: &mut PlanZones<'_, '_, '_>,
     rules: &mut impl PlanRules,
     mut undecided: Vec<Cell>,
     histories: &[Vec<&ModelSimState>],
@@ -94,7 +94,7 @@ fn classify(
 
 pub(in crate::certificate::plan) fn viable_prefix(
     system: &ModelSystem<'_>,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
     rules: &mut impl PlanRules,
     regions: &Regions,
     histories: &[Vec<&ModelSimState>],
@@ -105,7 +105,7 @@ pub(in crate::certificate::plan) fn viable_prefix(
         if policy.is_some_and(|selected| selected != index) || !rules.is_dense_policy(index) {
             continue;
         }
-        if !advance_prefix(system, cancel, rules, regions, histories, index, &mut viable)? {
+        if !advance_prefix(system, exec, rules, regions, histories, index, &mut viable)? {
             return Ok(false);
         }
     }
@@ -114,14 +114,14 @@ pub(in crate::certificate::plan) fn viable_prefix(
 
 pub(in crate::certificate::plan) fn advance_prefix(
     system: &ModelSystem<'_>,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
     rules: &mut impl PlanRules,
     regions: &Regions,
     histories: &[Vec<&ModelSimState>],
     index: usize,
     viable: &mut Option<Vec<Cell>>,
 ) -> Result<bool, RuleStop> {
-    let mut owner = PlanZones { system, cancel, scale: &regions.scale, cut: regions.cut };
+    let mut owner = PlanZones { system, exec, scale: &regions.scale, cut: regions.cut };
     let input = match viable.take() {
         Some(cells) => cells,
         None => {
@@ -139,8 +139,8 @@ pub(in crate::certificate::plan) fn advance_prefix(
     Ok(any)
 }
 
-use filament_exact::Cancel;
-use fsl_eval::automaton::{fund_plan_matrix, grow_policy_storage};
+use fsl_foundation::exec::Exec;
+use fsl_eval::automaton::grow_policy_storage;
 use fsl_eval::simulation::model::{ModelSystem, PlanRegionFailure};
 use std::sync::Arc;
 
@@ -148,7 +148,7 @@ use super::Regions;
 
 pub(in crate::certificate::plan) fn from_regions(
     system: &ModelSystem<'_>,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
     rules: &mut impl PlanRules,
     regions: Regions,
     histories: &[Vec<&ModelSimState>],
@@ -158,7 +158,7 @@ pub(in crate::certificate::plan) fn from_regions(
     let Regions { scale, cut, phases } = regions;
     let mut owner = PlanZones {
         system,
-        cancel,
+        exec,
         scale: &scale,
         cut,
     };
@@ -166,47 +166,43 @@ pub(in crate::certificate::plan) fn from_regions(
 }
 
 pub(in crate::certificate::plan) fn history<'s>(
-    system: &ModelSystem<'_>,
+    exec: &Exec<'_>,
     states: impl ExactSizeIterator<Item = &'s ModelSimState>,
 ) -> Result<Vec<&'s ModelSimState>, PlanRegionFailure> {
     let mut result = Vec::new();
-    grow_policy_storage(&mut result, states.len(), &mut system.evaluation_meter())?;
-    fund_plan_matrix(system, |admission, _| admission.work(states.len() as u64))?
-        .map_err(super::reservation_stop)?;
+    grow_policy_storage(&mut result, states.len(), exec)?;
     result.extend(states);
     Ok(result)
 }
 
 pub(in crate::certificate::plan) fn weighted_histories<'s>(
-    system: &ModelSystem<'_>,
+    exec: &Exec<'_>,
     support: impl IntoIterator<Item = &'s [Arc<ModelSimState>]>,
 ) -> Result<Vec<Vec<&'s ModelSimState>>, PlanRegionFailure> {
     let mut histories: Vec<Vec<&ModelSimState>> = Vec::new();
     for original in support {
-        let repeated = fund_plan_matrix(system, |admission, _| {
-            for word in &histories {
-                admission.work(1)?;
-                if word.len() != original.len() {
-                    continue;
-                }
-                let mut same = true;
-                for (&left, right) in word.iter().zip(original) {
-                    admission.work(1)?;
-                    if !std::ptr::eq(left, right.as_ref()) {
-                        same = false;
-                        break;
-                    }
-                }
-                if same {
-                    return Ok(true);
+        let mut repeated = false;
+        for word in &histories {
+            exec.poll().map_err(PlanRegionFailure::Stopped)?;
+            if word.len() != original.len() {
+                continue;
+            }
+            let mut same = true;
+            for (&left, right) in word.iter().zip(original) {
+                exec.poll().map_err(PlanRegionFailure::Stopped)?;
+                if !std::ptr::eq(left, right.as_ref()) {
+                    same = false;
+                    break;
                 }
             }
-            Ok::<_, filament_exact::ReservationDenied>(false)
-        })?
-        .map_err(super::reservation_stop)?;
+            if same {
+                repeated = true;
+                break;
+            }
+        }
         if !repeated {
-            grow_policy_storage(&mut histories, 1, &mut system.evaluation_meter())?;
-            histories.push(history(system, original.iter().map(Arc::as_ref))?);
+            grow_policy_storage(&mut histories, 1, exec)?;
+            histories.push(history(exec, original.iter().map(Arc::as_ref))?);
         }
     }
     Ok(histories)

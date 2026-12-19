@@ -7,7 +7,8 @@ mod causal_assignment;
 use std::collections::BTreeSet;
 
 use filament_checked::model::task::ClockOp;
-use filament_exact::{Cancel, Integer, Meter, Rational};
+use filament_exact::{Integer, Rational};
+use fsl_foundation::exec::Exec;
 use fsl_eval::simulation::model::{ClockValuation, GuardedStep, PlaceConstraint, TimedSystem};
 use ix_trace_rs::implements;
 
@@ -33,18 +34,13 @@ fn zone_error(_: ZoneError) -> Error {
 /// No budget is restarted at a cell, draw, post, region or graph boundary.
 pub(super) struct Budget<'a> {
     pub(super) limits: ProbabilityDocumentLimits,
-    pub(super) cancel: &'a Cancel,
-    pub(super) meter: &'a mut Meter,
+    pub(super) exec: &'a Exec<'a>,
     pub(super) storage: &'a mut u64,
 }
 
 impl Budget<'_> {
-    pub(super) fn work(&mut self, amount: usize) -> Result<(), Error> {
-        crate::probability_certificate::document::timed::charge_work(
-            self.meter,
-            self.cancel,
-            u64::try_from(amount).unwrap_or(u64::MAX),
-        )
+    pub(super) fn work(&mut self) -> Result<(), Error> {
+        crate::probability_certificate::document::poll(self.exec)
     }
 
     pub(super) fn retain(&mut self, bytes: usize) -> Result<(), Error> {
@@ -61,16 +57,15 @@ impl Budget<'_> {
         timed: &TimedSystem<'_, '_>,
     ) -> Result<Vec<fsl_eval::simulation::model::TimedState>, Error> {
         let mut admission = crate::ProbabilityKeyAdmission::new(
-            self.meter,
+            self.exec,
             self.storage,
             self.limits.storage_bytes,
-            self.cancel,
         );
         timed
             .initial_with_budget(
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
                 &mut admission,
-                self.cancel,
+                self.exec.bounds().cancel(),
             )
             .map_err(|error| admission.expansion_refusal(error))
     }
@@ -82,10 +77,9 @@ impl Budget<'_> {
         state: &fsl_eval::simulation::model::ModelSimState,
     ) -> Result<fsl_eval::simulation::model::ModelSimState, Error> {
         let mut admission = crate::ProbabilityKeyAdmission::new(
-            self.meter,
+            self.exec,
             self.storage,
             self.limits.storage_bytes,
-            self.cancel,
         );
         timed
             .system()
@@ -93,7 +87,7 @@ impl Budget<'_> {
                 state,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
                 &mut admission,
-                self.cancel,
+                self.exec.bounds().cancel(),
             )
             .map_err(|error| admission.refusal(error))
     }
@@ -105,10 +99,9 @@ impl Budget<'_> {
         value: &Rational,
     ) -> Result<Rational, Error> {
         let mut admission = crate::ProbabilityKeyAdmission::new(
-            self.meter,
+            self.exec,
             self.storage,
             self.limits.storage_bytes,
-            self.cancel,
         );
         timed
             .system()
@@ -116,7 +109,7 @@ impl Budget<'_> {
                 value,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
                 &mut admission,
-                self.cancel,
+                self.exec.bounds().cancel(),
             )
             .map_err(|error| admission.refusal(error))
     }
@@ -127,19 +120,18 @@ impl Budget<'_> {
         timed: &TimedSystem<'_, '_>,
         step: &GuardedStep,
     ) -> Result<GuardedStep, Error> {
-        self.work(1)?;
+        self.work()?;
         let mut admission = crate::ProbabilityKeyAdmission::new(
-            self.meter,
+            self.exec,
             self.storage,
             self.limits.storage_bytes,
-            self.cancel,
         );
         timed
             .clone_guarded_step_with_budget(
                 step,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
                 &mut admission,
-                self.cancel,
+                self.exec.bounds().cancel(),
             )
             .map_err(|error| admission.refusal(error))
     }
@@ -147,25 +139,23 @@ impl Budget<'_> {
     #[implements("FR-204-AC-45")]
     pub(super) fn region_copy(&mut self, region: &CheckerRegion) -> Result<CheckerRegion, Error> {
         let mut admission = crate::ProbabilityKeyAdmission::new(
-            self.meter,
+            self.exec,
             self.storage,
             self.limits.storage_bytes,
-            self.cancel,
         );
         region
-            .clone_with_budget(&mut admission, self.cancel)
+            .clone_with_budget(&mut admission, self.exec)
             .map_err(|error| admission.refusal(error))
     }
 
     #[implements("FR-204-AC-45")]
     fn zone_copy(&mut self, zone: &Zone) -> Result<Zone, Error> {
         let mut admission = crate::ProbabilityKeyAdmission::new(
-            self.meter,
+            self.exec,
             self.storage,
             self.limits.storage_bytes,
-            self.cancel,
         );
-        zone.clone_with_budget(&mut admission, self.cancel)
+        zone.clone_with_budget(self.exec)
             .map_err(|error| admission.refusal(error))
     }
 
@@ -178,7 +168,7 @@ impl Budget<'_> {
         value: &Integer,
         strict: bool,
     ) -> Result<(), Error> {
-        self.work(1)?;
+        self.work()?;
         self.integer(value)?;
         zone.constrain_with(
             left,
@@ -193,12 +183,11 @@ impl Budget<'_> {
     #[implements("FR-204-AC-45", "FSpec-FR-725-AC-16")]
     fn universe(&mut self, dim: usize) -> Result<Zone, Error> {
         let mut admission = crate::ProbabilityKeyAdmission::new(
-            self.meter,
+            self.exec,
             self.storage,
             self.limits.storage_bytes,
-            self.cancel,
         );
-        Zone::universe_with_budget(dim, &mut admission, self.cancel)
+        Zone::universe_with_budget(dim, self.exec)
             .map_err(|error| admission.refusal(error))
     }
 
@@ -209,24 +198,22 @@ impl Budget<'_> {
         source_end: usize,
     ) -> Result<Zone, Error> {
         let mut admission = crate::ProbabilityKeyAdmission::new(
-            self.meter,
+            self.exec,
             self.storage,
             self.limits.storage_bytes,
-            self.cancel,
         );
-        Zone::universe_with_signed_origins_with_budget(dim, source_end, &mut admission, self.cancel)
+        Zone::universe_with_signed_origins_with_budget(dim, source_end, self.exec)
             .map_err(|error| admission.refusal(error))
     }
 
     #[implements("FR-204-AC-45", "FSpec-FR-725-AC-16")]
     fn reindex(&mut self, zone: &Zone, clocks: &[usize]) -> Result<Zone, Error> {
         let mut admission = crate::ProbabilityKeyAdmission::new(
-            self.meter,
+            self.exec,
             self.storage,
             self.limits.storage_bytes,
-            self.cancel,
         );
-        zone.reindex_with_budget(clocks, &mut admission, self.cancel)
+        zone.reindex_with_budget(clocks, self.exec)
             .map_err(|error| admission.refusal(error))?
             .map_err(zone_error)
     }
@@ -234,12 +221,11 @@ impl Budget<'_> {
     #[implements("FR-204-AC-45", "FSpec-FR-725-AC-16")]
     fn closed_hull(&mut self, zone: &Zone) -> Result<Option<Zone>, Error> {
         let mut admission = crate::ProbabilityKeyAdmission::new(
-            self.meter,
+            self.exec,
             self.storage,
             self.limits.storage_bytes,
-            self.cancel,
         );
-        zone.nonempty_closed_hull(&mut admission, self.cancel)
+        zone.nonempty_closed_hull(self.exec)
             .map_err(|error| admission.refusal(error))
     }
 
@@ -251,12 +237,11 @@ impl Budget<'_> {
         right: usize,
     ) -> Result<Option<(Integer, bool)>, Error> {
         let mut admission = crate::ProbabilityKeyAdmission::new(
-            self.meter,
+            self.exec,
             self.storage,
             self.limits.storage_bytes,
-            self.cancel,
         );
-        zone.bound_with_budget(left, right, &mut admission, self.cancel)
+        zone.bound_with_budget(left, right, self.exec)
             .map_err(|error| admission.refusal(error))?
             .map_err(zone_error)
     }
@@ -264,16 +249,15 @@ impl Budget<'_> {
     #[implements("FR-204-AC-45")]
     pub(super) fn vector<T>(&mut self, capacity: usize) -> Result<Vec<T>, Error> {
         let mut admission = crate::ProbabilityKeyAdmission::new(
-            self.meter,
+            self.exec,
             self.storage,
             self.limits.storage_bytes,
-            self.cancel,
         );
         let result = {
             let scope = crate::probability_certificate::ModelKeyScope::new(
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
                 &mut admission,
-                self.cancel,
+                self.exec,
             );
             scope.vector(capacity)
         };
@@ -288,7 +272,7 @@ impl Budget<'_> {
         values: &mut Vec<T>,
         additional: usize,
     ) -> Result<(), Error> {
-        self.work(0)?;
+        self.work()?;
         let needed = values
             .len()
             .checked_add(additional)
@@ -301,7 +285,7 @@ impl Budget<'_> {
             .checked_mul(2)
             .unwrap_or(needed)
             .max(needed);
-        self.work(values.len())?;
+        self.work()?;
         let mut enlarged = self.vector(target)?;
         enlarged.append(values);
         *values = enlarged;
@@ -311,16 +295,15 @@ impl Budget<'_> {
     #[implements("FR-204-AC-45")]
     pub(super) fn copy_slice<T: Copy>(&mut self, source: &[T]) -> Result<Vec<T>, Error> {
         let mut admission = crate::ProbabilityKeyAdmission::new(
-            self.meter,
+            self.exec,
             self.storage,
             self.limits.storage_bytes,
-            self.cancel,
         );
         let result = {
             let scope = crate::probability_certificate::ModelKeyScope::new(
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
                 &mut admission,
-                self.cancel,
+                self.exec,
             );
             (|| {
                 scope.work(source.len())?;
@@ -349,17 +332,16 @@ impl Budget<'_> {
         state: &fsl_eval::simulation::model::ModelSimState,
     ) -> Result<Vec<PlaceConstraint>, Error> {
         let mut admission = crate::ProbabilityKeyAdmission::new(
-            self.meter,
+            self.exec,
             self.storage,
             self.limits.storage_bytes,
-            self.cancel,
         );
         timed
             .invariants_with_budget(
                 state,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
                 &mut admission,
-                self.cancel,
+                self.exec.bounds().cancel(),
             )
             .map_err(|error| admission.refusal(error))?
             .map_err(super::reset_long_run::timed_stop)
@@ -372,17 +354,16 @@ impl Budget<'_> {
         state: &fsl_eval::simulation::model::ModelSimState,
     ) -> Result<bool, Error> {
         let mut admission = crate::ProbabilityKeyAdmission::new(
-            self.meter,
+            self.exec,
             self.storage,
             self.limits.storage_bytes,
-            self.cancel,
         );
         timed
             .is_urgent_with_budget(
                 state,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
                 &mut admission,
-                self.cancel,
+                self.exec.bounds().cancel(),
             )
             .map_err(|error| admission.refusal(error))?
             .map_err(super::reset_long_run::timed_stop)
@@ -395,17 +376,16 @@ impl Budget<'_> {
         state: &fsl_eval::simulation::model::ModelSimState,
     ) -> Result<bool, Error> {
         let mut admission = crate::ProbabilityKeyAdmission::new(
-            self.meter,
+            self.exec,
             self.storage,
             self.limits.storage_bytes,
-            self.cancel,
         );
         timed
             .is_quiescent_with_budget(
                 state,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
                 &mut admission,
-                self.cancel,
+                self.exec.bounds().cancel(),
             )
             .map_err(|error| admission.refusal(error))?
             .map_err(super::reset_long_run::timed_stop)
@@ -419,10 +399,9 @@ impl Budget<'_> {
         state: &fsl_eval::simulation::model::ModelSimState,
     ) -> Result<bool, Error> {
         let mut admission = crate::ProbabilityKeyAdmission::new(
-            self.meter,
+            self.exec,
             self.storage,
             self.limits.storage_bytes,
-            self.cancel,
         );
         timed
             .live_with_budget(
@@ -430,7 +409,7 @@ impl Budget<'_> {
                 state,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
                 &mut admission,
-                self.cancel,
+                self.exec.bounds().cancel(),
             )
             .map_err(|error| admission.refusal(error))
     }
@@ -475,8 +454,7 @@ impl Budget<'_> {
                 physical,
                 &Rational::from_integer(Integer::from(scale)),
             ),
-            self.meter,
-            self.cancel,
+            self.exec,
         )?;
         crate::probability_certificate::document::check_scalar(&scaled, self.limits)?;
         if scaled.denominator() != &Integer::from(1_u64) {
@@ -503,7 +481,7 @@ pub(super) enum Age {
 impl Age {
     #[implements("FR-204-AC-45")]
     fn fork(&self, budget: &mut Budget<'_>) -> Result<Self, Error> {
-        budget.work(1)?;
+        budget.work()?;
         Ok(match self {
             Self::Inactive => Self::Inactive,
             Self::Origin(origin) => Self::Origin(*origin),
@@ -517,16 +495,15 @@ impl Age {
         use fsl_eval::simulation::model::ModelKeyError;
         budget.integer(value)?;
         let mut admission = crate::ProbabilityKeyAdmission::new(
-            budget.meter,
+            budget.exec,
             budget.storage,
             budget.limits.storage_bytes,
-            budget.cancel,
         );
         let result = {
             let scope = crate::probability_certificate::ModelKeyScope::new(
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
                 &mut admission,
-                budget.cancel,
+                budget.exec,
             );
             (|| {
                 scope.integer(value)?;
@@ -627,7 +604,7 @@ impl LawCell {
         preserve_saturated: bool,
         budget: &mut Budget<'_>,
     ) -> Result<(Self, Vec<Age>), Error> {
-        budget.work(caps.len())?;
+        budget.work()?;
         budget.retain(caps.len().saturating_mul(128))?;
         let places = region.places();
         if live_slots.len() != places.len()
@@ -639,7 +616,7 @@ impl LawCell {
         }
         let mut slots = BTreeSet::new();
         for slot in live_slots {
-            budget.work(1)?;
+            budget.work()?;
             if *slot >= slot_count || !slots.insert(*slot) {
                 return Err(unavailable());
             }
@@ -671,7 +648,7 @@ impl LawCell {
         let mut ages = vec![Age::Inactive; slot_count];
         let mut next = 1;
         for ((slot, place), cap) in live_slots.iter().zip(&places).zip(caps) {
-            budget.work(1)?;
+            budget.work()?;
             let age = match *place {
                 ClockPlace::Saturated if preserve_saturated => {
                     let origin = next;
@@ -846,7 +823,7 @@ impl LawCell {
         if live_caps.len() != count {
             return Err(unavailable());
         }
-        budget.work(count)?;
+        budget.work()?;
         budget.retain(count.saturating_mul(192))?;
         let places = target.places();
         if places.len() != count
@@ -990,7 +967,7 @@ impl LawCell {
         let mut combined = self.fork(budget)?;
         for left in 0..other.dim() {
             for right in 0..other.dim() {
-                budget.work(1)?;
+                budget.work()?;
                 if let Some((value, strict)) = budget.bound(&other, left, right)? {
                     combined.bound(left, right, &value, strict, budget)?;
                 }
@@ -1121,7 +1098,7 @@ impl LawCell {
         scale: u64,
         budget: &mut Budget<'_>,
     ) -> Result<bool, Error> {
-        budget.work(1)?;
+        budget.work()?;
         let age = ages.get(atom.place()).ok_or_else(unavailable)?;
         let value = budget.ticks(atom.bound(), scale)?;
         self.age_constraint(timestamp, age, op, &value, budget)
@@ -1276,7 +1253,7 @@ impl LawCell {
             (false, ClockOp::Less),
             (false, ClockOp::Greater),
         ] {
-            budget.work(1)?;
+            budget.work()?;
             let mut branch = self.fork(budget)?;
             let holds = branch.age_comparison(left, right, op, budget)?;
             if holds {
@@ -1301,7 +1278,7 @@ impl LawCell {
         right: &Age,
         budget: &mut Budget<'_>,
     ) -> Result<bool, Error> {
-        budget.work(1)?;
+        budget.work()?;
         self.age_comparison(left, right, ClockOp::Equal, budget)
     }
 
@@ -1350,7 +1327,7 @@ impl LawCell {
         &self,
         budget: &mut Budget<'_>,
     ) -> Result<Option<ClosedCell>, Error> {
-        budget.work(1)?;
+        budget.work()?;
         if self.relation.is_empty() || self.original_tie.is_empty() {
             return Ok(None);
         }
@@ -1410,7 +1387,7 @@ impl LawCell {
         let origins = (0..dim).collect::<Vec<_>>();
         let actual = budget.reindex(&self.relation, &origins)?;
         let whole = budget.reindex(&source.relation, &origins)?;
-        budget.work(dim.saturating_mul(dim))?;
+        budget.work()?;
         actual.includes(&whole).map_err(zone_error)
     }
 
@@ -1471,7 +1448,7 @@ impl LawCell {
         scale: u64,
         budget: &mut Budget<'_>,
     ) -> Result<Option<Vec<(usize, Rational)>>, Error> {
-        budget.work(1)?;
+        budget.work()?;
         if self.relation.is_empty()
             || (elapsed.is_some() && self.original_tie.is_empty())
             || scale == 0
@@ -1500,7 +1477,7 @@ impl LawCell {
         fixed.push((0, zero));
         let mut fixed_origins = 0;
         for (age, value) in self.source_ages.iter().zip(ready.values()) {
-            budget.work(1)?;
+            budget.work()?;
             if matches!(age, Age::Inactive) {
                 continue;
             }
@@ -1564,7 +1541,7 @@ impl LawCell {
         fixed: &[(usize, Rational)],
         budget: &mut Budget<'_>,
     ) -> Result<bool, Error> {
-        budget.work(1)?;
+        budget.work()?;
         if self.relation.is_empty() {
             return Ok(false);
         }
@@ -1579,7 +1556,7 @@ impl LawCell {
     ) -> Result<bool, Error> {
         for (left, left_value) in fixed {
             for (right, right_value) in fixed {
-                budget.work(1)?;
+                budget.work()?;
                 let Some((bound, strict)) = budget.bound(&self.relation, *left, *right)? else {
                     continue;
                 };
@@ -1608,8 +1585,7 @@ impl LawCell {
     ) -> Result<Rational, Error> {
         let value = crate::probability_certificate::document::arithmetic(
             operation,
-            budget.meter,
-            budget.cancel,
+            budget.exec,
         )?;
         crate::probability_certificate::document::check_scalar(&value, budget.limits)?;
         Ok(value)
@@ -1624,7 +1600,7 @@ impl LawCell {
         scale: u64,
         budget: &mut Budget<'_>,
     ) -> Result<bool, Error> {
-        budget.work(1)?;
+        budget.work()?;
         if self.relation.is_empty() || self.original_tie.is_empty() || scale == 0 {
             return Ok(false);
         }
@@ -1640,7 +1616,7 @@ impl LawCell {
                 return Err(unavailable());
             }
         }
-        budget.work(self.source_ages.len())?;
+        budget.work()?;
         if self
             .source_ages
             .iter()
@@ -1653,7 +1629,7 @@ impl LawCell {
             return Ok(false);
         }
         let mut zero = budget.vector(self.source_ages.len())?;
-        budget.work(self.source_ages.len())?;
+        budget.work()?;
         zero.resize(
             self.source_ages.len(),
             Rational::from_integer(Integer::from(0_u64)),
@@ -1722,7 +1698,7 @@ pub(super) fn post_ages(
     let mut after = LawCell::fork_ages(before, budget)?;
     let mut assigned = BTreeSet::new();
     for (to, from) in step.carries() {
-        budget.work(1)?;
+        budget.work()?;
         let source = before.get(*from).ok_or_else(unavailable)?;
         if matches!(source, Age::Inactive) || !assigned.insert(*to) {
             return Err(unavailable());
@@ -1730,7 +1706,7 @@ pub(super) fn post_ages(
         *after.get_mut(*to).ok_or_else(unavailable)? = source.fork(budget)?;
     }
     for (place, reset) in step.resets() {
-        budget.work(1)?;
+        budget.work()?;
         let reset = budget.ticks(reset, scale)?;
         if reset.is_negative() {
             return Err(unavailable());
@@ -1739,7 +1715,7 @@ pub(super) fn post_ages(
         assigned.insert(*place);
     }
     for (index, place) in timed.places().iter().enumerate() {
-        budget.work(1)?;
+        budget.work()?;
         let slot = after.get_mut(index).ok_or_else(unavailable)?;
         if !budget.live(timed, place, step.post())? {
             *slot = Age::Inactive;

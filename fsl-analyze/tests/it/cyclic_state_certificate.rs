@@ -5,8 +5,9 @@ use crate::long_run_support::limits;
 use crate::prob_world::{Model, Operation, World};
 use filament_exact::{Cancel, CancelCause, Integer, Rational};
 use filament_semantic_value::checking::CheckMode;
-use fsl_analyze::analyze::{acyclic_model_graph, claim_identity};
+use fsl_analyze::analyze::claim_identity;
 use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, Engines};
+use fsl_analyze::test_context::TestRoot;
 use fsl_analyze::exact_probabilistic::{
     build_product, decide_until, ProbBuild, UnboundedError, UnboundedObjective,
 };
@@ -138,7 +139,7 @@ fn check_with(
         &item,
         bytes,
         bound,
-        &Cancel::new(),
+        &TestRoot::new().exec(),
     )
 }
 
@@ -153,11 +154,11 @@ fn offered(
     bytes: &[u8],
     edit: impl FnOnce(&mut fsl_replay::ProbabilityCertificateDocument),
 ) -> Vec<u8> {
-    let mut document = read_probability_proof_document(bytes, limits(), &Cancel::new()).unwrap();
+    let mut document = read_probability_proof_document(bytes, limits(), &TestRoot::new().exec()).unwrap();
     let inner = document.document_mut();
     inner.identity = claim_identity(world.claim(name)).unwrap();
     edit(inner);
-    write_probability_proof_document(&document, limits(), &Cancel::new()).unwrap()
+    write_probability_proof_document(&document, limits(), &TestRoot::new().exec()).unwrap()
 }
 
 /// Edit the canonical document's objective and value rows as JSON.
@@ -248,10 +249,10 @@ fn cyclic_until_and_always_claims_prove_with_their_closed_profile_at_equality() 
         assert!(objective.get("failures").is_none());
         assert_eq!(objective["fairness"], serde_json::json!([]));
         assert_eq!(objective["targets"].as_array().unwrap().len(), case.targets);
-        let parsed = read_probability_proof_document(&bytes, limits(), &Cancel::new()).unwrap();
+        let parsed = read_probability_proof_document(&bytes, limits(), &TestRoot::new().exec()).unwrap();
         assert_eq!(parsed.is_cyclic_mdp(), case.with_b);
         assert_eq!(
-            write_probability_proof_document(&parsed, limits(), &Cancel::new()).unwrap(),
+            write_probability_proof_document(&parsed, limits(), &TestRoot::new().exec()).unwrap(),
             bytes,
             "byte for byte"
         );
@@ -312,7 +313,7 @@ fn a_stricter_threshold_misses_at_the_initial_state_and_wrong_ranks_break() {
         let Locus::ProductState(at) = locus else {
             panic!("a product state locus")
         };
-        let document = read_probability_proof_document(&bytes, limits(), &Cancel::new()).unwrap();
+        let document = read_probability_proof_document(&bytes, limits(), &TestRoot::new().exec()).unwrap();
         let row = document
             .document()
             .values
@@ -868,8 +869,9 @@ fn cancellation_and_limits_keep_their_cause_across_every_cyclic_state_stage() {
         for cause in [CancelCause::Requested, CancelCause::Deadline] {
             let cancel = Cancel::new();
             cancel.cancel(cause);
+            let cancelled = TestRoot::with_cancel(&cancel);
             assert_cancelled(
-                subject.check_document(claims, &item, &bytes, limits(), &cancel),
+                subject.check_document(claims, &item, &bytes, limits(), &cancelled.exec()),
                 cause,
             );
             if !with_b {
@@ -884,14 +886,14 @@ fn cancellation_and_limits_keep_their_cause_across_every_cyclic_state_stage() {
                 P::ActionSums,
                 P::Progress,
             ] {
-                let cancel = Cancel::new();
+                let root = TestRoot::new();
                 let mut probe = PhaseProbe::stopping_at(phase, cause);
                 let result = subject.check_cyclic_mdp_observing(
                     claims,
                     &item,
                     &bytes,
                     limits(),
-                    &cancel,
+                    &root.exec(),
                     &mut probe,
                 );
                 assert!(probe.has_reached(phase), "{phase:?}");
@@ -916,11 +918,16 @@ fn cancellation_and_limits_keep_their_cause_across_every_cyclic_state_stage() {
                 ..
             })
         ));
-        let mut small = limits();
-        small.accounting.integer_bits = 1;
+        let tight = TestRoot::with_limits(
+            filament_exact::ValueLimits {
+                integer_bits: 1,
+                ..fsl_analyze::test_context::value_limits()
+            },
+            &Cancel::new(),
+        );
         assert!(matches!(
-            check_with(&world, "Likely", &bytes, small),
-            Err(ProbabilityDocumentError::Accounting(_))
+            subject.check_document(claims, &item, &bytes, limits(), &tight.exec()),
+            Err(ProbabilityDocumentError::Stopped(_))
         ));
     }
 }
@@ -942,7 +949,7 @@ fn an_undefined_state_predicate_is_not_read_as_false() {
             )
         };
         let bytes = produce(&valid, "Likely", ModelCheckLimits::default());
-        let document = read_probability_proof_document(&bytes, limits(), &Cancel::new()).unwrap();
+        let document = read_probability_proof_document(&bytes, limits(), &TestRoot::new().exec()).unwrap();
         let certificate = fsl_replay::ExactProbabilityCertificate {
             values: document.document().values.clone(),
         };
@@ -961,6 +968,7 @@ fn an_undefined_state_predicate_is_not_read_as_false() {
         );
         let system = ModelSystem::new(undefined.subject().simulation).unwrap();
         let item = claim_identity(undefined.claim("Likely")).unwrap();
+        let root = TestRoot::new();
         let result = fsl_analyze::analyze::probability_proof_document(
             &system,
             undefined.claim("Likely"),
@@ -968,7 +976,7 @@ fn an_undefined_state_predicate_is_not_read_as_false() {
             &certificate,
             limits(),
             &Cancel::new(),
-            None,
+            &root.exec(),
         );
         assert!(
             matches!(result, Err(ProbabilityDocumentError::UndefinedPredicate(_))),
@@ -1107,7 +1115,7 @@ fn key_at(
 
 /// The targets, then the value rows with their ranks, by phase.
 fn shape(bytes: &[u8]) -> (Vec<i64>, Vec<Row>) {
-    let parsed = read_probability_proof_document(bytes, limits(), &Cancel::new()).unwrap();
+    let parsed = read_probability_proof_document(bytes, limits(), &TestRoot::new().exec()).unwrap();
     let document = parsed.document();
     let targets = document.targets.iter().map(phase_of).collect();
     let rows = document
@@ -1752,9 +1760,9 @@ fn every_mutation_of_a_cyclic_document_keeps_its_existing_rule_and_locus() {
         let run = |_: &str, mutated: Vec<u8>| describe(&check(&world, "Ge", &mutated));
         let other = |bytes: &[u8]| {
             let mut document =
-                read_probability_proof_document(bytes, limits(), &Cancel::new()).unwrap();
+                read_probability_proof_document(bytes, limits(), &TestRoot::new().exec()).unwrap();
             document.document_mut().identity = claim_identity(world.claim("Other")).unwrap();
-            write_probability_proof_document(&document, limits(), &Cancel::new()).unwrap()
+            write_probability_proof_document(&document, limits(), &TestRoot::new().exec()).unwrap()
         };
         let kind = |kind: &str| {
             let mut document = json(&bytes);
@@ -1866,8 +1874,6 @@ fn setters() -> Vec<(&'static str, Setter)> {
         ("states", |l, v| l.states = v as usize),
         ("edges", |l, v| l.edges = v as usize),
         ("scalar bits", |l, v| l.scalar_bits = v),
-        ("work", |l, v| l.accounting.work_units = v),
-        ("integer bits", |l, v| l.accounting.integer_bits = v),
     ]
 }
 
@@ -1880,7 +1886,6 @@ fn is_cause(label: &str, error: &ProbabilityDocumentError) -> bool {
         ("edges", ProbabilityDocumentError::Limit { limit, .. }) => *limit == L::Edges,
         ("scalar bits", ProbabilityDocumentError::Limit { limit, .. }) => *limit == L::RationalBits,
         ("scalar bits", ProbabilityDocumentError::IntegerText { .. }) => true,
-        ("work" | "integer bits", ProbabilityDocumentError::Accounting(_)) => true,
         _ => false,
     }
 }
@@ -1898,12 +1903,13 @@ fn run_with(
     let subject = world.checker();
     let item = claim_identity(world.claim("Ge")).unwrap();
     let mut probe = PhaseProbe::watching();
+    let root = TestRoot::new();
     let result = subject.check_cyclic_mdp_observing(
         world.package.checked().probabilistic_model().claims(),
         &item,
         bytes,
         bound,
-        &Cancel::new(),
+        &root.exec(),
         &mut probe,
     );
     (result, probe.reached().last().copied())
@@ -1990,12 +1996,7 @@ fn exhausting_a_ceiling_stops_with_its_own_typed_cause_at_every_observable_stage
             "ActionSums",
         ],
     );
-    has(
-        "work",
-        &["OriginalAdmission", "Components", "ActionSums", "Progress"],
-    );
     has("scalar bits", &["OriginalAdmission"]);
-    has("integer bits", &["OriginalAdmission"]);
 }
 
 #[trace("TC-3185", "FR-201-AC-63")]
@@ -2139,7 +2140,7 @@ fn a_timed_subject_issues_no_proof_in_the_cyclic_state_predicate_profiles() {
             &fsl_replay::ExactProbabilityCertificate { values: Vec::new() },
             limits(),
             &Cancel::new(),
-            None,
+            &TestRoot::new().exec(),
         );
         assert!(
             matches!(&result, Err(ProbabilityDocumentError::Unsupported)),
@@ -2261,7 +2262,7 @@ fn assert_reproduced(world: &World, witness: &fsl_replay::ProbabilisticCounterex
         &witness.item,
         witness,
         &fsl_replay::ExactProbLimits::default(),
-        &Cancel::new(),
+        &TestRoot::new().exec(),
     );
     assert!(
         matches!(
@@ -2353,7 +2354,7 @@ fn a_cyclic_witness_with_only_another_roots_objective_is_not_reproduced() {
         document["objective"]["base"]["failures"] = serde_json::json!([transport(2)]);
         let bytes = serde_json::to_vec(&document).unwrap();
         forged.subsystem = Some(Box::new(
-            fsl_replay::subsystem_from_bytes(&bytes, limits(), &Cancel::new()).unwrap(),
+            fsl_replay::subsystem_from_bytes(&bytes, limits(), &TestRoot::new().exec()).unwrap(),
         ));
         let mut original_document = json(witness.subsystem.as_ref().unwrap().as_bytes());
         original_document["objective"] = Value::Null;
@@ -2375,7 +2376,7 @@ fn a_cyclic_witness_with_only_another_roots_objective_is_not_reproduced() {
             &forged.item,
             &forged,
             &fsl_replay::ExactProbLimits::default(),
-            &Cancel::new(),
+            &TestRoot::new().exec(),
         );
         assert!(
             matches!(replay, Err(fsl_replay::ProbabilityWitnessError::Refused)),
@@ -2432,7 +2433,7 @@ fn a_reachable_noninitial_state_cannot_be_a_cyclic_witness_root() {
             &forged.item,
             &forged,
             &fsl_replay::ExactProbLimits::default(),
-            &Cancel::new(),
+            &TestRoot::new().exec(),
         );
         assert!(
             matches!(replay, Err(fsl_replay::ProbabilityWitnessError::Refused)),
@@ -2498,7 +2499,7 @@ fn cyclic_state_proof_document_refuses_multiple_bindings_directly() {
         &fsl_replay::ExactProbabilityCertificate { values: Vec::new() },
         limits(),
         &Cancel::new(),
-        None,
+        &TestRoot::new().exec(),
     );
     assert!(
         matches!(result, Err(ProbabilityDocumentError::Unsupported)),
@@ -2510,93 +2511,3 @@ fn claim_text(scope: &str, event: &str) -> String {
     format!("probabilistic V using inf on M over (x: M::Item) under {scope} on origin {{ probability >= rational(1,2) [ {event} ] }}\n")
 }
 
-/// The least `accounting.work_units` under which `completes` holds.
-fn least_work_units(completes: impl Fn(u64) -> bool) -> u64 {
-    let (mut short, mut enough) = (0, 1_000_000);
-    assert!(completes(enough), "the default allowance completes");
-    while enough - short > 1 {
-        let middle = short + (enough - short) / 2;
-        if completes(middle) {
-            enough = middle;
-        } else {
-            short = middle;
-        }
-    }
-    enough
-}
-
-/// An allowance that pays the product build of `name`, and pays the reading of
-/// whether its subject is acyclic, but not the one after the other.
-fn one_short_of_the_build_and_the_cyclic_check(world: &World, name: &str) -> u64 {
-    let build = least_work_units(|work_units| {
-        let mut request = world.request(name, ModelCheckLimits::default());
-        request.subject.simulation.limits.meter.work_units = work_units;
-        build_product(
-            request,
-            &Cancel::new(),
-            crate::prob_world::native_operations::NativeProbabilityOperations,
-        )
-        .is_ok()
-    });
-    let check = least_work_units(|work_units| {
-        let mut request = world.request(name, ModelCheckLimits::default());
-        request.subject.simulation.limits.meter.work_units = work_units;
-        let limits = request.limits;
-        ModelSystem::new(request.subject.simulation)
-            .is_ok_and(|system| acyclic_model_graph(&system, &limits, &Cancel::new()).is_ok())
-    });
-    build + check - 1
-}
-
-fn assert_work_units_stop(record: &fsl_analyze::analyze::AnalyzeRecord, work_units: u64) {
-    assert!(
-        is_incomplete_limit(
-            record,
-            ModelCheckLimit::EvaluationMeter {
-                counter: filament_exact::LimitKind::WorkUnits,
-            },
-            work_units,
-        ),
-        "{record:#?}"
-    );
-    assert!(record.exact_probabilistic.is_none());
-}
-
-/// Past the rational budget, the cyclic until item reads its subject's shape
-/// under what its build left of `accounting.work_units`, not under a second
-/// allowance.
-#[trace("TC-638", "FR-203-AC-13")]
-#[test]
-fn the_cyclic_check_past_the_rational_budget_spends_the_items_work_allowance() {
-    let world = World::new(&model(false, &claim("Likely", ">= rational(3,5)", UNTIL)));
-    let work_units = one_short_of_the_build_and_the_cyclic_check(&world, "Likely");
-    let record = settle(&world, "Likely", ModelCheckLimits::default(), |request| {
-        request.limits.max_rational_bits = 1;
-        request.subject.simulation.limits.meter.work_units = work_units;
-    });
-    assert_work_units_stop(&record, work_units);
-}
-
-/// A failing unwindowed `always` reads its subject's shape, to choose its
-/// refutation, under what its build left of `accounting.work_units`.
-#[trace("TC-638", "FR-203-AC-13")]
-#[test]
-fn the_cyclic_check_of_a_refutation_spends_the_items_work_allowance() {
-    let world = World::new(&model(
-        false,
-        &claim("Surely", ">= rational(4,5)", "always holds(x.phase <= 1)"),
-    ));
-    let record = settle(&world, "Surely", ModelCheckLimits::default(), |_| {});
-    assert!(
-        matches!(
-            record.terminal().expect("a settled claim").value(),
-            TerminalValue::Refuted
-        ),
-        "{record:#?}"
-    );
-    let work_units = one_short_of_the_build_and_the_cyclic_check(&world, "Surely");
-    let record = settle(&world, "Surely", ModelCheckLimits::default(), |request| {
-        request.subject.simulation.limits.meter.work_units = work_units;
-    });
-    assert_work_units_stop(&record, work_units);
-}

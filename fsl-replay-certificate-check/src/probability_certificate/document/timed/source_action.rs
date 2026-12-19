@@ -5,7 +5,8 @@ use fsl_replay_base::product_action::ScheduleExt as _;
 use crate::probability_certificate::ModelKeyScope;
 use crate::{FreeDelayActionRow, FreeDelayRow, ProductAction, Schedule};
 use filament_canonical::{Encode, Node, NodeRef, Sink, Writer};
-use filament_exact::{Cancel, ObjectReference};
+use filament_exact::ObjectReference;
+use fsl_foundation::exec::Exec;
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{ModelKeyBudget, ModelKeyError, ModelSystem, ScheduledIdentity};
 use ix_trace_rs::implements;
@@ -19,10 +20,10 @@ pub(super) fn schedule(
     identity: &ScheduledIdentity,
     limits: IdentityLimits,
     budget: &mut dyn ModelKeyBudget,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<Schedule, ModelKeyError> {
-    let source = system.pending_key_bytes_with_budget(identity, &[], limits, budget, cancel)?;
-    let scope = ModelKeyScope::new(limits, budget, cancel);
+    let source = system.pending_key_bytes_with_budget(identity, &[], limits, budget, exec.bounds().cancel())?;
+    let scope = ModelKeyScope::new(limits, budget, exec);
     project(
         &scope,
         &identity.operation,
@@ -175,19 +176,19 @@ pub(super) fn free_delays(
     rows: &[FreeDelayRow],
     limits: IdentityLimits,
     budget: &mut dyn ModelKeyBudget,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<ProductAction, ModelKeyError> {
     let mut body = {
-        let scope = ModelKeyScope::new(limits, budget, cancel);
+        let scope = ModelKeyScope::new(limits, budget, exec);
         scope.work(rows.len().max(1))?;
         scope.vector(rows.len())?
     };
     for row in rows {
-        let given = pairs(system, &row.given, limits, budget, cancel)?;
-        let free = pairs(system, &row.free, limits, budget, cancel)?;
+        let given = pairs(system, &row.given, limits, budget, exec)?;
+        let free = pairs(system, &row.free, limits, budget, exec)?;
         body.push(FreeDelayActionRow { given, free });
     }
-    let scope = ModelKeyScope::new(limits, budget, cancel);
+    let scope = ModelKeyScope::new(limits, budget, exec);
     for at in 1..body.len() {
         let mut cursor = at;
         while cursor > 0 && compare_rows(&scope, &body[cursor - 1], &body[cursor])?.is_gt() {
@@ -205,18 +206,18 @@ fn pairs<T: Copy>(
     entries: &[(ScheduledIdentity, T)],
     limits: IdentityLimits,
     budget: &mut dyn ModelKeyBudget,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<Vec<(Schedule, T)>, ModelKeyError> {
     let mut projected = {
-        let scope = ModelKeyScope::new(limits, budget, cancel);
+        let scope = ModelKeyScope::new(limits, budget, exec);
         scope.work(entries.len().max(1))?;
         scope.vector(entries.len())?
     };
     for (identity, delay) in entries {
-        let schedule = schedule(system, identity, limits, budget, cancel)?;
+        let schedule = schedule(system, identity, limits, budget, exec)?;
         projected.push((schedule, *delay));
     }
-    let scope = ModelKeyScope::new(limits, budget, cancel);
+    let scope = ModelKeyScope::new(limits, budget, exec);
     for at in 1..projected.len() {
         let mut cursor = at;
         while cursor > 0
@@ -255,23 +256,21 @@ fn compare_rows(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::exec_fixture::Root;
     use crate::{ProbabilityDocumentError, ProbabilityDocumentLimit, ProbabilityKeyAdmission};
-    use filament_exact::{CancelCause, Meter, ObjectId, ScalarLimits};
+    use filament_exact::{Cancel, CancelCause, ObjectId};
     use ix_trace_rs::trace;
 
-    fn funded<T>(
+    fn admitted<T>(
         storage_bound: u64,
         identity: IdentityLimits,
-        accounting: ScalarLimits,
-        cancel: &Cancel,
+        exec: &Exec<'_>,
         operation: impl FnOnce(&ModelKeyScope<'_>) -> Result<T, ModelKeyError>,
     ) -> Result<T, ProbabilityDocumentError> {
-        let mut meter = Meter::new(accounting).with_cancel(cancel.clone());
         let mut storage = 0;
-        let mut admission =
-            ProbabilityKeyAdmission::new(&mut meter, &mut storage, storage_bound, cancel);
+        let mut admission = ProbabilityKeyAdmission::new(exec, &mut storage, storage_bound);
         let result = {
-            let scope = ModelKeyScope::new(identity, &mut admission, cancel);
+            let scope = ModelKeyScope::new(identity, &mut admission, exec);
             operation(&scope)
         };
         result.map_err(|error| admission.refusal(error))
@@ -288,8 +287,9 @@ mod tests {
     #[test]
     #[trace("FR-196-AC-25")]
     fn source_fields_keep_typed_arguments_and_distinct_opaque_clock_selectors() {
-        let cancel = Cancel::new();
-        funded(u64::MAX, IdentityLimits::default(), crate::AccountingLimits::default().0, &cancel, |scope| {
+        let root = Root::new();
+        let exec = root.exec();
+        admitted(u64::MAX, IdentityLimits::default(), &exec, |scope| {
             let receiver = receiver();
             let receiver_bytes = scope.encode(&Receiver(&receiver))?;
             let receiver_text = std::str::from_utf8(&receiver_bytes).expect("canonical UTF-8");
@@ -311,58 +311,39 @@ mod tests {
 
     #[test]
     #[trace("FR-921-AC-29")]
-    fn source_field_projection_retains_actual_storage_work_byte_and_cancel_stops() {
+    fn source_field_projection_retains_actual_storage_byte_and_cancel_stops() {
         let receiver = receiver();
         let operation = r#"{"node":"Call/choose","package":"fixture"}"#;
         // Denial and cancellation precede reading these deliberately invalid
         // source facts, so neither may be collapsed into a shape refusal.
         let source = b"unread source facts";
         let cancel = Cancel::new();
+        let root = Root::with_cancel(&cancel);
+        let exec = root.exec();
         assert!(matches!(
-            funded(
-                0,
-                IdentityLimits::default(),
-                crate::AccountingLimits::default().0,
-                &cancel,
-                |scope| { project(scope, operation, &receiver, 0, source) }
-            ),
+            admitted(0, IdentityLimits::default(), &exec, |scope| {
+                project(scope, operation, &receiver, 0, source)
+            }),
             Err(ProbabilityDocumentError::Limit {
                 limit: ProbabilityDocumentLimit::StorageBytes,
                 ..
             })
         ));
-        let mut no_work = crate::AccountingLimits::default().0;
-        no_work.work_units = 0;
         assert!(matches!(
-            funded(
-                u64::MAX,
-                IdentityLimits::default(),
-                no_work,
-                &cancel,
-                |scope| project(scope, operation, &receiver, 0, source)
-            ),
-            Err(ProbabilityDocumentError::Accounting(_))
-        ));
-        assert!(matches!(
-            funded(
+            admitted(
                 u64::MAX,
                 IdentityLimits { input_bytes: 1 },
-                crate::AccountingLimits::default().0,
-                &cancel,
+                &exec,
                 |scope| project(scope, operation, &receiver, 0, source),
             ),
             Err(ProbabilityDocumentError::KeyEncoding(_))
         ));
         cancel.cancel(CancelCause::Deadline);
         assert!(matches!(
-            funded(
-                u64::MAX,
-                IdentityLimits::default(),
-                crate::AccountingLimits::default().0,
-                &cancel,
-                |scope| { project(scope, operation, &receiver, 0, source) }
-            ),
-            Err(ProbabilityDocumentError::Cancelled(CancelCause::Deadline))
+            admitted(u64::MAX, IdentityLimits::default(), &exec, |scope| {
+                project(scope, operation, &receiver, 0, source)
+            }),
+            Err(ProbabilityDocumentError::Stopped(_))
         ));
     }
 }

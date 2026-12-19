@@ -7,6 +7,7 @@
 
 use filament_exact::Cancel;
 use fsl_analyze::model_check::{check_protocol, ModelCheckRefusal, ProtocolCheckRequest};
+use fsl_analyze::test_context::TestRoot;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::protocol::ProtocolTransition;
 use fsl_replay::{
@@ -114,6 +115,7 @@ fn run_case_spilling(
             ignore_memory_constraints: false,
         },
         &Cancel::new(),
+        &TestRoot::new().exec(),
     )
 }
 
@@ -407,7 +409,7 @@ fn fr_338_ac_27_once_on_origin_has_the_each_activate_context() {
         &request,
         &fsl_replay::ClosureCertificate { states: Vec::new() },
         &ModelCheckLimits::default(),
-        &Cancel::new(),
+        &TestRoot::new().exec(),
     )
     .expect("checker request");
     let fsl_replay::TemporalCertificateCheck::Rejected(fsl_replay::CertificateRejection {
@@ -433,7 +435,6 @@ fn fr_338_ac_27_once_on_origin_has_the_each_activate_context() {
 #[trace("TC-525", "FR-338-AC-27")]
 #[test]
 fn fr_338_ac_27_once_removed_lifetimes_have_identical_obligation_keys() {
-    use filament_exact::Meter;
     use fsl_eval::automaton::{
         CaptureBound, CaptureVector, CapturedLane, Configuration, ContextBinding, Obligation,
         Occurrence, Polarity, SafetyStates, StateContext, SubjectKind,
@@ -514,7 +515,7 @@ fn fr_338_ac_27_once_removed_lifetimes_have_identical_obligation_keys() {
                     .capture_values(
                         &subject.over,
                         &system.atom_state(&next),
-                        &mut Meter::new(fsl_replay::spine::default_accounting(u64::MAX)),
+                        &TestRoot::new().exec(),
                     )
                     .expect("capture seam");
                 assert!(matches!(reading, fsl_eval::temporal::CaptureReading::Fixed));

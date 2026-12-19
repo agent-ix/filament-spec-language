@@ -13,6 +13,7 @@ use fsl_analyze::analyze::{
     TemporalItem,
 };
 use fsl_analyze::model_check::{check_state_graph, StateGraphItem, StateGraphRequest};
+use fsl_analyze::test_context::TestRoot;
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{
     ExpansionLimits, ModelCheckInput, ModelSimulationRequest, ModelSystem, PackageModelInput,
@@ -28,7 +29,6 @@ use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::observation::{DocumentProvision, DocumentRef, ObservationLimits};
 use ix_trace_rs::trace;
 
-use crate::counter::UNLIMITED;
 use crate::model_settle_support::{handoff_package, Handoff};
 use crate::hyper_world::{
     declarations, document, key, other_document, other_key, snapshot, unit_text_with_functions,
@@ -160,7 +160,6 @@ impl Two {
                 expansion: ExpansionLimits {
                     max_candidates: 1_000_000,
                 },
-                meter: UNLIMITED,
                 emit: EmitLimits::fixture(),
             },
         }
@@ -255,7 +254,6 @@ impl OneIdentity {
                 expansion: ExpansionLimits {
                     max_candidates: 1_000_000,
                 },
-                meter: UNLIMITED,
                 emit: EmitLimits::fixture(),
             },
         }
@@ -357,6 +355,7 @@ fn package_state_graph_value(
         },
         output_owner,
         &Cancel::new(),
+        &TestRoot::new().exec(),
     )
     .unwrap_or_else(|error| panic!("direct package state-graph check failed: {error:?}"));
     let item = PackageStateGraphSubject::new(
@@ -440,7 +439,13 @@ fn source_state_graph_run(
         seed: None,
         retained: None,
     };
-    check_state_graph(request, output_owner, &Cancel::new()).expect("the source state graph runs")
+    check_state_graph(
+        request,
+        output_owner,
+        &Cancel::new(),
+        &TestRoot::new().exec(),
+    )
+    .expect("the source state graph runs")
 }
 
 /// The one unknown terminal is discovered by the fixture's one transition;
@@ -798,7 +803,8 @@ fn an_undefined_terminal_of_two_models_runs_and_replays_as_on_the_source_route()
         .model_item()
     };
     let check = |item: fsl_analyze::analyze::ModelItem<'_>| {
-        fsl_analyze::model_check::check_model(item.request, &Cancel::new())
+        let root = TestRoot::with_limits(item.value, &Cancel::new());
+        fsl_analyze::model_check::check_model(item.request, &Cancel::new(), &root.exec())
     };
     let from_source = check(source_item()).expect("the source checks");
     let from_package = check(package_item()).expect("the package checks");
@@ -1099,7 +1105,8 @@ fn one_identity_undefined_terminal_keeps_key_and_source_label_across_routes() {
             .model_item()
         };
         let check = |item: fsl_analyze::analyze::ModelItem<'_>| {
-            fsl_analyze::model_check::check_model(item.request, &Cancel::new())
+            let root = TestRoot::with_limits(item.value, &Cancel::new());
+            fsl_analyze::model_check::check_model(item.request, &Cancel::new(), &root.exec())
         };
         let from_source = check(source_item()).expect("the source checks");
         let from_package = check(package_item()).expect("the package checks");
@@ -1182,7 +1189,8 @@ fn one_identity_refused_terminal_is_inconclusive_and_names_done() {
         .model_item()
     };
     let check = |item: fsl_analyze::analyze::ModelItem<'_>| {
-        fsl_analyze::model_check::check_model(item.request, &Cancel::new())
+        let root = TestRoot::with_limits(item.value, &Cancel::new());
+        fsl_analyze::model_check::check_model(item.request, &Cancel::new(), &root.exec())
     };
     let from_source = check(source_item()).expect("the source check completes");
     let from_package = check(package_item()).expect("the package check completes");
@@ -1286,7 +1294,8 @@ fn deadlock_outcome<'w>(
     )
     .model_item();
     let check = |item: fsl_analyze::analyze::ModelItem<'_>| {
-        fsl_analyze::model_check::check_model(item.request, &Cancel::new())
+        let root = TestRoot::with_limits(item.value, &Cancel::new());
+        fsl_analyze::model_check::check_model(item.request, &Cancel::new(), &root.exec())
             .expect("the item completes")
     };
     let from_source = check(source_item);
@@ -1678,6 +1687,7 @@ fn an_uncovered_identitys_invariant_is_refused_and_its_snapshot_admitted() {
             reductions: Default::default(),
         },
         &Cancel::new(),
+        &TestRoot::new().exec(),
     );
     assert!(
         matches!(outcome, Err(ModelCheckRefusal::RequiresBound(_))),

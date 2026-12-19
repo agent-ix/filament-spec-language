@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! A concrete protocol whose second branch implements the required abstract step.
-use crate::refinement_aux::{Unit, World, UNLIMITED};
+use crate::refinement_aux::{Unit, World};
 use filament_exact::Cancel;
+use fsl_analyze::test_context::TestRoot;
+use fsl_foundation::exec::Exec;
 use fsl_analyze::model_check::{check_refinement, RefinementCheckRequest};
 use fsl_eval::model_subject::{ModelInstance, ModelSubject, RoleBinding};
 use fsl_eval::simulation::protocol::{FairnessOrigin, ResolvedMemory};
@@ -91,7 +93,7 @@ fn checked_run(
         RefinementCheckRequest {
             refinement: &world.refinement(),
             concrete: ModelSubject {
-                simulation: world.concrete_request(UNLIMITED),
+                simulation: world.concrete_request(),
                 proof_bounds: Vec::new(),
             },
             abstract_package: world.package(),
@@ -160,11 +162,13 @@ fn protocol_unfair_trace_is_refused_by_replay() {
     let mut trace = starving(&unit);
     let fair = world(&unit, "");
     let cancel = Cancel::new();
+    let root = TestRoot::with_cancel(&cancel);
+    let exec = root.exec();
     let request = RefinementReplayRequest {
         cancel: &cancel,
+        exec: &exec,
         subject: SimulationCertificateRequest {
-            concrete: checked_subject(&fair.concrete_request(UNLIMITED), Vec::new())
-                .expect("subject"),
+            concrete: checked_subject(&fair.concrete_request(), Vec::new()).expect("subject"),
             refinement: fair.refinement().name().to_owned(),
             abstract_initial: vec![fair.abstract_initial()].into(),
             concrete_protocol_binding: Some(binding(&unit, &fair, "Forever")),
@@ -235,13 +239,15 @@ fn two_protocol_request<'p, 'r>(
     unit: &Unit,
     world: &'p World<'_>,
     cancel: &'r Cancel,
+    exec: &'r Exec<'r>,
 ) -> RefinementReplayRequest<'p, 'r> {
     let mut request = super::native_replay_request(
-        world.concrete_request(UNLIMITED),
+        world.concrete_request(),
         world.refinement().name(),
         vec![world.abstract_initial()],
         super::forever_binding(unit, world),
         cancel,
+        exec,
     );
     request.subject.concrete_protocol_binding = Some(binding(unit, world, "Running"));
     request
@@ -276,7 +282,9 @@ fn two_protocol_bindings_replay_in_owner_order() {
         Some(fsl_replay::RefinementFailure::HiddenUnfair { .. })
     ));
     let cancel = Cancel::new();
-    let mut request = two_protocol_request(&unit, &world, &cancel);
+    let root = TestRoot::with_cancel(&cancel);
+    let exec = root.exec();
+    let mut request = two_protocol_request(&unit, &world, &cancel, &exec);
     let replay =
         replay_refinement_trace(&request, &counterexample).expect("paired protocol replay");
     assert!(
@@ -316,7 +324,7 @@ fn observable_divergence_precedes_default_scheduler_fairness() {
         }
     ));
     let replay = replay_refinement_trace(
-        &two_protocol_request(&unit, &world, &Cancel::new()),
+        &two_protocol_request(&unit, &world, &Cancel::new(), &TestRoot::new().exec()),
         &counterexample,
     )
     .expect("safety evidence is independent of scheduler fairness");

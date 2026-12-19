@@ -20,7 +20,7 @@ fn anchored(cell: &LawCell, budget: &mut Budget<'_>) -> Result<Zone, Error> {
     budget.constrain(&mut relation, 0, 1, &Integer::from(cell.shift).neg(), false)?;
     for left in 0..old {
         for right in 0..old {
-            budget.work(1)?;
+            budget.work()?;
             if let Some((mut value, strict)) = budget.bound(&cell.relation, left, right)? {
                 if left == 0 && right != 0 {
                     value = value.add(&Integer::from(cell.shift));
@@ -76,7 +76,7 @@ pub(super) fn assignment(
     // inequality. Strictness is relaxed here only for this endpoint check.
     for left in 0..dim {
         for right in 0..dim {
-            budget.work(1)?;
+            budget.work()?;
             if let Some((bound, _)) = budget.bound(&original, left, right)? {
                 let value = arithmetic(
                     filament_exact::RationalArithmetic::Subtract(&endpoint[left], &endpoint[right]),
@@ -121,7 +121,7 @@ pub(super) fn assignment(
     }
     let mut lcd = num_bigint::BigInt::from(1_u64);
     for (_, _, value, _) in &constraints {
-        budget.work(1)?;
+        budget.work()?;
         lcd = lcd.lcm(value.denominator().as_big());
         budget.integer(&Integer::from_big(lcd.clone()))?;
     }
@@ -130,7 +130,7 @@ pub(super) fn assignment(
     let mut fiber = budget.universe(dim)?;
     for left in 0..dim {
         for right in 0..dim {
-            budget.work(1)?;
+            budget.work()?;
             if let Some((bound, strict)) = budget.bound(&original, left, right)? {
                 let value = bound.mul(&lcd);
                 budget.integer(&value)?;
@@ -160,10 +160,9 @@ pub(super) fn assignment(
     )?;
     budget.retain(dim.saturating_mul(std::mem::size_of::<Rational>()))?;
     let limits = budget.limits;
-    let cancel = budget.cancel;
-    let meter = &mut *budget.meter;
+    let exec = budget.exec;
     let witness = fiber.strict_witness(
-        |work| crate::probability_certificate::document::timed::charge_work(meter, cancel, work),
+        |_| crate::probability_certificate::document::poll(exec),
         |value| {
             if value.magnitude_bits() > limits.scalar_bits {
                 Err(crate::probability_certificate::document::exceeded(
@@ -186,7 +185,7 @@ pub(super) fn assignment(
     // no synthesized proposal can change the original minimum tie or law.
     for left in 0..dim {
         for right in 0..dim {
-            budget.work(1)?;
+            budget.work()?;
             if let Some((bound, strict)) = budget.bound(&original, left, right)? {
                 let value = arithmetic(
                     filament_exact::RationalArithmetic::Subtract(&result[left], &result[right]),
@@ -222,8 +221,7 @@ fn arithmetic(
 ) -> Result<Rational, Error> {
     let value = crate::probability_certificate::document::arithmetic(
         operation,
-        budget.meter,
-        budget.cancel,
+        budget.exec,
     )?;
     crate::probability_certificate::document::check_scalar(&value, budget.limits)?;
     Ok(value)

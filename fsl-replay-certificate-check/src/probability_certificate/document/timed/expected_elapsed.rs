@@ -16,8 +16,7 @@ pub(super) fn check_expected_elapsed(
     route: TimedProbabilityRoute,
     scale: u64,
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    exec: &Exec<'_>,
     storage: &mut u64,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     let Some((bound, predicate)) = mean_time_query(claim) else {
@@ -46,7 +45,7 @@ pub(super) fn check_expected_elapsed(
     let binding = claim_binding(system, claim)
         .map_err(|_| ProbabilityDocumentError::Unsupported)?
         .map(|binding| binding.reference);
-    let priced = |meter: &mut filament_exact::Meter, storage: &mut u64| {
+    let priced = |storage: &mut u64| {
         enumerate_region_mean_time(
             system,
             timed,
@@ -56,8 +55,7 @@ pub(super) fn check_expected_elapsed(
             scale,
             route,
             limits,
-            cancel,
-            meter,
+            exec,
             storage,
             None,
             true,
@@ -71,7 +69,7 @@ pub(super) fn check_expected_elapsed(
         {
             None
         } else {
-            Some(priced(meter, storage)?.graph)
+            Some(priced(storage)?.graph)
         };
         return check_workload_mean_time(
             system,
@@ -86,8 +84,7 @@ pub(super) fn check_expected_elapsed(
             every.as_ref(),
             &bound,
             limits,
-            cancel,
-            meter,
+            exec,
             storage,
         );
     }
@@ -96,12 +93,12 @@ pub(super) fn check_expected_elapsed(
         costs,
         quiescent,
         ..
-    } = priced(meter, storage)?;
+    } = priced(storage)?;
     let rebuilt_targets = target_keys(&graph);
     if rebuilt_targets != document.targets {
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     }
-    if !some_policy_reaches_almost_surely(&graph, cancel, meter)?.contains(&graph.initial) {
+    if !some_policy_reaches_almost_surely(&graph, exec)?.contains(&graph.initial) {
         return check_infinite_mean_time(graph.initial, bytes, &document, &bound);
     }
     // Some policy reaches the target, so the expectation is not infinite and a
@@ -117,8 +114,7 @@ pub(super) fn check_expected_elapsed(
         optimization,
         &bound,
         limits,
-        cancel,
-        meter,
+        exec,
     )?;
     match checked {
         ExactProbabilityCertificateCheck::Accepted(mut accepted) => {
@@ -147,12 +143,11 @@ fn check_workload_mean_time(
     every: Option<&CheckerGraph>,
     bound: &Bound,
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    exec: &Exec<'_>,
     storage: &mut u64,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     if let Some(every) = every {
-        if !some_policy_reaches_almost_surely(every, cancel, meter)?.contains(&every.initial) {
+        if !some_policy_reaches_almost_surely(every, exec)?.contains(&every.initial) {
             let targets = target_keys(every);
             if !document
                 .targets
@@ -177,8 +172,7 @@ fn check_workload_mean_time(
         0,
         scale,
         limits,
-        cancel,
-        meter,
+        exec,
         storage,
         &mut BTreeMap::new(),
         &mut BTreeSet::new(),
@@ -187,7 +181,7 @@ fn check_workload_mean_time(
     if target_keys(&graph) != document.targets {
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     }
-    if some_policy_reaches_almost_surely(&graph, cancel, meter)?.contains(&graph.initial) {
+    if some_policy_reaches_almost_surely(&graph, exec)?.contains(&graph.initial) {
         return Ok(rejected(
             ProbabilityCertificateRule::Malformed,
             graph.initial,

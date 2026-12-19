@@ -2,10 +2,11 @@
 //! Finite General core progress and controller-specific elapsed-rate bounds.
 
 use crate::probability_certificate::document::{
-    arithmetic, check_scalar, timed, ProbabilityDocumentError, ProbabilityDocumentLimits,
+    arithmetic, check_scalar, poll, timed, ProbabilityDocumentError, ProbabilityDocumentLimits,
 };
 use crate::probability_certificate::rational;
-use filament_exact::{Cancel, Integer, Rational};
+use filament_exact::{Integer, Rational};
+use fsl_foundation::exec::Exec;
 use ix_trace_rs::implements;
 
 /// Verify every recurrent class of a selected finite core has positive
@@ -17,8 +18,7 @@ pub(in crate::probability_certificate::document) fn positive_core_elapsed(
     chain: &[Vec<(usize, Rational)>],
     elapsed: &[Rational],
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    exec: &Exec<'_>,
     storage: &mut u64,
 ) -> Result<bool, ProbabilityDocumentError> {
     if chain.len() != elapsed.len() || chain.is_empty() {
@@ -39,22 +39,21 @@ pub(in crate::probability_certificate::document) fn positive_core_elapsed(
     let mut adjacency = vec![Vec::new(); chain.len()];
     let mut reverse = vec![Vec::new(); chain.len()];
     for (state, branches) in chain.iter().enumerate() {
-        timed::charge_work(meter, cancel, 1)?;
+        poll(exec)?;
         check_scalar(&elapsed[state], limits)?;
         if elapsed[state] < rational(0) {
             return Err(ProbabilityDocumentError::MalformedMember("components"));
         }
         let mut mass = rational(0);
         for (target, probability) in branches {
-            timed::charge_work(meter, cancel, 1)?;
+            poll(exec)?;
             check_scalar(probability, limits)?;
             if *target >= chain.len() || probability < &rational(0) {
                 return Err(ProbabilityDocumentError::MalformedMember("components"));
             }
             mass = arithmetic(
                 filament_exact::RationalArithmetic::Add(&mass, probability),
-                meter,
-                cancel,
+                exec,
             )?;
             check_scalar(&mass, limits)?;
             if probability > &rational(0) {
@@ -68,7 +67,7 @@ pub(in crate::probability_certificate::document) fn positive_core_elapsed(
     }
     let (_, classes, bottom) =
         crate::probability_certificate::bottom_components(&adjacency, &reverse, &mut |_| {
-            timed::charge_work(meter, cancel, 1)
+            poll(exec)
         })?;
     for (class, bottom) in classes.iter().zip(bottom) {
         if !bottom {
@@ -76,7 +75,7 @@ pub(in crate::probability_certificate::document) fn positive_core_elapsed(
         }
         let mut positive = false;
         for state in class {
-            timed::charge_work(meter, cancel, 1)?;
+            poll(exec)?;
             positive |= elapsed[*state] > rational(0);
         }
         if !positive {
@@ -98,8 +97,7 @@ pub(in crate::probability_certificate::document) fn approximation_rate_bound(
     least_positive_elapsed: &Rational,
     delta: &Rational,
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    exec: &Exec<'_>,
 ) -> Result<Rational, ProbabilityDocumentError> {
     if states == 0
         || most_actions == 0
@@ -119,14 +117,12 @@ pub(in crate::probability_certificate::document) fn approximation_rate_bound(
     ));
     let weighted = arithmetic(
         filament_exact::RationalArithmetic::Multiply(delta, least_branch),
-        meter,
-        cancel,
+        exec,
     )?;
     check_scalar(&weighted, limits)?;
     let step = arithmetic(
         filament_exact::RationalArithmetic::Divide(&weighted, &divisor),
-        meter,
-        cancel,
+        exec,
     )?;
     check_scalar(&step, limits)?;
     // At most states-1 support edges reach an elapsed-positive action's
@@ -135,15 +131,13 @@ pub(in crate::probability_certificate::document) fn approximation_rate_bound(
     for _ in 0..states {
         probability = arithmetic(
             filament_exact::RationalArithmetic::Multiply(&probability, &step),
-            meter,
-            cancel,
+            exec,
         )?;
         check_scalar(&probability, limits)?;
     }
     let duration = arithmetic(
         filament_exact::RationalArithmetic::Multiply(&probability, least_positive_elapsed),
-        meter,
-        cancel,
+        exec,
     )?;
     check_scalar(&duration, limits)?;
     let count = Rational::from_integer(Integer::from(
@@ -151,8 +145,7 @@ pub(in crate::probability_certificate::document) fn approximation_rate_bound(
     ));
     let rate = arithmetic(
         filament_exact::RationalArithmetic::Divide(&duration, &count),
-        meter,
-        cancel,
+        exec,
     )?;
     check_scalar(&rate, limits)?;
     Ok(rate)

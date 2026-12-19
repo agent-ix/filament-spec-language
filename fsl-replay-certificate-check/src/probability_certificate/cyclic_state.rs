@@ -6,8 +6,8 @@
 
 use super::cyclic::{analyze, charge, enumerate_graph_capturing, visit, CapturedStates};
 use super::*;
-use ix_trace_rs::implements;
 use fsl_eval::simulation::model::{TimedSubjectRefusal, TimedSystem};
+use ix_trace_rs::implements;
 
 /// Which closed profile the checked document selects.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -82,9 +82,8 @@ pub(super) fn certificate_graph(
     binding: Option<&ObjectReference>,
     workload: Option<&Workload>,
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
     identity: filament_semantic_value::identity_limits::IdentityLimits,
-    meter: &mut filament_exact::Meter,
     storage: &mut u64,
     stage: &mut dyn FnMut(Stage) -> Result<(), ProbabilityDocumentError>,
 ) -> Result<Subject, ProbabilityDocumentError> {
@@ -118,9 +117,8 @@ pub(super) fn certificate_graph(
             binding,
             workload,
             limits,
-            cancel,
+            exec,
             identity,
-            meter,
             storage,
             false,
             true,
@@ -137,15 +135,14 @@ pub(super) fn certificate_graph(
         for choice in &state.choices {
             let mut mass = rational(0);
             for edge in choice {
-                visit(cancel, meter)?;
+                visit(exec)?;
                 if edge.probability <= rational(0) {
                     return Err(ProbabilityDocumentError::Malformed);
                 }
                 super::document::check_scalar(&edge.probability, limits)?;
                 mass = super::document::arithmetic(
                     filament_exact::RationalArithmetic::Add(&mass, &edge.probability),
-                    meter,
-                    cancel,
+                    exec,
                 )?;
                 super::document::check_scalar(&mass, limits)?;
             }
@@ -159,7 +156,7 @@ pub(super) fn certificate_graph(
     let mut classified: BTreeMap<ProbabilityProductKey, CheckerState> = BTreeMap::new();
     let mut pending = VecDeque::from(original.initial_states.clone());
     while let Some(key) = pending.pop_front() {
-        visit(cancel, meter)?;
+        visit(exec)?;
         if classified.contains_key(&key) {
             continue;
         }
@@ -177,7 +174,7 @@ pub(super) fn certificate_graph(
             binding,
             &model,
             state.choices.is_empty(),
-            cancel,
+            exec,
             #[cfg(feature = "test-support")]
             &mut |_| {},
         )?;
@@ -186,7 +183,7 @@ pub(super) fn certificate_graph(
             state.choices.clear();
         } else {
             for edge in state.choices.iter().flatten() {
-                visit(cancel, meter)?;
+                visit(exec)?;
                 pending.push_back(edge.target.clone());
             }
         }
@@ -200,7 +197,7 @@ pub(super) fn certificate_graph(
 
     stage(Stage::Components)?;
     let keys: Vec<&ProbabilityProductKey> = classified.keys().collect();
-    let components = end_components(&classified, limits, storage, cancel, meter)?;
+    let components = end_components(&classified, limits, storage, exec)?;
     // The verdict a decided state or a component must have to violate the
     // claim: a `>= θ` claim is violated by a rejection, a `<= θ` claim by an
     // acceptance. A component holding no decided state accepts for always
@@ -209,7 +206,7 @@ pub(super) fn certificate_graph(
     let undecided_accepts = matches!(target, ReachTarget::Always(_));
     let mut union: BTreeSet<ProbabilityProductKey> = BTreeSet::new();
     for (key, state) in &classified {
-        visit(cancel, meter)?;
+        visit(exec)?;
         if state.terminal == Some(violating) {
             charge(
                 storage,
@@ -222,7 +219,7 @@ pub(super) fn certificate_graph(
     if undecided_accepts == violating {
         for component in &components {
             for index in component {
-                visit(cancel, meter)?;
+                visit(exec)?;
                 let key = keys
                     .get(*index)
                     .ok_or(ProbabilityDocumentError::Malformed)?;
@@ -244,7 +241,7 @@ pub(super) fn certificate_graph(
     let mut states = BTreeMap::new();
     let mut pending = VecDeque::from(initial_states.clone());
     while let Some(key) = pending.pop_front() {
-        visit(cancel, meter)?;
+        visit(exec)?;
         if states.contains_key(&key) {
             continue;
         }
@@ -258,7 +255,7 @@ pub(super) fn certificate_graph(
             state.terminal = Some(false);
         } else {
             for edge in state.choices.iter().flatten() {
-                visit(cancel, meter)?;
+                visit(exec)?;
                 pending.push_back(edge.target.clone());
             }
         }
@@ -280,7 +277,7 @@ pub(super) fn certificate_graph(
         actions_by_state: None,
     };
     let ranks = match profile {
-        Profile::Dtmc => Some(analyze(&mut graph, limits, cancel, meter)?),
+        Profile::Dtmc => Some(analyze(&mut graph, limits, exec)?),
         Profile::Mdp => None,
     };
     Ok(Subject {
@@ -327,8 +324,7 @@ fn end_components(
     states: &BTreeMap<ProbabilityProductKey, CheckerState>,
     limits: ProbabilityDocumentLimits,
     storage: &mut u64,
-    cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    exec: &Exec<'_>,
 ) -> Result<Vec<Vec<usize>>, ProbabilityDocumentError> {
     let index: BTreeMap<&ProbabilityProductKey, usize> = states
         .keys()
@@ -351,12 +347,12 @@ fn end_components(
     )?;
     let mut actions: Vec<Vec<Vec<usize>>> = Vec::with_capacity(count);
     for state in states.values() {
-        visit(cancel, meter)?;
+        visit(exec)?;
         let mut per_state = Vec::with_capacity(state.choices.len());
         for choice in &state.choices {
             let mut successors = Vec::with_capacity(choice.len());
             for edge in choice {
-                visit(cancel, meter)?;
+                visit(exec)?;
                 if edge.probability > rational(0) {
                     successors.push(
                         *index
@@ -372,7 +368,7 @@ fn end_components(
     let mut result = Vec::new();
     let mut work = vec![(0..count).collect::<Vec<usize>>()];
     // Every vector below is sized to the work item's set, so a split into many
-    // components costs time proportional to the sets, which `visit` meters.
+    // components costs time proportional to the sets, which `visit` polls.
     while let Some(mut set) = work.pop() {
         let mut member = sized(set.len(), true);
         let local = |set: &[usize], state: usize| set.binary_search(&state).ok();
@@ -380,7 +376,7 @@ fn end_components(
             let mut removed = false;
             let mut kept = Vec::with_capacity(set.len());
             for (at, state) in set.iter().enumerate() {
-                visit(cancel, meter)?;
+                visit(exec)?;
                 let stays = member[at]
                     && actions[*state].iter().any(|action| {
                         !action.is_empty()
@@ -407,7 +403,7 @@ fn end_components(
         let mut adjacent: Vec<Vec<usize>> = sized(set.len(), Vec::new());
         for (at, state) in set.iter().enumerate() {
             for action in &actions[*state] {
-                visit(cancel, meter)?;
+                visit(exec)?;
                 if action.is_empty() {
                     continue;
                 }
@@ -419,7 +415,7 @@ fn end_components(
             }
         }
         let roots: Vec<usize> = (0..set.len()).collect();
-        let parts = strongly_connected(&roots, &adjacent, set.len(), cancel, meter)?;
+        let parts = strongly_connected(&roots, &adjacent, set.len(), exec)?;
         if parts.len() == 1 {
             result.push(set);
         } else {
@@ -439,10 +435,9 @@ fn strongly_connected(
     set: &[usize],
     adjacent: &[Vec<usize>],
     count: usize,
-    cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    exec: &Exec<'_>,
 ) -> Result<Vec<Vec<usize>>, ProbabilityDocumentError> {
-    let mut account = |_| visit(cancel, meter);
+    let mut account = |_| visit(exec);
     crate::certificate::scc::tarjan_components(set, adjacent, count, &mut account, || {
         ProbabilityDocumentError::Malformed
     })
@@ -453,11 +448,10 @@ fn strongly_connected(
 pub(super) fn violated_bound(
     bound: &Bound,
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    exec: &Exec<'_>,
 ) -> Result<Bound, ProbabilityDocumentError> {
     Ok(Bound::AtMost(match bound {
-        Bound::AtLeast(threshold) => complement(threshold, limits, cancel, meter)?,
+        Bound::AtLeast(threshold) => complement(threshold, limits, exec)?,
         Bound::AtMost(threshold) => threshold.clone(),
     }))
 }
@@ -465,14 +459,12 @@ pub(super) fn violated_bound(
 fn complement(
     value: &Rational,
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    exec: &Exec<'_>,
 ) -> Result<Rational, ProbabilityDocumentError> {
     let one = rational(1);
     let result = super::document::arithmetic(
         filament_exact::RationalArithmetic::Subtract(&one, value),
-        meter,
-        cancel,
+        exec,
     )?;
     super::document::check_scalar(&result, limits)?;
     Ok(result)
@@ -483,11 +475,10 @@ fn claim_value(
     bound: &Bound,
     violated: &Rational,
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    exec: &Exec<'_>,
 ) -> Result<Rational, ProbabilityDocumentError> {
     match bound {
-        Bound::AtLeast(_) => complement(violated, limits, cancel, meter),
+        Bound::AtLeast(_) => complement(violated, limits, exec),
         Bound::AtMost(_) => Ok(violated.clone()),
     }
 }
@@ -498,16 +489,15 @@ pub(super) fn claim_acceptance(
     check: ExactProbabilityCertificateCheck,
     bound: &Bound,
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    exec: &Exec<'_>,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     let ExactProbabilityCertificateCheck::Accepted(mut accepted) = check else {
         return Ok(check);
     };
-    accepted.value = claim_value(bound, &accepted.value, limits, cancel, meter)?;
+    accepted.value = claim_value(bound, &accepted.value, limits, exec)?;
     for row in &mut accepted.certificate.values {
-        visit(cancel, meter)?;
-        row.value = claim_value(bound, &row.value, limits, cancel, meter)?;
+        visit(exec)?;
+        row.value = claim_value(bound, &row.value, limits, exec)?;
     }
     accepted.side = match bound {
         Bound::AtLeast(_) => ProbabilityBoundSide::AtLeast,
@@ -558,7 +548,6 @@ mod tests {
             states: 1024,
             edges: 4096,
             scalar_bits: 128,
-            accounting: crate::AccountingLimits::default().0,
         }
     }
 
@@ -566,22 +555,11 @@ mod tests {
         states: &BTreeMap<ProbabilityProductKey, CheckerState>,
         storage_bytes: u64,
     ) -> Result<Vec<Vec<usize>>, ProbabilityDocumentError> {
-        run_with_work(states, storage_bytes, None)
-    }
-
-    fn run_with_work(
-        states: &BTreeMap<ProbabilityProductKey, CheckerState>,
-        storage_bytes: u64,
-        work_units: Option<u64>,
-    ) -> Result<Vec<Vec<usize>>, ProbabilityDocumentError> {
-        let mut bound = limits_with(storage_bytes);
-        if let Some(work_units) = work_units {
-            bound.accounting.work_units = work_units;
-        }
-        let cancel = Cancel::new();
-        let mut meter = filament_exact::Meter::new(bound.accounting).with_cancel(cancel.clone());
+        let bound = limits_with(storage_bytes);
+        let root = crate::exec_fixture::Root::new();
+        let exec = root.exec();
         let mut storage = 0;
-        end_components(states, bound, &mut storage, &cancel, &mut meter)
+        end_components(states, bound, &mut storage, &exec)
     }
 
     /// FR-201-AC-63: storage is charged at its peak once, so a subject with
@@ -604,38 +582,6 @@ mod tests {
                 ..
             }) if bound == exact - 1
         ));
-    }
-
-    /// FR-201-AC-63: the metered work of decomposing a line of self-looping
-    /// states is linear in the state count, and the work ceiling stops it
-    /// with the typed accounting cause one unit below the least amount.
-    #[test]
-    fn end_component_work_is_linear_in_the_states_and_bounded_by_the_work_ceiling() {
-        let count = 512;
-        let states = line(count);
-        let storage = end_component_peak(count, 2 * count - 1) as u64;
-        let (mut low, mut high) = (0_u64, 1 << 24);
-        while low < high {
-            let middle = low + (high - low) / 2;
-            if run_with_work(&states, storage, Some(middle)).is_ok() {
-                high = middle;
-            } else {
-                low = middle + 1;
-            }
-        }
-        let least = low;
-        assert_eq!(
-            run_with_work(&states, storage, Some(least)).unwrap(),
-            vec![vec![count - 1]]
-        );
-        assert!(matches!(
-            run_with_work(&states, storage, Some(least - 1)),
-            Err(ProbabilityDocumentError::Accounting(_))
-        ));
-        assert!(
-            least < 16 * count as u64,
-            "least work ceiling {least} is not linear in {count} states"
-        );
     }
 
     /// The line splits into one work item per state. Per-item vectors sized

@@ -9,7 +9,7 @@ use super::Letter;
 use crate::certificate::plan::timed_regions::PlanZones;
 
 use filament_checked::model::temporal::{Activation, CheckedTemporalClause};
-use filament_exact::{Charge, ChargePoint, Integer, Value};
+use filament_exact::{Integer, Value};
 use fsl_eval::automaton::{Atom, PolicyStateError};
 use fsl_eval::model_subject::{ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{
@@ -23,7 +23,7 @@ use crate::certificate::{plan::RuleStop, zone::Zone};
 
 pub(in crate::certificate) fn validate(
     clause: &CheckedTemporalClause,
-    owner: &mut PlanZones<'_, '_>,
+    owner: &mut PlanZones<'_, '_, '_>,
 ) -> Result<(), RuleStop> {
     layout::compile(clause, owner)?;
     Ok(())
@@ -31,7 +31,7 @@ pub(in crate::certificate) fn validate(
 
 #[implements("FR-1012-AC-19", "FR-1012-AC-24")]
 pub(in crate::certificate) fn bad_schedules(
-    owner: &mut PlanZones<'_, '_>,
+    owner: &mut PlanZones<'_, '_, '_>,
     prepared: &PreparedClauseLetters<'_, '_>,
     instance: &ModelInstance,
     states: &[&ModelSimState],
@@ -52,7 +52,6 @@ pub(in crate::certificate) fn bad_schedules(
             }
         }
     }
-    let system = owner.system;
     let mut result = Vec::new();
     let bound = (!prefix).then(|| owner.add_dense(&program.maximum, &Integer::zero())).transpose()?;
     for (index, &state) in states.iter().enumerate() {
@@ -61,14 +60,13 @@ pub(in crate::certificate) fn bad_schedules(
         }
         owner.visit()?;
         let reader = prepared.reader();
-        let mut meter = system.evaluation_meter();
         native(&reader, reader.begin_position(state))?;
         if matches!(
             prepared.clause().activation(),
             Activation::Each { guarded: true }
         ) && !boolean(
             index,
-            native(&reader, reader.activation(instance, state, &mut meter))?,
+            native(&reader, reader.activation(instance, state, owner.exec))?,
         )? {
             continue;
         }
@@ -76,13 +74,12 @@ pub(in crate::certificate) fn bad_schedules(
             Vec::new()
         } else {
             let (reading, values) =
-                native(&reader, reader.capture_values(instance, state, &mut meter))?;
+                native(&reader, reader.capture_values(instance, state, owner.exec))?;
             if let CaptureReading::Undefined { cause, .. } = reading {
                 return Err(RuleStop::TemporalOutcome(undefined(index as i128, cause)?));
             }
             values
         };
-        drop(meter);
         let letters = word(owner, &program, &reader, instance, states, index, &values)?;
         let initial = program.initial(owner)?;
         let bad =
@@ -96,7 +93,7 @@ pub(in crate::certificate) fn bad_schedules(
 /// One lane tests one original activation. If it starts at the cut, its gate
 /// stays present on idle positions with the same last state and captures.
 fn word(
-    owner: &mut PlanZones<'_, '_>,
+    owner: &mut PlanZones<'_, '_, '_>,
     program: &layout::Program,
     reader: &ClauseLetters<'_, '_>,
     instance: &ModelInstance,
@@ -110,17 +107,14 @@ fn word(
         .each
         .then(|| Atom::new(program.atoms.len()))
         .transpose()?;
-    let mut meter = owner.system.evaluation_meter();
     for (index, &state) in states.iter().enumerate() {
         native(reader, reader.begin_position(state))?;
         let mut letter = Letter::default();
         for (bit, &atom) in program.atoms.iter().enumerate() {
-            meter
-                .charge(Charge::new(ChargePoint::TemporalVisit))
-                .map_err(PolicyStateError::Accounting)?;
+            owner.exec.poll().map_err(RuleStop::from)?;
             let truth = native(
                 reader,
-                reader.atom_under(atom, instance, state, captures, &mut meter),
+                reader.atom_under(atom, instance, state, captures, owner.exec),
             )?;
             if boolean(index, truth)? {
                 letter = letter.with(Atom::new(bit)?);

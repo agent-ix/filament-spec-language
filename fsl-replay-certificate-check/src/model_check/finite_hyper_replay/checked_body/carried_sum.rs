@@ -5,14 +5,17 @@
 //! Both operands are members of the carrier `C`, so they lie on its grid and
 //! the grid is closed under addition: the sum is one exact rational addition
 //! of the magnitudes, never rounded under any mode, whose result is then
-//! decided against `C` without a charge. A total outside `C` is the located
+//! decided against `C`. A total outside `C` is the located
 //! undefined outcome of FR-145, never the carrier's membership refusal.
 
 use filament_exact::{
-    rational_arithmetic_bits, sbits, sdigits, CarriedQuantityType, Charge, ChargePoint, LimitKind,
-    Meter, Quantity, QuantityCarrier, Rational, RationalArithmetic, Refusal, Undefined,
+    evaluate_rational_arithmetic, CarriedQuantityType, Quantity, QuantityCarrier, Rational,
+    RationalArithmetic, Refusal, Undefined,
 };
-use filament_semantic_value::stop::Stop;
+use filament_semantic_value::stop::{outcome_into_stop, Stop};
+use fsl_foundation::exec::Exec;
+
+use super::stop::poll;
 
 /// Whether `magnitude` is a member of the carrier of `carried` (FR-142
 /// "Carried quantity").
@@ -30,36 +33,25 @@ pub(super) fn carrier_admits(carried: &CarriedQuantityType, magnitude: &Rational
     }
 }
 
-/// One addition of the fold: charges the unit addition schedule with the
-/// carrier as its target, and decides the carrier's bounds on the new total.
+/// One addition of the fold: the exact rational sum of the magnitudes under
+/// the route's bounds, decided against the carrier's bounds.
 pub(super) fn add(
     carried: &CarriedQuantityType,
     total: &Quantity,
     summand: &Quantity,
-    meter: &mut Meter,
+    exec: &Exec<'_>,
 ) -> Result<Quantity, Stop> {
+    poll(exec)?;
     let (left, right) = (total.magnitude(), summand.magnitude());
-    let mut bits = 0;
-    for (read, operand) in (1_u64..).zip([left, right]) {
-        bits = operand.max_part_bits().max(bits);
-        meter.charge(
-            Charge::new(ChargePoint::UnitIdentityRead)
-                .size(LimitKind::ValueOccurrences, read)
-                .size(LimitKind::IntegerBits, bits),
-        )?;
-    }
-    meter.charge(Charge::new(ChargePoint::UnitRationalArithmetic).exact_size(
-        LimitKind::IntegerBits,
-        rational_arithmetic_bits(RationalArithmetic::Add(left, right)),
+    let exact = outcome_into_stop(evaluate_rational_arithmetic(
+        RationalArithmetic::Add(left, right),
+        None,
+        exec.bounds(),
+        exec.storage().budget(),
     ))?;
-    let exact = left.add(right);
-    let target_domain = Charge::new(ChargePoint::UnitTargetDomain);
     let out_of_domain = || Stop::Undefined(Undefined::SumOutOfDomain);
     let magnitude = match carried.carrier() {
         QuantityCarrier::Integer { domain, .. } => {
-            meter.charge(
-                target_domain.size(LimitKind::IntegerBits, exact.numerator().magnitude_bits()),
-            )?;
             if !exact.is_integer() || !domain.contains(exact.numerator()) {
                 return Err(out_of_domain());
             }
@@ -67,13 +59,6 @@ pub(super) fn add(
         }
         QuantityCarrier::Decimal(decimal) => {
             let placement = decimal.placement(&exact).map_err(|_| out_of_domain())?;
-            let scale = u64::from(decimal.max_scale());
-            let numerator = exact.numerator();
-            meter.charge(
-                target_domain
-                    .exact_size(LimitKind::IntegerBits, sbits(numerator, scale))
-                    .exact_size(LimitKind::DecimalDigits, sdigits(numerator, scale)),
-            )?;
             match placement.materialize().and_then(|placed| placed.admit()) {
                 Ok(admitted) => admitted.retain().value().normalized().to_rational(),
                 Err(Refusal::DecimalOutOfDomain { .. }) => return Err(out_of_domain()),
@@ -81,20 +66,11 @@ pub(super) fn add(
             }
         }
         QuantityCarrier::Rational(domain) => {
-            meter.charge(
-                target_domain.exact_size(LimitKind::IntegerBits, exact.max_part_bits().into()),
-            )?;
             if !domain.contains(&exact) {
                 return Err(out_of_domain());
             }
             exact
         }
     };
-    meter.charge(
-        Charge::new(ChargePoint::UnitResultRetain)
-            .size(LimitKind::ValueOccurrences, 1)
-            .work(filament_exact::Integer::from(1_u64))
-            .results(1),
-    )?;
     Ok(Quantity::new(magnitude, carried.unit().clone()))
 }

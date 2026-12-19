@@ -35,12 +35,9 @@ pub enum TaskProductTraceReplayRefusal {
     /// A native finite task identity could not be represented.
     #[error("task-product replay task key refused: {0}")]
     TaskKey(crate::TaskProductKeyRefusal),
-    /// Original caller accounting, cancellation or identity admission stopped.
+    /// A stop of the route's execution context, or identity admission refused.
     #[error("task-product replay resources stopped: {0}")]
     Resources(crate::TaskReplayResourceRefusal),
-    /// Exact's original native key-comparison allocation or capacity refusal.
-    #[error("task-product replay identity comparison refused: {0:?}")]
-    IdentityCopy(filament_exact::IdentityCopyError<core::convert::Infallible>),
     /// The supplied typed counterexample uses the model transition alphabet.
     #[error("task-product replay received another trace alphabet at {pointer}")]
     TraceAlphabet {
@@ -76,17 +73,18 @@ impl TaskProductTraceReplayRefusal {
     #[implements("FR-237-AC-16")]
     pub fn code(&self) -> fsl_foundation::Code {
         use crate::certificate::zone_certificate::TaskReplayResourceRefusal as Resource;
+        use fsl_foundation::stop_record::StopCause;
         use fsl_foundation::Code;
         match self {
-            Self::Resources(Resource::Cancelled(_)) => Code::Cancelled,
-            Self::Resources(Resource::Accounting(_)) => Code::StageLimitExceeded,
-            Self::IdentityCopy(_)
-            | Self::Resources(Resource::Allocation | Resource::SizeOverflow) => {
+            Self::Resources(Resource::Stopped(record)) => match record.cause {
+                StopCause::Cancelled | StopCause::Deadline => Code::Cancelled,
+                StopCause::StorageLimit => Code::ResourceExhausted,
+                _ => Code::StageLimitExceeded,
+            },
+            Self::Resources(Resource::Allocation | Resource::SizeOverflow) => {
                 Code::ResourceExhausted
             }
-            Self::Resources(Resource::Fault(_) | Resource::CancellationHandle) => {
-                Code::RuntimeInvariant
-            }
+            Self::Resources(Resource::Fault(_)) => Code::RuntimeInvariant,
             Self::Resources(Resource::Identity(error)) => {
                 super::super::zone_certificate::source_key_code(error)
             }
@@ -169,28 +167,16 @@ fn timed_release_model<'a>(
     use TaskProductTraceReplayRefusal as Refused;
     let mut selected = None;
     for (index, (alias, owner)) in declarations.clone().enumerate() {
-        for _ in 0..1usize
-            .saturating_add(owner.len())
-            .saturating_add(package.len())
-        {
-            scope.work(1).map_err(Refused::Resources)?;
-        }
+        scope.poll().map_err(Refused::Resources)?;
         if owner == package && selected.replace((index + 1, alias)).is_some() {
             return Err(UnknownTimedOperation.into());
         }
     }
-    // Fund the alias/package lookup in TimedSystem::in_package_with_max_clocks
-    // through the matching row, or the whole table for its NoTimedModel case.
+    // The alias/package lookup in TimedSystem::in_package_with_max_clocks
+    // reads the matching row, or the whole table for its NoTimedModel case.
     let (rows, alias) = selected.unwrap_or((declarations.len(), model));
-    for (candidate, owner) in declarations.take(rows) {
-        for _ in 0..1usize
-            .saturating_add(candidate.len())
-            .saturating_add(alias.len())
-            .saturating_add(owner.len())
-            .saturating_add(package.len())
-        {
-            scope.work(1).map_err(Refused::Resources)?;
-        }
+    for _ in declarations.take(rows) {
+        scope.poll().map_err(Refused::Resources)?;
     }
     Ok(alias)
 }
@@ -210,12 +196,12 @@ pub fn replay_task_product_trace<T: Spelling + Clone + 'static>(
     claim: &OccurrenceKey,
     max_clocks: std::num::NonZeroU64,
     counterexample: &TemporalCounterexample<T>,
-    resources: &mut crate::certificate::zone_certificate::TaskReplayResources<'_>,
+    resources: &crate::certificate::zone_certificate::TaskReplayResources<'_>,
 ) -> Result<(), TaskProductTraceReplayRefusal> {
     use crate::certificate::resources::Scope;
     use TaskProductTraceReplayRefusal as Refused;
     let scope = Scope::borrow(resources).map_err(Refused::Resources)?;
-    scope.work(1).map_err(Refused::Resources)?;
+    scope.poll().map_err(Refused::Resources)?;
     if TypeId::of::<T>() != TypeId::of::<TaskProductTransition>() {
         return Err(Refused::TraceAlphabet {
             pointer: "/prefix/0/transition/type".to_owned(),
@@ -229,80 +215,19 @@ pub fn replay_task_product_trace<T: Spelling + Clone + 'static>(
         });
     }
     let simulation = crate::certificate::subject::subject_simulation(subject);
-    let compare_keys = |left: &filament_exact::NodeKey, right: &filament_exact::NodeKey| {
-        left.compare_with_funding(right, &mut |request| {
-            use filament_exact::ValueFundingRequest;
-            match request {
-                ValueFundingRequest::Work { units } => scope.work(units),
-                ValueFundingRequest::InitializePayload {
-                    retention,
-                    initialized_bytes,
-                } => match retention {
-                    filament_exact::ValueRetention::Temporary => scope.work(
-                        u64::try_from(initialized_bytes)
-                            .map_err(|_| crate::TaskReplayResourceRefusal::SizeOverflow)?,
-                    ),
-                    filament_exact::ValueRetention::Kept => scope.retain(initialized_bytes),
-                },
-                ValueFundingRequest::Reserve { .. } => scope.poll(),
-                ValueFundingRequest::InitializeInteger {
-                    previous_limbs32,
-                    initialized_limbs32,
-                } => {
-                    let after = previous_limbs32
-                        .checked_add(initialized_limbs32)
-                        .ok_or(crate::TaskReplayResourceRefusal::SizeOverflow)?;
-                    let bytes = after
-                        .div_ceil(2)
-                        .checked_sub(previous_limbs32.div_ceil(2))
-                        .and_then(|units| units.checked_mul(8))
-                        .ok_or(crate::TaskReplayResourceRefusal::SizeOverflow)?;
-                    scope.retain(bytes)
-                }
-            }
-        })
-        .map(|order| order.is_eq())
-        .map_err(|original| {
-            Refused::Resources(match original {
-                filament_exact::ValueFundingError::Policy(original) => original,
-                filament_exact::ValueFundingError::Allocation { requested } => {
-                    return Refused::IdentityCopy(filament_exact::IdentityCopyError::Allocation {
-                        requested,
-                    })
-                }
-                filament_exact::ValueFundingError::Capacity { requested } => {
-                    return Refused::IdentityCopy(filament_exact::IdentityCopyError::Capacity {
-                        requested,
-                    })
-                }
-            })
-        })
-    };
     let tasks = simulation
         .input
         .task_sets_for_funded(
             claim,
-            &mut |units| {
-                for _ in 0..units {
-                    scope.work(1).map_err(Refused::Resources)?;
-                }
-                Ok::<_, TaskProductTraceReplayRefusal>(())
-            },
-            &mut |left, right| compare_keys(left, right),
+            &mut |_| scope.poll().map_err(Refused::Resources),
+            &mut |left, right| Ok::<_, TaskProductTraceReplayRefusal>(left == right),
         )?
         .ok_or(TaskProductTraceReplayRefusal::Claim)?;
     let mut checked_claim = None;
     for selected in tasks.claims() {
-        scope.work(1).map_err(Refused::Resources)?;
-        scope
-            .work(
-                u64::try_from(claim.origin().role().as_str().len().saturating_add(6)).map_err(
-                    |_| Refused::Resources(crate::TaskReplayResourceRefusal::SizeOverflow),
-                )?,
-            )
-            .map_err(Refused::Resources)?;
+        scope.poll().map_err(Refused::Resources)?;
         let same_node = match selected.node() {
-            Some(node) => compare_keys(node, claim.node())?,
+            Some(node) => node == claim.node(),
             None => false,
         };
         if selected.occurrence() == claim.origin().ordinal()
@@ -320,14 +245,7 @@ pub fn replay_task_product_trace<T: Spelling + Clone + 'static>(
     let checked_claim = checked_claim.ok_or(Refused::Claim)?;
     let mut task_set = None;
     for selected in tasks.task_sets() {
-        scope.work(1).map_err(Refused::Resources)?;
-        for _ in 0..selected
-            .name()
-            .len()
-            .saturating_add(checked_claim.task_set().len())
-        {
-            scope.work(1).map_err(Refused::Resources)?;
-        }
+        scope.poll().map_err(Refused::Resources)?;
         if selected.name() == checked_claim.task_set() {
             task_set = Some(selected);
             break;
@@ -337,32 +255,15 @@ pub fn replay_task_product_trace<T: Spelling + Clone + 'static>(
     use fsl_eval::simulation::model::TaskProductPlanRefusal::UnknownTimedOperation;
     let mut first: Option<(&str, &str)> = None;
     for release in tasks.releases() {
-        scope.work(1).map_err(Refused::Resources)?;
-        for _ in 0..release
-            .task_set()
-            .len()
-            .saturating_add(task_set.name().len())
-        {
-            scope.work(1).map_err(Refused::Resources)?;
-        }
+        scope.poll().map_err(Refused::Resources)?;
         if release.task_set() != task_set.name() {
             continue;
         }
         let model = release.operation().model();
         let package = release.operation().key().package.as_str();
-        for _ in 0..model.len() {
-            scope.work(1).map_err(Refused::Resources)?;
-        }
         // The operation key already resolves the alias in its declaring unit.
         // Another unit may bind the same spelling to an unrelated model.
-        if let Some((held, owner)) = first {
-            for _ in 0..held
-                .len()
-                .saturating_add(owner.len())
-                .saturating_add(package.len())
-            {
-                scope.work(1).map_err(Refused::Resources)?;
-            }
+        if let Some((_, owner)) = first {
             if package != owner {
                 return Err(UnknownTimedOperation.into());
             }
@@ -419,42 +320,24 @@ pub fn replay_task_product_trace<T: Spelling + Clone + 'static>(
 mod tests {
     use super::{timed_release_model, TaskProductTraceReplayRefusal as Refused};
     use crate::certificate::resources::{CheckerResourceRefusal as Stop, CheckerResources, Scope};
-    use filament_exact::{
-        Cancel, CancelCause, Charge, ChargePoint, Integer, LimitKind, Meter, ScalarLimits,
-    };
+    use crate::exec_fixture::Root;
+    use filament_exact::{Cancel, CancelCause};
     use filament_semantic_value::identity_limits::IdentityLimits;
+    use fsl_foundation::stop_record::StopCause;
     use ix_trace_rs::trace;
 
     #[trace("FR-237-AC-16", "FR-249-AC-18")]
     #[test]
-    fn timed_owner_selection_funds_both_scans_on_the_original_meter() {
-        // Three owner comparisons (9 + 7 + 9), then two alias/package
-        // lookups (11 + 9). The caller has already spent three units.
-        for (work_units, interrupt) in [(48, false), (47, false), (48, true)] {
+    fn timed_owner_selection_scans_the_table_and_a_deadline_stops_it() {
+        for interrupt in [false, true] {
             let cancel = Cancel::new();
-            let mut meter = Meter::new(ScalarLimits {
-                integer_bits: 4096,
-                decimal_digits: 1000,
-                scale_expansion: 1000,
-                text_input_bytes: 1000,
-                text_scalars: 1000,
-                normalized_scalars: 1000,
-                unit_edges: 100,
-                value_occurrences: 1000,
-                work_units,
-                result_units: 1000,
-                projection_bytes: 1000,
-            })
-            .with_cancel(cancel.clone());
-            meter
-                .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(3_u64)))
-                .expect("caller prefix");
-            let mut resources = CheckerResources {
-                accounting: &mut meter,
+            let root = Root::with_cancel(&cancel);
+            let exec = root.exec();
+            let resources = CheckerResources {
+                exec: &exec,
                 identity: IdentityLimits::default(),
-                cancel: &cancel,
             };
-            let scope = Scope::borrow(&mut resources).unwrap();
+            let scope = Scope::borrow(&resources).unwrap();
             let declarations = [("N", "other"), ("M", "own"), ("O", "third")]
                 .into_iter()
                 .inspect(|(_, owner)| {
@@ -463,23 +346,14 @@ mod tests {
                     }
                 });
             let result = timed_release_model(declarations, "N", "own", &scope);
-            drop(scope);
             if interrupt {
                 assert!(matches!(
                     result,
-                    Err(Refused::Resources(Stop::Cancelled(CancelCause::Deadline)))
+                    Err(Refused::Resources(Stop::Stopped(record)))
+                        if record.cause == StopCause::Deadline
                 ));
-                assert_eq!(meter.consumed(LimitKind::WorkUnits), 12);
             } else {
-                assert_eq!(meter.consumed(LimitKind::WorkUnits), work_units);
-                if work_units == 48 {
-                    assert_eq!(result.unwrap(), "M");
-                } else {
-                    assert!(matches!(
-                        result,
-                        Err(Refused::Resources(Stop::Accounting(_)))
-                    ));
-                }
+                assert_eq!(result.unwrap(), "M");
             }
         }
     }

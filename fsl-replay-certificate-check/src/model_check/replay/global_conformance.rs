@@ -4,6 +4,7 @@
 use super::*;
 use ix_trace_rs::implements;
 use fsl_foundation::budget::OutputAdmission;
+use fsl_foundation::stop_record::StopCause;
 use fsl_replay_base::model_check::counterexample::ModelStep;
 use fsl_replay_base::result::terminal_data::{IncompleteCause, ModelCheckLimit, ReachedLimit};
 
@@ -27,8 +28,8 @@ pub struct GlobalConformanceRequest<'p, 'r> {
     pub max_messages: Option<u64>,
     /// Original live-instance bound.
     pub max_live_instances: Option<u64>,
-    /// Original invocation cancellation handle.
-    pub cancel: &'r Cancel,
+    /// The route's execution context: value bounds, cancellation and storage.
+    pub exec: &'r Exec<'r>,
 }
 
 /// A complete absence, independently discovered witness, or original cut.
@@ -51,7 +52,7 @@ impl GlobalConformanceRequest<'_, '_> {
     #[implements("FR-991-AC-5")]
     fn bind(&self) -> Result<(), ReplayRefusal> {
         native_wire::global_original_stop(self.subject.model.reference_budget.as_ref())?;
-        poll_cancel(self.cancel)?;
+        poll_cancel(self.exec)?;
         if self.kind != filament_checked::model::capability::Capability::GlobalConformance
             || self.item_kind != fsl_route::request::ItemKind::Formula
         {
@@ -142,12 +143,19 @@ pub fn check_global_conformance_pending(
     owner: &mut OutputAdmission,
 ) -> Result<GlobalConformanceScan, ReplayRefusal> {
     match pending_check(request, owner)
-        .map_err(|error| original_cancellation(request.cancel, error))
+        .map_err(|error| original_cancellation(request.exec, error))
     {
-        Err(ReplayRefusal::Cancelled(source)) => Ok(GlobalConformanceScan::Stopped {
-            cause: IncompleteCause::Cancelled { source },
-            limit: None,
-        }),
+        Err(ReplayRefusal::Stopped(record))
+            if matches!(record.cause, StopCause::Cancelled | StopCause::Deadline) =>
+        {
+            match request.exec.bounds().cancel().tripped() {
+                Some(source) => Ok(GlobalConformanceScan::Stopped {
+                    cause: IncompleteCause::Cancelled { source },
+                    limit: None,
+                }),
+                None => Err(ReplayRefusal::Stopped(record)),
+            }
+        }
         result => result,
     }
 }
@@ -163,11 +171,11 @@ fn pending_check(
         return Ok(GlobalConformanceScan::Absent);
     }
     let subject = crate::certificate::subject::protocol_subject(request.subject);
-    let model = ModelSystem::new_with_cancel(subject.model.simulation.clone(), request.cancel)
+    let model = ModelSystem::new_with_cancel(subject.model.simulation.clone(), request.exec.bounds().cancel())
         .map_err(ReplayRefusal::Admission)?
         .with_proof_bounds(&request.subject.model.proof_bounds)
         .with_identity_limits(request.limits.identity);
-    model.cancel_plan_with(request.cancel);
+    model.cancel_plan_with(request.exec.bounds().cancel());
     let built = |refusal| refused(ModelTraceRefusal::Protocol(refusal));
     let live = live_instance_bound(request.max_live_instances);
     let messages = request
@@ -224,9 +232,9 @@ fn scan<M: MemoryModel>(
     let mut queue = Vec::new();
     let mut seen = Vec::new();
     for (initial, state) in system.initial_iter().enumerate() {
-        poll_cancel(request.cancel)?;
+        poll_cancel(request.exec)?;
         let state = state.map_err(|refusal| refused(ModelTraceRefusal::Protocol(refusal)))?;
-        let key = native_wire::global_state_key(system, &state, request.cancel)?;
+        let key = native_wire::global_state_key(system, &state, request.exec)?;
         if !seen.contains(&key) {
             reserve(&mut seen, owner)?;
             seen.push(key);
@@ -246,7 +254,7 @@ fn scan<M: MemoryModel>(
     let mut queued = 0;
     while let Some(&index) = queue.get(queued) {
         queued += 1;
-        if let Some(source) = request.cancel.cause() {
+        if let Some(source) = request.exec.bounds().cancel().cause() {
             return Ok(GlobalConformanceScan::Stopped {
                 cause: IncompleteCause::Cancelled { source },
                 limit: None,
@@ -296,7 +304,7 @@ fn scan<M: MemoryModel>(
                 return Ok(cut(ModelCheckLimit::MaxTransitions, transitions));
             }
             transitions += 1;
-            let key = native_wire::global_state_key(system, &state, request.cancel)?;
+            let key = native_wire::global_state_key(system, &state, request.exec)?;
             if !seen.contains(&key) {
                 reserve(&mut seen, owner)?;
                 let post_state = key.clone();
@@ -388,7 +396,7 @@ pub fn replay_global_conformance(
     payload: &TemporalCounterexample<ProtocolTransition>,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
     replay_original_global(request, payload)
-        .map_err(|error| original_cancellation(request.cancel, error))
+        .map_err(|error| original_cancellation(request.exec, error))
 }
 
 #[implements("FR-1051-AC-43", "FR-991-AC-5")]
@@ -408,11 +416,11 @@ fn replay_original_global(
         |bound| ReplayRefusal::Request(crate::request::ReplayRequestRefusal::BoundExceeded(bound)),
     )?;
     let subject = crate::certificate::subject::protocol_subject(request.subject);
-    let model = ModelSystem::new_with_cancel(subject.model.simulation.clone(), request.cancel)
+    let model = ModelSystem::new_with_cancel(subject.model.simulation.clone(), request.exec.bounds().cancel())
         .map_err(ReplayRefusal::Admission)?
         .with_proof_bounds(&request.subject.model.proof_bounds)
         .with_identity_limits(request.limits.identity);
-    model.cancel_plan_with(request.cancel);
+    model.cancel_plan_with(request.exec.bounds().cancel());
     let built = |refusal| refused(ModelTraceRefusal::Protocol(refusal));
     let live = live_instance_bound(request.max_live_instances);
     let messages = request
@@ -429,7 +437,7 @@ fn replay_original_global(
                 .with_channel_message_bound(messages)
                 .with_max_live_instances(live),
             payload,
-            request.cancel,
+            request.exec,
         ),
         SubjectMemory::Tso(memory) => replay_in(
             &crate::certificate::closure::new_protocol_system(model, &subject, memory, None)
@@ -437,7 +445,7 @@ fn replay_original_global(
                 .with_channel_message_bound(messages)
                 .with_max_live_instances(live),
             payload,
-            request.cancel,
+            request.exec,
         ),
         SubjectMemory::Ra(memory) => {
             let messages = memory.max_messages();
@@ -447,7 +455,7 @@ fn replay_original_global(
                     .with_channel_message_bound(messages)
                     .with_max_live_instances(live),
                 payload,
-                request.cancel,
+                request.exec,
             )
         }
     }
@@ -457,7 +465,7 @@ fn replay_original_global(
 fn replay_in<M: MemoryModel>(
     system: &ProtocolSystem<'_, M>,
     payload: &TemporalCounterexample<ProtocolTransition>,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
     refuse_closure_alphabet(payload)?;
     send_records_in_place(payload)?;
@@ -466,10 +474,10 @@ fn replay_in<M: MemoryModel>(
         payload,
         &PROTOCOL_STEPS,
         |step, _, transition| Some((PROTOCOL_STEPS.not_enabled)(step, transition)),
-        |state| native_wire::global_state_key(system, state, cancel),
+        |state| native_wire::global_state_key(system, state, exec),
     )?
     .map_err(ReplayRefusal::NativeExpansion)?;
-    poll_cancel(cancel)?;
+    poll_cancel(exec)?;
     if !payload.fairness.is_empty() {
         return Err(refused(ModelTraceRefusal::ProtocolFairnessSet {
             payload: payload.fairness.clone(),
@@ -548,7 +556,7 @@ fn replay_in<M: MemoryModel>(
             _ => disagrees(filament_semantic_value::catalog::Category::Success),
         }
     };
-    poll_cancel(cancel)?;
+    poll_cancel(exec)?;
     Ok(ModelTraceReplayResult {
         settlement,
         hints: Vec::new(),

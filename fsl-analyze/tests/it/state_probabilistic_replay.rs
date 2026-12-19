@@ -55,6 +55,7 @@ fn evidence(world: &World) -> ProbabilisticCounterexample {
         vec![exact_probabilistic_item(
             RequestIndex::new(0),
             analysis_request,
+            output_limits.value,
         )],
         &Cancel::new(),
         fsl_replay::CertificationPolicy::AdmitAny,
@@ -83,7 +84,9 @@ fn replay(
     cancel: &Cancel,
 ) -> Result<ProbabilityWitnessReplay, ProbabilityWitnessError> {
     let subject = world.checker();
-    subject.replay_witness(&witness.item, witness, limits, cancel)
+    let root = fsl_analyze::test_context::TestRoot::with_cancel(cancel);
+    let exec = root.exec();
+    subject.replay_witness(&witness.item, witness, limits, &exec)
 }
 fn mass(world: &World, witness: &ProbabilisticCounterexample) -> Rational {
     match replay(world, witness, &ExactProbLimits::default(), &Cancel::new()).unwrap() {
@@ -464,7 +467,6 @@ fn adapter_budget_exhaustion_keeps_incomplete_without_evidence() {
             "paths",
             "states",
             "transitions",
-            "work",
             "storage",
             "expansion",
             "scalar",
@@ -474,7 +476,6 @@ fn adapter_budget_exhaustion_keeps_incomplete_without_evidence() {
                 "paths" => request.limits.max_witness_paths = 0,
                 "states" => request.limits.model.limits.max_states = 0,
                 "transitions" => request.limits.model.limits.max_transitions = 0,
-                "work" => request.subject.simulation.limits.meter.work_units = 0,
                 "storage" => request.limits.document.storage_bytes = 0,
                 "expansion" => request.subject.simulation.limits.expansion.max_candidates = 0,
                 "scalar" => request.limits.max_rational_bits = 1,
@@ -491,6 +492,7 @@ fn adapter_budget_exhaustion_keeps_incomplete_without_evidence() {
                 vec![exact_probabilistic_item(
                     RequestIndex::new(0),
                     analysis_request,
+                    output_limits.value,
                 )],
                 &Cancel::new(),
                 fsl_replay::CertificationPolicy::AdmitAny,
@@ -561,13 +563,10 @@ fn actual_s3_over_parameter_and_single_admitted_instance_drive_replay() {
             witness.item.node(),
             "the actual checked over node differs from the claim node"
         );
+        let root = fsl_analyze::test_context::TestRoot::new();
+        let exec = root.exec();
         assert!(matches!(
-            subject.replay_witness(
-                &witness.item,
-                witness,
-                &ExactProbLimits::default(),
-                &Cancel::new()
-            ),
+            subject.replay_witness(&witness.item, witness, &ExactProbLimits::default(), &exec),
             Ok(ProbabilityWitnessReplay::Reproduced(_))
         ));
         // FR-125: only a universe key an initial record admits is an instance,
@@ -596,7 +595,7 @@ fn actual_s3_over_parameter_and_single_admitted_instance_drive_replay() {
             &foreign_initial.item,
             &foreign_initial,
             &ExactProbLimits::default(),
-            &Cancel::new(),
+            &exec,
         );
         assert!(
             matches!(replayed, Err(ProbabilityWitnessError::Refused)),
@@ -607,7 +606,7 @@ fn actual_s3_over_parameter_and_single_admitted_instance_drive_replay() {
             &witness.item,
             witness,
             &ExactProbLimits::default(),
-            &Cancel::new(),
+            &exec,
         );
         assert!(
             matches!(
@@ -666,12 +665,14 @@ fn cancellation_inside_qualified_expansion_step_and_predicate_returns_no_token()
                 (Phase::StepEntered, Phase::StepReturned),
             ] {
                 let mut probe = PhaseProbe::watching();
+                let control_root = fsl_analyze::test_context::TestRoot::new();
+                let control_exec = control_root.exec();
                 let control = subject
                     .replay_witness_observing(
                         &witness.item,
                         &witness,
                         &ExactProbLimits::default(),
-                        &Cancel::new(),
+                        &control_exec,
                         &mut probe,
                     )
                     .unwrap();
@@ -681,13 +682,15 @@ fn cancellation_inside_qualified_expansion_step_and_predicate_returns_no_token()
                     "uncancelled control traverses the same semantic call"
                 );
                 let cancel = Cancel::new();
+                let cancelled_root = fsl_analyze::test_context::TestRoot::with_cancel(&cancel);
+                let cancelled = cancelled_root.exec();
                 let mut probe =
                     PhaseProbe::stopping_at(entered, filament_exact::CancelCause::Deadline);
                 let result = subject.replay_witness_observing(
                     &witness.item,
                     &witness,
                     &ExactProbLimits::default(),
-                    &cancel,
+                    &cancelled,
                     &mut probe,
                 );
                 assert!(probe.has_reached(entered));

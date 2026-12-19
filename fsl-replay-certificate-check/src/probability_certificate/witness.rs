@@ -70,9 +70,9 @@ fn same_draw(left: &Option<Vec<SemanticValue>>, right: &Option<Vec<SemanticValue
 pub fn subsystem_from_bytes(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<ProbabilitySubsystemCertificate, ProbabilityDocumentError> {
-    super::document::refutation::admit_subsystem(bytes, limits, cancel)?;
+    super::document::refutation::admit_subsystem(bytes, limits, exec)?;
     Ok(ProbabilitySubsystemCertificate::from_canonical_bytes(
         bytes.into(),
     ))
@@ -84,10 +84,10 @@ pub fn subsystem_from_bytes(
 pub fn subsystem_from_long_run(
     document: &LongRunProbabilityDocument,
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<ProbabilitySubsystemCertificate, ProbabilityDocumentError> {
     Ok(ProbabilitySubsystemCertificate::from_canonical_bytes(
-        write_long_run_probability_certificate(document, limits, cancel)?.into_boxed_slice(),
+        write_long_run_probability_certificate(document, limits, exec)?.into_boxed_slice(),
     ))
 }
 /// Encode reset-position long-run evidence without accepting its claim.
@@ -95,10 +95,10 @@ pub fn subsystem_from_long_run(
 pub fn subsystem_from_reset_long_run(
     document: &ResetLongRunDocument,
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<ProbabilitySubsystemCertificate, ProbabilityDocumentError> {
     Ok(ProbabilitySubsystemCertificate::from_canonical_bytes(
-        write_reset_long_run_probability_certificate(document, limits, cancel)?.into_boxed_slice(),
+        write_reset_long_run_probability_certificate(document, limits, exec)?.into_boxed_slice(),
     ))
 }
 /// Encode a weighted long-run certificate without accepting it.
@@ -108,23 +108,21 @@ pub fn subsystem_from_reset_long_run(
 pub fn subsystem_from_weighted_long_run(
     document: &WeightedLongRunProbabilityDocument,
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<ProbabilitySubsystemCertificate, ProbabilityDocumentError> {
     Ok(ProbabilitySubsystemCertificate::from_canonical_bytes(
-        write_weighted_long_run_probability_certificate(document, limits, cancel)?
+        write_weighted_long_run_probability_certificate(document, limits, exec)?
             .into_boxed_slice(),
     ))
 }
 /// Assemble a `lower` or `upper` certificate for an unwindowed
 /// `eventually`, `until`, `always` or expected-reward claim from the base
 /// objective `base` its caller derived (its identity, targets, event,
-/// failures, reward and optimization) and unchecked values and ranks,
-/// charging the item's shared work allowance when one is given. The base
+/// failures, reward and optimization) and unchecked values and ranks. The base
 /// is not derived here; the checker compares it with its own.
 ///
 /// # Errors
-/// Strict certificate admission, caller limits, cancellation or the
-/// shared allowance.
+/// Strict certificate admission, caller limits or cancellation.
 #[implements("FR-203-AC-29")]
 #[allow(clippy::too_many_arguments)]
 pub fn subsystem_from_value_bound(
@@ -133,11 +131,10 @@ pub fn subsystem_from_value_bound(
     values: &[ExactProbabilityValue],
     ranking: Option<&[(ProbabilityProductKey, u64)]>,
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
+    exec: &Exec<'_>,
 ) -> Result<ProbabilitySubsystemCertificate, ProbabilityDocumentError> {
     Ok(ProbabilitySubsystemCertificate::from_canonical_bytes(
-        super::document::refutation::write(base, kind, values, ranking, limits, cancel, work)?
+        super::document::refutation::write(base, kind, values, ranking, limits, exec)?
             .into_boxed_slice(),
     ))
 }
@@ -148,10 +145,10 @@ pub fn subsystem_from_value_bound(
 pub fn subsystem_from_measure_document(
     document: &MeasureProbabilityDocument,
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<ProbabilitySubsystemCertificate, ProbabilityDocumentError> {
     Ok(ProbabilitySubsystemCertificate::from_canonical_bytes(
-        write_measure_probability_certificate(document, limits, cancel)?.into_boxed_slice(),
+        write_measure_probability_certificate(document, limits, exec)?.into_boxed_slice(),
     ))
 }
 
@@ -233,8 +230,7 @@ fn validate_randomized_entry(
     distribution: &[(ProductAction, Rational)],
     enabled: &[ProductAction],
     max_rational_bits: u64,
-    meter: &mut filament_exact::Meter,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<(), ProbabilityWitnessError> {
     // One encoding per choice: a single certain choice is a deterministic entry.
     if distribution.len() < 2 {
@@ -250,8 +246,7 @@ fn validate_randomized_entry(
         seen.push(action);
         total = bounded::arithmetic(
             filament_exact::RationalArithmetic::Add(&total, weight),
-            meter,
-            cancel,
+            exec,
         )?;
         check_bits(&total, max_rational_bits)?;
     }
@@ -276,8 +271,9 @@ mod randomized_entry_tests {
         enabled: &[ProductAction],
         max_bits: u64,
     ) -> Result<(), ProbabilityWitnessError> {
-        let mut meter = filament_exact::Meter::new(crate::spine::default_accounting(1_000_000));
-        validate_randomized_entry(distribution, enabled, max_bits, &mut meter, &Cancel::new())
+        let root = crate::exec_fixture::Root::new();
+        let exec = root.exec();
+        validate_randomized_entry(distribution, enabled, max_bits, &exec)
     }
 
     fn both() -> Vec<ProductAction> {
@@ -423,11 +419,10 @@ pub(in crate::probability_certificate) fn replay_witness_owned(
     item: &ObligationIdentity,
     witness: &ProbabilisticCounterexample,
     limits: &ExactProbLimits,
-    cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
+    exec: &Exec<'_>,
     #[cfg(feature = "test-support")] observe: &mut dyn FnMut(ProbabilityWitnessSemanticPhase),
 ) -> Result<ProbabilityWitnessReplay, ProbabilityWitnessError> {
-    poll_cancel(cancel)?;
+    poll_cancel(exec)?;
     replay_probabilistic_witness_impl(
         system
             .input()
@@ -437,8 +432,7 @@ pub(in crate::probability_certificate) fn replay_witness_owned(
         item,
         witness,
         limits,
-        cancel,
-        work,
+        exec,
         #[cfg(feature = "test-support")]
         observe,
     )
@@ -455,15 +449,14 @@ fn replay_probabilistic_witness_impl(
     item: &ObligationIdentity,
     witness: &ProbabilisticCounterexample,
     limits: &ExactProbLimits,
-    cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
+    exec: &Exec<'_>,
     #[cfg(feature = "test-support")] observe: &mut dyn FnMut(ProbabilityWitnessSemanticPhase),
 ) -> Result<ProbabilityWitnessReplay, ProbabilityWitnessError> {
-    poll_cancel(cancel)?;
+    poll_cancel(exec)?;
     if item != &witness.item {
         return Err(ProbabilityWitnessError::Refused);
     }
-    let claim = bind_claim(probabilistic.claims(), item, cancel).map_err(|error| match error {
+    let claim = bind_claim(probabilistic.claims(), item, exec).map_err(|error| match error {
         ExactProbabilityGraphError::ClaimNotBound => ProbabilityWitnessError::Refused,
         _ => ProbabilityWitnessError::Graph(error),
     })?;
@@ -471,14 +464,13 @@ fn replay_probabilistic_witness_impl(
     // bind the failing instance before strict scalar refutation. Other Each
     // witnesses retain their dedicated profile-specific replay entry.
     if let Some(subsystem) = &witness.subsystem {
-        let document_limits = ProbabilityDocumentLimits::for_exact(limits, system.meter_limits());
-        if super::document::general_long_run::owns(subsystem.as_bytes(), document_limits, cancel)? {
+        let document_limits = ProbabilityDocumentLimits::for_exact(limits);
+        if super::document::general_long_run::owns(subsystem.as_bytes(), document_limits, exec)? {
             return super::document::general_long_run::replay(
                 system,
                 witness,
                 document_limits,
-                cancel,
-                work,
+                exec,
             );
         }
     }
@@ -497,8 +489,7 @@ fn replay_probabilistic_witness_impl(
                 claim,
                 witness,
                 limits,
-                cancel,
-                work,
+                exec,
                 #[cfg(feature = "test-support")]
                 observe,
             );
@@ -507,7 +498,7 @@ fn replay_probabilistic_witness_impl(
             && super::document::is_timed_witness_claim(system, claim)
         {
             return super::document::replay_elapsed_subsystem(
-                system, claim, witness, limits, cancel, work,
+                system, claim, witness, limits, exec,
             );
         }
         // A time-window measure's subsystem is its timed-product document.
@@ -515,23 +506,23 @@ fn replay_probabilistic_witness_impl(
             && super::document::is_timed_witness_claim(system, claim)
         {
             return super::document::replay_window_subsystem(
-                system, claim, witness, limits, cancel, work,
+                system, claim, witness, limits, exec,
             );
         }
         return if matches!(claim.form(), ProbForm::MeanOfFraction { .. }) {
-            measure::replay_subsystem(system, claim, witness, limits, cancel, work)
+            measure::replay_subsystem(system, claim, witness, limits, exec)
         } else {
-            subsystem::replay(system, claim, witness, limits, cancel, work)
+            subsystem::replay(system, claim, witness, limits, exec)
         };
     }
     if super::document::is_timed_witness_claim(system, claim) {
-        return super::document::replay_timed_witness(system, claim, witness, limits, cancel, work);
+        return super::document::replay_timed_witness(system, claim, witness, limits, exec);
     }
     if fsl_semantics::check::claim_bounded_measure(claim) {
-        return measure::replay(system, claim, witness, limits, cancel, work);
+        return measure::replay(system, claim, witness, limits, exec);
     }
     if matches!(claim.form(), ProbForm::Probability { .. }) {
-        return bounded::replay(system, claim, witness, limits, cancel, work);
+        return bounded::replay(system, claim, witness, limits, exec);
     }
     let ProbForm::Reach { bound, target } = &claim.form() else {
         return Err(ExactProbabilityGraphError::UnsupportedClaimForm.into());
@@ -572,12 +563,6 @@ fn replay_probabilistic_witness_impl(
     };
     let mut model_states = BTreeMap::new();
     let graph_storage = std::cell::RefCell::new(0u64);
-    let mut meter = work
-        .map_or_else(
-            || filament_exact::Meter::new(system.meter_limits()),
-            |scope| scope.meter(),
-        )
-        .with_cancel(cancel.clone());
     let key_error = std::cell::RefCell::new(None);
     let mut issue = None;
     let graph = enumerate_model_graph_with_keys_and_reservation(
@@ -587,10 +572,10 @@ fn replay_probabilistic_witness_impl(
         None,
         limits.model.limits.max_states,
         limits.model.limits.max_transitions,
-        cancel,
+        exec,
         false,
         &|state| {
-            key_of(system, reference, state, limits, cancel).map_err(|error| {
+            key_of(system, reference, state, limits, exec).map_err(|error| {
                 *key_error.borrow_mut() = Some(error);
                 ExactProbabilityGraphError::ExpansionRefused
             })
@@ -604,7 +589,7 @@ fn replay_probabilistic_witness_impl(
         #[cfg(feature = "test-support")]
         observe,
         &mut |key, state| {
-            bounded::visit(&mut meter, cancel).map_err(|error| {
+            bounded::visit(exec).map_err(|error| {
                 *key_error.borrow_mut() = Some(error);
                 ExactProbabilityGraphError::ExpansionRefused
             })?;
@@ -635,7 +620,7 @@ fn replay_probabilistic_witness_impl(
     let mut storage = graph_storage.into_inner();
     // Kahn's checker retains an indegree map, ready set, and output keys.
     for key in graph.states.keys() {
-        poll_cancel(cancel)?;
+        poll_cancel(exec)?;
         bounded::retain(
             key.as_bytes()
                 .len()
@@ -648,7 +633,7 @@ fn replay_probabilistic_witness_impl(
     // A fair unbounded eventual witness may traverse a cyclic model graph;
     // the independently rebuilt bottom components below establish fairness.
     if !fair_unbounded_eventual {
-        topological_order(&graph, cancel)?;
+        topological_order(&graph, exec)?;
     }
     let initials = system.try_initial()?;
     if initials.is_empty() {
@@ -656,14 +641,14 @@ fn replay_probabilistic_witness_impl(
     }
     let mut initial = None;
     for candidate in &initials {
-        if key_of(system, reference, candidate, limits, cancel)? == witness.initial_key {
+        if key_of(system, reference, candidate, limits, exec)? == witness.initial_key {
             initial = Some(candidate);
             break;
         }
     }
     let initial = initial.ok_or(ProbabilityWitnessError::Refused)?;
-    if key_of(system, reference, initial, limits, cancel)? != witness.initial_key
-        || key_of(system, reference, &witness.initial, limits, cancel)? != witness.initial_key
+    if key_of(system, reference, initial, limits, exec)? != witness.initial_key
+        || key_of(system, reference, &witness.initial, limits, exec)? != witness.initial_key
         || initial.anchor() != witness.initial.anchor()
         || initial.reached_by() != witness.initial.reached_by()
     {
@@ -694,7 +679,7 @@ fn replay_probabilistic_witness_impl(
     let mut scheduler = BTreeMap::new();
     let mut previous = None;
     for (key, entry) in &witness.scheduler {
-        poll_cancel(cancel)?;
+        poll_cancel(exec)?;
         if previous.is_some_and(|previous| previous >= key) || !graph.states.contains_key(key) {
             return Err(ProbabilityWitnessError::Refused);
         }
@@ -703,8 +688,8 @@ fn replay_probabilistic_witness_impl(
             .get(key)
             .ok_or(ProbabilityWitnessError::Refused)?;
         let enabled = system
-            .actions_with_cancel(state, cancel)
-            .map_err(|stop| cancelled_expansion(stop, cancel))?
+            .actions_with_cancel(state, exec.bounds().cancel())
+            .map_err(|stop| cancelled_expansion(stop, exec))?
             .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;
         // An identity with no schedule is not an enabled choice; it never refuses the entry itself.
         let enabled_actions: Vec<ProductAction> = enabled
@@ -735,8 +720,7 @@ fn replay_probabilistic_witness_impl(
                     distribution,
                     &enabled_actions,
                     limits.max_rational_bits,
-                    &mut meter,
-                    cancel,
+                    exec,
                 )?;
                 for (action, _) in distribution {
                     let bytes = action
@@ -763,8 +747,7 @@ fn replay_probabilistic_witness_impl(
             &scheduler,
             &witness.initial_key,
             limits,
-            cancel,
-            &mut meter,
+            exec,
             &mut storage,
         )?
     {
@@ -775,19 +758,19 @@ fn replay_probabilistic_witness_impl(
     let mut mass = rational(0);
     let mut replayed: Vec<&ProbabilityWitnessPath> = Vec::new();
     for path in &witness.paths {
-        poll_cancel(cancel)?;
+        poll_cancel(exec)?;
         let mut state = initial.clone();
         let mut probability = rational(1);
 
         for step in &path.steps {
-            poll_cancel(cancel)?;
+            poll_cancel(exec)?;
             transitions = transitions
                 .checked_add(1)
                 .ok_or(ExactProbabilityGraphError::TooManyEdges)?;
             if transitions > limits.model.limits.max_transitions {
                 return Err(ExactProbabilityGraphError::EdgeLimitReached.into());
             }
-            let key = key_of(system, reference, &state, limits, cancel)?;
+            let key = key_of(system, reference, &state, limits, exec)?;
             let terminal = graph
                 .states
                 .get(&key)
@@ -800,7 +783,7 @@ fn replay_probabilistic_witness_impl(
                 reference,
                 &state,
                 terminal,
-                cancel,
+                exec,
                 #[cfg(feature = "test-support")]
                 observe,
             )?
@@ -840,20 +823,24 @@ fn replay_probabilistic_witness_impl(
             if let Some(workload) = workload {
                 #[cfg(feature = "test-support")]
                 observe(ProbabilityWitnessSemanticPhase::StepEntered);
-                let candidates = system.weighted_steps_with_cancel(&state, workload, cancel);
+                let candidates = system.weighted_steps_with_cancel(
+                    &state,
+                    workload,
+                    exec.bounds().cancel(),
+                );
                 #[cfg(feature = "test-support")]
-                if cancel.tripped().is_none() {
+                if exec.bounds().cancel().tripped().is_none() {
                     observe(ProbabilityWitnessSemanticPhase::StepReturned);
                 }
                 for candidate in candidates
-                    .map_err(|stop| cancelled_expansion(stop, cancel))?
+                    .map_err(|stop| cancelled_expansion(stop, exec))?
                     .map_err(|_| ExactProbabilityGraphError::UnsupportedDraw)?
                 {
-                    poll_cancel(cancel)?;
+                    poll_cancel(exec)?;
                     if candidate.identity.as_ref() == Some(step_action)
                         && candidate.transition == TransitionId::Operation(step_transition.clone())
                         && same_values(&candidate.random, step_draw)
-                        && key_of(system, reference, &candidate.post, limits, cancel)?
+                        && key_of(system, reference, &candidate.post, limits, exec)?
                             == step.post_key
                     {
                         found = Some((candidate.probability, candidate.post));
@@ -863,21 +850,21 @@ fn replay_probabilistic_witness_impl(
             } else {
                 #[cfg(feature = "test-support")]
                 observe(ProbabilityWitnessSemanticPhase::StepEntered);
-                let actions = system.actions_with_cancel(&state, cancel);
+                let actions = system.actions_with_cancel(&state, exec.bounds().cancel());
                 #[cfg(feature = "test-support")]
-                if cancel.tripped().is_none() {
+                if exec.bounds().cancel().tripped().is_none() {
                     observe(ProbabilityWitnessSemanticPhase::StepReturned);
                 }
                 for action in actions
-                    .map_err(|stop| cancelled_expansion(stop, cancel))?
+                    .map_err(|stop| cancelled_expansion(stop, exec))?
                     .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?
                 {
-                    poll_cancel(cancel)?;
+                    poll_cancel(exec)?;
                     if action.identity != *step_action {
                         continue;
                     }
                     for draw in action.draws {
-                        poll_cancel(cancel)?;
+                        poll_cancel(exec)?;
                         if !same_values(&draw.random, step_draw) {
                             continue;
                         }
@@ -886,7 +873,7 @@ fn replay_probabilistic_witness_impl(
                         }
                         for (transition, post) in draw.successors {
                             if transition == *step_transition
-                                && key_of(system, reference, &post, limits, cancel)?
+                                && key_of(system, reference, &post, limits, exec)?
                                     == step.post_key
                             {
                                 found = Some((draw.probability.clone(), post));
@@ -899,7 +886,7 @@ fn replay_probabilistic_witness_impl(
                 return Err(ProbabilityWitnessError::Refused);
             };
             if step_mass <= rational(0)
-                || key_of(system, reference, &step.post, limits, cancel)? != step.post_key
+                || key_of(system, reference, &step.post, limits, exec)? != step.post_key
                 || post.anchor() != step.post.anchor()
                 || post.reached_by() != step.post.reached_by()
             {
@@ -912,21 +899,19 @@ fn replay_probabilistic_witness_impl(
                     .ok_or(ProbabilityWitnessError::Refused)?;
                 probability = bounded::arithmetic(
                     filament_exact::RationalArithmetic::Multiply(&probability, weight),
-                    &mut meter,
-                    cancel,
+                    exec,
                 )?;
                 check_bits(&probability, limits.max_rational_bits)?;
             }
             probability = bounded::arithmetic(
                 filament_exact::RationalArithmetic::Multiply(&probability, &step_mass),
-                &mut meter,
-                cancel,
+                exec,
             )?;
             check_bits(&probability, limits.max_rational_bits)?;
 
             state = post;
         }
-        let key = key_of(system, reference, &state, limits, cancel)?;
+        let key = key_of(system, reference, &state, limits, exec)?;
         let terminal = graph
             .states
             .get(&key)
@@ -942,7 +927,7 @@ fn replay_probabilistic_witness_impl(
                     reference,
                     &state,
                     terminal,
-                    cancel,
+                    exec,
                     #[cfg(feature = "test-support")]
                     observe
                 )?
@@ -954,10 +939,10 @@ fn replay_probabilistic_witness_impl(
             return Ok(ProbabilityWitnessReplay::Parity);
         }
         for previous in &replayed {
-            poll_cancel(cancel)?;
+            poll_cancel(exec)?;
             let mut prefix = true;
             for (a, b) in previous.steps.iter().zip(&path.steps) {
-                bounded::visit(&mut meter, cancel)?;
+                bounded::visit(exec)?;
                 if a.action != b.action
                     || a.transition != b.transition
                     || a.post_key != b.post_key
@@ -985,8 +970,7 @@ fn replay_probabilistic_witness_impl(
         replayed.push(path);
         mass = bounded::arithmetic(
             filament_exact::RationalArithmetic::Add(&mass, &probability),
-            &mut meter,
-            cancel,
+            exec,
         )?;
         check_bits(&mass, limits.max_rational_bits)?;
     }
@@ -994,15 +978,14 @@ fn replay_probabilistic_witness_impl(
         Bound::AtMost(threshold) => threshold.clone(),
         Bound::AtLeast(threshold) => bounded::arithmetic(
             filament_exact::RationalArithmetic::Subtract(&rational(1), threshold),
-            &mut meter,
-            cancel,
+            exec,
         )?,
     };
     if mass <= threshold {
         return Ok(ProbabilityWitnessReplay::Parity);
     }
     let evidence = witness.clone();
-    poll_cancel(cancel)?;
+    poll_cancel(exec)?;
     Ok(ProbabilityWitnessReplay::Reproduced(Box::new(
         ReproducedProbabilityWitness {
             evidence,
@@ -1180,8 +1163,7 @@ fn witness_is_fair(
     scheduler: &BTreeMap<&ProbabilityProductKey, &ProbabilisticSchedulerChoice>,
     initial_key: &ProbabilityProductKey,
     limits: &ExactProbLimits,
-    cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    exec: &Exec<'_>,
     storage: &mut u64,
 ) -> Result<bool, ProbabilityWitnessError> {
     let is_leaf = |key: &ProbabilityProductKey| -> Result<bool, ProbabilityWitnessError> {
@@ -1200,7 +1182,7 @@ fn witness_is_fair(
             reference,
             state,
             terminal,
-            cancel,
+            exec,
             #[cfg(feature = "test-support")]
             &mut |_| {},
         )?
@@ -1215,8 +1197,8 @@ fn witness_is_fair(
     index.insert(initial_key.clone(), 0);
     queue.push_back(initial_key.clone());
     while let Some(key) = queue.pop_front() {
-        poll_cancel(cancel)?;
-        bounded::visit(meter, cancel)?;
+        poll_cancel(exec)?;
+        bounded::visit(exec)?;
         bounded::retain(
             key.as_bytes()
                 .len()
@@ -1231,8 +1213,8 @@ fn witness_is_fair(
             .get(&key)
             .ok_or(ProbabilityWitnessError::Refused)?;
         let actions = system
-            .actions_with_cancel(state, cancel)
-            .map_err(|stop| cancelled_expansion(stop, cancel))?
+            .actions_with_cancel(state, exec.bounds().cancel())
+            .map_err(|stop| cancelled_expansion(stop, exec))?
             .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;
         let support: Vec<crate::Schedule> = match entry {
             ProbabilisticSchedulerChoice::Deterministic(ProductAction::Identity(schedule)) => {
@@ -1254,7 +1236,7 @@ fn witness_is_fair(
             escapes: false,
         };
         for action in actions {
-            poll_cancel(cancel)?;
+            poll_cancel(exec)?;
             let Ok(schedule) = crate::Schedule::of(system, &action.identity) else {
                 continue;
             };
@@ -1274,7 +1256,7 @@ fn witness_is_fair(
                     return Err(ExactProbabilityGraphError::UnsupportedDraw.into());
                 }
                 for (_, post) in draw.successors {
-                    let post_key = key_of(system, reference, &post, limits, cancel)?;
+                    let post_key = key_of(system, reference, &post, limits, exec)?;
                     if is_leaf(&post_key)? {
                         node.escapes = true;
                         continue;
@@ -1308,8 +1290,8 @@ fn witness_is_fair(
         constraints.push((constraint.kind(), constraint.granularity(), text.to_owned()));
     }
     bottom_components_are_fair(&nodes, &constraints, &mut || {
-        poll_cancel(cancel)?;
-        bounded::visit(meter, cancel)
+        poll_cancel(exec)?;
+        bounded::visit(exec)
     })
 }
 
@@ -1406,11 +1388,11 @@ fn outcome(
     binding: Option<&ObjectReference>,
     state: &ModelSimState,
     terminal: bool,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
     #[cfg(feature = "test-support")] observe: &mut dyn FnMut(ProbabilityWitnessSemanticPhase),
 ) -> Result<Option<bool>, ProbabilityWitnessError> {
     if let ReachTarget::Eventually(predicate) = target {
-        if observes(system, predicate, binding, state, cancel)? {
+        if observes(system, predicate, binding, state, exec)? {
             return Ok(Some(true));
         }
     }
@@ -1422,7 +1404,7 @@ fn outcome(
             binding,
             state,
             terminal,
-            cancel,
+            exec,
             #[cfg(feature = "test-support")]
             observe,
         )
@@ -1443,7 +1425,7 @@ fn key_of(
     binding: Option<&ObjectReference>,
     state: &ModelSimState,
     limits: &ExactProbLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<ProbabilityProductKey, ProbabilityWitnessError> {
     let (bytes, _) = system
         .state_key(
@@ -1451,7 +1433,7 @@ fn key_of(
             filament_semantic_value::identity_limits::IdentityLimits::default(),
         )
         .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;
-    model_product_key(binding, &bytes, None, limits.document, cancel)
+    model_product_key(binding, &bytes, None, limits.document, exec)
         .map_err(bounded::document_error)
 }
 #[implements("FR-202-AC-22")]
@@ -1460,10 +1442,11 @@ fn observes(
     predicate: &impl StatePredicate,
     binding: Option<&ObjectReference>,
     state: &ModelSimState,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<bool, ProbabilityWitnessError> {
-    let readings = system.state_predicates_with_cancel(state, &[(predicate, binding)], cancel);
-    poll_cancel(cancel)?;
+    let readings =
+        system.state_predicates_with_cancel(state, &[(predicate, binding)], exec.bounds().cancel());
+    poll_cancel(exec)?;
     match readings.map_err(expansion)?.first() {
         Some(PredicateReading::True) => Ok(true),
         Some(PredicateReading::False) => Ok(false),
@@ -1475,9 +1458,9 @@ fn observes(
 }
 fn cancelled_expansion(
     stop: fsl_eval::simulation::ExpansionStop,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> ProbabilityWitnessError {
-    match poll_cancel(cancel) {
+    match poll_cancel(exec) {
         Err(error) => error.into(),
         Ok(()) => expansion(stop),
     }

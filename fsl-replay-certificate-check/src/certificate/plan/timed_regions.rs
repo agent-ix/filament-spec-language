@@ -5,6 +5,7 @@ mod coverage;
 pub(super) mod policies;
 
 use filament_exact::{Cancel, Integer, ObjectReference, Rational, ReservationDenied, Value};
+use fsl_foundation::exec::Exec;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::plan_zone::{JointClockZone};
 use fsl_eval::automaton::{
@@ -19,9 +20,9 @@ use ix_trace_rs::implements;
 
 use crate::certificate::zone::{Zone, ZoneError};
 
-pub(in crate::certificate) struct PlanZones<'s, 'a> {
+pub(in crate::certificate) struct PlanZones<'s, 'a, 'e> {
     pub(in crate::certificate) system: &'s ModelSystem<'a>,
-    pub(in crate::certificate) cancel: &'s Cancel,
+    pub(in crate::certificate) exec: &'s Exec<'e>,
     pub(in crate::certificate) scale: &'s Integer,
     pub(in crate::certificate) cut: usize,
 }
@@ -30,7 +31,7 @@ pub(in crate::certificate) fn reservation_stop(_: ReservationDenied) -> PolicySt
     PolicyStateError::NativeKey(ModelKeyError::Denied)
 }
 
-impl PlanZones<'_, '_> {
+impl PlanZones<'_, '_, '_> {
     pub(in crate::certificate) fn order_dense(
         &self,
         left: &Integer,
@@ -62,7 +63,7 @@ impl PlanZones<'_, '_> {
         value: &Integer,
         divisor: filament_exact::NonZeroInteger<'_>,
     ) -> Result<(Integer, Integer), PlanRegionFailure> {
-        fund_plan_matrix(self.system, |admission, _| {
+        fund_plan_matrix(self.exec, |admission, _| {
             value.div_mod_floor_reserved(divisor, admission)
         })?.map_err(dense_number_stop)
     }
@@ -71,9 +72,9 @@ impl PlanZones<'_, '_> {
         &self,
         work: impl FnOnce(&mut dyn fsl_eval::simulation::model::ModelKeyBudget) -> Result<Integer, filament_exact::IntegerReserveError>,
     ) -> Result<Integer, PlanRegionFailure> {
-        let value = fund_plan_matrix(self.system, |admission, _| work(admission))?
+        let value = fund_plan_matrix(self.exec, |admission, _| work(admission))?
             .map_err(dense_number_stop)?;
-        fund_plan_matrix(self.system, |admission, _| admission.integer(&value))?
+        fund_plan_matrix(self.exec, |admission, _| admission.integer(&value))?
             .map_err(reservation_stop)?;
         Ok(value)
     }
@@ -88,7 +89,7 @@ impl PlanZones<'_, '_> {
         value: &Integer,
         strict: bool,
     ) -> Result<(), PlanRegionFailure> {
-        fund_plan_matrix(self.system, |admission, cancel| {
+        fund_plan_matrix(self.exec, |admission, cancel| {
             zone.constrain_integer_with_budget(left, right, value, strict, admission, cancel)
         })?
         .map_err(|original| PolicyStateError::NativeKey(original).into())
@@ -144,7 +145,7 @@ impl PlanZones<'_, '_> {
 
     pub(super) fn universe(&mut self) -> Result<Zone<Integer>, PlanRegionFailure> {
         let dim = self.cut.checked_add(1).ok_or_else(capacity)?;
-        let zone = fund_plan_matrix(self.system, |admission, cancel| {
+        let zone = fund_plan_matrix(self.exec, |admission, cancel| {
             Zone::universe_with_budget(dim, admission, cancel)
         })?;
         zone.map_err(|error| PolicyStateError::NativeKey(error).into())
@@ -163,7 +164,7 @@ impl PlanZones<'_, '_> {
             match (actual, claimed) {
                 (None, None) => {}
                 (Some((actual, strict)), Some((expected, expected_strict))) if strict == *expected_strict => {
-                    fund_plan_matrix(self.system, |admission, _| admission.integer(expected))?
+                    fund_plan_matrix(self.exec, |admission, _| admission.integer(expected))?
                         .map_err(reservation_stop)?;
                     let same = self.order_dense(&actual, expected)?.is_eq();
                     if !same {
@@ -182,7 +183,7 @@ impl PlanZones<'_, '_> {
         if parent.dim() != self.cut {
             return Err(broken());
         }
-        fund_plan_matrix(self.system, |admission, cancel| {
+        fund_plan_matrix(self.exec, |admission, cancel| {
             parent.append_timestamp_with_budget(self.system.identity_limits(), admission, cancel)
         })?.map_err(|original| PolicyStateError::NativeKey(original).into())
     }
@@ -200,7 +201,7 @@ impl PlanZones<'_, '_> {
         left: usize,
         right: usize,
     ) -> Result<Option<(Integer, bool)>, PlanRegionFailure> {
-        fund_plan_matrix(self.system, |admission, cancel| {
+        fund_plan_matrix(self.exec, |admission, cancel| {
             zone.bound_with_budget(left, right, admission, cancel)
         })?
         .map_err(PolicyStateError::NativeKey)?
@@ -251,7 +252,7 @@ impl PlanZones<'_, '_> {
                 let divisor = filament_exact::NonZeroInteger::try_from(&two).map_err(|_| broken())?;
                 self.divide_dense(&sum, divisor)?.0
             } else {
-                fund_plan_matrix(self.system, |admission, cancel| {
+                fund_plan_matrix(self.exec, |admission, cancel| {
                     zone.double_scale(admission, cancel)
                 })?.map_err(PolicyStateError::NativeKey)?;
                 *scale = self.add_dense(scale, scale)?;
@@ -280,27 +281,25 @@ pub(in crate::certificate) fn dense_number_stop(
     }
 }
 
-impl JointClockZone for PlanZones<'_, '_> {
+impl JointClockZone for PlanZones<'_, '_, '_> {
     type Zone = Zone<Integer>;
     type Stop = PlanRegionFailure;
 
     fn reserve<T>(&mut self, entries: &mut Vec<T>, additional: usize) -> Result<(), Self::Stop> {
-        grow_policy_storage(entries, additional, &mut self.system.evaluation_meter())?;
+        grow_policy_storage(entries, additional, self.exec)?;
         Ok(())
     }
 
     fn visit(&mut self) -> Result<(), Self::Stop> {
-        fund_plan_matrix(self.system, |admission, _| admission.work(1))?
-            .map_err(reservation_stop)?;
-        Ok(())
+        self.exec.poll().map_err(PlanRegionFailure::Stopped)
     }
 
     fn cancel(&self) -> &Cancel {
-        self.cancel
+        self.exec.bounds().cancel()
     }
 
     fn copy_zone(&mut self, zone: &Self::Zone) -> Result<Self::Zone, Self::Stop> {
-        let copied = fund_plan_matrix(self.system, |admission, cancel| {
+        let copied = fund_plan_matrix(self.exec, |admission, cancel| {
             zone.clone_with_budget(admission, cancel)
         })?;
         copied.map_err(|error| PolicyStateError::NativeKey(error).into())
@@ -358,7 +357,7 @@ pub(super) struct Regions {
 #[implements("FR-1012-AC-18", "FR-1012-AC-19")]
 pub(super) fn native_regions<'a, 'state>(
     system: &ModelSystem<'_>,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
     timed: &TimedSystem<'_, '_>,
     states: impl ExactSizeIterator<Item = &'state ModelSimState> + Clone,
     invocations: impl ExactSizeIterator<Item = (&'a ModelTransition, &'a ObjectReference, &'a [Value])>,
@@ -377,7 +376,7 @@ pub(super) fn native_regions<'a, 'state>(
             system,
             state.discrete(),
             first,
-            &mut system.evaluation_meter(),
+            exec,
         )? {
             matched = Some(state);
             break;
@@ -391,7 +390,7 @@ pub(super) fn native_regions<'a, 'state>(
     let cut = invocations.len();
     let mut owner = PlanZones {
         system,
-        cancel,
+        exec,
         scale: &scale,
         cut,
     };
@@ -423,7 +422,7 @@ pub(super) fn native_regions<'a, 'state>(
 #[implements("FR-1012-AC-18", "FR-1012-AC-19")]
 pub(super) fn schedules(
     system: &ModelSystem<'_>,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
     regions: Regions,
 
     minimize_elapsed: bool,
@@ -437,7 +436,7 @@ pub(super) fn schedules(
     } = regions;
     let mut owner = PlanZones {
         system,
-        cancel,
+        exec,
         scale: &scale,
         cut,
     };

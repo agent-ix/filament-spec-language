@@ -43,7 +43,6 @@ use super::*;
 use filament_contract_model::CheckedRefinementInternal;
 use fsl_replay_base::identity::DefinitionSourceRefExt as _;
 use fsl_replay_base::limits::spine_limits::StageLimitsExt as _;
-use fsl_replay_base::limits::AccountingLimitsExt as _;
 use fsl_replay_base::request::package;
 use fsl_replay_base::request::package::ReplayPackageExt as _;
 use fsl_replay_base::request::ByteProvisionExt as _;
@@ -51,7 +50,7 @@ use fsl_replay_base::result::ReplaySourceExt as _;
 use fsl_replay_base::target::ReplayTargetMembersExt as _;
 use std::collections::BTreeMap;
 
-use filament_exact::ScalarLimits;
+use filament_exact::ValueLimits;
 
 use crate::bounds::{BoundExceeded, ReplayLimits};
 use crate::identity::{DeclaredDomain, DefinitionSourceRef, ProfileSelection, SourceRefWire};
@@ -62,8 +61,8 @@ use crate::target::{
 use filament_semantic_value::supplied_stop::SuppliedLimits;
 use filament_semantic_value::value_path::InvocationDocumentRef;
 use filament_semantic_value::value_path::ObservationIdentity;
+use fsl_foundation::stop_record::StopRecord;
 use fsl_foundation::BackendId;
-use fsl_foundation::SettingName;
 use fsl_package_base::ObligationIdentity;
 use fsl_replay_base::result::ReplaySource;
 use fsl_semantics::library::LibraryName;
@@ -74,23 +73,6 @@ impl ReplayRequestWire {
     #[implements("FR-404-AC-2", "FR-404-AC-5")]
     pub fn package_id(&self) -> Result<crate::identity::PackageId, ReplayRequestRefusal> {
         self.package.package_id()
-    }
-
-    /// The accounting limits the replay runs under and any identity binds
-    /// (FR-255 Behavior 10): `accounting_limits` with each counter a
-    /// `stage_limits` entry names replaced by the entry's bound. Computed
-    /// here once; [`ReplayRequest::accounting_limits`] returns it, so the
-    /// split between the two members never reaches a claim.
-    pub fn effective_accounting_limits(&self) -> ScalarLimits {
-        crate::limits::AccountingLimits::with_entries(
-            self.accounting_limits,
-            self.stage_limits.iter().filter_map(|(name, bound)| {
-                match SettingName::from_name(name) {
-                    Some(SettingName::Accounting(setting)) => Some((setting, *bound)),
-                    _ => None,
-                }
-            }),
-        )
     }
 }
 
@@ -134,12 +116,11 @@ pub struct ReplayRequestWire {
     pub backend: String,
     /// The scalar environment the replay starts from.
     pub state_environment: StateEnvironment,
-    /// The accounting limits the replay run itself is charged against.
-    pub accounting_limits: ScalarLimits,
+    /// The value limits the replay route runs under.
+    pub accounting_limits: ValueLimits,
     /// The stage limits copied from the proving run: setting name (FR-255)
     /// to bound. Decode refuses a name that is no setting of either table,
-    /// and `replay.input_bytes` or `format.output_bytes`. A name that is an accounting counter
-    /// replaces that counter of `accounting_limits`.
+    /// and `replay.input_bytes` or `format.output_bytes`.
     pub stage_limits: BTreeMap<String, u64>,
     /// The supplied-value helper ceilings (FSpec FR-323 `limits.supplied`),
     /// not a stage setting. `None` is a caller who stated none: each ceiling
@@ -226,14 +207,14 @@ pub(super) fn measured_encoded_bytes(wire: &ReplayRequestWire) -> usize {
 #[implements("FR-071-AC-35", "FR-121-AC-40", "FR-121-AC-43")]
 pub(crate) fn measured_encoded_bytes_with(
     wire: &ReplayRequestWire,
-    mut poll: impl FnMut() -> Result<(), filament_exact::CancelCause>,
-) -> Result<usize, filament_exact::CancelCause> {
+    mut poll: impl FnMut() -> Result<(), Box<StopRecord>>,
+) -> Result<usize, Box<StopRecord>> {
     poll()?;
     let mut bytes = 0usize;
     let mut add = |length| {
         poll()?;
         bytes = bytes.saturating_add(length);
-        Ok::<_, filament_exact::CancelCause>(())
+        Ok::<_, Box<StopRecord>>(())
     };
     add(wire.package.bytes().len())?;
     if let Some(certificate) = &wire.certificate {
@@ -340,7 +321,7 @@ pub struct ReplayRequest {
     obligation_identity: ObligationIdentity,
     backend: BackendId,
     state_environment: StateEnvironment,
-    accounting_limits: ScalarLimits,
+    accounting_limits: ValueLimits,
     stage_limits: StageLimits,
     supplied_limits: SuppliedLimits,
     object_environment: Option<ObjectEnvironmentRef>,
@@ -431,10 +412,8 @@ impl ReplayRequest {
     pub fn state_environment(&self) -> &StateEnvironment {
         &self.state_environment
     }
-    /// The accounting limits the replay run itself is charged against: the
-    /// wire's `accounting_limits` with each counter its `stage_limits` names
-    /// replaced by the entry (FR-255 Behavior 10).
-    pub fn accounting_limits(&self) -> ScalarLimits {
+    /// The value limits the replay route runs under.
+    pub fn accounting_limits(&self) -> ValueLimits {
         self.accounting_limits
     }
     /// The stage limits copied from the proving run, by setting.
@@ -793,9 +772,7 @@ fn decode_with_target(
     let encoded_input_bytes = measured_encoded_bytes(&wire);
     BoundExceeded::check(encoded_input_bytes, limits)?;
     let (replay_target, over) = validate_wire_target(&wire, model_subject_target.as_ref())?;
-    // Once, before the wire is taken apart: this is the value the call
-    // runs under and any claim binds (FR-255 Behavior 10).
-    let accounting_limits = wire.effective_accounting_limits();
+    let accounting_limits = wire.accounting_limits;
     let model_graph_certificate = match &wire.source {
         ReplaySource::ModelGraph(envelope) => envelope.zone_certificate().is_some(),
         _ => false,
@@ -968,7 +945,7 @@ impl ValueClaimSource for ReplayRequestWire {
             function: self.replay_target.members.function.clone(),
             occurrence_key: self.replay_target.occurrence_key.clone(),
             source: self.source.clone(),
-            limits: self.effective_accounting_limits(),
+            limits: self.accounting_limits,
             supplied: self.supplied_limits.unwrap_or_default(),
             generated: claim.generated.clone(),
         }

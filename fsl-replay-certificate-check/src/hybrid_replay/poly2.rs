@@ -19,6 +19,15 @@ fn one() -> Rational {
     Rational::from_integer(1_i64.into())
 }
 
+/// The bit length of the largest part of a coefficient of `p`.
+pub(crate) fn poly_bits(p: &Poly) -> u64 {
+    p.coefficients()
+        .iter()
+        .map(Rational::max_part_bits)
+        .max()
+        .unwrap_or(1)
+}
+
 /// A polynomial in `x` with coefficients in `t`, lowest degree first, with
 /// no trailing zero coefficient.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -55,14 +64,9 @@ impl Poly2 {
         self.0.len().checked_sub(1)
     }
 
-    /// The words of the largest coefficient part: one per 64 bits.
-    fn words(&self) -> u64 {
-        self.0.iter().map(Poly::words).max().unwrap_or(1)
-    }
-
-    /// The work of one arithmetic step on this polynomial.
-    pub(crate) fn size(&self) -> u64 {
-        self.0.iter().map(Poly::size).fold(0, u64::saturating_add)
+    /// The bit length of the largest coefficient part.
+    pub(crate) fn bits(&self) -> u64 {
+        self.0.iter().map(poly_bits).max().unwrap_or(1)
     }
 
     pub(crate) fn coefficients(&self) -> &[Poly] {
@@ -320,17 +324,11 @@ impl RatFunc2 {
     }
 }
 
-/// The work of the determinant of a `size` square matrix whose entries have
-/// parts of `words` words: `size^3` entry operations on parts that grow to
-/// `size * words` words, and the same again to interpolate `points` values.
-fn determinant_work(size: usize, words: u64, points: usize) -> u64 {
-    let size = u64::try_from(size).unwrap_or(u64::MAX);
-    let points = u64::try_from(points).unwrap_or(u64::MAX);
-    let grown = size.saturating_mul(words);
-    size.saturating_mul(size)
-        .saturating_mul(size)
-        .saturating_mul(grown)
-        .saturating_add(points.saturating_mul(grown))
+/// The bit length the entries of the determinant of a `size` square matrix
+/// reach when its entries have parts of `bits` bits: they grow to
+/// `size * bits` bits.
+fn determinant_bits(size: usize, bits: u64) -> u64 {
+    u64::try_from(size).unwrap_or(u64::MAX).saturating_mul(bits)
 }
 
 /// The determinant of a square rational matrix, by Gaussian elimination.
@@ -396,7 +394,7 @@ fn principal_subresultant(
     a: &Poly2,
     b: &Poly2,
     order: usize,
-    charge: &mut dyn FnMut(u64) -> Result<(), HybridReplayRefusal>,
+    grow: &mut dyn FnMut(u64) -> Result<(), HybridReplayRefusal>,
 ) -> Result<Poly, HybridReplayRefusal> {
     let (Some(m), Some(n)) = (a.degree(), b.degree()) else {
         return Ok(Poly::zero());
@@ -404,9 +402,9 @@ fn principal_subresultant(
     let size = m + n - 2 * order;
     let bound = (n - order) * a.parameter_degree() + (m - order) * b.parameter_degree();
     let mut values: Vec<Rational> = Vec::with_capacity(bound + 1);
-    let words = a.words().max(b.words());
+    let bits = a.bits().max(b.bits());
     for point in 0..=bound {
-        charge(determinant_work(size, words, bound + 1))?;
+        grow(determinant_bits(size, bits))?;
         let t = Rational::from_integer(point.into());
         let (at_a, at_b) = (a.at_t(&t), b.at_t(&t));
         let mut rows = Vec::with_capacity(size);
@@ -440,7 +438,7 @@ fn principal_subresultant(
 pub(crate) fn eliminate(
     f: &Poly,
     p: &Poly2,
-    charge: &mut dyn FnMut(u64) -> Result<(), HybridReplayRefusal>,
+    grow: &mut dyn FnMut(u64) -> Result<(), HybridReplayRefusal>,
 ) -> Result<Poly, HybridReplayRefusal> {
     let (Some(n), Some(dx)) = (f.degree(), p.degree()) else {
         return Ok(Poly::zero());
@@ -454,9 +452,9 @@ pub(crate) fn eliminate(
     }
     let size = m + n;
     let mut values: Vec<Rational> = Vec::with_capacity(n * dx + 1);
-    let words = f.words().max(p.words());
+    let bits = f.bits().max(p.bits());
     for point in 0..=n * dx {
-        charge(determinant_work(size, words, n * dx + 1))?;
+        grow(determinant_bits(size, bits))?;
         let at = p.at_x(&Rational::from_integer(point.into()));
         let mut rows = Vec::with_capacity(size);
         for (shifts, polynomial) in [(m, f), (n, &at)] {
@@ -487,11 +485,11 @@ pub(crate) fn eliminate(
 /// `x` and free of vertical factors.
 pub(crate) fn stationary(
     p: &Poly2,
-    charge: &mut dyn FnMut(u64) -> Result<(), HybridReplayRefusal>,
+    grow: &mut dyn FnMut(u64) -> Result<(), HybridReplayRefusal>,
 ) -> Result<Poly, HybridReplayRefusal> {
     let along = p.derivative_t();
     match (p.degree(), along.degree()) {
-        (Some(m), Some(n)) if m > 0 && n > 0 => principal_subresultant(p, &along, 0, charge),
+        (Some(m), Some(n)) if m > 0 && n > 0 => principal_subresultant(p, &along, 0, grow),
         (Some(m), Some(0)) => {
             let value = along.0[0].clone();
             let mut power = Poly::constant(one());
@@ -509,7 +507,7 @@ pub(crate) fn stationary(
 /// and their order, are constant.
 pub(crate) fn projection(
     set: &[Poly2],
-    charge: &mut dyn FnMut(u64) -> Result<(), HybridReplayRefusal>,
+    grow: &mut dyn FnMut(u64) -> Result<(), HybridReplayRefusal>,
 ) -> Result<Vec<Poly>, HybridReplayRefusal> {
     let mut projected: Vec<Poly> = Vec::new();
     let mut keep = |poly: Poly| {
@@ -524,7 +522,7 @@ pub(crate) fn projection(
         let derivative = f.derivative();
         if let (Some(m), Some(_)) = (f.degree(), derivative.degree()) {
             for order in 0..m.saturating_sub(1) {
-                keep(principal_subresultant(f, &derivative, order, charge)?);
+                keep(principal_subresultant(f, &derivative, order, grow)?);
             }
         }
     }
@@ -532,7 +530,7 @@ pub(crate) fn projection(
         for g in &set[i + 1..] {
             if let (Some(m), Some(n)) = (f.degree(), g.degree()) {
                 for order in 0..m.min(n) {
-                    keep(principal_subresultant(f, g, order, charge)?);
+                    keep(principal_subresultant(f, g, order, grow)?);
                 }
             }
         }

@@ -6,8 +6,10 @@
 
 use filament_checked::model::hyper::HyperForm;
 use filament_checked::model::temporal::TemporalProfile;
-use filament_exact::{Cancel, CancelCause, LimitKind, ScalarLimits};
+use filament_exact::{Cancel, CancelCause};
 use fsl_analyze::model_check::ModelCheckRefusal;
+use fsl_analyze::test_context::TestRoot;
+use fsl_foundation::exec::Exec;
 use fsl_foundation::ReductionKind;
 use fsl_replay::{
     AppliedReduction, HyperOutcome, HyperReductionCause, ModelCheckLimits, ModelTraceObservation,
@@ -16,7 +18,6 @@ use fsl_replay::{
 use fsl_route::reductions::{Reductions, SymmetryDeclaration};
 use ix_trace_rs::trace;
 
-use crate::counter::UNLIMITED;
 use crate::hyper_support::refuted;
 use crate::hyper_world::{key, non_interference, opaque, Vault, World, EQUAL_INPUTS, STARTS};
 
@@ -109,7 +110,7 @@ fn a_one_byte_retention_allowance_stops_a_hyper_search_before_its_first_state() 
     let run = |bound: u64| {
         let mut limits = fsl_analyze::analyze::EngineBounds::default();
         assert!(limits.set(Setting::AnalysisRetainedBytes, bound));
-        let retained = limits.item_budget(UNLIMITED, &Cancel::new());
+        let retained = limits.item_budget(&Cancel::new());
         let outcome = secure.run_retaining(&retained).expect("not refused");
         (outcome, retained)
     };
@@ -172,7 +173,9 @@ fn a_key_symmetry_keeps_the_verdict_with_fewer_states() {
     let expected_reductions = reductions.clone();
     let mut output_owner = fixture_output_admission();
     let cancel = Cancel::new();
-    let replay_request = secure.replay_request(&cancel);
+    let root = TestRoot::with_cancel(&cancel);
+    let exec = root.exec();
+    let replay_request = secure.replay_request(&cancel, &exec);
     let settlement_request = fsl_replay::HyperSettlementRequest {
         replay: replay_request,
         limits: ModelCheckLimits::default(),
@@ -242,13 +245,13 @@ fn a_state_constraint_reduces_and_holds_reduced() {
                 .clone(),
             position_limit: u64::MAX,
         },
-        meter: crate::counter::UNLIMITED,
     };
     let mut output_owner = fixture_output_admission();
     let cancel = Cancel::new();
-    let mut replay_request = secure.replay_request(&cancel);
+    let root = TestRoot::with_cancel(&cancel);
+    let exec = root.exec();
+    let mut replay_request = secure.replay_request(&cancel, &exec);
     replay_request.subject = request.subject.clone();
-    replay_request.meter = request.meter;
     let settlement_request = fsl_replay::HyperSettlementRequest {
         replay: replay_request,
         limits: ModelCheckLimits::default(),
@@ -407,7 +410,9 @@ fn a_finite_diagonal_stabiliser_stores_the_actual_closed_tuple_orbits() {
     assert_eq!(stabiliser[0].keys, ["w", "x"]);
     let mut output_owner = fixture_output_admission();
     let cancel = Cancel::new();
-    let replay_request = world.replay_request(&cancel);
+    let root = TestRoot::with_cancel(&cancel);
+    let exec = root.exec();
+    let replay_request = world.replay_request(&cancel, &exec);
     let settlement_request = fsl_replay::HyperSettlementRequest {
         replay: replay_request,
         limits: ModelCheckLimits::default(),
@@ -456,7 +461,9 @@ fn a_finite_constraint_keeps_genuine_boundaries_out_of_its_proof() {
     ));
     let mut output_owner = fixture_output_admission();
     let cancel = Cancel::new();
-    let replay_request = world.replay_request(&cancel);
+    let root = TestRoot::with_cancel(&cancel);
+    let exec = root.exec();
+    let replay_request = world.replay_request(&cancel, &exec);
     let settlement_request = fsl_replay::HyperSettlementRequest {
         replay: replay_request,
         limits: ModelCheckLimits::default(),
@@ -488,7 +495,9 @@ fn a_finite_constraint_keeps_genuine_boundaries_out_of_its_proof() {
     );
     let mut output_owner = fixture_output_admission();
     let cancel = Cancel::new();
-    let replay_request = world.replay_request(&cancel);
+    let root = TestRoot::with_cancel(&cancel);
+    let exec = root.exec();
+    let replay_request = world.replay_request(&cancel, &exec);
     let settlement_request = fsl_replay::HyperSettlementRequest {
         replay: replay_request,
         limits: ModelCheckLimits::default(),
@@ -636,8 +645,7 @@ fn a_finite_constraint_preserves_false_extension_and_terminal_replay() {
     ));
 }
 
-/// A zero joint-move allowance prevents the first real finite product step;
-/// traversal and canonicalization own a separate graph-work meter.
+/// A zero joint-move allowance prevents the first real finite product step.
 #[trace("TC-3011", "FR-174-AC-7")]
 #[test]
 fn a_finite_orbit_walk_stops_at_the_actual_transition_allowance() {
@@ -663,7 +671,6 @@ fn a_finite_orbit_walk_stops_at_the_actual_transition_allowance() {
             letters: &seams,
             matcher: &seams,
             limits,
-            meter: crate::counter::UNLIMITED,
             reductions: with_constraint(Reductions::default(), "Low"),
             retained: None,
             max_depth: None,
@@ -695,7 +702,6 @@ fn finite_with_limits(
     world: &World,
     reductions: Reductions,
     limits: ModelCheckLimits,
-    meter: ScalarLimits,
     cancel: &Cancel,
 ) -> HyperOutcome {
     let seams = world.seams();
@@ -712,7 +718,6 @@ fn finite_with_limits(
             letters: &seams,
             matcher: &seams,
             limits,
-            meter,
             retained: None,
             reductions,
             max_depth: None,
@@ -742,7 +747,6 @@ fn a_finite_first_closed_refutation_precedes_later_sibling_budget_work() {
             &world,
             Reductions::default(),
             limits,
-            crate::counter::UNLIMITED,
             &Cancel::new(),
         )
     };
@@ -808,7 +812,6 @@ fn a_finite_selected_closed_refutation_precedes_later_orbit_budget_work() {
             &world,
             with_constraint(Reductions::default(), "Low"),
             limits,
-            crate::counter::UNLIMITED,
             &Cancel::new(),
         )
     };
@@ -856,7 +859,6 @@ fn a_finite_stream_keeps_component_cartesian_order_across_joint_depths() {
         &world,
         Reductions::default(),
         ModelCheckLimits::default(),
-        crate::counter::UNLIMITED,
         &Cancel::new(),
     ));
     assert_eq!(crate::hyper_support::inputs(&counterexample, 0), vec![0, 0]);
@@ -883,7 +885,6 @@ fn a_finite_initial_cut_precedes_completion_and_expansion_budgets() {
         &world,
         with_constraint(Reductions::default(), "Zero"),
         limits,
-        crate::counter::UNLIMITED,
         &Cancel::new(),
     );
     assert!(
@@ -925,7 +926,6 @@ fn a_finite_matched_cut_prevents_a_real_descendant_expansion_failure() {
         &world,
         Reductions::default(),
         ModelCheckLimits::default(),
-        crate::counter::UNLIMITED,
         &Cancel::new(),
     );
     assert!(
@@ -948,7 +948,6 @@ fn a_finite_matched_cut_prevents_a_real_descendant_expansion_failure() {
         &world,
         with_constraint(Reductions::default(), "Zero"),
         limits,
-        crate::counter::UNLIMITED,
         &Cancel::new(),
     );
     assert!(
@@ -998,7 +997,6 @@ fn a_finite_cut_excludes_completions_before_the_stored_state_allowance() {
         &world,
         with_constraint(Reductions::default(), "Zero"),
         limits,
-        crate::counter::UNLIMITED,
         &Cancel::new(),
     );
     assert!(
@@ -1015,8 +1013,8 @@ fn a_finite_cut_excludes_completions_before_the_stored_state_allowance() {
     assert_eq!(cut.stats().product_edges, 3);
 }
 
-/// Four actual horizon-one paths form sixteen joint moves. Group work is a
-/// separate scalar-meter pass and cannot consume extra transition units.
+/// Four actual horizon-one paths form sixteen joint moves; group work cannot
+/// consume extra transition units.
 #[trace("TC-3011", "FR-174-AC-7")]
 #[test]
 fn a_finite_nonzero_transition_allowance_has_the_same_joint_move_units_under_reduction() {
@@ -1041,7 +1039,6 @@ fn a_finite_nonzero_transition_allowance_has_the_same_joint_move_units_under_red
             &world,
             selection(),
             limits,
-            crate::counter::UNLIMITED,
             &Cancel::new(),
         );
         if reduced {
@@ -1067,7 +1064,6 @@ fn a_finite_nonzero_transition_allowance_has_the_same_joint_move_units_under_red
             &world,
             selection(),
             limits,
-            crate::counter::UNLIMITED,
             &Cancel::new(),
         );
         assert!(
@@ -1087,44 +1083,6 @@ fn a_finite_nonzero_transition_allowance_has_the_same_joint_move_units_under_red
     }
 }
 
-/// With no joint step to take, canonicalization still spends the genuine
-/// graph-work meter and names its existing work_units setting when it stops.
-#[trace("TC-3011", "FR-174-AC-7")]
-#[test]
-fn a_finite_canonicalization_stop_names_the_work_meter_and_not_a_product_limit() {
-    let world = World::new(
-        SECURE_CONSTRAINED,
-        false,
-        &[(0, 0)],
-        &FINITE_PAIR.replace("always [0, 1] ", ""),
-    );
-    let mut meter = crate::counter::UNLIMITED;
-    meter.work_units = 8;
-    let stopped = finite_with_limits(
-        &world,
-        with_constraint(Reductions::default(), "Low"),
-        ModelCheckLimits::default(),
-        meter,
-        &Cancel::new(),
-    );
-    assert!(
-        matches!(
-            stopped,
-            HyperOutcome::Stopped {
-                limit: Some(fsl_replay::ReachedLimit {
-                    limit: fsl_replay::ModelCheckLimit::EvaluationMeter {
-                        counter: LimitKind::WorkUnits
-                    },
-                    value: 8,
-                }),
-                ..
-            }
-        ),
-        "canonicalization has real bounded work even with no product move: {stopped:?}"
-    );
-    assert_eq!(stopped.stats().product_edges, 0);
-}
-
 struct CancelAfterMatch<'a> {
     inner: &'a dyn fsl_eval::hyper::StepMatch,
     cancel: &'a Cancel,
@@ -1136,9 +1094,9 @@ impl fsl_eval::hyper::StepMatch for CancelAfterMatch<'_> {
         &self,
         instance: &[fsl_eval::hyper::ParameterBinding],
         steps: &[fsl_eval::hyper::StepLabel<'_>],
-        meter: &mut filament_exact::Meter,
+        exec: &Exec<'_>,
     ) -> Result<fsl_eval::hyper::MatchReading, fsl_eval::hyper::MatchIncomplete> {
-        let reading = self.inner.universal(instance, steps, meter);
+        let reading = self.inner.universal(instance, steps, exec);
         self.matches.set(self.matches.get() + 1);
         self.cancel.cancel(CancelCause::Deadline);
         reading
@@ -1148,9 +1106,9 @@ impl fsl_eval::hyper::StepMatch for CancelAfterMatch<'_> {
         &self,
         instance: &[fsl_eval::hyper::ParameterBinding],
         steps: &[fsl_eval::hyper::StepLabel<'_>],
-        meter: &mut filament_exact::Meter,
+        exec: &Exec<'_>,
     ) -> Result<fsl_eval::hyper::MatchReading, fsl_eval::hyper::MatchIncomplete> {
-        self.inner.existential(instance, steps, meter)
+        self.inner.existential(instance, steps, exec)
     }
 }
 
@@ -1187,7 +1145,6 @@ fn a_finite_joint_walk_retains_inflight_cancellation_as_a_typed_stop() {
             letters: &seams,
             matcher: &matcher,
             limits: ModelCheckLimits::default(),
-            meter: crate::counter::UNLIMITED,
             reductions: with_constraint(Reductions::default(), "Low"),
             retained: None,
             max_depth: None,

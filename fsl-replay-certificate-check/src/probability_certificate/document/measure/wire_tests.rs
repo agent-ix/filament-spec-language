@@ -15,17 +15,16 @@ fn limits() -> ProbabilityDocumentLimits {
         states: 100,
         edges: 100,
         scalar_bits: 128,
-        accounting: crate::AccountingLimits::default().0,
     }
 }
 
 fn key(tag: u8) -> ProbabilityProductKey {
     const MODEL: &[u8] = br#"{"bounds":[],"control":[],"memory":[],"observations":[],"queues":[],"roles":[],"semantic":[],"type":"simulation-state"}"#;
-    let cancel = Cancel::new();
-    let mut meter = filament_exact::Meter::new(limits().accounting);
+    let cancel_root = crate::exec_fixture::Root::new();
+    let exec = cancel_root.exec();
     let mut storage = 0;
     let mut admission =
-        ProbabilityKeyAdmission::new(&mut meter, &mut storage, limits().storage_bytes, &cancel);
+        ProbabilityKeyAdmission::new(&exec, &mut storage, limits().storage_bytes);
     measure_probability_product_key(
         None,
         MODEL,
@@ -97,12 +96,12 @@ fn conditional(conditional: Conditional) -> MeasureProbabilityDocument {
 }
 
 fn write(document: &MeasureProbabilityDocument) -> String {
-    let bytes = write_measure_probability_certificate(document, limits(), &Cancel::new()).unwrap();
+    let bytes = write_measure_probability_certificate(document, limits(), &crate::exec_fixture::Root::new().exec()).unwrap();
     String::from_utf8(bytes).unwrap()
 }
 
 fn read(text: &str) -> Result<MeasureProbabilityDocument, ProbabilityDocumentError> {
-    read_measure_probability_certificate(text.as_bytes(), limits(), &Cancel::new())
+    read_measure_probability_certificate(text.as_bytes(), limits(), &crate::exec_fixture::Root::new().exec())
 }
 
 const GOLDEN_EXACT: &str = r#"{"identity":{"model":"m","node_id":{"ordinal":0,"package":"partial","path":["lower"]},"ordinal":3},"kind":"exact","objective":{"fairness":[],"measure":{"comparison":"le","kind":"steps","level":null,"reward":null,"threshold":{"denominator":"1","numerator":"2"},"unit":null,"window":4},"optimization":"minimum","payoff":"event","profile":"filament.probability-objective/finite-horizon-measure/v1"},"ranking":[{"rank":1,"state":"WyJmaWxhbWVudC5wcm9iYWJpbGl0eS1wcm9kdWN0LWtleS92MSIsbnVsbCxudWxsLG51bGwsWyJmaWxhbWVudC5zaW11bGF0aW9uLnN0YXRlLWtleS92MSIseyJib3VuZHMiOltdLCJjb250cm9sIjpbXSwibWVtb3J5IjpbXSwib2JzZXJ2YXRpb25zIjpbXSwicXVldWVzIjpbXSwicm9sZXMiOltdLCJzZW1hbnRpYyI6W10sInR5cGUiOiJzaW11bGF0aW9uLXN0YXRlIn1dLFsibWVhc3VyZSIsIjIiLCJhY3RpdmUiXSxbInN0ZXBzIix0cnVlLCIwIl0sbnVsbF0"},{"rank":0,"state":"WyJmaWxhbWVudC5wcm9iYWJpbGl0eS1wcm9kdWN0LWtleS92MSIsbnVsbCxudWxsLG51bGwsWyJmaWxhbWVudC5zaW11bGF0aW9uLnN0YXRlLWtleS92MSIseyJib3VuZHMiOltdLCJjb250cm9sIjpbXSwibWVtb3J5IjpbXSwib2JzZXJ2YXRpb25zIjpbXSwicXVldWVzIjpbXSwicm9sZXMiOltdLCJzZW1hbnRpYyI6W10sInR5cGUiOiJzaW11bGF0aW9uLXN0YXRlIn1dLFsibWVhc3VyZSIsIjMiLCJhY3RpdmUiXSxbInN0ZXBzIix0cnVlLCIwIl0sbnVsbF0"}],"values":[{"state":"WyJmaWxhbWVudC5wcm9iYWJpbGl0eS1wcm9kdWN0LWtleS92MSIsbnVsbCxudWxsLG51bGwsWyJmaWxhbWVudC5zaW11bGF0aW9uLnN0YXRlLWtleS92MSIseyJib3VuZHMiOltdLCJjb250cm9sIjpbXSwibWVtb3J5IjpbXSwib2JzZXJ2YXRpb25zIjpbXSwicXVldWVzIjpbXSwicm9sZXMiOltdLCJzZW1hbnRpYyI6W10sInR5cGUiOiJzaW11bGF0aW9uLXN0YXRlIn1dLFsibWVhc3VyZSIsIjIiLCJhY3RpdmUiXSxbInN0ZXBzIix0cnVlLCIwIl0sbnVsbF0","value":{"denominator":"2","numerator":"1"}},{"state":"WyJmaWxhbWVudC5wcm9iYWJpbGl0eS1wcm9kdWN0LWtleS92MSIsbnVsbCxudWxsLG51bGwsWyJmaWxhbWVudC5zaW11bGF0aW9uLnN0YXRlLWtleS92MSIseyJib3VuZHMiOltdLCJjb250cm9sIjpbXSwibWVtb3J5IjpbXSwib2JzZXJ2YXRpb25zIjpbXSwicXVldWVzIjpbXSwicm9sZXMiOltdLCJzZW1hbnRpYyI6W10sInR5cGUiOiJzaW11bGF0aW9uLXN0YXRlIn1dLFsibWVhc3VyZSIsIjMiLCJhY3RpdmUiXSxbInN0ZXBzIix0cnVlLCIwIl0sbnVsbF0","value":{"denominator":"1","numerator":"0"}}]}"#;
@@ -166,7 +165,8 @@ fn measure_document_reader_refuses_unknown_members_and_wrong_shapes() {
 fn value_bounds_measure_certificate_round_trips_with_expected_side_policy_and_document() {
     let original = exact(ProbabilityObjective::Minimum);
     let limits = limits();
-    let cancel = Cancel::new();
+    let cancel_root = crate::exec_fixture::Root::new();
+    let exec = cancel_root.exec();
     let mut expected = original.clone();
     expected.ranking.clear();
     let bytes = crate::write_value_bounds_measure_certificate(
@@ -177,11 +177,11 @@ fn value_bounds_measure_certificate_round_trips_with_expected_side_policy_and_do
             policy: true,
         },
         limits,
-        &cancel,
+        &exec,
     )
     .unwrap();
     super::super::tests::assert_backend_provider_schema(&bytes);
-    let decoded = crate::read_value_bounds_measure_certificate(&bytes, limits, &cancel).unwrap();
+    let decoded = crate::read_value_bounds_measure_certificate(&bytes, limits, &exec).unwrap();
     assert_eq!(
         decoded,
         crate::ValueBoundsMeasureCertificate {
@@ -196,7 +196,8 @@ fn value_bounds_measure_certificate_round_trips_with_expected_side_policy_and_do
 #[test]
 fn value_bounds_measure_certificate_reader_refuses_unknown_and_missing_members_at_wire_locus() {
     let limits = limits();
-    let cancel = Cancel::new();
+    let cancel_root = crate::exec_fixture::Root::new();
+    let exec = cancel_root.exec();
     let bytes = crate::write_value_bounds_measure_certificate(
         &exact(ProbabilityObjective::Minimum),
         crate::SubsystemBoundKind::Upper,
@@ -205,14 +206,14 @@ fn value_bounds_measure_certificate_reader_refuses_unknown_and_missing_members_a
             policy: true,
         },
         limits,
-        &cancel,
+        &exec,
     )
     .unwrap();
     let mut unknown: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     unknown["unexpected"] = serde_json::json!(true);
     let unknown = super::super::canonical(&unknown, limits.bytes).unwrap();
     let crate::ProbabilityDocumentError::UnknownMember { locus } =
-        crate::read_value_bounds_measure_certificate(&unknown, limits, &cancel).unwrap_err()
+        crate::read_value_bounds_measure_certificate(&unknown, limits, &exec).unwrap_err()
     else {
         panic!("an unknown member must retain its wire locus");
     };
@@ -229,7 +230,7 @@ fn value_bounds_measure_certificate_reader_refuses_unknown_and_missing_members_a
     missing.as_object_mut().unwrap().remove("objective");
     let missing = super::super::canonical(&missing, limits.bytes).unwrap();
     let crate::ProbabilityDocumentError::MissingMemberAt { locus } =
-        crate::read_value_bounds_measure_certificate(&missing, limits, &cancel).unwrap_err()
+        crate::read_value_bounds_measure_certificate(&missing, limits, &exec).unwrap_err()
     else {
         panic!("a missing member must retain its wire locus");
     };

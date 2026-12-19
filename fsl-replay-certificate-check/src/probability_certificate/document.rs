@@ -6,6 +6,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
 use ix_trace_rs::implements;
+use fsl_foundation::exec::Exec;
 use serde::{Deserialize, Serialize};
 
 use super::*;
@@ -59,8 +60,7 @@ pub(super) mod instances;
 pub use fairness::BoundedFairProbabilityPhase;
 pub use fairness::Record as FairnessRecord;
 pub(in crate::probability_certificate) use instances::{
-    on_each_outcome, on_each_outcome_with_work_scope,
-    replay_on_each_undefined_witness_with_work_scope,
+    on_each_outcome, replay_on_each_undefined_witness,
 };
 pub use instances::{
     write_on_each_window_document, OnEachWindowActivation, OnEachWindowDocument, OnEachWindowReset,
@@ -86,7 +86,7 @@ pub(super) use mdp::read_probability_proof_document_in_scope;
 pub use mdp::CyclicMdpProbabilityPhase;
 pub use mdp::{
     assemble_probability_proof_document, read_probability_proof_document,
-    write_probability_proof_document, write_probability_proof_document_with_work_scope,
+    write_probability_proof_document,
     ProbabilityProofDocument, ProofProfile,
 };
 #[cfg(feature = "test-support")]
@@ -152,9 +152,9 @@ mod writer;
 pub fn write_elapsed_quantile_subsystem(
     document: &ProbabilityCertificateDocument,
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<Vec<u8>, ProbabilityDocumentError> {
-    writer::write_elapsed_quantile_subsystem(document, limits, cancel)
+    writer::write_elapsed_quantile_subsystem(document, limits, exec)
 }
 pub(crate) use crate::product_action::key_scope::ModelKeyScope;
 pub(super) use key::admit_general_node_with_scope;
@@ -300,22 +300,21 @@ struct WireChainBranch {
 fn read_chain(
     wire: WireChain,
     bits: u64,
-    meter: &mut filament_exact::Meter,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<TimedChain, ProbabilityDocumentError> {
     let mut states = Vec::with_capacity(wire.states.len());
     for state in wire.states {
-        poll(cancel)?;
+        poll(exec)?;
         let mut branches = Vec::with_capacity(state.branches.len());
         for branch in state.branches {
             branches.push(TimedChainBranch {
                 target: branch.target,
-                probability: ratio(branch.probability, bits, meter, cancel)?,
+                probability: ratio(branch.probability, bits, exec)?,
             });
         }
         states.push(TimedChainState {
             state: state.state,
-            delay: reward_ratio(state.delay, bits, true, meter, cancel)?,
+            delay: reward_ratio(state.delay, bits, true, exec)?,
             action: state.action,
             branches,
             goal: state.goal,
@@ -323,7 +322,7 @@ fn read_chain(
     }
     Ok(TimedChain {
         initial: wire.initial,
-        value: reward_ratio(wire.value, bits, true, meter, cancel)?,
+        value: reward_ratio(wire.value, bits, true, exec)?,
         states,
     })
 }
@@ -333,12 +332,11 @@ fn read_chain(
 fn read_timed_objective(
     wire: WireTimedObjective,
     bits: u64,
-    meter: &mut filament_exact::Meter,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<TimedProbabilityObjective, ProbabilityDocumentError> {
     let chain = wire
         .chain
-        .map(|chain| read_chain(chain, bits, meter, cancel))
+        .map(|chain| read_chain(chain, bits, exec))
         .transpose()?;
     let route = match wire.route.as_str() {
         "digital" => TimedProbabilityRoute::Digital,
@@ -393,12 +391,9 @@ fn read_timed_unit(bytes: &str) -> Result<filament_exact::NodeKey, ProbabilityDo
 #[implements("FR-921-AC-33", "FSpec-FR-725-AC-14")]
 fn read_timed_unit_with_budget(
     bytes: &str,
-    budget: &mut dyn filament_exact::IntegerDecimalBudget,
+    budget: &mut dyn filament_canonical::Reservation,
 ) -> Result<filament_exact::NodeKey, fsl_foundation::node_wire::NodeWireError> {
     use fsl_foundation::node_wire::{node_key_from_text_with_budget, NodeWireError};
-    budget
-        .work(u64::try_from(bytes.len()).unwrap_or(u64::MAX))
-        .map_err(|_| NodeWireError::Denied)?;
     budget
         .reserve(bytes.len().saturating_mul(2))
         .map_err(|_| NodeWireError::Denied)?;
@@ -587,8 +582,8 @@ pub use conditional_wire::ProbabilityConditional;
 #[cfg(test)]
 #[path = "document/conditional_wire/tests.rs"]
 mod conditional_wire_tests;
-fn poll(cancel: &Cancel) -> Result<(), ProbabilityDocumentError> {
-    poll_cancel(cancel).map_err(Into::into)
+fn poll(exec: &Exec<'_>) -> Result<(), ProbabilityDocumentError> {
+    exec.poll().map_err(ProbabilityDocumentError::Stopped)
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -611,9 +606,9 @@ enum ProfileDispatch {
 fn profile_dispatch(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<ProfileDispatch, ProbabilityDocumentError> {
-    poll(cancel)?;
+    poll(exec)?;
     if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > limits.bytes {
         return Err(exceeded(
             ProbabilityDocumentLimit::Bytes,
@@ -698,9 +693,9 @@ pub(super) fn fair_scheduler_is_fair(
     item: &ObligationIdentity,
     rows: &[(ProbabilityProductKey, crate::ProductAction)],
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<bool, ProbabilityDocumentError> {
-    mdp::fair_scheduler_is_fair(system, claims, item, rows, limits, cancel)
+    mdp::fair_scheduler_is_fair(system, claims, item, rows, limits, exec)
 }
 
 fn canonical<T: Serialize>(value: &T, bytes: u64) -> Result<Vec<u8>, ProbabilityDocumentError> {
@@ -938,23 +933,21 @@ fn ordered(
 fn ratio(
     wire: WireRational,
     bits: u64,
-    meter: &mut filament_exact::Meter,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<Rational, ProbabilityDocumentError> {
-    ratio_checked(wire, bits, meter, cancel, true)
+    ratio_checked(wire, bits, exec, true)
 }
 
 fn reward_ratio(
     wire: WireRational,
     bits: u64,
     reward: bool,
-    meter: &mut filament_exact::Meter,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<Rational, ProbabilityDocumentError> {
     if !reward {
-        return ratio(wire, bits, meter, cancel);
+        return ratio(wire, bits, exec);
     }
-    let value = ratio_checked(wire, bits, meter, cancel, false)?;
+    let value = ratio_checked(wire, bits, exec, false)?;
     if value < rational(0) {
         return Err(ProbabilityDocumentError::Malformed);
     }
@@ -966,10 +959,9 @@ fn reward_ratio(
 fn signed_unit_ratio(
     wire: WireRational,
     bits: u64,
-    meter: &mut filament_exact::Meter,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<Rational, ProbabilityDocumentError> {
-    let value = ratio_checked(wire, bits, meter, cancel, false)?;
+    let value = ratio_checked(wire, bits, exec, false)?;
     if value < rational(-1) || value > rational(1) {
         return Err(ProbabilityDocumentError::Malformed);
     }
@@ -979,8 +971,7 @@ fn signed_unit_ratio(
 fn ratio_checked(
     wire: WireRational,
     bits: u64,
-    meter: &mut filament_exact::Meter,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
     probability: bool,
 ) -> Result<Rational, ProbabilityDocumentError> {
     for (index, text) in [&wire.numerator, &wire.denominator].into_iter().enumerate() {
@@ -1032,8 +1023,7 @@ fn ratio_checked(
             &Rational::from_integer(numerator),
             &Rational::from_integer(denominator),
         ),
-        meter,
-        cancel,
+        exec,
     )?;
     if value.numerator().to_string() != wire.numerator
         || value.denominator().to_string() != wire.denominator
@@ -1049,32 +1039,32 @@ fn ratio_checked(
 pub fn read_probability_certificate(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<ProbabilityCertificateDocument, ProbabilityDocumentError> {
-    let mut meter = filament_exact::Meter::new(limits.accounting).with_cancel(cancel.clone());
-    read_document(bytes, limits, cancel, &mut meter)
+    read_document(bytes, limits, exec)
 }
 
 fn read_document(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    exec: &Exec<'_>,
 ) -> Result<ProbabilityCertificateDocument, ProbabilityDocumentError> {
-    read_document_profile(bytes, limits, cancel, meter, false, None, &mut 0, None)
+    read_document_profile(bytes, limits, exec, false, None, &mut 0, None)
 }
 
 /// Cancellation-aware working-byte budget for the canonical reader.
 struct CancellableReadReservation<'a> {
-    cancel: &'a Cancel,
+    exec: &'a Exec<'a>,
     bound: u64,
     charged: u64,
     refused: Option<u64>,
+    stopped: Option<Box<fsl_foundation::stop_record::StopRecord>>,
 }
 
 impl filament_canonical::Reservation for CancellableReadReservation<'_> {
     fn reserve(&mut self, bytes: usize) -> Result<(), filament_canonical::ReservationDenied> {
-        if self.cancel.poll() {
+        if let Err(record) = self.exec.poll() {
+            self.stopped = Some(record);
             return Err(filament_canonical::ReservationDenied);
         }
         let required = self
@@ -1095,8 +1085,7 @@ impl filament_canonical::Reservation for CancellableReadReservation<'_> {
 fn read_document_profile(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    exec: &Exec<'_>,
     cyclic_mdp: bool,
     fairness: Option<&mut Vec<fairness::Record>>,
     storage: &mut u64,
@@ -1105,8 +1094,7 @@ fn read_document_profile(
     read_document_profile_in_role(
         bytes,
         limits,
-        cancel,
-        meter,
+        exec,
         cyclic_mdp,
         fairness,
         storage,
@@ -1121,8 +1109,7 @@ fn read_document_profile(
 fn read_document_profile_in_role(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    exec: &Exec<'_>,
     cyclic_mdp: bool,
     fairness: Option<&mut Vec<fairness::Record>>,
     storage: &mut u64,
@@ -1130,7 +1117,7 @@ fn read_document_profile_in_role(
     general_activation: bool,
 ) -> Result<ProbabilityCertificateDocument, ProbabilityDocumentError> {
     let allow_fair = fairness.is_some();
-    poll(cancel)?;
+    poll(exec)?;
     if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > limits.bytes {
         return Err(exceeded(
             ProbabilityDocumentLimit::Bytes,
@@ -1140,7 +1127,7 @@ fn read_document_profile_in_role(
     }
     let parsed = if general_activation {
         let mut admission =
-            ProbabilityKeyAdmission::new(meter, storage, limits.storage_bytes, cancel);
+            ProbabilityKeyAdmission::new(exec, storage, limits.storage_bytes);
         admission
             .read_identity(
                 bytes,
@@ -1151,16 +1138,17 @@ fn read_document_profile_in_role(
             .map_err(|error| admission.refusal(error))?
     } else {
         let mut reservation = CancellableReadReservation {
-            cancel,
+            exec,
             bound: limits.storage_bytes,
             charged: 0,
             refused: None,
+            stopped: None,
         };
         match filament_canonical::read_with_reservation(bytes, limits.bytes, &mut reservation) {
             Ok(parsed) => parsed,
             Err(filament_canonical::ReadError::ReservationDenied { .. }) => {
-                if let Some(cause) = cancel.cause() {
-                    return Err(ProbabilityDocumentError::Cancelled(cause));
+                if let Some(record) = reservation.stopped.take() {
+                    return Err(ProbabilityDocumentError::Stopped(record));
                 }
                 return Err(exceeded(
                     ProbabilityDocumentLimit::StorageBytes,
@@ -1173,7 +1161,7 @@ fn read_document_profile_in_role(
     };
     // Catch cancellation requested after the reader's final growth charge
     // and before any decoded document member can be accepted or exposed.
-    poll(cancel)?;
+    poll(exec)?;
     let root = parsed.root();
     let objective = root.get("objective");
     let timed_fair_profile = allow_fair
@@ -1255,7 +1243,7 @@ fn read_document_profile_in_role(
         return Err(ProbabilityDocumentError::MissingMember("ranking"));
     }
     if cyclic_mdp {
-        mdp::member_shapes(&parsed, cancel, meter)?;
+        mdp::member_shapes(&parsed, exec)?;
     }
     let root = parsed.root();
     let rows = [
@@ -1289,16 +1277,10 @@ fn read_document_profile_in_role(
         ))
     ) || timed_fair_profile;
     if fair_profile {
-        let mut admission =
-            ProbabilityKeyAdmission::new(meter, storage, limits.storage_bytes, cancel);
-        filament_exact::IntegerDecimalBudget::work(
-            &mut admission,
-            u64::try_from(bytes.len()).unwrap_or(u64::MAX),
-        )
-        .map_err(|_| admission.refusal(fsl_eval::simulation::model::ModelKeyError::Denied))?;
+        poll(exec)?;
         let shared = std::cell::RefCell::new(writer::Admission::with_used(
             limits.storage_bytes,
-            cancel,
+            exec,
             *storage,
         ));
         let canonical = writer::encode_reserved(&parsed, limits.bytes, &shared)?;
@@ -1405,7 +1387,7 @@ fn read_document_profile_in_role(
     ) || timed_fair_profile
     {
         let destination = fairness.ok_or(ProbabilityDocumentError::Unsupported)?;
-        *destination = fairness::read(&wire.objective.fairness, limits, cancel, meter, storage)?;
+        *destination = fairness::read(&wire.objective.fairness, limits, exec, storage)?;
         if destination.is_empty() {
             return Err(ProbabilityDocumentError::ObjectiveMismatch);
         }
@@ -1434,7 +1416,7 @@ fn read_document_profile_in_role(
     let timed = wire
         .objective
         .timed
-        .map(|timed| read_timed_objective(timed, limits.scalar_bits, meter, cancel))
+        .map(|timed| read_timed_objective(timed, limits.scalar_bits, exec))
         .transpose()?;
     if timed
         .as_ref()
@@ -1463,7 +1445,7 @@ fn read_document_profile_in_role(
                 .map_err(|_| ProbabilityDocumentError::Malformed)?,
             name: filament_exact::Identifier::new(name)
                 .map_err(|_| ProbabilityDocumentError::Malformed)?,
-            unit: unit::read(unit.get().as_bytes(), limits, cancel)?,
+            unit: unit::read(unit.get().as_bytes(), limits, exec)?,
         }),
         (None, None) => None,
         _ => return Err(ProbabilityDocumentError::Malformed),
@@ -1478,8 +1460,7 @@ fn read_document_profile_in_role(
                 activation::decode_profile_key(
                     key,
                     limits,
-                    cancel,
-                    meter,
+                    exec,
                     storage,
                     general_activation,
                     on_each_keys,
@@ -1513,8 +1494,7 @@ fn read_document_profile_in_role(
                 activation::decode_profile_key(
                     key,
                     limits,
-                    cancel,
-                    meter,
+                    exec,
                     storage,
                     general_activation,
                     on_each_keys,
@@ -1532,12 +1512,11 @@ fn read_document_profile_in_role(
     let mut infinity_keys = Vec::new();
     let mut value_keys = Vec::new();
     for row in wire.values {
-        poll(cancel)?;
+        poll(exec)?;
         let state = activation::decode_profile_key(
             &row.state,
             limits,
-            cancel,
-            meter,
+            exec,
             storage,
             general_activation,
             on_each_keys,
@@ -1547,14 +1526,13 @@ fn read_document_profile_in_role(
             WireExpectedValue::Rational(value) => values.push(ExactProbabilityValue {
                 state,
                 value: if signed_unit_profile {
-                    signed_unit_ratio(value, limits.scalar_bits, meter, cancel)?
+                    signed_unit_ratio(value, limits.scalar_bits, exec)?
                 } else {
                     reward_ratio(
                         value,
                         limits.scalar_bits,
                         reward_profile || extended_timed_value_profile,
-                        meter,
-                        cancel,
+                        exec,
                     )?
                 },
             }),
@@ -1580,12 +1558,12 @@ fn read_document_profile_in_role(
     if general_activation {
         for pair in values.windows(2) {
             let mut admission =
-                ProbabilityKeyAdmission::new(meter, storage, limits.storage_bytes, cancel);
+                ProbabilityKeyAdmission::new(exec, storage, limits.storage_bytes);
             let order = {
                 let scope = ModelKeyScope::new(
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
                     &mut admission,
-                    cancel,
+                    exec,
                 );
                 scope.compare(pair[0].state.as_bytes(), pair[1].state.as_bytes())
             };
@@ -1608,7 +1586,7 @@ fn read_document_profile_in_role(
     }
     let mut ranking = Vec::new();
     for row in wire.ranking {
-        poll(cancel)?;
+        poll(exec)?;
         if row.rank > MAX_COUNT {
             return Err(ProbabilityDocumentError::Malformed);
         }
@@ -1616,8 +1594,7 @@ fn read_document_profile_in_role(
             activation::decode_profile_key(
                 &row.state,
                 limits,
-                cancel,
-                meter,
+                exec,
                 storage,
                 general_activation,
                 on_each_keys,
@@ -1635,12 +1612,11 @@ fn read_document_profile_in_role(
     let policy_present = wire.policy.is_some();
     let mut policy = Vec::new();
     for row in wire.policy.unwrap_or_default() {
-        poll(cancel)?;
+        poll(exec)?;
         let state = activation::decode_profile_key(
             &row.state,
             limits,
-            cancel,
-            meter,
+            exec,
             storage,
             general_activation,
             on_each_keys,
@@ -1658,7 +1634,7 @@ fn read_document_profile_in_role(
     }
     ordered(policy.iter().map(|(state, _)| state.clone()))
         .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))?;
-    poll(cancel)?;
+    poll(exec)?;
     Ok(ProbabilityCertificateDocument {
         cyclic_dtmc: general_activation
             || matches!(
@@ -1683,9 +1659,9 @@ fn read_document_profile_in_role(
 pub fn write_probability_certificate(
     document: &ProbabilityCertificateDocument,
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<Vec<u8>, ProbabilityDocumentError> {
-    writer::write(document, limits, cancel)
+    writer::write(document, limits, exec)
 }
 
 /// Write `document` with the already-derived fairness set `fairness` in its
@@ -1700,13 +1676,13 @@ pub fn write_fair_probability_certificate(
     document: &ProbabilityCertificateDocument,
     fairness: &[FairnessRecord],
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<Vec<u8>, ProbabilityDocumentError> {
     if fairness.is_empty() {
         return Err(ProbabilityDocumentError::Malformed);
     }
-    fairness::admit_encoding(fairness, limits, cancel)?;
-    writer::encode_fair_profile(document, limits, cancel, false, false, fairness, &[])
+    fairness::admit_encoding(fairness, limits, exec)?;
+    writer::encode_fair_profile(document, limits, exec, false, false, fairness, &[])
 }
 
 type SubjectGraph = (
@@ -1731,12 +1707,11 @@ fn subject_graph_with_identity(
     claims: &[CheckedProbabilisticClaim],
     item: &ObligationIdentity,
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
     identity: filament_semantic_value::identity_limits::IdentityLimits,
     cyclic_dtmc: bool,
     allow_fair: bool,
     expand: Option<&BTreeSet<ProbabilityProductKey>>,
-    meter: &mut filament_exact::Meter,
     storage: &mut u64,
     control: &super::reward::RewardControl<'_>,
 ) -> Result<SubjectGraph, ProbabilityDocumentError> {
@@ -1744,7 +1719,7 @@ fn subject_graph_with_identity(
     if !super::claims_match_evaluator(system, claims) {
         return Err(ProbabilityDocumentError::IdentityMismatch);
     }
-    let claim = bind_claim(claims, item, cancel)?;
+    let claim = bind_claim(claims, item, exec)?;
     if cyclic_dtmc
         && (!matches!(
             claim.form(),
@@ -1785,7 +1760,7 @@ fn subject_graph_with_identity(
         // The finite-prefix fairness rule presumes an admitted Markov subject.
         // This traversal checks model actions without evaluating the query.
         super::cyclic::enumerate_graph::<filament_checked::model::probabilistic::CheckedPredicate>(
-            system, None, reference, workload, limits, cancel, identity, meter, storage, false,
+            system, None, reference, workload, limits, exec, identity, storage, false,
             false,
         )?;
     }
@@ -1813,7 +1788,7 @@ fn subject_graph_with_identity(
                 &references,
                 workload,
                 limits,
-                cancel,
+                exec,
                 identity,
                 if cyclic_dtmc {
                     super::reward::RewardProfile::CyclicDtmc
@@ -1821,7 +1796,6 @@ fn subject_graph_with_identity(
                     super::reward::RewardProfile::Acyclic
                 },
                 expand,
-                meter,
                 storage,
                 control,
             )
@@ -1842,14 +1816,13 @@ fn subject_graph_with_identity(
                 reference,
                 workload,
                 limits,
-                cancel,
+                exec,
                 identity,
-                meter,
                 storage,
                 &mut |_| Ok(()),
             )
             .and_then(|subject| {
-                let bound = super::cyclic_state::violated_bound(bound, limits, cancel, meter)?;
+                let bound = super::cyclic_state::violated_bound(bound, limits, exec)?;
                 state_event = Some(subject.event);
                 violated = Some((subject.objective, bound));
                 Ok((subject.graph, subject.ranks))
@@ -1871,7 +1844,7 @@ fn subject_graph_with_identity(
                 reference,
                 workload,
                 limits,
-                cancel,
+                exec,
                 true,
                 &mut |failure| {
                     issue = Some(failure);
@@ -1895,9 +1868,8 @@ fn subject_graph_with_identity(
                 &references,
                 workload,
                 limits,
-                cancel,
+                exec,
                 identity,
-                meter,
                 storage,
                 expand,
             )
@@ -1915,9 +1887,8 @@ fn subject_graph_with_identity(
                     &references,
                     workload,
                     limits,
-                    cancel,
+                    exec,
                     identity,
-                    meter,
                     storage,
                     true,
                     true,
@@ -1933,9 +1904,8 @@ fn subject_graph_with_identity(
                     &references,
                     workload,
                     limits,
-                    cancel,
+                    exec,
                     identity,
-                    meter,
                     storage,
                     true,
                     true,
@@ -1965,11 +1935,10 @@ fn subject_graph_with_identity(
                         reference,
                         workload,
                         limits,
-                        cancel,
+                        exec,
                         &mut |failure| {
                             issue = Some(failure);
                         },
-                        meter,
                         storage,
                     )
                 } else {
@@ -1980,7 +1949,7 @@ fn subject_graph_with_identity(
                         reference,
                         workload,
                         limits,
-                        cancel,
+                        exec,
                         &mut |failure| {
                             issue = Some(failure);
                         },
@@ -1993,7 +1962,7 @@ fn subject_graph_with_identity(
     };
     let (graph, bounded_ranks) = enumerated.map_err(|error| match issue {
         Some(issue) => {
-            ProbabilityDocumentError::Build(Box::new(issue)).retain_reference_output(system, cancel)
+            ProbabilityDocumentError::Build(Box::new(issue)).retain_reference_output(system, exec.bounds().cancel())
         }
         None => match error {
             ProbabilityDocumentError::Graph(ExactProbabilityGraphError::LimitReached) => {
@@ -2016,7 +1985,7 @@ fn subject_graph_with_identity(
         },
     })?;
     if reward.is_none() && !cyclic_dtmc {
-        topological_order(&graph, cancel)?;
+        topological_order(&graph, exec)?;
     }
     let (objective, bound) =
         violated.unwrap_or_else(|| (claim_objective(claim.scheduler(), bound), bound.clone()));
@@ -2067,7 +2036,7 @@ pub(crate) fn check_probability_certificate_document(
     item: &ObligationIdentity,
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     check_probability_certificate_document_as(
         system,
@@ -2076,7 +2045,7 @@ pub(crate) fn check_probability_certificate_document(
         bytes,
         CertificateRole::Claim,
         limits,
-        cancel,
+        exec,
     )
 }
 
@@ -2093,7 +2062,7 @@ pub(crate) fn check_probability_certificate_document_as(
     bytes: &[u8],
     role: CertificateRole,
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     check_document_with_control(
         system,
@@ -2102,37 +2071,9 @@ pub(crate) fn check_probability_certificate_document_as(
         bytes,
         role,
         limits,
-        cancel,
-        &super::reward::RewardControl::new(cancel),
-        &fairness::Control::new(cancel),
-        None,
-    )
-}
-
-/// Check a document while debiting the item's shared work allowance.
-#[implements("FR-203-AC-30")]
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn check_probability_certificate_document_as_with_work_scope(
-    system: &ModelSystem<'_>,
-    claims: &[CheckedProbabilisticClaim],
-    item: &ObligationIdentity,
-    bytes: &[u8],
-    role: CertificateRole,
-    limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    work: &filament_exact::WorkScope,
-) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
-    check_document_with_control(
-        system,
-        claims,
-        item,
-        bytes,
-        role,
-        limits,
-        cancel,
-        &super::reward::RewardControl::new(cancel),
-        &fairness::Control::new(cancel),
-        Some(work),
+        exec,
+        &super::reward::RewardControl::new(exec),
+        &fairness::Control::new(exec),
     )
 }
 
@@ -2151,10 +2092,9 @@ pub(crate) fn check_timed_chain_refutation(
     item: &ObligationIdentity,
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
+    exec: &Exec<'_>,
 ) -> Result<Rational, ProbabilityDocumentError> {
-    timed::check_chain_refutation(system, claims, item, bytes, limits, cancel, work)
+    timed::check_chain_refutation(system, claims, item, bytes, limits, exec)
 }
 
 /// [`check_timed_chain_refutation`], returning the checker's acceptance as the
@@ -2169,10 +2109,9 @@ pub(crate) fn reproduce_timed_chain_refutation(
     item: &ObligationIdentity,
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
+    exec: &Exec<'_>,
 ) -> Result<ReproducedTimedChain, ProbabilityDocumentError> {
-    check_timed_chain_refutation(system, claims, item, bytes, limits, cancel, work)
+    check_timed_chain_refutation(system, claims, item, bytes, limits, exec)
         .map(|value| ReproducedTimedChain::new(item.clone(), value))
 }
 
@@ -2185,10 +2124,10 @@ pub(crate) fn check_cyclic_reward_probability_certificate_observing(
     item: &ObligationIdentity,
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
     observe: &mut dyn FnMut(super::reward::RewardProbabilityPhase),
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
-    let control = super::reward::RewardControl::observing(cancel, observe);
+    let control = super::reward::RewardControl::observing(exec, observe);
     check_document_with_control(
         system,
         claims,
@@ -2196,10 +2135,9 @@ pub(crate) fn check_cyclic_reward_probability_certificate_observing(
         bytes,
         CertificateRole::Claim,
         limits,
-        cancel,
+        exec,
         &control,
-        &fairness::Control::new(cancel),
-        None,
+        &fairness::Control::new(exec),
     )
 }
 
@@ -2212,10 +2150,10 @@ pub(crate) fn check_bounded_fair_probability_certificate_observing(
     item: &ObligationIdentity,
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
     observe: &mut dyn FnMut(BoundedFairProbabilityPhase),
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
-    let control = fairness::Control::observing(cancel, observe);
+    let control = fairness::Control::observing(exec, observe);
     check_document_with_control(
         system,
         claims,
@@ -2223,10 +2161,9 @@ pub(crate) fn check_bounded_fair_probability_certificate_observing(
         bytes,
         CertificateRole::Claim,
         limits,
-        cancel,
-        &super::reward::RewardControl::new(cancel),
+        exec,
+        &super::reward::RewardControl::new(exec),
         &control,
-        None,
     )
 }
 
@@ -2240,12 +2177,11 @@ fn check_document_with_control(
     bytes: &[u8],
     role: CertificateRole,
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
     control: &super::reward::RewardControl<'_>,
     fair_control: &fairness::Control<'_>,
-    work: Option<&filament_exact::WorkScope>,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
-    let bound = match value_bounds::unwrap(bytes, limits, cancel) {
+    let bound = match value_bounds::unwrap(bytes, limits, exec) {
         Ok(bound) => bound,
         Err(error) => return document_admission_error(error),
     };
@@ -2265,10 +2201,9 @@ fn check_document_with_control(
         bound.as_ref().map_or(bytes, |bound| bound.exact.as_slice()),
         offer,
         limits,
-        cancel,
+        exec,
         control,
         fair_control,
-        work,
     )?;
     if let ExactProbabilityCertificateCheck::Accepted(accepted) = &mut check {
         if offer.side.is_some() {
@@ -2276,11 +2211,11 @@ fn check_document_with_control(
             accepted.bound = offer.side.map(Into::into);
         }
     }
-    check = super::initial_roots::retain(check, system, claims, item, limits, cancel, work)?;
+    check = super::initial_roots::retain(check, system, claims, item, limits, exec)?;
     if let ExactProbabilityCertificateCheck::Accepted(accepted) = &mut check {
         if let Some(bound) = &mut accepted.bound {
             let roots =
-                super::initial_roots::model_roots(system, claims, item, limits, cancel, work)?;
+                super::initial_roots::model_roots(system, claims, item, limits, exec)?;
             bound.settlement = Some(super::CheckedBoundSettlement {
                 role,
                 identity: item.clone(),
@@ -2343,18 +2278,17 @@ fn check_document_bytes(
     bytes: &[u8],
     offer: Offer<'_>,
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
     control: &super::reward::RewardControl<'_>,
     fair_control: &fairness::Control<'_>,
-    work: Option<&filament_exact::WorkScope>,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     let bound_side = offer.side;
-    let dispatch = profile_dispatch(bytes, limits, cancel)?;
+    let dispatch = profile_dispatch(bytes, limits, exec)?;
     if dispatch == ProfileDispatch::GeneralLongRun {
         if offer.policy.is_some() || offer.side.is_some() {
             return document_admission_error(ProbabilityDocumentError::MalformedMember("policy"));
         }
-        return general_long_run::check(system, claims, item, bytes, limits, cancel, work);
+        return general_long_run::check(system, claims, item, bytes, limits, exec);
     }
     // Only a cyclic MDP base resolves hints against its existential choices.
     if offer.policy.is_some()
@@ -2368,14 +2302,14 @@ fn check_document_bytes(
     // FR-201 "Instancing outcomes": the certificate is read and its identity
     // compared first; the instancing outcomes follow, before the claim's form
     // is admitted or its kind compared with the certificate's.
-    let identity = match certificate_identity(bytes, limits, cancel) {
+    let identity = match certificate_identity(bytes, limits, exec) {
         Ok(identity) => identity,
         Err(error) => return document_admission_error(error),
     };
     if identity != *item || !super::claims_match_evaluator(system, claims) {
         return Err(ProbabilityDocumentError::IdentityMismatch);
     }
-    if let Some(outcome) = instancing_outcome(system, bind_claim(claims, item, cancel)?)? {
+    if let Some(outcome) = instancing_outcome(system, bind_claim(claims, item, exec)?)? {
         return Ok(outcome);
     }
     match dispatch {
@@ -2390,8 +2324,7 @@ fn check_document_bytes(
                     bound_side,
                     role: offer.role,
                     limits,
-                    cancel,
-                    work,
+                    exec,
                 },
             );
         }
@@ -2403,32 +2336,31 @@ fn check_document_bytes(
                 bytes,
                 offer.relation(),
                 limits,
-                cancel,
-                work,
+                exec,
             );
         }
         ProfileDispatch::ResetLongRun => {
-            return reset_long_run::check(system, claims, item, bytes, limits, cancel, work);
+            return reset_long_run::check(system, claims, item, bytes, limits, exec);
         }
         ProfileDispatch::GeneralLongRun => {
-            return general_long_run::check(system, claims, item, bytes, limits, cancel, work);
+            return general_long_run::check(system, claims, item, bytes, limits, exec);
         }
         ProfileDispatch::OnEach => {
-            return instances::check(system, claims, item, bytes, limits, cancel, work)
+            return instances::check(system, claims, item, bytes, limits, exec)
                 .or_else(document_admission_error);
         }
         ProfileDispatch::OnEachWindow => {
             return instances::check_timed_windows(
-                system, claims, item, bytes, limits, cancel, work,
+                system, claims, item, bytes, limits, exec,
             )
             .or_else(document_admission_error);
         }
         ProfileDispatch::LongRun => {
-            return long_run::check(system, claims, item, bytes, limits, cancel, work);
+            return long_run::check(system, claims, item, bytes, limits, exec);
         }
         ProfileDispatch::CyclicMdp | ProfileDispatch::CyclicMdpReward => {
             return mdp::check_with_reward_control(
-                system, claims, item, bytes, offer, limits, cancel, control, work,
+                system, claims, item, bytes, offer, limits, exec, control,
             );
         }
         ProfileDispatch::FairMdp => {
@@ -2441,19 +2373,17 @@ fn check_document_bytes(
                     offer,
                     mdp::ValueBoundControl {
                         limits,
-                        cancel,
+                        exec,
                         reward: control,
-                        work,
                     },
                 );
             }
             return mdp::check_with_reward_control(
-                system, claims, item, bytes, offer, limits, cancel, control, work,
+                system, claims, item, bytes, offer, limits, exec, control,
             );
         }
         ProfileDispatch::Exact | ProfileDispatch::BoundedFair => {}
     }
-    let mut meter = limits.accounting_meter_in_scope(cancel, work);
     fair_control.phase(fairness::BoundedFairProbabilityPhase::Intake)?;
     let mut fairness_records = Vec::new();
     let mut positive_infinity_values = Vec::new();
@@ -2461,8 +2391,7 @@ fn check_document_bytes(
     let document = match read_document_profile(
         bytes,
         limits,
-        cancel,
-        &mut meter,
+        exec,
         false,
         Some(&mut fairness_records),
         &mut storage,
@@ -2474,7 +2403,7 @@ fn check_document_bytes(
     if &document.identity != item {
         return Err(ProbabilityDocumentError::IdentityMismatch);
     }
-    let claim = bind_claim(claims, item, cancel)?;
+    let claim = bind_claim(claims, item, exec)?;
     if fairness_records.is_empty() != claim.fairness().is_empty() {
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     }
@@ -2483,8 +2412,7 @@ fn check_document_bytes(
             system,
             claim,
             limits,
-            cancel,
-            &mut meter,
+            exec,
             &mut storage,
             fair_control,
         )?;
@@ -2492,8 +2420,7 @@ fn check_document_bytes(
             &expected,
             &fairness_records,
             limits,
-            cancel,
-            &mut meter,
+            exec,
             &mut storage,
         )? {
             return Err(ProbabilityDocumentError::ObjectiveMismatch);
@@ -2513,7 +2440,7 @@ fn check_document_bytes(
             claims,
             item,
             limits,
-            cancel,
+            exec,
             document.cyclic_dtmc,
             &document.values,
             &document.targets,
@@ -2522,7 +2449,6 @@ fn check_document_bytes(
                 bound,
                 bound.saturating_add(1),
             ),
-            &mut meter,
             &mut storage,
             control,
         );
@@ -2538,8 +2464,7 @@ fn check_document_bytes(
                 ..
             }) if cyclic_reward => {
                 // Working storage holds what is retained, so the discarded named
-                // graph is released; the work meter only accumulates, and the
-                // work the named attempt spent stays charged.
+                // graph is released.
                 storage = before_named;
                 explored = false;
             }
@@ -2553,12 +2478,11 @@ fn check_document_bytes(
             claims,
             item,
             limits,
-            cancel,
+            exec,
             filament_semantic_value::identity_limits::IdentityLimits::default(),
             document.cyclic_dtmc,
             !fairness_records.is_empty(),
             None,
-            &mut meter,
             &mut storage,
             control,
         )?,
@@ -2610,8 +2534,7 @@ fn check_document_bytes(
             &ranks,
             bytes,
             limits,
-            cancel,
-            &mut meter,
+            exec,
             control,
         );
     }
@@ -2619,8 +2542,7 @@ fn check_document_bytes(
         &graph,
         &document.values,
         limits,
-        cancel,
-        &mut meter,
+        exec,
         &mut storage,
     )? {
         return Ok(ExactProbabilityCertificateCheck::Rejected(
@@ -2637,7 +2559,7 @@ fn check_document_bytes(
     let (values, named, partial) = match certificate_values(
         &graph,
         &certificate,
-        cancel,
+        exec,
         bound_side == Some(SubsystemBoundKind::Lower),
     )? {
         CertificateValues::Complete(values) => {
@@ -2694,7 +2616,7 @@ fn check_document_bytes(
             .iter()
             .filter(|(key, _)| !partial || named.contains(*key))
         {
-            poll(cancel)?;
+            poll(exec)?;
             if ranks.get(key) != Some(actual) {
                 return Ok(rejected(
                     ProbabilityCertificateRule::RankBroken,
@@ -2720,7 +2642,7 @@ fn check_document_bytes(
         .iter()
         .filter(|(key, _)| progress_checked && (!partial || named.contains(*key)))
     {
-        poll(cancel)?;
+        poll(exec)?;
         if partial && values.get(key).is_some_and(|value| *value == rational(0)) {
             continue;
         }
@@ -2733,8 +2655,7 @@ fn check_document_bytes(
                 &ranks,
                 partial.then_some(&named),
                 None,
-                &mut meter,
-                cancel,
+                exec,
             )?;
             if !progress {
                 return Ok(rejected(
@@ -2776,8 +2697,7 @@ fn check_document_bytes(
         named: &named,
         reward: reward.as_ref(),
         limits,
-        cancel,
-        meter: &mut meter,
+        exec,
         control,
     })?;
     if document.cyclic_dtmc && event.is_some() {
@@ -2786,12 +2706,12 @@ fn check_document_bytes(
             _ => return Err(ProbabilityDocumentError::Unsupported),
         };
         check =
-            super::cyclic_state::claim_acceptance(check, claim_bound, limits, cancel, &mut meter)?;
+            super::cyclic_state::claim_acceptance(check, claim_bound, limits, exec)?;
     }
     if let ExactProbabilityCertificateCheck::Accepted(accepted) = &mut check {
         accepted.document = Some(bytes.into());
     }
-    poll(cancel)?;
+    poll(exec)?;
     Ok(check)
 }
 
@@ -2809,15 +2729,14 @@ fn reward_rank_progress(
     ranks: &BTreeMap<ProbabilityProductKey, u64>,
     named: Option<&BTreeSet<ProbabilityProductKey>>,
     infinite: Option<&BTreeSet<ProbabilityProductKey>>,
-    meter: &mut filament_exact::Meter,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<bool, ProbabilityDocumentError> {
     if state.terminal == Some(true) {
         return Ok(rank == 0);
     }
     let mut progress = false;
     for edge in state.choices.iter().flatten() {
-        super::reward::visit(cancel, meter)?;
+        super::reward::visit(exec)?;
         // A partial lower may progress through an omitted state; an exact
         // finite row must progress within the independently finite region.
         let omitted = named.is_some_and(|named| !named.contains(&edge.target));
@@ -2882,8 +2801,7 @@ fn action_sum(
     values: &BTreeMap<ProbabilityProductKey, Rational>,
     reward: Option<&super::reward::RewardGraph>,
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    exec: &Exec<'_>,
     control: &super::reward::RewardControl<'_>,
 ) -> Result<Rational, ProbabilityDocumentError> {
     let mut sum = rational(0);
@@ -2907,8 +2825,7 @@ fn action_sum(
             check_scalar(cost, limits)?;
             arithmetic(
                 filament_exact::RationalArithmetic::Add(cost, next),
-                meter,
-                cancel,
+                exec,
             )?
         } else {
             next.clone()
@@ -2916,19 +2833,16 @@ fn action_sum(
         check_scalar(&next, limits)?;
         let product = arithmetic(
             filament_exact::RationalArithmetic::Multiply(&edge.probability, &next),
-            meter,
-            cancel,
+            exec,
         )?;
         check_scalar(&product, limits)?;
         mass = arithmetic(
             filament_exact::RationalArithmetic::Add(&mass, &edge.probability),
-            meter,
-            cancel,
+            exec,
         )?;
         sum = arithmetic(
             filament_exact::RationalArithmetic::Add(&sum, &product),
-            meter,
-            cancel,
+            exec,
         )?;
         check_scalar(&mass, limits)?;
         check_scalar(&sum, limits)?;
@@ -2953,8 +2867,7 @@ fn check_dtmc_expected_reward_exact(
     ranks: &BTreeMap<ProbabilityProductKey, u64>,
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    exec: &Exec<'_>,
     control: &super::reward::RewardControl<'_>,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     if ranks.len() != graph.states.len() || ranks.keys().any(|key| !graph.states.contains_key(key))
@@ -2971,7 +2884,7 @@ fn check_dtmc_expected_reward_exact(
     let mut reverse = vec![Vec::new(); keys.len()];
     let mut positive_reward_in_closed_states = vec![false; keys.len()];
     for (source, key) in keys.iter().enumerate() {
-        super::reward::visit(cancel, meter)?;
+        super::reward::visit(exec)?;
         let state = graph
             .states
             .get(key)
@@ -2981,7 +2894,7 @@ fn check_dtmc_expected_reward_exact(
         }
         if let Some(choice) = state.choices.first() {
             for (edge_index, edge) in choice.iter().enumerate() {
-                super::reward::visit(cancel, meter)?;
+                super::reward::visit(exec)?;
                 if edge.probability <= rational(0) {
                     continue;
                 }
@@ -3000,7 +2913,7 @@ fn check_dtmc_expected_reward_exact(
             }
         }
     }
-    let mut tick = |_| super::reward::visit(cancel, meter);
+    let mut tick = |_| super::reward::visit(exec);
     let (_, components, closed) = bottom_components(&edges, &reverse, &mut tick)?;
     let mut infinite = BTreeSet::new();
     for (component_index, component) in components.iter().enumerate() {
@@ -3022,7 +2935,7 @@ fn check_dtmc_expected_reward_exact(
     }
     let mut pending = infinite.iter().cloned().collect::<VecDeque<_>>();
     while let Some(target) = pending.pop_front() {
-        super::reward::visit(cancel, meter)?;
+        super::reward::visit(exec)?;
         let target_index = *indices
             .get(&target)
             .ok_or(ProbabilityDocumentError::Malformed)?;
@@ -3041,7 +2954,7 @@ fn check_dtmc_expected_reward_exact(
     let markers = infinity_rows.iter().cloned().collect::<BTreeSet<_>>();
     let mut values = BTreeMap::new();
     for row in finite_rows {
-        super::reward::visit(cancel, meter)?;
+        super::reward::visit(exec)?;
         let graph_contains = graph.states.contains_key(&row.state);
         let negative = row.value < rational(0);
         let duplicate = values.contains_key(&row.state);
@@ -3052,7 +2965,7 @@ fn check_dtmc_expected_reward_exact(
         check_scalar(&row.value, limits)?;
     }
     for key in &keys {
-        super::reward::visit(cancel, meter)?;
+        super::reward::visit(exec)?;
         if infinite.contains(key) != markers.contains(key) {
             return Ok(rejected(
                 ProbabilityCertificateRule::InequalityFails,
@@ -3071,14 +2984,14 @@ fn check_dtmc_expected_reward_exact(
 
     for (key, state) in &graph.states {
         control.phase(super::reward::RewardProbabilityPhase::Ranks)?;
-        super::reward::visit(cancel, meter)?;
+        super::reward::visit(exec)?;
         let rank = ranks.get(key).ok_or(ProbabilityDocumentError::Malformed)?;
         if infinite.contains(key) {
             continue;
         }
         control.phase(super::reward::RewardProbabilityPhase::Progress)?;
-        super::reward::visit(cancel, meter)?;
-        if !reward_rank_progress(state, *rank, ranks, None, Some(&infinite), meter, cancel)? {
+        super::reward::visit(exec)?;
+        if !reward_rank_progress(state, *rank, ranks, None, Some(&infinite), exec)? {
             return Ok(rejected(
                 ProbabilityCertificateRule::RankBroken,
                 key.clone(),
@@ -3088,7 +3001,7 @@ fn check_dtmc_expected_reward_exact(
 
     for (key, state) in &graph.states {
         control.phase(super::reward::RewardProbabilityPhase::Arithmetic)?;
-        super::reward::visit(cancel, meter)?;
+        super::reward::visit(exec)?;
         if infinite.contains(key) {
             continue;
         }
@@ -3102,7 +3015,7 @@ fn check_dtmc_expected_reward_exact(
                 .ok_or(ProbabilityDocumentError::Malformed)?;
             let mut sum = rational(0);
             for (edge_index, edge) in choice.iter().enumerate() {
-                super::reward::visit(cancel, meter)?;
+                super::reward::visit(exec)?;
                 if edge.probability == rational(0) {
                     continue;
                 }
@@ -3126,8 +3039,7 @@ fn check_dtmc_expected_reward_exact(
                         &sum,
                         &edge.probability.mul(&cost.add(continuation)),
                     ),
-                    meter,
-                    cancel,
+                    exec,
                 )?;
             }
             sum
@@ -3190,7 +3102,7 @@ fn check_dtmc_expected_reward_exact(
             },
         ));
     }
-    let mut check = check_threshold_at(&root, &values, bound, true, limits, cancel)?;
+    let mut check = check_threshold_at(&root, &values, bound, true, limits, exec)?;
     if let ExactProbabilityCertificateCheck::Accepted(accepted) = &mut check {
         accepted.document = Some(bytes.into());
     }
@@ -3206,8 +3118,7 @@ struct EqualityCheck<'a, 'control> {
     named: &'a BTreeSet<ProbabilityProductKey>,
     reward: Option<&'a super::reward::RewardGraph>,
     limits: ProbabilityDocumentLimits,
-    cancel: &'a Cancel,
-    meter: &'a mut filament_exact::Meter,
+    exec: &'a Exec<'a>,
     control: &'a super::reward::RewardControl<'control>,
 }
 
@@ -3223,12 +3134,11 @@ fn check_document_equalities(
         named,
         reward,
         limits,
-        cancel,
-        meter,
+        exec,
         control,
     } = input;
     for (key, state) in &graph.states {
-        poll(cancel)?;
+        poll(exec)?;
         if !named.contains(key) {
             continue;
         }
@@ -3251,8 +3161,7 @@ fn check_document_equalities(
                         values,
                         reward,
                         limits,
-                        cancel,
-                        meter,
+                        exec,
                         control,
                     )?;
                     expected = Some(match expected {
@@ -3289,7 +3198,7 @@ fn check_document_equalities(
         bound,
         relation.tests_threshold(),
         limits,
-        cancel,
+        exec,
     )
 }
 
@@ -3300,10 +3209,10 @@ fn check_threshold(
     bound: &Bound,
     check_bound: bool,
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
-    let root = super::initial_roots::least_favourable(graph, values, bound, cancel)?;
-    check_threshold_at(root, values, bound, check_bound, limits, cancel)
+    let root = super::initial_roots::least_favourable(graph, values, bound, exec)?;
+    check_threshold_at(root, values, bound, check_bound, limits, exec)
 }
 
 pub(super) fn check_threshold_at(
@@ -3312,7 +3221,7 @@ pub(super) fn check_threshold_at(
     bound: &Bound,
     check_bound: bool,
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     let initial = values
         .get(initial_key)
@@ -3332,7 +3241,7 @@ pub(super) fn check_threshold_at(
             initial_key.clone(),
         ));
     }
-    poll(cancel)?;
+    poll(exec)?;
     Ok(ExactProbabilityCertificateCheck::Accepted(
         Box::new(ExactProbabilityAcceptance {
             initial_values: None,
@@ -3359,19 +3268,23 @@ pub(super) fn check_threshold_at(
 
 pub(super) fn arithmetic(
     operation: filament_exact::RationalArithmetic<'_>,
-    meter: &mut filament_exact::Meter,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<Rational, ProbabilityDocumentError> {
-    poll(cancel)?;
-    match filament_exact::evaluate_rational_arithmetic(operation, None, meter) {
+    poll(exec)?;
+    match filament_exact::evaluate_rational_arithmetic(
+        operation,
+        None,
+        exec.bounds(),
+        exec.storage().budget(),
+    ) {
         filament_exact::Outcome::Completed(value) => Ok(value),
-        filament_exact::Outcome::Incomplete(incomplete) => match cancel.tripped() {
-            Some(cause) => Err(ProbabilityDocumentError::Cancelled(cause)),
-            None => Err(ProbabilityDocumentError::Accounting(Box::new(incomplete))),
+        filament_exact::Outcome::Stopped(stop) => match exec.stop_record(stop) {
+            Ok(record) => Err(ProbabilityDocumentError::Stopped(record)),
+            Err(fsl_foundation::stop_record::NotAStop(filament_exact::Stop::Physical(_))) => {
+                Err(ProbabilityDocumentError::KeySizeOverflow)
+            }
+            Err(fsl_foundation::stop_record::NotAStop(_)) => Err(ProbabilityDocumentError::Malformed),
         },
-        filament_exact::Outcome::Undefined(_) | filament_exact::Outcome::Refused(_) => {
-            Err(ProbabilityDocumentError::Malformed)
-        }
     }
 }
 
@@ -3380,44 +3293,42 @@ pub(super) fn arithmetic(
 pub(super) fn certificate_identity(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<ObligationIdentity, ProbabilityDocumentError> {
     // A proof-role bound document names its claim by its base document's identity.
-    let unwrapped = value_bounds::unwrap(bytes, limits, cancel)?;
+    let unwrapped = value_bounds::unwrap(bytes, limits, exec)?;
     let bytes = unwrapped
         .as_ref()
         .map_or(bytes, |bound| bound.exact.as_slice());
-    if profile_dispatch(bytes, limits, cancel)? == ProfileDispatch::Measure {
-        return measure::identity(bytes, limits, cancel);
+    if profile_dispatch(bytes, limits, exec)? == ProfileDispatch::Measure {
+        return measure::identity(bytes, limits, exec);
     }
-    if profile_dispatch(bytes, limits, cancel)? == ProfileDispatch::OnEach {
-        return instances::identity(bytes, limits, cancel);
+    if profile_dispatch(bytes, limits, exec)? == ProfileDispatch::OnEach {
+        return instances::identity(bytes, limits, exec);
     }
-    if profile_dispatch(bytes, limits, cancel)? == ProfileDispatch::OnEachWindow {
-        return instances::timed_window_identity(bytes, limits, cancel);
+    if profile_dispatch(bytes, limits, exec)? == ProfileDispatch::OnEachWindow {
+        return instances::timed_window_identity(bytes, limits, exec);
     }
-    if profile_dispatch(bytes, limits, cancel)? == ProfileDispatch::LongRun {
-        return long_run::certificate_identity(bytes, limits, cancel);
+    if profile_dispatch(bytes, limits, exec)? == ProfileDispatch::LongRun {
+        return long_run::certificate_identity(bytes, limits, exec);
     }
-    if profile_dispatch(bytes, limits, cancel)? == ProfileDispatch::ResetLongRun {
+    if profile_dispatch(bytes, limits, exec)? == ProfileDispatch::ResetLongRun {
         return Ok(reset_long_run::read_reset_long_run_probability_certificate(
-            bytes, limits, cancel,
+            bytes, limits, exec,
         )?
         .certificate
         .identity);
     }
-    if profile_dispatch(bytes, limits, cancel)? == ProfileDispatch::GeneralLongRun {
-        let mut meter = limits.accounting_meter(cancel);
+    if profile_dispatch(bytes, limits, exec)? == ProfileDispatch::GeneralLongRun {
         let mut storage = 0;
         return general_long_run::identity_with_budget(
             bytes,
             limits,
-            cancel,
-            &mut meter,
+            exec,
             &mut storage,
         );
     }
-    Ok(read_probability_proof_document(bytes, limits, cancel)?
+    Ok(read_probability_proof_document(bytes, limits, exec)?
         .document()
         .identity
         .clone())
@@ -3426,6 +3337,7 @@ pub(super) fn certificate_identity(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use filament_exact::{Cancel, CancelCause};
     use ix_trace_rs::trace;
 
     #[trace("TC-636", "FR-282-AC-21")]
@@ -3451,10 +3363,12 @@ mod tests {
         });
         slot.set(cancel.clone())
             .expect("the cancellation handle is initialized once");
+        let cancel_root = crate::exec_fixture::Root::with_cancel(&cancel);
+        let exec = cancel_root.exec();
 
         assert!(matches!(
-            read_probability_certificate(&bytes(), limits(), &cancel),
-            Err(ProbabilityDocumentError::Cancelled(CancelCause::Requested))
+            read_probability_certificate(&bytes(), limits(), &exec),
+            Err(ProbabilityDocumentError::Stopped(_))
         ));
         assert_eq!(polls.load(Ordering::Relaxed), 3);
     }
@@ -3462,21 +3376,22 @@ mod tests {
     #[trace("TC-636", "FR-201-AC-25", "FR-282-AC-19")]
     #[test]
     fn cyclic_profile_roundtrip_retains_its_explicit_selection() {
-        let cancel = Cancel::new();
+        let cancel_root = crate::exec_fixture::Root::new();
+        let exec = cancel_root.exec();
         let mut cyclic = document();
         cyclic.cyclic_dtmc = true;
-        let bytes = write_probability_certificate(&cyclic, limits(), &cancel).unwrap();
-        let decoded = read_probability_certificate(&bytes, limits(), &cancel).unwrap();
+        let bytes = write_probability_certificate(&cyclic, limits(), &exec).unwrap();
+        let decoded = read_probability_certificate(&bytes, limits(), &exec).unwrap();
         assert_eq!(decoded, cyclic);
         assert_eq!(
-            write_probability_certificate(&decoded, limits(), &cancel).unwrap(),
+            write_probability_certificate(&decoded, limits(), &exec).unwrap(),
             bytes
         );
         let old = document();
-        let old_bytes = write_probability_certificate(&old, limits(), &cancel).unwrap();
+        let old_bytes = write_probability_certificate(&old, limits(), &exec).unwrap();
         assert_ne!(old_bytes, bytes);
         assert!(
-            !read_probability_certificate(&old_bytes, limits(), &cancel)
+            !read_probability_certificate(&old_bytes, limits(), &exec)
                 .unwrap()
                 .cyclic_dtmc
         );
@@ -3486,9 +3401,10 @@ mod tests {
     #[test]
     fn reward_codec_preserves_large_values_and_closed_objective_without_changing_probability_codec()
     {
-        let cancel = Cancel::new();
+        let cancel_root = crate::exec_fixture::Root::new();
+        let exec = cancel_root.exec();
         let original = document();
-        let probability = write_probability_certificate(&original, limits(), &cancel).unwrap();
+        let probability = write_probability_certificate(&original, limits(), &exec).unwrap();
         let mut reward = original.clone();
         reward.reward = Some(ProbabilityRewardObjective {
             model: reward.identity.node().clone(),
@@ -3496,11 +3412,11 @@ mod tests {
             unit: None,
         });
         reward.values[0].value = rational(4);
-        let bytes = write_probability_certificate(&reward, limits(), &cancel).unwrap();
-        let read = read_probability_certificate(&bytes, limits(), &cancel).unwrap();
+        let bytes = write_probability_certificate(&reward, limits(), &exec).unwrap();
+        let read = read_probability_certificate(&bytes, limits(), &exec).unwrap();
         assert_eq!(read, reward);
         assert_eq!(
-            write_probability_certificate(&read, limits(), &cancel).unwrap(),
+            write_probability_certificate(&read, limits(), &exec).unwrap(),
             bytes
         );
         let mut wire: Value = serde_json::from_slice(&bytes).unwrap();
@@ -3509,18 +3425,18 @@ mod tests {
         wire["objective"]["event"] = json!("until");
         let mixed = serde_json::to_vec(&wire).unwrap();
         assert!(matches!(
-            read_probability_certificate(&mixed, limits(), &cancel),
+            read_probability_certificate(&mixed, limits(), &exec),
             Err(ProbabilityDocumentError::Malformed)
         ));
         wire["objective"].as_object_mut().unwrap().remove("event");
         wire["objective"].as_object_mut().unwrap().remove("unit");
         let missing = serde_json::to_vec(&wire).unwrap();
         assert!(matches!(
-            read_probability_certificate(&missing, limits(), &cancel),
+            read_probability_certificate(&missing, limits(), &exec),
             Err(ProbabilityDocumentError::Malformed)
         ));
         assert_eq!(
-            write_probability_certificate(&original, limits(), &cancel).unwrap(),
+            write_probability_certificate(&original, limits(), &exec).unwrap(),
             probability
         );
     }
@@ -3532,7 +3448,6 @@ mod tests {
             states: 100,
             edges: 100,
             scalar_bits: 128,
-            accounting: crate::AccountingLimits::default().0,
         }
     }
 
@@ -3580,7 +3495,8 @@ mod tests {
     #[trace("TC-636", "FR-201-AC-21", "FR-201-AC-22")]
     #[test]
     fn reward_unit_descriptors_use_bounded_input_depth_parsing() {
-        let cancel = Cancel::new();
+        let cancel_root = crate::exec_fixture::Root::new();
+        let exec = cancel_root.exec();
         let mut reward = document();
         let mut node = reward.identity.node().clone();
         for _ in 0..256 {
@@ -3601,9 +3517,9 @@ mod tests {
                 name: filament_exact::Identifier::new("cost").unwrap(),
                 unit: Some(unit),
             });
-            let bytes = write_probability_certificate(&reward, limits(), &cancel).unwrap();
+            let bytes = write_probability_certificate(&reward, limits(), &exec).unwrap();
             assert_eq!(
-                read_probability_certificate(&bytes, limits(), &cancel).unwrap(),
+                read_probability_certificate(&bytes, limits(), &exec).unwrap(),
                 reward
             );
         }
@@ -3643,7 +3559,7 @@ mod tests {
             form: TimedProbabilityForm::ElapsedQuantile,
             chain: None,
         });
-        let bytes = writer::encode_profile(&original, limits(), &Cancel::new(), false)
+        let bytes = writer::encode_profile(&original, limits(), &crate::exec_fixture::Root::new().exec(), false)
             .expect("encodes the nonempty-target document without vacuity");
         let wire: Value = serde_json::from_slice(&bytes).expect("wire document");
         assert_eq!(wire["kind"], "exact");
@@ -3709,7 +3625,7 @@ mod tests {
                     bytes: limits().bytes,
                     storage_bytes: limits().storage_bytes,
                 },
-                &Cancel::new(),
+                &crate::exec_fixture::Root::new().exec(),
                 &mut 0,
             )
             .unwrap();
@@ -3819,7 +3735,7 @@ mod tests {
         model_state_product_key(None, &bytes).unwrap()
     }
     fn bytes() -> Vec<u8> {
-        write_probability_certificate(&document(), limits(), &Cancel::new()).unwrap()
+        write_probability_certificate(&document(), limits(), &crate::exec_fixture::Root::new().exec()).unwrap()
     }
     fn mutate(change: impl FnOnce(&mut Value)) -> Vec<u8> {
         let mut value: Value = serde_json::from_slice(&bytes()).unwrap();
@@ -3836,12 +3752,12 @@ mod tests {
             Some(crate::ModelIdentity::new("model".to_owned())),
             0,
         );
-        let bytes = write_probability_certificate(&original, limits(), &Cancel::new()).unwrap();
+        let bytes = write_probability_certificate(&original, limits(), &crate::exec_fixture::Root::new().exec()).unwrap();
         assert_backend_provider_schema(&bytes);
-        let read = read_probability_certificate(&bytes, limits(), &Cancel::new()).unwrap();
+        let read = read_probability_certificate(&bytes, limits(), &crate::exec_fixture::Root::new().exec()).unwrap();
         assert_eq!(read, original);
         assert_eq!(
-            write_probability_certificate(&read, limits(), &Cancel::new()).unwrap(),
+            write_probability_certificate(&read, limits(), &crate::exec_fixture::Root::new().exec()).unwrap(),
             bytes
         );
     }
@@ -3893,11 +3809,11 @@ mod tests {
     #[test]
     fn a_refuting_chain_round_trips_through_its_one_wire_type() {
         let original = chain_document();
-        let bytes = write_probability_certificate(&original, limits(), &Cancel::new()).unwrap();
-        let read = read_probability_certificate(&bytes, limits(), &Cancel::new()).unwrap();
+        let bytes = write_probability_certificate(&original, limits(), &crate::exec_fixture::Root::new().exec()).unwrap();
+        let read = read_probability_certificate(&bytes, limits(), &crate::exec_fixture::Root::new().exec()).unwrap();
         assert_eq!(read, original);
         assert_eq!(
-            write_probability_certificate(&read, limits(), &Cancel::new()).unwrap(),
+            write_probability_certificate(&read, limits(), &crate::exec_fixture::Root::new().exec()).unwrap(),
             bytes
         );
     }
@@ -3906,14 +3822,14 @@ mod tests {
     #[test]
     fn a_chain_with_an_unknown_member_or_a_noncanonical_rational_is_refused() {
         let bytes =
-            write_probability_certificate(&chain_document(), limits(), &Cancel::new()).unwrap();
+            write_probability_certificate(&chain_document(), limits(), &crate::exec_fixture::Root::new().exec()).unwrap();
         // The control: the same value, untouched, re-encoded in canonical
         // order, decodes to the original document.
         let untouched: Value = serde_json::from_slice(&bytes).unwrap();
         let control = canonical(&untouched, limits().bytes).unwrap();
         assert_eq!(control, bytes);
         assert_eq!(
-            (read_probability_certificate(&control, limits(), &Cancel::new())).unwrap(),
+            (read_probability_certificate(&control, limits(), &crate::exec_fixture::Root::new().exec())).unwrap(),
             chain_document()
         );
         let mut value = untouched.clone();
@@ -3921,14 +3837,14 @@ mod tests {
         let extra = canonical(&value, limits().bytes).unwrap();
         // The typed chain rejects the member it does not declare.
         assert!(matches!(
-            read_probability_certificate(&extra, limits(), &Cancel::new()),
+            read_probability_certificate(&extra, limits(), &crate::exec_fixture::Root::new().exec()),
             Err(ProbabilityDocumentError::Malformed)
         ));
         let mut value = untouched;
         value["objective"]["timed"]["chain"]["value"]["numerator"] = json!("098");
         let padded = canonical(&value, limits().bytes).unwrap();
         assert!(matches!(
-            read_probability_certificate(&padded, limits(), &Cancel::new()),
+            read_probability_certificate(&padded, limits(), &crate::exec_fixture::Root::new().exec()),
             Err(ProbabilityDocumentError::Malformed)
         ));
     }
@@ -3942,7 +3858,8 @@ mod tests {
             Some(crate::ModelIdentity::new("model".to_owned())),
             0,
         );
-        let cancel = Cancel::new();
+        let cancel_root = crate::exec_fixture::Root::new();
+        let exec = cancel_root.exec();
         let bytes = write_value_bounds_certificate(
             &original,
             SubsystemBoundKind::Lower,
@@ -3951,11 +3868,11 @@ mod tests {
                 policy: true,
             },
             limits(),
-            &cancel,
+            &exec,
         )
         .unwrap();
         assert_backend_provider_schema(&bytes);
-        let decoded = read_value_bounds_probability_certificate(&bytes, limits(), &cancel).unwrap();
+        let decoded = read_value_bounds_probability_certificate(&bytes, limits(), &exec).unwrap();
         assert_eq!(
             decoded,
             ValueBoundsProbabilityCertificate {
@@ -3971,7 +3888,8 @@ mod tests {
     fn value_bounds_probability_certificate_reader_refuses_unknown_and_missing_members_at_wire_locus(
     ) {
         let limits = limits();
-        let cancel = Cancel::new();
+        let cancel_root = crate::exec_fixture::Root::new();
+        let exec = cancel_root.exec();
         let bytes = write_value_bounds_certificate(
             &document(),
             SubsystemBoundKind::Lower,
@@ -3980,21 +3898,21 @@ mod tests {
                 policy: true,
             },
             limits,
-            &cancel,
+            &exec,
         )
         .unwrap();
         let mut unknown: Value = serde_json::from_slice(&bytes).unwrap();
         unknown["unexpected"] = json!(true);
         let unknown = canonical(&unknown, limits.bytes).unwrap();
         assert!(
-            matches!(read_value_bounds_probability_certificate(&unknown, limits, &cancel), Err(ProbabilityDocumentError::UnknownMember { locus }) if locus.path == vec![ProbabilityDocumentPathSegment::Member("unexpected".into())])
+            matches!(read_value_bounds_probability_certificate(&unknown, limits, &exec), Err(ProbabilityDocumentError::UnknownMember { locus }) if locus.path == vec![ProbabilityDocumentPathSegment::Member("unexpected".into())])
         );
 
         let mut missing: Value = serde_json::from_slice(&bytes).unwrap();
         missing.as_object_mut().unwrap().remove("objective");
         let missing = canonical(&missing, limits.bytes).unwrap();
         assert!(
-            matches!(read_value_bounds_probability_certificate(&missing, limits, &cancel), Err(ProbabilityDocumentError::MissingMemberAt { locus }) if locus.path == vec![ProbabilityDocumentPathSegment::Member("objective".into())])
+            matches!(read_value_bounds_probability_certificate(&missing, limits, &exec), Err(ProbabilityDocumentError::MissingMemberAt { locus }) if locus.path == vec![ProbabilityDocumentPathSegment::Member("objective".into())])
         );
     }
 
@@ -4002,7 +3920,8 @@ mod tests {
     #[test]
     fn value_bounds_policy_hints_round_trip_with_canonical_transition_identity() {
         let limits = limits();
-        let cancel = Cancel::new();
+        let cancel_root = crate::exec_fixture::Root::new();
+        let exec = cancel_root.exec();
         let mut wire: Value = serde_json::from_slice(
             &write_value_bounds_certificate(
                 &document(),
@@ -4012,7 +3931,7 @@ mod tests {
                     policy: true,
                 },
                 limits,
-                &cancel,
+                &exec,
             )
             .unwrap(),
         )
@@ -4027,7 +3946,7 @@ mod tests {
         wire["policy"] = json!([{"state": state, "choice": choice}]);
         let bytes = canonical(&wire, limits.bytes).unwrap();
 
-        let read = read_value_bounds_probability_certificate(&bytes, limits, &cancel).unwrap();
+        let read = read_value_bounds_probability_certificate(&bytes, limits, &exec).unwrap();
 
         assert_eq!(
             read.policy,
@@ -4045,7 +3964,8 @@ mod tests {
     #[test]
     fn value_bounds_policy_reader_refuses_invalid_product_key() {
         let limits = limits();
-        let cancel = Cancel::new();
+        let cancel_root = crate::exec_fixture::Root::new();
+        let exec = cancel_root.exec();
         let mut wire: Value = serde_json::from_slice(
             &write_value_bounds_certificate(
                 &document(),
@@ -4055,7 +3975,7 @@ mod tests {
                     policy: true,
                 },
                 limits,
-                &cancel,
+                &exec,
             )
             .unwrap(),
         )
@@ -4066,14 +3986,15 @@ mod tests {
         }]);
         let bytes = canonical(&wire, limits.bytes).unwrap();
 
-        assert!(read_value_bounds_probability_certificate(&bytes, limits, &cancel).is_err());
+        assert!(read_value_bounds_probability_certificate(&bytes, limits, &exec).is_err());
     }
 
     #[trace("FR-1042-AC-19", "FR-1042-AC-25", "FR-1042-AC-26")]
     #[test]
     fn value_bounds_policy_reader_refuses_non_transition_choice() {
         let limits = limits();
-        let cancel = Cancel::new();
+        let cancel_root = crate::exec_fixture::Root::new();
+        let exec = cancel_root.exec();
         let mut wire: Value = serde_json::from_slice(
             &write_value_bounds_certificate(
                 &document(),
@@ -4083,7 +4004,7 @@ mod tests {
                     policy: true,
                 },
                 limits,
-                &cancel,
+                &exec,
             )
             .unwrap(),
         )
@@ -4092,22 +4013,22 @@ mod tests {
         wire["policy"] = json!([{"state": state, "choice": {"type":"not-a-transition"}}]);
         let bytes = canonical(&wire, limits.bytes).unwrap();
 
-        assert!(read_value_bounds_probability_certificate(&bytes, limits, &cancel).is_err());
+        assert!(read_value_bounds_probability_certificate(&bytes, limits, &exec).is_err());
     }
 
     #[trace("FR-201-AC-9")]
     #[test]
     fn policy_omitted_document_roundtrips_without_noncanonical_refusal() {
         let original = document();
-        let bytes = write_probability_certificate(&original, limits(), &Cancel::new()).unwrap();
+        let bytes = write_probability_certificate(&original, limits(), &crate::exec_fixture::Root::new().exec()).unwrap();
         let wire: Value = serde_json::from_slice(&bytes).unwrap();
         assert!(wire.get("policy").is_none());
 
-        let decoded = read_probability_certificate(&bytes, limits(), &Cancel::new()).unwrap();
+        let decoded = read_probability_certificate(&bytes, limits(), &crate::exec_fixture::Root::new().exec()).unwrap();
 
         assert_eq!(decoded, original);
         assert_eq!(
-            write_probability_certificate(&decoded, limits(), &Cancel::new()).unwrap(),
+            write_probability_certificate(&decoded, limits(), &crate::exec_fixture::Root::new().exec()).unwrap(),
             bytes
         );
     }
@@ -4126,9 +4047,9 @@ mod tests {
         }
         let mut document = document();
         document.identity = ObligationIdentity::new(node, None, 0);
-        let bytes = write_probability_certificate(&document, limits(), &Cancel::new()).unwrap();
+        let bytes = write_probability_certificate(&document, limits(), &crate::exec_fixture::Root::new().exec()).unwrap();
         assert_eq!(
-            read_probability_certificate(&bytes, limits(), &Cancel::new()).unwrap(),
+            read_probability_certificate(&bytes, limits(), &crate::exec_fixture::Root::new().exec()).unwrap(),
             document
         );
     }
@@ -4144,7 +4065,7 @@ mod tests {
                 storage_bytes: bound,
                 ..limits()
             },
-            &Cancel::new(),
+            &crate::exec_fixture::Root::new().exec(),
         )
         .unwrap_err();
         let ProbabilityDocumentError::Limit {
@@ -4169,7 +4090,7 @@ mod tests {
                     scalar_bits: 16,
                     ..limits()
                 },
-                &Cancel::new()
+                &crate::exec_fixture::Root::new().exec()
             ),
             Err(ProbabilityDocumentError::IntegerText {
                 bit_bound: 16,
@@ -4185,7 +4106,7 @@ mod tests {
             value["values"][0]["state"] = json!(URL_SAFE_NO_PAD.encode(large_key.as_bytes()));
         });
         loop {
-            match read_probability_certificate(&valid, admission, &Cancel::new()) {
+            match read_probability_certificate(&valid, admission, &crate::exec_fixture::Root::new().exec()) {
                 Ok(_) => break,
                 Err(ProbabilityDocumentError::Limit {
                     limit: ProbabilityDocumentLimit::StorageBytes,
@@ -4213,7 +4134,7 @@ mod tests {
         });
         assert!(
             matches!(
-                read_probability_certificate(&offered, admission, &Cancel::new()),
+                read_probability_certificate(&offered, admission, &crate::exec_fixture::Root::new().exec()),
                 Err(ProbabilityDocumentError::Limit {
                     limit: ProbabilityDocumentLimit::StorageBytes,
                     ..
@@ -4239,7 +4160,7 @@ mod tests {
             .sort_by(|left, right| left.state.cmp(&right.state));
         document.ranking.push((second, 0));
         document.ranking.sort();
-        let bytes = write_probability_certificate(&document, limits(), &Cancel::new()).unwrap();
+        let bytes = write_probability_certificate(&document, limits(), &crate::exec_fixture::Root::new().exec()).unwrap();
         for member in ["targets", "values", "ranking"] {
             for duplicate in [false, true] {
                 let mut value: Value = serde_json::from_slice(&bytes).unwrap();
@@ -4258,7 +4179,7 @@ mod tests {
                 let changed = canonical(&value, limits().bytes).unwrap();
                 assert!(
                     matches!(
-                        read_probability_certificate(&changed, limits(), &Cancel::new()),
+                        read_probability_certificate(&changed, limits(), &crate::exec_fixture::Root::new().exec()),
                         Err(ProbabilityDocumentError::Malformed)
                     ),
                     "{member} duplicate={duplicate}"
@@ -4269,7 +4190,7 @@ mod tests {
 
     #[trace("FR-201-AC-11")]
     #[test]
-    fn bellman_arithmetic_charges_shared_work_and_result_storage() {
+    fn bellman_arithmetic_stops_on_a_cancelled_route() {
         let root = fixture_key(0);
         let target = fixture_key(1);
         let graph = CheckerGraph {
@@ -4298,11 +4219,10 @@ mod tests {
             scheduler_actions: Default::default(),
         };
         let values = BTreeMap::from([(root.clone(), rational(1)), (target.clone(), rational(1))]);
-        let check = |limits: ProbabilityDocumentLimits| {
-            let cancel = Cancel::new();
-            let mut meter =
-                filament_exact::Meter::new(limits.accounting).with_cancel(cancel.clone());
-            let control = super::super::reward::RewardControl::new(&cancel);
+        let check = |cancel: &Cancel| {
+            let cancel_root = crate::exec_fixture::Root::with_cancel(cancel);
+            let exec = cancel_root.exec();
+            let control = super::super::reward::RewardControl::new(&exec);
             let named = BTreeSet::from([root.clone(), target.clone()]);
             let bound = Bound::AtLeast(rational(1));
             check_document_equalities(EqualityCheck {
@@ -4313,30 +4233,21 @@ mod tests {
                 relation: ValueRelation::Exact,
                 named: &named,
                 reward: None,
-                limits,
-                cancel: &cancel,
-                meter: &mut meter,
+                limits: limits(),
+                exec: &exec,
                 control: &control,
             })
         };
         assert!(matches!(
-            check(limits()).unwrap(),
+            check(&Cancel::new()).unwrap(),
             ExactProbabilityCertificateCheck::Accepted(_)
         ));
-        let mut work = limits();
-        work.accounting.work_units = 0;
-        let mut storage = limits();
-        storage.accounting.result_units = 0;
-        for (limits, counter) in [
-            (work, filament_exact::LimitKind::WorkUnits),
-            (storage, filament_exact::LimitKind::ResultUnits),
-        ] {
-            let Err(ProbabilityDocumentError::Accounting(incomplete)) = check(limits) else {
-                panic!("the actual shared arithmetic charge must stop");
-            };
-            assert_eq!(incomplete.limit_kind, counter);
-            assert_eq!(incomplete.limit, 0);
-        }
+        let cancelled = Cancel::new();
+        cancelled.cancel(CancelCause::Requested);
+        assert!(matches!(
+            check(&cancelled),
+            Err(ProbabilityDocumentError::Stopped(_))
+        ));
     }
 
     #[trace("FR-201-AC-9")]
@@ -4384,20 +4295,20 @@ mod tests {
         ];
         for bytes in mutations {
             assert!(
-                read_probability_certificate(&bytes, limits(), &Cancel::new()).is_err(),
+                read_probability_certificate(&bytes, limits(), &crate::exec_fixture::Root::new().exec()).is_err(),
                 "malformed evidence must refuse: {}",
                 String::from_utf8_lossy(&bytes)
             );
         }
         let bytes = bytes();
         let duplicate = [b"{\"kind\":\"exact\",".as_slice(), bytes.get(1..).unwrap()].concat();
-        assert!(read_probability_certificate(&duplicate, limits(), &Cancel::new()).is_err());
+        assert!(read_probability_certificate(&duplicate, limits(), &crate::exec_fixture::Root::new().exec()).is_err());
         let whitespace = [b" ".as_slice(), bytes.as_slice()].concat();
         assert!(matches!(
-            read_probability_certificate(&whitespace, limits(), &Cancel::new()),
+            read_probability_certificate(&whitespace, limits(), &crate::exec_fixture::Root::new().exec()),
             Err(ProbabilityDocumentError::Noncanonical)
         ));
-        assert!(read_probability_certificate(&[0xff], limits(), &Cancel::new()).is_err());
+        assert!(read_probability_certificate(&[0xff], limits(), &crate::exec_fixture::Root::new().exec()).is_err());
     }
 
     #[trace("FR-201-AC-9", "FR-201-AC-11")]
@@ -4415,7 +4326,7 @@ mod tests {
             }),
         ] {
             assert!(matches!(
-                read_probability_certificate(&bytes, limits(), &Cancel::new()),
+                read_probability_certificate(&bytes, limits(), &crate::exec_fixture::Root::new().exec()),
                 Err(ProbabilityDocumentError::Unsupported)
             ));
         }
@@ -4426,7 +4337,7 @@ mod tests {
                     bytes: u64::try_from(bytes.len()).unwrap() - 1,
                     ..limits()
                 },
-                &Cancel::new()
+                &crate::exec_fixture::Root::new().exec()
             ), Err(ProbabilityDocumentError::Limit { limit, bound, actual }) if (limit, bound, actual) == (ProbabilityDocumentLimit::Bytes, u64::try_from(bytes.len()).unwrap() - 1, u64::try_from(bytes.len()).unwrap())));
         assert!(matches!(read_probability_certificate(
                 &bytes,
@@ -4434,7 +4345,7 @@ mod tests {
                     states: 0,
                     ..limits()
                 },
-                &Cancel::new()
+                &crate::exec_fixture::Root::new().exec()
             ), Err(ProbabilityDocumentError::Limit { limit, bound, actual }) if (limit, bound, actual) == (ProbabilityDocumentLimit::States, 0, 1)));
         assert!(matches!(read_probability_certificate(
                 &bytes,
@@ -4442,14 +4353,17 @@ mod tests {
                     scalar_bits: 0,
                     ..limits()
                 },
-                &Cancel::new()
+                &crate::exec_fixture::Root::new().exec()
             ), Err(ProbabilityDocumentError::Limit { limit, bound, actual }) if (limit, bound, actual) == (ProbabilityDocumentLimit::RationalBits, 0, 1)));
         for cause in [CancelCause::Requested, CancelCause::Deadline] {
             let cancel = Cancel::new();
             cancel.cancel(cause);
-            assert!(
-                matches!(read_probability_certificate(&bytes, limits(), &cancel), Err(ProbabilityDocumentError::Cancelled(actual)) if actual == cause)
-            );
+            let cancel_root = crate::exec_fixture::Root::with_cancel(&cancel);
+            let exec = cancel_root.exec();
+            assert!(matches!(
+                read_probability_certificate(&bytes, limits(), &exec),
+                Err(ProbabilityDocumentError::Stopped(_))
+            ));
         }
     }
 }

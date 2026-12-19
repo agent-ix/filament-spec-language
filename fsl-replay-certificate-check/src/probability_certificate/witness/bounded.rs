@@ -15,8 +15,7 @@ pub(super) fn replay(
     claim: &CheckedProbabilisticClaim,
     witness: &ProbabilisticCounterexample,
     limits: &ExactProbLimits,
-    cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
+    exec: &Exec<'_>,
 ) -> Result<ProbabilityWitnessReplay, ProbabilityWitnessError> {
     let ProbForm::Probability {
         bound,
@@ -89,12 +88,6 @@ pub(super) fn replay(
     if initials.is_empty() {
         return Err(ExactProbabilityGraphError::UnsupportedInitial.into());
     }
-    let mut meter = work
-        .map_or_else(
-            || filament_exact::Meter::new(system.meter_limits()),
-            |scope| scope.meter(),
-        )
-        .with_cancel(cancel.clone());
     let key_of = |state: &ModelSimState, control: Handle, monitor: &BoundedMonitor| {
         let (bytes, _) = system
             .state_key(
@@ -103,14 +96,8 @@ pub(super) fn replay(
             )
             .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;
         let monitor_key = monitor.key(control).map_err(monitor_error)?;
-        model_product_key(
-            reference,
-            &bytes,
-            Some(&monitor_key),
-            limits.document,
-            cancel,
-        )
-        .map_err(document_error)
+        model_product_key(reference, &bytes, Some(&monitor_key), limits.document, exec)
+            .map_err(document_error)
     };
     // The witness identifies one start by its canonical product key and
     // content. A refutation of one start is sufficient for FR-203's
@@ -118,9 +105,9 @@ pub(super) fn replay(
     let mut selected = None;
     for (index, initial) in initials.iter().enumerate() {
         if index > 0 {
-            visit(&mut meter, cancel)?;
+            visit(exec)?;
         } else {
-            poll_cancel(cancel)?;
+            poll_cancel(exec)?;
         }
         if initial.anchor() != witness.initial.anchor()
             || initial.reached_by() != witness.initial.reached_by()
@@ -128,7 +115,7 @@ pub(super) fn replay(
             continue;
         }
         let root = monitor
-            .start(observes(system, predicate, reference, initial, cancel)?)
+            .start(observes(system, predicate, reference, initial, exec)?)
             .map_err(monitor_error)?;
         let root_key = key_of(initial, root, &monitor)?;
         if root_key == witness.initial_key && key_of(&witness.initial, root, &monitor)? == root_key
@@ -149,15 +136,15 @@ pub(super) fn replay(
     // disjoint draws produce exactly the same model and monitor state.
     let mut cylinders: Vec<&ProbabilityWitnessPath> = Vec::new();
     let deterministic = super::deterministic_scheduler_rows(&witness.scheduler)?;
-    let scheduler = step::scheduler(&deterministic, limits, &mut meter, &mut storage, cancel)?;
+    let scheduler = step::scheduler(&deterministic, limits, &mut storage, exec)?;
     for path in &witness.paths {
-        poll_cancel(cancel)?;
+        poll_cancel(exec)?;
         let mut state = initial.clone();
         let mut control = root;
         let mut key = root_key.clone();
         let mut probability = rational(1);
         for step in &path.steps {
-            poll_cancel(cancel)?;
+            poll_cancel(exec)?;
             if step.resolved.is_some() {
                 return Err(ProbabilityWitnessError::Refused);
             }
@@ -178,17 +165,13 @@ pub(super) fn replay(
                 workload,
                 step,
                 limits,
-                &mut meter,
                 &mut storage,
                 &mut transition_count,
-                cancel,
+                exec,
                 step::ActionRefusal::ExpansionRefused,
-                |post, _, _, _| {
+                |post, _, _| {
                     let next = monitor
-                        .step(
-                            control,
-                            observes(system, predicate, reference, post, cancel)?,
-                        )
+                        .step(control, observes(system, predicate, reference, post, exec)?)
                         .map_err(monitor_error)?;
                     let post_key = key_of(post, next, &monitor)?;
                     Ok((post_key == step.post_key
@@ -198,8 +181,7 @@ pub(super) fn replay(
             )?;
             probability = arithmetic(
                 filament_exact::RationalArithmetic::Multiply(&probability, &step_mass),
-                &mut meter,
-                cancel,
+                exec,
             )?;
             check_bits(&probability, limits.max_rational_bits)?;
             retain(post_key.as_bytes().len(), &mut storage, limits)?;
@@ -212,7 +194,7 @@ pub(super) fn replay(
         if matches!(verdict, Verdict::Open { .. }) {
             let mut issue = None;
             let distributions =
-                model_distributions(system, &state, workload, cancel, &mut |failure| {
+                model_distributions(system, &state, workload, exec, &mut |failure| {
                     issue = Some(failure)
                 })
                 .map_err(|error| {
@@ -232,10 +214,10 @@ pub(super) fn replay(
             return Ok(ProbabilityWitnessReplay::Parity);
         }
         for previous in &cylinders {
-            poll_cancel(cancel)?;
+            poll_cancel(exec)?;
             let mut prefix = true;
             for (a, b) in previous.steps.iter().zip(&path.steps) {
-                poll_cancel(cancel)?;
+                poll_cancel(exec)?;
                 if a.action != b.action
                     || a.transition != b.transition
                     || !super::same_draw(&a.draw, &b.draw)
@@ -257,8 +239,7 @@ pub(super) fn replay(
         cylinders.push(path);
         mass = arithmetic(
             filament_exact::RationalArithmetic::Add(&mass, &probability),
-            &mut meter,
-            cancel,
+            exec,
         )?;
         check_bits(&mass, limits.max_rational_bits)?;
     }
@@ -276,8 +257,8 @@ pub(super) fn replay(
                 .claims(),
             &witness.item,
             &rows,
-            ProbabilityDocumentLimits::for_exact(limits, system.meter_limits()),
-            cancel,
+            ProbabilityDocumentLimits::for_exact(limits),
+            exec,
         )? {
             return Err(ProbabilityWitnessError::Refused);
         }
@@ -286,8 +267,7 @@ pub(super) fn replay(
         Bound::AtMost(threshold) => threshold.clone(),
         Bound::AtLeast(threshold) => arithmetic(
             filament_exact::RationalArithmetic::Subtract(&rational(1), threshold),
-            &mut meter,
-            cancel,
+            exec,
         )?,
     };
     check_bits(&threshold, limits.max_rational_bits)?;
@@ -295,7 +275,7 @@ pub(super) fn replay(
         return Ok(ProbabilityWitnessReplay::Parity);
     }
     let evidence = witness.clone();
-    poll_cancel(cancel)?;
+    poll_cancel(exec)?;
     Ok(ProbabilityWitnessReplay::Reproduced(Box::new(
         ReproducedProbabilityWitness {
             evidence,
@@ -336,40 +316,26 @@ pub(super) fn retain(
     }
     Ok(())
 }
-pub(super) fn visit(
-    meter: &mut filament_exact::Meter,
-    cancel: &Cancel,
-) -> Result<(), ProbabilityWitnessError> {
-    poll_cancel(cancel)?;
-    if let Err(incomplete) = meter.charge(filament_exact::Charge::new(
-        filament_exact::ChargePoint::CollectionMemberTest,
-    )) {
-        poll_cancel(cancel)?;
-        return Err(ProbabilityWitnessError::Build(Box::new(
-            crate::ExactProbBuildIssue::Predicate(
-                fsl_eval::simulation::model::ClauseOutcome::Incomplete(incomplete),
-            ),
-        )));
-    }
+pub(super) fn visit(exec: &Exec<'_>) -> Result<(), ProbabilityWitnessError> {
+    poll_cancel(exec)?;
     Ok(())
 }
 pub(super) fn arithmetic(
     operation: filament_exact::RationalArithmetic<'_>,
-    meter: &mut filament_exact::Meter,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<Rational, ProbabilityWitnessError> {
-    poll_cancel(cancel)?;
-    match filament_exact::evaluate_rational_arithmetic(operation, None, meter) {
+    poll_cancel(exec)?;
+    match filament_exact::evaluate_rational_arithmetic(
+        operation,
+        None,
+        exec.bounds(),
+        exec.storage().budget(),
+    ) {
         filament_exact::Outcome::Completed(value) => Ok(value),
-        filament_exact::Outcome::Incomplete(incomplete) => {
-            poll_cancel(cancel)?;
-            Err(ProbabilityWitnessError::Build(Box::new(
-                crate::ExactProbBuildIssue::Predicate(
-                    fsl_eval::simulation::model::ClauseOutcome::Incomplete(incomplete),
-                ),
-            )))
-        }
-        _ => Err(ProbabilityWitnessError::Refused),
+        filament_exact::Outcome::Stopped(stop) => Err(match exec.stop_record(stop) {
+            Ok(record) => ExactProbabilityGraphError::Stopped(record).into(),
+            Err(_) => ProbabilityWitnessError::Refused,
+        }),
     }
 }
 pub(super) fn document_error(error: ProbabilityDocumentError) -> ProbabilityWitnessError {

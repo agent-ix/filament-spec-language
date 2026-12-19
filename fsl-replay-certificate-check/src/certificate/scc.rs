@@ -40,13 +40,13 @@
 //! state of its own, rejects `NotPartition` at the first state of the
 //! component it refines, or at the least reached state at the top level.
 //!
-//! The check materializes no state, edge or automaton state, and it charges
-//! no budget: the existing budgets (states, transitions, automaton states)
+//! The check materializes no state, edge or automaton state, and it counts
+//! no stage limit: the existing limits (states, transitions, automaton states)
 //! bound materialization, which the product graph's construction already
-//! charged. FR-339 Behavior says partition and fairness work also charges
+//! counted. FR-339 Behavior says partition and fairness work also counts
 //! them; that sentence and this decision disagree. Work here is linear in
-//! the certificate's size per nesting level and is stopped by the cancel
-//! handle instead. It polls the handle per component, per listed state, per
+//! the certificate's size per nesting level and is stopped by the route's
+//! cancellation instead. It polls the context per component, per listed state, per
 //! computed edge read and per state of a witness's enabledness or quiet-set
 //! read. `MissingAcceptance`'s set comparison and a state with no out-edge
 //! are not polled; both are bounded by the states already polled. A
@@ -55,7 +55,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use filament_exact::Cancel;
+use fsl_foundation::exec::Exec;
 use fsl_eval::fairness::{
     Constraint, Edge, EdgeLabel, FairnessError, Identity, Obligation, Strength, Vertex,
 };
@@ -71,7 +71,7 @@ pub(crate) use fsl_replay_base::proof_result::proof_certificate::{
 };
 use fsl_replay_base::result::terminal_data::IncompleteCause;
 
-/// Which pass of the component traversal a charged step belongs to.
+/// Which pass of the component traversal a step belongs to.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ComponentPass {
     /// The first, finishing-order depth-first search.
@@ -81,7 +81,7 @@ pub(crate) enum ComponentPass {
 }
 
 /// A point during the shared iterative SCC traversals at which callers may
-/// retain their existing work or cancellation accounting.
+/// retain their own stage count or cancellation poll.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ComponentVisit {
     /// A root considered by the finishing-order pass.
@@ -101,7 +101,7 @@ pub(crate) enum ComponentVisit {
 }
 
 /// Iterative finishing-order and reverse-assignment passes over the caller's
-/// adjacency. The caller supplies the original work or cancellation operation;
+/// adjacency. The caller supplies the original count or cancellation operation;
 /// probability closedness retains its separate successor-edge pass.
 #[allow(clippy::type_complexity)]
 #[implements("FR-921-AC-23")]
@@ -115,7 +115,7 @@ pub(crate) fn component_assignment<E>(
     component_assignment_entered(edges, reverse, selected, tick, &mut |_| Ok(()), malformed)
 }
 
-/// Iterative Kosaraju assignment with caller-owned accounting at the original
+/// Iterative Kosaraju assignment with the caller's own count at the original
 /// traversal points. The assignment and component ordering match
 /// [`component_assignment`].
 #[implements("FR-921-AC-23")]
@@ -470,9 +470,9 @@ pub(crate) fn has_fair_cycle<K: Clone + Ord>(
     graph: &ProductGraph<K>,
     within: &BTreeSet<Vertex>,
     constraints: &[Constraint],
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<bool, FairnessError> {
-    Ok(!fair_component_vertices(graph, within, constraints, cancel)?.is_empty())
+    Ok(!fair_component_vertices(graph, within, constraints, exec)?.is_empty())
 }
 
 /// The vertices of every fair component of the selected subgraph, the fair
@@ -490,19 +490,13 @@ pub(crate) fn fair_component_vertices<K: Clone + Ord>(
     graph: &ProductGraph<K>,
     within: &BTreeSet<Vertex>,
     constraints: &[Constraint],
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<BTreeSet<Vertex>, FairnessError> {
-    let poll = || {
-        if cancel.poll() {
-            Err(FairnessError::Cancelled)
-        } else {
-            Ok(())
-        }
-    };
+    let poll = || exec.poll().map_err(|_| FairnessError::Cancelled);
     fair_component_vertices_with_work(graph, within, constraints, poll, |_| Ok(()), |error| error)
 }
 
-/// The same fair-component traversal with work charged by the caller.
+/// The same fair-component traversal with the work count kept by the caller.
 pub(super) fn fair_component_vertices_with_work<K: Clone + Ord, E>(
     graph: &ProductGraph<K>,
     within: &BTreeSet<Vertex>,
@@ -693,9 +687,9 @@ impl CertificateState for ProductStateRef {
 pub(crate) struct EmptyProduct;
 
 /// FR-339's partition, edge and witness checks of `components` over
-/// `product` under the clause's resolved `constraints`, polling `cancel` at
-/// every component, listed state and computed edge. It charges no budget
-/// (see the module doc).
+/// `product` under the clause's resolved `constraints`, polling the execution
+/// context at every component, listed state and computed edge. It counts no
+/// stage limit (see the module doc).
 #[implements(
     "FR-339-AC-1",
     "FR-339-AC-2",
@@ -707,13 +701,13 @@ pub(crate) fn check_partition<K: CertificateState>(
     product: &ProductGraph<K>,
     components: &[Component<K>],
     constraints: &[Constraint],
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<TemporalCertificateCheck, EmptyProduct> {
     let least = product.states.iter().min().cloned().ok_or(EmptyProduct)?;
     let checker = Checker {
         product,
         constraints,
-        cancel,
+        exec,
     };
     let mut stack = vec![Level {
         scope: (0..product.states.len()).map(Vertex::new).collect(),
@@ -736,19 +730,14 @@ pub(crate) fn check_partition<K: CertificateState>(
 struct Checker<'p, K> {
     product: &'p ProductGraph<K>,
     constraints: &'p [Constraint],
-    cancel: &'p Cancel,
+    exec: &'p Exec<'p>,
 }
 
 impl<'p, K: CertificateState> Checker<'p, K> {
     fn poll(&self) -> Step<()> {
-        if self.cancel.poll() {
-            if let Some(source) = self.cancel.cause() {
-                return Err(TemporalCertificateCheck::Stopped(
-                    IncompleteCause::Cancelled { source },
-                ));
-            }
-        }
-        Ok(())
+        self.exec
+            .poll()
+            .map_err(|record| TemporalCertificateCheck::Stopped(IncompleteCause::Stopped(record)))
     }
 
     /// Check one level; the `sub` levels of its refining witnesses, in
@@ -993,11 +982,32 @@ fn reject<K: CertificateState>(rule: CertificateRule, at: K) -> TemporalCertific
 
 #[cfg(test)]
 mod tests {
-    use filament_exact::CancelCause;
+    use crate::exec_fixture::Root;
+    use filament_exact::{Cancel, CancelCause};
     use fsl_eval::automaton::AutomatonStateKey;
     use ix_trace_rs::trace;
 
     use super::*;
+
+    fn fair_cycle<K: Clone + Ord>(
+        graph: &ProductGraph<K>,
+        within: &BTreeSet<Vertex>,
+        constraints: &[Constraint],
+    ) -> Result<bool, FairnessError> {
+        let root = Root::new();
+        let exec = root.exec();
+        has_fair_cycle(graph, within, constraints, &exec)
+    }
+
+    fn fair_vertices<K: Clone + Ord>(
+        graph: &ProductGraph<K>,
+        within: &BTreeSet<Vertex>,
+        constraints: &[Constraint],
+    ) -> Result<BTreeSet<Vertex>, FairnessError> {
+        let root = Root::new();
+        let exec = root.exec();
+        fair_component_vertices(graph, within, constraints, &exec)
+    }
 
     const UPD_A: Identity = Identity::new(0);
     const UPD_B: Identity = Identity::new(1);
@@ -1113,7 +1123,9 @@ mod tests {
         components: &[Component],
         constraints: &[Constraint],
     ) -> TemporalCertificateCheck {
-        check_partition(product, components, constraints, &Cancel::new())
+        let root = Root::new();
+        let exec = root.exec();
+        check_partition(product, components, constraints, &exec)
             .expect("the product holds states")
     }
 
@@ -1131,7 +1143,7 @@ mod tests {
     }
 
     fn assert_check_eq(
-        owner: &mut fsl_foundation::budget::OutputAdmission,
+        _owner: &mut fsl_foundation::budget::OutputAdmission,
         actual: TemporalCertificateCheck,
         expected: TemporalCertificateCheck,
     ) {
@@ -1159,21 +1171,9 @@ mod tests {
                         expected.automaton_state.as_bytes(),
                     ),
                 ] {
-                    assert_eq!(
-                        filament_exact::compare_bytes_with_funding(
-                            actual,
-                            expected,
-                            &mut |event| owner.admit_value_funding(event)
-                        )
-                        .unwrap(),
-                        std::cmp::Ordering::Equal
-                    );
+                    assert_eq!(actual.cmp(expected), std::cmp::Ordering::Equal);
                 }
             }
-            (
-                TemporalCertificateCheck::Stopped(IncompleteCause::Cancelled { source: actual }),
-                TemporalCertificateCheck::Stopped(IncompleteCause::Cancelled { source: expected }),
-            ) => assert_eq!(actual, expected),
             (actual, expected) => {
                 panic!("different certificate checks: {actual:?}, expected {expected:?}")
             }
@@ -1413,27 +1413,33 @@ mod tests {
         );
     }
 
-    /// A cancelled handle stops the check with its source; it is never an
-    /// acceptance.
+    /// A cancelled or expired route stops the check with its own cause; it is
+    /// never an acceptance.
     #[test]
-    fn a_cancelled_check_stops_with_its_source() {
-        let mut comparison = comparison_owner();
+    fn a_cancelled_check_stops_with_its_cause() {
+        use fsl_foundation::stop_record::StopCause;
         let example = example();
-        let cancel = Cancel::new();
-        cancel.cancel(CancelCause::Requested);
-        assert_check_eq(
-            &mut comparison,
-            check_partition(
+        for (cause, expected) in [
+            (CancelCause::Requested, StopCause::Cancelled),
+            (CancelCause::Deadline, StopCause::Deadline),
+        ] {
+            let cancel = Cancel::new();
+            cancel.cancel(cause);
+            let root = Root::with_cancel(&cancel);
+            let exec = root.exec();
+            let checked = check_partition(
                 &example.product,
                 &certificate(),
                 &example.constraints,
-                &cancel,
+                &exec,
             )
-            .expect("the product holds states"),
-            TemporalCertificateCheck::Stopped(IncompleteCause::Cancelled {
-                source: CancelCause::Requested,
-            }),
-        );
+            .expect("the product holds states");
+            let TemporalCertificateCheck::Stopped(IncompleteCause::Stopped(record)) = checked
+            else {
+                panic!("a stopped route settles nothing: {checked:?}");
+            };
+            assert_eq!(record.cause, expected);
+        }
     }
 
     /// `s -x-> t -y-> s`, where `z` is enabled at `s` alone.
@@ -2029,15 +2035,15 @@ mod tests {
             [UPD_A],
         );
         assert_eq!(
-            fair_component_vertices(&graph, &selected, std::slice::from_ref(&strong), &Cancel::new()),
+            fair_vertices(&graph, &selected, std::slice::from_ref(&strong)),
             Ok([Vertex::new(2)].into_iter().collect())
         );
         assert_eq!(
-            has_fair_cycle(&graph, &selected, &[strong], &Cancel::new()),
+            fair_cycle(&graph, &selected, &[strong]),
             Ok(true)
         );
         assert_eq!(
-            fair_component_vertices(&graph, &selected, &[], &Cancel::new()),
+            fair_vertices(&graph, &selected, &[]),
             Ok(selected.clone())
         );
     }
@@ -2058,11 +2064,11 @@ mod tests {
         );
         let graph = literal_cycle_graph(&[&[UPD_A], &[]], &cycle, &[]);
         assert_eq!(
-            has_fair_cycle(&graph, &selected, &[weak], &Cancel::new()),
+            fair_cycle(&graph, &selected, &[weak]),
             Ok(true)
         );
         assert_eq!(
-            has_fair_cycle(&graph, &selected, std::slice::from_ref(&strong), &Cancel::new()),
+            fair_cycle(&graph, &selected, std::slice::from_ref(&strong)),
             Ok(false)
         );
         let graph = literal_cycle_graph(
@@ -2071,7 +2077,7 @@ mod tests {
             &[],
         );
         assert_eq!(
-            has_fair_cycle(&graph, &selected, std::slice::from_ref(&strong), &Cancel::new()),
+            fair_cycle(&graph, &selected, std::slice::from_ref(&strong)),
             Ok(true)
         );
         let second = crate::certificate::fairness::enablement_constraint(
@@ -2080,7 +2086,7 @@ mod tests {
         );
         let graph = literal_cycle_graph(&[&[UPD_A], &[UPD_B]], &cycle, &[]);
         assert_eq!(
-            has_fair_cycle(&graph, &selected, &[strong, second], &Cancel::new()),
+            fair_cycle(&graph, &selected, &[strong, second]),
             Ok(false)
         );
     }
@@ -2097,7 +2103,7 @@ mod tests {
         let selected = [Vertex::new(0)].into_iter().collect();
         let graph = literal_cycle_graph(&[&[]], &[(0, 0, EdgeLabel::Transition(UPD_A))], &[]);
         assert_eq!(
-            has_fair_cycle(&graph, &selected, std::slice::from_ref(&visibility), &Cancel::new()),
+            fair_cycle(&graph, &selected, std::slice::from_ref(&visibility)),
             Ok(false)
         );
         let graph = literal_cycle_graph(
@@ -2109,7 +2115,7 @@ mod tests {
             &[],
         );
         assert_eq!(
-            has_fair_cycle(&graph, &selected, &[visibility], &Cancel::new()),
+            fair_cycle(&graph, &selected, &[visibility]),
             Ok(true)
         );
         let selected = [Vertex::new(0), Vertex::new(1)].into_iter().collect();
@@ -2119,7 +2125,7 @@ mod tests {
             &[&[0], &[1]],
         );
         assert_eq!(
-            has_fair_cycle(&graph, &selected, &[], &Cancel::new()),
+            fair_cycle(&graph, &selected, &[]),
             Ok(false)
         );
         let graph = literal_cycle_graph(
@@ -2128,7 +2134,7 @@ mod tests {
             &[&[0], &[1]],
         );
         assert_eq!(
-            has_fair_cycle(&graph, &selected, &[], &Cancel::new()),
+            fair_cycle(&graph, &selected, &[]),
             Ok(true)
         );
     }
@@ -2138,30 +2144,30 @@ mod tests {
     fn own_fair_cycle_requires_an_edge_in_the_selected_scope() {
         let graph = literal_cycle_graph(&[&[], &[]], &[(0, 0, EdgeLabel::Stutter)], &[]);
         assert_eq!(
-            has_fair_cycle(
+            fair_cycle(
                 &graph,
                 &[Vertex::new(0)].into_iter().collect(),
                 &[],
-                &Cancel::new()
+
             ),
             Ok(true)
         );
         assert_eq!(
-            has_fair_cycle(
+            fair_cycle(
                 &graph,
                 &[Vertex::new(1)].into_iter().collect(),
                 &[],
-                &Cancel::new()
+
             ),
             Ok(false)
         );
         assert_eq!(
-            has_fair_cycle(&graph, &BTreeSet::new(), &[], &Cancel::new()),
+            fair_cycle(&graph, &BTreeSet::new(), &[]),
             Ok(false)
         );
         let foreign = [Vertex::new(2)].into_iter().collect();
         assert_eq!(
-            has_fair_cycle(&graph, &foreign, &[], &Cancel::new()),
+            fair_cycle(&graph, &foreign, &[]),
             Err(FairnessError::UnknownVertex {
                 vertex: Vertex::new(2)
             })
@@ -2169,8 +2175,10 @@ mod tests {
         for cause in [CancelCause::Requested, CancelCause::Deadline] {
             let cancel = Cancel::new();
             cancel.cancel(cause);
+            let root = Root::with_cancel(&cancel);
+            let exec = root.exec();
             assert_eq!(
-                has_fair_cycle(&graph, &foreign, &[], &cancel),
+                has_fair_cycle(&graph, &foreign, &[], &exec),
                 Err(FairnessError::Cancelled)
             );
             assert_eq!(cancel.tripped(), Some(cause));
@@ -2205,8 +2213,10 @@ mod tests {
             original
                 .set(cancel.clone())
                 .expect("one actual caller handle");
+            let root = Root::with_cancel(&cancel);
+            let exec = root.exec();
             assert_eq!(
-                has_fair_cycle(&graph, &selected, std::slice::from_ref(&strong), &cancel),
+                has_fair_cycle(&graph, &selected, std::slice::from_ref(&strong), &exec),
                 Err(FairnessError::Cancelled)
             );
             assert_eq!(cancel.tripped(), Some(cause));

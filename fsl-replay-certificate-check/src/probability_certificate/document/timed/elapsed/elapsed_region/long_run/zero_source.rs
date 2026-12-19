@@ -29,14 +29,13 @@ fn support(graph: &SourceGraph, budget: &mut Budget<'_>) -> Result<(), Error> {
             }
             let mut mass = zero();
             for (target, probability) in &action.successors {
-                budget.work(1)?;
+                budget.work()?;
                 if probability <= &zero() || !graph.nodes.contains_key(target) {
                     return Err(unavailable());
                 }
                 mass = crate::probability_certificate::document::arithmetic(
                     filament_exact::RationalArithmetic::Add(&mass, probability),
-                    budget.meter,
-                    budget.cancel,
+                    budget.exec,
                 )?;
                 crate::probability_certificate::document::check_scalar(&mass, budget.limits)?;
             }
@@ -55,7 +54,7 @@ fn given_fires<'a>(
 ) -> Result<BTreeSet<&'a ProbabilityProductKey>, Error> {
     let mut fires = BTreeSet::new();
     for (key, node) in &graph.nodes {
-        budget.work(1)?;
+        budget.work()?;
         match &node.control {
             GeneralLongRunControl::Ready { .. } => {
                 let has_given = node.actions.iter().any(|action| {
@@ -78,7 +77,7 @@ fn given_fires<'a>(
                         return Err(unavailable());
                     }
                     for (target, _) in &action.successors {
-                        budget.work(1)?;
+                        budget.work()?;
                         let given = graph.nodes.get(target).ok_or_else(unavailable)?;
                         let GeneralLongRunControl::Given {
                             ready,
@@ -118,7 +117,7 @@ fn given_fires<'a>(
                     return Err(unavailable());
                 }
                 for action in &node.actions {
-                    budget.work(1)?;
+                    budget.work()?;
                     let ProductAction::PostState(fire) = &action.choice else {
                         return Err(unavailable());
                     };
@@ -187,7 +186,7 @@ pub(super) fn derive(
     let given = given_fires(graph, budget)?;
     let mut bad = BTreeSet::new();
     for (key, node) in &graph.nodes {
-        budget.work(1)?;
+        budget.work()?;
         if node.actions.is_empty() && !graph.proven_physical_lock(node, timed, scale, budget)? {
             return Err(unavailable());
         }
@@ -310,7 +309,7 @@ pub(super) fn derive(
         continuation::predecessors_borrowed_where(graph, bad, |_, _| true, budget)?;
     let mut locks = BTreeSet::new();
     for key in graph.nodes.keys() {
-        budget.work(1)?;
+        budget.work()?;
         if !positive_suffix.contains(key) {
             budget.retain(key.as_bytes().len().saturating_add(128))?;
             locks.insert(key.clone());
@@ -354,18 +353,17 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
             .find(|claim| claim.name() == "Upper")
             .unwrap();
         let timed = TimedSystem::for_subject(&system, original.subject()).unwrap();
-        let cancel = crate::Cancel::new();
+        let root = crate::exec_fixture::Root::new();
+        let exec = root.exec();
         let mut limits = crate::probability_certificate::document::tests::limits();
         limits.states = 16384;
         limits.edges = 65536;
         limits.storage_bytes = 512_000_000;
-        limits.accounting = system.meter_limits();
-        let mut meter = limits.accounting_meter(&cancel);
+
         let mut storage = 0;
         let mut budget = Budget {
             limits,
-            cancel: &cancel,
-            meter: &mut meter,
+            exec: &exec,
             storage: &mut storage,
         };
         let grid = grid::reconstruct(&timed, original, &mut budget).unwrap();

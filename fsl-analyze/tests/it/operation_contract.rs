@@ -32,7 +32,6 @@ use fsl_replay::{
 use fsl_semantics::model::observation::{document_reference, DocumentProvision};
 use ix_trace_rs::trace;
 
-use crate::counter::UNLIMITED;
 use crate::graph_world::{
     config_kernel_world_over, config_version, config_world_over, World, CONFIG_CONTRACT,
 };
@@ -72,7 +71,7 @@ fn run_over(
         package: Some(&world.package),
         input: None,
         claim: selected,
-        subject: world.subject(keys, UNLIMITED).simulation,
+        subject: world.subject(keys).simulation,
         abstract_subject: None,
         max_cases: max_cases.and_then(NonZeroU64::new),
     });
@@ -200,7 +199,7 @@ fn an_inapplicable_request_does_not_change_the_state_clause_record() {
         package: Some(&world.package),
         input: None,
         claim: selected,
-        subject: world.subject(&["a"], UNLIMITED).simulation,
+        subject: world.subject(&["a"]).simulation,
         abstract_subject: None,
         max_cases: None,
     });
@@ -370,7 +369,7 @@ fn a_refuted_contract_item_is_spelled_and_its_counterexample_replays() {
     else {
         panic!("a contract counterexample");
     };
-    let subject_for_replay = world.subject(&["a"], UNLIMITED).simulation;
+    let subject_for_replay = world.subject(&["a"]).simulation;
     let checked =
         fsl_replay::checked_subject(&subject_for_replay, Vec::new()).expect("checked owner");
     let system = ModelSystem::new(subject_for_replay).expect("admits");
@@ -497,7 +496,7 @@ fn the_replay_boundary_reproduces_the_written_document_and_refuses_a_broken_one(
     let claim = clause(&world, "Low");
     let selected = select_contract(&world.package, &claim).expect("selects");
     let wire = written(&world, "Low");
-    let subject_for_replay = world.subject(&["a"], UNLIMITED).simulation;
+    let subject_for_replay = world.subject(&["a"]).simulation;
     let checked =
         fsl_replay::checked_subject(&subject_for_replay, Vec::new()).expect("checked owner");
     let system = ModelSystem::new(subject_for_replay).expect("admits");
@@ -550,7 +549,7 @@ fn read_received(
 ) -> fsl_replay::contract_check::ReadDocument {
     use fsl_replay::contract_check::ContractCounterexampleDocument;
     let selected = select_contract(&world.package, &clause(world, name)).expect("selects");
-    let subject_for_replay = world.subject(keys, UNLIMITED).simulation;
+    let subject_for_replay = world.subject(keys).simulation;
     let checked =
         fsl_replay::checked_subject(&subject_for_replay, Vec::new()).expect("checked owner");
     let system = ModelSystem::new(subject_for_replay).expect("admits");
@@ -675,7 +674,7 @@ fn a_step_counterexample_replays_its_recorded_application_alone() {
     assert_eq!(wire["obligation"], "preservation", "{wire}");
     let received = with_idle_objects(&wire, &keys);
     let selected = select_contract(&world.package, &clause(&world, "Low")).expect("selects");
-    let mut subject = world.subject(&keys, UNLIMITED).simulation;
+    let mut subject = world.subject(&keys).simulation;
     // One application's argument vector and candidate post-states fit; the
     // applications at all four receivers do not.
     subject.limits.expansion = fsl_eval::simulation::model::ExpansionLimits { max_candidates: 8 };
@@ -763,7 +762,7 @@ fn a_precondition_counterexample_replays_its_recorded_application_alone() {
             .cmp(&right["key"]["identity"].as_str())
     });
     let selected = select_contract(&world.package, &clause(&world, "Ratio")).expect("selects");
-    let mut subject = world.subject(&keys, UNLIMITED).simulation;
+    let mut subject = world.subject(&keys).simulation;
     // One argument vector fits; the vectors at all four receivers do not.
     subject.limits.expansion = fsl_eval::simulation::model::ExpansionLimits { max_candidates: 2 };
     let subject_for_replay = subject;
@@ -976,11 +975,8 @@ fn an_unbound_frame_item_is_unsupported_with_no_contract_level_reading() {
     assert_eq!(form.as_str(), "frame");
     assert_eq!(reason.as_str(), "no-contract-level-reading");
     let request = fsl_replay::contract_check::ContractReplayRequest {
-        subject: fsl_replay::checked_subject(
-            &world.subject(&["a"], UNLIMITED).simulation,
-            Vec::new(),
-        )
-        .expect("the original checked frame subject"),
+        subject: fsl_replay::checked_subject(&world.subject(&["a"]).simulation, Vec::new())
+            .expect("the original checked frame subject"),
         claim,
         abstract_initial: Vec::new(),
     };
@@ -1030,7 +1026,7 @@ fn a_counterexample_the_replay_does_not_reproduce_is_not_a_refutation() {
         0,
     );
     let (selected, counterexample) = target_and_violation(&world, "Low");
-    let subject_for_replay = world.subject(&["a"], UNLIMITED).simulation;
+    let subject_for_replay = world.subject(&["a"]).simulation;
     let checked =
         fsl_replay::checked_subject(&subject_for_replay, Vec::new()).expect("checked owner");
     let system = ModelSystem::new(subject_for_replay).expect("admits");
@@ -1083,7 +1079,7 @@ fn a_reader_with_no_implementation_engine_refuses_a_bound_counterexample() {
     let selected = select_contract(&world.package, &clause(&world, "Low")).expect("selects");
     let counterexample: ContractCounterexampleDocument =
         serde_json::from_value(written(&world, "Low")).expect("a document");
-    let subject_for_replay = world.subject(&["a"], UNLIMITED).simulation;
+    let subject_for_replay = world.subject(&["a"]).simulation;
     let checked =
         fsl_replay::checked_subject(&subject_for_replay, Vec::new()).expect("checked owner");
     let system = ModelSystem::new(subject_for_replay).expect("admits");
@@ -1156,7 +1152,7 @@ mod simulation {
             package: Some(world.package()),
             input: None,
             claim: selected,
-            subject: world.concrete_request(UNLIMITED),
+            subject: world.concrete_request(),
             abstract_subject: Some(AbstractSubject {
                 package: world.package(),
                 initial: vec![world.abstract_initial()],
@@ -1228,7 +1224,7 @@ mod simulation {
             package: Some(world.package()),
             input: None,
             claim: select_contract(world.package(), &claim).expect("selects the initial rule"),
-            subject: world.concrete_request(UNLIMITED),
+            subject: world.concrete_request(),
             abstract_subject: Some(AbstractSubject {
                 package: world.package(),
                 initial: vec![world.abstract_initial()],
@@ -1429,7 +1425,7 @@ mod simulation {
             package: Some(world.package()),
             input: None,
             claim: selected,
-            subject: world.concrete_request(UNLIMITED),
+            subject: world.concrete_request(),
             abstract_subject: None,
             max_cases: None,
         });
@@ -1510,7 +1506,7 @@ mod simulation {
         };
         let wire = found.wire.clone().expect("the violation is spelled");
         let replay = fsl_replay::contract_check::ContractReplayRequest {
-            subject: fsl_replay::checked_subject(&world.concrete_request(UNLIMITED), Vec::new())
+            subject: fsl_replay::checked_subject(&world.concrete_request(), Vec::new())
                 .expect("checked owner"),
             claim: claim.clone(),
             abstract_initial: vec![world.abstract_initial()],
@@ -1848,7 +1844,7 @@ fn a_rule_of_a_refinement_with_a_hidden_field_has_no_contract_level_reading() {
     assert_no_per_step_reading(
         world.package(),
         &world.refinement(),
-        world.concrete_request(UNLIMITED),
+        world.concrete_request(),
         world.abstract_initial(),
     );
 }
@@ -1872,7 +1868,7 @@ fn a_rule_of_a_refinement_with_an_any_row_has_no_contract_level_reading() {
     assert_no_per_step_reading(
         world.package(),
         &world.refinement(),
-        world.concrete_request(UNLIMITED),
+        world.concrete_request(),
         world.abstract_initial(),
     );
 }
@@ -1955,7 +1951,7 @@ fn a_source_enum_argument_and_result_are_spelled_in_a_contract_counterexample() 
     execution.result = Some(source_color(&world.package, "blue"));
 
     let selected = select_contract(&world.package, &claim).expect("selects");
-    let subject_for_replay = world.subject(&["a"], UNLIMITED).simulation;
+    let subject_for_replay = world.subject(&["a"]).simulation;
     let system = ModelSystem::new(subject_for_replay).expect("admits");
     let target = ContractTarget::new(selected, &world.package, &system, None)
         .expect("no fault")
@@ -1986,7 +1982,7 @@ fn a_source_enum_argument_and_result_are_spelled_in_a_source_operation_counterex
         0,
     );
     let claim = clause(&world, "Dim");
-    let base = world.subject(&["a"], UNLIMITED).simulation;
+    let base = world.subject(&["a"]).simulation;
     // The initial snapshot lists the lamps' population, with no lamp, and the
     // declared pre-states range over the one lamp key.
     let snapshots = base
@@ -2089,7 +2085,7 @@ fn a_recorded_argument_that_is_not_the_operations_does_not_reproduce() {
         0,
     );
     let claim = clause(&world, "Dim");
-    let base = world.subject(&["a"], UNLIMITED).simulation;
+    let base = world.subject(&["a"]).simulation;
     let snapshots = base
         .snapshots
         .values()
@@ -2116,7 +2112,7 @@ fn a_recorded_argument_that_is_not_the_operations_does_not_reproduce() {
     let subject = || ModelSimulationRequest {
         snapshots: &snapshots,
         universes: universes.clone(),
-        ..world.subject(&["a"], UNLIMITED).simulation
+        ..world.subject(&["a"]).simulation
     };
     let request = select_contract(&world.package, &claim).map(|selected| ContractRequest {
         package: Some(&world.package),
@@ -2228,7 +2224,7 @@ fn source_populations_record(
     claim: &OccurrenceKey,
     declared: &[(&str, &str)],
 ) -> AnalyzeRecord {
-    let base = world.subject(&["a"], UNLIMITED).simulation;
+    let base = world.subject(&["a"]).simulation;
     let snapshots = base
         .snapshots
         .values()

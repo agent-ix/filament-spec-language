@@ -7,7 +7,7 @@ use filament_checked::model::temporal::FormulaNode;
 use std::collections::BTreeSet;
 
 use filament_checked::model::temporal::FormulaNodeId;
-use filament_exact::{Cancel, Meter, Rational, Undefined};
+use filament_exact::{Cancel, Rational, Undefined};
 use fsl_analyze::zone_check::{
     check_timed_model, ZoneCheckItem, ZoneCheckLimit, ZoneCheckLimits, ZoneCheckOutcome,
     ZoneCheckRefusal, ZoneCheckRequest, ZoneStop, ZoneUndecided,
@@ -1266,9 +1266,9 @@ impl ModelLetters for ShortOfData<'_> {
         atom: FormulaNodeId,
         instance: &ModelInstance,
         state: &ModelSimState,
-        meter: &mut Meter,
+        exec: &fsl_foundation::exec::Exec<'_>,
     ) -> Result<AtomReading, AtomStop> {
-        Ok(match self.0.atom(atom, instance, state, meter)? {
+        Ok(match self.0.atom(atom, instance, state, exec)? {
             AtomReading::False => AtomReading::Undefined(short_of_data()),
             reading => reading,
         })
@@ -1278,9 +1278,9 @@ impl ModelLetters for ShortOfData<'_> {
         &self,
         instance: &ModelInstance,
         state: &ModelSimState,
-        meter: &mut Meter,
+        exec: &fsl_foundation::exec::Exec<'_>,
     ) -> Result<AtomReading, AtomStop> {
-        self.0.activation(instance, state, meter)
+        self.0.activation(instance, state, exec)
     }
 
     fn activation_reads(&self) -> Result<BTreeSet<SymbolicLocation>, FootprintRefusal> {
@@ -1318,7 +1318,8 @@ fn a_window_short_of_data_is_insufficient_data_not_holds() {
     let node = &world.package.checked().temporal_clauses()[0];
     let clause = node.clause();
     let trace = TimedTrace::new(unrolled.stamps.clone()).expect("a timed trace");
-    let mut meter = Meter::new(world.system().meter_limits());
+    let root = fsl_analyze::test_context::TestRoot::new();
+    let exec = root.exec();
     let reference = evaluate_timed_at(
         &clause,
         &trace,
@@ -1327,7 +1328,7 @@ fn a_window_short_of_data_is_insufficient_data_not_holds() {
             unrolled: &unrolled,
             p: None,
         },
-        &mut meter,
+        &exec,
     )
     .expect("the evaluator reads the trace");
     assert!(
@@ -1628,7 +1629,7 @@ impl TemporalLetters for Lasso<'_> {
         &mut self,
         atom: FormulaNodeId,
         position: TemporalPosition,
-        _meter: &mut Meter,
+        _exec: &fsl_foundation::exec::Exec<'_>,
     ) -> Result<AtomReading, LetterStop> {
         let at = usize::try_from(position.index()).expect("a small position");
         Ok(self.reading(atom, at))
@@ -1637,7 +1638,7 @@ impl TemporalLetters for Lasso<'_> {
     fn activation(
         &mut self,
         _position: TemporalPosition,
-        _meter: &mut Meter,
+        _exec: &fsl_foundation::exec::Exec<'_>,
     ) -> Result<AtomReading, LetterStop> {
         panic!("these clauses have no `when` condition");
     }
@@ -1704,13 +1705,14 @@ fn the_window_automaton_agrees_with_the_evaluator_on_random_lassos() {
             )
             .expect("the automaton reads the lasso");
             let trace = TimedTrace::new(unrolled.stamps.clone()).expect("a timed trace");
-            let mut meter = Meter::new(world.system().meter_limits());
+            let root = fsl_analyze::test_context::TestRoot::new();
+            let exec = root.exec();
             let reference = evaluate_timed_at(
                 &evaluator_clause,
                 &trace,
                 TemporalPosition::new(0),
                 &mut letters,
-                &mut meter,
+                &exec,
             )
             .expect("the evaluator reads the lasso");
             match (&verdict, &reference) {

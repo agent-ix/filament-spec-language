@@ -158,7 +158,7 @@ fn read_instance<T>(
         systems.clone(),
     )
     .map_err(|_| shape_error("checked hyper atom bindings do not admit"))?;
-    let matcher = super::matcher::MatchReader::new(&package, evaluator_clause, request.cancel);
+    let matcher = super::matcher::MatchReader::new(&package, evaluator_clause);
     read(&HyperReplay {
         clause,
         evaluator_clause: evaluator_clause.clone(),
@@ -166,11 +166,10 @@ fn read_instance<T>(
         instance: &instance,
         letters: &letters,
         matcher: &matcher,
-        meter: request.meter,
         max_witness_set: request.max_witness_set,
         identity: request.identity,
         max_states: request.max_states,
-        cancel: request.cancel,
+        exec: request.exec,
     })
 }
 
@@ -221,7 +220,6 @@ pub(super) fn with_relation<T>(
         relation: &relation,
         evaluator: input.evaluator,
         systems,
-        meter: request.meter,
-        cancel: request.cancel,
+        exec: request.exec,
     })
 }

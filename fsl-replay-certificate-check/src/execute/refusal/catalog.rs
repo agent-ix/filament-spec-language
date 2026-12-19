@@ -8,6 +8,7 @@ use filament_semantic_value::catalog::CatalogCoded;
 use filament_semantic_value::supplied_stop::SuppliedCause;
 use fsl_eval::temporal::TemporalRefusal;
 use fsl_eval::value::{input_refusal_code, supplied_stop_cause, supplied_stop_code};
+use fsl_foundation::stop_record::{StopCause, StopRecord};
 use fsl_foundation::Code;
 use fsl_semantics::model::observation::AdmissionFailure;
 use fsl_semantics::value::environment_stage::{membership_failure_cause, membership_failure_code};
@@ -71,6 +72,21 @@ fn native_protocol_key_catalog(
             Some(fault.catalog_code().cause()),
         ),
         _ => (Code::RuntimeInvariant, Some("established-invariant-broken")),
+    }
+}
+
+/// The catalog code and cause of a stop. A cancel or deadline keeps its own
+/// code; every other stop names the bound kind. No stop is a verdict or an
+/// invalid input.
+fn stopped_catalog(record: &StopRecord) -> (Code, &'static str) {
+    match record.cause {
+        StopCause::Cancelled => (Code::Cancelled, "requested"),
+        StopCause::Deadline => (Code::Cancelled, "deadline"),
+        StopCause::StorageLimit => (Code::ResourceExhausted, record.cause.as_str()),
+        StopCause::ValueLimit
+        | StopCause::SearchLimit
+        | StopCause::LiveFrames
+        | StopCause::InputLimit => (Code::StageLimitExceeded, record.cause.as_str()),
     }
 }
 
@@ -507,7 +523,7 @@ impl ReplayRefusal {
             Self::Storage { failure, .. } => membership_failure_code(failure),
             Self::Supplied(stop) => supplied_stop_code(stop),
             Self::UnsupportedHelper(_) => Code::UnsupportedConstruct,
-            Self::Cancelled(_) => Code::Cancelled,
+            Self::Stopped(record) => stopped_catalog(record).0,
             Self::ModelTrace(refusal) => refusal.code(),
             Self::HybridTrace(_) => Code::InvalidRuntimeInput,
             Self::HybridCertificate(_) => Code::InvalidRuntimeInput,
@@ -650,6 +666,7 @@ impl ReplayRefusal {
             Self::NativePayload { .. } | Self::UnfairLasso { .. } => Some("invalid-value"),
             Self::Storage { failure, .. } => membership_failure_cause(failure),
             Self::Supplied(stop) => supplied_stop_cause(stop),
+            Self::Stopped(record) => Some(stopped_catalog(record).1),
             Self::Admission(
                 AdmissionFailure::Refused(record) | AdmissionFailure::Incomplete(record),
             ) => Some(record.catalog.cause()),
@@ -665,7 +682,6 @@ impl ReplayRefusal {
             | Self::NotAValueFunction { .. }
             | Self::ParityBound(_)
             | Self::UnsupportedHelper(_)
-            | Self::Cancelled(_)
             | Self::Fault(_) => None,
             Self::RuntimeValuePathComparison(failure) => {
                 Some(runtime_value_path_comparison_catalog(failure).1)

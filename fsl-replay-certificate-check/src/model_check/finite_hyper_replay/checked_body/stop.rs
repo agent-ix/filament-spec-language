@@ -2,7 +2,8 @@
 //! Checker-body control flow using the native outcome payload owners.
 
 use filament_eval::FamilyResult;
-use filament_exact::Incomplete;
+use filament_exact::{CancelCause, LimitKind, Needed, Stop as KernelStop};
+use fsl_foundation::exec::Exec;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::location::ExpressionLocation;
 use filament_semantic_value::stop::Stop;
@@ -66,11 +67,6 @@ impl From<Stop> for Halt {
     }
 }
 
-impl From<Incomplete> for Halt {
-    fn from(incomplete: Incomplete) -> Self {
-        Self::Stop(Stop::Incomplete(incomplete))
-    }
-}
 
 impl From<fsl_eval::value::collections::ValueCollectionHalt> for Halt {
     fn from(halt: fsl_eval::value::collections::ValueCollectionHalt) -> Self {
@@ -82,5 +78,60 @@ impl From<fsl_eval::value::collections::ValueCollectionHalt> for Halt {
                 fault("collection-halt-unhandled")
             }
         }
+    }
+}
+
+/// One cancel or deadline poll of the route's context as a kernel stop.
+///
+/// # Errors
+/// The cancel that stopped the context.
+pub(super) fn poll_kernel(exec: &Exec<'_>) -> Result<(), KernelStop> {
+    exec.poll().map_err(|_| KernelStop::Cancelled {
+        cause: exec
+            .bounds()
+            .cancel()
+            .tripped()
+            .unwrap_or(CancelCause::Deadline),
+    })
+}
+
+/// The cancel point of every discrete step of the evaluation.
+///
+/// # Errors
+/// The cancel that stopped the context.
+pub(super) fn poll(exec: &Exec<'_>) -> Result<(), Stop> {
+    poll_kernel(exec).map_err(Stop::from)
+}
+
+/// Refuse a value dimension that exceeds the route's limit for it.
+///
+/// # Errors
+/// The value limit that `needed` exceeds.
+pub(super) fn admit_size(exec: &Exec<'_>, kind: LimitKind, needed: u64) -> Result<(), Stop> {
+    let limits = exec.bounds().limits();
+    let bound = match kind {
+        LimitKind::IntegerBits => limits.integer_bits,
+        LimitKind::DecimalDigits => limits.decimal_digits,
+        LimitKind::ScaleExpansion => limits.scale_expansion,
+        LimitKind::TextInputBytes => limits.text_input_bytes,
+        LimitKind::TextScalars => limits.text_scalars,
+        LimitKind::NormalizedScalars => limits.normalized_scalars,
+        LimitKind::UnitEdges => limits.unit_edges,
+        LimitKind::ValueOccurrences => limits.value_occurrences,
+        LimitKind::LiveOccurrences => return Ok(()),
+    };
+    if needed > bound {
+        return Err(Stop::from(KernelStop::ValueLimit {
+            limit: kind,
+            bound,
+            needed: Needed::Exact(needed),
+        }));
+    }
+    Ok(())
+}
+
+impl From<KernelStop> for Halt {
+    fn from(stop: KernelStop) -> Self {
+        Self::Stop(Stop::from(stop))
     }
 }

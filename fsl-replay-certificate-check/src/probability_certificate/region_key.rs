@@ -20,7 +20,7 @@ use super::DigitalTail;
 use super::{canonical_json, ExactProbabilityGraphError, ProbabilityProductKey};
 use super::{GeneralLongRunControl, ModelKeyScope};
 use filament_canonical::{Encode, Node, NodeRef, Sink, Writer};
-use filament_exact::Cancel;
+use fsl_foundation::exec::Exec;
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{ModelKeyBudget, ModelKeyError};
 
@@ -424,7 +424,7 @@ pub trait NativeRegionKey {
         &self,
         identity: IdentityLimits,
         budget: &mut dyn ModelKeyBudget,
-        cancel: &Cancel,
+        exec: &Exec<'_>,
     ) -> Result<ProbabilityProductKey, ModelKeyError>;
 
     /// Emit typed General control and existing canonical pending octets directly,
@@ -439,7 +439,7 @@ pub trait NativeRegionKey {
         pending: Option<&[u8]>,
         identity: IdentityLimits,
         budget: &mut dyn ModelKeyBudget,
-        cancel: &Cancel,
+        exec: &Exec<'_>,
     ) -> Result<ProbabilityProductKey, ModelKeyError>;
 
     /// Emit the same General key from original canonical model/clock bytes and
@@ -463,7 +463,7 @@ pub trait NativeRegionKey {
         unit: &filament_exact::NodeKey,
         identity: IdentityLimits,
         budget: &mut dyn ModelKeyBudget,
-        cancel: &Cancel,
+        exec: &Exec<'_>,
     ) -> Result<ProbabilityProductKey, ModelKeyError>;
 
     /// Encode an ordinary region key from original canonical model and clock
@@ -484,7 +484,7 @@ pub trait NativeRegionKey {
         unit: &filament_exact::NodeKey,
         identity: IdentityLimits,
         budget: &mut dyn ModelKeyBudget,
-        cancel: &Cancel,
+        exec: &Exec<'_>,
     ) -> Result<ProbabilityProductKey, ModelKeyError>;
 }
 
@@ -552,14 +552,14 @@ impl NativeRegionKey for RegionKey {
         &self,
         identity: IdentityLimits,
         budget: &mut dyn ModelKeyBudget,
-        cancel: &Cancel,
+        exec: &Exec<'_>,
     ) -> Result<ProbabilityProductKey, ModelKeyError> {
         encode_in_scope(
             self,
             None,
             None,
             None,
-            &ModelKeyScope::new(identity, budget, cancel),
+            &ModelKeyScope::new(identity, budget, exec),
         )
     }
 
@@ -576,12 +576,12 @@ impl NativeRegionKey for RegionKey {
         pending: Option<&[u8]>,
         identity: IdentityLimits,
         budget: &mut dyn ModelKeyBudget,
-        cancel: &Cancel,
+        exec: &Exec<'_>,
     ) -> Result<ProbabilityProductKey, ModelKeyError> {
         if self.monitor.is_some() || self.pending.is_some() {
             return Err(bad_region());
         }
-        let scope = ModelKeyScope::new(identity, budget, cancel);
+        let scope = ModelKeyScope::new(identity, budget, exec);
         let pending = pending.map(|bytes| scope.read(bytes)).transpose()?;
         encode_in_scope(
             self,
@@ -614,7 +614,7 @@ impl NativeRegionKey for RegionKey {
         unit: &filament_exact::NodeKey,
         identity: IdentityLimits,
         budget: &mut dyn ModelKeyBudget,
-        cancel: &Cancel,
+        exec: &Exec<'_>,
     ) -> Result<ProbabilityProductKey, ModelKeyError> {
         if self.monitor.is_some() || self.pending.is_some() {
             return Err(bad_region());
@@ -627,7 +627,7 @@ impl NativeRegionKey for RegionKey {
             clock_identities,
             binding,
             unit,
-            &ModelKeyScope::new(identity, budget, cancel),
+            &ModelKeyScope::new(identity, budget, exec),
         )
     }
 
@@ -650,7 +650,7 @@ impl NativeRegionKey for RegionKey {
         unit: &filament_exact::NodeKey,
         identity: IdentityLimits,
         budget: &mut dyn ModelKeyBudget,
-        cancel: &Cancel,
+        exec: &Exec<'_>,
     ) -> Result<ProbabilityProductKey, ModelKeyError> {
         encode_canonical_in_scope(
             self,
@@ -660,7 +660,7 @@ impl NativeRegionKey for RegionKey {
             clock_identities,
             binding,
             unit,
-            &ModelKeyScope::new(identity, budget, cancel),
+            &ModelKeyScope::new(identity, budget, exec),
         )
     }
 }
@@ -1018,21 +1018,18 @@ mod tests {
         activated_product_key, activated_product_key_with_budget, ActivationPhase,
         ProbabilityDocumentError, ProbabilityKeyAdmission,
     };
-    use filament_exact::{CancelCause, Meter, ObjectId, ObjectReference};
+    use filament_exact::{Cancel, CancelCause, ObjectId, ObjectReference};
     use ix_trace_rs::trace;
     use serde_json::json;
 
     fn funded<T>(
         storage_bound: u64,
-        accounting: filament_exact::ScalarLimits,
-        cancel: &Cancel,
+        exec: &Exec<'_>,
         operation: impl FnOnce(&mut dyn ModelKeyBudget) -> Result<T, ModelKeyError>,
     ) -> (Result<T, ProbabilityDocumentError>, u64) {
-        let mut meter = Meter::new(accounting).with_cancel(cancel.clone());
         let mut storage = 0;
         let result = {
-            let mut admission =
-                ProbabilityKeyAdmission::new(&mut meter, &mut storage, storage_bound, cancel);
+            let mut admission = ProbabilityKeyAdmission::new(exec, &mut storage, storage_bound);
             operation(&mut admission).map_err(|error| admission.refusal(error))
         };
         (result, storage)
@@ -1089,11 +1086,11 @@ mod tests {
             .map(|clock| canonical_json(&clock.identity).unwrap())
             .collect::<Vec<_>>();
         let control = GeneralLongRunControl::Ready { held: false };
-        let cancel = Cancel::new();
+        let root = crate::exec_fixture::Root::new();
+        let exec = root.exec();
         let identity = IdentityLimits::default();
-        let accounting = crate::AccountingLimits::default().0;
-        let (expected, _) = funded(u64::MAX, accounting, &cancel, |budget| {
-            original.encode_general_with_budget(&control, None, identity, budget, &cancel)
+        let (expected, _) = funded(u64::MAX, &exec, |budget| {
+            original.encode_general_with_budget(&control, None, identity, budget, &exec)
         });
         let expected = expected.unwrap();
         let mut geometry = original;
@@ -1103,7 +1100,7 @@ mod tests {
         for clock in &mut geometry.clocks {
             clock.identity = Value::Null;
         }
-        let (actual, used) = funded(u64::MAX, accounting, &cancel, |budget| {
+        let (actual, used) = funded(u64::MAX, &exec, |budget| {
             geometry.encode_general_from_canonical_with_budget(
                 &control,
                 None,
@@ -1113,12 +1110,12 @@ mod tests {
                 &unit,
                 identity,
                 budget,
-                &cancel,
+                &exec,
             )
         });
         assert_eq!(actual.unwrap(), expected);
         assert!(used > u64::try_from(expected.as_bytes().len()).unwrap());
-        let (denied, _) = funded(used - 1, accounting, &cancel, |budget| {
+        let (denied, _) = funded(used - 1, &exec, |budget| {
             geometry.encode_general_from_canonical_with_budget(
                 &control,
                 None,
@@ -1128,7 +1125,7 @@ mod tests {
                 &unit,
                 identity,
                 budget,
-                &cancel,
+                &exec,
             )
         });
         assert!(matches!(
@@ -1138,7 +1135,7 @@ mod tests {
                 ..
             })
         ));
-        let (missing, _) = funded(u64::MAX, accounting, &cancel, |budget| {
+        let (missing, _) = funded(u64::MAX, &exec, |budget| {
             geometry.encode_general_from_canonical_with_budget(
                 &control,
                 None,
@@ -1148,7 +1145,7 @@ mod tests {
                 &unit,
                 identity,
                 budget,
-                &cancel,
+                &exec,
             )
         });
         assert!(
@@ -1162,26 +1159,26 @@ mod tests {
     fn admitted_region_encoding_retains_legacy_bytes_and_cumulative_caller_storage() {
         let key = with_clock(ClockPlace::Integer(1), 3);
         let expected = key.encode().unwrap();
-        let cancel = Cancel::new();
-        let accounting = crate::AccountingLimits::default().0;
+        let root = crate::exec_fixture::Root::new();
+        let exec = root.exec();
         let identity = IdentityLimits::default();
-        let (actual, used) = funded(u64::MAX, accounting, &cancel, |budget| {
-            key.encode_with_budget(identity, budget, &cancel)
+        let (actual, used) = funded(u64::MAX, &exec, |budget| {
+            key.encode_with_budget(identity, budget, &exec)
         });
         assert_eq!(actual.unwrap(), expected);
         assert!(
             used > u64::try_from(expected.as_bytes().len()).unwrap(),
             "canonical staging and destination both consume the original caller"
         );
-        let (twice, cumulative) = funded(u64::MAX, accounting, &cancel, |budget| {
-            key.encode_with_budget(identity, budget, &cancel)?;
-            key.encode_with_budget(identity, budget, &cancel)
+        let (twice, cumulative) = funded(u64::MAX, &exec, |budget| {
+            key.encode_with_budget(identity, budget, &exec)?;
+            key.encode_with_budget(identity, budget, &exec)
         });
         assert_eq!(twice.unwrap(), expected);
         assert_eq!(cumulative, used * 2);
-        let (denied, _) = funded(used, accounting, &cancel, |budget| {
-            key.encode_with_budget(identity, budget, &cancel)?;
-            key.encode_with_budget(identity, budget, &cancel)
+        let (denied, _) = funded(used, &exec, |budget| {
+            key.encode_with_budget(identity, budget, &exec)?;
+            key.encode_with_budget(identity, budget, &exec)
         });
         assert!(matches!(
             denied,
@@ -1201,10 +1198,10 @@ mod tests {
         legacy.monitor = Some(control.to_json().unwrap().into());
         let expected = legacy.encode().unwrap();
         let identity = IdentityLimits::default();
-        let cancel = Cancel::new();
-        let accounting = crate::AccountingLimits::default().0;
-        let (key, _) = funded(u64::MAX, accounting, &cancel, |budget| {
-            source.encode_general_with_budget(&control, None, identity, budget, &cancel)
+        let root = crate::exec_fixture::Root::new();
+        let exec = root.exec();
+        let (key, _) = funded(u64::MAX, &exec, |budget| {
+            source.encode_general_with_budget(&control, None, identity, budget, &exec)
         });
         let key = key.unwrap();
         assert_eq!(key, expected);
@@ -1219,24 +1216,24 @@ mod tests {
                 &instance,
                 phase,
                 crate::ProbabilityDocumentIoLimits::default(),
-                &cancel,
+                &exec,
             )
             .unwrap();
-            let (activated, _) = funded(u64::MAX, accounting, &cancel, |budget| {
-                activated_product_key_with_budget(&key, &instance, phase, identity, budget, &cancel)
+            let (activated, _) = funded(u64::MAX, &exec, |budget| {
+                activated_product_key_with_budget(&key, &instance, phase, identity, budget, &exec)
             });
             assert_eq!(activated.unwrap(), expected);
         }
         let pending=br#"["drawn",[{"node":"A","package":"fixture"},{"receiver":"original"},[{"field":{"node":"x","package":"fixture"},"object":{"receiver":"original"},"path":[],"type":"clock_place"}]],[]]"#;
-        let (operation, _) = funded(u64::MAX, accounting, &cancel, |budget| {
+        let (operation, _) = funded(u64::MAX, &exec, |budget| {
             let schedule =
-                crate::Schedule::read_pending_with_budget(pending, identity, budget, &cancel)?;
+                crate::Schedule::read_pending_with_budget(pending, identity, budget, &exec)?;
             let control = GeneralLongRunControl::Operation {
                 held: false,
                 physical_pre: key.clone(),
                 identity: Box::new(schedule),
             };
-            source.encode_general_with_budget(&control, Some(pending), identity, budget, &cancel)
+            source.encode_general_with_budget(&control, Some(pending), identity, budget, &exec)
         });
         let operation = operation.unwrap();
         let raw: Value = serde_json::from_slice(operation.as_bytes()).unwrap();
@@ -1245,8 +1242,8 @@ mod tests {
             serde_json::from_slice::<Value>(pending).unwrap(),
             "full opaque clock selectors and the empty public draw survive"
         );
-        let (read, _) = funded(u64::MAX, accounting, &cancel, |budget| {
-            GeneralLongRunControl::from_key_with_budget(&operation, identity, budget, &cancel)
+        let (read, _) = funded(u64::MAX, &exec, |budget| {
+            GeneralLongRunControl::from_key_with_budget(&operation, identity, budget, &exec)
         });
         assert!(matches!(
             read.unwrap(),
@@ -1256,14 +1253,14 @@ mod tests {
 
     #[trace("FR-196-AC-28", "FR-920-AC-11", "FSpec-FR-725-AC-14")]
     #[test]
-    fn admitted_key_denials_keep_storage_work_byte_and_original_cancel_causes() {
+    fn admitted_key_denials_keep_storage_byte_and_original_cancel_causes() {
         let source = native_general();
         let control = GeneralLongRunControl::Ready { held: false };
         let identity = IdentityLimits::default();
-        let cancel = Cancel::new();
-        let accounting = crate::AccountingLimits::default().0;
-        let (storage, _) = funded(0, accounting, &cancel, |budget| {
-            source.encode_general_with_budget(&control, None, identity, budget, &cancel)
+        let root = crate::exec_fixture::Root::new();
+        let exec = root.exec();
+        let (storage, _) = funded(0, &exec, |budget| {
+            source.encode_general_with_budget(&control, None, identity, budget, &exec)
         });
         assert!(matches!(
             storage,
@@ -1272,16 +1269,10 @@ mod tests {
                 ..
             })
         ));
-        let mut no_work = accounting;
-        no_work.work_units = 0;
-        let (work, _) = funded(u64::MAX, no_work, &cancel, |budget| {
-            source.encode_general_with_budget(&control, None, identity, budget, &cancel)
-        });
-        assert!(matches!(work, Err(ProbabilityDocumentError::Accounting(_))));
         let mut small = identity;
         small.input_bytes = 1;
-        let (bytes, _) = funded(u64::MAX, accounting, &cancel, |budget| {
-            source.encode_general_with_budget(&control, None, small, budget, &cancel)
+        let (bytes, _) = funded(u64::MAX, &exec, |budget| {
+            source.encode_general_with_budget(&control, None, small, budget, &exec)
         });
         assert!(matches!(
             bytes,
@@ -1291,12 +1282,15 @@ mod tests {
         ));
         let cancel = Cancel::new();
         cancel.cancel(CancelCause::Deadline);
-        let (stopped, used) = funded(u64::MAX, accounting, &cancel, |budget| {
-            source.encode_general_with_budget(&control, None, identity, budget, &cancel)
+        let root = crate::exec_fixture::Root::with_cancel(&cancel);
+        let exec = root.exec();
+        let (stopped, used) = funded(u64::MAX, &exec, |budget| {
+            source.encode_general_with_budget(&control, None, identity, budget, &exec)
         });
         assert!(matches!(
             stopped,
-            Err(ProbabilityDocumentError::Cancelled(CancelCause::Deadline))
+            Err(ProbabilityDocumentError::Stopped(record))
+                if record.cause == fsl_foundation::stop_record::StopCause::Deadline
         ));
         assert_eq!(used, 0);
     }

@@ -21,7 +21,7 @@ pub(super) fn returned(
 
     let world = config_world_over("", REACHES_TWO, &["a"], starts);
     let binding = ModelInstance {
-        population: world.subject(&["a"], UNLIMITED).simulation.universes[0]
+        population: world.subject(&["a"]).simulation.universes[0]
             .population
             .clone(),
         key: "a".to_owned(),
@@ -259,7 +259,7 @@ fn a_returned_trap_settles_from_its_real_closure_and_a_shortened_stem_names_the_
     };
     assert_eq!(instance.over.as_ref(), Some(&world.reference("g")));
     let over = ModelInstance {
-        population: world.subject(&["g"], UNLIMITED).simulation.universes[0]
+        population: world.subject(&["g"]).simulation.universes[0]
             .population
             .clone(),
         key: "g".to_owned(),
@@ -286,7 +286,7 @@ fn a_returned_trap_settles_from_its_real_closure_and_a_shortened_stem_names_the_
             &mut graph_output_owner,
         )
         .expect("the genuine trap replays");
-    let subject = world.subject(&["g"], UNLIMITED);
+    let subject = world.subject(&["g"]);
     let checked = fsl_replay::checked_subject(&subject.simulation, subject.proof_bounds.clone())
         .expect("the original checked owner");
     let record = transact(&mut instance, |native| {
@@ -385,7 +385,7 @@ fn undefined_subject_evidence_replays_from_its_expression_locus() {
             config_replayable_kernel_world(extra, REACHES_TWO, keys, &[vec![0; keys.len()]]);
         let claim = world.claim("ReachesTwo");
         let over = ModelInstance {
-            population: world.subject(keys, UNLIMITED).simulation.universes[0]
+            population: world.subject(keys).simulation.universes[0]
                 .population
                 .clone(),
             key: "a".to_owned(),
@@ -508,7 +508,7 @@ fn a_package_subject_reports_each_undefined_expression_at_its_locus() {
             .state_graph_claim(occurrence, CheckingLimits::default().nodes())
             .expect("the package rebuilds the claim");
         let subject = || {
-            let mut subject = world.subject(keys, UNLIMITED);
+            let mut subject = world.subject(keys);
             subject.simulation.input = input.input();
             subject
         };
@@ -574,7 +574,7 @@ fn an_undefined_evaluation_with_no_located_expression_is_read() {
     let world = config_replayable_kernel_world("", claims, keys, &[vec![0]]);
     let claim = world.claim("Divides");
     let over = ModelInstance {
-        population: world.subject(keys, UNLIMITED).simulation.universes[0]
+        population: world.subject(keys).simulation.universes[0]
             .population
             .clone(),
         key: "a".to_owned(),

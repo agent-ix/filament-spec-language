@@ -2,8 +2,10 @@
 //! Shared FR-650 plan-certificate data and rule interface.
 
 pub(crate) use crate::limits::plan_search::{PlanLimit, PlanSearchLimits};
-use filament_exact::{CancelCause, LimitKind, Rational};
+use filament_exact::{CancelCause, LimitKind, Needed, PhysicalStop, Rational, Stop};
 use filament_semantic_value::model_transition::ModelTransition;
+use fsl_foundation::exec::Exec;
+use fsl_foundation::stop_record::{NotAStop, StopCause, StopRecord};
 use fsl_eval::simulation::model::{
     Action, Draw, ModelSimState, ModelSystem, ScheduledIdentity, SharedClauseOutcome,
 };
@@ -198,31 +200,38 @@ impl PlanStep {
 
     /// Retain the values supplied by the native runtime's Completed event.
     /// The runtime constructs the transition from these same admitted values.
+    ///
+    /// # Errors
+    ///
+    /// [`RuleStop::Stopped`] when the retained step (its receiver, arguments
+    /// and identity) would hold more value occurrences than the context's
+    /// `value_occurrences` limit, or when cancellation was observed.
     pub(crate) fn from_native(
         invocation: ModelTransition,
         outcome_ordinal: Option<u64>,
         receiver: &filament_exact::ObjectReference,
         arguments: &[filament_exact::Value],
-        system: &ModelSystem<'_>,
+        exec: &Exec<'_>,
     ) -> Result<Self, RuleStop> {
-        use filament_exact::{Charge, ChargePoint, Integer};
-        let occurrences = arguments
-            .iter()
-            .fold(Integer::from(2_i64), |count, value| count.add(&value.occ()));
-        system
-            .evaluation_meter()
-            .charge(
-                Charge::new(ChargePoint::CollectionResultRetain)
-                    .exact_size(LimitKind::ValueOccurrences, occurrences.clone())
-                    .exact_results(occurrences),
-            )
-            .map_err(|incomplete| match system.plan_cancel_cause() {
-                Some(cause) => RuleStop::Cancelled(cause),
-                None => RuleStop::Accounting {
-                    counter: incomplete.limit_kind.as_str(),
-                    value: incomplete.limit,
+        exec.poll()?;
+        let mut occurrences: u64 = 2;
+        for value in arguments {
+            let count = value
+                .occ(exec.bounds(), exec.storage().budget())
+                .map_err(|stop| RuleStop::from_stop(exec, stop))?;
+            occurrences = occurrences.saturating_add(count.to_u64().unwrap_or(u64::MAX));
+        }
+        let bound = exec.bounds().limits().value_occurrences;
+        if occurrences > bound {
+            return Err(RuleStop::from_stop(
+                exec,
+                Stop::ValueLimit {
+                    limit: LimitKind::ValueOccurrences,
+                    bound,
+                    needed: Needed::Exact(occurrences),
                 },
-            })?;
+            ));
+        }
         Ok(Self {
             invocation,
             outcome_ordinal,
@@ -240,6 +249,7 @@ impl PlanStep {
         action: &Action,
         draw: &Draw,
         system: &ModelSystem<'_>,
+        exec: &Exec<'_>,
     ) -> Result<Self, RuleStop> {
         let positions = system
             .random_parameter_positions(&action.identity.operation)
@@ -268,7 +278,7 @@ impl PlanStep {
             None,
             &action.identity.receiver,
             &arguments,
-            system,
+            exec,
         )?;
         step.scheduled = Some(std::sync::Arc::new(action.identity.clone()));
         Ok(step)
@@ -356,22 +366,48 @@ pub(crate) enum RuleStop {
     Fault(filament_semantic_value::catalog::InternalFault),
     /// The original native model constructor stopped before a state existed.
     NativeConstruction(ExpansionStop),
-    /// The evaluation meter denied a charge (`accounting.<counter>`).
-    Accounting {
-        /// The counter, e.g. `work_units`.
-        counter: &'static str,
-        /// The bound in force.
-        value: u64,
-    },
+    /// A value, storage, search, live-frame or input bound stopped the
+    /// evaluation. It establishes nothing about the plan.
+    Stopped(Box<StopRecord>),
     /// The existing per-identity encoding byte bound stopped a rule key.
     IdentityLimit {
         /// The bound in force.
         value: u64,
     },
-    /// The run was cancelled.
+    /// The run was cancelled or its deadline expired, with the observed cause.
     Cancelled(CancelCause),
-    /// A semantic family stopped independently of the meter.
+    /// A semantic family stopped independently of any bound.
     FamilyIncomplete(Box<fsl_foundation::semantic_incomplete::SemanticIncomplete>),
+}
+
+impl From<Box<StopRecord>> for RuleStop {
+    /// A cancel or deadline stop keeps its observed cause; every other record
+    /// is a bound stop.
+    fn from(record: Box<StopRecord>) -> Self {
+        match record.cause {
+            StopCause::Deadline => Self::Cancelled(CancelCause::Deadline),
+            StopCause::Cancelled => Self::Cancelled(CancelCause::Requested),
+            _ => Self::Stopped(record),
+        }
+    }
+}
+
+impl RuleStop {
+    /// Classify a kernel stop observed under `exec`: a bound or interruption
+    /// becomes its record, an allocation failure its native construction stop,
+    /// and anything else an evaluator fault.
+    pub(crate) fn from_stop(exec: &Exec<'_>, stop: Stop) -> Self {
+        match exec.stop_record(stop) {
+            Ok(record) => record.into(),
+            Err(NotAStop(Stop::Physical(PhysicalStop::Allocation { requested_bytes }))) => {
+                Self::NativeConstruction(ExpansionStop::allocation(requested_bytes))
+            }
+            Err(NotAStop(_)) => Self::Fault(filament_semantic_value::catalog::InternalFault::new(
+                "plan-reader",
+                "kernel-stop-is-a-bound-or-an-allocation",
+            )),
+        }
+    }
 }
 
 impl From<fsl_eval::temporal::TemporalRefusal> for RuleStop {
@@ -394,9 +430,7 @@ impl From<fsl_eval::model_subject::AtomStop> for RuleStop {
             AtomStop::Encoding(original) => {
                 Self::Temporal(fsl_eval::temporal::TemporalRefusal::Encoding(original))
             }
-            AtomStop::Incomplete(original) => {
-                Self::NativePolicy(fsl_eval::automaton::PolicyStateError::Accounting(original))
-            }
+            AtomStop::Stopped(record) => record.into(),
             AtomStop::FamilyIncomplete(original) => Self::FamilyIncomplete(original),
             AtomStop::Refused(original) => Self::NativeEvaluation(original),
             AtomStop::Unobservable(original) => Self::NativeConstruction(original),
@@ -408,7 +442,7 @@ impl From<fsl_eval::model_subject::AtomStop> for RuleStop {
 impl From<fsl_eval::automaton::PolicyStateError> for RuleStop {
     fn from(original: fsl_eval::automaton::PolicyStateError) -> Self {
         match original {
-            fsl_eval::automaton::PolicyStateError::Cancelled(cause) => Self::Cancelled(cause),
+            fsl_eval::automaton::PolicyStateError::Stopped(record) => record.into(),
             fsl_eval::automaton::PolicyStateError::NativeCopy(original) => Self::NativeCopy(original),
             other => Self::NativePolicy(other),
         }
@@ -418,7 +452,7 @@ impl From<fsl_eval::automaton::PolicyStateError> for RuleStop {
 impl From<fsl_eval::automaton::AutomatonError> for RuleStop {
     fn from(original: fsl_eval::automaton::AutomatonError) -> Self {
         match original {
-            fsl_eval::automaton::AutomatonError::Cancelled(cause) => Self::Cancelled(cause),
+            fsl_eval::automaton::AutomatonError::Stopped(record) => record.into(),
             other => Self::NativePolicy(fsl_eval::automaton::PolicyStateError::Automaton(other)),
         }
     }
@@ -435,7 +469,7 @@ impl From<fsl_eval::simulation::model::PlanRegionFailure> for RuleStop {
         use fsl_eval::simulation::model::PlanRegionFailure;
         match original {
             PlanRegionFailure::Automaton(original) => original.into(),
-            PlanRegionFailure::Accounting(original) => original.into(),
+            PlanRegionFailure::Stopped(record) => record.into(),
             PlanRegionFailure::Native(original) => Self::NativeTimed(original),
         }
     }
@@ -490,11 +524,11 @@ impl StepTotal {
 }
 
 /// The goal, objective and policy rules of one plan synthesis, evaluated
-/// by the caller over its checked expressions and the evaluation meter.
+/// by the caller over its checked expressions and the execution context.
 ///
 /// Every method that evaluates an expression returns `Ok(false)` or
 /// `Ok(None)` when the evaluation is undefined (FSpec FR-800 "The goal",
-/// FR-802), and [`RuleStop`] when a meter or cancellation stops it.
+/// FR-802), and [`RuleStop`] when a bound or cancellation stops it.
 pub(crate) trait PlanRules {
     fn has_fixed_word_policy(&self) -> bool {
         false
@@ -518,7 +552,7 @@ pub(crate) trait PlanRules {
 
     fn dense_policy_bad(
         &mut self,
-        _owner: &mut super::timed_regions::PlanZones<'_, '_>,
+        _owner: &mut super::timed_regions::PlanZones<'_, '_, '_>,
         _policy: usize,
         _instance: usize,
         _states: &[&ModelSimState],
@@ -561,14 +595,14 @@ pub(crate) trait PlanRules {
     ///
     /// # Errors
     /// [`RuleStop`] if the admitted invocation values cannot be retained or
-    /// validated under the request's evaluation meter.
+    /// validated under the request's execution context.
     fn step_key(&mut self, step: &PlanStep) -> Result<Self::StepKey, RuleStop>;
 
     /// Attach plan-specific transition data, such as a timed delay, after the
     /// source model has produced the discrete invocation and post-state.
     ///
     /// # Errors
-    /// [`RuleStop`] if the rule cannot derive or meter the transition data.
+    /// [`RuleStop`] if the rule cannot derive or admit the transition data.
     #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
     fn prepare_step(
         &mut self,
@@ -618,7 +652,7 @@ pub(crate) trait PlanRules {
     /// Compare monitor vectors through the rule's representation ledger.
     ///
     /// # Errors
-    /// The original accounting or cancellation stop before inspected bytes.
+    /// The original bound or cancellation stop before inspected bytes.
     fn compare_policy_states(
         &mut self,
         left: &[Vec<u8>],
@@ -630,7 +664,7 @@ pub(crate) trait PlanRules {
     /// Policy `policy`'s monitor after reading the initial state.
     ///
     /// # Errors
-    /// [`RuleStop`] when the meter or a cancellation stops the evaluation.
+    /// [`RuleStop`] when a bound or a cancellation stops the evaluation.
     fn policy_start(
         &mut self,
         policy: usize,
@@ -641,7 +675,7 @@ pub(crate) trait PlanRules {
     /// Model-step policies do not read time; timed rules override tick handling.
     ///
     /// # Errors
-    /// The original time-source selection, accounting or cancellation stop.
+    /// The original time-source selection, bound or cancellation stop.
     #[implements("FSpec-FR-808-AC-1")]
     fn policy_elapsed<'step>(
         &mut self,
@@ -654,7 +688,7 @@ pub(crate) trait PlanRules {
     /// Policy `policy`'s monitor after the actual elapsed increment and state.
     ///
     /// # Errors
-    /// The original native evaluation, accounting or cancellation stop.
+    /// The original native evaluation, bound or cancellation stop.
     fn policy_advance(
         &mut self,
         policy: usize,
@@ -668,7 +702,7 @@ pub(crate) trait PlanRules {
     /// state `last`, read with its terminal stutter (FSpec FR-803).
     ///
     /// # Errors
-    /// [`RuleStop`] when the meter or a cancellation stops the evaluation.
+    /// [`RuleStop`] when a bound or a cancellation stops the evaluation.
     fn policy_accepts(
         &mut self,
         policy: usize,
@@ -680,14 +714,14 @@ pub(crate) trait PlanRules {
     /// Whether `plan` reaches the goal.
     ///
     /// # Errors
-    /// [`RuleStop`] when the meter or a cancellation stops the evaluation.
+    /// [`RuleStop`] when a bound or a cancellation stops the evaluation.
     fn goal(&mut self, plan: &PlanView<'_>) -> Result<bool, RuleStop>;
 
     /// The cost of step `index` of `plan`, for a [`ObjectiveKind::StepSum`]
     /// objective; `None` when it is undefined.
     ///
     /// # Errors
-    /// [`RuleStop`] when the meter or a cancellation stops the evaluation.
+    /// [`RuleStop`] when a bound or a cancellation stops the evaluation.
     fn step_cost(
         &mut self,
         plan: &PlanView<'_>,
@@ -698,7 +732,7 @@ pub(crate) trait PlanRules {
     /// later additions. The default preserves existing Rational adapters.
     ///
     /// # Errors
-    /// [`RuleStop`] for cancellation or a denied shared-meter charge.
+    /// [`RuleStop`] for cancellation or a denied bound.
     fn step_cost_typed(
         &mut self,
         plan: &PlanView<'_>,
@@ -712,7 +746,7 @@ pub(crate) trait PlanRules {
     /// retain the actual Decimal policy/scale payload and use typed addition.
     ///
     /// # Errors
-    /// [`RuleStop`] for cancellation or a denied shared-meter charge.
+    /// [`RuleStop`] for cancellation or a denied bound.
     fn extend_step_sum(
         &mut self,
         plan: &PlanView<'_>,
@@ -738,7 +772,7 @@ pub(crate) trait PlanRules {
     }
 
     /// Add exact objective projections while constructing or checking a
-    /// certificate. Evaluating implementations charge their numeric meter.
+    /// certificate. Evaluating implementations admit values under the execution context.
     fn add_objective_values(
         &mut self,
         left: &Rational,
@@ -755,7 +789,7 @@ pub(crate) trait PlanRules {
 
     /// Complete a per-step objective from its accumulated costs and its
     /// constant offset. Implementations with typed arithmetic apply that
-    /// arithmetic and its meter here, preserving authored domain failures.
+    /// arithmetic and its bounds here, preserving authored domain failures.
     fn step_sum_objective(
         &mut self,
         plan: &PlanView<'_>,
@@ -771,7 +805,7 @@ pub(crate) trait PlanRules {
     /// [`ObjectiveKind::General`] objective; `None` when it is undefined.
     ///
     /// # Errors
-    /// [`RuleStop`] when the meter or a cancellation stops the evaluation.
+    /// [`RuleStop`] when a bound or a cancellation stops the evaluation.
     fn objective(&mut self, plan: &PlanView<'_>) -> Result<Option<Rational>, RuleStop>;
 
     /// Evaluate a general objective while retaining the distinction between

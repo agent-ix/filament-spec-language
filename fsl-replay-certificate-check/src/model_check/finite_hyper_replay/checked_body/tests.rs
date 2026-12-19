@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Literal finite-body controls using the real checked native declaration.
 
+use crate::exec_fixture::Root;
 use crate::spine::{self, ParseRequest, SpineLimits};
 use crate::{DependencyInput, SourceIdentity};
 use filament_eval::{CallFailure, FamilyOutcome};
 use filament_exact::{
-    Cancel, CancelCause, ChargePoint, Integer, LimitKind, Meter, Outcome, ScalarLimits, Value,
+    Cancel, CancelCause, Integer, Outcome, Value,
 };
 use fsl_semantics::model::{intake::ModelPackageInput, object_environment::ObjectEnvironment};
 use ix_trace_rs::trace;
@@ -50,22 +51,6 @@ fn checked(functions: &str, body: &str) -> spine::CheckedUnit {
     .into_value()
 }
 
-fn limits(work_units: u64) -> ScalarLimits {
-    ScalarLimits {
-        integer_bits: u64::MAX,
-        decimal_digits: u64::MAX,
-        scale_expansion: u64::MAX,
-        text_input_bytes: u64::MAX,
-        text_scalars: u64::MAX,
-        normalized_scalars: u64::MAX,
-        unit_edges: u64::MAX,
-        value_occurrences: u64::MAX,
-        work_units,
-        result_units: u64::MAX,
-        projection_bytes: u64::MAX,
-    }
-}
-
 fn arguments(value: i64) -> Vec<Value> {
     vec![
         Value::Integer(Integer::from(value)),
@@ -82,7 +67,7 @@ fn boolean(result: Result<filament_eval::Evaluation, CallFailure>, expected: boo
 
 #[trace("FR-898-AC-6", "FR-403-AC-12")]
 #[test]
-fn finite_body_calls_the_actual_checked_helper_once_without_a_root_call_charge() {
+fn finite_body_calls_the_actual_checked_helper() {
     let checked = checked(
         "function helper using v(x: Int[0,3]): Boolean pure { false }",
         "helper(a.inp)",
@@ -93,26 +78,23 @@ fn finite_body_calls_the_actual_checked_helper_once_without_a_root_call_charge()
         .finite_hyper_expression("Det")
         .expect("actual checked body");
     let original_limits = expression.effective_limits();
-    let cancel = Cancel::new();
-    let mut meter = Meter::new(limits(1)).with_cancel(cancel.clone());
+    let root = Root::new();
     boolean(
         super::evaluate(
             package,
             &expression,
             arguments(3),
             &ObjectEnvironment::default(),
-            &mut meter,
-            &cancel,
+            &root.exec(),
         ),
         false,
     );
-    assert_eq!(meter.consumed(LimitKind::WorkUnits), 1);
     assert_eq!(expression.effective_limits(), original_limits);
 }
 
 #[trace("FR-898-AC-6")]
 #[test]
-fn finite_body_recursion_uses_the_same_cumulative_meter_for_the_next_position() {
+fn finite_body_recursion_evaluates_each_position_on_the_one_context() {
     let checked=checked(
         "function down using v(n: Int[0,3]): Boolean pure decreases(n) { if n = 0 then false else down(n - 1) }",
         "down(a.inp)",
@@ -123,54 +105,19 @@ fn finite_body_recursion_uses_the_same_cumulative_meter_for_the_next_position() 
         .finite_hyper_expression("Det")
         .expect("actual recursive body");
     let objects = ObjectEnvironment::default();
-    let cancel = Cancel::new();
-    let mut measured = Meter::new(limits(1000)).with_cancel(cancel.clone());
-    boolean(
-        super::evaluate(
-            package,
-            &expression,
-            arguments(3),
-            &objects,
-            &mut measured,
-            &cancel,
-        ),
-        false,
-    );
-    let spent = measured.consumed(LimitKind::WorkUnits);
-    assert!(spent > 4);
-    let mut meter = Meter::new(limits(spent)).with_cancel(cancel.clone());
-    boolean(
-        super::evaluate(
-            package,
-            &expression,
-            arguments(3),
-            &objects,
-            &mut meter,
-            &cancel,
-        ),
-        false,
-    );
-    let evaluation = super::evaluate(
-        package,
-        &expression,
-        arguments(3),
-        &objects,
-        &mut meter,
-        &cancel,
-    )
-    .expect("denied charge stays a native evaluation outcome");
-    let FamilyOutcome::Evaluated(Outcome::Incomplete(incomplete)) = evaluation.outcome else {
-        panic!("the next position must not reset the finite replay meter");
-    };
-    assert_eq!(incomplete.limit_kind, LimitKind::WorkUnits);
-    assert_eq!(incomplete.charge_point, ChargePoint::FunctionCall);
-    assert_eq!(incomplete.consumed, spent);
-    assert_eq!(incomplete.next_charge, Integer::one());
+    let root = Root::new();
+    let exec = root.exec();
+    for _ in 0..2 {
+        boolean(
+            super::evaluate(package, &expression, arguments(3), &objects, &exec),
+            false,
+        );
+    }
 }
 
 #[trace("FR-898-AC-6")]
 #[test]
-fn finite_body_cancellation_keeps_the_original_cause_and_charges_nothing() {
+fn finite_body_cancellation_keeps_the_original_cause() {
     let checked = checked("", "false");
     let package = checked.package();
     let expression = package
@@ -179,25 +126,23 @@ fn finite_body_cancellation_keeps_the_original_cause_and_charges_nothing() {
         .expect("actual literal body");
     let cancel = Cancel::new();
     cancel.cancel(CancelCause::Requested);
-    let mut meter = Meter::new(limits(100)).with_cancel(cancel.clone());
+    let root = Root::with_cancel(&cancel);
     let result = super::evaluate(
         package,
         &expression,
         arguments(0),
         &ObjectEnvironment::default(),
-        &mut meter,
-        &cancel,
+        &root.exec(),
     );
     assert!(matches!(
         result,
         Err(CallFailure::Cancelled(CancelCause::Requested))
     ));
-    assert_eq!(meter.consumed(LimitKind::WorkUnits), 0);
 }
 
 #[trace("FR-049-AC-1")]
 #[test]
-fn finite_body_foreign_graph_refuses_before_any_charge() {
+fn finite_body_foreign_graph_refuses_before_any_evaluation() {
     let first = checked("", "false");
     let second = checked("", "false");
     let expression = first
@@ -205,18 +150,15 @@ fn finite_body_foreign_graph_refuses_before_any_charge() {
         .checker_record()
         .finite_hyper_expression("Det")
         .expect("actual literal body");
-    let cancel = Cancel::new();
-    let mut meter = Meter::new(limits(100));
+    let root = Root::new();
     let result = super::evaluate(
         second.package(),
         &expression,
         arguments(0),
         &ObjectEnvironment::default(),
-        &mut meter,
-        &cancel,
+        &root.exec(),
     );
     assert!(matches!(result, Err(CallFailure::Admission(payload))
         if matches!(payload.as_ref(),filament_eval::CallAdmissionFailure::Refused(record)
             if record.record.catalog == filament_semantic_value::catalog::CatalogCode::new("invalid_runtime_input","foreign-checked-expression"))));
-    assert_eq!(meter.consumed(LimitKind::WorkUnits), 0);
 }

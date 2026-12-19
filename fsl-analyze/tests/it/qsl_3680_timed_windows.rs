@@ -139,7 +139,7 @@ fn settle(world: &timed_world::World) -> (AnalyzeRecord, fsl_foundation::budget:
     );
     let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: output_limits.subject.meter.work_units,
+            work_units: fsl_replay::spine::DEFAULT_WORK_UNITS,
             output_bytes: output_limits.subject.emit.output_bytes,
         },
     );
@@ -148,6 +148,7 @@ fn settle(world: &timed_world::World) -> (AnalyzeRecord, fsl_foundation::budget:
         vec![fsl_analyze::analyze::exact_probabilistic_item(
             fsl_foundation::RequestIndex::new(0),
             analysis_request,
+            fsl_analyze::test_context::value_limits(),
         )],
         &Cancel::new(),
         fsl_replay::CertificationPolicy::AdmitAny,
@@ -416,7 +417,6 @@ fn window_limits() -> fsl_replay::ProbabilityDocumentLimits {
         states: 4096,
         edges: 65_536,
         scalar_bits: 1 << 20,
-        accounting: timed_world::METER,
     }
 }
 

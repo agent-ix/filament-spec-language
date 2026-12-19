@@ -4,7 +4,7 @@
 use super::*;
 use crate::spine::{self, ComposedUnit};
 use filament_eval::FamilyOutcome;
-use filament_exact::{FieldValue, Integer, ObjectId, Outcome, ScalarLimits, UniverseId};
+use filament_exact::{FieldValue, Integer, ObjectId, Outcome, UniverseId};
 use filament_semantic_value::catalog::UndefinedCoded;
 use filament_semantic_value::object_closure::ObjectClosure;
 use fsl_eval::simulation::model::PackageModelInput;
@@ -45,21 +45,6 @@ fn fixture(
     (unit, packages)
 }
 
-fn limits() -> ScalarLimits {
-    ScalarLimits {
-        integer_bits: 4096,
-        decimal_digits: 1000,
-        scale_expansion: 1000,
-        text_input_bytes: 1000,
-        text_scalars: 1000,
-        normalized_scalars: 1000,
-        unit_edges: 100,
-        value_occurrences: 10000,
-        work_units: 10000,
-        result_units: 10000,
-        projection_bytes: 10000,
-    }
-}
 
 fn clause(unit: &ComposedUnit) -> &CheckedHyperClause {
     &unit.package.checked().hyper_clauses()[0]
@@ -125,13 +110,13 @@ fn source_atom_reads_each_actual_component_with_one_shared_reference() {
     let reference = reference(&unit, clause);
     let zero = environment(&unit, &reference, 0);
     let one = environment(&unit, &reference, 1);
-    let cancel = Cancel::new();
+    let root = crate::exec_fixture::Root::new();
+    let exec = root.exec();
     let package = SubjectPackage::Source {
         package: &unit.package,
         read: None,
     };
     for (components, expected) in [([&zero, &zero], true), ([&zero, &one], false)] {
-        let mut meter = Meter::new(limits()).with_cancel(cancel.clone());
         truth(
             evaluate_hyper_atom(
                 &package,
@@ -140,7 +125,7 @@ fn source_atom_reads_each_actual_component_with_one_shared_reference() {
                 bindings(clause, &reference),
                 &components,
                 None,
-                &mut meter,
+                &exec,
             )
             .expect("the real source atom evaluates"),
             expected,
@@ -172,8 +157,8 @@ fn absent_parameter_survives_helper_argument_and_let_until_its_actual_read() {
             }
         })
         .collect();
-    let cancel = Cancel::new();
-    let mut meter = Meter::new(limits()).with_cancel(cancel.clone());
+    let root = crate::exec_fixture::Root::new();
+    let exec = root.exec();
     let result = evaluate_hyper_atom(
         &SubjectPackage::Source {
             package: &unit.package,
@@ -184,7 +169,7 @@ fn absent_parameter_survives_helper_argument_and_let_until_its_actual_read() {
         slots,
         &[&absent, &present],
         None,
-        &mut meter,
+        &exec,
     )
     .expect("absence is a typed evaluation result");
     let FamilyOutcome::FamilyEvaluated(FamilyResult::Undefined(cause)) = result.outcome else {
@@ -197,14 +182,6 @@ fn absent_parameter_survives_helper_argument_and_let_until_its_actual_read() {
             key: render_identity(b"v"),
         }
         .undefined_record()
-    );
-    assert_eq!(
-        meter
-            .admitted_charges()
-            .iter()
-            .filter(|charge| charge.point == filament_exact::ChargePoint::FunctionCall)
-            .count(),
-        1
     );
 }
 
@@ -254,8 +231,8 @@ fn admitted_package_atom_uses_its_own_projection_and_component_slots() {
     let rebuilt = input
         .hyper_clause(claim, 10000)
         .expect("the admitted clause rebuilds");
-    let cancel = Cancel::new();
-    let mut meter = Meter::new(limits()).with_cancel(cancel.clone());
+    let root = crate::exec_fixture::Root::new();
+    let exec = root.exec();
     truth(
         evaluate_hyper_atom(
             &SubjectPackage::Package(&input),
@@ -264,7 +241,7 @@ fn admitted_package_atom_uses_its_own_projection_and_component_slots() {
             bindings(&rebuilt, &reference),
             &[&zero, &one],
             None,
-            &mut meter,
+            &exec,
         )
         .expect("the actual bytes-only atom evaluates"),
         false,

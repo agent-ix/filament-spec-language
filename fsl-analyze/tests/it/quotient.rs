@@ -19,8 +19,6 @@
 //! decided unreduced by EN-1's SCC refinement. Every concretised lasso also
 //! replays through FR-128.
 
-use filament_exact::LimitKind;
-use filament_exact::ScalarLimits;
 use fsl_analyze::model_check::ModelCheckRefusal;
 use fsl_eval::simulation::model::ModelSimState;
 use fsl_eval::simulation::{Permutation, SymmetryClass, SymmetryGroup, TransitionSystem};
@@ -32,7 +30,6 @@ use fsl_replay::{
 use fsl_route::reductions::{Reductions, SymmetryDeclaration};
 use ix_trace_rs::trace;
 
-use crate::counter::UNLIMITED;
 use crate::flag_world::{Subject, World as Flags, KEYS as FLAGS};
 use crate::reduction::CYCLE;
 use crate::reduction_world::{
@@ -586,36 +583,6 @@ fn every_reduced_verdict_agrees_with_the_unreduced_run() {
     assert!(no_fair_cycle(&unreduced), "{unreduced:?}");
 }
 
-/// FR-153 "ExplorationLimits": with the run's meter large enough for every expansion
-/// but below the cost of AC-2's cycle groups and orbit closures, the run
-/// explores the whole quotient product (18 states) and then stops
-/// `Stopped(ResourceExhausted, …)` naming the evaluation meter (the meter
-/// clause of FR-153-AC-4).
-#[trace("TC-571", "FR-153-AC-4")]
-#[test]
-fn the_annotated_quotient_charges_the_run_meter() {
-    let mut world = configs(REFUTATION);
-    world.extra.meter = ScalarLimits {
-        work_units: 100,
-        ..UNLIMITED
-    };
-    match run(&world, |v| Some(v != 2), symmetric()) {
-        Ok(ModelCheckOutcome::Stopped {
-            cause: IncompleteCause::ResourceExhausted,
-            limit:
-                Some(ReachedLimit {
-                    limit:
-                        ModelCheckLimit::EvaluationMeter {
-                            counter: filament_exact::LimitKind::WorkUnits,
-                        },
-                    value: 100,
-                }),
-            stats,
-        }) => assert_eq!(stats.product_states, 18),
-        other => panic!("expected the meter to stop the run: {other:?}"),
-    }
-}
-
 /// FR-161 "Length and limits": a `max_transitions` that admits the reduced
 /// product's edges but not the concretised loop stops the run naming it.
 #[trace("TC-586")]
@@ -877,54 +844,32 @@ fn a_loop_that_needs_two_passes_closes_at_the_concrete_entry() {
     assert!(reproduced(&world.replay(counterexample.clone())));
 }
 
-/// FR-161-AC-5: the real quotient paths charge two work units per concrete
-/// step and two transition units per lifted edge. The zero-lift run gives
-/// the independent work baseline; the successful bound must exceed it by
-/// exactly the amount the criterion names.
+/// FR-161-AC-5: the real quotient paths charge two transition units per
+/// lifted edge, so a `max_transitions` one or two short of the budget that
+/// admits quotient exploration plus the concrete steps stops the run.
 #[trace("TC-586", "FR-161-AC-5")]
 #[test]
-fn concretisation_charges_exact_transition_and_work_budgets() {
-    fn meter(work_units: u64) -> ScalarLimits {
-        ScalarLimits {
-            work_units,
-            ..crate::counter::UNLIMITED
-        }
-    }
-
+fn concretisation_charges_exact_transition_budgets() {
     fn with_budgets(
         world: &Flags,
         max_transitions: usize,
-        work_units: u64,
     ) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
         let mut limits = ModelCheckLimits::default();
         limits.limits.max_transitions = max_transitions;
-        world.run_with_limits(flagged(Subject::Token), limits, meter(work_units))
-    }
-
-    fn minimum_work(
-        world: &Flags,
-        max_transitions: usize,
-        accepts: impl Fn(&ModelCheckOutcome) -> bool,
-    ) -> u64 {
-        (0..=4096)
-            .find(|work| {
-                with_budgets(world, max_transitions, *work).is_ok_and(|outcome| accepts(&outcome))
-            })
-            .expect("the bounded run reaches the requested terminal")
+        world.run_with_limits(flagged(Subject::Token), limits)
     }
 
     // FR-161-AC-1: the concrete walk for the symmetric Counter loop is
-    // three transitions and six work units, independent of quotient work.
+    // three transitions, independent of quotient work.
     let counter_world =
         configs("fair weak whole M::Counter::bump; always eventually holds(x.v = 2)");
     let counter_outcome = counter_world
-        .run_with_meter(
+        .run(
             Some(0),
             vec![atom(|v| Some(v == 2))],
             symmetric(),
             None,
             ModelCheckLimits::default(),
-            meter(u64::MAX),
         )
         .expect("the reduced each loop concretises");
     let ModelCheckOutcome::Violated { .. } = &counter_outcome else {
@@ -948,32 +893,14 @@ fn concretisation_charges_exact_transition_and_work_budgets() {
     let explored = usize::try_from(stats.product_edges).expect("small");
     let full_transition_budget = explored + 2;
 
-    let completion_work = minimum_work(&world, full_transition_budget, |outcome| {
-        matches!(outcome, ModelCheckOutcome::Violated { .. })
-    });
-
-    let one_work_short = with_budgets(&world, full_transition_budget, completion_work - 1)
-        .expect("meter exhaustion is a typed outcome");
-    assert!(matches!(
-        one_work_short,
-        ModelCheckOutcome::Stopped {
-            limit: Some(ReachedLimit {
-                limit: ModelCheckLimit::EvaluationMeter {
-                    counter: LimitKind::WorkUnits,
-                },
-                ..
-            }),
-            ..
-        }
-    ));
-    let completed = with_budgets(&world, full_transition_budget, completion_work)
-        .expect("the exact budget concretises");
+    let completed =
+        with_budgets(&world, full_transition_budget).expect("the exact budget concretises");
     assert_eq!(violation(&Ok(completed)).len(), 2);
 
     // M is the exact budget that admits quotient exploration plus the two
     // concrete steps. M-1 can lift only one edge; M-2 leaves no lift budget.
     let m = full_transition_budget;
-    let one_short = with_budgets(&world, m - 1, u64::MAX).expect("typed stop");
+    let one_short = with_budgets(&world, m - 1).expect("typed stop");
     assert!(
         matches!(&one_short, ModelCheckOutcome::Stopped {
             cause: IncompleteCause::ResourceExhausted,
@@ -983,7 +910,7 @@ fn concretisation_charges_exact_transition_and_work_budgets() {
         "expected the transition budget to stop at {}, got {one_short:?}",
         m - 1
     );
-    let two_short = with_budgets(&world, m - 2, u64::MAX).expect("typed stop");
+    let two_short = with_budgets(&world, m - 2).expect("typed stop");
     assert!(matches!(
         two_short,
         ModelCheckOutcome::Stopped {

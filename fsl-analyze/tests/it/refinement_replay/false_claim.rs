@@ -7,7 +7,7 @@ use fsl_replay::{DisagreementCause, RefinementFailure, RefinementTraceSettlement
 use ix_trace_rs::trace;
 
 use super::{cas, check, counterexample, handmade, replay, walk};
-use crate::refinement_fixture::{cas_refines_counter, key, World, CAS, SPEC, UNLIMITED};
+use crate::refinement_fixture::{cas_refines_counter, key, World, CAS, SPEC};
 
 /// R-58: `CasRefinesCounter` is true: every `begin` and `retry` step of the
 /// CAS counter stutters, and every `commit` of the abstract counter is one
@@ -28,7 +28,7 @@ use crate::refinement_fixture::{cas_refines_counter, key, World, CAS, SPEC, UNLI
 fn r58_a_stutter_failure_forged_for_a_true_refinement_is_not_reproduced() {
     let world = World::new(&cas_refines_counter());
     let subject = cas(&world);
-    let system = world.concrete_system(UNLIMITED);
+    let system = world.concrete_system();
     let steps = walk(
         &system,
         &[operation_identity_text(&key(CAS, "Counter/beginA")).expect("a text")],

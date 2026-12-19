@@ -36,20 +36,18 @@ pub(super) fn reconstruct(
     let static_constants = reset_long_run::source_clock_constants_with_budget(
         timed.model(),
         budget.limits,
-        budget.cancel,
-        budget.meter,
+        budget.exec,
         budget.storage,
     )?;
     let mut compared = reset_long_run::source_constraints_with_budget(
         timed,
         budget.limits,
-        budget.cancel,
-        budget.meter,
+        budget.exec,
         budget.storage,
     )?;
     if let Some(parts) = predicate.clock_parts() {
         for part in parts {
-            budget.work(1)?;
+            budget.work()?;
             budget.retain(part.clocks().len().saturating_mul(std::mem::size_of::<
                 &filament_checked::model::timed::CheckedClockConstraint,
             >()))?;
@@ -65,7 +63,7 @@ pub(super) fn reconstruct(
         include_denominator(&mut lcd, value, budget)?;
     }
     for delay in timed.system().input().probabilistic.delays() {
-        budget.work(1)?;
+        budget.work()?;
         let operation = delay.operation();
         if !original
             .subject()
@@ -93,8 +91,7 @@ pub(super) fn reconstruct(
         &compared,
         &mut reset_long_run::ScaleAdmission {
             limits: budget.limits,
-            cancel: budget.cancel,
-            meter: budget.meter,
+            exec: budget.exec,
             storage: budget.storage,
         },
     )?;
@@ -114,7 +111,7 @@ fn include_denominator(
     value: &Rational,
     budget: &mut Budget<'_>,
 ) -> Result<(), Error> {
-    budget.work(1)?;
+    budget.work()?;
     crate::probability_certificate::document::check_scalar(value, budget.limits)?;
     *lcd = lcd.lcm(value.denominator().as_big());
     let bits = lcd.bits();

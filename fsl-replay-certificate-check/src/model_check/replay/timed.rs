@@ -16,7 +16,8 @@
 //! settles by TD-1's two arms.
 
 use filament_checked::model::temporal::TemporalProfile;
-use filament_exact::{Integer, Meter, Rational};
+use filament_exact::{Integer, Rational};
+use fsl_foundation::exec::Exec;
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity, FairnessKind};
 use fsl_eval::simulation::model::{
@@ -76,7 +77,7 @@ pub(super) fn settle_package_time_lock(
     package: &str,
     reading: &TimedReplay,
     payload: &TemporalCounterexample,
-    cancel: &filament_exact::Cancel,
+    exec: &Exec<'_>,
 ) -> Result<(ModelTraceObservation, Vec<StrongFairnessHint>), ReplayRefusal> {
     let input = system.input();
     if input.timed_model_in(&reading.model, package).is_none()
@@ -91,7 +92,7 @@ pub(super) fn settle_package_time_lock(
         payload,
         None,
         &reading.exploration,
-        cancel,
+        exec,
     )
 }
 
@@ -121,9 +122,9 @@ pub(super) fn settle(
     payload: &TemporalCounterexample,
     formula: Option<FormulaReplay<'_>>,
     exploration: &ExplorationLimits,
-    cancel: &filament_exact::Cancel,
+    exec: &Exec<'_>,
 ) -> Result<(ModelTraceObservation, Vec<StrongFairnessHint>), ReplayRefusal> {
-    super::poll_cancel(cancel)?;
+    super::poll_cancel(exec)?;
     // FSpec FR-364 "Closure stutter": a timed subject has no closure alphabet.
     super::refuse_closure_alphabet(payload)?;
     // FR-236: `final_delay` belongs to a time-lock alone, and a time-lock is
@@ -172,7 +173,7 @@ pub(super) fn settle(
     let last = replayed.last().ok_or_else(|| fault("a-position-exists"))?;
     let settlement = match (&payload.kind, formula) {
         (CounterexampleKind::Race(_), _) => return Err(refused(ModelTraceRefusal::RaceOverModel)),
-        (CounterexampleKind::TimeLock, _) => time_lock(timed, payload, last, exploration, cancel)?,
+        (CounterexampleKind::TimeLock, _) => time_lock(timed, payload, last, exploration, exec)?,
         (CounterexampleKind::Deadlock, _) => match timed.deadlocked(&last.state) {
             Ok(true) => ModelTraceObservation::Reproduced {
                 value: ModelTraceValue::Truth(false),
@@ -229,7 +230,7 @@ pub(super) fn settle(
         // FR-237 "Admitted endpoint": the violation counts only where time
         // can diverge after it (ADR-026 TD-1, TV-1).
         return Ok((
-            admitted(timed, &last.state, exploration, settlement, cancel)?,
+            admitted(timed, &last.state, exploration, settlement, exec)?,
             Vec::new(),
         ));
     }
@@ -721,7 +722,6 @@ fn timed_formula(
         &positions[..represented],
         formula.letters,
     )?;
-    let mut meter = Meter::new(formula.meter);
     let evaluator_clause = formula.clause;
     Ok(
         match evaluate_timed_at(
@@ -729,7 +729,7 @@ fn timed_formula(
             &trace,
             TemporalPosition::new(0),
             &mut letters,
-            &mut meter,
+            formula.exec,
         ) {
             Ok(TemporalOutcome::Violated { .. }) => ModelTraceObservation::Reproduced {
                 value: ModelTraceValue::Truth(false),
@@ -775,14 +775,13 @@ fn read_first_undefined<S: fsl_eval::simulation::SubjectSystem>(
     formula: &FormulaReplay<'_>,
     letters: &mut super::ReplayedLetters<'_, S>,
 ) -> Result<LetterRead, ReplayRefusal> {
-    let mut meter = Meter::new(formula.meter);
     let evaluator_clause = formula.clause;
     match evaluate_timed_at(
         evaluator_clause,
         trace,
         TemporalPosition::new(0),
         letters,
-        &mut meter,
+        formula.exec,
     ) {
         Ok(TemporalOutcome::Undefined(undefined)) => {
             let Some((position, locus)) = letters.undefined.take() else {
@@ -809,9 +808,8 @@ fn read_first_undefined<S: fsl_eval::simulation::SubjectSystem>(
         Ok(TemporalOutcome::FamilyIncompleteShared(cause)) => Ok(LetterRead::Settled(
             ModelTraceObservation::FamilyIncompleteShared(cause),
         )),
-        Ok(TemporalOutcome::Incomplete(_) | TemporalOutcome::WindowLimitReached(_)) | Err(_) => {
-            Ok(LetterRead::NoValue)
-        }
+        Ok(TemporalOutcome::Stopped(record)) => Err(ReplayRefusal::Stopped(record)),
+        Ok(TemporalOutcome::WindowLimitReached(_)) | Err(_) => Ok(LetterRead::NoValue),
         Ok(_) => Ok(LetterRead::Read(None)),
     }
 }
@@ -940,7 +938,7 @@ fn time_lock(
     payload: &TemporalCounterexample,
     last: &TimedPosition,
     exploration: &ExplorationLimits,
-    cancel: &filament_exact::Cancel,
+    exec: &Exec<'_>,
 ) -> Result<ModelTraceObservation, ReplayRefusal> {
     let delay = payload
         .final_delay
@@ -963,14 +961,14 @@ fn time_lock(
     if !positive && steps.is_empty() && timed.tick_period().is_none() {
         return Ok(reproduced);
     }
-    Ok(match explore(timed, &locked, exploration, cancel) {
+    Ok(match explore(timed, &locked, exploration, exec) {
         Ok(Closure::Locked) => reproduced,
         Ok(Closure::Divergent) => {
             ModelTraceObservation::Inconclusive(disagreement(Category::Success))
         }
         Ok(Closure::Stopped { states, count }) => stopped(exploration, states, count),
-        Err(crate::certificate::timed_explore::ExploreStop::Cancelled(cause)) => {
-            return Err(ReplayRefusal::Cancelled(cause))
+        Err(crate::certificate::timed_explore::ExploreStop::Stopped(record)) => {
+            return Err(ReplayRefusal::Stopped(record))
         }
         Err(_) => no_value(),
     })
@@ -986,14 +984,14 @@ fn admitted(
     last: &TimedState,
     exploration: &ExplorationLimits,
     settlement: ModelTraceObservation,
-    cancel: &filament_exact::Cancel,
+    exec: &Exec<'_>,
 ) -> Result<ModelTraceObservation, ReplayRefusal> {
-    Ok(match explore(timed, last, exploration, cancel) {
+    Ok(match explore(timed, last, exploration, exec) {
         Ok(Closure::Divergent) => settlement,
         Ok(Closure::Locked) => ModelTraceObservation::Inconclusive(disagreement(Category::Success)),
         Ok(Closure::Stopped { states, count }) => stopped(exploration, states, count),
-        Err(crate::certificate::timed_explore::ExploreStop::Cancelled(cause)) => {
-            return Err(ReplayRefusal::Cancelled(cause))
+        Err(crate::certificate::timed_explore::ExploreStop::Stopped(record)) => {
+            return Err(ReplayRefusal::Stopped(record))
         }
         Err(_) => no_value(),
     })

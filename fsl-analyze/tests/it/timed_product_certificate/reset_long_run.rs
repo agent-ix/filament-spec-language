@@ -2,6 +2,7 @@
 //! Hand-derived reset-position ratios and adverse source/certificate controls.
 
 use super::*;
+use fsl_analyze::test_context::TestRoot;
 use fsl_replay::NativeRegionKey;
 
 mod strict_endpoints;
@@ -265,6 +266,7 @@ fn reset_ratios_bind_same_named_models_to_the_claims_own_package() {
                 world.request(name, fsl_replay::ModelCheckLimits::default()),
                 &mut output_owner,
                 &Cancel::new(),
+                fsl_analyze::test_context::value_limits(),
             )
             .expect("the declared exact request admits terminal settlement");
             assert_eq!(proved_value(&record), expected);
@@ -275,7 +277,7 @@ fn reset_ratios_bind_same_named_models_to_the_claims_own_package() {
                 &identity,
                 &bytes,
                 limits(),
-                &Cancel::new(),
+                &TestRoot::new().exec(),
             );
             assert!(
                 matches!(checked, Ok(ExactProbabilityCertificateCheck::Accepted(_))),
@@ -316,7 +318,7 @@ fn fractional_residence_keeps_physical_bias_units_and_clock_limits() {
             .exact_certificate_document()
             .unwrap(),
         limits(),
-        &Cancel::new(),
+        &TestRoot::new().exec(),
     )
     .expect("typed certificate");
     let mut true_bias = None;
@@ -362,6 +364,7 @@ fn fractional_residence_keeps_physical_bias_units_and_clock_limits() {
             vec![exact_probabilistic_item(
                 RequestIndex::new(0),
                 analysis_request,
+                fsl_analyze::test_context::value_limits(),
             )],
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,
@@ -1021,7 +1024,7 @@ fn observed_reset_membership_excludes_an_unread_fully_reset_clock() {
         fsl_replay::read_reset_long_run_probability_certificate(
             &serde_json::to_vec(&forged).unwrap(),
             limits(),
-            &Cancel::new(),
+            &TestRoot::new().exec(),
         )
         .expect("the forged key is structurally well formed");
         assert!(
@@ -1081,16 +1084,14 @@ fn assert_restricted_r_requires_general(world: &World, name: &str, fixture: &str
         &claim(name, "on origin", ">= rational(1, 2)"),
     );
     let reference = document(&settle(&reference, name));
-    let cancel = Cancel::new();
+    let root = TestRoot::new();
+    let exec = root.exec();
     let original = request(world, name);
-    let document_limits = fsl_replay::ProbabilityDocumentLimits::for_exact(
-        &original.limits,
-        original.subject.simulation.limits.meter,
-    );
+    let document_limits = fsl_replay::ProbabilityDocumentLimits::for_exact(&original.limits);
     let mut restricted = fsl_replay::read_reset_long_run_probability_certificate(
         &serde_json::to_vec(&reference).unwrap(),
         document_limits,
-        &cancel,
+        &exec,
     )
     .expect("the reference has an honest restricted-R document");
     restricted.certificate.identity = claim_identity(crate::claims::claim_ref(
@@ -1106,7 +1107,7 @@ fn assert_restricted_r_requires_general(world: &World, name: &str, fixture: &str
         let bytes = fsl_replay::write_reset_long_run_probability_certificate(
             &restricted,
             document_limits,
-            &cancel,
+            &exec,
         )
         .expect("a closed restricted-R candidate");
         let candidate = serde_json::from_slice(&bytes).expect("the native R writer emits JSON");
@@ -1384,7 +1385,11 @@ fn reset_ratio_limits_stop_at_the_actual_source_or_expansion_phase() {
         let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
             fsl_analyze::analyze::DeadlineSupply::Unbounded,
         );
-        let item = exact_probabilistic_item(RequestIndex::new(0), analysis_request);
+        let item = exact_probabilistic_item(
+            RequestIndex::new(0),
+            analysis_request,
+            fsl_analyze::test_context::value_limits(),
+        );
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
         let record = analyze_items(
@@ -1601,7 +1606,11 @@ fn reset_ratio_cancellation_keeps_its_cause_at_actual_construction_polls() {
         let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
             fsl_analyze::analyze::DeadlineSupply::Unbounded,
         );
-        let item = exact_probabilistic_item(RequestIndex::new(0), analysis_request);
+        let item = exact_probabilistic_item(
+            RequestIndex::new(0),
+            analysis_request,
+            fsl_analyze::test_context::value_limits(),
+        );
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
         analyze_items(
@@ -1653,206 +1662,6 @@ fn reset_ratio_cancellation_keeps_its_cause_at_actual_construction_polls() {
         interrupted_after_entry,
         "a genuine in-construction cut must stop before a numerical verdict"
     );
-}
-
-#[trace("FR-204-AC-45", "FR-921-AC-29")]
-#[test]
-fn original_guard_and_action_evaluations_share_work_and_cancellation() {
-    use fsl_eval::simulation::model::{ClauseOutcome, TimedStop, TimedSystem};
-    use fsl_eval::simulation::ExpansionLimit;
-
-    let world = two_phase(
-        &["x"],
-        &[],
-        "",
-        &claim("Upper", "on origin", "<= rational(3, 4)"),
-    );
-    let system = world.system();
-    for guard in [true, false] {
-        let cancel = Cancel::new();
-        let warm_scope = filament_exact::WorkScope::new(world.request().limits.meter);
-        let warm = system
-            .scoped_probability_worker(warm_scope.clone(), &cancel)
-            .expect("worker");
-        let warm_timed = TimedSystem::new(&warm, "M").expect("timed worker");
-        let warm_state = warm_timed
-            .initial()
-            .expect("the fixture native initial domain constructs")
-            .remove(0);
-        let before = warm_scope.consumed_work();
-        if guard {
-            let expanded = warm_timed
-                .guarded_expansion(warm_state.discrete())
-                .expect("guarded expansion");
-            assert!(expanded.undefined.is_none() && expanded.refused.is_none());
-        } else {
-            assert!(!warm_timed
-                .actions_with_cancel(warm_state.discrete(), &cancel)
-                .expect("actions")
-                .expect("decided")
-                .is_empty());
-        }
-        let cost = warm_scope.consumed_work().saturating_sub(before);
-        assert!(
-            cost > 0,
-            "original evaluation, not only graph/key work, spends the shared scope"
-        );
-        let mut accounting = world.request().limits.meter;
-        accounting.work_units = before.saturating_add(cost.saturating_mul(2));
-        let scope = filament_exact::WorkScope::new(accounting);
-        let worker = system
-            .scoped_probability_worker(scope.clone(), &Cancel::new())
-            .expect("bounded worker");
-        let timed = TimedSystem::new(&worker, "M").expect("timed");
-        let state = timed
-            .initial()
-            .expect("the fixture native initial domain constructs")
-            .remove(0);
-        let mut stopped = false;
-        for _ in 0..8 {
-            if guard {
-                match timed.guarded_expansion(state.discrete()) {
-                    Err(TimedStop::Expansion(stop)) => {
-                        assert_eq!(
-                            stop.limit,
-                            Some(ExpansionLimit::EvaluationMeter(
-                                filament_exact::LimitKind::WorkUnits
-                            ))
-                        );
-                        stopped = true;
-                    }
-                    Ok(expanded) => {
-                        if let Some(finding) = expanded.refused {
-                            assert!(
-                                matches!(finding.refused_evaluation(), Some(ClauseOutcome::Incomplete(incomplete))
-                                if incomplete.limit_kind == filament_exact::LimitKind::WorkUnits)
-                            );
-                            stopped = true;
-                        }
-                    }
-                    other => panic!("original guard stop: {other:?}"),
-                }
-            } else {
-                match timed.actions_with_cancel(state.discrete(), &Cancel::new()) {
-                    Err(stop) => {
-                        assert_eq!(
-                            stop.limit,
-                            Some(ExpansionLimit::EvaluationMeter(
-                                filament_exact::LimitKind::WorkUnits
-                            ))
-                        );
-                        stopped = true;
-                    }
-                    Ok(Ok(_)) => {}
-                    other => panic!("original action must retain its work stop: {other:?}"),
-                }
-            }
-            if stopped {
-                break;
-            }
-        }
-        assert!(
-            stopped,
-            "repeated original evaluations cannot get fresh work allowances"
-        );
-        assert!(scope.consumed_work() <= accounting.work_units);
-
-        cancel.cancel(filament_exact::CancelCause::Requested);
-        if guard {
-            match warm_timed.guarded_expansion(warm_state.discrete()) {
-                Ok(expanded) => assert!(expanded.refused.is_some()),
-                Err(TimedStop::Expansion(stop)) => assert_eq!(
-                    stop.limit,
-                    Some(ExpansionLimit::EvaluationMeter(
-                        filament_exact::LimitKind::WorkUnits
-                    ))
-                ),
-                other => panic!("original guard cancellation: {other:?}"),
-            }
-        } else {
-            assert!(warm_timed
-                .actions_with_cancel(warm_state.discrete(), &cancel)
-                .is_err());
-        }
-        assert_eq!(
-            cancel.tripped(),
-            Some(filament_exact::CancelCause::Requested)
-        );
-    }
-}
-
-#[trace("FR-921-AC-24", "FR-921-AC-29")]
-#[test]
-fn mismatched_source_metadata_precedes_scoped_worker_evaluation() {
-    let cheap = two_phase(
-        &["x"],
-        &[],
-        "",
-        &claim("Upper", "on origin", "<= rational(3, 4)"),
-    );
-    let record = settle(&cheap, "Upper");
-    let mut offered = fsl_replay::read_reset_long_run_probability_certificate(
-        record
-            .terminal()
-            .expect("terminal")
-            .exact_certificate_document()
-            .expect("document"),
-        limits(),
-        &Cancel::new(),
-    )
-    .expect("typed document");
-    let rewards = (0..96)
-        .map(|index| format!("reward audit{index} on Call::up = 1 + 1;\n"))
-        .collect::<String>();
-    let world = two_phase(
-        &["x"],
-        &[],
-        &rewards,
-        &claim("Upper", "on origin", "<= rational(3, 4)"),
-    );
-    let system = world.system();
-    let mut small = world.request().limits.meter;
-    small.work_units = 32;
-    let factory_scope = filament_exact::WorkScope::new(small);
-    assert!(
-        matches!(system.scoped_probability_worker(factory_scope, &Cancel::new()),
-        Err(fsl_eval::simulation::model::ProbabilityAdmissionFailure::Evaluation(incomplete))
-        if incomplete.limit_kind == filament_exact::LimitKind::WorkUnits),
-        "the real reward-admitting factory cannot fit in the metadata-only padding"
-    );
-    let claim = crate::claims::claim_ref(world.package.checker_record(), "Upper");
-    let item = claim_identity(claim).expect("identity");
-    offered.certificate.identity = item.clone();
-    offered.certificate.optimization = fsl_replay::LongRunOptimization::Minimum;
-    offered.certificate.values.clear();
-    offered.certificate.components.clear();
-    offered.certificate.predicate_states.clear();
-    offered.ranking.clear();
-    offered.policy.clear();
-    offered.realization = fsl_replay::ResetLongRunRealization::Fixed;
-    let bytes = fsl_replay::write_reset_long_run_probability_certificate(
-        &offered,
-        limits(),
-        &Cancel::new(),
-    )
-    .expect("wire");
-    let mut bound = limits();
-    bound.accounting.work_units = u64::try_from(bytes.len()).expect("small document") + 32;
-    let scope = filament_exact::WorkScope::new(bound.accounting);
-    let result = world.checker().check_document_as_with_work_scope(
-        world.package.checked().probabilistic_model().claims(),
-        &item,
-        &bytes,
-        fsl_replay::CertificateRole::Claim,
-        bound,
-        &Cancel::new(),
-        &scope,
-    );
-    assert!(
-        matches!(result, Err(ProbabilityDocumentError::OptimizationMismatch)),
-        "{result:?}"
-    );
-    assert!(scope.consumed_work() <= bound.accounting.work_units);
 }
 
 #[trace("FR-203-AC-33")]

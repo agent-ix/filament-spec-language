@@ -7,7 +7,6 @@ use crate::request::stage_limit_fixture::REPLAY_WIRE_OMITTED_STAGE_LIMIT_NAMES;
 use crate::bounds::DEFAULT_INPUT_BYTES;
 use crate::limits::spine_limits::is_replay_wire_stage_setting;
 use crate::target::ReplayTargetMembers;
-use filament_exact::Identifier;
 use filament_semantic_value::provenance::OccurrenceKey as OccurrenceKeyForTest;
 use fsl_foundation::{Code, QualifiedName, Setting};
 use ix_trace_rs::trace;
@@ -432,6 +431,28 @@ fn tc_186_byte_provision_is_source_keyed_complete_and_bounded() {
     ));
 }
 
+/// The declared size is measured and bounded before any member is read or
+/// built: a request that is over its input bound and also has an empty
+/// backend, no target, an unknown stage-limit name and no byte provision is
+/// refused for its size, not for any of those members.
+#[trace("FR-071-AC-7")]
+#[test]
+fn an_oversized_request_is_refused_before_any_member_is_read() {
+    let mut oversized = wire(1);
+    oversized.state_environment =
+        StateEnvironment::new(vec![("x".repeat(DEFAULT_INPUT_BYTES + 1), String::new())]);
+    oversized.backend = String::new();
+    oversized.replay_target = RequestTargetWire::default();
+    oversized
+        .stage_limits
+        .insert("no.such.setting".to_owned(), 1);
+    oversized.byte_provision.clear();
+    assert!(matches!(
+        refusal_of(oversized),
+        ReplayRequestRefusal::BoundExceeded(_)
+    ));
+}
+
 #[trace("TC-186", "FR-071-AC-7")]
 #[test]
 fn dependency_internal_strings_are_bounded_before_request_retention() {
@@ -448,7 +469,7 @@ fn dependency_internal_strings_are_bounded_before_request_retention() {
     let site = fsl_replay_spine::spine::call_site::locate_in_checked(
         &unit.checked,
         "fixture",
-        &QualifiedName::new(vec![Identifier::new("f").unwrap()]).unwrap(),
+        &QualifiedName::new(vec![ident("f").unwrap()]).unwrap(),
     )
     .expect("the checked function is present");
     let mut absent = wire(1);
@@ -459,7 +480,7 @@ fn dependency_internal_strings_are_bounded_before_request_retention() {
     absent.backend = "bound-test".to_owned();
     absent.source = ReplaySource::Input(Vec::new());
     absent.replay_target = RequestTargetWire::function(
-        QualifiedName::new(vec![Identifier::new("f").unwrap()]).unwrap(),
+        QualifiedName::new(vec![ident("f").unwrap()]).unwrap(),
         site.declaration.clone(),
     );
     absent.obligation_identity = site.obligation_identity().clone();
@@ -619,16 +640,16 @@ fn an_unobserved_temporal_request_round_trips_its_over_binding() {
 fn frame_target() -> crate::witness::FrameOperation {
     crate::witness::FrameOperation {
         object: QualifiedName::new(vec![
-            Identifier::new("Config").unwrap(),
-            Identifier::new("ConfigVersion").unwrap(),
+            ident("Config").unwrap(),
+            ident("ConfigVersion").unwrap(),
         ])
         .unwrap(),
-        operation: Identifier::new("attemptUpdate").unwrap(),
+        operation: ident("attemptUpdate").unwrap(),
     }
 }
 
 fn clause_name() -> QualifiedName {
-    QualifiedName::new(vec![Identifier::new("VersionUnchanged").unwrap()]).unwrap()
+    QualifiedName::new(vec![ident("VersionUnchanged").unwrap()]).unwrap()
 }
 
 fn model_graph_source() -> ReplaySource {
@@ -640,7 +661,7 @@ fn model_graph_source() -> ReplaySource {
             reductions: Default::default(),
         },
         crate::target::test_key(),
-        filament_exact::NodeKey::new(
+        node_key(
             "fixture",
             vec![filament_exact::PathSegment::Text("node".into())],
             3,
@@ -665,7 +686,7 @@ fn refusal_of(wire: ReplayRequestWire) -> ReplayRequestRefusal {
 fn tc_185_each_replay_target_round_trips() {
     let targets = [
         ReplayTarget::function(
-            QualifiedName::new(vec![Identifier::new("f").unwrap()]).unwrap(),
+            QualifiedName::new(vec![ident("f").unwrap()]).unwrap(),
             Some(crate::target::test_key()),
         ),
         ReplayTarget::FrameOperation(frame_target()),
@@ -698,8 +719,8 @@ fn tc_185_each_replay_target_round_trips() {
 #[trace("TC-185", "FR-071-AC-15")]
 #[test]
 fn tc_185_a_function_request_round_trips_its_occurrence_key() {
-    let function = QualifiedName::new(vec![Identifier::new("f").unwrap()]).unwrap();
-    let node = filament_exact::NodeKey::new(
+    let function = QualifiedName::new(vec![ident("f").unwrap()]).unwrap();
+    let node = node_key(
         "fixture",
         vec![filament_exact::PathSegment::Text("node".into())],
         5,
@@ -775,7 +796,7 @@ fn model_graph_request_uses_envelope_identity_without_a_target() {
 #[trace("TC-185", "FR-071-AC-14")]
 #[test]
 fn tc_185_replay_target_refusals_precede_the_byte_provision_rule() {
-    let function = QualifiedName::new(vec![Identifier::new("f").unwrap()]).unwrap();
+    let function = QualifiedName::new(vec![ident("f").unwrap()]).unwrap();
     let cases: [(RequestTargetWire, ReplayRequestRefusal, &str, &str); 9] = [
         (
             RequestTargetWire {
@@ -956,7 +977,7 @@ fn tc_210_debug_never_reproduces_byte_provision_raw_bytes() {
     // `Input` arm.
     let distinctive_value: i128 = 918_273_645;
     request_wire.source = ReplaySource::Input(vec![crate::witness::CanonicalAssignment {
-        parameter: filament_exact::NodeKey::new(
+        parameter: node_key(
             "fixture",
             vec![filament_exact::PathSegment::Text("node".into())],
             42,
@@ -1003,7 +1024,7 @@ fn tc_210_debug_never_reproduces_byte_provision_raw_bytes() {
 #[trace("FSpec-TC-523", "FR-071-AC-34", "FR-128-AC-19")]
 #[test]
 fn typed_model_subject_preserves_identity_and_rejects_wire_targets() {
-    let root = filament_exact::NodeKey::new(
+    let root = node_key(
         "test/counter",
         vec![
             filament_exact::PathSegment::Text("model".to_owned()),
@@ -1063,7 +1084,7 @@ fn typed_model_subject_preserves_identity_and_rejects_wire_targets() {
         source: Some(crate::EnvelopeSource::ModelTrace),
         trace_position: Some(None),
         backend: Some("en-1".to_owned()),
-        run_limits: Some(ScalarLimits {
+        run_limits: Some(filament_exact::ValueLimits {
             integer_bits: 0,
             decimal_digits: 0,
             scale_expansion: 0,
@@ -1072,9 +1093,6 @@ fn typed_model_subject_preserves_identity_and_rejects_wire_targets() {
             normalized_scalars: 0,
             unit_edges: 0,
             value_occurrences: 0,
-            work_units: 0,
-            result_units: 0,
-            projection_bytes: 0,
         }),
         declared_domains: Some(Vec::new()),
         family_payload: Some(crate::NoPayload),

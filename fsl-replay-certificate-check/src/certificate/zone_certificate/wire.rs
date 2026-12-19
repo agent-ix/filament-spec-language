@@ -476,7 +476,6 @@ fn write_wire<O, E: From<ZoneCertificateWireError>>(
             return Err(Unsupported("bounds").into());
         }
         let mut seen: Vec<&[u8]> = resources.vec(certificate.nodes.len(), "/bounds")?;
-        let mut meter = nested.map(|timed| timed.system().evaluation_meter());
         for (node_index, node) in certificate.nodes.iter().enumerate() {
             let mut duplicate = false;
             for key in &seen {
@@ -490,7 +489,7 @@ fn write_wire<O, E: From<ZoneCertificateWireError>>(
                 continue;
             }
             seen.push(node.state_key.as_bytes());
-            let layout = names.resolve(node_index, node, meter.as_deref_mut(), resources)?;
+            let layout = names.resolve(node_index, node, resources)?;
             layout.reserve_rows(&mut bounds, resources)?;
             for index in 0..names.len() {
                 let Some(name) = layout.name(index) else {
@@ -712,7 +711,6 @@ fn read_wire<O, E: From<ZoneCertificateWireError> + From<TaskProductShapeRefusal
         lu_bounds.upper = resources.vec(names.len(), "/bounds")?;
         let mut seen: Vec<&[u8]> = resources.vec(nodes.len(), "/bounds")?;
         let mut cursor = 0;
-        let mut meter = nested.map(|timed| timed.system().evaluation_meter());
         let mut assigned = banks::prepare(nested, &mut lu_bounds, resources)?;
         for (node_index, node) in nodes.iter().enumerate() {
             let mut duplicate = false;
@@ -727,7 +725,7 @@ fn read_wire<O, E: From<ZoneCertificateWireError> + From<TaskProductShapeRefusal
                 continue;
             }
             seen.push(node.state_key.as_bytes());
-            let layout = names.resolve(node_index, node, meter.as_deref_mut(), resources)?;
+            let layout = names.resolve(node_index, node, resources)?;
             for index in 0..names.len() {
                 let Some(name) = layout.name(index) else {
                     continue;

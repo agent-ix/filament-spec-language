@@ -130,8 +130,7 @@ fn arithmetic(
 ) -> Result<Rational, Error> {
     let value = crate::probability_certificate::document::arithmetic(
         operation,
-        budget.meter,
-        budget.cancel,
+        budget.exec,
     )?;
     crate::probability_certificate::document::check_scalar(&value, budget.limits)?;
     Ok(value)

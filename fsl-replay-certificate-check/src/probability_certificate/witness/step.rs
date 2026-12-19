@@ -8,9 +8,9 @@ pub(super) fn same_model_state(
     right: &ProbabilityProductKey,
     limits: &ExactProbLimits,
     storage: &mut u64,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<bool, ProbabilityWitnessError> {
-    document::same_model_state_key(left, right, limits.document, cancel, storage)
+    document::same_model_state_key(left, right, limits.document, exec, storage)
         .map_err(bounded::document_error)
 }
 
@@ -22,10 +22,10 @@ pub(super) fn same_product_key(
     left: &ProbabilityProductKey,
     right: &ProbabilityProductKey,
     limits: &ExactProbLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
     storage: &mut u64,
 ) -> Result<bool, ProbabilityWitnessError> {
-    document::same_product_key(left, right, limits.document, cancel, storage)
+    document::same_product_key(left, right, limits.document, exec, storage)
         .map_err(bounded::document_error)
 }
 
@@ -54,9 +54,8 @@ impl ActionRefusal {
 pub(super) fn scheduler<'a>(
     rows: &'a [(ProbabilityProductKey, ProductAction)],
     limits: &ExactProbLimits,
-    meter: &mut filament_exact::Meter,
     storage: &mut u64,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<BTreeMap<&'a ProbabilityProductKey, &'a ProductAction>, ProbabilityWitnessError> {
     if rows.len() > limits.model.limits.max_states {
         return Err(ExactProbabilityGraphError::LimitReached.into());
@@ -64,7 +63,7 @@ pub(super) fn scheduler<'a>(
     let mut parsed = BTreeMap::new();
     let mut previous = None;
     for (key, action) in rows {
-        bounded::visit(meter, cancel)?;
+        bounded::visit(exec)?;
         if previous.is_some_and(|previous| previous >= key) {
             return Err(ProbabilityWitnessError::Refused);
         }
@@ -92,15 +91,13 @@ pub(super) fn replay<T>(
     workload: Option<&Workload>,
     step: &ProbabilityWitnessStep,
     limits: &ExactProbLimits,
-    meter: &mut filament_exact::Meter,
     storage: &mut u64,
     edges: &mut usize,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
     action_refusal: ActionRefusal,
     mut project: impl FnMut(
         &ModelSimState,
         &[(filament_exact::Identifier, SemanticValue)],
-        &mut filament_exact::Meter,
         &mut u64,
     ) -> Result<Option<T>, ProbabilityWitnessError>,
 ) -> Result<(Rational, ModelSimState, T), ProbabilityWitnessError> {
@@ -120,7 +117,7 @@ pub(super) fn replay<T>(
             return Err(ProbabilityWitnessError::Refused);
         }
         let mut issue = None;
-        let distributions = model_distributions(system, state, workload, cancel, &mut |failure| {
+        let distributions = model_distributions(system, state, workload, exec, &mut |failure| {
             issue = Some(failure)
         })
         .map_err(|error| {
@@ -147,7 +144,7 @@ pub(super) fn replay<T>(
             return Err(ProbabilityWitnessError::Refused);
         }
         let rewards = system.zero_rewards();
-        let Some(projected) = project(state, &rewards, meter, storage)? else {
+        let Some(projected) = project(state, &rewards, storage)? else {
             return Err(ProbabilityWitnessError::Refused);
         };
         *edges = edges
@@ -177,7 +174,7 @@ pub(super) fn replay<T>(
     // matches the selected candidate against its complete product key.
     if !matches!(action_refusal, ActionRefusal::CheckedResidual) && step.resolved.is_none() {
         let mut issue = None;
-        model_distributions(system, state, workload, cancel, &mut |failure| {
+        model_distributions(system, state, workload, exec, &mut |failure| {
             issue = Some(failure)
         })
         .map_err(|error| {
@@ -189,8 +186,8 @@ pub(super) fn replay<T>(
     let mut candidates = Vec::new();
     if let Some(workload) = workload {
         for candidate in system
-            .weighted_steps_with_cancel(state, workload, cancel)
-            .map_err(|stop| cancelled_expansion(stop, cancel))?
+            .weighted_steps_with_cancel(state, workload, exec.bounds().cancel())
+            .map_err(|stop| cancelled_expansion(stop, exec))?
             .map_err(|_| ExactProbabilityGraphError::UnsupportedDraw)?
         {
             if candidate.identity.as_ref() == Some(action)
@@ -202,8 +199,8 @@ pub(super) fn replay<T>(
         }
     } else {
         for candidate in system
-            .actions_with_cancel(state, cancel)
-            .map_err(|stop| cancelled_expansion(stop, cancel))?
+            .actions_with_cancel(state, exec.bounds().cancel())
+            .map_err(|stop| cancelled_expansion(stop, exec))?
             .map_err(|_| action_refusal.error())?
         {
             if candidate.identity != *action {
@@ -227,11 +224,11 @@ pub(super) fn replay<T>(
     }
     let mut matched = None;
     for (probability, post, rewards) in candidates {
-        bounded::visit(meter, cancel)?;
+        bounded::visit(exec)?;
         if post.anchor() != step.post.anchor() || post.reached_by() != step.post.reached_by() {
             continue;
         }
-        if let Some(projected) = project(&post, &rewards, meter, storage)? {
+        if let Some(projected) = project(&post, &rewards, storage)? {
             if matched.is_some() {
                 if step.resolved.is_none() {
                     return Err(ExactProbabilityGraphError::UnsupportedDraw.into());
@@ -256,7 +253,7 @@ pub(super) fn replay<T>(
     }
     let action_bytes = system
         .scheduled_identity_key(action)
-        .map_err(|stop| cancelled_expansion(stop, cancel))?;
+        .map_err(|stop| cancelled_expansion(stop, exec))?;
     let transition_bytes = system
         .transition_key(transition)
         .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;

@@ -10,8 +10,7 @@ fn arithmetic(
 ) -> Result<Rational, Error> {
     let value = crate::probability_certificate::document::arithmetic(
         operation,
-        budget.meter,
-        budget.cancel,
+        budget.exec,
     )?;
     crate::probability_certificate::document::check_scalar(&value, budget.limits)?;
     Ok(value)
@@ -19,7 +18,7 @@ fn arithmetic(
 
 #[implements("FR-204-AC-20", "FR-921-AC-33", "FSpec-FR-725-AC-20")]
 fn buffer<T>(len: usize, budget: &mut Budget<'_>) -> Result<Vec<T>, Error> {
-    budget.work(len)?;
+    budget.work()?;
     let bytes = len
         .checked_mul(std::mem::size_of::<T>())
         .ok_or(Error::KeySizeOverflow)?;
@@ -124,7 +123,7 @@ fn same_effect(
         return Ok(false);
     }
     for (slot, place) in timed.places().iter().enumerate() {
-        budget.work(1)?;
+        budget.work()?;
         if !budget.live(timed, place, left.post())? {
             continue;
         }
@@ -298,7 +297,7 @@ fn same_effect_in_cells(
     let r = law_cell::post_ages(source.timed, pre_live, ages, right, source.scale, budget)?;
     let mut equal = Vec::new();
     for (slot, place) in source.timed.places().iter().enumerate() {
-        budget.work(1)?;
+        budget.work()?;
         if !budget.live(source.timed, place, left.post())? {
             continue;
         }
@@ -371,11 +370,11 @@ pub(super) fn selection_probabilities<
         return Err(unavailable());
     }
     for racer in inventory {
-        budget.work(1)?;
+        budget.work()?;
         let operation = racer.identity.operation.as_str();
         let mut found = false;
         for (known, count) in &mut counts {
-            budget.work(operation.len().saturating_add(1))?;
+            budget.work()?;
             if *known == operation {
                 *count += 1;
                 found = true;
@@ -402,7 +401,7 @@ pub(super) fn selection_probabilities<
     let mut shares = buffer(choices.len(), budget)?;
     let mut total = Rational::from_integer(Integer::from(0_u64));
     for choice in choices {
-        budget.work(1)?;
+        budget.work()?;
         let schedule: &Schedule = choice.schedule.borrow();
         let identity: &ScheduledIdentity = choice.identity.borrow();
         let original = inventory
@@ -423,10 +422,9 @@ pub(super) fn selection_probabilities<
         let mut weight = None;
         for (candidate, offered) in workload.operations() {
             let mut admission = ProbabilityKeyAdmission::new(
-                budget.meter,
+                budget.exec,
                 budget.storage,
                 budget.limits.storage_bytes,
-                budget.cancel,
             );
             let text = timed
                 .system()
@@ -435,7 +433,7 @@ pub(super) fn selection_probabilities<
                     candidate.name(),
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
                     &mut admission,
-                    budget.cancel,
+                    budget.exec.bounds().cancel(),
                 )
                 .map_err(|error| admission.refusal(error))?;
             if text == Some(operation) {
@@ -594,7 +592,7 @@ pub(super) fn dispatch(
             if successors[next - 1].0 <= successors[next].0 {
                 break;
             }
-            budget.work(1)?;
+            budget.work()?;
             successors.swap(next - 1, next);
             next -= 1;
         }
@@ -616,6 +614,7 @@ pub(super) fn dispatch(
 pub(in crate::probability_certificate) mod tests {
 use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
     use super::*;
+    use crate::exec_fixture::Root;
     use ix_trace_rs::trace;
 
     fn fraction(n: u64, d: u64) -> Rational {
@@ -676,15 +675,13 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
             let system = world.system();
             let claim = &world.package.checked().probabilistic_model().claims()[0];
             let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
-            let cancel = crate::Cancel::new();
-            let mut limits = crate::probability_certificate::document::tests::limits();
-            limits.accounting = system.meter_limits();
-            let mut meter = limits.accounting_meter(&cancel);
+            let root = Root::new();
+            let exec = root.exec();
+            let limits = crate::probability_certificate::document::tests::limits();
             let mut storage = 0;
             let mut budget = Budget {
                 limits,
-                cancel: &cancel,
-                meter: &mut meter,
+                exec: &exec,
                 storage: &mut storage,
             };
             let grid = grid::reconstruct(&timed, claim, &mut budget).unwrap();
@@ -906,15 +903,13 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
         let system = world.system();
         let claim = &world.package.checked().probabilistic_model().claims()[0];
         let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
-        let cancel = crate::Cancel::new();
-        let mut limits = crate::probability_certificate::document::tests::limits();
-        limits.accounting = system.meter_limits();
-        let mut meter = limits.accounting_meter(&cancel);
+        let root = Root::new();
+        let exec = root.exec();
+        let limits = crate::probability_certificate::document::tests::limits();
         let mut storage = 0;
         let mut budget = Budget {
             limits,
-            cancel: &cancel,
-            meter: &mut meter,
+            exec: &exec,
             storage: &mut storage,
         };
         let grid = grid::reconstruct(&timed, claim, &mut budget).unwrap();
@@ -1088,15 +1083,13 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
             .find(|claim| claim.name() == "Lower")
             .unwrap();
         let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
-        let cancel = crate::Cancel::new();
-        let mut limits = crate::probability_certificate::document::tests::limits();
-        limits.accounting = system.meter_limits();
-        let mut meter = limits.accounting_meter(&cancel);
+        let root = Root::new();
+        let exec = root.exec();
+        let limits = crate::probability_certificate::document::tests::limits();
         let mut storage = 0;
         let mut budget = Budget {
             limits,
-            cancel: &cancel,
-            meter: &mut meter,
+            exec: &exec,
             storage: &mut storage,
         };
         let grid = grid::reconstruct(&timed, claim, &mut budget).unwrap();
@@ -1255,15 +1248,13 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
         let system = world.system();
         let claim = &world.package.checked().probabilistic_model().claims()[0];
         let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
-        let cancel = crate::Cancel::new();
-        let mut limits = crate::probability_certificate::document::tests::limits();
-        limits.accounting = system.meter_limits();
-        let mut meter = limits.accounting_meter(&cancel);
+        let root = Root::new();
+        let exec = root.exec();
+        let limits = crate::probability_certificate::document::tests::limits();
         let mut storage = 0;
         let mut budget = Budget {
             limits,
-            cancel: &cancel,
-            meter: &mut meter,
+            exec: &exec,
             storage: &mut storage,
         };
         let initial = budget.initial_states(&timed).unwrap().remove(0);
@@ -1448,15 +1439,13 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
         let system = world.system();
         let claim = &world.package.checked().probabilistic_model().claims()[0];
         let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
-        let cancel = crate::Cancel::new();
-        let mut limits = crate::probability_certificate::document::tests::limits();
-        limits.accounting = system.meter_limits();
-        let mut meter = limits.accounting_meter(&cancel);
+        let root = Root::new();
+        let exec = root.exec();
+        let limits = crate::probability_certificate::document::tests::limits();
         let mut storage = 0;
         let mut budget = Budget {
             limits,
-            cancel: &cancel,
-            meter: &mut meter,
+            exec: &exec,
             storage: &mut storage,
         };
         let initial = budget.initial_states(&timed).unwrap().remove(0);
@@ -1530,15 +1519,13 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
         let system = world.system();
         let claim = &world.package.checked().probabilistic_model().claims()[0];
         let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
-        let cancel = crate::Cancel::new();
-        let mut limits = crate::probability_certificate::document::tests::limits();
-        limits.accounting = system.meter_limits();
-        let mut meter = limits.accounting_meter(&cancel);
+        let root = Root::new();
+        let exec = root.exec();
+        let limits = crate::probability_certificate::document::tests::limits();
         let mut storage = 0;
         let mut budget = Budget {
             limits,
-            cancel: &cancel,
-            meter: &mut meter,
+            exec: &exec,
             storage: &mut storage,
         };
         let initial = budget.initial_states(&timed).unwrap().remove(0);
@@ -1653,18 +1640,16 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
             .find(|claim| claim.name() == "Lower")
             .unwrap();
         let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
-        let cancel = crate::Cancel::new();
+        let root = Root::new();
+        let exec = root.exec();
         let mut limits = crate::probability_certificate::document::tests::limits();
-        limits.accounting = system.meter_limits();
         limits.states = 16384;
         limits.edges = 65536;
         limits.storage_bytes = 512_000_000;
-        let mut meter = limits.accounting_meter(&cancel);
         let mut storage = 0;
         let mut budget = Budget {
             limits,
-            cancel: &cancel,
-            meter: &mut meter,
+            exec: &exec,
             storage: &mut storage,
         };
         let grid = grid::reconstruct(&timed, claim, &mut budget).unwrap();
@@ -1770,18 +1755,16 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
                 .find(|claim| claim.name() == "Lower")
                 .unwrap();
             let timed = TimedSystem::for_subject(&system, original.subject()).unwrap();
-            let cancel = crate::Cancel::new();
+            let root = Root::new();
+            let exec = root.exec();
             let mut limits = crate::probability_certificate::document::tests::limits();
-            limits.accounting = system.meter_limits();
             limits.states = 16384;
             limits.edges = 65536;
             limits.storage_bytes = 512_000_000;
-            let mut meter = limits.accounting_meter(&cancel);
             let mut storage = 0;
             let mut budget = Budget {
                 limits,
-                cancel: &cancel,
-                meter: &mut meter,
+                exec: &exec,
                 storage: &mut storage,
             };
             let grid = grid::reconstruct(&timed, original, &mut budget).unwrap();

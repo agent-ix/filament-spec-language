@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Borrowed access to the caller's one checker work meter.
+//! Borrowed access to the caller's one checker work count.
 
 use ix_trace_rs::implements;
 
@@ -10,7 +10,7 @@ use super::super::super::super::task_product::TaskProductKeyRefusal;
 /// The owning stage supplies work and reservation policy. Implementations
 /// do not create a counter or replace its original cancellation or source ledger.
 pub(in super::super) trait Funding {
-    fn charge(&self) -> bool;
+    fn visit(&self) -> bool;
     fn retain(&self, bytes: usize) -> bool;
     fn poll(&self) -> bool;
 }
@@ -20,7 +20,6 @@ pub(in super::super) trait Funding {
 pub(in super::super) enum Stop {
     Work,
     Allocation,
-    IdentityCopy(filament_exact::IdentityCopyError<core::convert::Infallible>),
     Automaton(TaskAutomatonRefusal),
     Plan(TaskProductPlanRefusal),
     Key(TaskProductKeyRefusal),
@@ -61,7 +60,7 @@ pub(in super::super) type Checked<T> = Result<T, Stop>;
 #[implements("FR-249-AC-8")]
 pub(in super::super) fn spend(funding: &dyn Funding, units: usize) -> Checked<()> {
     for _ in 0..units {
-        if !funding.charge() {
+        if !funding.visit() {
             return Err(Stop::Work);
         }
     }
@@ -464,64 +463,15 @@ pub(in super::super) fn sort<T: Copy>(
     Ok(())
 }
 
-/// Compare the original keys through Exact's canonical funded machine.
+/// Compare the original keys under the kernel's native equality.
 #[implements("FR-226-AC-13", "FR-940-AC-67", "FR-940-AC-76")]
 pub(in super::super) fn same_key(
     funding: &dyn Funding,
     left: &filament_exact::NodeKey,
     right: &filament_exact::NodeKey,
 ) -> Checked<bool> {
-    left.compare_with_funding(right, &mut |request| {
-        use filament_exact::ValueFundingRequest;
-        if !funding.poll() {
-            return Err(Stop::Work);
-        }
-        match request {
-            ValueFundingRequest::Work { units } => spend(
-                funding,
-                usize::try_from(units).map_err(|_| Stop::Allocation)?,
-            ),
-            ValueFundingRequest::InitializePayload {
-                retention,
-                initialized_bytes,
-            } => match retention {
-                filament_exact::ValueRetention::Temporary => spend(
-                    funding,
-                    usize::try_from(initialized_bytes).map_err(|_| Stop::Allocation)?,
-                ),
-                filament_exact::ValueRetention::Kept => funding
-                    .retain(initialized_bytes)
-                    .then_some(())
-                    .ok_or(Stop::Work),
-            },
-            ValueFundingRequest::Reserve { .. } => Ok(()),
-            ValueFundingRequest::InitializeInteger {
-                previous_limbs32,
-                initialized_limbs32,
-            } => {
-                let after = previous_limbs32
-                    .checked_add(initialized_limbs32)
-                    .ok_or(Stop::Allocation)?;
-                let bytes = after
-                    .div_ceil(2)
-                    .checked_sub(previous_limbs32.div_ceil(2))
-                    .and_then(|units| units.checked_mul(8))
-                    .ok_or(Stop::Allocation)?;
-                funding.retain(bytes).then_some(()).ok_or(Stop::Work)
-            }
-        }
-    })
-    .map(|order| order.is_eq())
-    .map_err(|failure| match failure {
-        filament_exact::ValueFundingError::Policy(original) => original,
-        filament_exact::ValueFundingError::Allocation { requested } => {
-            Stop::IdentityCopy(filament_exact::IdentityCopyError::Allocation { requested })
-        }
-        filament_exact::ValueFundingError::Capacity { requested } => {
-            Stop::IdentityCopy(filament_exact::IdentityCopyError::Capacity { requested })
-        }
-    })
+    if !funding.poll() {
+        return Err(Stop::Work);
+    }
+    Ok(left == right)
 }
-
-#[cfg(test)]
-mod key_tests;

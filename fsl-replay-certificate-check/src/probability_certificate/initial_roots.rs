@@ -5,11 +5,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::model::probabilistic::{Bound, CheckedProbabilisticClaim, ProbForm};
-use filament_exact::{Cancel, ObjectReference, Rational};
+use filament_exact::{ObjectReference, Rational};
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::TransitionSystem;
+use fsl_foundation::exec::Exec;
 use fsl_package_base::ObligationIdentity;
-use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
 use ix_trace_rs::implements;
 
 use super::{
@@ -31,10 +31,9 @@ pub(super) fn model_roots(
     claims: &[CheckedProbabilisticClaim],
     item: &ObligationIdentity,
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
+    exec: &Exec<'_>,
 ) -> Result<Vec<InitialRoot>, ProbabilityDocumentError> {
-    let claim = bind_claim(claims, item, cancel)?;
+    let claim = bind_claim(claims, item, exec)?;
     let initials = system.try_initial()?;
     let bindings = claim_bindings(system, claim)?;
     let references: Vec<Option<&ObjectReference>> = if bindings.is_empty() {
@@ -46,7 +45,6 @@ pub(super) fn model_roots(
             .collect()
     };
     let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
-    let mut meter = limits.accounting_meter_in_scope(cancel, work);
     let mut storage = 0_u64;
     let mut roots = Vec::new();
     for (index, state) in initials.iter().enumerate() {
@@ -55,21 +53,22 @@ pub(super) fn model_roots(
             Err(_) => return Err(ProbabilityDocumentError::Malformed),
         };
         for reference in &references {
-            let mut admission = ProbabilityKeyAdmission::new(
-                &mut meter,
-                &mut storage,
-                limits.storage_bytes,
-                cancel,
-            );
+            let mut admission =
+                ProbabilityKeyAdmission::new(exec, &mut storage, limits.storage_bytes);
             let key = system
-                .state_key_bytes_with_budget(state, identity, &mut admission, cancel)
+                .state_key_bytes_with_budget(
+                    state,
+                    identity,
+                    &mut admission,
+                    exec.bounds().cancel(),
+                )
                 .and_then(|bytes| {
                     super::document::model_product_key_with_budget(
                         *reference,
                         &bytes,
                         identity,
                         &mut admission,
-                        cancel,
+                        exec,
                     )
                 })
                 .map_err(|error| admission.refusal(error))?;
@@ -91,13 +90,11 @@ pub(super) fn least_favourable<'g>(
     graph: &'g CheckerGraph,
     values: &BTreeMap<ProbabilityProductKey, Rational>,
     bound: &Bound,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<&'g ProbabilityProductKey, ProbabilityDocumentError> {
     let mut selected: Option<(&ProbabilityProductKey, &Rational)> = None;
     for root in &graph.initial_states {
-        if let Some(cause) = cancel.tripped() {
-            return Err(ProbabilityDocumentError::Cancelled(cause));
-        }
+        exec.poll().map_err(ProbabilityDocumentError::Stopped)?;
         let offered = values
             .get(root)
             .ok_or(ProbabilityDocumentError::Malformed)?;
@@ -126,8 +123,7 @@ pub(super) fn retain(
     claims: &[CheckedProbabilisticClaim],
     item: &ObligationIdentity,
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
+    exec: &Exec<'_>,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     let ExactProbabilityCertificateCheck::Accepted(accepted) = &check else {
         return Ok(check);
@@ -135,7 +131,7 @@ pub(super) fn retain(
     if accepted.initial_values.is_some() {
         return Ok(check);
     }
-    let claim = bind_claim(claims, item, cancel)?;
+    let claim = bind_claim(claims, item, exec)?;
     if !matches!(
         claim.form(),
         ProbForm::Reach { .. } | ProbForm::Probability { .. } | ProbForm::ExpectedReward { .. }
@@ -145,7 +141,7 @@ pub(super) fn retain(
     if system.try_initial()?.len() < 2 {
         return Ok(check);
     }
-    let roots = model_roots(system, claims, item, limits, cancel, work)?;
+    let roots = model_roots(system, claims, item, limits, exec)?;
     let infinite = if accepted.bound.is_none()
         && matches!(claim.form(), ProbForm::ExpectedReward { .. })
         && roots.iter().any(|root| {
@@ -162,7 +158,7 @@ pub(super) fn retain(
             .as_deref()
             .ok_or(ProbabilityDocumentError::Malformed)?;
         let document =
-            super::document::read_probability_proof_document_in_scope(bytes, limits, cancel, work)?;
+            super::document::read_probability_proof_document_in_scope(bytes, limits, exec)?;
         document.positive_infinity_values().to_vec()
     } else {
         Vec::new()

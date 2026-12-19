@@ -2,7 +2,7 @@
 //! FR-248's verdict map: what a closed-form outcome settles as once the
 //! checker has answered.
 
-use filament_exact::Cancel;
+use fsl_foundation::exec::Exec;
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::provenance::OccurrenceKey;
 use ix_trace_rs::implements;
@@ -91,7 +91,7 @@ pub(super) fn settle(
     subject: &ScheduleSubject,
     claim: OccurrenceKey,
     outcome: ClosedFormOutcome,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> ClosedFormSettlement {
     let kind = match outcome {
         ClosedFormOutcome::Stopped(cause) => {
@@ -104,7 +104,7 @@ pub(super) fn settle(
         ClosedFormOutcome::Miss(_) => Claim::Miss,
         ClosedFormOutcome::SufficientTestFailed(_) => Claim::SufficientTestFailed,
     };
-    let (value, check) = check_claim(subject, &outcome, kind, cancel);
+    let (value, check) = check_claim(subject, &outcome, kind, exec);
     ClosedFormSettlement {
         value,
         outcome: Some(outcome),
@@ -135,7 +135,7 @@ fn check_claim(
     subject: &ScheduleSubject,
     outcome: &ClosedFormOutcome,
     claim: Claim,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> (TerminalValue, ClosedFormCheck) {
     let (claimed, agreed) = match claim {
         Claim::Schedulable => (
@@ -153,11 +153,11 @@ fn check_claim(
             TerminalValue::Inconclusive(InconclusiveCause::SufficientTestFailed),
         ),
     };
-    let check = recompute(subject, outcome, cancel);
+    let check = recompute(subject, outcome, exec);
     let value = match &check {
         ClosedFormCheck::Agrees => agreed,
-        ClosedFormCheck::Cancelled(source) => {
-            TerminalValue::Incomplete(IncompleteCause::Cancelled { source: *source })
+        ClosedFormCheck::Stopped(record) => {
+            TerminalValue::Incomplete(IncompleteCause::Stopped(record.clone()))
         }
         // The checker reproduced no value for the evidence, so the replayed
         // verdict is the inconclusive one.

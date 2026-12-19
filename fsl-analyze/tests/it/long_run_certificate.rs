@@ -6,6 +6,7 @@ use crate::prob_world::{self, Model, Operation, World};
 use filament_exact::{Cancel, CancelCause, Integer, Rational};
 use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, Engines};
 use fsl_analyze::analyze::{claim_binding, claim_identity};
+use fsl_analyze::test_context::TestRoot;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::TransitionSystem;
 use fsl_foundation::RequestIndex;
@@ -138,10 +139,9 @@ fn assert_long_run_dense_limit(name: &str) {
     let product_request = world.request(name, ModelCheckLimits::default());
     let mut limits = product_request.limits;
     let mut working_bytes = 0;
-    let mut meter = filament_exact::Meter::new(product_request.subject.simulation.limits.meter)
-        .with_cancel(cancel.clone());
-    let mut admission =
-        ProbabilityKeyAdmission::new(&mut meter, &mut working_bytes, u64::MAX, &cancel);
+    let root = TestRoot::with_cancel(&cancel);
+    let exec = root.exec();
+    let mut admission = ProbabilityKeyAdmission::new(&exec, &mut working_bytes, u64::MAX);
     let ProbBuild::Built(product) = build_product_with_key_budget(
         product_request,
         IdentityLimits::default(),
@@ -177,6 +177,7 @@ fn assert_long_run_dense_limit(name: &str) {
             UnboundedObjective::Min,
             &limits,
             &cancel,
+            &exec,
         )
         .map(|_| ())
     };
@@ -195,7 +196,11 @@ fn assert_long_run_dense_limit(name: &str) {
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
         analyze_items(
             &engines,
-            vec![exact_probabilistic_item(RequestIndex::new(0), request)],
+            vec![exact_probabilistic_item(
+                RequestIndex::new(0),
+                request,
+                fsl_analyze::test_context::value_limits(),
+            )],
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
@@ -243,6 +248,7 @@ pub(super) fn produce(world: &World, name: &str) -> Vec<u8> {
             vec![exact_probabilistic_item(
                 RequestIndex::new(0),
                 world.request(name, ModelCheckLimits::default()),
+                fsl_analyze::test_context::value_limits(),
             )],
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,
@@ -265,16 +271,17 @@ fn check(
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     let subject = world.checker();
     let item = claim_identity(world.claim(name)).unwrap();
+    let root = TestRoot::with_cancel(control);
     subject.check_document(
         world.package.checked().probabilistic_model().claims(),
         &item,
         bytes,
         limits,
-        control,
+        &root.exec(),
     )
 }
 fn accepted(world: &World, name: &str, doc: &LongRunProbabilityDocument) -> bool {
-    let bytes = write_long_run_probability_certificate(doc, limits(), &Cancel::new()).unwrap();
+    let bytes = write_long_run_probability_certificate(doc, limits(), &TestRoot::new().exec()).unwrap();
     matches!(
         check(world, name, &bytes, &Cancel::new(), limits()).unwrap(),
         ExactProbabilityCertificateCheck::Accepted(_)
@@ -286,7 +293,7 @@ fn availability_proofs_preserve_original_transitions_and_gain_bias() {
     let world = availability();
     for name in ["Lower", "Upper"] {
         let bytes = produce(&world, name);
-        let doc = read_long_run_probability_certificate(&bytes, limits(), &Cancel::new()).unwrap();
+        let doc = read_long_run_probability_certificate(&bytes, limits(), &TestRoot::new().exec()).unwrap();
         assert_eq!(doc.components.len(), 1);
         assert_eq!(doc.components[0].value, ratio(1800, 1801));
         assert_eq!(doc.components[0].gain, ratio(1800, 1801));
@@ -294,7 +301,7 @@ fn availability_proofs_preserve_original_transitions_and_gain_bias() {
         assert_eq!(doc.components[0].bias[1].value, ratio(-2000, 1801));
         assert!(doc.values.iter().all(|row| row.value == ratio(1800, 1801)));
         assert_eq!(
-            write_long_run_probability_certificate(&doc, limits(), &Cancel::new()).unwrap(),
+            write_long_run_probability_certificate(&doc, limits(), &TestRoot::new().exec()).unwrap(),
             bytes
         );
         assert!(accepted(&world, name, &doc));
@@ -341,6 +348,7 @@ fn fair_long_run_holds_with_an_independently_checked_component_document() {
             vec![exact_probabilistic_item(
                 RequestIndex::new(0),
                 world.request("FairLongRun", ModelCheckLimits::default()),
+                fsl_analyze::test_context::value_limits(),
             )],
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,
@@ -361,7 +369,7 @@ fn fair_long_run_holds_with_an_independently_checked_component_document() {
     let bytes = terminal
         .exact_certificate_document()
         .expect("the fair long-run proof retains its checked document");
-    let document = read_long_run_probability_certificate(bytes, limits(), &Cancel::new())
+    let document = read_long_run_probability_certificate(bytes, limits(), &TestRoot::new().exec())
         .expect("strict long-run certificate");
     assert_eq!(document.values.len(), 2);
     assert!(document.values.iter().all(|row| row.value == ratio(1, 1)));
@@ -405,6 +413,7 @@ fn long_run_zero_weight_component() {
             vec![exact_probabilistic_item(
                 RequestIndex::new(0),
                 world.request("Zero", ModelCheckLimits::default()),
+                fsl_analyze::test_context::value_limits(),
             )],
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,
@@ -423,7 +432,7 @@ fn long_run_zero_weight_component() {
         .exact_certificate_document()
         .expect("the settled result carries its exact certificate");
     let document =
-        read_weighted_long_run_probability_certificate(bytes, limits(), &Cancel::new()).unwrap();
+        read_weighted_long_run_probability_certificate(bytes, limits(), &TestRoot::new().exec()).unwrap();
     assert!(document
         .certificate
         .components
@@ -438,7 +447,7 @@ fn long_run_zero_weight_component() {
             &item,
             bytes,
             limits(),
-            &Cancel::new(),
+            &TestRoot::new().exec(),
         ),
         Ok(ExactProbabilityCertificateCheck::Accepted(_))
     ));
@@ -478,7 +487,7 @@ fn independent_components_fix_terminal_values_transients_and_periodic_classes() 
     for periodic in [false, true] {
         let world = finite(periodic);
         let bytes = produce(&world, "Fraction");
-        let doc = read_long_run_probability_certificate(&bytes, limits(), &Cancel::new()).unwrap();
+        let doc = read_long_run_probability_certificate(&bytes, limits(), &TestRoot::new().exec()).unwrap();
         assert_eq!(doc.components.len(), if periodic { 1 } else { 2 });
         assert!(accepted(&world, "Fraction", &doc));
         if periodic {
@@ -523,12 +532,6 @@ fn long_run_control_stops_preserve_actual_causes_without_acceptance() {
         );
     }
     let mut capped = limits();
-    capped.accounting.work_units = 0;
-    assert!(matches!(
-        check(&world, "Lower", &bytes, &Cancel::new(), capped),
-        Err(ProbabilityDocumentError::Accounting(_))
-    ));
-    let mut capped = limits();
     capped.states = 1;
     assert!(matches!(
         check(&world, "Lower", &bytes, &Cancel::new(), capped),
@@ -568,7 +571,14 @@ fn phase_observed_cancellation_uses_the_actual_checker_control() {
     ] {
         let mut probe = PhaseProbe::watching();
         let control = subject
-            .check_long_run_observing(claims, &item, &bytes, limits(), &Cancel::new(), &mut probe)
+            .check_long_run_observing(
+                claims,
+                &item,
+                &bytes,
+                limits(),
+                &TestRoot::new().exec(),
+                &mut probe,
+            )
             .unwrap();
         assert!(probe.has_reached(phase), "phase {phase:?}");
         assert!(matches!(
@@ -576,14 +586,14 @@ fn phase_observed_cancellation_uses_the_actual_checker_control() {
             ExactProbabilityCertificateCheck::Accepted(_)
         ));
         for cause in [CancelCause::Requested, CancelCause::Deadline] {
-            let cancel = Cancel::new();
+            let root = TestRoot::new();
             let mut probe = PhaseProbe::stopping_at(phase, cause);
             let stopped = subject.check_long_run_observing(
                 claims,
                 &item,
                 &bytes,
                 limits(),
-                &cancel,
+                &root.exec(),
                 &mut probe,
             );
             assert!(probe.has_reached(phase), "phase {phase:?}");
@@ -599,12 +609,12 @@ fn phase_observed_cancellation_uses_the_actual_checker_control() {
 fn valid_long_run_equations_still_require_the_checked_initial_threshold() {
     let world = availability();
     let bytes = produce(&world, "Lower");
-    let original = read_long_run_probability_certificate(&bytes, limits(), &Cancel::new()).unwrap();
+    let original = read_long_run_probability_certificate(&bytes, limits(), &TestRoot::new().exec()).unwrap();
     for name in ["TooHigh", "TooLow"] {
         let mut document = original.clone();
         document.identity = claim_identity(world.claim(name)).unwrap();
         let bytes =
-            write_long_run_probability_certificate(&document, limits(), &Cancel::new()).unwrap();
+            write_long_run_probability_certificate(&document, limits(), &TestRoot::new().exec()).unwrap();
         let result = check(&world, name, &bytes, &Cancel::new(), limits()).unwrap();
         let ExactProbabilityCertificateCheck::Rejected(rejection) = result else {
             panic!("threshold must reject")
@@ -623,6 +633,7 @@ fn reachable_undefined_predicate_retains_its_family_cause() {
     let world = World::new(&prob_world::coin(source));
     let system = ModelSystem::new(world.subject().simulation).unwrap();
     let item = claim_identity(world.claim("Dropped")).unwrap();
+    let root = TestRoot::new();
     let result = fsl_analyze::analyze::long_run_document(
         &system,
         world.claim("Dropped"),
@@ -631,7 +642,7 @@ fn reachable_undefined_predicate_retains_its_family_cause() {
         vec![],
         limits(),
         &Cancel::new(),
-        None,
+        &root.exec(),
     );
     assert!(
         matches!(result,Err(ProbabilityDocumentError::UndefinedPredicate(fsl_eval::temporal::UndefinedCause::Family(ref cause))) if cause.reason==filament_semantic_value::catalog::UndefinedReason::AbsentKey)
@@ -660,6 +671,7 @@ fn an_event_position_workload_claim_settles_as_its_infinite_trace_twin_does() {
                 vec![exact_probabilistic_item(
                     RequestIndex::new(0),
                     world.request("Below", ModelCheckLimits::default()),
+                    fsl_analyze::test_context::value_limits(),
                 )],
                 &Cancel::new(),
                 fsl_replay::CertificationPolicy::AdmitAny,
@@ -721,6 +733,7 @@ fn every_scheduler_long_run_claims_settle_instead_of_unsupported() {
             vec![exact_probabilistic_item(
                 RequestIndex::new(0),
                 world.request("Settles", ModelCheckLimits::default()),
+                fsl_analyze::test_context::value_limits(),
             )],
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,
@@ -756,6 +769,7 @@ fn no_bound_instance_produces_no_document_or_fabricated_probability() {
             vec![exact_probabilistic_item(
                 RequestIndex::new(0),
                 world.request("Empty", ModelCheckLimits::default()),
+                fsl_analyze::test_context::value_limits(),
             )],
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,
@@ -828,10 +842,10 @@ fn conflicting_long_run_identity_refuses_before_key_enumeration() {
     let world = availability();
     let bytes = produce(&world, "Lower");
     let mut document =
-        read_long_run_probability_certificate(&bytes, limits(), &Cancel::new()).unwrap();
+        read_long_run_probability_certificate(&bytes, limits(), &TestRoot::new().exec()).unwrap();
     document.identity = claim_identity(world.claim("Upper")).unwrap();
     let foreign =
-        write_long_run_probability_certificate(&document, limits(), &Cancel::new()).unwrap();
+        write_long_run_probability_certificate(&document, limits(), &TestRoot::new().exec()).unwrap();
     let subject = world.checker();
     let item = claim_identity(world.claim("Lower")).unwrap();
     let mut probe = PhaseProbe::watching();
@@ -841,7 +855,7 @@ fn conflicting_long_run_identity_refuses_before_key_enumeration() {
             &item,
             &foreign,
             limits(),
-            &Cancel::new(),
+            &TestRoot::new().exec(),
             &mut probe
         ),
         Err(ProbabilityDocumentError::IdentityMismatch)
@@ -857,7 +871,7 @@ fn conflicting_long_run_identity_refuses_before_key_enumeration() {
             &item,
             &bytes,
             limits(),
-            &Cancel::new(),
+            &TestRoot::new().exec(),
             &mut probe,
         )
         .unwrap();
@@ -879,10 +893,10 @@ fn conflicting_identity_precedes_source_provision_and_compilation() {
     let world = availability();
     let bytes = produce(&world, "Lower");
     let mut document =
-        read_long_run_probability_certificate(&bytes, limits(), &Cancel::new()).unwrap();
+        read_long_run_probability_certificate(&bytes, limits(), &TestRoot::new().exec()).unwrap();
     document.identity = claim_identity(world.claim("Upper")).unwrap();
     let foreign =
-        write_long_run_probability_certificate(&document, limits(), &Cancel::new()).unwrap();
+        write_long_run_probability_certificate(&document, limits(), &TestRoot::new().exec()).unwrap();
     let item = claim_identity(world.claim("Lower")).unwrap();
     let source = DefinitionSourceRef::from_wire(("test".to_owned(), "unprovided".to_owned()));
     let provision = ByteProvision::admit(
@@ -920,7 +934,6 @@ fn conflicting_identity_precedes_source_provision_and_compilation() {
                 expansion: fsl_eval::simulation::model::ExpansionLimits {
                     max_candidates: 100_000,
                 },
-                scalar: fsl_replay::AccountingLimits::default().0,
                 document: limits(),
             },
             &Cancel::new(),
@@ -1243,6 +1256,7 @@ fn forged(
         })
         .collect::<Vec<_>>();
     components.sort_by(|a, b| a.bias[0].state.cmp(&b.bias[0].state));
+    let root = TestRoot::new();
     let document = fsl_analyze::analyze::long_run_document(
         &system,
         world.claim(name),
@@ -1251,11 +1265,11 @@ fn forged(
         components,
         limits(),
         &Cancel::new(),
-        None,
+        &root.exec(),
     )
     .unwrap();
     let bytes =
-        write_long_run_probability_certificate(&document, limits(), &Cancel::new()).unwrap();
+        write_long_run_probability_certificate(&document, limits(), &TestRoot::new().exec()).unwrap();
     check(world, name, &bytes, &Cancel::new(), limits()).unwrap()
 }
 
@@ -1284,6 +1298,7 @@ fn refuted_by_analysis(world: &World, name: &str) -> bool {
             vec![exact_probabilistic_item(
                 RequestIndex::new(0),
                 world.request(name, ModelCheckLimits::default()),
+                fsl_analyze::test_context::value_limits(),
             )],
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,
@@ -1502,7 +1517,7 @@ fn pair_settles_ge_three_quarters_refuted_and_le_three_quarters_proved() {
         claims,
     );
     let bytes = produce(&world, "Le");
-    let proof = read_long_run_probability_certificate(&bytes, limits(), &Cancel::new()).unwrap();
+    let proof = read_long_run_probability_certificate(&bytes, limits(), &TestRoot::new().exec()).unwrap();
     assert_eq!(proof.components.len(), 2);
     let mut values = proof
         .components

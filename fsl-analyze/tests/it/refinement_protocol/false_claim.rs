@@ -12,7 +12,8 @@ use fsl_replay::{
 };
 use ix_trace_rs::trace;
 
-use super::{cas_twice, protocol_binding, Variant, World, UNLIMITED};
+use super::{cas_twice, protocol_binding, Variant, World};
+use fsl_analyze::test_context::TestRoot;
 
 fn world(strengthened: bool) -> World {
     let mut source = cas_twice(true, false).replace(
@@ -41,7 +42,7 @@ fn safety(world: &World) -> SafetyOutcome {
             concrete_protocol_binding: None,
             refinement: &world.refinement(),
             concrete: ModelSubject {
-                simulation: world.concrete_request(UNLIMITED),
+                simulation: world.concrete_request(),
                 proof_bounds: Vec::new(),
             },
             abstract_package: world.package(),
@@ -92,7 +93,7 @@ fn r61_an_assumption_lasso_offered_for_the_established_refinement_is_not_reprodu
         "the neighbour holds: {neighbour:?}"
     );
     let settled = replay_protocol_assumption_witness(
-        &super::replay_request(&established, &filament_exact::Cancel::new()),
+        &super::replay_request(&established, &Cancel::new(), &TestRoot::new().exec()),
         &witness,
     )
     .expect("the replay settles");

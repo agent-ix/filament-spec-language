@@ -41,7 +41,7 @@ use fsl_semantics::model::observation::AdmissionFailure;
 use ix_trace_rs::trace;
 
 use crate::closure_certificate::world;
-use crate::counter::{clause_text, CONTRACT, UNLIMITED};
+use crate::counter::{clause_text, CONTRACT};
 use crate::derived_request_support::{counter_body, derived_deadlock};
 use crate::model_settle_support::{case, kernel_case, replay};
 use crate::provider_test_support::CountingUnknownProvider;
@@ -50,10 +50,10 @@ fn index(at: usize) -> RequestIndex {
     RequestIndex::new(at)
 }
 
-/// The published limits with an unbounded evaluation meter.
+/// The published limits with generous value limits.
 fn unmetered_limits() -> AnalyzeLimits {
     let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
-    limits.subject.meter = crate::prob_world::UNLIMITED;
+    limits.value = crate::prob_world::UNLIMITED;
     limits
 }
 
@@ -302,13 +302,7 @@ fn analyze_refuses_an_undeclared_population_before_running_items() {
     );
     let mut documents = crate::shared_world::ModelDocuments::new(document);
     let initial = documents.start("binding", &[("c", 0)]);
-    let subject = crate::counter::subject(
-        &package,
-        &documents,
-        vec![initial.clone()],
-        &["c"],
-        UNLIMITED,
-    );
+    let subject = crate::counter::subject(&package, &documents, vec![initial.clone()], &["c"]);
     let mut binding = fsl_analyze::analyze::SubjectBinding {
         universe_selectors: Vec::new(),
         packages: &documents.packages,
@@ -448,8 +442,7 @@ fn a_rejected_certificate_is_inconclusive_and_an_accepted_one_certified() {
     ));
 
     let mut foreign = invariant.model_item(&world, ModelCheckLimits::default());
-    foreign.certificate =
-        invariant.request_with(&world, fsl_replay::CheckItem::DeadlockFreedom, UNLIMITED);
+    foreign.certificate = invariant.request_with(&world, fsl_replay::CheckItem::DeadlockFreedom);
     let rejected = run(foreign);
     assert!(
         matches!(
@@ -532,6 +525,7 @@ fn a_counterexample_settles_refuted_only_when_replay_reproduces_it() {
         );
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        let root = fsl_analyze::test_context::TestRoot::new();
         settle_model_check(
             ModelCheckOutcome::Violated {
                 counterexample: Box::new(payload),
@@ -544,6 +538,7 @@ fn a_counterexample_settles_refuted_only_when_replay_reproduces_it() {
                 reading: None,
                 replay: Ok(case.replay_data()),
                 cancel: &Cancel::new(),
+                exec: &root.exec(),
             },
             &mut output_admission,
         )
@@ -553,7 +548,8 @@ fn a_counterexample_settles_refuted_only_when_replay_reproduces_it() {
     assert!(matches!(
         run(|payload| {
             payload.prefix.pop();
-        }).value(),
+        })
+        .value(),
         TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(_))
     ));
     assert!(matches!(run(|_| {}).value(), TerminalValue::Refuted));
@@ -658,6 +654,7 @@ fn an_undefined_claim_evaluation_settles_refuted_with_the_undefined_cause() {
     );
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let root = fsl_analyze::test_context::TestRoot::new();
     let settled = settle_model_check(
         ModelCheckOutcome::Violated {
             counterexample: Box::new(counterexample.clone()),
@@ -670,6 +667,7 @@ fn an_undefined_claim_evaluation_settles_refuted_with_the_undefined_cause() {
             reading: None,
             replay: Ok(case.replay_data()),
             cancel: &Cancel::new(),
+            exec: &root.exec(),
         },
         &mut output_admission,
     )
@@ -1342,47 +1340,6 @@ fn engine_limit_before_deadline_keeps_its_typed_result() {
     }
 }
 
-/// TC-763: an accounting limit reached before the finite deadline keeps its
-/// typed limit result.
-#[trace("TC-763", "FR-281-AC-12")]
-#[test]
-fn accounting_limit_before_deadline_keeps_its_typed_result() {
-    use crate::prob_world::{self, World};
-    use filament_exact::LimitKind;
-    use fsl_replay::{IncompleteCause, ModelCheckLimit, TerminalValue};
-
-    let claim = "probabilistic Two using ev on M over (s: M::Server) under Steady on origin \
-         with alpha 0.01, beta 0.01, indifference 0.01 \
-         { quantile 0.95 of (accumulate duration from holds(s.phase = 1) \
-         until holds(s.phase = 2) within 10) <= 2 }\n";
-    let world = World::new(&prob_world::service(claim));
-    let items = routed_service_items(&world, 1);
-    let cancel = Cancel::new();
-    let mut limits = AnalyzeLimits {
-        deadline: DeadlineSupply::Milliseconds(60_000),
-        ..AnalyzeLimits::published(DeadlineSupply::Unbounded)
-    };
-    limits.subject.meter = filament_exact::ScalarLimits {
-        work_units: 1,
-        ..prob_world::UNLIMITED
-    };
-
-    let records = run_provider(&world, &items, &limits, &cancel);
-
-    assert_eq!(records.len(), 1);
-    assert!(matches!(
-        records[0].value(),
-        TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::EvaluationMeter {
-                counter: LimitKind::WorkUnits,
-            },
-            value: 1,
-            required: None,
-        })
-    ));
-    assert_eq!(cancel.cause(), None);
-}
-
 /// FR-507-AC-5 through `analyze`: aggregate availability is joined from the
 /// settled records to the request's required indices. An engine the registry
 /// does not hold settles every item `invalid-request`, so a required item
@@ -1474,7 +1431,7 @@ fn published_limits_hold_the_tabulated_defaults() {
     replaced.subject.expansion = ExpansionLimits { max_candidates: 7 };
     assert_eq!(replaced.simulation, published.simulation);
     assert_eq!(replaced.position_limit, published.position_limit);
-    assert_eq!(replaced.subject.meter, published.subject.meter);
+    assert_eq!(replaced.value, published.value);
     assert_eq!(replaced.engines, published.engines);
     assert_eq!(replaced.deadline, DeadlineSupply::Unbounded);
 }

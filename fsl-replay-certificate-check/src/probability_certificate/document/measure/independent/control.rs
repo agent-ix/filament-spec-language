@@ -3,13 +3,14 @@
 
 use super::{arithmetic, completed, tick, zero};
 use filament_exact::{
-    Identifier, Integer, Meter, OrderedOperands, OrderingOperator, Rational, RationalArithmetic,
+    Identifier, Integer, OrderedOperands, OrderingOperator, Rational, RationalArithmetic,
     Value,
 };
 use fsl_eval::probabilistic::{
     Accumulator, Amount, DeadlinePhase, FormulaState, MeasureError, MeasurePhase, MeasurePlan,
     MonitorState,
 };
+use fsl_foundation::exec::Exec;
 use ix_trace_rs::implements;
 
 #[implements("FR-196-AC-7", "FR-196-AC-11")]
@@ -28,9 +29,9 @@ pub(in crate::probability_certificate) fn is_decided(control: MonitorState) -> b
 #[implements("FR-196-AC-7", "FR-196-AC-11")]
 pub(in crate::probability_certificate) fn initial_control(
     plan: &MeasurePlan<'_>,
-    meter: &mut Meter,
+    exec: &Exec<'_>,
 ) -> Result<(Option<MonitorState>, Option<Accumulator>), MeasureError> {
-    tick(meter)?;
+    tick(exec)?;
     match plan {
         MeasurePlan::Measure { reward, within, .. } => Ok((
             Some(MonitorState::Measure {
@@ -51,9 +52,9 @@ pub(in crate::probability_certificate) fn initial_control(
 pub(in crate::probability_certificate) fn start(
     plan: &MeasurePlan<'_>,
     truths: &[bool],
-    meter: &mut Meter,
+    exec: &Exec<'_>,
 ) -> Result<(Option<MonitorState>, Option<Accumulator>), MeasureError> {
-    tick(meter)?;
+    tick(exec)?;
     match plan {
         MeasurePlan::Measure {
             reward,
@@ -69,7 +70,7 @@ pub(in crate::probability_certificate) fn start(
                 activation(*from, *until),
                 Amount::Exact(zero()),
                 threshold,
-                meter,
+                exec,
             )
         }
         MeasurePlan::Fraction { window, weight } => fraction_initial(*window, weight.is_some()),
@@ -120,9 +121,9 @@ pub(in crate::probability_certificate) fn step(
     source: &[bool],
     post: &[bool],
     rewards: &[(Identifier, Value)],
-    meter: &mut Meter,
+    exec: &Exec<'_>,
 ) -> Result<(Option<MonitorState>, Option<Accumulator>), MeasureError> {
-    tick(meter)?;
+    tick(exec)?;
     match (plan, monitor, accumulator) {
         (
             MeasurePlan::Measure {
@@ -151,7 +152,7 @@ pub(in crate::probability_certificate) fn step(
                     let sum = match amount {
                         Amount::Exact(sum) => Amount::Exact(arithmetic(
                             RationalArithmetic::Add(sum, &contribution),
-                            meter,
+                            exec,
                         )?),
                         Amount::AboveBound => Amount::AboveBound,
                         Amount::Censored => Amount::Censored,
@@ -175,7 +176,7 @@ pub(in crate::probability_certificate) fn step(
                 next_phase,
                 amount,
                 threshold,
-                meter,
+                exec,
             )
         }
         (
@@ -214,13 +215,13 @@ pub(in crate::probability_certificate) fn step(
                     let contribution = magnitude(rewards, name)?;
                     Accumulator::WeightedFraction {
                         true_sum: if *holds {
-                            arithmetic(RationalArithmetic::Add(true_sum, &contribution), meter)?
+                            arithmetic(RationalArithmetic::Add(true_sum, &contribution), exec)?
                         } else {
                             true_sum.clone()
                         },
                         total_sum: arithmetic(
                             RationalArithmetic::Add(total_sum, &contribution),
-                            meter,
+                            exec,
                         )?,
                     }
                 }
@@ -233,7 +234,7 @@ pub(in crate::probability_certificate) fn step(
                 } = &sums
                 {
                     if total_sum.is_zero() {
-                        arithmetic(RationalArithmetic::Divide(true_sum, total_sum), meter)?;
+                        arithmetic(RationalArithmetic::Divide(true_sum, total_sum), exec)?;
                     }
                 }
             }
@@ -265,16 +266,20 @@ fn position(
     phase: MeasurePhase,
     amount: Amount,
     threshold: &Rational,
-    meter: &mut Meter,
+    exec: &Exec<'_>,
 ) -> Result<(Option<MonitorState>, Option<Accumulator>), MeasureError> {
     let activated = phase != MeasurePhase::Inactive;
     let amount = match amount {
         Amount::Exact(value) if activated => {
-            let above = completed(filament_exact::order_numbers(
-                OrderingOperator::Greater,
-                OrderedOperands::Rationals(&value, threshold),
-                meter,
-            ))?;
+            let above = completed(
+                exec,
+                filament_exact::order_numbers(
+                    OrderingOperator::Greater,
+                    OrderedOperands::Rationals(&value, threshold),
+                    exec.bounds(),
+                    exec.storage().budget(),
+                ),
+                )?;
             if above {
                 Amount::AboveBound
             } else {

@@ -8,6 +8,7 @@ use std::fmt;
 
 use filament_exact::{Cancel, Integer, NodeKey, Rational};
 use fsl_package_base::wire_id::WireGraph;
+use fsl_foundation::stop_record::StopRecord;
 use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{
     CheckedHybridClaim, CheckedHybridModel, CompareOp, HybridTerm, LogicOp, ModeIndex,
@@ -20,7 +21,7 @@ use super::{SolverBudget, SolverCoverage, SolverMethod, SolverOutcome, SolverRes
 use crate::hybrid_replay::UnsupportedConstruct;
 use crate::hybrid_replay::{
     read_certificate, CertificateRefusal, Expect, HybridCertificate, HybridCounterexample,
-    HybridInput, RefusalCode,
+    HybridInput, HybridVisits, ReadStop, RefusalCode,
 };
 use crate::proof_result::plugin_read::{
     read_hybrid_counterexample_for, read_plugin_basis, read_plugin_hybrid_counterexample_over,
@@ -148,20 +149,21 @@ impl HybridPlanAnswer {
     pub fn check_exact_certificate(
         &self,
         request: &HybridPlanSolveRequest<'_>,
-    ) -> Result<(), CertificateRefusal> {
-        let certificate = self
-            .exact_certificate
-            .as_ref()
-            .ok_or_else(|| CertificateRefusal {
+        visits: &HybridVisits<'_, '_>,
+    ) -> Result<(), PlanCertificateRefusal> {
+        let certificate = self.exact_certificate.as_ref().ok_or_else(|| {
+            PlanCertificateRefusal::Refused(CertificateRefusal {
                 pointer: "/certificate".to_owned(),
                 code: RefusalCode::MissingMember,
-            })?;
+            })
+        })?;
         check_exact_hybrid_plan_certificate(
             request.graph,
             request.model,
             request.schedule,
             request.goal_mode,
             certificate,
+            visits,
         )
     }
 }
@@ -176,27 +178,37 @@ fn exact_hybrid_plan_initial_state(
     graph: &SourceCheckedGraph,
     model: &CheckedHybridModel,
     entry: usize,
-) -> Option<Vec<Rational>> {
-    use crate::hybrid_replay::{HybridReplayMeter, ModelReader as HybridModelReader};
+    visits: &HybridVisits<'_, '_>,
+) -> Result<Option<Vec<Rational>>, PlanCertificateRefusal> {
+    use crate::hybrid_replay::ModelReader as HybridModelReader;
 
-    let mut meter = HybridReplayMeter::new(100_000);
-    let mut reader = HybridModelReader::new(graph, model, &mut meter).ok()?;
+    const POINTER: &str = "/certificate/initial_entry";
+    let mut reader = HybridModelReader::new(graph, model, visits)
+        .map_err(|stop| read_refusal(stop, POINTER))?;
     if entry >= reader.initial_entries() {
-        return None;
+        return Ok(None);
     }
-    let initial = reader.initial_hull(entry).ok()??;
+    let Some(initial) = reader
+        .initial_hull(entry)
+        .map_err(|stop| read_refusal(stop, POINTER))?
+    else {
+        return Ok(None);
+    };
     if !initial.defined {
-        return None;
+        return Ok(None);
     }
-    let point = initial
+    let Some(point) = initial
         .hull
         .iter()
         .map(|interval| point(interval).cloned())
-        .collect::<Option<Vec<_>>>()?;
-    reader
+        .collect::<Option<Vec<_>>>()
+    else {
+        return Ok(None);
+    };
+    let satisfied = reader
         .satisfies_initial(entry, &point)
-        .ok()?
-        .then_some(point)
+        .map_err(|stop| read_refusal(stop, POINTER))?;
+    Ok(satisfied.then_some(point))
 }
 
 fn trace_refusal(pointer: String, code: RefusalCode) -> CertificateRefusal {
@@ -297,6 +309,25 @@ fn certificate_refusal(pointer: &str) -> CertificateRefusal {
     CertificateRefusal {
         pointer: pointer.to_owned(),
         code: RefusalCode::InvalidValue,
+    }
+}
+
+/// Why an exact plan certificate was not accepted.
+#[derive(Debug, PartialEq)]
+pub enum PlanCertificateRefusal {
+    /// A rule of the certificate fails at its pointer.
+    Refused(CertificateRefusal),
+    /// A cancel, deadline, storage or visit-count stop. It establishes nothing
+    /// about the certificate.
+    Stopped(Box<StopRecord>),
+}
+
+/// A read that stopped: a stop stays a stop, and a fault of the checked model
+/// refuses at `pointer`.
+fn read_refusal(stop: ReadStop, pointer: &str) -> PlanCertificateRefusal {
+    match stop {
+        ReadStop::Stopped(record) => PlanCertificateRefusal::Stopped(record),
+        ReadStop::Fault(_) => PlanCertificateRefusal::Refused(certificate_refusal(pointer)),
     }
 }
 
@@ -437,10 +468,11 @@ pub fn check_exact_hybrid_plan_certificate(
     schedule: &HybridPlanSchedule,
     goal_mode: ModeIndex,
     certificate: &HybridPlanCertificate,
-) -> Result<(), crate::HybridCertificateRefusal> {
-    use crate::hybrid_replay::{
-        box_advance, box_tube, HybridReplayMeter, ModelReader as HybridModelReader, ReadStop, Tri,
-    };
+    visits: &HybridVisits<'_, '_>,
+) -> Result<(), PlanCertificateRefusal> {
+    use crate::hybrid_replay::{box_advance, box_tube, ModelReader as HybridModelReader, Tri};
+
+    let refuse = |pointer: &str| PlanCertificateRefusal::Refused(certificate_refusal(pointer));
 
     if schedule.dwells.len() != schedule.target_modes.len()
         || schedule.dwells.len() != certificate.transitions.len()
@@ -449,19 +481,18 @@ pub fn check_exact_hybrid_plan_certificate(
             .iter()
             .any(|dwell| dwell.numerator().is_negative())
     {
-        return Err(certificate_refusal("/certificate/schedule"));
+        return Err(refuse("/certificate/schedule"));
     }
-    let mut meter = HybridReplayMeter::new(1_000_000);
-    let mut reader = HybridModelReader::new(graph, model, &mut meter)
-        .map_err(|_| certificate_refusal("/certificate/model"))?;
+    let mut reader = HybridModelReader::new(graph, model, visits)
+        .map_err(|stop| read_refusal(stop, "/certificate/model"))?;
     if reader.initial_entries() != 1 {
-        return Err(certificate_refusal("/certificate/initial_entry"));
+        return Err(refuse("/certificate/initial_entry"));
     }
     if certificate.initial_entry >= reader.initial_entries() {
-        return Err(certificate_refusal("/certificate/initial_entry"));
+        return Err(refuse("/certificate/initial_entry"));
     }
-    let mut state = exact_hybrid_plan_initial_state(graph, model, certificate.initial_entry)
-        .ok_or_else(|| certificate_refusal("/certificate/initial_entry"))?
+    let mut state = exact_hybrid_plan_initial_state(graph, model, certificate.initial_entry, visits)?
+        .ok_or_else(|| refuse("/certificate/initial_entry"))?
         .into_iter()
         .map(crate::hybrid_replay::Interval::point)
         .collect::<Vec<_>>();
@@ -475,18 +506,18 @@ pub fn check_exact_hybrid_plan_certificate(
     {
         let target = schedule.target_modes[step].get();
         if transition >= reader.transitions(mode) || reader.target(mode, transition) != target {
-            return Err(certificate_refusal(&format!(
+            return Err(refuse(&format!(
                 "/certificate/transitions/{step}"
             )));
         }
         let rates = reader
             .rates(mode, &state)
-            .map_err(|_| certificate_refusal(&format!("/certificate/transitions/{step}")))?;
+            .map_err(|stop| read_refusal(stop, &format!("/certificate/transitions/{step}")))?;
         let exact_rates = rates
             .iter()
             .map(|rate| point(rate).cloned())
             .collect::<Option<Vec<_>>>()
-            .ok_or_else(|| certificate_refusal(&format!("/certificate/transitions/{step}")))?;
+            .ok_or_else(|| refuse(&format!("/certificate/transitions/{step}")))?;
         let tube = box_tube(&state, dwell, &rates);
         let mut validate_tube = || -> Result<bool, ReadStop> {
             if !reader.flow_defined(mode, &tube)?
@@ -501,9 +532,9 @@ pub fn check_exact_hybrid_plan_certificate(
             Ok(reader.rates(mode, &tube)? == rates)
         };
         let valid_tube = validate_tube()
-            .map_err(|_| certificate_refusal(&format!("/certificate/transitions/{step}")))?;
+            .map_err(|stop| read_refusal(stop, &format!("/certificate/transitions/{step}")))?;
         if !valid_tube {
-            return Err(certificate_refusal(&format!(
+            return Err(refuse(&format!(
                 "/certificate/transitions/{step}"
             )));
         }
@@ -515,10 +546,10 @@ pub fn check_exact_hybrid_plan_certificate(
             }
             if reader
                 .guard_reading(mode, other, &tube)
-                .map_err(|_| certificate_refusal(&format!("/certificate/transitions/{step}")))?
+                .map_err(|stop| read_refusal(stop, &format!("/certificate/transitions/{step}")))?
                 != Tri::False
             {
-                return Err(certificate_refusal(&format!(
+                return Err(refuse(&format!(
                     "/certificate/transitions/{step}"
                 )));
             }
@@ -527,22 +558,22 @@ pub fn check_exact_hybrid_plan_certificate(
         if !mode_at_boundary(guard, &before, &state, &exact_rates, dwell)
             || reader
                 .guard_reading(mode, transition, &state)
-                .map_err(|_| certificate_refusal(&format!("/certificate/transitions/{step}")))?
+                .map_err(|stop| read_refusal(stop, &format!("/certificate/transitions/{step}")))?
                 != Tri::True
         {
-            return Err(certificate_refusal(&format!(
+            return Err(refuse(&format!(
                 "/certificate/transitions/{step}"
             )));
         }
         let fired = reader
             .fire(mode, transition, &state)
-            .map_err(|_| certificate_refusal(&format!("/certificate/transitions/{step}")))?
-            .ok_or_else(|| certificate_refusal(&format!("/certificate/transitions/{step}")))?;
+            .map_err(|stop| read_refusal(stop, &format!("/certificate/transitions/{step}")))?
+            .ok_or_else(|| refuse(&format!("/certificate/transitions/{step}")))?;
         mode = target;
         state = fired.post;
     }
     if mode != goal_mode.get() {
-        return Err(certificate_refusal("/certificate/final_mode"));
+        return Err(refuse("/certificate/final_mode"));
     }
     Ok(())
 }
@@ -797,7 +828,23 @@ mod plan_schedule_tests {
         else {
             panic!("the genuine authored synthesis requires its declared final mode");
         };
-        super::check_exact_hybrid_plan_certificate(graph, model, schedule, *mode, certificate)
+        let root = crate::exec_fixture::Root::new();
+        let exec = root.exec();
+        let visits = crate::hybrid_replay::HybridVisits::new(&exec, 1_000_000);
+        super::check_exact_hybrid_plan_certificate(
+            graph,
+            model,
+            schedule,
+            *mode,
+            certificate,
+            &visits,
+        )
+        .map_err(|refusal| match refusal {
+            super::PlanCertificateRefusal::Refused(refusal) => refusal,
+            super::PlanCertificateRefusal::Stopped(record) => {
+                panic!("the fixture route does not stop: {record:?}")
+            }
+        })
     }
 
     fn exact(n: i64) -> Rational {

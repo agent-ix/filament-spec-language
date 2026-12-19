@@ -4,7 +4,7 @@
 use std::collections::VecDeque;
 
 use filament_checked::model::hyper::HyperForm;
-use filament_exact::{Cancel, Meter};
+use fsl_foundation::exec::Exec;
 use fsl_eval::simulation::model::{
     check_model_bounds, ModelRelationDescriptor, ModelRelationTuple, ModelSimState, ModelSystem,
 };
@@ -54,15 +54,9 @@ fn stopped(limit: ModelCheckLimit, value: u64) -> ProductClosureRefusal {
     })
 }
 
-fn poll(cancel: &Cancel) -> Result<(), ProductClosureRefusal> {
-    if cancel.poll() {
-        if let Some(source) = cancel.cause() {
-            return Err(ProductClosureRefusal::Stopped(IncompleteCause::Cancelled {
-                source,
-            }));
-        }
-    }
-    Ok(())
+fn poll(exec: &Exec<'_>) -> Result<(), ProductClosureRefusal> {
+    exec.poll()
+        .map_err(|record| ProductClosureRefusal::Stopped(IncompleteCause::Stopped(record)))
 }
 
 #[derive(Default)]
@@ -110,7 +104,7 @@ fn reconstruct(
     alias_index: usize,
     limits: &ModelCheckLimits,
     counts: &mut Counts,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<Graph, ProductClosureRefusal> {
     let mut graph = Graph {
         initial: StateKeySet::default(),
@@ -135,24 +129,27 @@ fn reconstruct(
         return Err(ProductClosureRefusal::Input("no-initial-state"));
     }
     for (key, state) in initials.iter() {
-        poll(cancel)?;
+        poll(exec)?;
         counts.state(limits)?;
         graph.initial.insert(key.clone());
         graph.states.insert(key.clone(), state.clone());
         queue.push_back(key.clone());
     }
     while let Some(key) = queue.pop_front() {
-        poll(cancel)?;
+        poll(exec)?;
         let state = graph
             .states
             .get(&key)
             .ok_or(ProductClosureRefusal::Recompute("queued-state"))?;
-        let expansion = system.relation_successors(state, cancel).map_err(|stop| {
+        let expansion = system.relation_successors(state, exec.bounds().cancel()).map_err(|stop| {
             if stop.allocation_requested.is_some() {
                 return ProductClosureRefusal::NativeConstruction(stop);
             }
-            if let Some(source) = cancel.cause() {
-                return ProductClosureRefusal::Stopped(IncompleteCause::Cancelled { source });
+            if let Err(record) = exec.poll() {
+                return ProductClosureRefusal::Stopped(IncompleteCause::Stopped(record));
+            }
+            if let Some(record) = &stop.stopped {
+                return ProductClosureRefusal::Stopped(IncompleteCause::Stopped(record.clone()));
             }
             match stop.limit {
                 Some(ExpansionLimit::MaxCandidates) => stopped(
@@ -162,10 +159,6 @@ fn reconstruct(
                         .limits
                         .expansion
                         .max_candidates,
-                ),
-                Some(ExpansionLimit::EvaluationMeter(counter)) => stopped(
-                    ModelCheckLimit::EvaluationMeter { counter },
-                    crate::meter_bound(&request.meter, counter),
                 ),
                 None if stop.is_internal_failure() => {
                     ProductClosureRefusal::Recompute("model-expansion")
@@ -178,7 +171,7 @@ fn reconstruct(
         }
         let mut ordered = Vec::new();
         for (labelled, next) in expansion.successors {
-            poll(cancel)?;
+            poll(exec)?;
             let (_, target) = system
                 .state_key(&next, limits.identity)
                 .map_err(successor_identity_refusal)?;
@@ -228,7 +221,7 @@ pub(super) fn check(
     relation: &ModelRelationDescriptor,
     certificate: &ProductClosureCertificate,
     limits: &ModelCheckLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<ProductClosureCheck, ProductClosureRefusal> {
     let ProductClosure::Relation(subjects) = &certificate.closure else {
         return Err(ProductClosureRefusal::Input("relation-closure"));
@@ -271,7 +264,7 @@ pub(super) fn check(
     }
     let mut systems = Vec::new();
     for (subject, alias) in request.subjects.iter().zip(relation.aliases()) {
-        poll(cancel)?;
+        poll(exec)?;
         let expected = relation
             .model_package_identity(alias)
             .ok_or(ProductClosureRefusal::Input("model-alias"))?;
@@ -288,7 +281,7 @@ pub(super) fn check(
     let graphs: Vec<_> = systems
         .iter()
         .enumerate()
-        .map(|(index, system)| reconstruct(system, request, index, limits, &mut counts, cancel))
+        .map(|(index, system)| reconstruct(system, request, index, limits, &mut counts, exec))
         .collect::<Result<_, _>>()?;
     for (subject, graph) in subjects.iter().zip(&graphs) {
         if let Some(key) = graph
@@ -367,7 +360,7 @@ pub(super) fn check(
     let mut positions = vec![0; choices.len()];
     let mut evaluated = 0_u64;
     loop {
-        poll(cancel)?;
+        poll(exec)?;
         let transitions: Vec<_> = choices
             .iter()
             .zip(&positions)
@@ -441,7 +434,7 @@ pub(super) fn check(
                     pre: &pre_env,
                     post: &post_env,
                 },
-                &mut Meter::new(request.meter).with_cancel(cancel.clone()),
+                exec,
             )
             .map_err(|_| ProductClosureRefusal::Recompute("relation-body"))?;
         evaluated = ordinal;
@@ -450,7 +443,7 @@ pub(super) fn check(
             ModelRelationEvaluation::Refuted => Some(CertificateRule::ViolatingMember),
             ModelRelationEvaluation::Undefined(_) => Some(CertificateRule::UndefinedMember),
             ModelRelationEvaluation::Undetermined(_) => {
-                poll(cancel)?;
+                poll(exec)?;
                 Some(CertificateRule::UndefinedMember)
             }
         };

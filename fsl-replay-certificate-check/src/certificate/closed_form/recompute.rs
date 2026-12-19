@@ -12,7 +12,9 @@
 //! before, because the recurrence is monotone: so "that no smaller value
 //! satisfies it" is the chain check, not a second search.
 
-use filament_exact::{Cancel, CancelCause, Identifier, Integer, Rational};
+use filament_exact::{Identifier, Integer, Rational};
+use fsl_foundation::exec::Exec;
+use fsl_foundation::stop_record::StopRecord;
 use ix_trace_rs::implements;
 use num_bigint::BigInt;
 use num_integer::Integer as NumInteger;
@@ -117,13 +119,14 @@ pub enum ClosedFormCheck {
     Agrees,
     /// Recomputation does not reproduce the outcome.
     Disagrees(ClosedFormDisagreement),
-    /// The caller cancelled the check.
-    Cancelled(CancelCause),
+    /// The route stopped the check (cancel, deadline or a bound); it
+    /// establishes nothing about the outcome.
+    Stopped(Box<StopRecord>),
 }
 
 enum Halt {
     Disagree(ClosedFormDisagreement),
-    Cancelled(CancelCause),
+    Stopped(Box<StopRecord>),
 }
 
 impl From<ClosedFormDisagreement> for Halt {
@@ -141,30 +144,30 @@ type Checked<T> = Result<T, Halt>;
 pub(crate) fn recompute(
     subject: &ScheduleSubject,
     outcome: &ClosedFormOutcome,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> ClosedFormCheck {
-    match verify(subject, outcome, cancel) {
+    match verify(subject, outcome, exec) {
         Ok(()) => ClosedFormCheck::Agrees,
         Err(Halt::Disagree(disagreement)) => ClosedFormCheck::Disagrees(disagreement),
-        Err(Halt::Cancelled(cause)) => ClosedFormCheck::Cancelled(cause),
+        Err(Halt::Stopped(record)) => ClosedFormCheck::Stopped(record),
     }
 }
 
-fn verify(subject: &ScheduleSubject, outcome: &ClosedFormOutcome, cancel: &Cancel) -> Checked<()> {
+fn verify(subject: &ScheduleSubject, outcome: &ClosedFormOutcome, exec: &Exec<'_>) -> Checked<()> {
     let analysis = analysis(subject);
     match (outcome, analysis) {
         (ClosedFormOutcome::Stopped(..) | ClosedFormOutcome::StoppedShared(..), _) => Ok(()),
         (
             ClosedFormOutcome::Schedulable(ClosedFormEvidence::FixedPoints(listed)),
             ClosedFormAnalysis::FixedPriorityRta,
-        ) => fixpoints(subject, listed, Mode::Plain, &[], cancel).map(|_| ()),
+        ) => fixpoints(subject, listed, Mode::Plain, &[], exec).map(|_| ()),
         (
             ClosedFormOutcome::Schedulable(ClosedFormEvidence::Demand {
                 busy_period,
                 qpa_sequence,
             }),
             ClosedFormAnalysis::EdfQpa,
-        ) => demand(subject, busy_period, qpa_sequence, cancel),
+        ) => demand(subject, busy_period, qpa_sequence, exec),
         (
             ClosedFormOutcome::Schedulable(ClosedFormEvidence::Amc(AmcEvidence {
                 low,
@@ -172,7 +175,7 @@ fn verify(subject: &ScheduleSubject, outcome: &ClosedFormOutcome, cancel: &Cance
                 failing: None,
             })),
             ClosedFormAnalysis::AmcRtb,
-        ) => amc(subject, low, high, None, cancel),
+        ) => amc(subject, low, high, None, exec),
         (
             ClosedFormOutcome::SufficientTestFailed(ClosedFormEvidence::Amc(AmcEvidence {
                 low,
@@ -180,7 +183,7 @@ fn verify(subject: &ScheduleSubject, outcome: &ClosedFormOutcome, cancel: &Cance
                 failing: Some(failing),
             })),
             ClosedFormAnalysis::AmcRtb,
-        ) => amc(subject, low, high, Some(failing), cancel),
+        ) => amc(subject, low, high, Some(failing), exec),
         (
             ClosedFormOutcome::Miss(MissEvidence::FixedPriority {
                 task,
@@ -188,7 +191,7 @@ fn verify(subject: &ScheduleSubject, outcome: &ClosedFormOutcome, cancel: &Cance
                 iterates,
             }),
             ClosedFormAnalysis::FixedPriorityRta | ClosedFormAnalysis::AmcRtb,
-        ) => fixed_priority_miss(subject, task, *job, iterates, cancel),
+        ) => fixed_priority_miss(subject, task, *job, iterates, exec),
         (
             ClosedFormOutcome::Miss(MissEvidence::Utilization(stated)),
             ClosedFormAnalysis::EdfQpa,
@@ -219,13 +222,8 @@ fn verify(subject: &ScheduleSubject, outcome: &ClosedFormOutcome, cancel: &Cance
     }
 }
 
-fn poll(cancel: &Cancel) -> Checked<()> {
-    if cancel.poll() {
-        if let Some(cause) = cancel.cause() {
-            return Err(Halt::Cancelled(cause));
-        }
-    }
-    Ok(())
+fn poll(exec: &Exec<'_>) -> Checked<()> {
+    exec.poll().map_err(Halt::Stopped)
 }
 
 fn int(value: u64) -> Rational {
@@ -452,7 +450,7 @@ fn fixpoints(
     listed: &[TaskFixpoint],
     mode: Mode,
     lows: &[(Identifier, Rational)],
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Checked<Vec<(Identifier, Rational)>> {
     let expected = match mode {
         Mode::Plain => analysed(subject),
@@ -470,7 +468,7 @@ fn fixpoints(
                 .iter()
                 .find(|task| task.name == entry.task)
                 .ok_or_else(|| coverage(&entry.task))?;
-            job_fixpoints(subject, task, entry, mode, lows, cancel)
+            job_fixpoints(subject, task, entry, mode, lows, exec)
         })
         .collect()
 }
@@ -506,7 +504,7 @@ fn job_fixpoints(
     entry: &TaskFixpoint,
     mode: Mode,
     lows: &[(Identifier, Rational)],
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Checked<(Identifier, Rational)> {
     let bound = bound(subject, task);
     let fault = |job: u64| ClosedFormDisagreement::NotFixpoint {
@@ -515,7 +513,7 @@ fn job_fixpoints(
     };
     let mut first = None;
     for (number, job) in (0_u64..).zip(&entry.jobs) {
-        poll(cancel)?;
+        poll(exec)?;
         let recurrence = recurrence(subject, task, number, mode, lows);
         chain(task, number, &recurrence, &job.0)?;
         let [.., before, last] = job.0.as_slice() else {
@@ -619,7 +617,7 @@ fn fixed_priority_miss(
     named: &Identifier,
     job: u64,
     iterates: &[Rational],
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Checked<()> {
     let mode = match analysis(subject) {
         ClosedFormAnalysis::AmcRtb => Mode::Low,
@@ -639,7 +637,7 @@ fn fixed_priority_miss(
     // Job `q` is in the busy period only if every earlier job keeps it
     // open; otherwise its recurrence overstates its completion.
     for earlier in 0..job {
-        poll(cancel)?;
+        poll(exec)?;
         let recurrence = recurrence(subject, task, earlier, mode, &[]);
         let release = next_release(task, earlier);
         let mut window = recurrence.base.clone();
@@ -658,7 +656,7 @@ fn fixed_priority_miss(
                 .into());
             }
             window = next;
-            poll(cancel)?;
+            poll(exec)?;
         }
     }
     Ok(())
@@ -669,12 +667,12 @@ fn amc(
     low: &[TaskFixpoint],
     high: &[TaskFixpoint],
     failing: Option<&HighModeMiss>,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Checked<()> {
-    let lows = fixpoints(subject, low, Mode::Low, &[], cancel)?;
+    let lows = fixpoints(subject, low, Mode::Low, &[], exec)?;
     match failing {
         None => {
-            fixpoints(subject, high, Mode::High, &lows, cancel)?;
+            fixpoints(subject, high, Mode::High, &lows, exec)?;
             Ok(())
         }
         Some(failing) => {
@@ -688,7 +686,7 @@ fn amc(
                     .iter()
                     .find(|task| task.name == entry.task)
                     .ok_or_else(|| coverage(&entry.task))?;
-                job_fixpoints(subject, task, entry, Mode::High, &lows, cancel)?;
+                job_fixpoints(subject, task, entry, Mode::High, &lows, exec)?;
             }
             let task = subject
                 .task_set()
@@ -738,13 +736,13 @@ fn demand_bound(subject: &ScheduleSubject, t: &Rational) -> Rational {
 
 /// The synchronous busy period: the least `w` with
 /// `w = sum of ceil(w / T) * C`.
-fn busy_period(subject: &ScheduleSubject, cancel: &Cancel) -> Checked<Rational> {
+fn busy_period(subject: &ScheduleSubject, exec: &Exec<'_>) -> Checked<Rational> {
     let tasks = subject.task_set().tasks();
     let mut window = tasks
         .iter()
         .fold(int(0), |sum, task| sum.add(task.wcet.hi()));
     loop {
-        poll(cancel)?;
+        poll(exec)?;
         let next = tasks.iter().fold(int(0), |sum, task| {
             let count = ceil(&ratio_or_zero(&window, task.arrival.interval()));
             sum.add(&count.mul(task.wcet.hi()))
@@ -778,12 +776,12 @@ fn demand(
     subject: &ScheduleSubject,
     stated_busy_period: &Rational,
     sequence: &[Rational],
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Checked<()> {
     if utilization(subject) > int(1) {
         return Err(ClosedFormDisagreement::Utilization.into());
     }
-    let length = busy_period(subject, cancel)?;
+    let length = busy_period(subject, exec)?;
     if length != *stated_busy_period {
         return Err(ClosedFormDisagreement::BusyPeriodLength.into());
     }
@@ -798,7 +796,7 @@ fn demand(
     };
     let mut expected = deadline_below(subject, &length);
     for (index, stated) in sequence.iter().enumerate() {
-        poll(cancel)?;
+        poll(exec)?;
         if expected.as_ref() != Some(stated) {
             return Err(ClosedFormDisagreement::QpaSequence { index }.into());
         }

@@ -7,7 +7,7 @@ use super::ModelTraceRefusal;
 use super::Position;
 use crate::execute::refusal::ReplayRefusal;
 use crate::model_check::counterexample::{Lasso, TemporalCounterexample, UndefinedLocus};
-use filament_exact::Meter;
+use fsl_foundation::exec::Exec;
 use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::model_subject::{ModelInstance, ModelLetters};
 use fsl_eval::simulation::SubjectSystem;
@@ -121,14 +121,14 @@ impl<S: SubjectSystem> TemporalLetters for ReplayedLetters<'_, S> {
         &mut self,
         atom: filament_checked::model::temporal::FormulaNodeId,
         position: TemporalPosition,
-        meter: &mut Meter,
+        exec: &Exec<'_>,
     ) -> Result<AtomReading, LetterStop> {
         let state = self.state_at(position)?;
         let reading = self.letters.atom(
             atom,
             self.instance,
             &self.system.atom_state(&state.state),
-            meter,
+            exec,
         )?;
         if matches!(&reading, AtomReading::Undefined(cause) if !matches!(cause, UndefinedCause::InsufficientData(_)))
         {
@@ -146,12 +146,12 @@ impl<S: SubjectSystem> TemporalLetters for ReplayedLetters<'_, S> {
     fn activation(
         &mut self,
         position: TemporalPosition,
-        meter: &mut Meter,
+        exec: &Exec<'_>,
     ) -> Result<AtomReading, LetterStop> {
         let state = self.state_at(position)?;
         let reading =
             self.letters
-                .activation(self.instance, &self.system.atom_state(&state.state), meter)?;
+                .activation(self.instance, &self.system.atom_state(&state.state), exec)?;
         if matches!(reading, AtomReading::Undefined(_)) {
             self.note(position, || UndefinedLocus::Activation);
         }
@@ -161,12 +161,12 @@ impl<S: SubjectSystem> TemporalLetters for ReplayedLetters<'_, S> {
     fn captures(
         &mut self,
         position: TemporalPosition,
-        meter: &mut Meter,
+        exec: &Exec<'_>,
     ) -> Result<CaptureReading, LetterStop> {
         let state = self.state_at(position)?;
         let reading =
             self.letters
-                .captures(self.instance, &self.system.atom_state(&state.state), meter)?;
+                .captures(self.instance, &self.system.atom_state(&state.state), exec)?;
         if let CaptureReading::Undefined { capture, .. } = &reading {
             self.note(position, || UndefinedLocus::Capture(capture.clone()));
         }

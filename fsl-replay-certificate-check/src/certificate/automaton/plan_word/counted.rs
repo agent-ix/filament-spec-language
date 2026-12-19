@@ -4,11 +4,12 @@
 use filament_checked::model::temporal::{CaptureSite, CheckedFormula, FormulaNodeId};
 use filament_exact::Value;
 use fsl_eval::simulation::model::{ClauseSource, PreparedClauseLetters};
+use fsl_foundation::exec::Exec;
 use ix_trace_rs::implements;
 
 use super::{
     grow_policy_storage, invariant, native, undefined, visit, Activation, AtomReading, Bounds,
-    CaptureReading, ClauseLetters, LetterTruth, Meter, ModelInstance, ModelLetters, ModelSimState,
+    CaptureReading, ClauseLetters, LetterTruth, ModelInstance, ModelLetters, ModelSimState,
     PlanClock, PlanFormula, RuleStop, TemporalOutcome, TemporalPosition, TemporalRefusal, Truth,
     UndefinedCause, Values,
 };
@@ -16,13 +17,13 @@ use super::{
 fn origin_horizon(
     formula: &CheckedFormula,
     bounds: &[Bounds],
-    meter: &mut Meter,
+    exec: &Exec<'_>,
 ) -> Result<usize, RuleStop> {
     let mut horizons: Vec<u64> = Vec::new();
     let count = formula.nodes().len();
-    grow_policy_storage(&mut horizons, count, meter)?;
+    grow_policy_storage(&mut horizons, count, exec)?;
     for (index, node) in formula.nodes().iter().enumerate().rev() {
-        visit(meter)?;
+        visit(exec)?;
         let mut operand_horizon = 0;
         for operand in node.operands() {
             let child = horizons
@@ -73,7 +74,7 @@ impl WordReader<'_, '_, '_> {
         captures: &[Value],
         deferred: bool,
         truth: &mut LetterTruth,
-        meter: &mut Meter,
+        exec: &Exec<'_>,
     ) -> Result<Option<UndefinedCause>, RuleStop> {
         let mut first = None;
         for (index, &atom) in self.atoms.iter().enumerate() {
@@ -81,11 +82,11 @@ impl WordReader<'_, '_, '_> {
             if (self.deferred & bit != 0) != deferred {
                 continue;
             }
-            visit(meter)?;
+            visit(exec)?;
             match native(
                 &self.letters,
                 self.letters
-                    .atom_under(atom, self.instance, state, captures, meter),
+                    .atom_under(atom, self.instance, state, captures, exec),
             ) {
                 Ok(AtomReading::True) => truth.true_bits |= bit,
                 Ok(AtomReading::False) => {}
@@ -105,13 +106,13 @@ impl WordReader<'_, '_, '_> {
         capture: bool,
         guarded: bool,
         origin_captures: &[Value],
-        meter: &mut Meter,
+        exec: &Exec<'_>,
     ) -> Result<Result<BaseLetter, UndefinedCause>, RuleStop> {
         native(&self.letters, self.letters.begin_position(state))?;
         let active = if guarded {
             match native(
                 &self.letters,
-                self.letters.activation(self.instance, state, meter),
+                self.letters.activation(self.instance, state, exec),
             )? {
                 AtomReading::True => true,
                 AtomReading::False => false,
@@ -123,7 +124,7 @@ impl WordReader<'_, '_, '_> {
         let captures = if active && capture {
             let (reading, values) = native(
                 &self.letters,
-                self.letters.capture_values(self.instance, state, meter),
+                self.letters.capture_values(self.instance, state, exec),
             )?;
             if let CaptureReading::Undefined { cause, .. } = reading {
                 return Ok(Err(cause));
@@ -138,7 +139,7 @@ impl WordReader<'_, '_, '_> {
             captures.as_deref().unwrap_or(origin_captures),
             false,
             &mut truth,
-            meter,
+            exec,
         )? {
             Some(cause) => Ok(Err(cause)),
             None => Ok(Ok(BaseLetter {
@@ -154,16 +155,16 @@ impl WordReader<'_, '_, '_> {
         states: &[ModelSimState],
         base: &BaseWord,
         captures: &[Value],
-        meter: &mut Meter,
+        exec: &Exec<'_>,
     ) -> Result<(Vec<LetterTruth>, Option<(usize, UndefinedCause)>), RuleStop> {
         let mut word = Vec::new();
-        grow_policy_storage(&mut word, base.truth.len(), meter)?;
+        grow_policy_storage(&mut word, base.truth.len(), exec)?;
         for (position, (&ordinary, state)) in base.truth.iter().zip(states).enumerate() {
-            visit(meter)?;
+            visit(exec)?;
             let mut truth = ordinary;
             if self.deferred != 0 {
                 native(&self.letters, self.letters.begin_position(state))?;
-                if let Some(cause) = self.read_atoms(state, captures, true, &mut truth, meter)? {
+                if let Some(cause) = self.read_atoms(state, captures, true, &mut truth, exec)? {
                     return Ok((word, Some((position, cause))));
                 }
             }
@@ -193,11 +194,11 @@ impl BaseWord {
         states: &[ModelSimState],
         activation: Activation,
         site: CaptureSite,
-        meter: &mut Meter,
+        exec: &Exec<'_>,
     ) -> Result<(), RuleStop> {
         let origin = matches!(activation, Activation::Origin);
         for (position, state) in states.iter().enumerate() {
-            visit(meter)?;
+            visit(exec)?;
             let capture =
                 site == CaptureSite::Activations || (site == CaptureSite::Origin && position == 0);
             let guarded = matches!(activation, Activation::Each { guarded: true });
@@ -210,17 +211,17 @@ impl BaseWord {
                 &[]
             };
             let letter =
-                match reader.base_letter(state, capture, guarded, origin_captures, meter)? {
+                match reader.base_letter(state, capture, guarded, origin_captures, exec)? {
                     Ok(letter) => letter,
                     Err(cause) => {
                         self.stop.remember(position, cause);
                         break;
                     }
                 };
-            grow_policy_storage(&mut self.truth, 1, meter)?;
+            grow_policy_storage(&mut self.truth, 1, exec)?;
             self.truth.push(letter.truth);
             if !origin || position == 0 {
-                grow_policy_storage(&mut self.activations, 1, meter)?;
+                grow_policy_storage(&mut self.activations, 1, exec)?;
                 self.activations
                     .push(letter.active.then(|| letter.captures.unwrap_or_default()));
             }
@@ -242,7 +243,7 @@ fn evaluate(
     mut base: BaseWord,
     origin: bool,
     closed: bool,
-    meter: &mut Meter,
+    exec: &Exec<'_>,
 ) -> Result<TemporalOutcome, RuleStop> {
     let last = states.len() as i128 - 1;
     let end = if origin {
@@ -254,7 +255,7 @@ fn evaluate(
     };
     let mut pending = !closed && !origin;
     for at in 0..=end {
-        visit(meter)?;
+        visit(exec)?;
         let position = usize::try_from(at).map_err(|_| TemporalRefusal::TraceTooLong)?;
         if !base.stop.permits(position) {
             break;
@@ -267,7 +268,7 @@ fn evaluate(
             &base.truth
         } else {
             let stop;
-            (lane, stop) = reader.lane(states, &base, captures, meter)?;
+            (lane, stop) = reader.lane(states, &base, captures, exec)?;
             if let Some((position, cause)) = stop {
                 base.stop.remember(position, cause);
             }
@@ -280,7 +281,7 @@ fn evaluate(
             closed,
             letters,
             rows: Vec::new(),
-            meter,
+            exec,
         }
         .solve(at)?;
         match result {
@@ -311,7 +312,7 @@ pub(super) fn read(
     states: &[ModelSimState],
     formula: &PlanFormula,
     closed: bool,
-    meter: &mut Meter,
+    exec: &Exec<'_>,
 ) -> Result<TemporalOutcome, RuleStop> {
     let clause = prepared.clause();
     let activation = clause.activation();
@@ -319,11 +320,11 @@ pub(super) fn read(
     let mut extent = states.len();
     let mut deferred = 0;
     if origin {
-        let horizon = origin_horizon(clause.formula(), &formula.bounds, meter)?;
+        let horizon = origin_horizon(clause.formula(), &formula.bounds, exec)?;
         extent = extent.min(horizon.saturating_add(1));
     } else {
         for (index, &atom) in formula.lowered.atoms.iter().enumerate() {
-            visit(meter)?;
+            visit(exec)?;
             let reads_captures = match PreparedClauseLetters::source(prepared) {
                 ClauseSource::Source(node) => node.atom_reads_captures(atom),
                 ClauseSource::Package { .. } => {
@@ -351,9 +352,9 @@ pub(super) fn read(
             &states[..extent],
             activation,
             clause.capture_site(),
-            meter,
+            exec,
         )?;
-        match evaluate(&reader, states, formula, base, origin, closed, meter)? {
+        match evaluate(&reader, states, formula, base, origin, closed, exec)? {
             outcome @ TemporalOutcome::Violated { .. } => return Ok(outcome),
             TemporalOutcome::Holds => {}
             outcome => {

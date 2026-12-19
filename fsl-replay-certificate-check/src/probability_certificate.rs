@@ -9,8 +9,9 @@ pub(crate) use crate::proof_result::claim_forms::ProbabilityBoundSide;
 use filament_checked::model::probabilistic::Bound;
 use filament_checked::model::task::Workload;
 #[cfg(test)]
-use filament_exact::CancelCause;
-use filament_exact::{Cancel, Integer, Rational};
+use filament_exact::{Cancel, CancelCause};
+use filament_exact::{Integer, Rational};
+use fsl_foundation::exec::Exec;
 use std::collections::VecDeque;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -67,9 +68,7 @@ mod state_predicate;
 pub(crate) use bounded::probabilistic_formula_monitor_context;
 mod source;
 mod subject;
-pub(crate) use document::instances::{
-    replay_on_each_witness, replay_on_each_witness_with_work_scope,
-};
+pub(crate) use document::instances::replay_on_each_witness;
 pub(crate) use document::ModelKeyScope;
 pub use document::*;
 pub use source::*;
@@ -702,7 +701,7 @@ fn enumerate_model_graph<P: StatePredicate>(
     workload: Option<&Workload>,
     max_states: usize,
     max_edges: usize,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
     stop_at_target: bool,
     visit: &mut impl FnMut(&ProbabilityProductKey, &ModelSimState),
     failure: &mut impl FnMut(crate::ExactProbBuildIssue),
@@ -723,7 +722,7 @@ fn enumerate_model_graph<P: StatePredicate>(
         workload,
         max_states,
         max_edges,
-        cancel,
+        exec,
         stop_at_target,
         &key_of,
         &mut |key, state| {
@@ -742,7 +741,7 @@ fn enumerate_model_graph_with_keys<P: StatePredicate>(
     workload: Option<&Workload>,
     max_states: usize,
     max_edges: usize,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
     stop_at_target: bool,
     key_of: &impl Fn(&ModelSimState) -> Result<ProbabilityProductKey, ExactProbabilityGraphError>,
     visit: &mut impl FnMut(
@@ -758,7 +757,7 @@ fn enumerate_model_graph_with_keys<P: StatePredicate>(
         workload,
         max_states,
         max_edges,
-        cancel,
+        exec,
         stop_at_target,
         key_of,
         &mut |_| Ok(()),
@@ -777,7 +776,7 @@ fn enumerate_model_graph_with_keys_and_reservation<P: StatePredicate>(
     workload: Option<&Workload>,
     max_states: usize,
     max_edges: usize,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
     stop_at_target: bool,
     key_of: &impl Fn(&ModelSimState) -> Result<ProbabilityProductKey, ExactProbabilityGraphError>,
     reserve: &mut impl FnMut(usize) -> Result<(), ExactProbabilityGraphError>,
@@ -794,7 +793,7 @@ fn enumerate_model_graph_with_keys_and_reservation<P: StatePredicate>(
                 system,
                 state,
                 workload,
-                cancel,
+                exec,
                 #[cfg(feature = "test-support")]
                 observe,
                 failure,
@@ -806,7 +805,7 @@ fn enumerate_model_graph_with_keys_and_reservation<P: StatePredicate>(
         binding,
         max_states,
         max_edges,
-        cancel,
+        exec,
         stop_at_target,
         key_of,
         reserve,
@@ -823,7 +822,7 @@ fn enumerate_model_graph_with_distributions<P: StatePredicate>(
     binding: Option<&ObjectReference>,
     max_states: usize,
     max_edges: usize,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
     stop_at_target: bool,
     key_of: &impl Fn(&ModelSimState) -> Result<ProbabilityProductKey, ExactProbabilityGraphError>,
     reserve: &mut impl FnMut(usize) -> Result<(), ExactProbabilityGraphError>,
@@ -843,7 +842,7 @@ fn enumerate_model_graph_with_distributions<P: StatePredicate>(
         binding,
         max_states,
         max_edges,
-        cancel,
+        exec,
         stop_at_target,
         None,
         key_of,
@@ -877,7 +876,7 @@ fn enumerate_model_graph_visiting<P: StatePredicate>(
     binding: Option<&ObjectReference>,
     max_states: usize,
     max_edges: usize,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
     stop_at_target: bool,
     expand: Option<&BTreeSet<ProbabilityProductKey>>,
     key_of: &impl Fn(&ModelSimState) -> Result<ProbabilityProductKey, ExactProbabilityGraphError>,
@@ -902,7 +901,7 @@ fn enumerate_model_graph_visiting<P: StatePredicate>(
         &bindings,
         max_states,
         max_edges,
-        cancel,
+        exec,
         stop_at_target,
         expand,
         &|state, _| key_of(state),
@@ -923,7 +922,7 @@ fn enumerate_model_graph_visiting_bindings<P: StatePredicate>(
     bindings: &[Option<&ObjectReference>],
     max_states: usize,
     max_edges: usize,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
     stop_at_target: bool,
     expand: Option<&BTreeSet<ProbabilityProductKey>>,
     key_of: &impl Fn(
@@ -944,7 +943,7 @@ fn enumerate_model_graph_visiting_bindings<P: StatePredicate>(
     undefined: &mut impl FnMut(fsl_eval::temporal::UndefinedCause),
     failure: &mut impl FnMut(crate::ExactProbBuildIssue),
 ) -> Result<CheckerGraph, ExactProbabilityGraphError> {
-    poll_cancel(cancel)?;
+    poll_cancel(exec)?;
     let initial = system
         .try_initial()
         .map_err(ExactProbabilityGraphError::NativeConstruction)?;
@@ -980,16 +979,16 @@ fn enumerate_model_graph_visiting_bindings<P: StatePredicate>(
     let mut actions_by_state = BTreeMap::new();
     let mut edge_count = 0usize;
     while let Some((key, state, binding)) = pending.pop_front() {
-        poll_cancel(cancel)?;
+        poll_cancel(exec)?;
         let expanded = expand.is_none_or(|named| named.contains(&key));
         if expanded && visit_phase == ModelVisitPhase::BeforeTarget {
             visit(&key, &state, None)?;
         }
         let terminal = if let Some(target) = target {
             let reading = system
-                .state_predicates_with_cancel(&state, &[(target, binding)], cancel)
+                .state_predicates_with_cancel(&state, &[(target, binding)], exec.bounds().cancel())
                 .map_err(|stop| {
-                    if let Err(error) = poll_cancel(cancel) {
+                    if let Err(error) = poll_cancel(exec) {
                         return error;
                     }
                     failure(crate::ExactProbBuildIssue::Expansion(stop));
@@ -1040,10 +1039,10 @@ fn enumerate_model_graph_visiting_bindings<P: StatePredicate>(
             let mut choices = Vec::with_capacity(distributions.len());
             let mut action_hints = Vec::with_capacity(distributions.len());
             for (action_hint, distribution) in distributions {
-                poll_cancel(cancel)?;
+                poll_cancel(exec)?;
                 let mut choice = Vec::new();
                 for (probability, successor) in distribution {
-                    poll_cancel(cancel)?;
+                    poll_cancel(exec)?;
                     if probability == rational(0) {
                         continue;
                     }
@@ -1140,29 +1139,33 @@ fn enumerate_model_graph_visiting_bindings<P: StatePredicate>(
 pub fn model_state_product_key(
     binding: Option<&ObjectReference>,
     model_bytes: &[u8],
+    exec: &Exec<'_>,
 ) -> Result<ProbabilityProductKey, ExactProbabilityGraphError> {
     document::model_product_key(
         binding,
         model_bytes,
         None,
         ProbabilityDocumentIoLimits::default(),
-        &Cancel::new(),
+        exec,
     )
-    .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)
+    .map_err(|error| match error {
+        ProbabilityDocumentError::Stopped(record) => ExactProbabilityGraphError::Stopped(record),
+        _ => ExactProbabilityGraphError::ExpansionRefused,
+    })
 }
 
 fn model_distributions(
     system: &ModelSystem<'_>,
     state: &ModelSimState,
     workload: Option<&Workload>,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
     failure: &mut impl FnMut(crate::ExactProbBuildIssue),
 ) -> Result<Vec<ModelDistribution>, ExactProbabilityGraphError> {
     model_distributions_observing(
         system,
         state,
         workload,
-        cancel,
+        exec,
         #[cfg(feature = "test-support")]
         &mut |_| {},
         failure,
@@ -1173,12 +1176,12 @@ fn model_distributions_observing(
     system: &ModelSystem<'_>,
     state: &ModelSimState,
     workload: Option<&Workload>,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
     #[cfg(feature = "test-support")] observe: &mut dyn FnMut(ProbabilityWitnessSemanticPhase),
     failure: &mut dyn FnMut(crate::ExactProbBuildIssue),
 ) -> Result<Vec<ModelDistribution>, ExactProbabilityGraphError> {
     let mut expansion = |stop| {
-        if let Err(error) = poll_cancel(cancel) {
+        if let Err(error) = poll_cancel(exec) {
             return error;
         }
         failure(crate::ExactProbBuildIssue::Expansion(stop));
@@ -1187,9 +1190,9 @@ fn model_distributions_observing(
     if let Some(workload) = workload {
         #[cfg(feature = "test-support")]
         observe(ProbabilityWitnessSemanticPhase::ExpansionEntered);
-        let result = system.weighted_steps_with_cancel(state, workload, cancel);
+        let result = system.weighted_steps_with_cancel(state, workload, exec.bounds().cancel());
         #[cfg(feature = "test-support")]
-        if cancel.tripped().is_none() {
+        if exec.bounds().cancel().tripped().is_none() {
             observe(ProbabilityWitnessSemanticPhase::ExpansionReturned);
         }
         let steps = result.map_err(&mut expansion)?.map_err(|stop| {
@@ -1207,16 +1210,16 @@ fn model_distributions_observing(
     }
     #[cfg(feature = "test-support")]
     observe(ProbabilityWitnessSemanticPhase::ExpansionEntered);
-    let result = system.actions_with_cancel(state, cancel);
+    let result = system.actions_with_cancel(state, exec.bounds().cancel());
     #[cfg(feature = "test-support")]
-    if cancel.tripped().is_none() {
+    if exec.bounds().cancel().tripped().is_none() {
         observe(ProbabilityWitnessSemanticPhase::ExpansionReturned);
     }
     let actions = result.map_err(&mut expansion)?.map_err(|_| {
         failure(crate::ExactProbBuildIssue::UndecidedSuccessor);
         ExactProbabilityGraphError::ExpansionRefused
     })?;
-    action_distributions(system, actions, cancel)
+    action_distributions(system, actions, exec)
 }
 
 fn model_distributions_with_budget(
@@ -1225,11 +1228,17 @@ fn model_distributions_with_budget(
     workload: Option<&Workload>,
     identity: filament_semantic_value::identity_limits::IdentityLimits,
     admission: &mut ProbabilityKeyAdmission<'_>,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<Vec<ModelDistribution>, ProbabilityDocumentError> {
     if let Some(workload) = workload {
         let steps = system
-            .weighted_steps_with_budget(state, workload, identity, admission, cancel)
+            .weighted_steps_with_budget(
+                state,
+                workload,
+                identity,
+                admission,
+                exec.bounds().cancel(),
+            )
             .map_err(|error| admission.expansion_refusal(error))?
             .map_err(|stop| {
                 ProbabilityDocumentError::Build(Box::new(match stop {
@@ -1244,14 +1253,14 @@ fn model_distributions_with_budget(
         return workload_distribution(steps).map_err(Into::into);
     }
     let actions = system
-        .actions_with_budget(state, identity, admission, cancel)
+        .actions_with_budget(state, identity, admission, exec.bounds().cancel())
         .map_err(|error| admission.expansion_refusal(error))?
         .map_err(|_| {
             ProbabilityDocumentError::Build(Box::new(
                 crate::ExactProbBuildIssue::UndecidedSuccessor,
             ))
         })?;
-    action_distributions(system, actions, cancel).map_err(Into::into)
+    action_distributions(system, actions, exec).map_err(Into::into)
 }
 
 fn workload_distribution(
@@ -1281,14 +1290,14 @@ fn workload_distribution(
 fn action_distributions(
     system: &ModelSystem<'_>,
     actions: Vec<fsl_eval::simulation::model::Action>,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<Vec<ModelDistribution>, ExactProbabilityGraphError> {
     let mut distributions = Vec::with_capacity(actions.len());
     for action in actions {
-        poll_cancel(cancel)?;
+        poll_cancel(exec)?;
         let mut distribution = Vec::with_capacity(action.draws.len());
         for draw in action.draws {
-            poll_cancel(cancel)?;
+            poll_cancel(exec)?;
             if draw.probability == rational(0) {
                 continue;
             }
@@ -1353,7 +1362,7 @@ pub(crate) fn check_model_exact_reachability<P: StatePredicate>(
     objective: ProbabilityObjective,
     bound: &Bound,
     (max_states, max_edges): (usize, usize),
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<ExactProbabilityCertificateCheck, ExactProbabilityGraphError> {
     let graph = enumerate_model_graph(
         system,
@@ -1362,7 +1371,7 @@ pub(crate) fn check_model_exact_reachability<P: StatePredicate>(
         workload,
         max_states,
         max_edges,
-        cancel,
+        exec,
         true,
         &mut |_, _| {},
         &mut |_| {},
@@ -1373,7 +1382,7 @@ pub(crate) fn check_model_exact_reachability<P: StatePredicate>(
         objective,
         bound,
         GraphCycles::Reject,
-        cancel,
+        exec,
     )
 }
 
@@ -1393,12 +1402,12 @@ pub(crate) fn check_claim_exact_reachability(
     certificate: &ExactProbabilityCertificate,
     max_states: usize,
     max_edges: usize,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<ExactProbabilityCertificateCheck, ExactProbabilityGraphError> {
     if !claims_match_evaluator(system, claims) {
         return Err(ExactProbabilityGraphError::ClaimNotBound);
     }
-    let claim = bind_claim(claims, item, cancel)?;
+    let claim = bind_claim(claims, item, exec)?;
     // The instancing outcomes come before the claim form is admitted.
     if let Some(outcome) = instancing_outcome(system, claim)? {
         return Ok(outcome);
@@ -1421,7 +1430,7 @@ pub(crate) fn check_claim_exact_reachability(
         objective,
         bound,
         (max_states, max_edges),
-        cancel,
+        exec,
     )
 }
 
@@ -1472,12 +1481,12 @@ pub(crate) fn claim_occurrence<'a>(
 pub fn bind_claim<'a>(
     claims: &'a [CheckedProbabilisticClaim],
     item: &ObligationIdentity,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<&'a CheckedProbabilisticClaim, ExactProbabilityGraphError> {
-    poll_cancel(cancel)?;
+    poll_cancel(exec)?;
     let mut bound_claim = None;
     for claim in claims {
-        poll_cancel(cancel)?;
+        poll_cancel(exec)?;
         if claim
             .occurrence()
             .is_some_and(|key| key.node() == item.node())
@@ -1683,7 +1692,7 @@ struct CheckerGraph {
 /// The strongly connected components of a checker-built graph, by iterative
 /// Kosaraju: each node's component, the components in assignment order, and
 /// whether each is closed (a bottom component). Neither recursion depth nor a
-/// producer's component labels enter. `tick` is charged once per stack step,
+/// producer's component labels enter. `tick` is counted once per stack step,
 /// assigned node, predecessor edge and successor edge.
 #[allow(clippy::type_complexity)]
 #[implements("FR-921-AC-23")]
@@ -1710,17 +1719,17 @@ fn bottom_components(
 
 fn topological_order(
     graph: &CheckerGraph,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<Vec<ProbabilityProductKey>, ExactProbabilityGraphError> {
     let zero = rational(0);
     let mut indegree = BTreeMap::new();
     for key in graph.states.keys() {
-        poll_cancel(cancel)?;
+        poll_cancel(exec)?;
         indegree.insert(key.clone(), 0_usize);
     }
     for state in graph.states.values() {
         for edge in state.choices.iter().flatten() {
-            poll_cancel(cancel)?;
+            poll_cancel(exec)?;
             if edge.probability == zero {
                 continue;
             }
@@ -1734,20 +1743,20 @@ fn topological_order(
     }
     let mut ready = BTreeSet::new();
     for (key, degree) in &indegree {
-        poll_cancel(cancel)?;
+        poll_cancel(exec)?;
         if *degree == 0 {
             ready.insert(key.clone());
         }
     }
     let mut order = Vec::with_capacity(graph.states.len());
     while let Some(key) = ready.pop_first() {
-        poll_cancel(cancel)?;
+        poll_cancel(exec)?;
         order.push(key.clone());
         let Some(state) = graph.states.get(&key) else {
             return Err(ExactProbabilityGraphError::MissingSuccessor);
         };
         for edge in state.choices.iter().flatten() {
-            poll_cancel(cancel)?;
+            poll_cancel(exec)?;
             if edge.probability == zero {
                 continue;
             }
@@ -1794,7 +1803,7 @@ fn check_exact_reachability(
     objective: ProbabilityObjective,
     bound: &Bound,
     cycles: GraphCycles,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<ExactProbabilityCertificateCheck, ExactProbabilityGraphError> {
     check_reachability_values(
         graph,
@@ -1803,7 +1812,7 @@ fn check_exact_reachability(
         bound,
         cycles,
         ValueRelation::Exact,
-        cancel,
+        exec,
         &mut GraphWork::default(),
     )
 }
@@ -1881,41 +1890,18 @@ fn misplaced_kind() -> ExactProbabilityCertificateCheck {
     })
 }
 
-/// The checker's work meter for the graph passes of a cyclic check. The
-/// default charges nothing, for a caller that holds no meter.
+/// The graph passes of a cyclic check, which poll the route as they read edges.
 #[derive(Default)]
-struct GraphWork<'a> {
-    meter: Option<&'a mut filament_exact::Meter>,
-    /// The meter's refusal, once a charge stopped a pass: the caller reports
-    /// it in place of the pass's `LimitReached`.
-    spent: Option<Box<filament_exact::Incomplete>>,
-}
+struct GraphWork;
 
-impl<'a> GraphWork<'a> {
-    fn metered(meter: &'a mut filament_exact::Meter) -> Self {
-        Self {
-            meter: Some(meter),
-            spent: None,
-        }
-    }
-
-    /// Charge the `edges` a pass reads.
-    fn charge(&mut self, cancel: &Cancel, edges: usize) -> Result<(), ExactProbabilityGraphError> {
-        let Some(meter) = self.meter.as_deref_mut() else {
-            return Ok(());
-        };
-        let units = u64::try_from(edges).unwrap_or(u64::MAX);
-        let charge = filament_exact::Charge::new(filament_exact::ChargePoint::GraphEdge)
-            .work(filament_exact::Integer::from(units));
-        meter
-            .charge(charge)
-            .map_err(|error| match cancel.tripped() {
-                Some(cause) => ExactProbabilityGraphError::Cancelled(cause),
-                None => {
-                    self.spent = Some(Box::new(error));
-                    ExactProbabilityGraphError::LimitReached
-                }
-            })
+impl GraphWork {
+    /// Poll the route once for the `edges` a pass is about to read.
+    fn charge(
+        &mut self,
+        exec: &Exec<'_>,
+        _edges: usize,
+    ) -> Result<(), ExactProbabilityGraphError> {
+        poll_cancel(exec)
     }
 }
 
@@ -1932,10 +1918,10 @@ fn component_exit_value(
     members: &[ProbabilityProductKey],
     values: &BTreeMap<ProbabilityProductKey, Rational>,
     objective: ProbabilityObjective,
-    cancel: &Cancel,
-    work: &mut GraphWork<'_>,
+    exec: &Exec<'_>,
+    work: &mut GraphWork,
 ) -> Result<Result<Rational, ProbabilityProductKey>, ExactProbabilityGraphError> {
-    poll_cancel(cancel)?;
+    poll_cancel(exec)?;
     let zero = rational(0);
     let one = rational(1);
     let member_set = members.iter().collect::<BTreeSet<_>>();
@@ -1945,13 +1931,13 @@ fn component_exit_value(
             return Ok(Err(key.clone()));
         };
         for choice in &state.choices {
-            poll_cancel(cancel)?;
-            work.charge(cancel, choice.len())?;
+            poll_cancel(exec)?;
+            work.charge(exec, choice.len())?;
             let mut mass = zero.clone();
             let mut internal = zero.clone();
             let mut outside = zero.clone();
             for edge in choice {
-                poll_cancel(cancel)?;
+                poll_cancel(exec)?;
                 if edge.probability < zero {
                     return Ok(Err(key.clone()));
                 }
@@ -2008,8 +1994,8 @@ fn component_exit_value(
 fn stops_for_every_scheduler(
     graph: &CheckerGraph,
     components: &[Vec<ProbabilityProductKey>],
-    cancel: &Cancel,
-    work: &mut GraphWork<'_>,
+    exec: &Exec<'_>,
+    work: &mut GraphWork,
 ) -> Result<Option<ProbabilityProductKey>, ExactProbabilityGraphError> {
     let zero = rational(0);
     let keys: Vec<&ProbabilityProductKey> = graph.states.keys().collect();
@@ -2046,9 +2032,9 @@ fn stops_for_every_scheduler(
     let mut in_f = vec![false; keys.len()];
     let mut ready = Vec::new();
     for (at, key) in keys.iter().enumerate() {
-        poll_cancel(cancel)?;
+        poll_cancel(exec)?;
         let state = &graph.states[*key];
-        work.charge(cancel, state.choices.iter().map(Vec::len).sum())?;
+        work.charge(exec, state.choices.iter().map(Vec::len).sum())?;
         let from = node[at];
         if state.terminal.is_some() {
             if !in_f[from] {
@@ -2060,7 +2046,7 @@ fn stops_for_every_scheduler(
         for choice in &state.choices {
             let mut targets = Vec::new();
             for edge in choice {
-                poll_cancel(cancel)?;
+                poll_cancel(exec)?;
                 if edge.probability <= zero {
                     continue;
                 }
@@ -2084,8 +2070,8 @@ fn stops_for_every_scheduler(
     }
     let mut hit = vec![false; choice_node.len()];
     while let Some(reached) = ready.pop() {
-        poll_cancel(cancel)?;
-        work.charge(cancel, entering[reached].len())?;
+        poll_cancel(exec)?;
+        work.charge(exec, entering[reached].len())?;
         for &id in &entering[reached] {
             if hit[id] {
                 continue;
@@ -2114,14 +2100,14 @@ fn check_reachability_values(
     bound: &Bound,
     cycles: GraphCycles,
     relation: ValueRelation,
-    cancel: &Cancel,
-    work: &mut GraphWork<'_>,
+    exec: &Exec<'_>,
+    work: &mut GraphWork,
 ) -> Result<ExactProbabilityCertificateCheck, ExactProbabilityGraphError> {
-    poll_cancel(cancel)?;
+    poll_cancel(exec)?;
     if relation.misplaced(bound) {
         return Ok(misplaced_kind());
     }
-    let values = match certificate_values(graph, certificate, cancel, false)? {
+    let values = match certificate_values(graph, certificate, exec, false)? {
         CertificateValues::Complete(values) => values,
         CertificateValues::Partial { .. } => {
             return Err(ExactProbabilityGraphError::ExpansionRefused)
@@ -2134,11 +2120,11 @@ fn check_reachability_values(
     let one = rational(1);
     let components = match cycles {
         GraphCycles::Reject => {
-            topological_order(graph, cancel)?;
+            topological_order(graph, exec)?;
             Vec::new()
         }
         GraphCycles::CollapseNonprogressive => {
-            nonprogressive_end_components(graph, cancel, None, work)?
+            nonprogressive_end_components(graph, exec, None, work)?
         }
     };
     let mut component_of = BTreeMap::new();
@@ -2148,7 +2134,7 @@ fn check_reachability_values(
         }
     }
     for members in &components {
-        let actual = match component_exit_value(graph, members, &values, objective, cancel, work)? {
+        let actual = match component_exit_value(graph, members, &values, objective, exec, work)? {
             Ok(actual) => actual,
             Err(key) => {
                 return Ok(rejected(ProbabilityCertificateRule::InequalityFails, key));
@@ -2167,7 +2153,7 @@ fn check_reachability_values(
         }
     }
     for (key, state) in &graph.states {
-        poll_cancel(cancel)?;
+        poll_cancel(exec)?;
         if component_of.contains_key(key) {
             continue;
         }
@@ -2188,11 +2174,11 @@ fn check_reachability_values(
             }
             let mut choice_values = Vec::with_capacity(state.choices.len());
             for choice in &state.choices {
-                poll_cancel(cancel)?;
+                poll_cancel(exec)?;
                 let mut mass = zero.clone();
                 let mut value = zero.clone();
                 for edge in choice {
-                    poll_cancel(cancel)?;
+                    poll_cancel(exec)?;
                     if edge.probability < zero {
                         return Ok(rejected(
                             ProbabilityCertificateRule::InequalityFails,
@@ -2278,7 +2264,7 @@ fn check_reachability_values(
             initial_key.clone(),
         ));
     }
-    poll_cancel(cancel)?;
+    poll_cancel(exec)?;
     Ok(ExactProbabilityCertificateCheck::Accepted(
         Box::new(ExactProbabilityAcceptance {
             initial_values: None,
@@ -2342,11 +2328,11 @@ fn check_exact_terminal_rewards(
     side: ProbabilityBoundSide,
     activated: &BTreeSet<ProbabilityProductKey>,
     order: TerminalOrder,
-    cancel: &Cancel,
-    work: &mut GraphWork<'_>,
+    exec: &Exec<'_>,
+    work: &mut GraphWork,
 ) -> Result<ExactProbabilityCertificateCheck, ExactProbabilityGraphError> {
-    poll_cancel(cancel)?;
-    let values = match certificate_values(graph, certificate, cancel, false)? {
+    poll_cancel(exec)?;
+    let values = match certificate_values(graph, certificate, exec, false)? {
         CertificateValues::Complete(values) => values,
         CertificateValues::Partial { .. } => {
             return Err(ExactProbabilityGraphError::ExpansionRefused)
@@ -2358,13 +2344,13 @@ fn check_exact_terminal_rewards(
     let mut components = Vec::new();
     let relation = match order {
         TerminalOrder::Topological => {
-            topological_order(graph, cancel)?;
+            topological_order(graph, exec)?;
             ValueRelation::Exact
         }
         TerminalOrder::Absorbing => ValueRelation::Exact,
         TerminalOrder::Stopping(relation) => {
-            components = nonprogressive_end_components(graph, cancel, None, work)?;
-            if stops_for_every_scheduler(graph, &components, cancel, work)?.is_some() {
+            components = nonprogressive_end_components(graph, exec, None, work)?;
+            if stops_for_every_scheduler(graph, &components, exec, work)?.is_some() {
                 return Err(ExactProbabilityGraphError::UnsupportedClaimForm);
             }
             relation
@@ -2372,7 +2358,7 @@ fn check_exact_terminal_rewards(
     };
     let mut collapsed = BTreeSet::new();
     for members in &components {
-        let actual = match component_exit_value(graph, members, &values, objective, cancel, work)? {
+        let actual = match component_exit_value(graph, members, &values, objective, exec, work)? {
             Ok(actual) => actual,
             Err(key) => {
                 return Ok(rejected(ProbabilityCertificateRule::InequalityFails, key));
@@ -2394,14 +2380,14 @@ fn check_exact_terminal_rewards(
     let zero = rational(0);
     let one = rational(1);
     for (key, state) in &graph.states {
-        poll_cancel(cancel)?;
+        poll_cancel(exec)?;
         if collapsed.contains(key) {
             continue;
         }
         let actual = if state.terminal.is_some() {
             rewards.get(key).cloned().unwrap_or_else(|| zero.clone())
         } else {
-            let Some((best, _)) = choice_values(state, &values, objective, &zero, &one, cancel)?
+            let Some((best, _)) = choice_values(state, &values, objective, &zero, &one, exec)?
             else {
                 return Ok(rejected(
                     ProbabilityCertificateRule::InequalityFails,
@@ -2493,7 +2479,7 @@ fn check_exact_terminal_rewards(
         .collect::<BTreeSet<_>>();
     let mut layer = seen.clone();
     while !layer.is_empty() {
-        poll_cancel(cancel)?;
+        poll_cancel(exec)?;
         if let Some(key) = layer.iter().find(|key| activated.contains(*key)) {
             return Ok(rejected(
                 ProbabilityCertificateRule::InequalityFails,
@@ -2508,7 +2494,7 @@ fn check_exact_terminal_rewards(
             let Some(own) = values.get(key) else {
                 return Err(ExactProbabilityGraphError::MissingSuccessor);
             };
-            let Some((_, each)) = choice_values(state, &values, objective, &zero, &one, cancel)?
+            let Some((_, each)) = choice_values(state, &values, objective, &zero, &one, exec)?
             else {
                 continue;
             };
@@ -2538,18 +2524,18 @@ fn choice_values(
     objective: ProbabilityObjective,
     zero: &Rational,
     one: &Rational,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<Option<(Rational, Vec<Rational>)>, ExactProbabilityGraphError> {
     if state.choices.is_empty() {
         return Ok(None);
     }
     let mut each = Vec::with_capacity(state.choices.len());
     for choice in &state.choices {
-        poll_cancel(cancel)?;
+        poll_cancel(exec)?;
         let mut mass = zero.clone();
         let mut value = zero.clone();
         for edge in choice {
-            poll_cancel(cancel)?;
+            poll_cancel(exec)?;
             if edge.probability < *zero {
                 return Ok(None);
             }
@@ -2594,13 +2580,13 @@ enum CertificateValues {
 fn certificate_values(
     graph: &CheckerGraph,
     certificate: &ExactProbabilityCertificate,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
     allow_partial_lower: bool,
 ) -> Result<CertificateValues, ExactProbabilityGraphError> {
     let mut values = BTreeMap::new();
     let mut previous = None;
     for entry in &certificate.values {
-        poll_cancel(cancel)?;
+        poll_cancel(exec)?;
         if previous.as_ref().is_some_and(|key| key >= &entry.state) {
             return Ok(CertificateValues::Rejected(
                 ProbabilityCertificateRejection {
@@ -2641,7 +2627,7 @@ fn certificate_values(
         return Ok(CertificateValues::Partial { values, named });
     }
     if values.len() != graph.states.len() {
-        poll_cancel(cancel)?;
+        poll_cancel(exec)?;
         return Ok(CertificateValues::Rejected(
             ProbabilityCertificateRejection {
                 rule: ProbabilityCertificateRule::Malformed,
@@ -2672,16 +2658,16 @@ enum ComponentKind {
 /// nesting are refused.
 fn nonprogressive_end_components_by_kind(
     graph: &CheckerGraph,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
     costs: Option<&BTreeMap<ProbabilityProductKey, Vec<Vec<Rational>>>>,
-    work: &mut GraphWork<'_>,
+    work: &mut GraphWork,
 ) -> Result<Vec<(ComponentKind, Vec<ProbabilityProductKey>)>, ExactProbabilityGraphError> {
     let mut found: Vec<(ComponentKind, Vec<ProbabilityProductKey>)> = Vec::new();
-    for members in end_components(graph, cancel, costs, ComponentKind::ZeroTime, work)? {
+    for members in end_components(graph, exec, costs, ComponentKind::ZeroTime, work)? {
         found.push((ComponentKind::ZeroTime, members));
     }
-    for members in end_components(graph, cancel, costs, ComponentKind::Closed, work)? {
-        poll_cancel(cancel)?;
+    for members in end_components(graph, exec, costs, ComponentKind::Closed, work)? {
+        poll_cancel(exec)?;
         let set = members.iter().collect::<BTreeSet<_>>();
         let index = members
             .iter()
@@ -2717,7 +2703,7 @@ fn nonprogressive_end_components_by_kind(
     found.sort_by(|left, right| right.1.len().cmp(&left.1.len()).then(left.1.cmp(&right.1)));
     let mut kept: Vec<(ComponentKind, Vec<ProbabilityProductKey>)> = Vec::new();
     for (kind, members) in found {
-        poll_cancel(cancel)?;
+        poll_cancel(exec)?;
         let set = members.iter().collect::<BTreeSet<_>>();
         let mut nested = false;
         for (_, other) in &kept {
@@ -2742,12 +2728,12 @@ fn nonprogressive_end_components_by_kind(
 #[implements("FR-921-AC-23")]
 fn nonprogressive_end_components(
     graph: &CheckerGraph,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
     costs: Option<&BTreeMap<ProbabilityProductKey, Vec<Vec<Rational>>>>,
-    work: &mut GraphWork<'_>,
+    work: &mut GraphWork,
 ) -> Result<Vec<Vec<ProbabilityProductKey>>, ExactProbabilityGraphError> {
     Ok(
-        nonprogressive_end_components_by_kind(graph, cancel, costs, work)?
+        nonprogressive_end_components_by_kind(graph, exec, costs, work)?
             .into_iter()
             .map(|(_, members)| members)
             .collect(),
@@ -2758,10 +2744,10 @@ fn nonprogressive_end_components(
 /// action support is closed, restricted to the actions of `kind`.
 fn end_components(
     graph: &CheckerGraph,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
     costs: Option<&BTreeMap<ProbabilityProductKey, Vec<Vec<Rational>>>>,
     kind: ComponentKind,
-    work: &mut GraphWork<'_>,
+    work: &mut GraphWork,
 ) -> Result<Vec<Vec<ProbabilityProductKey>>, ExactProbabilityGraphError> {
     let keys = graph.states.keys().cloned().collect::<Vec<_>>();
     let indices = keys
@@ -2774,7 +2760,7 @@ fn end_components(
     let zero = rational(0);
     while let Some(mut candidate) = pending.pop() {
         loop {
-            poll_cancel(cancel)?;
+            poll_cancel(exec)?;
             let mut retained = BTreeSet::new();
             for state_index in &candidate {
                 let Some(key) = keys.get(*state_index) else {
@@ -2783,7 +2769,7 @@ fn end_components(
                 let Some(state) = graph.states.get(key) else {
                     return Err(ExactProbabilityGraphError::MissingSuccessor);
                 };
-                work.charge(cancel, state.choices.iter().map(Vec::len).sum())?;
+                work.charge(exec, state.choices.iter().map(Vec::len).sum())?;
                 let mut has_internal_action = false;
                 for (choice_index, choice) in state.choices.iter().enumerate() {
                     let choice_costs = costs
@@ -2853,7 +2839,7 @@ fn end_components(
                 }
             }
         }
-        let components = restricted_components(&candidate, &adjacency, &reverse, cancel)?;
+        let components = restricted_components(&candidate, &adjacency, &reverse, exec)?;
         if components.len() == 1 && components[0] == candidate {
             result.push(candidate.iter().map(|index| keys[*index].clone()).collect());
         } else {
@@ -2924,7 +2910,7 @@ fn restricted_components(
     allowed: &BTreeSet<usize>,
     adjacency: &[Vec<usize>],
     reverse: &[Vec<usize>],
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<Vec<BTreeSet<usize>>, ExactProbabilityGraphError> {
     let selected: Vec<_> = (0..adjacency.len())
         .map(|state| allowed.contains(&state))
@@ -2933,7 +2919,7 @@ fn restricted_components(
         ComponentVisit::OrderRoot
         | ComponentVisit::OrderStep
         | ComponentVisit::AssignmentRoot
-        | ComponentVisit::AssignmentNode => poll_cancel(cancel),
+        | ComponentVisit::AssignmentNode => poll_cancel(exec),
         ComponentVisit::AssignmentEdge => Ok(()),
         ComponentVisit::OrderNode | ComponentVisit::TarjanStep => Ok(()),
     };
@@ -2950,17 +2936,10 @@ fn restricted_components(
         .collect())
 }
 
-/// Retain the original cancellation cause during source admission.
-pub fn poll_cancel(cancel: &Cancel) -> Result<(), ExactProbabilityGraphError> {
-    if let Some(cause) = cancel.tripped() {
-        return Err(ExactProbabilityGraphError::Cancelled(cause));
-    }
-    if cancel.poll() {
-        if let Some(cause) = cancel.tripped() {
-            return Err(ExactProbabilityGraphError::Cancelled(cause));
-        }
-    }
-    Ok(())
+/// Poll the route's cancellation and deadline. A stop keeps its observed cause
+/// and establishes nothing about the certificate.
+pub fn poll_cancel(exec: &Exec<'_>) -> Result<(), ExactProbabilityGraphError> {
+    exec.poll().map_err(ExactProbabilityGraphError::Stopped)
 }
 
 fn rejected(

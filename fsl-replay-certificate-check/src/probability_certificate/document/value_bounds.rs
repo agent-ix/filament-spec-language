@@ -183,7 +183,7 @@ fn reject_unknown_members(
 fn read_policy_hints(
     value: &Value,
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<Vec<ValueBoundsPolicyHint>, ProbabilityDocumentError> {
     let rows = value
         .as_array()
@@ -201,7 +201,7 @@ fn read_policy_hints(
     let mut states = Vec::with_capacity(rows.len());
     let policy_path = [ProbabilityDocumentPathSegment::Member("policy".to_owned())];
     for (index, value) in rows.iter().enumerate() {
-        poll(cancel)?;
+        poll(exec)?;
         let row = value
             .as_object()
             .ok_or(ProbabilityDocumentError::MalformedMember("policy"))?;
@@ -235,9 +235,9 @@ fn read_policy_hints(
 fn read_wrapper_projection(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<ReaderProjection, ProbabilityDocumentError> {
-    poll(cancel)?;
+    poll(exec)?;
     let size = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
     if size > limits.bytes {
         return Err(exceeded(
@@ -305,7 +305,7 @@ fn read_wrapper_projection(
         None
     } else {
         root.get("policy")
-            .map(|value| read_policy_hints(value, limits, cancel))
+            .map(|value| read_policy_hints(value, limits, exec))
             .transpose()?
     };
     let mut fair = false;
@@ -394,7 +394,7 @@ fn read_wrapper_projection(
     // admission after this reader-only root projection. `canonical` only
     // serializes the projected syntax; it does not derive wire members.
     let base_bytes = super::canonical(&document, limits.bytes)?;
-    poll(cancel)?;
+    poll(exec)?;
     Ok(ReaderProjection {
         base_bytes,
         side,
@@ -407,10 +407,10 @@ fn read_wrapper_projection(
 pub fn read_value_bounds_probability_certificate(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<ValueBoundsProbabilityCertificate, ProbabilityDocumentError> {
-    let projected = read_wrapper_projection(bytes, limits, cancel)?;
-    let document = super::read_probability_certificate(&projected.base_bytes, limits, cancel)?;
+    let projected = read_wrapper_projection(bytes, limits, exec)?;
+    let document = super::read_probability_certificate(&projected.base_bytes, limits, exec)?;
     Ok(ValueBoundsProbabilityCertificate {
         document,
         side: projected.side,
@@ -423,11 +423,11 @@ pub fn read_value_bounds_probability_certificate(
 pub fn read_value_bounds_measure_certificate(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<ValueBoundsMeasureCertificate, ProbabilityDocumentError> {
-    let projected = read_wrapper_projection(bytes, limits, cancel)?;
+    let projected = read_wrapper_projection(bytes, limits, exec)?;
     let document =
-        super::read_measure_probability_certificate(&projected.base_bytes, limits, cancel)?;
+        super::read_measure_probability_certificate(&projected.base_bytes, limits, exec)?;
     Ok(ValueBoundsMeasureCertificate {
         document,
         side: projected.side,
@@ -440,10 +440,10 @@ pub fn read_value_bounds_measure_certificate(
 pub fn read_value_bounds_probability_proof_document(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<ValueBoundsProbabilityProofDocument, ProbabilityDocumentError> {
-    let projected = read_wrapper_projection(bytes, limits, cancel)?;
-    let document = super::read_probability_proof_document(&projected.base_bytes, limits, cancel)?;
+    let projected = read_wrapper_projection(bytes, limits, exec)?;
+    let document = super::read_probability_proof_document(&projected.base_bytes, limits, exec)?;
     Ok(ValueBoundsProbabilityProofDocument {
         document,
         side: projected.side,
@@ -528,9 +528,9 @@ fn side_of(kind: &str) -> Option<SubsystemBoundKind> {
 pub(super) fn unwrap(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<Option<BoundDocument>, ProbabilityDocumentError> {
-    poll(cancel)?;
+    poll(exec)?;
     let size = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
     if size > limits.bytes {
         return Err(exceeded(
@@ -539,7 +539,7 @@ pub(super) fn unwrap(
             size,
         ));
     }
-    // One metered read admits the bytes (size, storage and cancel); the
+    // One metered read admits the bytes (size, storage and exec); the
     // `Value` below is built only from bytes that read admitted, and only for
     // a bound document.
     let parsed = filament_canonical::read_bounded(bytes, limits.bytes, limits.storage_bytes)
@@ -562,7 +562,7 @@ pub(super) fn unwrap(
     else {
         return Ok(None);
     };
-    poll(cancel)?;
+    poll(exec)?;
     // The bytes offered must be the one canonical spelling of what was read.
     let respelled =
         filament_canonical::to_vec(&parsed, filament_canonical::Limits::new(limits.bytes))
@@ -739,34 +739,28 @@ pub fn write_value_bounds_certificate(
     side: SubsystemBoundKind,
     members: BoundMembers,
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<Vec<u8>, ProbabilityDocumentError> {
-    let exact = writer::write(document, limits, cancel)?;
+    let exact = writer::write(document, limits, exec)?;
     encode(&exact, side, members, limits)
 }
 
 /// FR-1042: write an untimed proof document whose values are one end of an
 /// interval as the proof-role document of `side`, with the optional
-/// `members` its writer chose, validating the base under the caller's item
-/// work scope when one is given.
+/// `members` its writer chose, validating the base under the caller's
+/// execution context.
 ///
 /// # Errors
-/// As [`write_value_bounds_certificate`], and the work scope's refusal.
+/// As [`write_value_bounds_certificate`].
 #[implements("FR-203-AC-29")]
 pub fn write_value_bounds_proof_document(
     document: &ProbabilityProofDocument,
     side: SubsystemBoundKind,
     members: BoundMembers,
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
+    exec: &Exec<'_>,
 ) -> Result<Vec<u8>, ProbabilityDocumentError> {
-    let exact = match work {
-        Some(work) => {
-            write_probability_proof_document_with_work_scope(document, limits, cancel, work)?
-        }
-        None => write_probability_proof_document(document, limits, cancel)?,
-    };
+    let exact = write_probability_proof_document(document, limits, exec)?;
     encode(&exact, side, members, limits)
 }
 
@@ -785,14 +779,13 @@ pub fn write_value_bounds_measure_certificate(
     side: SubsystemBoundKind,
     members: BoundMembers,
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<Vec<u8>, ProbabilityDocumentError> {
-    let exact = measure::encode(document, limits, cancel)?;
+    let exact = measure::encode(document, limits, exec)?;
     measure::decode_measure_probability_certificate(
         &exact,
         limits,
-        cancel,
-        &mut filament_exact::Meter::new(limits.accounting).with_cancel(cancel.clone()),
+        exec,
         &mut 0,
     )?;
     encode(&exact, side, members, limits)

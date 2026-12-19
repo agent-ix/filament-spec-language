@@ -24,15 +24,15 @@ use crate::certificate::{CertificateLocus, CertificateRule};
 use crate::hybrid_replay::{
     check_certificate_for, exact_replay_for, static_replay_for, Acceptance, CertificateOutcome,
     Decisive, ExactReal, ExactRecord, ExactReplay, HybridCertificate, HybridCertificateRule,
-    HybridCounterexample, HybridCounterexampleKind, HybridInput, HybridReplayMeter,
-    HybridReplayRefusal, HybridTrace, ProofCoverage, ReplayRecord,
+    HybridCounterexample, HybridCounterexampleKind, HybridInput, HybridReplayRefusal,
+    HybridTrace, HybridVisits, ProofCoverage, ReplayRecord,
 };
 use crate::proof_result::{
     Certification, InconclusiveCause, PluginResultRefusal, ProofBasis, SettlementBasis,
     SharedCertificateLocus, TerminalRecord, TerminalValue, UnavailabilityCause,
 };
 use crate::result::{DisagreementCause, HybridTraceDisagreement};
-use filament_exact::LimitKind;
+use fsl_foundation::stop_record::StopRecord;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay_base::result::terminal_data::IncompleteCause;
 use fsl_replay_base::result::terminal_data::ModelCheckLimit;
@@ -261,9 +261,9 @@ impl SolverResult {
     /// trace is admitted first (FSpec FR-193 "Hybrid trace"); static replay
     /// keeps its outcome with the trace on the `inconclusive` record, and a
     /// trace exact replay reproduces settles `refuted` with its
-    /// counterexample, the only path to `refuted`. A replay that exhausts the
-    /// caller's `work_units` meter settles `incomplete`, with no verdict or
-    /// counterexample.
+    /// counterexample, the only path to `refuted`. A replay that a cancel,
+    /// deadline, storage or visit-count stop interrupts settles `incomplete`
+    /// with the stop record, with no verdict or counterexample.
     ///
     /// # Errors
     ///
@@ -273,10 +273,10 @@ impl SolverResult {
         &self,
         graph: &SourceCheckedGraph,
         claim: &CheckedHybridClaim,
-        meter: &mut HybridReplayMeter,
+        visits: &HybridVisits<'_, '_>,
         output_owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<HybridSettlement, HybridReplayRefusal> {
-        self.settle_certified(graph, claim, None, meter, output_owner)
+        self.settle_certified(graph, claim, None, visits, output_owner)
     }
 
     /// [`Self::settle`] with the provider's FSpec FR-652 `certificate`
@@ -292,13 +292,13 @@ impl SolverResult {
         graph: &SourceCheckedGraph,
         claim: &CheckedHybridClaim,
         certificate: Option<&HybridCertificate>,
-        meter: &mut HybridReplayMeter,
+        visits: &HybridVisits<'_, '_>,
         output_owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<HybridSettlement, HybridReplayRefusal> {
         self.settle_certified_for(
             HybridInput::source(graph, claim)?,
             certificate,
-            meter,
+            visits,
             output_owner,
         )
     }
@@ -309,14 +309,14 @@ impl SolverResult {
         &self,
         input: HybridInput<'_>,
         certificate: Option<&HybridCertificate>,
-        meter: &mut HybridReplayMeter,
+        visits: &HybridVisits<'_, '_>,
         output_owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<HybridSettlement, HybridReplayRefusal> {
         let value = self.terminal_value(&ClaimHorizon::of(input.claim()));
         let Some(trace) = self.outcome.trace() else {
             let mut settled = HybridSettlement::without_counterexample(value);
             if let Some(certificate) = certificate {
-                self.certify_proof(input, certificate, &mut settled, output_owner, meter)?;
+                self.certify_proof(input, certificate, &mut settled, output_owner, visits)?;
             }
             return Ok(settled);
         };
@@ -328,14 +328,13 @@ impl SolverResult {
             settled.certificate = certificate.map(CertificateRecord::unchecked);
             return Ok(settled);
         }
-        let exhausted =
-            |meter: &HybridReplayMeter| HybridSettlement::without_counterexample(work_stop(meter));
-        let static_outcome = match static_replay_for(input, trace, meter) {
+        let stopped = |record: Box<StopRecord>| HybridSettlement::without_counterexample(stop_value(record));
+        let static_outcome = match static_replay_for(input, trace, visits) {
             Ok(outcome) => outcome,
-            Err(HybridReplayRefusal::ResourceExhausted { .. }) => return Ok(exhausted(meter)),
+            Err(HybridReplayRefusal::Stopped(record)) => return Ok(stopped(record)),
             Err(refusal) => return Err(refusal),
         };
-        let exact = match exact_replay_for(input, trace, meter) {
+        let exact = match exact_replay_for(input, trace, visits) {
             Ok(ExactReplay::Reproduced(counterexample)) => {
                 return Ok(HybridSettlement {
                     value: TerminalValue::Refuted,
@@ -347,12 +346,12 @@ impl SolverResult {
                 Some(ExactRecord::NotReproduced { at, check })
             }
             Ok(ExactReplay::NotExact) => Some(ExactRecord::NotExact),
-            Err(HybridReplayRefusal::ResourceExhausted { .. }) => return Ok(exhausted(meter)),
+            Err(HybridReplayRefusal::Stopped(record)) => return Ok(stopped(record)),
             Err(refusal) => return Err(refusal),
         };
         let mut record = certificate.map(CertificateRecord::unchecked);
         if matches!(exact, Some(ExactRecord::NotExact)) {
-            match run_witness(input, certificate, trace, meter)? {
+            match run_witness(input, certificate, trace, visits)? {
                 Witnessed::Absent => {}
                 Witnessed::Accepted(decisive) => {
                     return Ok(HybridSettlement {
@@ -367,11 +366,9 @@ impl SolverResult {
                 Witnessed::Rejected(at, rule) => {
                     record = certificate.map(|c| CertificateRecord::rejected(c, rule, at));
                 }
-                Witnessed::WorkLimit(at) => {
-                    let mut settled = exhausted(meter);
-                    settled.certificate = certificate.map(|c| {
-                        CertificateRecord::rejected(c, HybridCertificateRule::WorkLimit, at)
-                    });
+                Witnessed::Stopped(stop) => {
+                    let mut settled = stopped(stop);
+                    settled.certificate = record;
                     return Ok(settled);
                 }
             }
@@ -391,8 +388,8 @@ impl SolverResult {
 
     /// Check the certificate of a proof that settled `proved` (FR-750
     /// "Dispatch"): accepted, the item is `certified`; rejected, it settles
-    /// `inconclusive`, `certificate-rejected`, and a check the work meter
-    /// stops settles `incomplete`, whoever proved it. An item settled any
+    /// `inconclusive`, `certificate-rejected`, and a check a cancel, deadline,
+    /// storage or visit-count stop interrupts settles `incomplete`, whoever proved it. An item settled any
     /// other way records its certificate unchecked.
     #[implements("FR-751-AC-1", "FR-751-AC-2", "FR-751-AC-8")]
     fn certify_proof(
@@ -401,7 +398,7 @@ impl SolverResult {
         certificate: &HybridCertificate,
         settled: &mut HybridSettlement,
         output_owner: &mut fsl_foundation::budget::OutputAdmission,
-        meter: &mut HybridReplayMeter,
+        visits: &HybridVisits<'_, '_>,
     ) -> Result<(), HybridReplayRefusal> {
         settled.certificate = Some(CertificateRecord::unchecked(certificate));
         let TerminalValue::Proved { certification, .. } = &mut settled.value else {
@@ -419,54 +416,46 @@ impl SolverResult {
             }),
             SolverCoverage::Inductive => None,
         };
-        match check_certificate_for(input, certificate, coverage.as_ref(), None, meter)? {
+        let outcome = match check_certificate_for(input, certificate, coverage.as_ref(), None, visits) {
+            Ok(outcome) => outcome,
+            Err(HybridReplayRefusal::Stopped(record)) => {
+                settled.value = stop_value(record);
+                return Ok(());
+            }
+            Err(refusal) => return Err(refusal),
+        };
+        match outcome {
             CertificateOutcome::Accepted(_) => {
                 *certification = Certification::Certified;
                 settled.certificate = Some(CertificateRecord::accepted(certificate));
             }
             CertificateOutcome::Rejected(rejection) => {
                 let rule = rejection.rule;
-                let (value, record_at) = if rule == HybridCertificateRule::WorkLimit {
-                    let at = rejection.at;
-                    if let Err(failure) = output_owner.admit_output_materialization(at.len()) {
+                let at = rejection.at;
+                if let Err(failure) = output_owner.admit_output_materialization(at.len()) {
+                    return Err(HybridReplayRefusal::CertificateRetention {
+                        rejection: crate::hybrid_replay::Rejection { rule, at },
+                        failure,
+                    });
+                }
+                let record_at = at.clone();
+                let locus = CertificateLocus::CertificatePointer(at);
+                let at = match SharedCertificateLocus::try_new(locus, output_owner) {
+                    Ok(at) => at,
+                    Err((locus, failure)) => {
+                        let CertificateLocus::CertificatePointer(at) = locus else {
+                            unreachable!("the rejected locus was built as a certificate pointer")
+                        };
                         return Err(HybridReplayRefusal::CertificateRetention {
                             rejection: crate::hybrid_replay::Rejection { rule, at },
                             failure,
                         });
                     }
-                    (work_stop(meter), at)
-                } else {
-                    let at = rejection.at;
-                    if let Err(failure) = output_owner.admit_output_materialization(at.len()) {
-                        return Err(HybridReplayRefusal::CertificateRetention {
-                            rejection: crate::hybrid_replay::Rejection { rule, at },
-                            failure,
-                        });
-                    }
-                    let record_at = at.clone();
-                    let locus = CertificateLocus::CertificatePointer(at);
-                    let at = match SharedCertificateLocus::try_new(locus, output_owner) {
-                        Ok(at) => at,
-                        Err((locus, failure)) => {
-                            let CertificateLocus::CertificatePointer(at) = locus else {
-                                unreachable!(
-                                    "the rejected locus was built as a certificate pointer"
-                                )
-                            };
-                            return Err(HybridReplayRefusal::CertificateRetention {
-                                rejection: crate::hybrid_replay::Rejection { rule, at },
-                                failure,
-                            });
-                        }
-                    };
-                    (
-                        TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
-                            rule: CertificateRule::Hybrid(rule),
-                            at,
-                        }),
-                        record_at,
-                    )
                 };
+                let value = TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
+                    rule: CertificateRule::Hybrid(rule),
+                    at,
+                });
                 settled.value = value;
                 settled.certificate =
                     Some(CertificateRecord::rejected(certificate, rule, record_at));
@@ -614,8 +603,8 @@ enum Witnessed {
     Absent,
     Accepted(Box<Decisive>),
     Rejected(String, HybridCertificateRule),
-    /// The work meter stopped the check, at this pointer.
-    WorkLimit(String),
+    /// A cancel, deadline, storage or visit-count stop interrupted the check.
+    Stopped(Box<StopRecord>),
 }
 
 #[ix_trace_rs::string_edge]
@@ -623,7 +612,7 @@ fn run_witness(
     input: HybridInput<'_>,
     certificate: Option<&HybridCertificate>,
     trace: &HybridTrace,
-    meter: &mut HybridReplayMeter,
+    visits: &HybridVisits<'_, '_>,
 ) -> Result<Witnessed, HybridReplayRefusal> {
     let Some(certificate) = certificate else {
         return Ok(Witnessed::Absent);
@@ -631,34 +620,24 @@ fn run_witness(
     if certificate.form() != "validated-witness" {
         return Ok(Witnessed::Absent);
     }
-    Ok(
-        match check_certificate_for(input, certificate, None, Some(trace), meter)? {
-            CertificateOutcome::Accepted(Acceptance::Witness(decisive)) => {
-                Witnessed::Accepted(decisive)
-            }
-            CertificateOutcome::Accepted(Acceptance::Proof) => Witnessed::Absent,
-            CertificateOutcome::Rejected(rejection)
-                if rejection.rule == HybridCertificateRule::WorkLimit =>
-            {
-                Witnessed::WorkLimit(rejection.at)
-            }
-            CertificateOutcome::Rejected(rejection) => {
-                Witnessed::Rejected(rejection.at, rejection.rule)
-            }
-        },
-    )
+    let outcome = match check_certificate_for(input, certificate, None, Some(trace), visits) {
+        Ok(outcome) => outcome,
+        Err(HybridReplayRefusal::Stopped(record)) => return Ok(Witnessed::Stopped(record)),
+        Err(refusal) => return Err(refusal),
+    };
+    Ok(match outcome {
+        CertificateOutcome::Accepted(Acceptance::Witness(decisive)) => Witnessed::Accepted(decisive),
+        CertificateOutcome::Accepted(Acceptance::Proof) => Witnessed::Absent,
+        CertificateOutcome::Rejected(rejection) => {
+            Witnessed::Rejected(rejection.at, rejection.rule)
+        }
+    })
 }
 
-/// The value of an item whose work meter stopped a replay or a certificate
-/// check.
-fn work_stop(meter: &HybridReplayMeter) -> TerminalValue {
-    TerminalValue::Incomplete(IncompleteCause::LimitReached {
-        limit: ModelCheckLimit::EvaluationMeter {
-            counter: LimitKind::WorkUnits,
-        },
-        value: meter.work_units,
-        required: None,
-    })
+/// The value of an item whose replay or certificate check a stop interrupted:
+/// incomplete, with the stop record and no verdict.
+fn stop_value(record: Box<StopRecord>) -> TerminalValue {
+    TerminalValue::Incomplete(IncompleteCause::Stopped(record))
 }
 
 impl HybridSettlement {
@@ -734,13 +713,13 @@ impl HybridSettlement {
         graph: &SourceCheckedGraph,
         claim: &CheckedHybridClaim,
         counterexample: HybridCounterexample,
-        meter: &mut HybridReplayMeter,
+        visits: &HybridVisits<'_, '_>,
     ) -> Result<Self, HybridReplayRefusal> {
         Self::from_provider_certified_inner(
             HybridInput::source(graph, claim)?,
             counterexample,
             None,
-            meter,
+            visits,
             None,
         )
     }
@@ -759,14 +738,14 @@ impl HybridSettlement {
         claim: &CheckedHybridClaim,
         counterexample: HybridCounterexample,
         certificate: Option<&HybridCertificate>,
-        meter: &mut HybridReplayMeter,
+        visits: &HybridVisits<'_, '_>,
         output_owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<Self, HybridReplayRefusal> {
         Self::from_provider_certified_for(
             HybridInput::source(graph, claim)?,
             counterexample,
             certificate,
-            meter,
+            visits,
             output_owner,
         )
     }
@@ -778,14 +757,14 @@ impl HybridSettlement {
         input: HybridInput<'_>,
         counterexample: HybridCounterexample,
         certificate: Option<&HybridCertificate>,
-        meter: &mut HybridReplayMeter,
+        visits: &HybridVisits<'_, '_>,
         output_owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<Self, HybridReplayRefusal> {
         Self::from_provider_certified_inner(
             input,
             counterexample,
             certificate,
-            meter,
+            visits,
             Some(output_owner),
         )
     }
@@ -794,17 +773,17 @@ impl HybridSettlement {
         input: HybridInput<'_>,
         counterexample: HybridCounterexample,
         certificate: Option<&HybridCertificate>,
-        meter: &mut HybridReplayMeter,
+        visits: &HybridVisits<'_, '_>,
         output_owner: Option<&mut fsl_foundation::budget::OutputAdmission>,
     ) -> Result<Self, HybridReplayRefusal> {
-        let exhausted = |meter: &HybridReplayMeter| Self::without_counterexample(work_stop(meter));
+        let stopped = |record: Box<StopRecord>| Self::without_counterexample(stop_value(record));
         let unchecked = certificate.map(CertificateRecord::unchecked);
         let settle = |value, certificate| Self {
             value,
             counterexample: None,
             certificate,
         };
-        match exact_replay_for(input, &counterexample.trace, meter) {
+        match exact_replay_for(input, &counterexample.trace, visits) {
             Ok(ExactReplay::Reproduced(replayed))
                 if agrees(&counterexample.kind, &replayed.kind) =>
             {
@@ -830,7 +809,7 @@ impl HybridSettlement {
                         }),
                     ))
                 };
-                match run_witness(input, certificate, &counterexample.trace, meter)? {
+                match run_witness(input, certificate, &counterexample.trace, visits)? {
                     Witnessed::Absent => Ok(settle(not_exact(counterexample), unchecked)),
                     Witnessed::Accepted(decisive) => {
                         let record = certificate.map(CertificateRecord::accepted);
@@ -862,26 +841,15 @@ impl HybridSettlement {
                             .transpose()?;
                         Ok(settle(not_exact(counterexample), record))
                     }
-                    Witnessed::WorkLimit(at) => {
-                        let mut settled = exhausted(meter);
-                        settled.certificate = certificate
-                            .map(|certificate| {
-                                rejected_certificate_record(
-                                    certificate,
-                                    HybridCertificateRule::WorkLimit,
-                                    at,
-                                    output_owner.expect(
-                                        "a certificate record retains through its request owner",
-                                    ),
-                                )
-                            })
-                            .transpose()?;
+                    Witnessed::Stopped(stop) => {
+                        let mut settled = stopped(stop);
+                        settled.certificate = unchecked;
                         Ok(settled)
                     }
                 }
             }
-            Err(HybridReplayRefusal::ResourceExhausted { .. }) => {
-                let mut settled = exhausted(meter);
+            Err(HybridReplayRefusal::Stopped(record)) => {
+                let mut settled = stopped(record);
                 settled.certificate = unchecked;
                 Ok(settled)
             }

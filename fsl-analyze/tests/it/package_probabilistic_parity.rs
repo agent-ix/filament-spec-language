@@ -3,7 +3,7 @@
 
 use filament_checked::model::probabilistic::ProbForm;
 use filament_checked::model::probabilistic::ReachTarget;
-use filament_exact::{Meter, Value};
+use filament_exact::Value;
 use fsl_eval::simulation::model::{ModelEvaluator, ProbabilityPredicateInput};
 use fsl_package::{BarePackage, BareSupply, ReadEqualityRows, ReadIdentityRows};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
@@ -16,7 +16,6 @@ use serde_json::json;
 use crate::analyze_cli_support::{
     analyze, label, package_selection, request_over, Workspace, HANDOFF,
 };
-use crate::counter::UNLIMITED;
 
 const LINK_UNIT: &str =
     include_str!("../../../tools/fsl-probability-check/tests/fixtures/link.native");
@@ -62,8 +61,6 @@ pub(super) fn read_package_claim(
 pub(super) fn assert_predicate_parity(
     expected: &filament_eval::Evaluation,
     actual: &filament_eval::Evaluation,
-    source_meter: &Meter,
-    package_meter: &Meter,
 ) {
     assert!(matches!(
         &expected.outcome,
@@ -76,11 +73,6 @@ pub(super) fn assert_predicate_parity(
         format!("{:?}", expected.outcome)
     );
     assert_eq!(actual.location, expected.location);
-    let source_charges = source_meter.admitted_charges();
-    assert!(!source_charges.is_empty());
-    assert!(!source_meter.charge_log_truncated());
-    assert!(!package_meter.charge_log_truncated());
-    assert_eq!(package_meter.admitted_charges(), source_charges);
 }
 
 /// A finite-window probability formula retains its exact source outcome
@@ -649,7 +641,8 @@ fn probabilistic_package_preserves_whole_result_exit_and_predicate_charges() {
         .find(|reference| reference.object().as_str() == "m")
         .expect("the message is present")
         .clone();
-    let (mut source_meter, mut package_meter) = (Meter::new(UNLIMITED), Meter::new(UNLIMITED));
+    let root = fsl_analyze::test_context::TestRoot::new();
+    let exec = root.exec();
     let expected = checked
         .evaluate_state_predicate(
             predicate,
@@ -657,7 +650,7 @@ fn probabilistic_package_preserves_whole_result_exit_and_predicate_charges() {
             &objects,
             Some(over.clone()),
             Vec::new(),
-            &mut source_meter,
+            &exec,
         )
         .expect("the source probability predicate evaluates");
     let actual = bare
@@ -668,10 +661,10 @@ fn probabilistic_package_preserves_whole_result_exit_and_predicate_charges() {
             objects: &objects,
             over: Some(over),
             further: Vec::new(),
-            meter: &mut package_meter,
+            exec: &exec,
         })
         .expect("the package probability predicate evaluates");
-    assert_predicate_parity(&expected, &actual, &source_meter, &package_meter);
+    assert_predicate_parity(&expected, &actual);
 }
 
 /// The caller's `exact_prob.max_states` bounds an exact probabilistic item

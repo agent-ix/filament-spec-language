@@ -4,6 +4,7 @@
 use super::*;
 use filament_semantic_value::fairness::FairnessKind;
 use filament_semantic_value::identity_limits::IdentityLimits;
+use fsl_analyze::test_context::TestRoot;
 use fsl_eval::simulation::model::{ModelSystem, TimedState, TimedSystem};
 use fsl_replay::DigitalProductKeyRead as _;
 use fsl_replay::{NativeGeneralLongRunControl, NativeRegionKey};
@@ -261,7 +262,7 @@ fn general_each_refutation_preserves_the_original_failing_instance() {
             &witness.item,
             witness,
             &ExactProbLimits::default(),
-            &Cancel::new()
+            &TestRoot::new().exec()
         ),
         Ok(fsl_replay::ProbabilityWitnessReplay::Reproduced(_))
     ));
@@ -414,8 +415,7 @@ fn assert_same_discrete(system: &ModelSystem<'_>, left: &TimedState, right: &Tim
     assert_eq!(key(left), key(right));
 }
 
-/// Use exactly the analyzed request's document and scalar ceilings. The
-/// legacy tiny-codec fixture's independent default meter is not this source.
+/// Use exactly the analyzed request's document and scalar ceilings.
 pub(super) fn general_check(
     world: &World,
     name: &str,
@@ -428,10 +428,8 @@ pub(super) fn general_check(
         &identity,
         &serde_json::to_vec(proof).expect("candidate bytes"),
         fsl_replay::ProbabilityDocumentLimits::for_exact(
-            &original.limits,
-            original.subject.simulation.limits.meter,
-        ),
-        &Cancel::new(),
+            &original.limits,        ),
+        &TestRoot::new().exec(),
     )
 }
 
@@ -512,7 +510,7 @@ fn general_refutation_with_initial_key(
         &evidence.item,
         evidence,
         &ExactProbLimits::default(),
-        &Cancel::new(),
+        &TestRoot::new().exec(),
     );
     assert!(
         matches!(
@@ -660,13 +658,11 @@ fn timed_profile_persistent_offset_replays_both_directional_refutations() {
         );
         let (proof, initial_key) = general_refutation_with_initial_key(&world, name);
         let limits = fsl_replay::ProbabilityDocumentLimits::for_exact(
-            &original.limits,
-            original.subject.simulation.limits.meter,
-        );
+            &original.limits,        );
         let decoded = fsl_replay::read_general_long_run_probability_certificate(
             &serde_json::to_vec(&proof).expect("retained General envelope"),
             limits,
-            &Cancel::new(),
+            &TestRoot::new().exec(),
         )
         .expect("the shared General document owner");
         let initial = decoded
@@ -1070,10 +1066,8 @@ fn clock_predicate_general_rejects_a_positive_gain_from_unobserved_waiting() {
     let typed = fsl_replay::read_general_long_run_probability_certificate(
         &serde_json::to_vec(&lower).expect("General document"),
         fsl_replay::ProbabilityDocumentLimits::for_exact(
-            &original.limits,
-            original.subject.simulation.limits.meter,
-        ),
-        &Cancel::new(),
+            &original.limits,        ),
+        &TestRoot::new().exec(),
     )
     .expect("shared General certificate owner");
     assert!(!typed.certificate.values.is_empty());
@@ -1128,13 +1122,13 @@ fn timer_return_general_certifies_unit_initial_envelope_through_observing_cover(
     let (proof, initial_key) = general_refutation_with_initial_key(&world, "Upper");
     let original = request(&world, "Upper");
     let document_limits = fsl_replay::ProbabilityDocumentLimits::for_exact(
-        &original.limits,
-        original.subject.simulation.limits.meter,
-    );
+        &original.limits,    );
+    let root = TestRoot::new();
+    let exec = root.exec();
     let honest = read_general_long_run_probability_certificate(
         &serde_json::to_vec(&proof).expect("retained General envelope document"),
         document_limits,
-        &Cancel::new(),
+        &exec,
     )
     .expect("the shared General evidence owner");
     assert_eq!(
@@ -1164,7 +1158,7 @@ fn timer_return_general_certifies_unit_initial_envelope_through_observing_cover(
             &write_general_long_run_probability_certificate(
                 document,
                 document_limits,
-                &Cancel::new(),
+                &exec,
             )
             .expect("the altered document retains the declared General wire shape"),
         )
@@ -1392,7 +1386,7 @@ fn general_each_keeps_over_binding_distinct_from_the_activation_instance() {
             &witness.item,
             witness,
             &ExactProbLimits::default(),
-            &Cancel::new()
+            &TestRoot::new().exec()
         ),
         Ok(fsl_replay::ProbabilityWitnessReplay::Reproduced(_))
     ));
@@ -1404,7 +1398,7 @@ fn general_each_keeps_over_binding_distinct_from_the_activation_instance() {
                 &swapped.item,
                 &swapped,
                 &ExactProbLimits::default(),
-                &Cancel::new(),
+                &TestRoot::new().exec(),
             ),
             Ok(fsl_replay::ProbabilityWitnessReplay::Reproduced(_))
         ),
@@ -1539,15 +1533,17 @@ fn general_each_reset_rows_keep_both_original_roots_after_waiting_histories_conv
     original.subject.simulation.initial.push(reference.clone());
     let identity = claim_identity(original.claim).unwrap();
     let document_limits = fsl_replay::ProbabilityDocumentLimits::for_exact(
-        &original.limits,
-        original.subject.simulation.limits.meter,
-    );
+        &original.limits,    );
     let engines = Engines::fsl().unwrap();
     let analysis_request = original;
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );
-    let item = exact_probabilistic_item(RequestIndex::new(0), analysis_request);
+    let item = exact_probabilistic_item(
+        RequestIndex::new(0),
+        analysis_request,
+        fsl_analyze::test_context::value_limits(),
+    );
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let record = analyze_items(
@@ -1564,16 +1560,17 @@ fn general_each_reset_rows_keep_both_original_roots_after_waiting_histories_conv
     assert_eq!(proof["values"].as_array().unwrap().len(), 2);
     let mut input = world.subject_input();
     input.initial.push(reference);
+    let root = TestRoot::new();
+    let exec = root.exec();
     let checker =
-        fsl_replay::ProbabilityCheckSubject::from_checked(&world.package, input, &Cancel::new())
-            .unwrap();
+        fsl_replay::ProbabilityCheckSubject::from_checked(&world.package, input, &exec).unwrap();
     let checked = |offered: &Value| {
         checker.check_document(
             world.package.checked().probabilistic_model().claims(),
             &identity,
             &serde_json::to_vec(offered).unwrap(),
             document_limits,
-            &Cancel::new(),
+            &exec,
         )
     };
     assert!(matches!(
@@ -1696,6 +1693,7 @@ fn general_each_limits_stop_at_the_original_paid_source_prefix_without_numeric_e
             vec![exact_probabilistic_item(
                 RequestIndex::new(0),
                 analysis_request,
+                fsl_analyze::test_context::value_limits(),
             )],
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,
@@ -1779,7 +1777,7 @@ fn general_each_zero_given_activation_keeps_original_history_and_lock_payoff() {
             &witness.item,
             witness,
             &ExactProbLimits::default(),
-            &Cancel::new()
+            &TestRoot::new().exec()
         ),
         Ok(fsl_replay::ProbabilityWitnessReplay::Reproduced(_))
     ));
@@ -1977,7 +1975,7 @@ fn general_each_bounded_positive_races_keep_later_activation_and_source_lock_pay
             &evidence.item,
             evidence,
             &ExactProbLimits::default(),
-            &Cancel::new()
+            &TestRoot::new().exec()
         ),
         Ok(fsl_replay::ProbabilityWitnessReplay::Reproduced(_))
     ));
@@ -2141,7 +2139,12 @@ fn general_actual_race_post_preserves_the_undefined_predicate_refutation() {
     let checker = world.checker();
     let limits = ExactProbLimits::default();
     assert!(matches!(
-        checker.replay_undefined(&undefined.path.item, undefined, &limits, &Cancel::new()),
+        checker.replay_undefined(
+            &undefined.path.item,
+            undefined,
+            &limits,
+            &TestRoot::new().exec()
+        ),
         Ok(fsl_replay::ProbabilityWitnessReplay::Reproduced(_))
     ));
     for corruption in 0..4 {
@@ -2157,7 +2160,12 @@ fn general_actual_race_post_preserves_the_undefined_predicate_refutation() {
         }
         assert!(
             !matches!(
-                checker.replay_undefined(&changed.path.item, &changed, &limits, &Cancel::new()),
+                checker.replay_undefined(
+                    &changed.path.item,
+                    &changed,
+                    &limits,
+                    &TestRoot::new().exec()
+                ),
                 Ok(fsl_replay::ProbabilityWitnessReplay::Reproduced(_))
             ),
             "a changed or omitted actual delay cannot reproduce the original failure: {corruption}"
@@ -2199,13 +2207,13 @@ fn general_actual_race_post_preserves_the_undefined_predicate_refutation() {
             serde_json::from_slice(undefined.path.initial_key.as_bytes()).unwrap();
         let scale = metadata[4][1][3].as_str().unwrap().parse::<u64>().unwrap();
         let cancel = Cancel::new();
-        let mut meter = filament_exact::Meter::new(system.meter_limits());
+        let root = TestRoot::with_cancel(&cancel);
+        let exec = root.exec();
         let mut storage = 0;
         let mut admission = fsl_replay::ProbabilityKeyAdmission::new(
-            &mut meter,
+            &exec,
             &mut storage,
             limits.document.storage_bytes,
-            &cancel,
         );
         let mut identities = Vec::new();
         for slot in 0..timed.places().len() {
@@ -2354,7 +2362,12 @@ fn general_actual_race_post_preserves_the_undefined_predicate_refutation() {
         assert_eq!(row[3], "0", "the same initial point has zero region rank");
     }
     assert!(matches!(
-        checker.replay_undefined(&original.path.item, &original, &limits, &Cancel::new()),
+        checker.replay_undefined(
+            &original.path.item,
+            &original,
+            &limits,
+            &TestRoot::new().exec()
+        ),
         Ok(fsl_replay::ProbabilityWitnessReplay::Reproduced(_))
     ));
     let loser = forced_loser_source(false);
@@ -2365,7 +2378,7 @@ fn general_actual_race_post_preserves_the_undefined_predicate_refutation() {
                 &impossible.path.item,
                 &impossible,
                 &limits,
-                &Cancel::new()
+                &TestRoot::new().exec()
             ),
             Ok(fsl_replay::ProbabilityWitnessReplay::Reproduced(_))
         ),

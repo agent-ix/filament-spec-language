@@ -35,7 +35,7 @@ pub(super) fn successors(
     initial: &TimedState,
     parent: &[NativeWeightedPlanScenario],
     actions: &[&Action],
-    owner: &mut PlanZones<'_, '_>,
+    owner: &mut PlanZones<'_, '_, '_>,
     domain: Zone<Integer>,
 ) -> Result<Vec<Cell>, PlanRegionFailure> {
     let previous = owner.cut.checked_sub(1).ok_or_else(broken)?;
@@ -116,7 +116,7 @@ pub(super) fn successors(
 
 #[implements("FSpec-FR-809-AC-1", "FSpec-FR-809-AC-2", "FR-1012-AC-18")]
 fn cover_draw(
-    owner: &mut PlanZones<'_, '_>,
+    owner: &mut PlanZones<'_, '_, '_>,
     mut cells: Vec<Coverage>,
     draw: RequiredDraw,
 ) -> Result<Vec<Coverage>, PlanRegionFailure> {
@@ -159,7 +159,7 @@ fn cover_draw(
 
 #[implements("FSpec-FR-809-AC-2", "FR-1012-AC-18")]
 fn cover_part(
-    owner: &mut PlanZones<'_, '_>,
+    owner: &mut PlanZones<'_, '_, '_>,
     cell: Coverage,
     branch: usize,
     part: &Zone<Integer>,
@@ -205,7 +205,7 @@ fn cover_part(
 
 #[implements("FSpec-FR-809-AC-2", "FR-1012-AC-18")]
 fn supports(
-    owner: &mut PlanZones<'_, '_>,
+    owner: &mut PlanZones<'_, '_, '_>,
     scenarios: &[Range<usize>],
     alternatives: &[Alternative],
     enabled: &[usize],
@@ -258,7 +258,7 @@ fn supports(
 
 #[implements("FSpec-FR-809-AC-2", "FR-1012-AC-18")]
 fn next_combination(
-    owner: &mut PlanZones<'_, '_>,
+    owner: &mut PlanZones<'_, '_, '_>,
     choices: &mut [(&[usize], usize)],
 ) -> Result<bool, PlanRegionFailure> {
     for (available, cursor) in choices.iter_mut().rev() {

@@ -2,13 +2,12 @@
 //! Evidence that requires a recomputed edge even when every successor
 //! already has coverage elsewhere in the certificate.
 
-use filament_exact::{Charge, ChargePoint, Integer};
 use ix_trace_rs::implements;
 use serde::Deserialize;
 
 use super::{
-    at_edge, reject, CertificateLocus, CertificateRule, Checker, Halt, IncompleteCause,
-    ModelCheckLimit, SilentMove, Step, ZoneCertificateVerdict,
+    at_edge, reject, CertificateLocus, CertificateRule, Checker, Halt, SilentMove, Step,
+    ZoneCertificateVerdict,
 };
 
 #[derive(Deserialize)]
@@ -24,10 +23,9 @@ impl<O> Checker<'_, '_, O> {
     #[implements("FR-245-AC-20", "FSpec-FR-418-AC-23")]
     pub(super) fn check_edge_bindings(&mut self, node: usize) -> Step<(), O> {
         let failure = self.refinement_failures.remove(&node);
-        let mut meter = self.shape_meter();
         for &index in &self.leaving[node] {
             self.poll()?;
-            self.charge_live_work(1)?;
+            self.count_live_work(1)?;
             if matches!(failure.as_ref().map(|failure| &failure.at),
                 Some(CertificateLocus::ZoneEdge { edge, .. }) if usize::try_from(*edge) == Ok(index))
             {
@@ -44,21 +42,7 @@ impl<O> Checker<'_, '_, O> {
                 continue;
             };
             for argument in transition.arguments() {
-                let units = u64::try_from(argument.len()).unwrap_or(u64::MAX);
-                if let Err(stop) =
-                    meter.charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(units)))
-                {
-                    self.poll()?;
-                    return Err(Halt::Verdict(ZoneCertificateVerdict::Stopped(
-                        IncompleteCause::LimitReached {
-                            limit: ModelCheckLimit::EvaluationMeter {
-                                counter: stop.limit_kind,
-                            },
-                            value: stop.limit,
-                            required: None,
-                        },
-                    )));
-                }
+                self.poll()?;
                 if matches!(
                     serde_json::from_str::<Kind<'_>>(argument),
                     Ok(Kind { tag: "clock_place" })

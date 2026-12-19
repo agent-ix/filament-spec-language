@@ -16,7 +16,7 @@ use filament_checked::key::DeclarationKey;
 use filament_checked::model::hyper::CheckedHyperClause;
 use filament_checked::model::temporal::{FormulaNodeId, TemporalProfile};
 use filament_eval::CallFailure;
-use filament_exact::{EffectiveId, Meter, ObjectReference, Value};
+use filament_exact::{EffectiveId, ObjectReference, Value};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::hyper::{HyperSlot, ParameterBinding};
 use fsl_eval::model_subject::{AtomStop, ModelInstance};
@@ -25,6 +25,7 @@ use fsl_eval::simulation::model::{
     ModelSystem, ReferenceBindings,
 };
 use fsl_eval::temporal::AtomReading;
+use fsl_foundation::exec::Exec;
 use fsl_semantics::model::key::PopulationKey;
 use ix_trace_rs::implements;
 
@@ -227,7 +228,7 @@ fn parameter_type(
 }
 
 impl ReplayLetters<'_, '_, '_> {
-    /// An exhausted meter is [`AtomStop::Incomplete`], never a reading; a
+    /// A stop of the route's context is [`AtomStop::Stopped`], never a reading; a
     /// state that is no state of its component's system is
     /// [`AtomStop::Unobservable`].
     #[implements("FR-487-AC-3", "FR-487-AC-9", "FR-487-AC-12")]
@@ -237,7 +238,7 @@ impl ReplayLetters<'_, '_, '_> {
         atom: FormulaNodeId,
         instance: &[ParameterBinding],
         states: &[&ModelSimState],
-        meter: &mut Meter,
+        exec: &Exec<'_>,
     ) -> Result<AtomReading, AtomStop> {
         if states.len() != self.systems.len() {
             return Err(broken("one-state-for-each-trace-variable"));
@@ -285,7 +286,7 @@ impl ReplayLetters<'_, '_, '_> {
             slots,
             &environments,
             Some(bindings.as_slice()),
-            meter,
+            exec,
         )
         .map_err(|failure| match failure {
             CallFailure::Fault(internal) => AtomStop::Fault(internal),
@@ -297,8 +298,8 @@ impl ReplayLetters<'_, '_, '_> {
             ClauseEvaluationVerdict::Undecided(outcome) => {
                 if let Some(cause) = outcome.undefined_cause() {
                     Ok(AtomReading::Undefined(cause))
-                } else if let ClauseOutcome::Incomplete(incomplete) = outcome {
-                    Err(AtomStop::Incomplete(incomplete))
+                } else if let ClauseOutcome::Stopped(record) = outcome {
+                    Err(AtomStop::Stopped(record))
                 } else if let ClauseOutcome::FamilyIncomplete(cause) = outcome {
                     Err(AtomStop::FamilyIncomplete(cause))
                 } else {
@@ -322,9 +323,9 @@ impl fsl_eval::hyper::HyperLetters for ReplayLetters<'_, '_, '_> {
         atom: FormulaNodeId,
         instance: &[ParameterBinding],
         states: &[&ModelSimState],
-        meter: &mut Meter,
+        exec: &Exec<'_>,
     ) -> Result<AtomReading, AtomStop> {
-        ReplayLetters::atom(self, atom, instance, states, meter)
+        ReplayLetters::atom(self, atom, instance, states, exec)
     }
 }
 
@@ -333,7 +334,7 @@ mod tests {
     use super::*;
     use crate::certificate::subject::subject_input;
     use crate::spine::{self, ComposedUnit};
-    use filament_exact::{Cancel, LimitKind, ValueType};
+    use filament_exact::{Cancel, CancelCause, ValueType};
     use fsl_eval::simulation::model::{
         ExpansionLimits, ModelCheckInput, ModelSimulationRequest, PopulationUniverse,
     };
@@ -466,7 +467,6 @@ mod tests {
                 expansion: ExpansionLimits {
                     max_candidates: 10_000,
                 },
-                meter: crate::spine::default_accounting(1_000_000),
                 emit: EmitLimits::new(16_777_216),
             },
         })
@@ -501,10 +501,6 @@ mod tests {
         FormulaNodeId::from_arena_index(index)
     }
 
-    fn meter(cancel: &Cancel) -> Meter {
-        Meter::new(crate::AccountingLimits::default().0).with_cancel(cancel.clone())
-    }
-
     const EQUAL: &str = "always holds(v.versionNumber @ a = v.versionNumber @ b)";
 
     #[test]
@@ -521,7 +517,8 @@ mod tests {
             package: &unit.package,
             read: None,
         };
-        let cancel = Cancel::new();
+        let root = crate::exec_fixture::Root::new();
+        let exec = root.exec();
         let evaluator = subject_input(&package).evaluator;
         let letters = ReplayLetters::new(&package, evaluator, clause, vec![&first, &second])
             .expect("the letters admit");
@@ -530,19 +527,12 @@ mod tests {
             system.initial_states().expect("the initial state")[0].clone()
         };
         let (left, right) = (initial(&first), initial(&second));
-        let mut spent = meter(&cancel);
         assert!(matches!(
-            letters.atom(atom_of(clause), &bound, &[&left, &left], &mut spent),
+            letters.atom(atom_of(clause), &bound, &[&left, &left], &exec),
             Ok(AtomReading::True)
         ));
-        assert!(spent.consumed(LimitKind::WorkUnits) > 0);
         assert!(matches!(
-            letters.atom(
-                atom_of(clause),
-                &bound,
-                &[&left, &right],
-                &mut meter(&cancel)
-            ),
+            letters.atom(atom_of(clause), &bound, &[&left, &right], &exec),
             Ok(AtomReading::False)
         ));
     }
@@ -560,7 +550,8 @@ mod tests {
             package: &unit.package,
             read: None,
         };
-        let cancel = Cancel::new();
+        let root = crate::exec_fixture::Root::new();
+        let exec = root.exec();
         let letters = ReplayLetters::new(
             &package,
             subject_input(&package).evaluator,
@@ -573,7 +564,7 @@ mod tests {
             atom_of(clause),
             &[instance(&with_b, clause, "b")],
             &[&state, &state],
-            &mut meter(&cancel),
+            &exec,
         );
         assert!(
             matches!(reading, Ok(AtomReading::Undefined(_))),
@@ -595,7 +586,8 @@ mod tests {
             package: &unit.package,
             read: None,
         };
-        let cancel = Cancel::new();
+        let root = crate::exec_fixture::Root::new();
+        let exec = root.exec();
         let letters = ReplayLetters::new(
             &package,
             subject_input(&package).evaluator,
@@ -608,7 +600,7 @@ mod tests {
             atom_of(clause),
             &[instance(&own, clause, "a")],
             &[&foreign, &foreign],
-            &mut meter(&cancel),
+            &exec,
         );
         assert!(
             matches!(reading, Err(AtomStop::Unobservable(_))),
@@ -618,7 +610,7 @@ mod tests {
 
     #[test]
     #[trace("FR-487-AC-12")]
-    fn exhausted_meter_is_incomplete_never_a_reading() {
+    fn a_stopped_context_is_a_stop_never_a_reading() {
         let unit = unit(EQUAL);
         let clause = &unit.package.checked().hyper_clauses()[0];
         let world = inputs(&[("a", 1)], &["a"], false);
@@ -628,6 +620,8 @@ mod tests {
             read: None,
         };
         let cancel = Cancel::new();
+        let root = crate::exec_fixture::Root::with_cancel(&cancel);
+        let exec = root.exec();
         let letters = ReplayLetters::new(
             &package,
             subject_input(&package).evaluator,
@@ -636,19 +630,14 @@ mod tests {
         )
         .expect("the letters admit");
         let state = only.initial_states().expect("the initial state")[0].clone();
-        let mut limits = crate::AccountingLimits::default().0;
-        limits.work_units = 0;
-        let mut empty = Meter::new(limits).with_cancel(cancel.clone());
+        cancel.cancel(CancelCause::Deadline);
         let reading = letters.atom(
             atom_of(clause),
             &[instance(&only, clause, "a")],
             &[&state, &state],
-            &mut empty,
+            &exec,
         );
-        assert!(
-            matches!(reading, Err(AtomStop::Incomplete(_))),
-            "{reading:?}"
-        );
+        assert!(matches!(reading, Err(AtomStop::Stopped(_))), "{reading:?}");
     }
 
     #[test]

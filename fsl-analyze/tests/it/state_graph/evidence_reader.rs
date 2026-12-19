@@ -17,7 +17,7 @@ fn written() -> (World, Value) {
     let (world, over, paths) = returned(&[vec![0], vec![1]], false);
     let bytes = crate::fixture_ids::evidence_document(
         &world.package,
-        world.subject(&["a"], UNLIMITED).simulation,
+        world.subject(&["a"]).simulation,
         world.claim("ReachesTwo"),
         &evidence(&paths, &over),
     );
@@ -660,7 +660,7 @@ fn a_written_path_pair_reads_back_and_replays() {
         panic!("InOneWay returns a path pair")
     };
     let over = ModelInstance {
-        population: world.subject(&["j"], UNLIMITED).simulation.universes[0]
+        population: world.subject(&["j"]).simulation.universes[0]
             .population
             .clone(),
         key: "j".to_owned(),

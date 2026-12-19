@@ -5,6 +5,7 @@
 //! checker", item 6) and reads nothing of them from the document.
 
 use super::*;
+use fsl_foundation::exec::Exec;
 use ix_trace_rs::implements;
 
 mod elapsed_region;
@@ -85,8 +86,7 @@ pub(super) fn check(
     route: TimedProbabilityRoute,
     scale: u64,
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    exec: &Exec<'_>,
     storage: &mut u64,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     let Some(query) = query(claim) else {
@@ -101,7 +101,7 @@ pub(super) fn check(
             return Err(ProbabilityDocumentError::ObjectiveMismatch);
         }
         return elapsed_region::check(
-            system, timed, claim, bytes, document, scale, route, limits, cancel, meter, storage,
+            system, timed, claim, bytes, document, scale, route, limits, exec, storage,
         );
     }
     if route == TimedProbabilityRoute::Region {
@@ -150,7 +150,7 @@ pub(super) fn check(
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     }
     let (graph, terminals, activated) = enumerate(
-        system, claim, &query, timed, route, scale, limits, cancel, meter, storage,
+        system, claim, &query, timed, route, scale, limits, exec, storage,
     )?;
     if activated.is_empty() {
         if document.values.is_empty() && document.ranking.is_empty() {
@@ -229,7 +229,7 @@ pub(super) fn check(
         side,
         &activated,
         super::super::super::TerminalOrder::Topological,
-        cancel,
+        exec,
         &mut super::super::super::GraphWork::default(),
     )
     .map_err(ProbabilityDocumentError::Graph)?;
@@ -252,8 +252,7 @@ pub(super) fn check_event(
     route: TimedProbabilityRoute,
     scale: u64,
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    exec: &Exec<'_>,
     storage: &mut u64,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     use filament_checked::model::probabilistic::Event;
@@ -305,8 +304,7 @@ pub(super) fn check_event(
         window,
         scale,
         limits,
-        cancel,
-        meter,
+        exec,
         storage,
         &mut terminals,
         &mut activated,
@@ -341,7 +339,7 @@ pub(super) fn check_event(
         },
         &activated,
         super::super::super::TerminalOrder::Topological,
-        cancel,
+        exec,
         &mut super::super::super::GraphWork::default(),
     )
     .map_err(ProbabilityDocumentError::Graph)?;
@@ -372,8 +370,7 @@ fn enumerate(
     route: TimedProbabilityRoute,
     scale: u64,
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    exec: &Exec<'_>,
     storage: &mut u64,
 ) -> Result<
     (
@@ -418,8 +415,7 @@ fn enumerate(
             scale,
             scale,
             limits,
-            cancel,
-            meter,
+            exec,
             storage,
             &mut terminals,
             &mut activated,
@@ -436,8 +432,7 @@ fn enumerate(
             window,
             scale,
             limits,
-            cancel,
-            meter,
+            exec,
             storage,
             &mut terminals,
             &mut activated,
@@ -472,8 +467,7 @@ pub(super) fn replay(
     query: &Query<'_>,
     witness: &super::super::super::ProbabilisticCounterexample,
     limits: &crate::ExactProbLimits,
-    cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
+    exec: &Exec<'_>,
 ) -> Result<
     super::super::super::ProbabilityWitnessReplay,
     super::super::super::ProbabilityWitnessError,
@@ -487,8 +481,8 @@ pub(super) fn replay(
             limit: limit.model_limit(),
             value: bound,
         },
-        ProbabilityDocumentError::Cancelled(cause) => {
-            Error::Graph(ExactProbabilityGraphError::Cancelled(cause))
+        ProbabilityDocumentError::Stopped(record) => {
+            Error::Graph(ExactProbabilityGraphError::Stopped(record))
         }
         ProbabilityDocumentError::Graph(error) => Error::Graph(error),
         _ => unsupported(),
@@ -502,12 +496,12 @@ pub(super) fn replay(
         system,
         &timed,
         claim,
-        ProbabilityDocumentLimits::for_exact(limits, system.meter_limits()),
-        cancel,
+        ProbabilityDocumentLimits::for_exact(limits),
+        exec,
     )
     .map_err(from_document)?;
     if symbolic_eligible(system, &timed, claim) {
-        return elapsed_region::replay_paths(system, &timed, claim, witness, limits, cancel, work);
+        return elapsed_region::replay_paths(system, &timed, claim, witness, limits, exec);
     }
     if !matches!(
         claim.scheduler(),
@@ -528,8 +522,7 @@ pub(super) fn replay(
     if reference != witness.binding {
         return Err(Error::Refused);
     }
-    let document_limits = ProbabilityDocumentLimits::for_exact(limits, system.meter_limits());
-    let mut meter = document_limits.accounting_meter_in_scope(cancel, work);
+    let document_limits = ProbabilityDocumentLimits::for_exact(limits);
     let mut storage = 0;
     let (graph, terminals, _) = enumerate(
         system,
@@ -539,8 +532,7 @@ pub(super) fn replay(
         route,
         scale,
         document_limits,
-        cancel,
-        &mut meter,
+        exec,
         &mut storage,
     )
     .map_err(from_document)?;
@@ -578,7 +570,7 @@ pub(super) fn replay(
         // policy share their keys.
         &mut |_, _| Ok(false),
         limits.max_rational_bits,
-        cancel,
+        exec,
     )?
     else {
         return Ok(Replay::Parity);
@@ -596,7 +588,7 @@ pub(super) fn replay(
         window_horizon: None,
         steps: None,
     };
-    if !super::run::paths_run(&subject, witness, &kept, cancel, &mut meter)
+    if !super::run::paths_run(&subject, witness, &kept, exec)
         .map_err(from_document)?
     {
         return Ok(Replay::Parity);

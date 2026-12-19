@@ -7,6 +7,7 @@ use filament_exact::{
 };
 use fsl_eval::probabilistic::{Accumulator, MeasurePlan, MonitorState};
 use fsl_eval::simulation::model::{ModelKeyError, ModelRestoreBudget, ModelRestoreError as Stop};
+use fsl_foundation::exec::Exec;
 use ix_trace_rs::implements;
 
 /// Validate canonical fields without a claim, or their full meaning after the
@@ -40,13 +41,10 @@ pub(in crate::probability_certificate) fn preflight(
         return Ok(());
     }
     budget
-        .work(1)
-        .map_err(|_| Stop::Key(ModelKeyError::Denied))?;
-    budget
         .reserve(16 * std::mem::size_of::<NodeRef<'_>>())
         .map_err(|_| Stop::Key(ModelKeyError::Denied))?;
     let [tag, remaining, phase] = parts::<3>(control)?;
-    let remaining = count(remaining, budget)?;
+    let remaining = count(remaining)?;
     let phase = text(phase)?;
     if text(tag)? != "measure" {
         return Err(Stop::Malformed("control"));
@@ -122,11 +120,15 @@ pub(in crate::probability_certificate) fn preflight(
         return Err(Stop::Malformed("accumulator"));
     }
     if let Some(threshold) = threshold.filter(|_| expected_activation) {
-        if !completed(filament_exact::order_numbers(
-            OrderingOperator::LessOrEqual,
-            OrderedOperands::Rationals(&amount, threshold),
-            budget.meter(),
-        ))? {
+        if !completed(
+            budget.exec(),
+            filament_exact::order_numbers(
+                OrderingOperator::LessOrEqual,
+                OrderedOperands::Rationals(&amount, threshold),
+                budget.exec().bounds(),
+                budget.exec().storage().budget(),
+            ),
+            )? {
             return Err(Stop::Malformed("accumulator"));
         }
     }
@@ -134,11 +136,8 @@ pub(in crate::probability_certificate) fn preflight(
 }
 
 #[implements("FR-196-AC-9")]
-fn count(node: NodeRef<'_>, budget: &mut dyn ModelRestoreBudget) -> Result<u64, Stop> {
+fn count(node: NodeRef<'_>) -> Result<u64, Stop> {
     let value = text(node)?;
-    budget
-        .work(u64::try_from(value.len()).map_err(|_| Stop::Key(ModelKeyError::SizeOverflow))?)
-        .map_err(|_| Stop::Key(ModelKeyError::Denied))?;
     canonical_integer(value)?;
     value.parse().map_err(|_| Stop::Malformed("control"))
 }
@@ -187,16 +186,13 @@ fn fraction_fields(
     budget: &mut dyn ModelRestoreBudget,
 ) -> Result<(MonitorState, Accumulator), Stop> {
     budget
-        .work(1)
-        .map_err(|_| Stop::Key(ModelKeyError::Denied))?;
-    budget
         .reserve(16 * std::mem::size_of::<NodeRef<'_>>())
         .map_err(|_| Stop::Key(ModelKeyError::Denied))?;
     let [tag, remaining, phase] = parts::<3>(control)?;
     if text(tag)? != "fraction" {
         return Err(Stop::Malformed("control"));
     }
-    let remaining = count(remaining, budget)?;
+    let remaining = count(remaining)?;
     let positions = window
         .map(|window| window.checked_add(1).ok_or(Stop::Malformed("control")))
         .transpose()?;
@@ -220,8 +216,8 @@ fn fraction_fields(
             if text(tag)? != "count-fraction" {
                 return Err(Stop::Malformed("control"));
             }
-            let true_count = self::count(truths, budget)?;
-            let position_count = self::count(count, budget)?;
+            let true_count = self::count(truths)?;
+            let position_count = self::count(count)?;
             if true_count > position_count
                 || positions.is_some_and(|positions| {
                     position_count.checked_add(remaining) != Some(positions)
@@ -243,11 +239,15 @@ fn fraction_fields(
             let total_sum = rational(total, max_bytes, budget)?;
             let zero = Rational::from_integer(Integer::zero());
             for (left, right) in [(&zero, &true_sum), (&true_sum, &total_sum)] {
-                if !completed(filament_exact::order_numbers(
-                    OrderingOperator::LessOrEqual,
-                    OrderedOperands::Rationals(left, right),
-                    budget.meter(),
-                ))? {
+                if !completed(
+                    budget.exec(),
+                    filament_exact::order_numbers(
+                        OrderingOperator::LessOrEqual,
+                        OrderedOperands::Rationals(left, right),
+                        budget.exec().bounds(),
+                        budget.exec().storage().budget(),
+                    ),
+                    )? {
                     return Err(Stop::Malformed("control"));
                 }
             }
@@ -287,23 +287,19 @@ fn text(node: NodeRef<'_>) -> Result<&str, Stop> {
     }
 }
 
-fn completed<T>(outcome: Outcome<T>) -> Result<T, Stop> {
+fn completed<T>(exec: &Exec<'_>, outcome: Outcome<T>) -> Result<T, Stop> {
     match outcome {
         Outcome::Completed(value) => Ok(value),
-        Outcome::Incomplete(error) => Err(Stop::Accounting(Box::new(error))),
-        Outcome::Undefined(_) | Outcome::Refused(_) => Err(Stop::Malformed("accumulator")),
+        Outcome::Stopped(stop) => match exec.stop_record(stop) {
+            Ok(record) => Err(Stop::Stopped(record)),
+            Err(_) => Err(Stop::Malformed("accumulator")),
+        },
     }
 }
 
 #[implements("FR-196-AC-9")]
 fn integer(node: NodeRef<'_>, budget: &mut dyn ModelRestoreBudget) -> Result<Integer, Stop> {
     let text = text(node)?;
-    budget
-        .work(
-            u64::try_from(text.len().saturating_mul(text.len()))
-                .map_err(|_| Stop::Key(ModelKeyError::SizeOverflow))?,
-        )
-        .map_err(|_| Stop::Key(ModelKeyError::Denied))?;
     budget
         .reserve(text.len().saturating_mul(4))
         .map_err(|_| Stop::Key(ModelKeyError::Denied))?;
@@ -326,11 +322,15 @@ fn rational(
     let original_denominator = text(denominator)?;
     let numerator = Rational::from_integer(integer(numerator, budget)?);
     let denominator = Rational::from_integer(integer(denominator, budget)?);
-    let value = completed(filament_exact::evaluate_rational_arithmetic(
-        RationalArithmetic::Divide(&numerator, &denominator),
-        None,
-        budget.meter(),
-    ))?;
+    let value = completed(
+        budget.exec(),
+        filament_exact::evaluate_rational_arithmetic(
+            RationalArithmetic::Divide(&numerator, &denominator),
+            None,
+            budget.exec().bounds(),
+            budget.exec().storage().budget(),
+        ),
+        )?;
     for (value, original) in [
         (value.numerator(), original_numerator),
         (value.denominator(), original_denominator),
@@ -338,12 +338,6 @@ fn rational(
         let canonical =
             fsl_foundation::scalar_wire::integer_text(value, max_bytes, Some(&mut *budget))
                 .map_err(super::key::encoding_error)?;
-        budget
-            .work(
-                u64::try_from(original.len())
-                    .map_err(|_| Stop::Key(ModelKeyError::SizeOverflow))?,
-            )
-            .map_err(|_| Stop::Key(ModelKeyError::Denied))?;
         if canonical != original {
             return Err(Stop::Malformed("accumulator"));
         }

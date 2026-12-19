@@ -15,7 +15,7 @@ use fsl_semantics::check::{CheckedHybridClaim, CheckedHybridModel, HybridClock, 
 use ix_trace_rs::implements;
 
 use super::{
-    ExactInterval, HybridCounterexampleKind, HybridReplayMeter, HybridReplayRefusal, HybridTrace,
+    ExactInterval, HybridCounterexampleKind, HybridReplayRefusal, HybridTrace, HybridVisits,
 };
 use fsl_replay_base::proof_result::bound_dimension::BoundDimension;
 
@@ -187,8 +187,9 @@ pub(super) fn step_pointer(k: usize) -> String {
 ///
 /// `coverage` is the `bounded-solver` proof's `horizon`, `jumps` and
 /// `exhaustive` for a flowpipe; `trace` is the trace a witness accompanies.
-/// Each evaluation of one expression over one box is charged to `meter`; a
-/// check it stops is `Rejected { rule: work-limit }`.
+/// Each evaluation of one expression over one box is one visit of `visits`; a
+/// check its visit bound stops is `Rejected { rule: work-limit }`; a cancel or
+/// deadline stop is the refusal.
 ///
 /// # Errors
 ///
@@ -200,14 +201,14 @@ pub fn check_certificate(
     certificate: &HybridCertificate,
     coverage: Option<&ProofCoverage>,
     trace: Option<&HybridTrace>,
-    meter: &mut HybridReplayMeter,
+    visits: &HybridVisits<'_, '_>,
 ) -> Result<CertificateOutcome, HybridReplayRefusal> {
     check_certificate_for(
         super::HybridInput::source(graph, claim)?,
         certificate,
         coverage,
         trace,
-        meter,
+        visits,
     )
 }
 
@@ -222,19 +223,19 @@ pub enum ProbeOutcome {
 }
 
 /// Check a submitted certificate over the originally selected hybrid input.
-/// The check owns its expansion, evaluation, work meter and initial containment.
+/// The check owns its expansion, evaluation, visit count and initial containment.
 #[implements("FR-751-AC-1", "FR-751-AC-8")]
 pub fn check_certificate_for(
     input: super::HybridInput<'_>,
     certificate: &HybridCertificate,
     coverage: Option<&ProofCoverage>,
     trace: Option<&HybridTrace>,
-    meter: &mut HybridReplayMeter,
+    visits: &HybridVisits<'_, '_>,
 ) -> Result<CertificateOutcome, HybridReplayRefusal> {
-    meter.check_cancel()?;
+    visits.poll()?;
     let model = input.model();
     let claim = input.claim();
-    let mut machine = Machine::with_functions(input.functions(), meter);
+    let mut machine = Machine::with_functions(input.functions(), visits);
     let mx = match machine.expand_model(model) {
         Ok(mx) => mx,
         Err(Stop::WorkLimit) => {

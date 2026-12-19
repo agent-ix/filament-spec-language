@@ -39,9 +39,9 @@ impl<'a, 's, 'c, 'm, 'r, E> WireResources<'a, 's, 'c, 'm, 'r, E> {
         }
     }
 
-    pub(crate) fn work(&mut self, pointer: &str, units: usize) -> Result<(), E> {
+    pub(crate) fn poll(&mut self, pointer: &str) -> Result<(), E> {
         if let Some(r) = self.references.as_deref_mut() {
-            r.resource_suffix(pointer, |r| r.resource_work(units))
+            r.resource_suffix(pointer, |r| r.resource_poll())
                 .map_err(self.stop)?;
         }
         Ok(())
@@ -72,22 +72,6 @@ impl<'a, 's, 'c, 'm, 'r, E> WireResources<'a, 's, 'c, 'm, 'r, E> {
             })
     }
 
-    pub(crate) fn size_add(
-        &mut self,
-        left: usize,
-        right: usize,
-        pointer: &str,
-    ) -> Result<usize, E> {
-        left.checked_add(right)
-            .ok_or_else(|| match self.references.as_deref_mut() {
-                Some(r) => (self.stop)(r.resource_overflow()),
-                None => (self.shape)(TaskProductShapeRefusal {
-                    pointer: pointer.to_owned(),
-                    reason: TaskProductShapeReason::NotCanonical,
-                }),
-            })
-    }
-
     pub(crate) fn integer_equal(
         &mut self,
         left: Option<&Integer>,
@@ -103,18 +87,18 @@ impl<'a, 's, 'c, 'm, 'r, E> WireResources<'a, 's, 'c, 'm, 'r, E> {
                 None => Ok(left == right),
             },
             (None, None) => {
-                self.work(pointer, 1)?;
+                self.poll(pointer)?;
                 Ok(true)
             }
             _ => {
-                self.work(pointer, 1)?;
+                self.poll(pointer)?;
                 Ok(false)
             }
         }
     }
 
     pub(crate) fn copy_slice<T: Copy>(&mut self, values: &[T], pointer: &str) -> Result<Vec<T>, E> {
-        self.work(pointer, values.len())?;
+        self.poll(pointer)?;
         let mut out = self.vec(values.len(), pointer)?;
         out.extend_from_slice(values);
         Ok(out)
@@ -228,20 +212,17 @@ impl<'a, 's, 'c, 'm, 'r, E> WireResources<'a, 's, 'c, 'm, 'r, E> {
         required: &[&str],
         optional: &[&str],
     ) -> Result<&'v Map<String, Value>, E> {
-        self.work(pointer, 1)?;
+        self.poll(pointer)?;
         if let Some(map) = value.as_object() {
-            let fields = self.size_add(required.len(), optional.len(), pointer)?;
-            for name in map.keys() {
-                let work = self.size_mul(name.len(), fields, pointer)?;
-                self.work(pointer, work)?;
+            for _ in map.keys() {
+                self.poll(pointer)?;
             }
-            self.work(pointer, required.len())?;
         }
         super::object(value, pointer, required, optional).map_err(self.shape)
     }
 
     pub(crate) fn array<'v>(&mut self, value: &'v Value, pointer: &str) -> Result<&'v [Value], E> {
-        self.work(pointer, 1)?;
+        self.poll(pointer)?;
         super::array(value, pointer).map_err(self.shape)
     }
 
@@ -264,7 +245,7 @@ impl<'a, 's, 'c, 'm, 'r, E> WireResources<'a, 's, 'c, 'm, 'r, E> {
     }
 
     pub(crate) fn read_text(&mut self, value: &Value, pointer: &str) -> Result<String, E> {
-        self.work(pointer, 1)?;
+        self.poll(pointer)?;
         let text = value.as_str().ok_or_else(|| {
             (self.shape)(TaskProductShapeRefusal {
                 pointer: pointer.to_owned(),
@@ -281,7 +262,7 @@ impl<'a, 's, 'c, 'm, 'r, E> WireResources<'a, 's, 'c, 'm, 'r, E> {
     }
 
     pub(crate) fn count(&mut self, value: &Value, pointer: &str) -> Result<u64, E> {
-        self.work(pointer, 1)?;
+        self.poll(pointer)?;
         super::count(value, pointer).map_err(self.shape)
     }
 
@@ -292,7 +273,7 @@ impl<'a, 's, 'c, 'm, 'r, E> WireResources<'a, 's, 'c, 'm, 'r, E> {
         let shape = self.shape;
         let result = r
             .resource_suffix(pointer, |r| {
-                r.resource_work(1)?;
+                r.resource_poll()?;
                 let Some(text) = value.as_str() else {
                     return Ok(None);
                 };
@@ -473,7 +454,7 @@ impl<'a, 's, 'c, 'm, 'r, E> WireResources<'a, 's, 'c, 'm, 'r, E> {
         pointer: &str,
     ) -> Result<(), E> {
         let at = self.child(pointer, name)?;
-        self.work(&at, 1)?;
+        self.poll(&at)?;
         self.put(map, name, Value::from(value), &at)
     }
 
@@ -483,10 +464,10 @@ impl<'a, 's, 'c, 'm, 'r, E> WireResources<'a, 's, 'c, 'm, 'r, E> {
         pointer: &str,
         values: &[(&str, T)],
     ) -> Result<T, E> {
-        self.work(pointer, 1)?;
+        self.poll(pointer)?;
         if let Some(text) = value.as_str() {
-            for (name, _) in values {
-                self.work(pointer, text.len().max(name.len()))?;
+            for _ in values {
+                self.poll(pointer)?;
             }
         }
         super::enumerated(value, pointer, values).map_err(self.shape)
@@ -511,7 +492,7 @@ impl<'a, 's, 'c, 'm, 'r, E> WireResources<'a, 's, 'c, 'm, 'r, E> {
             });
         }
         if let Some(r) = self.references.as_deref_mut() {
-            r.resource_work(count.0).map_err(self.stop)?;
+            r.resource_poll().map_err(self.stop)?;
             r.resource_reserve(count.0).map_err(self.stop)?;
             let mut text = String::new();
             text.try_reserve_exact(count.0)

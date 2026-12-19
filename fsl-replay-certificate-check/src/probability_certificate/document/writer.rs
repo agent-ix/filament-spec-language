@@ -11,23 +11,23 @@ use ix_trace_rs::implements;
 pub(super) struct Admission<'a> {
     used: u64,
     bound: u64,
-    cancel: &'a Cancel,
+    exec: &'a Exec<'a>,
     stopped: Option<ProbabilityDocumentError>,
 }
 
 impl<'a> Admission<'a> {
-    pub(super) fn new(bound: u64, cancel: &'a Cancel) -> Self {
+    pub(super) fn new(bound: u64, exec: &'a Exec<'a>) -> Self {
         Self {
             used: 0,
             bound,
-            cancel,
+            exec,
             stopped: None,
         }
     }
-    pub(super) fn with_used(bound: u64, cancel: &'a Cancel, used: u64) -> Self {
+    pub(super) fn with_used(bound: u64, exec: &'a Exec<'a>, used: u64) -> Self {
         Self {
             used,
-            ..Self::new(bound, cancel)
+            ..Self::new(bound, exec)
         }
     }
     pub(super) fn used(&self) -> u64 {
@@ -37,7 +37,7 @@ impl<'a> Admission<'a> {
         self.stopped.take()
     }
     pub(super) fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
-        if let Err(error) = poll(self.cancel) {
+        if let Err(error) = poll(self.exec) {
             self.stopped = Some(error);
             return Err(ReservationDenied);
         }
@@ -74,17 +74,17 @@ struct Events<'a> {
 
 pub(super) struct Text<'a> {
     limits: ProbabilityDocumentLimits,
-    cancel: &'a Cancel,
+    exec: &'a Exec<'a>,
     stopped: RefCell<Option<ProbabilityDocumentError>>,
     #[cfg(test)]
     texts: std::cell::Cell<usize>,
 }
 
 impl<'a> Text<'a> {
-    pub(super) fn new(limits: ProbabilityDocumentLimits, cancel: &'a Cancel) -> Self {
+    pub(super) fn new(limits: ProbabilityDocumentLimits, exec: &'a Exec<'a>) -> Self {
         Self {
             limits,
-            cancel,
+            exec,
             stopped: RefCell::new(None),
             #[cfg(test)]
             texts: std::cell::Cell::new(0),
@@ -93,15 +93,15 @@ impl<'a> Text<'a> {
     pub(super) fn limits(&self) -> ProbabilityDocumentLimits {
         self.limits
     }
-    pub(super) fn cancel(&self) -> &'a Cancel {
-        self.cancel
+    pub(super) fn exec(&self) -> &'a Exec<'a> {
+        self.exec
     }
     pub(super) fn take_stop(&self) -> Option<ProbabilityDocumentError> {
         self.stopped.borrow_mut().take()
     }
 
     pub(super) fn poll(&self) -> Result<(), Error> {
-        poll(self.cancel).map_err(|error| {
+        poll(self.exec).map_err(|error| {
             *self.stopped.borrow_mut() = Some(error);
             Error::ReservationDenied { requested: 0 }
         })
@@ -539,25 +539,25 @@ impl Encode for Events<'_> {
 fn encode(
     document: &ProbabilityCertificateDocument,
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<Vec<u8>, ProbabilityDocumentError> {
-    encode_profile(document, limits, cancel, false)
+    encode_profile(document, limits, exec, false)
 }
 
 pub(super) fn encode_profile(
     document: &ProbabilityCertificateDocument,
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
     cyclic_mdp: bool,
 ) -> Result<Vec<u8>, ProbabilityDocumentError> {
-    encode_fair_profile(document, limits, cancel, cyclic_mdp, false, &[], &[])
+    encode_fair_profile(document, limits, exec, cyclic_mdp, false, &[], &[])
 }
 
 #[implements("FR-877-AC-14", "FR-877-AC-18")]
 pub(super) fn encode_fair_profile(
     document: &ProbabilityCertificateDocument,
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
     cyclic_mdp: bool,
     fair_mdp: bool,
     fairness: &[super::fairness::Record],
@@ -567,7 +567,7 @@ pub(super) fn encode_fair_profile(
         RoleProfileContext {
             document,
             limits,
-            cancel,
+            exec,
             role: CertificateRole::Claim,
         },
         RoleProfileOptions {
@@ -587,7 +587,7 @@ fn encode_role_profile(
     let RoleProfileContext {
         document,
         limits,
-        cancel,
+        exec,
         role,
     } = context;
     let RoleProfileOptions {
@@ -596,7 +596,7 @@ fn encode_role_profile(
         fairness,
         positive_infinity_values,
     } = options;
-    poll(cancel)?;
+    poll(exec)?;
     if document.event.is_none() && !document.failures.is_empty() {
         return Err(ProbabilityDocumentError::Malformed);
     }
@@ -650,7 +650,7 @@ fn encode_role_profile(
         role,
         text: Text {
             limits,
-            cancel,
+            exec,
             stopped: RefCell::new(None),
             #[cfg(test)]
             texts: std::cell::Cell::new(0),
@@ -662,7 +662,7 @@ fn encode_role_profile(
 struct RoleProfileContext<'a> {
     document: &'a ProbabilityCertificateDocument,
     limits: ProbabilityDocumentLimits,
-    cancel: &'a Cancel,
+    exec: &'a Exec<'a>,
     role: CertificateRole,
 }
 
@@ -675,11 +675,11 @@ struct RoleProfileOptions<'a> {
 
 fn encode_events(events: &Events<'_>) -> Result<Vec<u8>, ProbabilityDocumentError> {
     let limits = events.text.limits;
-    let cancel = events.text.cancel;
+    let exec = events.text.exec;
     let admission = RefCell::new(Admission {
         used: 0,
         bound: limits.storage_bytes,
-        cancel,
+        exec,
         stopped: None,
     });
     let result = encode_reserved(events, limits.bytes, &admission);
@@ -710,10 +710,10 @@ pub(super) fn encode_reserved(
 pub(super) fn write(
     document: &ProbabilityCertificateDocument,
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<Vec<u8>, ProbabilityDocumentError> {
-    let bytes = encode(document, limits, cancel)?;
-    read_probability_certificate(&bytes, limits, cancel)?;
+    let bytes = encode(document, limits, exec)?;
+    read_probability_certificate(&bytes, limits, exec)?;
     Ok(bytes)
 }
 
@@ -721,7 +721,7 @@ pub(super) fn write(
 pub(super) fn write_elapsed_quantile_subsystem(
     document: &ProbabilityCertificateDocument,
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<Vec<u8>, ProbabilityDocumentError> {
     if !document
         .timed
@@ -737,7 +737,7 @@ pub(super) fn write_elapsed_quantile_subsystem(
         RoleProfileContext {
             document,
             limits,
-            cancel,
+            exec,
             role: CertificateRole::Counterpart,
         },
         RoleProfileOptions {
@@ -747,7 +747,7 @@ pub(super) fn write_elapsed_quantile_subsystem(
             positive_infinity_values: &[],
         },
     )?;
-    read_probability_certificate(&bytes, limits, cancel)?;
+    read_probability_certificate(&bytes, limits, exec)?;
     Ok(bytes)
 }
 
@@ -765,7 +765,8 @@ mod tests {
         document.values[0].state = key.clone();
         document.ranking[0].0 = key.clone();
 
-        let cancel = Cancel::new();
+        let cancel_root = crate::exec_fixture::Root::new();
+        let exec = cancel_root.exec();
         let generous = super::super::tests::limits();
         let expected_events = Events {
             document: &document,
@@ -774,7 +775,7 @@ mod tests {
             cyclic_mdp: false,
             fair_mdp: false,
             fairness: &[],
-            text: Text::new(generous, &cancel),
+            text: Text::new(generous, &exec),
         };
         let expected = filament_canonical::to_vec(
             &expected_events,
@@ -799,7 +800,7 @@ mod tests {
             cyclic_mdp: false,
             fair_mdp: false,
             fairness: &[],
-            text: Text::new(limits, &cancel),
+            text: Text::new(limits, &exec),
         };
         let actual = encode_events(&streamed_events).unwrap();
 
@@ -811,7 +812,8 @@ mod tests {
     fn bounded_kernel_decimal_output_is_admitted_before_retaining_transport_text() {
         let document = super::super::tests::document();
         let integer = Integer::power_of_ten(10_000);
-        let cancel = Cancel::new();
+        let cancel_root = crate::exec_fixture::Root::new();
+        let exec = cancel_root.exec();
         for (bytes, storage_bytes) in [(3, 1_000_000), (1_000_000, 0)] {
             let events = Events {
                 document: &document,
@@ -827,7 +829,7 @@ mod tests {
                         scalar_bits: 100_000,
                         ..super::super::tests::limits()
                     },
-                    cancel: &cancel,
+                    exec: &exec,
                     stopped: RefCell::new(None),
                     texts: std::cell::Cell::new(0),
                 },
@@ -835,7 +837,7 @@ mod tests {
             let admission = RefCell::new(Admission {
                 used: 0,
                 bound: storage_bytes,
-                cancel: &cancel,
+                exec: &exec,
                 stopped: None,
             });
             let mut output = Vec::new();
@@ -880,17 +882,18 @@ mod tests {
                 })
             }
         }
-        let cancel = Cancel::new();
+        let cancel_root = crate::exec_fixture::Root::new();
+        let exec = cancel_root.exec();
         let limits = super::super::tests::limits();
         let integer = Integer::from(42_u64);
-        let text = Text::new(limits, &cancel);
+        let text = Text::new(limits, &exec);
         let mut output = Vec::new();
         let mut writer = Writer::new(&mut output, filament_canonical::Limits::new(limits.bytes));
         text.integer(&integer, &mut writer).unwrap();
         assert_eq!(text.texts.get(), 1, "admitted decimal text was retained");
         assert_eq!(output, br#""42""#);
 
-        let text = Text::new(limits, &cancel);
+        let text = Text::new(limits, &exec);
         let calls = std::cell::Cell::new(0);
         let mut sink = RefusingSink(&calls);
         let mut writer = Writer::new(&mut sink, filament_canonical::Limits::new(limits.bytes));
@@ -913,7 +916,8 @@ mod tests {
         document.targets = vec![key.clone()];
         document.values[0].state = key.clone();
         document.ranking[0].0 = key.clone();
-        let cancel = Cancel::new();
+        let cancel_root = crate::exec_fixture::Root::new();
+        let exec = cancel_root.exec();
         let generous = super::super::tests::limits();
         let encoded_key = base64::encoded_len(key.as_bytes().len(), false).unwrap() as u64;
         // Refuse an array's second key before encoding it even when only its
@@ -931,7 +935,7 @@ mod tests {
                     bytes: cap,
                     ..generous
                 },
-                cancel: &cancel,
+                exec: &exec,
                 stopped: RefCell::new(None),
                 texts: std::cell::Cell::new(0),
             },
@@ -975,7 +979,7 @@ mod tests {
                         storage_bytes,
                         ..generous
                     },
-                    cancel: &cancel,
+                    exec: &exec,
                     stopped: RefCell::new(None),
                     texts: std::cell::Cell::new(0),
                 },
@@ -991,14 +995,14 @@ mod tests {
                 "no base64 or decimal text was materialized before admission: {error:?}"
             );
         }
-        let expected = write(&document, generous, &cancel).unwrap();
+        let expected = write(&document, generous, &exec).unwrap();
         let mut exact = ProbabilityDocumentLimits {
             bytes: expected.len() as u64,
             storage_bytes: 0,
             ..generous
         };
         loop {
-            match write(&document, exact, &cancel) {
+            match write(&document, exact, &exec) {
                 Err(ProbabilityDocumentError::Limit {
                     limit: ProbabilityDocumentLimit::StorageBytes,
                     actual,
@@ -1020,7 +1024,7 @@ mod tests {
                     bytes: exact.bytes - 1,
                     ..exact
                 },
-                &cancel
+                &exec
             ),
             Err(ProbabilityDocumentError::Limit {
                 limit: ProbabilityDocumentLimit::Bytes,
@@ -1034,7 +1038,7 @@ mod tests {
                     storage_bytes: exact.storage_bytes - 1,
                     ..exact
                 },
-                &cancel
+                &exec
             ),
             Err(ProbabilityDocumentError::Limit {
                 limit: ProbabilityDocumentLimit::StorageBytes,

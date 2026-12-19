@@ -24,10 +24,9 @@ pub(in crate::probability_certificate) fn replay_undefined_owned(
     item: &ObligationIdentity,
     witness: &ProbabilityUndefinedWitness,
     limits: &ExactProbLimits,
-    cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
+    exec: &Exec<'_>,
 ) -> Result<ProbabilityWitnessReplay, ProbabilityWitnessError> {
-    poll_cancel(cancel)?;
+    poll_cancel(exec)?;
     let evidence = &witness.path;
     if evidence.subsystem.is_some() {
         return Err(ProbabilityWitnessError::Refused);
@@ -35,7 +34,7 @@ pub(in crate::probability_certificate) fn replay_undefined_owned(
     if item != &evidence.item {
         return Err(ProbabilityWitnessError::Refused);
     }
-    let claim = bind_claim(claims, item, cancel)?;
+    let claim = bind_claim(claims, item, exec)?;
     if evidence.instance.is_some() {
         if !claim.activation().is_each() {
             return Err(ProbabilityWitnessError::Refused);
@@ -46,27 +45,26 @@ pub(in crate::probability_certificate) fn replay_undefined_owned(
             TimedSystem::for_subject(system, claim.subject()),
             Err(TimedSubjectRefusal::NoTimedModel { .. })
         ) {
-            return super::super::document::replay_on_each_undefined_witness_with_work_scope(
+            return super::super::document::replay_on_each_undefined_witness(
                 system,
                 claims,
                 item,
                 witness,
-                ProbabilityDocumentLimits::for_exact(limits, system.meter_limits()),
+                ProbabilityDocumentLimits::for_exact(limits),
                 limits.max_witness_paths,
-                cancel,
-                work,
+                exec,
             )
             .map_err(Into::into);
         }
     }
     if super::undefined_timed::is_timed_key(&witness.product_state) {
-        return super::undefined_timed::replay(system, claim, witness, limits, cancel, work);
+        return super::undefined_timed::replay(system, claim, witness, limits, exec);
     }
     if evidence.instance.is_some() {
         return Err(ProbabilityWitnessError::Refused);
     }
     if fsl_semantics::check::claim_bounded_measure(claim) {
-        return super::measure::replay_undefined(system, claim, witness, limits, cancel, work);
+        return super::measure::replay_undefined(system, claim, witness, limits, exec);
     }
     if !matches!(
         TimedSystem::for_subject(system, claim.subject()),
@@ -123,21 +121,15 @@ pub(in crate::probability_certificate) fn replay_undefined_owned(
     };
     let mut control: Option<Handle> = None;
     let mut storage = 0;
-    let mut meter = work
-        .map_or_else(
-            || filament_exact::Meter::new(system.meter_limits()),
-            |scope| scope.meter(),
-        )
-        .with_cancel(cancel.clone());
     let deterministic = super::deterministic_scheduler_rows(&evidence.scheduler)?;
-    let scheduler = step::scheduler(&deterministic, limits, &mut meter, &mut storage, cancel)?;
+    let scheduler = step::scheduler(&deterministic, limits, &mut storage, exec)?;
     let mut transition_count = 0;
     let initials = system.try_initial()?;
     let [initial] = initials.as_slice() else {
         return Err(ExactProbabilityGraphError::UnsupportedInitial.into());
     };
-    if key_of(system, reference, initial, limits, cancel)?
-        != key_of(system, reference, &evidence.initial, limits, cancel)?
+    if key_of(system, reference, initial, limits, exec)?
+        != key_of(system, reference, &evidence.initial, limits, exec)?
         || initial.anchor() != evidence.initial.anchor()
         || initial.reached_by() != evidence.initial.reached_by()
     {
@@ -152,7 +144,7 @@ pub(in crate::probability_certificate) fn replay_undefined_owned(
     // read there and the decided control is carried unchanged.
     let mut swept = false;
     for position in 0..=path.steps.len() {
-        bounded::visit(&mut meter, cancel)?;
+        bounded::visit(exec)?;
         if let (Some(monitor), Some(control), false) = (monitor.as_ref(), control, swept) {
             if !matches!(monitor.state(control).map_err(bounded::monitor_error)?, Verdict::Open { remaining } if remaining > 0)
             {
@@ -172,10 +164,10 @@ pub(in crate::probability_certificate) fn replay_undefined_owned(
                     None => monitor.unread_key(),
                 }
                 .map_err(bounded::monitor_error)?;
-                model_product_key(reference, &raw, Some(&key), limits.document, cancel)
+                model_product_key(reference, &raw, Some(&key), limits.document, exec)
                     .map_err(bounded::document_error)?
             }
-            None => key_of(system, reference, &state, limits, cancel)?,
+            None => key_of(system, reference, &state, limits, exec)?,
         };
         let mut truths = Vec::new();
         if !swept {
@@ -237,9 +229,9 @@ pub(in crate::probability_certificate) fn replay_undefined_owned(
                 .map(|(p, _)| (*p, reference))
                 .collect::<Vec<_>>();
             let readings = system
-                .state_predicates_with_cancel(&state, &inputs, cancel)
-                .map_err(|stop| cancelled_expansion(stop, cancel))?;
-            poll_cancel(cancel)?;
+                .state_predicates_with_cancel(&state, &inputs, exec.bounds().cancel())
+                .map_err(|stop| cancelled_expansion(stop, exec))?;
+            poll_cancel(exec)?;
             for ((_, locus), reading) in predicates.iter().zip(readings) {
                 match reading {
                     PredicateReading::True => truths.push(true),
@@ -284,7 +276,7 @@ pub(in crate::probability_certificate) fn replay_undefined_owned(
                             mass: Some(mass),
                             undefined: Some(Box::new(witness.clone())),
                         };
-                        poll_cancel(cancel)?;
+                        poll_cancel(exec)?;
                         return Ok(ProbabilityWitnessReplay::Reproduced(Box::new(token)));
                     }
                 }
@@ -302,7 +294,7 @@ pub(in crate::probability_certificate) fn replay_undefined_owned(
                     .decision_key(accepted)
                     .map_err(bounded::monitor_error)?;
                 (
-                    model_product_key(reference, &raw, Some(&decision), limits.document, cancel)
+                    model_product_key(reference, &raw, Some(&decision), limits.document, exec)
                         .map_err(bounded::document_error)?,
                     true,
                 )
@@ -317,7 +309,7 @@ pub(in crate::probability_certificate) fn replay_undefined_owned(
                 control = Some(next);
                 let key = monitor.key(next).map_err(bounded::monitor_error)?;
                 (
-                    model_product_key(reference, &raw, Some(&key), limits.document, cancel)
+                    model_product_key(reference, &raw, Some(&key), limits.document, exec)
                         .map_err(bounded::document_error)?,
                     !matches!(
                         monitor.state(next).map_err(bounded::monitor_error)?,
@@ -374,7 +366,7 @@ pub(in crate::probability_certificate) fn replay_undefined_owned(
                         mass,
                         scheduler_unused: scheduler.keys().any(|key| !used.contains(*key)),
                     },
-                    cancel,
+                    exec,
                     (&mut storage, limits),
                 );
             }
@@ -412,7 +404,7 @@ pub(in crate::probability_certificate) fn replay_undefined_owned(
             return Err(ProbabilityWitnessError::Refused);
         }
         used.insert(key);
-        let expected = key_of(system, reference, &step.post, limits, cancel)?;
+        let expected = key_of(system, reference, &step.post, limits, exec)?;
         let selected = step.resolved.as_ref().unwrap_or(&expected);
         let (probability, post, ()) = step::replay(
             system,
@@ -420,12 +412,11 @@ pub(in crate::probability_certificate) fn replay_undefined_owned(
             workload,
             step,
             limits,
-            &mut meter,
             &mut storage,
             &mut transition_count,
-            cancel,
+            exec,
             step::ActionRefusal::UnsupportedDraw,
-            |post, _, _, storage| {
+            |post, _, storage| {
                 let candidate = if let Some(monitor) = monitor.as_ref() {
                     let monitor_key = if swept {
                         let Some(control) = control else {
@@ -453,23 +444,22 @@ pub(in crate::probability_certificate) fn replay_undefined_owned(
                             filament_semantic_value::identity_limits::IdentityLimits::default(),
                         )
                         .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;
-                    model_product_key(reference, &raw, Some(&monitor_key), limits.document, cancel)
+                    model_product_key(reference, &raw, Some(&monitor_key), limits.document, exec)
                         .map_err(bounded::document_error)?
                 } else {
-                    key_of(system, reference, post, limits, cancel)?
+                    key_of(system, reference, post, limits, exec)?
                 };
                 let matches = if step.resolved.is_some() {
-                    step::same_product_key(selected, &candidate, limits, cancel, storage)?
+                    step::same_product_key(selected, &candidate, limits, exec, storage)?
                 } else {
-                    step::same_model_state(selected, &candidate, limits, storage, cancel)?
+                    step::same_model_state(selected, &candidate, limits, storage, exec)?
                 };
                 Ok(matches.then_some(()))
             },
         )?;
         mass = bounded::arithmetic(
             filament_exact::RationalArithmetic::Multiply(&mass, &probability),
-            &mut meter,
-            cancel,
+            exec,
         )?;
         check_bits(&mass, limits.max_rational_bits)?;
         state = post;
@@ -499,13 +489,13 @@ fn contract_witness(
     state_key: fsl_eval::simulation::StateKey,
     product: &ProbabilityProductKey,
     carried: ContractWitness<'_>,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
     (storage, limits): (&mut u64, &ExactProbLimits),
 ) -> Result<ProbabilityWitnessReplay, ProbabilityWitnessError> {
     let expansion = system
-        .actions_with_cancel(state, cancel)
-        .map_err(|stop| cancelled_expansion(stop, cancel))?;
-    poll_cancel(cancel)?;
+        .actions_with_cancel(state, exec.bounds().cancel())
+        .map_err(|stop| cancelled_expansion(stop, exec))?;
+    poll_cancel(exec)?;
     let Err(undecided) = expansion else {
         return Ok(ProbabilityWitnessReplay::Parity);
     };

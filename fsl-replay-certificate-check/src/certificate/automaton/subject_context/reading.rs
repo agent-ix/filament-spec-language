@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Checker-owned retained-clause lookup before temporal instancing.
 
-use filament_exact::{Cancel, NodeKey};
+use filament_exact::NodeKey;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::simulation::model::ModelSimulationRequest;
 use fsl_foundation::diagnostic::StageFailure;
+use fsl_foundation::exec::Exec;
 use fsl_package_base::{
     AnalysisEmission, EmissionGraph, EmissionIdentityKind, EmitRefusal, PackageProvision,
     TemporalClockSelection,
@@ -29,9 +30,10 @@ pub(crate) fn over_for_run(
     clause: &OwnClause<'_>,
     claim: &OccurrenceKey,
     selections: &[TemporalClockSelection],
-    cancel: &Cancel,
+    exec: &Exec<'_>,
     provision: Option<&PackageProvision>,
 ) -> Result<(Option<NodeKey>, Vec<Option<NodeKey>>), ClauseRootRefusal> {
+    let cancel = exec.bounds().cancel();
     let package = match package {
         SubjectPackage::Source { package, .. } => package,
         SubjectPackage::Package(owner) => {

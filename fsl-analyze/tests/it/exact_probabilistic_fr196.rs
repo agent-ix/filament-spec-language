@@ -4,6 +4,7 @@
 use base64::Engine as _;
 use filament_exact::Cancel;
 use fsl_analyze::analyze::claim_identity;
+use fsl_analyze::test_context::TestRoot;
 use fsl_analyze::exact_probabilistic::{build_product, ProbBuild, ProductRefusal, ProductStop};
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_replay::{
@@ -290,7 +291,6 @@ fn conditional_workload_has_literal_three_fifths_value() {
     let item = claim_identity(claim).expect("claim identity");
     let limits = ProbabilityDocumentLimits::for_exact(
         &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
-        fsl_replay::AccountingLimits::default().0,
     );
     let outcome = fsl_analyze::analyze::on_each_outcome(
         &system,
@@ -299,7 +299,7 @@ fn conditional_workload_has_literal_three_fifths_value() {
         limits,
         64,
         &Cancel::new(),
-        &filament_exact::WorkScope::new(limits.accounting),
+        &TestRoot::new().exec(),
     )
     .expect("the finite workload model settles");
     let fsl_analyze::analyze::OnEach::Holds { document } = outcome else {
@@ -378,7 +378,7 @@ fn conditional_workload_has_literal_three_fifths_value() {
         &instance,
         ActivationPhase::Waiting,
         io,
-        &Cancel::new(),
+        &TestRoot::new().exec(),
     )
     .expect("initial key in the on-each waiting phase");
     let expected_state = base64::engine::general_purpose::URL_SAFE_NO_PAD
@@ -405,14 +405,13 @@ fn reset_conditioned_extrema_are_proper_and_checker_verified() {
     let claims = world.package.checked().probabilistic_model().claims();
     let limits = ProbabilityDocumentLimits::for_exact(
         &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
-        fsl_replay::AccountingLimits::default().0,
     );
     let run = |name: &str| {
         let claim = world.claim(name);
         let item = claim_identity(claim).expect("claim identity");
         let outcome = world
             .checker()
-            .on_each_outcome(claims, &item, limits, 64, &Cancel::new())
+            .on_each_outcome(claims, &item, limits, 64, &TestRoot::new().exec())
             .expect("the reset-conditioned optimum is produced");
         let (document, evidence) = match outcome {
             fsl_replay::OnEachOutcome::Holds { document } if name == "Min" => (document, None),
@@ -469,7 +468,7 @@ fn reset_conditioned_extrema_are_proper_and_checker_verified() {
         );
         let checked = world
             .checker()
-            .check_document(claims, &item, &document, limits, &Cancel::new())
+            .check_document(claims, &item, &document, limits, &TestRoot::new().exec())
             .expect("the independent checker reads the optimum");
         if let Some(evidence) = evidence {
             let replay = world.checker().replay_on_each_witness(
@@ -478,7 +477,7 @@ fn reset_conditioned_extrema_are_proper_and_checker_verified() {
                 &evidence,
                 limits,
                 64,
-                &Cancel::new(),
+                &TestRoot::new().exec(),
             );
             assert!(
                 matches!(
@@ -512,14 +511,13 @@ fn active_cycle_post_minimum_and_maximum_are_produced_and_checked() {
     let claims = world.package.checked().probabilistic_model().claims();
     let limits = ProbabilityDocumentLimits::for_exact(
         &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
-        fsl_replay::AccountingLimits::default().0,
     );
     for (name, expected_root) in [("CycleMin", ("0", "1")), ("CycleMax", ("1", "1"))] {
         let claim = world.claim(name);
         let item = claim_identity(claim).expect("claim identity");
         let outcome = world
             .checker()
-            .on_each_outcome(claims, &item, limits, 64, &Cancel::new())
+            .on_each_outcome(claims, &item, limits, 64, &TestRoot::new().exec())
             .expect("the cyclic post optimum is produced");
         let fsl_replay::OnEachOutcome::Fails { evidence } = outcome else {
             panic!("minimum 0 misses >= 1/100; maximum 1 misses <= 99/100");
@@ -595,7 +593,7 @@ fn active_cycle_post_minimum_and_maximum_are_produced_and_checked() {
         assert!(matches!(
             world.checker().check_document(claims, &item, document,
                 limits,
-                &Cancel::new(),
+                &TestRoot::new().exec(),
             )
             .expect("independent checker reads the cyclic post proof"),
             fsl_replay::ExactProbabilityCertificateCheck::Rejected(ref rejection)
@@ -607,7 +605,7 @@ fn active_cycle_post_minimum_and_maximum_are_produced_and_checked() {
             &evidence,
             limits,
             64,
-            &Cancel::new(),
+            &TestRoot::new().exec(),
         );
         assert!(
             matches!(
@@ -638,11 +636,10 @@ fn reset_action_covers_every_state_in_a_waiting_scc() {
     let item = claim_identity(claim).expect("claim identity");
     let limits = ProbabilityDocumentLimits::for_exact(
         &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
-        fsl_replay::AccountingLimits::default().0,
     );
     let fsl_replay::OnEachOutcome::Holds { document } = world
         .checker()
-        .on_each_outcome(claims, &item, limits, 64, &Cancel::new())
+        .on_each_outcome(claims, &item, limits, 64, &TestRoot::new().exec())
         .expect("the proper SCC optimum settles")
     else {
         panic!("the conditioned SCC optimum has a certificate");
@@ -695,7 +692,7 @@ fn reset_action_covers_every_state_in_a_waiting_scc() {
             bytes: limits.bytes,
             storage_bytes: limits.storage_bytes,
         },
-        &Cancel::new(),
+        &TestRoot::new().exec(),
     )
     .expect("root waiting key");
     let root_state = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(root_key.as_bytes());
@@ -741,7 +738,7 @@ fn reset_action_covers_every_state_in_a_waiting_scc() {
     let bytes = serde_json::to_vec(&document).expect("proof re-encodes");
     let checked = world
         .checker()
-        .check_document(claims, &item, &bytes, limits, &Cancel::new())
+        .check_document(claims, &item, &bytes, limits, &TestRoot::new().exec())
         .expect("checker reads the reset policy");
     assert!(
         matches!(
@@ -778,14 +775,13 @@ fn reset_extrema_keep_converged_rows_root_indexed_and_check_each_root() {
     let item = claim_identity(claim).expect("claim identity");
     let limits = ProbabilityDocumentLimits::for_exact(
         &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
-        fsl_replay::AccountingLimits::default().0,
     );
     let mut state_limited = limits;
     state_limited.states = 1;
     assert!(matches!(
         world
             .checker()
-            .on_each_outcome(claims, &item, state_limited, 64, &Cancel::new()),
+            .on_each_outcome(claims, &item, state_limited, 64, &TestRoot::new().exec()),
         Err(fsl_replay::ProbabilityDocumentError::Graph(
             fsl_replay::ExactProbabilityGraphError::LimitReached
         ))
@@ -795,7 +791,7 @@ fn reset_extrema_keep_converged_rows_root_indexed_and_check_each_root() {
     assert!(matches!(
         world
             .checker()
-            .on_each_outcome(claims, &item, storage_limited, 64, &Cancel::new()),
+            .on_each_outcome(claims, &item, storage_limited, 64, &TestRoot::new().exec()),
         Err(fsl_replay::ProbabilityDocumentError::Limit {
             limit: fsl_replay::ProbabilityDocumentLimit::StorageBytes,
             ..
@@ -803,7 +799,7 @@ fn reset_extrema_keep_converged_rows_root_indexed_and_check_each_root() {
     ));
     let fsl_replay::OnEachOutcome::Holds { document } = world
         .checker()
-        .on_each_outcome(claims, &item, limits, 64, &Cancel::new())
+        .on_each_outcome(claims, &item, limits, 64, &TestRoot::new().exec())
         .expect("the two-root reset optimum settles")
     else {
         panic!("the conditioned optimum has a certificate");
@@ -923,7 +919,7 @@ fn reset_extrema_keep_converged_rows_root_indexed_and_check_each_root() {
     let encoded = serde_json::to_vec(&document).expect("proof bytes");
     let checked = world
         .checker()
-        .check_document(claims, &item, &encoded, limits, &Cancel::new())
+        .check_document(claims, &item, &encoded, limits, &TestRoot::new().exec())
         .expect("independent root-index checker");
     assert!(
         matches!(
@@ -972,7 +968,7 @@ fn reset_extrema_keep_converged_rows_root_indexed_and_check_each_root() {
         let missing_root = serde_json::to_vec(&missing_root).expect("mutated proof");
         let result = world
             .checker()
-            .check_document(claims, &item, &missing_root, limits, &Cancel::new())
+            .check_document(claims, &item, &missing_root, limits, &TestRoot::new().exec())
             .expect("missing root is a typed rejection");
         assert!(
             matches!(
@@ -993,7 +989,7 @@ fn reset_extrema_keep_converged_rows_root_indexed_and_check_each_root() {
     assert!(matches!(
         world.checker().check_document(claims, &item, &omitted_reset,
             limits,
-            &Cancel::new()
+            &TestRoot::new().exec()
         )
         .expect("omitted reset rows are a typed rejection"),
         fsl_replay::ExactProbabilityCertificateCheck::Rejected(ref rejection)
@@ -1020,11 +1016,10 @@ fn active_multi_root_optimum_keeps_legacy_key_shape_without_reset() {
     let item = claim_identity(claim).expect("claim identity");
     let limits = ProbabilityDocumentLimits::for_exact(
         &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
-        fsl_replay::AccountingLimits::default().0,
     );
     let fsl_replay::OnEachOutcome::Holds { document } = world
         .checker()
-        .on_each_outcome(claims, &item, limits, 64, &Cancel::new())
+        .on_each_outcome(claims, &item, limits, 64, &TestRoot::new().exec())
         .expect("the active-root optimum settles")
     else {
         panic!("the active-root optimum holds");
@@ -1074,7 +1069,7 @@ fn active_multi_root_optimum_keeps_legacy_key_shape_without_reset() {
                 &instance,
                 ActivationPhase::Active,
                 io,
-                &Cancel::new(),
+                &TestRoot::new().exec(),
             )
             .expect("legacy active key");
             base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(key.as_bytes())
@@ -1094,7 +1089,7 @@ fn active_multi_root_optimum_keeps_legacy_key_shape_without_reset() {
     assert!(matches!(
         world
             .checker()
-            .check_document(claims, &item, &bytes, limits, &Cancel::new())
+            .check_document(claims, &item, &bytes, limits, &TestRoot::new().exec())
             .expect("independent no-reset checker"),
         fsl_replay::ExactProbabilityCertificateCheck::Accepted(_)
     ));
@@ -1111,11 +1106,10 @@ fn duplicate_initial_roots_keep_legacy_reset_key_bytes() {
     let item = claim_identity(claim).expect("claim identity");
     let limits = ProbabilityDocumentLimits::for_exact(
         &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
-        fsl_replay::AccountingLimits::default().0,
     );
     let fsl_replay::OnEachOutcome::Holds { document } = world
         .checker()
-        .on_each_outcome(claims, &item, limits, 64, &Cancel::new())
+        .on_each_outcome(claims, &item, limits, 64, &TestRoot::new().exec())
         .expect("one canonical root has an optimum")
     else {
         panic!("the single canonical root has an optimum certificate");
@@ -1138,7 +1132,7 @@ fn duplicate_initial_roots_keep_legacy_reset_key_bytes() {
     assert!(matches!(
         world
             .checker()
-            .check_document(claims, &item, &bytes, limits, &Cancel::new())
+            .check_document(claims, &item, &bytes, limits, &TestRoot::new().exec())
             .expect("independent checker coalesces duplicate roots"),
         fsl_replay::ExactProbabilityCertificateCheck::Accepted(_)
     ));
@@ -1162,11 +1156,10 @@ fn mixed_initial_roots_keep_distinct_post_and_reset_results() {
     let item = claim_identity(claim).expect("claim identity");
     let limits = ProbabilityDocumentLimits::for_exact(
         &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
-        fsl_replay::AccountingLimits::default().0,
     );
     let fsl_replay::OnEachOutcome::Holds { document } = world
         .checker()
-        .on_each_outcome(claims, &item, limits, 64, &Cancel::new())
+        .on_each_outcome(claims, &item, limits, 64, &TestRoot::new().exec())
         .expect("the mixed-root optimum settles")
     else {
         panic!("the mixed-root optimum has a certificate");
@@ -1230,7 +1223,7 @@ fn mixed_initial_roots_keep_distinct_post_and_reset_results() {
     let bytes = serde_json::to_vec(&document).expect("proof bytes");
     let checked = world
         .checker()
-        .check_document(claims, &item, &bytes, limits, &Cancel::new())
+        .check_document(claims, &item, &bytes, limits, &TestRoot::new().exec())
         .expect("checker replays each root against its own initial state");
     assert!(
         matches!(
@@ -1252,11 +1245,10 @@ fn vacuous_multi_root_claim_emits_no_reset_keys() {
     let item = claim_identity(claim).expect("claim identity");
     let limits = ProbabilityDocumentLimits::for_exact(
         &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
-        fsl_replay::AccountingLimits::default().0,
     );
     let fsl_replay::OnEachOutcome::Holds { document } = world
         .checker()
-        .on_each_outcome(claims, &item, limits, 64, &Cancel::new())
+        .on_each_outcome(claims, &item, limits, 64, &TestRoot::new().exec())
         .expect("the claim is vacuous")
     else {
         panic!("the no-activation process is vacuous");
@@ -1270,7 +1262,7 @@ fn vacuous_multi_root_claim_emits_no_reset_keys() {
     assert!(matches!(
         world
             .checker()
-            .check_document(claims, &item, &bytes, limits, &Cancel::new())
+            .check_document(claims, &item, &bytes, limits, &TestRoot::new().exec())
             .expect("independent vacuity checker"),
         fsl_replay::ExactProbabilityCertificateCheck::AcceptedVacuous(_)
     ));
@@ -1333,11 +1325,10 @@ fn reset_policy_identity_rows_round_trip_and_forged_identity_is_malformed() {
     let item = claim_identity(claim).expect("claim identity");
     let limits = ProbabilityDocumentLimits::for_exact(
         &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
-        fsl_replay::AccountingLimits::default().0,
     );
     let fsl_replay::OnEachOutcome::Holds { document } = world
         .checker()
-        .on_each_outcome(claims, &item, limits, 64, &Cancel::new())
+        .on_each_outcome(claims, &item, limits, 64, &TestRoot::new().exec())
         .expect("the proper SCC optimum settles")
     else {
         panic!("the conditioned SCC optimum has a certificate");
@@ -1345,7 +1336,7 @@ fn reset_policy_identity_rows_round_trip_and_forged_identity_is_malformed() {
     let parsed: Value = serde_json::from_slice(&document).expect("canonical proof");
     let accepted = world
         .checker()
-        .check_document(claims, &item, &document, limits, &Cancel::new())
+        .check_document(claims, &item, &document, limits, &TestRoot::new().exec())
         .expect("the honest document checks");
     assert!(matches!(
         accepted,
@@ -1371,7 +1362,7 @@ fn reset_policy_identity_rows_round_trip_and_forged_identity_is_malformed() {
     let forged = serde_json::to_vec(&forged).expect("forged proof");
     let result = world
         .checker()
-        .check_document(claims, &item, &forged, limits, &Cancel::new());
+        .check_document(claims, &item, &forged, limits, &TestRoot::new().exec());
     assert!(
         matches!(
             result,

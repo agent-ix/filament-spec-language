@@ -73,7 +73,7 @@ fn the_zone_search_reads_the_clocks_of_a_granted_collection() {
 #[trace("TC-1270")]
 #[test]
 fn a_set_or_bag_filter_carries_clocks_through_search_and_certificate() {
-    use filament_exact::Meter;
+    use fsl_analyze::test_context::TestRoot;
     use fsl_eval::model_subject::ModelInstance;
     use fsl_eval::simulation::model::{
         BehaviourLetters, BehaviourReading, ModelSystem, TimedBehaviour, TimedSystem,
@@ -162,6 +162,8 @@ temporal Stable using inf over (c: M::Call) clock "model-steps" on origin {{ alw
             key: "c".to_owned(),
         };
         let mut letters = BehaviourLetters::new(&letters, &instance, &behaviour);
+        let root = TestRoot::new();
+        let exec = root.exec();
         assert!(
             matches!(
                 evaluate_at(
@@ -169,7 +171,7 @@ temporal Stable using inf over (c: M::Call) clock "model-steps" on origin {{ alw
                     trace,
                     TemporalPosition::new(0),
                     &mut letters,
-                    &mut Meter::new(system.meter_limits()),
+                    &exec,
                 )
                 .expect("the evaluator reads the behavior"),
                 TemporalOutcome::Holds,

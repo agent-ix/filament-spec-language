@@ -18,7 +18,7 @@ use filament_semantic_value::checking::CheckMode;
 use std::collections::BTreeMap;
 
 use filament_checked::key::DeclarationKey;
-use filament_exact::{ObjectId, ObjectReference, ScalarLimits, Value};
+use filament_exact::{ObjectId, ObjectReference, Value};
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_analyze::model_check::{StateGraphItem, StateGraphRequest};
 use fsl_eval::model_subject::{ModelInstance, ModelSubject};
@@ -372,7 +372,7 @@ impl World {
     }
 
     /// The subject over the world's initial snapshots with universe `keys`.
-    pub(crate) fn subject(&self, keys: &[&str], meter: ScalarLimits) -> ModelSubject<'_> {
+    pub(crate) fn subject(&self, keys: &[&str]) -> ModelSubject<'_> {
         ModelSubject {
             simulation: ModelSimulationRequest {
                 input: fsl_eval::simulation::model::ModelCheckInput::source(&self.package),
@@ -389,7 +389,6 @@ impl World {
                     expansion: ExpansionLimits {
                         max_candidates: 1_000_000,
                     },
-                    meter,
                     emit: fsl_package::EmitLimits::fixture(),
                 },
             },
@@ -473,7 +472,7 @@ impl World {
     ) -> Result<GraphReplayResult, ReplayRefusal> {
         let document = crate::fixture_ids::evidence_document(
             &self.package,
-            self.subject(keys, UNLIMITED).simulation,
+            self.subject(keys).simulation,
             claim,
             &evidence,
         );
@@ -489,13 +488,7 @@ impl World {
         limits: ReplayLimits,
         owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<fsl_replay::GraphReplayData<'static>, ReplayRefusal> {
-        self.replay_data_for_subject(
-            claim,
-            evidence,
-            &self.subject(keys, UNLIMITED),
-            limits,
-            owner,
-        )
+        self.replay_data_for_subject(claim, evidence, &self.subject(keys), limits, owner)
     }
 
     fn replay_data_for_subject(
@@ -533,7 +526,6 @@ impl World {
                 occurrence.clone(),
                 occurrence.node().clone(),
                 Vec::new(),
-                subject.simulation.limits.meter,
                 Vec::new(),
                 BackendId::new("fsl-en-1"),
                 document,
@@ -592,7 +584,9 @@ impl World {
             seed: fsl_replay::DEFAULT_WITNESS_SEED,
             state_constraint: request.reductions.constraint.is_some(),
         };
-        let run = fsl_analyze::model_check::check_state_graph(request, owner, cancel)?;
+        let root = fsl_analyze::test_context::TestRoot::with_cancel(cancel);
+        let exec = root.exec();
+        let run = fsl_analyze::model_check::check_state_graph(request, owner, cancel, &exec)?;
         method.seed = run.seed;
         let mut replay = Vec::new();
         for (claim, instances) in claims.iter().zip(&run.items) {
@@ -676,6 +670,7 @@ impl World {
             },
             owner,
             cancel,
+            &exec,
             None,
         )
     }
@@ -770,14 +765,13 @@ impl World {
         let envelope = GraphEvidenceEnvelope::new(
             obligation.clone(),
             fsl_route::deadlock::ItemObligation {
-                subject: fsl_replay::SubjectIdentity::of(&self.subject(identity_keys, UNLIMITED)),
+                subject: fsl_replay::SubjectIdentity::of(&self.subject(identity_keys)),
                 kind,
                 reductions: Default::default(),
             },
             occurrence.clone(),
             occurrence.node().clone(),
             Vec::new(),
-            UNLIMITED,
             Vec::new(),
             BackendId::new("fsl-en-1"),
             document,
@@ -846,7 +840,7 @@ impl World {
             wire.documents.iter().map(Vec::as_slice),
         )
         .expect("model documents admit");
-        let native = self.subject(keys, UNLIMITED);
+        let native = self.subject(keys);
         let reference_budget = native
             .simulation
             .input
@@ -912,7 +906,7 @@ impl World {
         StateGraphRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
-            subject: self.subject(keys, UNLIMITED),
+            subject: self.subject(keys),
             temporal_clock_selections: crate::fill::tcb_01_event_position_selection(&self.package),
             items,
             reductions: Default::default(),

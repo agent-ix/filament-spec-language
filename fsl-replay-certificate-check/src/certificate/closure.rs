@@ -18,7 +18,7 @@
 //!   data race (FR-224).
 //!
 //! A subject with no initial state is refused: no behaviour is examined, so
-//! no certificate of it is accepted. Admission polls the cancel handle at
+//! no certificate of it is accepted. Admission polls the execution context at
 //! every certificate entry and reads at most `max_states` entries per
 //! instance. Before any key is used for membership, each certificate
 //! state's key is admitted against one instance's context; a key no
@@ -65,7 +65,7 @@
 //! component, since that cycle is a behaviour that never meets the interval.
 //! The search reads each state's enabled steps from the expansion the run
 //! already charged and adds no state or edge of its own; the fairness
-//! kernels poll `cancel`. Remaining work: QSL-878 gives that search its own
+//! kernels poll the execution context. Remaining work: QSL-878 gives that search its own
 //! typed auxiliary-exhaustion limit (FR-338-AC-6).
 
 use fsl_eval::simulation::model::{ModelKeyError, ModelKeyExpansionError};
@@ -78,7 +78,8 @@ use super::automaton::subject_context::{
 };
 use super::automaton::{translate, translate_counted, Monitor, PropertyAutomaton};
 use filament_checked::model::protocol::CheckedActivation;
-use filament_exact::{Cancel, Meter, ScalarLimits};
+use fsl_foundation::exec::Exec;
+use fsl_foundation::stop_record::StopRecord;
 use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::automaton::{
     Atom, AutomatonStateKey, BoundedKind, BoundedState, Letter, SafetyItem, SafetyState, StateId,
@@ -278,8 +279,8 @@ impl<'c> Proof<'c> {
 }
 
 /// FR-338: check `certificate` for `request`'s item, under `limits` and the
-/// subject's own evaluation meter and candidate bound, polling `cancel` at
-/// every charge.
+/// subject's own candidate bound, polling the execution context at
+/// every step.
 ///
 /// # Errors
 ///
@@ -291,9 +292,9 @@ pub fn check_closure(
     request: &CertificateRequest<'_>,
     certificate: &ClosureCertificate,
     limits: &ModelCheckLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<TemporalCertificateCheck, ClosureRefusal> {
-    check_model(request, Proof::closure(certificate), limits, cancel, false)
+    check_model(request, Proof::closure(certificate), limits, exec, false)
 }
 
 /// FR-339: check `certificate`, a liveness (TP-4) proof's component
@@ -311,13 +312,13 @@ pub fn check_components(
     request: &CertificateRequest<'_>,
     certificate: &ComponentCertificate,
     limits: &ModelCheckLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<TemporalCertificateCheck, ClosureRefusal> {
     check_model(
         request,
         Proof::components(certificate),
         limits,
-        cancel,
+        exec,
         false,
     )
 }
@@ -334,13 +335,13 @@ pub fn check_components_over_stutter_closure(
     request: &CertificateRequest<'_>,
     certificate: &ComponentCertificate,
     limits: &ModelCheckLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<TemporalCertificateCheck, ClosureRefusal> {
     check_model(
         request,
         Proof::components(certificate),
         limits,
-        cancel,
+        exec,
         true,
     )
 }
@@ -350,7 +351,7 @@ fn check_model(
     request: &CertificateRequest<'_>,
     proof: Proof<'_>,
     limits: &ModelCheckLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
     stutter_closure: bool,
 ) -> Result<TemporalCertificateCheck, ClosureRefusal> {
     // FR-1051 "No producer objects": the subject, the clause, its letters
@@ -392,7 +393,7 @@ fn check_model(
         request.temporal_clock_selections,
         proof,
         limits,
-        cancel,
+        exec,
         stutter_closure,
     )
 }
@@ -420,9 +421,9 @@ pub fn check_protocol_closure(
     request: &ProtocolCertificateRequest<'_>,
     certificate: &ClosureCertificate,
     limits: &ModelCheckLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<TemporalCertificateCheck, ClosureRefusal> {
-    check_protocol(request, Proof::closure(certificate), limits, cancel)
+    check_protocol(request, Proof::closure(certificate), limits, exec)
 }
 
 /// FR-339 over a protocol subject: [`check_components`]'s check, with the
@@ -439,9 +440,9 @@ pub fn check_protocol_components(
     request: &ProtocolCertificateRequest<'_>,
     certificate: &ComponentCertificate,
     limits: &ModelCheckLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<TemporalCertificateCheck, ClosureRefusal> {
-    check_protocol(request, Proof::components(certificate), limits, cancel)
+    check_protocol(request, Proof::components(certificate), limits, exec)
 }
 
 /// A refusal of the one capacity-admission rule, before either route's
@@ -520,7 +521,7 @@ fn check_protocol(
     request: &ProtocolCertificateRequest<'_>,
     proof: Proof<'_>,
     limits: &ModelCheckLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<TemporalCertificateCheck, ClosureRefusal> {
     let subject = protocol_subject(&request.subject);
     let model = admit(
@@ -590,7 +591,7 @@ fn check_protocol(
                 subject,
                 proof,
                 limits,
-                cancel,
+                exec,
             )
         }
         SubjectMemory::Tso(tso) => {
@@ -618,7 +619,7 @@ fn check_protocol(
                 subject,
                 proof,
                 limits,
-                cancel,
+                exec,
             )
         }
         SubjectMemory::Ra(ra) => {
@@ -646,7 +647,7 @@ fn check_protocol(
                 subject,
                 proof,
                 limits,
-                cancel,
+                exec,
             )
         }
     }
@@ -716,7 +717,7 @@ fn check_protocol_system<M: MemoryModel>(
     subject: &ProtocolSubject<'_>,
     proof: Proof<'_>,
     limits: &ModelCheckLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<TemporalCertificateCheck, ClosureRefusal> {
     let model = system.model();
     let clause = own_item_clause(&request.subject.model.package, &request.item.as_ref())?;
@@ -748,7 +749,7 @@ fn check_protocol_system<M: MemoryModel>(
         request.temporal_clock_selections,
         proof,
         limits,
-        cancel,
+        exec,
         false,
     )
 }
@@ -820,11 +821,10 @@ fn check_system<S: ClauseConstraints>(
     temporal_clock_selections: &[TemporalClockSelection],
     proof: Proof<'_>,
     limits: &ModelCheckLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
     stutter_closure: bool,
 ) -> Result<TemporalCertificateCheck, ClosureRefusal> {
     refuse_unscoped_reads(item, bounds)?;
-    let meter = subject.simulation.limits.meter;
     let budgets = Budgets::of(&subject.simulation);
     let prepared = (|| -> Result<_, ItemRefusal> {
         let (over, capture_nodes) = match (check_item, clause) {
@@ -837,7 +837,7 @@ fn check_system<S: ClauseConstraints>(
                     clause,
                     claim,
                     temporal_clock_selections,
-                    cancel,
+                    exec,
                     package_provision,
                 )
                 .map_err(ItemRefusal::ClauseRoot)?
@@ -860,15 +860,15 @@ fn check_system<S: ClauseConstraints>(
                     if matches!(clause.activation(), filament_checked::model::temporal::Activation::Origin)
                         && letters.step_reads().reads_any()),
             },
-            cancel,
+            exec,
         )?;
         Ok((instances, capture_nodes))
     })();
     let (mut instances, capture_nodes) = match prepared {
         Ok(instances) => instances,
-        Err(ItemRefusal::ClauseRoot(ClauseRootRefusal::Cancelled(cause))) => {
+        Err(ItemRefusal::ClauseRoot(ClauseRootRefusal::Stopped(record))) => {
             return Ok(TemporalCertificateCheck::Stopped(
-                IncompleteCause::Cancelled { source: cause },
+                IncompleteCause::Stopped(record),
             ));
         }
         Err(ItemRefusal::Unbounded(refusal)) => {
@@ -905,7 +905,7 @@ fn check_system<S: ClauseConstraints>(
     let mut models = StateKeySet::default();
     let mut refused: Option<ProductStateRef> = None;
     for (read, state) in proof.closure.states.iter().enumerate() {
-        if let Err(halt) = poll(cancel) {
+        if let Err(halt) = poll(exec) {
             return finish(Err(halt));
         }
         if read >= entries {
@@ -970,9 +970,8 @@ fn check_system<S: ClauseConstraints>(
         model,
         item,
         limits,
-        meter,
         budgets,
-        cancel,
+        exec,
         members: &members,
         models: &models,
         reached: 0,
@@ -1167,9 +1166,8 @@ struct Check<'c, S: ClauseConstraints> {
     model: &'c ModelSystem<'c>,
     item: &'c ModelCheckItem<'c>,
     limits: &'c ModelCheckLimits,
-    meter: ScalarLimits,
     budgets: Budgets,
-    cancel: &'c Cancel,
+    exec: &'c Exec<'c>,
     members: &'c IdentitySet<ProductStateRef>,
     models: &'c StateKeySet,
     reached: usize,
@@ -1195,7 +1193,7 @@ impl<S: ClauseConstraints> Check<'_, S> {
     }
 
     fn poll(&self) -> Step<()> {
-        poll(self.cancel)
+        poll(self.exec)
     }
 
     /// Whether the item is a clause that reads a step identity, whose letter
@@ -1264,7 +1262,7 @@ impl<S: ClauseConstraints> Check<'_, S> {
         if recorded.graph.is_empty() {
             return Ok(partition_of_no_state(components));
         }
-        check_partition(&recorded.graph, components, &constraints, self.cancel)
+        check_partition(&recorded.graph, components, &constraints, self.exec)
             .map_err(|_| fault("the-partitioned-product-holds-a-state"))
     }
 
@@ -1343,7 +1341,7 @@ impl<S: ClauseConstraints> Check<'_, S> {
             };
             for (transition, state_key, state) in self.ordered(expansion.successors)? {
                 self.poll()?;
-                self.charge_edge()?;
+                self.count_edge()?;
                 // FR-224: the race-freedom item is bad at the post-state of a
                 // step that completes a data race, whichever state it reaches.
                 if translation.item() == SafetyItem::RaceFreedom && transition.race().is_some() {
@@ -1492,7 +1490,7 @@ impl<S: ClauseConstraints> Check<'_, S> {
                     .successors(pending.automaton, letter)
                     .map_err(|error| self.automaton_error(error))?;
                 for automaton in successors {
-                    self.charge_edge()?;
+                    self.count_edge()?;
                     let (to, next) = self.reach_liveness(
                         translation,
                         state.clone(),
@@ -1610,7 +1608,7 @@ impl<S: ClauseConstraints> Check<'_, S> {
             }
             for (transition, state_key, state) in self.ordered(expansion.successors)? {
                 self.poll()?;
-                self.charge_edge()?;
+                self.count_edge()?;
                 let counted = self.system.counts_step(&transition);
                 let edge = Some((&state, &state_key));
                 self.at_step(Some(&transition));
@@ -1795,7 +1793,7 @@ impl<S: ClauseConstraints> Check<'_, S> {
             .map_err(|error| self.automaton_error(error))?;
         for automaton in successors {
             self.poll()?;
-            self.charge_edge()?;
+            self.count_edge()?;
             let (to, next) = self.reach_liveness(
                 translation,
                 pending.state.clone(),
@@ -1832,22 +1830,14 @@ impl<S: ClauseConstraints> Check<'_, S> {
         let when = automaton.when();
         let active = if let Some(when) = when {
             self.poll()?;
-            let mut meter = Meter::new(self.meter);
-            match letters.activation(binding, state, &mut meter) {
+            match letters.activation(binding, state, self.exec) {
                 Ok(AtomReading::True) => {
                     letter = letter.with(when);
                     true
                 }
                 Ok(AtomReading::False) => false,
                 Ok(AtomReading::Undefined(_)) => return Ok(None),
-                Err(AtomStop::Incomplete(incomplete)) => {
-                    return Err(stopped(
-                        ModelCheckLimit::EvaluationMeter {
-                            counter: incomplete.limit_kind,
-                        },
-                        crate::meter_bound(&self.meter, incomplete.limit_kind),
-                    ));
-                }
+                Err(AtomStop::Stopped(record)) => return Err(record_halt(record)),
                 Err(AtomStop::FamilyIncomplete(cause)) => {
                     return Err(family_incomplete(*cause));
                 }
@@ -1871,18 +1861,10 @@ impl<S: ClauseConstraints> Check<'_, S> {
         };
         if captures_at_position && !clause.captures().is_empty() {
             self.poll()?;
-            let mut meter = Meter::new(self.meter);
-            match letters.captures(binding, state, &mut meter) {
+            match letters.captures(binding, state, self.exec) {
                 Ok(CaptureReading::Fixed) => {}
                 Ok(CaptureReading::Undefined { .. }) => return Ok(None),
-                Err(AtomStop::Incomplete(incomplete)) => {
-                    return Err(stopped(
-                        ModelCheckLimit::EvaluationMeter {
-                            counter: incomplete.limit_kind,
-                        },
-                        crate::meter_bound(&self.meter, incomplete.limit_kind),
-                    ));
-                }
+                Err(AtomStop::Stopped(record)) => return Err(record_halt(record)),
                 Err(AtomStop::FamilyIncomplete(cause)) => {
                     return Err(family_incomplete(*cause));
                 }
@@ -1993,9 +1975,10 @@ impl<S: ClauseConstraints> Check<'_, S> {
             fsl_eval::automaton::AutomatonError::KeyEncodingLimit { .. } => {
                 ClosureRefusal::Encoding.into()
             }
-            fsl_eval::automaton::AutomatonError::Cancelled(source) => Halt::Check(Box::new(
-                TemporalCertificateCheck::Stopped(IncompleteCause::Cancelled { source }),
-            )),
+            fsl_eval::automaton::AutomatonError::Cancelled(_) => match self.exec.poll() {
+                Err(record) => record_halt(record),
+                Ok(()) => fault("a-cancelled-run-has-a-cause").into(),
+            },
             _ => fault("automaton-transition").into(),
         }
     }
@@ -2083,7 +2066,7 @@ impl<S: ClauseConstraints> Check<'_, S> {
             }
             for (transition, state_key, state) in self.ordered(expansion.successors)? {
                 self.poll()?;
-                self.charge_edge()?;
+                self.count_edge()?;
                 let counted = self.system.counts_step(&transition);
                 let holds_open =
                     owes && !counted && matches!(pending.automaton, BoundedState::Open { .. });
@@ -2151,7 +2134,7 @@ impl<S: ClauseConstraints> Check<'_, S> {
             self.context,
             clause.fairness(),
             clause.protocol_fairness(),
-            self.cancel,
+            self.exec,
         ) {
             Ok(fair) => fair,
             Err(ZeroProgressStop::Cancelled) => {
@@ -2197,23 +2180,15 @@ impl<S: ClauseConstraints> Check<'_, S> {
             }
         }
         self.poll()?;
-        let mut meter = Meter::new(self.meter);
         let atom_state = self.system.atom_state(state);
         let reading = match run
             .letters
-            .activation(run.binding, atom_state.as_ref(), &mut meter)
+            .activation(run.binding, atom_state.as_ref(), self.exec)
         {
             Ok(AtomReading::True) => Some(true),
             Ok(AtomReading::False) => Some(false),
             Ok(AtomReading::Undefined(_)) => None,
-            Err(AtomStop::Incomplete(incomplete)) => {
-                return Err(stopped(
-                    ModelCheckLimit::EvaluationMeter {
-                        counter: incomplete.limit_kind,
-                    },
-                    crate::meter_bound(&self.meter, incomplete.limit_kind),
-                ));
-            }
+            Err(AtomStop::Stopped(record)) => return Err(record_halt(record)),
             Err(AtomStop::FamilyIncomplete(cause)) => return Err(family_incomplete(*cause)),
             Err(AtomStop::Encoding(error)) => return Err(ClosureRefusal::Canonical(error).into()),
             Err(AtomStop::Fault(internal)) => return Err(ClosureRefusal::Fault(internal).into()),
@@ -2393,8 +2368,8 @@ impl<S: ClauseConstraints> Check<'_, S> {
             .collect())
     }
 
-    /// Charge one newly materialized edge against `max_transitions`.
-    fn charge_edge(&mut self) -> Step<()> {
+    /// Count one newly materialized edge against `max_transitions`.
+    fn count_edge(&mut self) -> Step<()> {
         if self.edges >= self.limits.limits.max_transitions {
             return Err(stopped(
                 ModelCheckLimit::MaxTransitions,
@@ -2613,17 +2588,11 @@ impl<S: ClauseConstraints> Check<'_, S> {
         state: &ModelSimState,
     ) -> Step<Option<bool>> {
         self.poll()?;
-        let mut meter = Meter::new(self.meter);
-        match letters.atom(atom, instance, state, &mut meter) {
+        match letters.atom(atom, instance, state, self.exec) {
             Ok(AtomReading::True) => Ok(Some(true)),
             Ok(AtomReading::False) => Ok(Some(false)),
             Ok(AtomReading::Undefined(_)) => Ok(None),
-            Err(AtomStop::Incomplete(incomplete)) => Err(stopped(
-                ModelCheckLimit::EvaluationMeter {
-                    counter: incomplete.limit_kind,
-                },
-                crate::meter_bound(&self.meter, incomplete.limit_kind),
-            )),
+            Err(AtomStop::Stopped(record)) => Err(record_halt(record)),
             Err(AtomStop::FamilyIncomplete(cause)) => Err(family_incomplete(*cause)),
             Err(AtomStop::Encoding(error)) => Err(ClosureRefusal::Canonical(error).into()),
             Err(AtomStop::Fault(internal)) => Err(ClosureRefusal::Fault(internal).into()),
@@ -2656,16 +2625,10 @@ impl<S: ClauseConstraints> Check<'_, S> {
             return Ok(true);
         }
         self.poll()?;
-        let mut meter = Meter::new(self.meter);
-        match letters.captures(instance, state, &mut meter) {
+        match letters.captures(instance, state, self.exec) {
             Ok(CaptureReading::Fixed) => Ok(true),
             Ok(CaptureReading::Undefined { .. }) => Ok(false),
-            Err(AtomStop::Incomplete(incomplete)) => Err(stopped(
-                ModelCheckLimit::EvaluationMeter {
-                    counter: incomplete.limit_kind,
-                },
-                crate::meter_bound(&self.meter, incomplete.limit_kind),
-            )),
+            Err(AtomStop::Stopped(record)) => Err(record_halt(record)),
             Err(AtomStop::FamilyIncomplete(cause)) => Err(family_incomplete(*cause)),
             Err(AtomStop::Encoding(error)) => Err(ClosureRefusal::Canonical(error).into()),
             Err(AtomStop::Fault(internal)) => Err(ClosureRefusal::Fault(internal).into()),
@@ -2691,6 +2654,14 @@ impl<S: ClauseConstraints> Check<'_, S> {
 
 fn fault(invariant: &'static str) -> ClosureRefusal {
     Checker::Closure.fault(invariant)
+}
+
+/// The halt of a route stop (cancel, deadline or a bound): the check is
+/// stopped with the observed record and settles nothing.
+pub(super) fn record_halt(record: Box<StopRecord>) -> Halt {
+    Halt::Check(Box::new(TemporalCertificateCheck::Stopped(
+        IncompleteCause::Stopped(record),
+    )))
 }
 
 #[cfg(test)]

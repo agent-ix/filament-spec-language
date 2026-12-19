@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Named timed clauses preserve source results and evaluator accounting from bytes.
+//! Named timed clauses preserve source results from bytes.
 
-use filament_checked::model::temporal::FormulaNode;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -122,7 +121,7 @@ fn named_time_lock_certificate_is_equal_and_checked_under_each_owner() {
             &obligation,
             &fsl_replay::read_stored_certificate(stored).expect("certificate form"),
             fsl_replay::CertificateCheckLimits::default(),
-            &cancel,
+            &fsl_analyze::test_context::TestRoot::new().exec(),
         )
     };
     let source_certificate = prove(&source, "M");
@@ -485,7 +484,6 @@ fn package_model_clause_retains_timed_binding_and_classification() {
             let equality_bytes = equality.to_bytes(&admitted).expect("equality bytes");
             let catalog = fsl_semantics::library::bundle::DefinitionCatalog::default();
             let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
-            limits.subject.meter = request.limits.meter;
             limits.subject.emit = request.limits.emit;
             let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&limits);
             let subject = PackageClauseSubject::new(
@@ -622,7 +620,7 @@ fn package_model_clause_retains_timed_binding_and_classification() {
                         &certificate.obligation,
                         &fsl_replay::read_stored_certificate(&certificate).expect("a matrix"),
                         check_limits,
-                        &cancel,
+                        &fsl_analyze::test_context::TestRoot::new().exec(),
                     )
                 };
             assert!(matches!(
@@ -876,152 +874,4 @@ fn punctual_model_time_clause_preserves_public_locus_from_bytes() {
         package.stdout, source.stdout,
         "whole public unsupported locus and diagnostics"
     );
-}
-
-/// Every admitted atom charge stays in its original order on the package route.
-#[trace("FR-940-AC-6", "FR-850-AC-2")]
-#[test]
-fn dense_timed_clause_atoms_preserve_complete_ordered_charges() {
-    use filament_exact::{Meter, ValueType};
-    use fsl_eval::model_subject::ModelLetters;
-    use fsl_eval::simulation::model::{ModelSystem, PackageModelInput};
-    use fsl_eval::simulation::TransitionSystem;
-    use fsl_package::{AnalysisView, BarePackage, BareSupply, EmitLimits, V2ReadLimits};
-
-    use fsl_semantics::model::accounting::ModelNormalizationLimits;
-
-    let world = crate::timed_world::world(
-        &crate::timed_world::document(&["x"], &[]),
-        "profile tt = \"filament.temporal.timed/v1\";\n",
-        &format!(
-            "{DENSE}temporal Claim using tt over (c: M::Call) clock \"model-time\" on origin \
-             {{ always holds(c.phase = 0) }}\n"
-        ),
-    );
-    let request = world.request();
-    let emission = fsl_package::original_source_operation(&world.package)
-        .and_then(|mut operation| {
-            operation.emit(&fsl_package::EmitRequest::new(EmitLimits::fixture()))
-        })
-        .expect("emit");
-    let admitted = fsl_package::admit_checked_package(
-        emission.package().bytes(),
-        request.packages,
-        V2ReadLimits::fixture(),
-    )
-    .expect("admit real producer bytes");
-    let mut budget = V2ReadLimits::fixture().native_join_budget();
-    let identities =
-        fsl_package::identity_rows(&emission, &admitted, &mut budget).expect("identities");
-    let equality =
-        fsl_package::equality_witness(&emission, &admitted, &mut budget).expect("equality");
-    let bare = BarePackage::new(&admitted)
-        .with_supply(
-            BareSupply {
-                identities: &identities,
-                equality: Some(&equality),
-            },
-            &mut budget,
-        )
-        .expect("authentic supply");
-    let input = PackageModelInput::of(&bare, request.packages, ModelNormalizationLimits::default())
-        .expect("direct dense input");
-    let node = &world.package.checked().temporal_clauses()[0];
-    let selected = bare.claim_name("Claim").expect("named clause");
-    let occurrence = filament_semantic_value::provenance::OccurrenceKey::new(
-        bare.node_key(&selected.declaration)
-            .expect("structural clause key"),
-        filament_exact::Origin::new(
-            filament_exact::Role::new("claim"),
-            selected.occurrence.ordinal,
-        ),
-    );
-    let (source_clause, _) = input
-        .temporal_run_clause_with_source(&occurrence, 1000)
-        .expect("package timed clause");
-    assert_eq!(
-        source_clause.over(),
-        node.clause().over(),
-        "the genuine clause parameter identity"
-    );
-    let source = world.system();
-    let mut package_request = request.clone();
-    package_request.input = input.input();
-    let package = ModelSystem::new(package_request).expect("package system");
-    let source_letters = source.clause_letters(node).expect("source letters");
-    let package_letters = package
-        .package_clause_letters(&source_clause, occurrence.node())
-        .expect("package letters");
-    let ValueType::Reference(object) = &node.clause().over().1 else {
-        panic!("reference parameter");
-    };
-    let instances = source
-        .instances(&ValueType::Reference(object.clone()))
-        .expect("instances");
-    let package_instances = package
-        .instances(&source_clause.over().1)
-        .expect("package instances");
-    assert_eq!(
-        package_instances, instances,
-        "the genuine model instance identities"
-    );
-    assert_eq!(instances.len(), 1);
-    let source_states = source
-        .try_initial()
-        .expect("the fixture native initial domain constructs");
-    let package_states = package
-        .try_initial()
-        .expect("the fixture native initial domain constructs");
-    assert_eq!(source_states.len(), 1);
-    assert_eq!(package_states.len(), 1);
-    assert_eq!(
-        package
-            .state_key(
-                &package_states[0],
-                filament_semantic_value::identity_limits::IdentityLimits::default(),
-            )
-            .expect("package state key"),
-        source
-            .state_key(
-                &source_states[0],
-                filament_semantic_value::identity_limits::IdentityLimits::default(),
-            )
-            .expect("source state key"),
-        "the actual initial model states"
-    );
-    let mut evaluated = 0;
-    for (index, formula) in node.clause().formula().nodes().iter().enumerate() {
-        if !matches!(formula, FormulaNode::Holds { .. }) {
-            continue;
-        }
-        let atom = filament_checked::model::temporal::FormulaNodeId::from_arena_index(index);
-        let mut source_meter = Meter::new(request.limits.meter);
-        let mut package_meter = Meter::new(request.limits.meter);
-        let expected = source_letters
-            .atom(atom, &instances[0], &source_states[0], &mut source_meter)
-            .expect("source atom");
-        let actual = package_letters
-            .atom(
-                atom,
-                &package_instances[0],
-                &package_states[0],
-                &mut package_meter,
-            )
-            .unwrap_or_else(|failure| {
-                panic!(
-                    "package atom: {failure:?}; original native call: {:?}",
-                    package_letters.take_call_failure()
-                )
-            });
-        assert_eq!(actual, expected);
-        assert!(!source_meter.charge_log_truncated());
-        assert!(!package_meter.charge_log_truncated());
-        assert!(!source_meter.admitted_charges().is_empty());
-        assert_eq!(
-            package_meter.admitted_charges(),
-            source_meter.admitted_charges()
-        );
-        evaluated += 1;
-    }
-    assert_eq!(evaluated, 1, "the actual holds atom was evaluated");
 }

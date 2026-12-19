@@ -33,7 +33,7 @@ pub(super) fn references(
             crate::probability_certificate::ExactProbabilityGraphError::UnsupportedBinding.into(),
         );
     };
-    budget.work(1)?;
+    budget.work()?;
     let instances = system
         .claim_instances(value_type)
         .map_err(|error| match error {
@@ -58,7 +58,7 @@ pub(super) fn references(
     )?;
     let mut references = Vec::with_capacity(instances.as_slice().len());
     for instance in instances.as_slice() {
-        budget.work(1)?;
+        budget.work()?;
         references.push(
             system
                 .written_reference(object.clone(), instance)
@@ -144,16 +144,16 @@ fn activation_at_state(
                     match claim.activation().guard() {
                         None => true,
                         Some(guard) => {
-                            budget.work(1)?;
+                            budget.work()?;
                             budget.retain(std::mem::size_of::<Value>())?;
                             let reading = timed.system().state_predicates_bound_with_cancel(
                                 state,
                                 &[(guard, over, vec![Value::Reference(instance.clone())])],
-                                budget.cancel,
+                                budget.exec.bounds().cancel(),
                             );
                             // Prefer the original typed cancellation outcome
                             // when the native evaluation stopped for this cancel.
-                            budget.work(0)?;
+                            budget.work()?;
                             let mut reading = reading.map_err(|stop| {
                                 Error::Build(Box::new(crate::ExactProbBuildIssue::Expansion(stop)))
                             })?;
@@ -206,14 +206,14 @@ fn target_at_point(
     let arguments = current
         .map(|(instance, _)| vec![Value::Reference(instance.clone())])
         .unwrap_or_default();
-    budget.work(1)?;
+    budget.work()?;
     budget.retain(arguments.len().saturating_mul(std::mem::size_of::<Value>()))?;
     let reading = timed.claim_readings_bound_with_cancel(
         point,
         &[(predicate, over, arguments)],
-        budget.cancel,
+        budget.exec.bounds().cancel(),
     );
-    budget.work(0)?;
+    budget.work()?;
     let mut reading = reading
         .map_err(|stop| Error::Build(Box::new(crate::ExactProbBuildIssue::Expansion(stop))))?;
     Ok(reading.pop().ok_or_else(unavailable)?.at(point.clocks()))
@@ -291,15 +291,14 @@ mod tests {
         let claims = world.package.checked().probabilistic_model().claims();
         let later = claims.iter().find(|claim| claim.name() == "Later").unwrap();
         let timed = TimedSystem::for_subject(&system, later.subject()).unwrap();
-        let cancel = crate::Cancel::new();
-        let mut limits = crate::probability_certificate::document::tests::limits();
-        limits.accounting = system.meter_limits();
-        let mut meter = limits.accounting_meter(&cancel);
+        let root = crate::exec_fixture::Root::new();
+        let exec = root.exec();
+        let limits = crate::probability_certificate::document::tests::limits();
+
         let mut storage = 0;
         let mut budget = Budget {
             limits,
-            cancel: &cancel,
-            meter: &mut meter,
+            exec: &exec,
             storage: &mut storage,
         };
         let initial = budget.initial_states(&timed).unwrap().remove(0);
@@ -437,15 +436,14 @@ mod tests {
         let claim = claims.iter().find(|claim| claim.name() == "Bound").unwrap();
         let clock = claims.iter().find(|claim| claim.name() == "Clock").unwrap();
         let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
-        let cancel = crate::Cancel::new();
-        let mut limits = crate::probability_certificate::document::tests::limits();
-        limits.accounting = system.meter_limits();
-        let mut meter = limits.accounting_meter(&cancel);
+        let root = crate::exec_fixture::Root::new();
+        let exec = root.exec();
+        let limits = crate::probability_certificate::document::tests::limits();
+
         let mut storage = 0;
         let mut budget = Budget {
             limits,
-            cancel: &cancel,
-            meter: &mut meter,
+            exec: &exec,
             storage: &mut storage,
         };
         let initial = budget.initial_states(&timed).unwrap().remove(0);

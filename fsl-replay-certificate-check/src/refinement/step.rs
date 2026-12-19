@@ -29,7 +29,7 @@ use fsl_eval::simulation::model::{
     ModelSystem, Rejection, ResolvedStep, RowReading,
 };
 use fsl_eval::simulation::protocol::{ProtocolRefusal, StepKind};
-use fsl_eval::simulation::{ExpansionLimit, ExpansionStop};
+use fsl_eval::simulation::ExpansionStop;
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::Setting;
 use fsl_replay_base::certificate::simulation::vocabulary::ConcreteTransition;
@@ -409,7 +409,7 @@ pub fn check_protocol_initial(
 #[implements("FR-148-AC-15")]
 #[allow(
     clippy::too_many_arguments,
-    reason = "the bounded initial check uses both admitted systems and product accounting"
+    reason = "the bounded initial check uses both admitted systems and product bookkeeping"
 )]
 pub fn check_protocol_initial_with_transition_limit(
     refinement: &dyn RefinementRead,
@@ -539,7 +539,7 @@ pub fn check_protocol_step(
 #[implements("FR-148-AC-15")]
 #[allow(
     clippy::too_many_arguments,
-    reason = "the bounded step check uses both admitted systems and product accounting"
+    reason = "the bounded step check uses both admitted systems and product bookkeeping"
 )]
 pub fn check_protocol_step_with_transition_limit(
     refinement: &dyn RefinementRead,
@@ -1350,7 +1350,7 @@ fn charge_closure_path(
         Err(BudgetStop::Cancelled(_)) => Err(Box::new(StepVerdict::Undetermined(
             Undetermined::UndecidedSuccessor,
         ))),
-        Err(BudgetStop::Accounting(_) | BudgetStop::NotHeld(_)) => Err(Box::new(refinement_step(
+        Err(BudgetStop::Kernel(_) | BudgetStop::NotHeld(_)) => Err(Box::new(refinement_step(
             "a-byte-charge-is-no-kernel-charge",
         ))),
     }
@@ -1618,9 +1618,8 @@ impl Soft {
     }
 }
 
-/// A verdict for an `ExpansionStop` of `system`: a budget stop is a
-/// [`StepVerdict::Stopped`] naming the limit and its value (a result domain
-/// too large to order counts against the candidate bound), a broken
+/// A verdict for an `ExpansionStop` of `system`: the candidate bound is a
+/// [`StepVerdict::Stopped`] naming the limit and its value, a broken
 /// invariant a fault.
 pub(crate) fn stop_verdict(system: &ModelSystem<'_>, stop: ExpansionStop) -> StepVerdict {
     if stop.allocation_requested.is_some() {
@@ -1629,15 +1628,9 @@ pub(crate) fn stop_verdict(system: &ModelSystem<'_>, stop: ExpansionStop) -> Ste
     if stop.is_internal_failure() {
         return refinement_step("system-invariant");
     }
-    StepVerdict::Stopped(match stop.limit {
-        Some(ExpansionLimit::EvaluationMeter(counter)) => ReachedLimit {
-            limit: ModelCheckLimit::EvaluationMeter { counter },
-            value: fsl_replay_base::model_check::limits::meter_bound(&system.meter(), counter),
-        },
-        Some(ExpansionLimit::MaxCandidates) | None => ReachedLimit {
-            limit: ModelCheckLimit::MaxCandidates,
-            value: system.max_candidates(),
-        },
+    StepVerdict::Stopped(ReachedLimit {
+        limit: ModelCheckLimit::MaxCandidates,
+        value: system.max_candidates(),
     })
 }
 
@@ -3278,23 +3271,7 @@ mod tests {
     fn retained_budget(bound: u64) -> Budget {
         let mut limits = crate::limits::EngineLimits::default();
         limits.analysis_retained_bytes = bound;
-        Budget::from_settings(
-            &limits,
-            filament_exact::ScalarLimits {
-                integer_bits: u64::MAX,
-                decimal_digits: u64::MAX,
-                scale_expansion: u64::MAX,
-                text_input_bytes: u64::MAX,
-                text_scalars: u64::MAX,
-                normalized_scalars: u64::MAX,
-                unit_edges: u64::MAX,
-                value_occurrences: u64::MAX,
-                work_units: u64::MAX,
-                result_units: u64::MAX,
-                projection_bytes: u64::MAX,
-            },
-            &filament_exact::Cancel::new(),
-        )
+        Budget::from_settings(&limits, &filament_exact::Cancel::new())
     }
 
     /// FR-255-AC-29: charge a shared root once, then each branch node once;

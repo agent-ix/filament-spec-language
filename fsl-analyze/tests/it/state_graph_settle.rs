@@ -41,7 +41,6 @@ use ix_trace_rs::trace;
 
 use crate::certificate_rejection_support::state_locus;
 use crate::component_certificate::assert_written_rejection;
-use crate::counter::UNLIMITED;
 use crate::graph_world::{
     config_kernel_world, config_kernel_world_over, config_replayable_kernel_world, config_version, config_world, config_world_over,
     game_world, job_world, World, CAN_STILL_WIN, CONFIG_CONTRACT, DIVIDES, REACHES_THREE,
@@ -282,7 +281,7 @@ fn settle_with<I: InstanceTransaction>(
     settling: &mut Settling,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> StateGraphRecord {
-    let subject = world.subject(keys, UNLIMITED);
+    let subject = world.subject(keys);
     let checked = fsl_replay::checked_subject(&subject.simulation, subject.proof_bounds.clone())
         .expect("the original checked owner and ordered scope");
     let source = instance.take_source();
@@ -456,7 +455,7 @@ fn the_state_graph_pipeline_runs_and_settles_each_instance() {
 
     let world = config_world(REACHES_TWO, &[(0, 0)]);
     let request = StateGraphRequest {
-        subject: world.subject(AB, UNLIMITED),
+        subject: world.subject(AB),
         temporal_clock_selections: Vec::new(),
         items: vec![StateGraphItem::new(world.claim("ReachesTwo"))],
         reductions: Default::default(),
@@ -499,7 +498,7 @@ fn graph_settlement_binds_each_row_and_keeps_nondefault_native_limits() {
     limits.limits.max_transitions = 29;
     limits.max_automaton_states = 31;
     for route in ["genuine", "foreign-row", "conflicting-limits"] {
-        let native = world.subject(AB, UNLIMITED);
+        let native = world.subject(AB);
         let checked =
             fsl_replay::checked_subject(&native.simulation, native.proof_bounds.clone()).unwrap();
         let run = check_state_graph(
@@ -588,7 +587,7 @@ fn graph_reconstruction_keeps_subject_limits_on_source_and_package_routes() {
     let cancel = Cancel::new();
     let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
     let mut owner = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-    let mut native = world.subject(AB, UNLIMITED);
+    let mut native = world.subject(AB);
     let n = &mut native.simulation.limits.normalization;
     n.declaration_records = 1_000_003;
     n.derivation_facts = 1_000_019;
@@ -881,7 +880,7 @@ fn state_graph_worker_counts_preserve_ordered_results() {
     let request = || StateGraphRequest {
         fingerprint: None,
         spill_memory_ceiling_bytes: None,
-        subject: world.subject(&keys, UNLIMITED),
+        subject: world.subject(&keys),
         temporal_clock_selections: Vec::new(),
         items: vec![StateGraphItem::new(world.claim("ReachesTwo"))],
         reductions: Default::default(),
@@ -962,7 +961,7 @@ fn a_state_graph_replay_allocation_stops_before_the_next_real_instance() {
     let request = || StateGraphRequest {
         fingerprint: None,
         spill_memory_ceiling_bytes: None,
-        subject: world.subject(AB, UNLIMITED),
+        subject: world.subject(AB),
         temporal_clock_selections: Vec::new(),
         items: vec![StateGraphItem::new(world.claim("ReachesTwo"))],
         reductions: Default::default(),
@@ -1233,7 +1232,7 @@ fn a_held_strict_read_resolves_the_same_identities_as_a_read_back() {
         .admitted_for(package, packages, &selections, under)
         .is_none());
 
-    let mut subject = world.subject(&["a"], UNLIMITED);
+    let mut subject = world.subject(&["a"]);
     subject.simulation.input.source_read = Some(held);
     let resolve = |simulation: &_, cancel: &Cancel| {
         ClauseIdentity::resolve_for_run(
@@ -2528,7 +2527,7 @@ fn a_one_byte_retention_allowance_stops_a_state_graph_before_its_first_successor
         if let Some(bound) = bound {
             assert!(engines.set(Setting::AnalysisRetainedBytes, bound));
         }
-        let retained = engines.item_budget(UNLIMITED, &Cancel::new());
+        let retained = engines.item_budget(&Cancel::new());
         let mut request = world.request(AB, vec![world.item("ReachesTwo")], no_samples());
         request.retained = Some(&retained);
         (run(request, output_owner), retained)
@@ -3181,7 +3180,7 @@ fn a_claim_the_request_package_does_not_hold_settles_failed() {
         &mut graph_output_owner,
     );
     let mut instance = OwnedInstance::in_slot(&mut result.items[0], 0);
-    let foreign_subject = foreign.subject(AB, UNLIMITED);
+    let foreign_subject = foreign.subject(AB);
     let checked = fsl_replay::checked_subject(
         &foreign_subject.simulation,
         foreign_subject.proof_bounds.clone(),
@@ -3405,7 +3404,7 @@ fn a_state_graph_claim_root_read_one_under_i2_input_bytes_names_the_setting() {
     .bytes()
     .len();
     let mut settle_under = |bound: usize| {
-        let mut subject = world.subject(AB, UNLIMITED);
+        let mut subject = world.subject(AB);
         subject.simulation.limits.emit =
             EmitLimits::fixture().with_read(fsl_package::V2ReadLimits {
                 artifact_bytes: bound,

@@ -373,7 +373,7 @@ fn the_operation_contract_arm_runs_a_relations_code_claim() {
         package: Some(&world.package),
         input: None,
         claim: selected,
-        subject: world.subject(&["a"], crate::counter::UNLIMITED).simulation,
+        subject: world.subject(&["a"]).simulation,
         abstract_subject: None,
         max_cases: None,
     });
@@ -819,7 +819,7 @@ fn handoff_refusals_are_settled_after_claim_family_is_checked() {
             invalid_ambiguous(),
         ),
     ];
-    let subject = world.subject(&["a"], crate::counter::UNLIMITED);
+    let subject = world.subject(&["a"]);
     let binding = SubjectBinding {
         universe_selectors: Vec::new(),
         packages: subject.simulation.packages,

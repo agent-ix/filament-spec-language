@@ -5,13 +5,12 @@
 )]
 //! Shared hyperproperty outcome helpers.
 
-use filament_exact::{Charge, ChargePoint, Meter};
 use fsl_eval::hyper::{MatchReading, ParameterBinding, StepLabel, StepMatch};
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::TransitionSystem;
+use fsl_foundation::exec::Exec;
 use fsl_replay::{HyperCounterexample, HyperOutcome, HyperStep};
 
-use crate::counter::ZERO;
 use crate::hyper_world::{high, low, World};
 
 /// A Kernel-checked remainder function callable from a Linked match body.
@@ -105,7 +104,7 @@ impl StepMatch for Refusing {
         &self,
         _instance: &[ParameterBinding],
         _steps: &[StepLabel<'_>],
-        _meter: &mut Meter,
+        _exec: &Exec<'_>,
     ) -> Result<MatchReading, fsl_eval::hyper::MatchIncomplete> {
         Ok(MatchReading::Refused {
             conjunct: 0,
@@ -117,14 +116,14 @@ impl StepMatch for Refusing {
         &self,
         _instance: &[ParameterBinding],
         _steps: &[StepLabel<'_>],
-        _meter: &mut Meter,
+        _exec: &Exec<'_>,
     ) -> Result<MatchReading, fsl_eval::hyper::MatchIncomplete> {
         panic!("an HP-2 clause has no existential conjunct")
     }
 }
 
-/// A `match` whose evaluation exhausts its meter: it charges a meter that
-/// admits no work.
+/// A `match` whose evaluation is stopped: its first visit is refused by a
+/// zero bound.
 pub(crate) struct Exhausted;
 
 impl StepMatch for Exhausted {
@@ -132,22 +131,22 @@ impl StepMatch for Exhausted {
         &self,
         _instance: &[ParameterBinding],
         _steps: &[StepLabel<'_>],
-        _meter: &mut Meter,
+        exec: &Exec<'_>,
     ) -> Result<MatchReading, fsl_eval::hyper::MatchIncomplete> {
-        Meter::new(ZERO)
-            .charge(Charge::new(ChargePoint::GraphExpand))
-            .map_err(|incomplete| fsl_eval::hyper::MatchIncomplete {
-                conjunct: 0,
-                incomplete,
-            })?;
-        Ok(MatchReading::Holds)
+        let record = exec
+            .visit("test.match-visits", 0)
+            .expect_err("a zero bound refuses the first visit");
+        Err(fsl_eval::hyper::MatchIncomplete {
+            conjunct: 0,
+            record,
+        })
     }
 
     fn existential(
         &self,
         _instance: &[ParameterBinding],
         _steps: &[StepLabel<'_>],
-        _meter: &mut Meter,
+        _exec: &Exec<'_>,
     ) -> Result<MatchReading, fsl_eval::hyper::MatchIncomplete> {
         panic!("an HP-2 clause has no existential conjunct")
     }

@@ -40,7 +40,6 @@ static SPILL_TEST_LOCK: Mutex<()> = Mutex::new(());
 use filament_checked::model::state_graph::PredicateRole;
 use ix_trace_rs::trace;
 
-use crate::counter::UNLIMITED;
 use crate::graph_world::{
     config_kernel_world, config_kernel_world_over, config_replayable_kernel_world, config_version,
     config_world, config_world_over, counter_kernel_world, detour_world, fork_world, game_world,
@@ -615,7 +614,7 @@ pub(crate) fn assert_certificate_fields(
 }
 
 pub(crate) fn system<'w>(world: &'w World, keys: &[&str]) -> ModelSystem<'w> {
-    ModelSystem::new(world.subject(keys, UNLIMITED).simulation).expect("admits")
+    ModelSystem::new(world.subject(keys).simulation).expect("admits")
 }
 
 fn assert_sample_trace_fields(
@@ -696,11 +695,11 @@ fn keyed_model_walks_preserve_the_seeded_trace_and_step_limit() {
     }
 }
 
-/// Storage saturation falls back to ordinary expansion; cancellation on
-/// both misses and hits stops before a transition is selected.
+/// Cancellation on both misses and hits stops before a transition is
+/// selected.
 #[trace("FR-166-AC-1", "FR-166-AC-4")]
 #[test]
-fn keyed_model_walks_fall_back_at_storage_limits_and_observe_cancellation() {
+fn keyed_model_walks_observe_cancellation() {
     use fsl_eval::simulation::model::{
         sample_model_walk, sample_model_walk_keyed, ModelWalkSettings, WalkMemo,
     };
@@ -710,54 +709,41 @@ fn keyed_model_walks_fall_back_at_storage_limits_and_observe_cancellation() {
         "filament.simulation.sampler/v1",
     )
     .expect("sampler");
-    for result_units in [512, UNLIMITED.result_units] {
-        let system = ModelSystem::new(
-            world
-                .subject(
-                    AB,
-                    filament_exact::ScalarLimits {
-                        result_units,
-                        ..UNLIMITED
-                    },
-                )
-                .simulation,
-        )
-        .expect("admits");
-        let memo = WalkMemo::new();
-        let cancel = Cancel::new();
-        let settings = || ModelWalkSettings {
-            position_limit: fsl_eval::simulation::BOUND_POSITIONS,
-            sampler: &sampler,
-            seed: 7,
-            trace: 3,
-            max_steps: 12,
-            cancel: Some(&cancel),
-        };
-        let ordinary = sample_model_walk(
-            &system,
-            0,
-            fsl_eval::simulation::BOUND_POSITIONS,
-            &sampler,
-            7,
-            3,
-            12,
-            None,
-            |_| false,
-        )
-        .expect("ordinary walk");
-        let keyed = sample_model_walk_keyed(&system, 0, settings(), &memo, |_, _| false)
-            .expect("keyed walk");
-        assert_sample_trace_fields(&system, &keyed, &ordinary);
-        assert_eq!(keyed.steps.len(), 12);
-        cancel.cancel(CancelCause::Requested);
-        let stopped = sample_model_walk_keyed(&system, 0, settings(), &memo, |_, _| false)
-            .expect("stopped walk");
-        assert!(stopped.steps.is_empty());
-        assert!(matches!(
-            stopped.provenance.expect("provenance").stopped,
-            StopReason::Stopped(_)
-        ));
-    }
+    let system = ModelSystem::new(world.subject(AB).simulation).expect("admits");
+    let memo = WalkMemo::new();
+    let cancel = Cancel::new();
+    let settings = || ModelWalkSettings {
+        position_limit: fsl_eval::simulation::BOUND_POSITIONS,
+        sampler: &sampler,
+        seed: 7,
+        trace: 3,
+        max_steps: 12,
+        cancel: Some(&cancel),
+    };
+    let ordinary = sample_model_walk(
+        &system,
+        0,
+        fsl_eval::simulation::BOUND_POSITIONS,
+        &sampler,
+        7,
+        3,
+        12,
+        None,
+        |_| false,
+    )
+    .expect("ordinary walk");
+    let keyed = sample_model_walk_keyed(&system, 0, settings(), &memo, |_, _| false)
+        .expect("keyed walk");
+    assert_sample_trace_fields(&system, &keyed, &ordinary);
+    assert_eq!(keyed.steps.len(), 12);
+    cancel.cancel(CancelCause::Requested);
+    let stopped = sample_model_walk_keyed(&system, 0, settings(), &memo, |_, _| false)
+        .expect("stopped walk");
+    assert!(stopped.steps.is_empty());
+    assert!(matches!(
+        stopped.provenance.expect("provenance").stopped,
+        StopReason::Stopped(_)
+    ));
 }
 
 /// Every reachable state of `world` over universe `keys`, by breadth-first
@@ -2063,10 +2049,12 @@ fn duplicate_graph_roots_count_each_input_and_keep_the_first_witness() {
             fsl_foundation::RequestIndex::new(0),
             AccountingSettlement::Result,
         );
+        let root = fsl_analyze::test_context::TestRoot::new();
         let result = check_state_graph_with_accounting(
             request,
             &mut output,
             &Cancel::new(),
+            &root.exec(),
             Some(&mut ledger),
         )
         .expect("the checked config graph admits duplicate declarations");
@@ -3531,7 +3519,7 @@ fn an_undefined_target_refutes_in_place_of_a_witness() {
 /// The instance `c = key` of a claim over `world` with universe `keys`.
 fn bound_to(world: &World, keys: &[&str], key: &str) -> ModelInstance {
     ModelInstance {
-        population: world.subject(keys, UNLIMITED).simulation.universes[0]
+        population: world.subject(keys).simulation.universes[0]
             .population
             .clone(),
         key: key.to_owned(),
@@ -4460,9 +4448,7 @@ fn a_state_graph_envelope_must_name_the_claims_own_occurrence() {
     let mut replay_at = |key: &filament_semantic_value::provenance::OccurrenceKey| {
         let document = crate::fixture_ids::evidence_document(
             &world.package,
-            world
-                .subject(&["a", "b", "c"], crate::counter::UNLIMITED)
-                .simulation,
+            world.subject(&["a", "b", "c"]).simulation,
             claim,
             &evidence,
         );
@@ -4531,7 +4517,7 @@ fn a_hyper_envelope_must_name_the_clauses_own_occurrence() {
     let mut replay_at = |key: &filament_semantic_value::provenance::OccurrenceKey| {
         let document = crate::fixture_ids::evidence_document(
             &world.package,
-            world.subject(&["a"], crate::counter::UNLIMITED).simulation,
+            world.subject(&["a"]).simulation,
             claim,
             &evidence,
         );

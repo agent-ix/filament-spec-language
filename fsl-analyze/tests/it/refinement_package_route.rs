@@ -5,6 +5,7 @@
 //! claim only by a certificate of that claim's own refinement.
 
 use filament_exact::Cancel;
+use fsl_analyze::test_context::TestRoot;
 use fsl_analyze::model_check::{
     check_refinement, FingerprintBits, FingerprintOptions, FingerprintSeed, RefinementCheckRequest,
 };
@@ -21,7 +22,7 @@ use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::ModelPackageInput;
 use ix_trace_rs::trace;
 
-use crate::ring_world::{RingWorld, Variant, UNLIMITED};
+use crate::ring_world::{RingWorld, Variant};
 
 /// The refinement block named `name`, mapping `put` and `take` as given.
 fn refinement_text(name: &str, put: &str, take: &str) -> String {
@@ -149,7 +150,7 @@ fn concrete<'a>(
 ) -> ModelSimulationRequest<'a> {
     ModelSimulationRequest {
         input: input.input(),
-        ..world.concrete_request(UNLIMITED)
+        ..world.concrete_request()
     }
 }
 
@@ -176,6 +177,7 @@ fn certificate(
     input: &PackageModelInput<'_>,
     refinement: &PackageRefinement<'_>,
 ) -> SimulationCertificate {
+    let root = TestRoot::new();
     let checked = check_refinement(
         RefinementCheckRequest {
             concrete_protocol_binding: None,
@@ -194,6 +196,7 @@ fn certificate(
             retained: None,
         },
         &Cancel::new(),
+        &root.exec(),
     )
     .expect("the package refinement is checked");
     let SafetyOutcome::Holds { certificate, .. } = checked.safety else {
@@ -223,6 +226,7 @@ fn a_clean_fingerprinted_package_refinement_is_inconclusive() {
     let world = twin_world();
     let refinement = twin_refinement(&world);
     let seed = FingerprintSeed::from_hex(&"ab".repeat(32)).expect("valid seed");
+    let root = TestRoot::new();
     let checked = check_refinement(
         RefinementCheckRequest {
             concrete_protocol_binding: None,
@@ -234,7 +238,7 @@ fn a_clean_fingerprinted_package_refinement_is_inconclusive() {
             spill_memory_ceiling_bytes: None,
             refinement: &refinement,
             concrete: ModelSubject {
-                simulation: world.concrete_request(UNLIMITED),
+                simulation: world.concrete_request(),
                 proof_bounds: Vec::new(),
             },
             abstract_package: world.package(),
@@ -244,6 +248,7 @@ fn a_clean_fingerprinted_package_refinement_is_inconclusive() {
             retained: None,
         },
         &Cancel::new(),
+        &root.exec(),
     )
     .expect("the package refinement is checked");
     let SafetyOutcome::FingerprintComplete {
@@ -267,11 +272,12 @@ fn check(
     request: &SimulationCertificateRequest<'_>,
     certificate: &SimulationCertificate,
 ) -> Result<TemporalCertificateCheck, SimulationRefusal> {
+    let root = TestRoot::new();
     check_simulation_certificate(
         request,
         certificate,
         &ModelCheckLimits::default(),
-        &Cancel::new(),
+        &root.exec(),
     )
 }
 
@@ -398,6 +404,7 @@ fn a_same_named_refinement_with_another_body_is_not_accepted_on_the_package_rout
 fn a_certificate_of_the_package_s_other_refinement_does_not_settle_the_claim_on_the_source_route() {
     let world = twin_world();
     let twin = twin_refinement(&world);
+    let root = TestRoot::new();
     let checked = check_refinement(
         RefinementCheckRequest {
             concrete_protocol_binding: None,
@@ -406,7 +413,7 @@ fn a_certificate_of_the_package_s_other_refinement_does_not_settle_the_claim_on_
             spill_memory_ceiling_bytes: None,
             refinement: &twin,
             concrete: ModelSubject {
-                simulation: world.concrete_request(UNLIMITED),
+                simulation: world.concrete_request(),
                 proof_bounds: Vec::new(),
             },
             abstract_package: world.package(),
@@ -416,6 +423,7 @@ fn a_certificate_of_the_package_s_other_refinement_does_not_settle_the_claim_on_
             retained: None,
         },
         &Cancel::new(),
+        &root.exec(),
     )
     .expect("the twin refinement is checked");
     let SafetyOutcome::Holds { certificate, .. } = checked.safety else {
@@ -425,7 +433,7 @@ fn a_certificate_of_the_package_s_other_refinement_does_not_settle_the_claim_on_
         concrete_protocol_binding: None,
         abstract_protocol_binding: None,
         concrete: fsl_analyze::analyze::checked_subject(
-            &world.concrete_request(UNLIMITED),
+            &world.concrete_request(),
             Vec::new(),
         )
         .expect("the concrete input names its package"),

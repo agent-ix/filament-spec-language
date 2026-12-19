@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The two intakes of one compiled unit feed the same model engine.
 
-use crate::counter::{self, CounterStarts, CONTRACT, UNLIMITED};
+use crate::counter::{self, CounterStarts, CONTRACT};
 use crate::shared_world::ModelDocuments;
 use fsl_eval::simulation::model::{ModelCheckInput, ModelSystem, PackageModelInput};
 use fsl_eval::simulation::TransitionSystem;
@@ -82,7 +82,7 @@ fn both_builders_reach_the_same_operation_identity_and_location() {
     let (source, _) = counter::package_with_clauses(&document, CONTRACT, &[]);
     let mut documents = ModelDocuments::new(document);
     let start = documents.start("start", &[("c", 0)]);
-    let subject = counter::subject(&source, &documents, vec![start], &["c"], UNLIMITED);
+    let subject = counter::subject(&source, &documents, vec![start], &["c"]);
     with_package(&source, &documents, |package| {
         let owned = PackageModelInput::of(
             package,
@@ -217,6 +217,8 @@ fn a_single_existential_in_two_models_uses_its_own_alias_on_both_routes() {
         "hyper Possible using inf over behaviours () exists trace b of V { eventually holds(true) }",
     );
     let subject = world.subject();
+    let root = fsl_analyze::test_context::TestRoot::new();
+    let exec = root.exec();
     with_package(&world.package, &world.documents, |package| {
         let owned = PackageModelInput::of(
             package,
@@ -265,10 +267,10 @@ fn a_single_existential_in_two_models_uses_its_own_alias_on_both_routes() {
                     limits,
                     max_depth: None,
                     seed: Some(0),
-                    meter: UNLIMITED,
                 },
                 &mut output,
                 &Cancel::new(),
+                &exec,
             )
             .expect("the real HP-5 engine admits both routes");
             assert_eq!(run.instances.len(), 1);
@@ -285,7 +287,6 @@ fn a_single_existential_in_two_models_uses_its_own_alias_on_both_routes() {
                     claim: clause.occurrence().expect("original occurrence").clone(),
                     position_limit: 100_000,
                 },
-                meter: UNLIMITED,
             };
             let method = fsl_replay::StateGraphMethod {
                 limits,
@@ -323,6 +324,8 @@ fn direct_hyper_engine_keeps_known_siblings_but_refuses_foreign_populations() {
         "hyper Equal using inf over behaviours (v: V::Vault, w: N::Vault) forall trace a of V forall trace b of N { always holds(v.h @ a = w.h @ b) }",
     );
     let subject = world.subject();
+    let root = fsl_analyze::test_context::TestRoot::new();
+    let exec = root.exec();
     with_package(&world.package, &world.documents, |package| {
         let owned = PackageModelInput::of(
             package,
@@ -399,11 +402,11 @@ fn direct_hyper_engine_keeps_known_siblings_but_refuses_foreign_populations() {
                         fingerprint: None,
                         spill_memory_ceiling_bytes: None,
                         max_depth: None,
-                        meter: UNLIMITED,
                         reductions: Default::default(),
                         retained: None,
                     },
                     &Cancel::new(),
+                    &exec,
                 );
                 if let Some(foreign) = foreign {
                     let Err(ModelCheckRefusal::Admission(failure)) = result else {

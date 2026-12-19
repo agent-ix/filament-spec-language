@@ -5,7 +5,8 @@ use super::bare_cursor::Cursor;
 use super::frames::Frame;
 use super::stop::{fault, Halt};
 use filament_checked::node::NodeKind;
-use filament_exact::{retain_composite, Meter, NodeKey, Value};
+use filament_exact::{retain_composite, NodeKey, Value};
+use fsl_foundation::exec::Exec;
 use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
 use filament_semantic_value::stop::outcome_into_stop;
 
@@ -14,7 +15,7 @@ pub(super) fn construct(
     declaration: &NodeKey,
     member: usize,
     arguments: Vec<Value>,
-    meter: &mut Meter,
+    exec: &Exec<'_>,
 ) -> Result<Value, Halt> {
     let binding = match types
         .composite(declaration.clone())
@@ -29,7 +30,8 @@ pub(super) fn construct(
     .ok_or_else(|| fault("union-member-unresolved"))?;
     Ok(outcome_into_stop(retain_composite(
         filament_exact::UnionValue::from_admitted(binding.clone(), arguments),
-        meter,
+        exec.bounds(),
+        exec.storage().budget(),
     ))?)
 }
 

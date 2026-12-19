@@ -24,7 +24,7 @@ pub(super) fn admit_arguments(
     }
     admit_argument_values(parameters, arguments, objects, types, cancel)?;
     // FR-049-AC-2: the object environment is caller input too, admitted
-    // whole against the package's own declarations before any charge. A
+    // whole against the package's own declarations before any evaluation. A
     // cancellation during it names the position after the last argument.
     slot_admission::admit_objects(objects, types, cancel, parameters.len())
 }

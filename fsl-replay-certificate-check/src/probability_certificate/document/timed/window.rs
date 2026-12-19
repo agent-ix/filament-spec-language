@@ -10,7 +10,7 @@
 //!
 //! Delay weighting instead clips each contribution at H and holds the last
 //! actual predicate reading through private delay subdivisions. Its tick sums
-//! become physical durations only at the funded native key boundary.
+//! become physical durations only at the admitted native key boundary.
 //!
 //! The checker derives the window clock, window membership, phase, amount or
 //! sums, completion, censoring, the value of a time-locked state and the
@@ -137,15 +137,14 @@ pub(super) enum Payoff {
 /// A borrowed view of the existing item allowance, never a new quota.
 pub(super) struct Arithmetic<'a> {
     pub(super) limits: ProbabilityDocumentLimits,
-    pub(super) meter: &'a mut filament_exact::Meter,
+    pub(super) exec: &'a Exec<'a>,
     pub(super) storage: &'a mut u64,
-    pub(super) cancel: &'a filament_exact::Cancel,
 }
 
 impl Arithmetic<'_> {
     #[implements("FR-921-AC-38")]
     fn integer(&mut self, value: u64) -> Result<Rational, ProbabilityDocumentError> {
-        super::charge_work(self.meter, self.cancel, 1)?;
+        super::super::poll(self.exec)?;
         // Two at-most-one-word integer magnitudes plus their scalar header.
         super::reserve_storage(
             self.storage,
@@ -175,8 +174,7 @@ impl Arithmetic<'_> {
         )?;
         let result = super::super::arithmetic(
             filament_exact::RationalArithmetic::Divide(&numerator, &denominator),
-            self.meter,
-            self.cancel,
+            self.exec,
         )?;
         super::super::check_scalar(&result, self.limits)?;
         Ok(result)
@@ -539,7 +537,7 @@ impl WindowQuery {
         };
         super::super::check_scalar(threshold, work.limits)?;
         let holds =
-            super::super::measure::ordered(operator, &value, threshold, work.meter, work.cancel)?;
+            super::super::measure::ordered(operator, &value, threshold, work.exec)?;
         work.integer(u64::from(holds))
     }
 
@@ -629,7 +627,8 @@ use filament_checked::model::probabilistic::FractionMeasure;
 use filament_checked::model::probabilistic::ProbForm;
 use filament_checked::model::probabilistic::ProbScheduler;
 use filament_checked::model::probabilistic::Weighting;
-use filament_exact::{Cancel, Identifier, Value};
+use filament_exact::{Identifier, Value};
+use fsl_foundation::exec::Exec;
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem, TimedSystem};
 use serde_json::{json, Value as JsonValue};
 
@@ -860,7 +859,7 @@ pub(super) fn window_claim<'a>(
     claim: &'a CheckedProbabilisticClaim,
     scale: u64,
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
     storage: &mut u64,
 ) -> Result<Option<WindowClaim<'a>>, ProbabilityDocumentError> {
     let Some((h, mut kind, reads, bound, mean)) = claim_measure(claim) else {
@@ -916,7 +915,7 @@ pub(super) fn window_claim<'a>(
     let reward = match reads.reward {
         Some(name) => {
             let objective = crate::probability_certificate::reward::objective(
-                system, claim, name, limits, cancel, storage,
+                system, claim, name, limits, exec, storage,
             )?;
             let model = fsl_foundation::node_wire::node_key_to_json(&objective.model)
                 .map_err(|_| ProbabilityDocumentError::Unsupported)?;
@@ -948,7 +947,7 @@ pub(super) fn window_claim<'a>(
         }
     ) {
         // Fund the new Delay query before retaining it in this existing Rc.
-        super::super::poll(cancel)?;
+        super::super::poll(exec)?;
         super::reserve_storage(
             storage,
             std::mem::size_of::<WindowQuery>().saturating_add(2 * std::mem::size_of::<usize>()),
@@ -987,11 +986,11 @@ impl WindowWatch<'_> {
         system: &ModelSystem<'_>,
         binding: Option<&filament_exact::ObjectReference>,
         state: &ModelSimState,
-        cancel: &Cancel,
+        exec: &Exec<'_>,
     ) -> Result<Observed, ProbabilityDocumentError> {
         let present = [self.from, self.until, self.holds];
         let predicates = present.iter().flatten().copied().collect::<Vec<_>>();
-        let truths = read_truths(system, &predicates, binding, state, cancel)?;
+        let truths = read_truths(system, &predicates, binding, state, exec)?;
         let mut truths = truths.into_iter();
         let mut next = |read: Option<&CheckedPredicate>| match read {
             Some(_) => truths.next().ok_or(ProbabilityDocumentError::Malformed),
@@ -1010,7 +1009,7 @@ impl WindowWatch<'_> {
         system: &ModelSystem<'_>,
         binding: Option<&filament_exact::ObjectReference>,
         state: &ModelSimState,
-        cancel: &Cancel,
+        exec: &Exec<'_>,
     ) -> Result<bool, ProbabilityDocumentError> {
         let (Some(guard), Some(instance)) = (self.guard, self.instance.borrow().clone()) else {
             return Ok(true);
@@ -1019,7 +1018,7 @@ impl WindowWatch<'_> {
             .state_predicates_bound_with_cancel(
                 state,
                 &[(guard, binding, vec![Value::Reference(instance)])],
-                cancel,
+                exec.bounds().cancel(),
             )
             .map_err(|_| ProbabilityDocumentError::Unsupported)?;
         match readings.as_slice() {
@@ -1058,12 +1057,12 @@ impl WindowWatch<'_> {
         system: &ModelSystem<'_>,
         binding: Option<&filament_exact::ObjectReference>,
         state: &ModelSimState,
-        cancel: &Cancel,
+        exec: &Exec<'_>,
     ) -> Result<(Phase, u64), ProbabilityDocumentError> {
-        if !self.activated(system, binding, state, cancel)? {
+        if !self.activated(system, binding, state, exec)? {
             return Ok((self.waiting(), 0));
         }
-        let seen = self.read(system, binding, state, cancel)?;
+        let seen = self.read(system, binding, state, exec)?;
         Ok((self.keyed(self.query.initial(seen)), 0))
     }
 
@@ -1087,13 +1086,13 @@ impl WindowWatch<'_> {
         keyed: &Keyed,
         post: &ModelSimState,
         rewards: &[(Identifier, Value)],
-        cancel: &Cancel,
+        exec: &Exec<'_>,
     ) -> Result<(Phase, u64), ProbabilityDocumentError> {
         if keyed.pending {
-            if !self.activated(system, binding, post, cancel)? {
+            if !self.activated(system, binding, post, exec)? {
                 return Ok((self.waiting(), 0));
             }
-            let seen = self.read(system, binding, post, cancel)?;
+            let seen = self.read(system, binding, post, exec)?;
             return Ok((self.keyed(self.query.initial(seen)), 0));
         }
         if !keyed.window.open() {
@@ -1108,7 +1107,7 @@ impl WindowWatch<'_> {
                 Some(_) => return Err(ProbabilityDocumentError::Unsupported),
             },
         };
-        let seen = self.read(system, binding, post, cancel)?;
+        let seen = self.read(system, binding, post, exec)?;
         let next = self.query.fire(&keyed.window, &reward, seen);
         let w = next.w;
         Ok((self.keyed(next), w))
@@ -1293,11 +1292,11 @@ fn lock_closed_zero_time_classes(
     graph: &mut CheckerGraph,
     watch: &WindowWatch<'_>,
     terminals: &mut BTreeMap<ProbabilityProductKey, (Rational, bool)>,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
     work: &mut GraphWork<'_>,
 ) -> Result<(), ProbabilityDocumentError> {
-    let components = end_components(graph, cancel, None, ComponentKind::ZeroTime, work)
-        .map_err(|error| graph_failure(work, error))?;
+    let components = end_components(graph, exec, None, ComponentKind::ZeroTime, work)
+        .map_err(graph_failure)?;
     let open = watch.open.borrow();
     for members in components {
         let inside = members.iter().collect::<BTreeSet<_>>();
@@ -1339,13 +1338,12 @@ fn lock_closed_zero_time_classes(
 /// probability under every one of its choices: the least set holding the
 /// terminals and every state each of whose choices has a positive edge into
 /// it (an attractor). A backward worklist over a predecessor index visits
-/// each positive edge once and charges it to the checker's meter. With every
+/// each positive edge once, polling the route as it goes. With every
 /// choice proper, Bellman equality at each state has one solution on a
 /// cyclic graph too (QSL-3672 R4.1).
 pub(super) fn absorbing(
     graph: &CheckerGraph,
-    meter: &mut filament_exact::Meter,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<bool, ProbabilityDocumentError> {
     let keys: Vec<&ProbabilityProductKey> = graph.states.keys().collect();
     let index: BTreeMap<&ProbabilityProductKey, usize> = keys
@@ -1367,11 +1365,7 @@ pub(super) fn absorbing(
         }
         open[at] = state.choices.len();
         for (choice, edges) in state.choices.iter().enumerate() {
-            super::charge_work(
-                meter,
-                cancel,
-                u64::try_from(edges.len()).unwrap_or(u64::MAX),
-            )?;
+            super::super::poll(exec)?;
             for edge in edges.iter().filter(|edge| edge.probability > int(0)) {
                 let target = *index
                     .get(&edge.target)
@@ -1386,11 +1380,7 @@ pub(super) fn absorbing(
     }
     let mut count = work.len();
     while let Some(target) = work.pop() {
-        super::charge_work(
-            meter,
-            cancel,
-            u64::try_from(predecessors[target].len()).unwrap_or(u64::MAX),
-        )?;
+        super::super::poll(exec)?;
         for &(state, choice) in &predecessors[target] {
             if absorbed[state] || entered[state][choice] {
                 continue;
@@ -1422,8 +1412,7 @@ pub(super) fn check_measure_values(
     document: &super::super::measure::MeasureProbabilityDocument,
     payoff: super::super::measure::MeasurePayoffKind,
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    exec: &Exec<'_>,
 ) -> Result<
     Result<BTreeMap<ProbabilityProductKey, Rational>, ExactProbabilityCertificateCheck>,
     ProbabilityDocumentError,
@@ -1470,13 +1459,13 @@ pub(super) fn check_measure_values(
     } else if payoff != super::super::measure::MeasurePayoffKind::Satisfied {
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     }
-    if !absorbing(&graph, meter, cancel)? {
+    if !absorbing(&graph, exec)? {
         return Err(ProbabilityDocumentError::Unsupported);
     }
     let certificate = ExactProbabilityCertificate {
         values: document.values.clone(),
     };
-    let mut work = GraphWork::metered(meter);
+    let mut work = GraphWork::metered(exec);
     let checked = crate::probability_certificate::check_reachability_values(
         &graph,
         &certificate,
@@ -1484,10 +1473,10 @@ pub(super) fn check_measure_values(
         &Bound::AtLeast(int(0)),
         crate::probability_certificate::GraphCycles::CollapseNonprogressive,
         crate::probability_certificate::ValueRelation::Exact,
-        cancel,
+        exec,
         &mut work,
     )
-    .map_err(|error| graph_failure(&mut work, error))?;
+    .map_err(graph_failure)?;
     if !matches!(checked, ExactProbabilityCertificateCheck::Accepted(_)) {
         return Ok(Err(checked));
     }
@@ -1500,9 +1489,9 @@ pub(super) fn check_measure_values(
 
 /// A graph-check refusal the window check reports as typed `unsupported`
 /// (FR-204's known gaps), never as an engine fault.
-fn unsupported_graph(error: ExactProbabilityGraphError) -> ProbabilityDocumentError {
+pub(super) fn graph_failure(error: ExactProbabilityGraphError) -> ProbabilityDocumentError {
     match error {
-        ExactProbabilityGraphError::Cancelled(cause) => ProbabilityDocumentError::Cancelled(cause),
+        ExactProbabilityGraphError::Stopped(record) => ProbabilityDocumentError::Stopped(record),
         ExactProbabilityGraphError::Cycle
         | ExactProbabilityGraphError::UnsupportedClaimForm
         | ExactProbabilityGraphError::ExpansionRefused => ProbabilityDocumentError::Unsupported,
@@ -1510,17 +1499,6 @@ fn unsupported_graph(error: ExactProbabilityGraphError) -> ProbabilityDocumentEr
     }
 }
 
-/// A graph pass's failure, with the meter's own refusal where a charge
-/// stopped it.
-pub(super) fn graph_failure(
-    work: &mut GraphWork<'_>,
-    error: ExactProbabilityGraphError,
-) -> ProbabilityDocumentError {
-    work.spent.take().map_or_else(
-        || unsupported_graph(error),
-        ProbabilityDocumentError::Accounting,
-    )
-}
 
 /// The checker's own graph of a time-window measure under its admitted scheduler,
 /// after the lock pre-pass, with each terminal's payoff.
@@ -1534,8 +1512,7 @@ pub(super) fn rebuild(
     scale: u64,
     limits: ProbabilityDocumentLimits,
     activation: Option<&filament_exact::ObjectReference>,
-    cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    exec: &Exec<'_>,
     storage: &mut u64,
     starts: Option<&[fsl_eval::simulation::model::TimedState]>,
     binding_override: Option<&filament_exact::ObjectReference>,
@@ -1570,8 +1547,7 @@ pub(super) fn rebuild(
         measure.watch.query.horizon,
         scale,
         limits,
-        cancel,
-        meter,
+        exec,
         storage,
         &mut terminals,
         &mut activated,
@@ -1581,8 +1557,8 @@ pub(super) fn rebuild(
         &mut graph,
         &measure.watch,
         &mut terminals,
-        cancel,
-        &mut GraphWork::metered(meter),
+        exec,
+        &mut GraphWork::metered(exec),
     )?;
     // One activation's window product (FR-196): the key also carries the
     // instance and activation phase members, as the producer writes them.
@@ -1750,8 +1726,7 @@ pub(super) struct Witnessed<'a> {
 fn induced_chain(
     graph: &CheckerGraph,
     rows: &[(ProbabilityProductKey, crate::ProductAction)],
-    meter: &mut filament_exact::Meter,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<Option<CheckerGraph>, ProbabilityDocumentError> {
     let mut wanted = BTreeMap::new();
     for (key, action) in rows {
@@ -1762,7 +1737,7 @@ fn induced_chain(
     let mut states = BTreeMap::new();
     let mut pending = vec![graph.initial.clone()];
     while let Some(key) = pending.pop() {
-        super::charge_work(meter, cancel, 1)?;
+        super::super::poll(exec)?;
         if states.contains_key(&key) {
             continue;
         }
@@ -1833,12 +1808,11 @@ pub(super) fn check_with(
     bound: Option<&Bound>,
     witness: Option<&Witnessed<'_>>,
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    exec: &Exec<'_>,
     storage: &mut u64,
 ) -> Result<Option<ExactProbabilityCertificateCheck>, ProbabilityDocumentError> {
     check_with_options(
-        system, claim, document, timed, route, scale, bound, witness, limits, cancel, meter,
+        system, claim, document, timed, route, scale, bound, witness, limits, exec,
         storage, None, None,
     )
     .map(|checked| checked.map(|(checked, _)| checked))
@@ -1860,14 +1834,13 @@ pub(super) fn check_with_starts_and_initial(
     scale: u64,
     bound: Option<&Bound>,
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    exec: &Exec<'_>,
     storage: &mut u64,
     starts: Option<&[fsl_eval::simulation::model::TimedState]>,
     binding: Option<&filament_exact::ObjectReference>,
 ) -> Result<(ExactProbabilityCertificateCheck, ProbabilityProductKey), ProbabilityDocumentError> {
     check_with_options(
-        system, claim, document, timed, route, scale, bound, None, limits, cancel, meter, storage,
+        system, claim, document, timed, route, scale, bound, None, limits, exec, storage,
         starts, binding,
     )?
     .ok_or(ProbabilityDocumentError::ObjectiveMismatch)
@@ -1888,8 +1861,7 @@ fn check_with_options(
     bound: Option<&Bound>,
     witness: Option<&Witnessed<'_>>,
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    exec: &Exec<'_>,
     storage: &mut u64,
     starts: Option<&[fsl_eval::simulation::model::TimedState]>,
     binding: Option<&filament_exact::ObjectReference>,
@@ -1897,7 +1869,7 @@ fn check_with_options(
     Option<(ExactProbabilityCertificateCheck, ProbabilityProductKey)>,
     ProbabilityDocumentError,
 > {
-    let Some(measure) = window_claim(system, claim, scale, limits, cancel, storage)? else {
+    let Some(measure) = window_claim(system, claim, scale, limits, exec, storage)? else {
         return Ok(None);
     };
     if route != TimedProbabilityRoute::Digital {
@@ -1912,7 +1884,7 @@ fn check_with_options(
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     }
     let rebuilt = rebuild(
-        system, claim, &measure, timed, scale, limits, None, cancel, meter, storage, starts,
+        system, claim, &measure, timed, scale, limits, None, exec, storage, starts,
         binding,
     );
     let (graph, terminals, _) = rebuilt?;
@@ -1953,12 +1925,12 @@ fn check_with_options(
     let mut values = document.values;
     let (graph, relation, order) = match witness {
         Some(witness) => {
-            let Some(chain) = induced_chain(&graph, witness.rows, meter, cancel)? else {
+            let Some(chain) = induced_chain(&graph, witness.rows, exec)? else {
                 return Ok(None);
             };
             // A chain that stays in a component it could leave is the
             // witness's fault, not a time-lock.
-            if !absorbing(&chain, meter, cancel)? {
+            if !absorbing(&chain, exec)? {
                 return Ok(None);
             }
             // The document certifies the chain's states; a key outside the
@@ -1984,7 +1956,7 @@ fn check_with_options(
             // QSL-3672 R4.1 step 1: the graph left after the lock pre-pass
             // must be absorbing; a closed class with no terminal is refused,
             // never accepted.
-            if !absorbing(&graph, meter, cancel)? {
+            if !absorbing(&graph, exec)? {
                 return Err(ProbabilityDocumentError::Unsupported);
             }
             (
@@ -1994,15 +1966,15 @@ fn check_with_options(
             )
         }
     };
-    // Every graph pass of the value check charges the meter.
-    let mut work = GraphWork::metered(meter);
+    // Every graph pass of the value check polls the route.
+    let mut work = GraphWork::metered(exec);
     // An event's check collapses components itself; whether every scheduler
     // then stops is this check's.
     if every && witness.is_none() && !measure.mean {
-        let components = nonprogressive_end_components(&graph, cancel, None, &mut work)
-            .map_err(|error| graph_failure(&mut work, error))?;
-        if stops_for_every_scheduler(&graph, &components, cancel, &mut work)
-            .map_err(|error| graph_failure(&mut work, error))?
+        let components = nonprogressive_end_components(&graph, exec, None, &mut work)
+            .map_err(graph_failure)?;
+        if stops_for_every_scheduler(&graph, &components, exec, &mut work)
+            .map_err(graph_failure)?
             .is_some()
         {
             return Err(ProbabilityDocumentError::Unsupported);
@@ -2033,7 +2005,7 @@ fn check_with_options(
             },
             &BTreeSet::new(),
             order,
-            cancel,
+            exec,
             &mut work,
         )
     } else {
@@ -2044,12 +2016,12 @@ fn check_with_options(
             bound,
             crate::probability_certificate::GraphCycles::CollapseNonprogressive,
             relation,
-            cancel,
+            exec,
             &mut work,
         )
     };
     checked
-        .map_err(|error| graph_failure(&mut work, error))
+        .map_err(graph_failure)
         .map(|checked| Some((checked, initial)))
 }
 
@@ -2063,8 +2035,7 @@ pub(in crate::probability_certificate) fn replay(
     claim: &CheckedProbabilisticClaim,
     witness: &crate::probability_certificate::ProbabilisticCounterexample,
     limits: &crate::ExactProbLimits,
-    cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
+    exec: &Exec<'_>,
 ) -> Result<
     crate::probability_certificate::ProbabilityWitnessReplay,
     crate::probability_certificate::ProbabilityWitnessError,
@@ -2078,22 +2049,22 @@ pub(in crate::probability_certificate) fn replay(
             limit: limit.model_limit(),
             value: bound,
         },
-        ProbabilityDocumentError::Cancelled(cause) => {
-            Error::Graph(ExactProbabilityGraphError::Cancelled(cause))
+        ProbabilityDocumentError::Stopped(record) => {
+            Error::Graph(ExactProbabilityGraphError::Stopped(record))
         }
         ProbabilityDocumentError::Graph(error) => Error::Graph(error),
         _ => unsupported(),
     };
     let timed = TimedSystem::for_subject(system, claim.subject()).map_err(|_| unsupported())?;
-    let document_limits = ProbabilityDocumentLimits::for_exact(limits, system.meter_limits());
-    let route = super::admission::certificate_route(system, &timed, claim, document_limits, cancel)
+    let document_limits = ProbabilityDocumentLimits::for_exact(limits);
+    let route = super::admission::certificate_route(system, &timed, claim, document_limits, exec)
         .map_err(from_document)?;
     if route != TimedProbabilityRoute::Digital {
         return Err(unsupported());
     }
     let scale = super::certificate_scale(system, &timed, claim, route).map_err(from_document)?;
     let mut storage = 0;
-    let measure = window_claim(system, claim, scale, document_limits, cancel, &mut storage)
+    let measure = window_claim(system, claim, scale, document_limits, exec, &mut storage)
         .map_err(from_document)?
         .ok_or_else(unsupported)?;
     if measure.mean {
@@ -2127,12 +2098,6 @@ pub(in crate::probability_certificate) fn replay(
         }
         _ => return Err(Error::Refused),
     };
-    let mut meter = work
-        .map_or_else(
-            || filament_exact::Meter::new(document_limits.accounting),
-            |scope| scope.meter(),
-        )
-        .with_cancel(cancel.clone());
     let (graph, _, _) = rebuild(
         system,
         claim,
@@ -2141,8 +2106,7 @@ pub(in crate::probability_certificate) fn replay(
         scale,
         document_limits,
         activation.as_ref(),
-        cancel,
-        &mut meter,
+        exec,
         &mut storage,
         None,
         None,
@@ -2180,7 +2144,7 @@ pub(in crate::probability_certificate) fn replay(
         // is checked to tell two of them apart.
         &mut |_, _| Ok(false),
         limits.max_rational_bits,
-        cancel,
+        exec,
     )?
     else {
         return Ok(Replay::Parity);
@@ -2197,7 +2161,7 @@ pub(in crate::probability_certificate) fn replay(
         window_horizon: Some(measure.watch.query.horizon),
         steps: super::run::steps_watch(claim),
     };
-    if !super::run::paths_run(&subject, witness, &kept, cancel, &mut meter)
+    if !super::run::paths_run(&subject, witness, &kept, exec)
         .map_err(from_document)?
     {
         return Ok(Replay::Parity);
@@ -2225,8 +2189,7 @@ pub(in crate::probability_certificate) fn replay_undefined(
     claim: &CheckedProbabilisticClaim,
     witness: &crate::probability_certificate::ProbabilityUndefinedWitness,
     limits: &crate::ExactProbLimits,
-    cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
+    exec: &Exec<'_>,
 ) -> Result<Option<Rational>, crate::probability_certificate::ProbabilityWitnessError> {
     use crate::probability_certificate::ProbabilityWitnessError as Error;
     let unsupported = || Error::Graph(ExactProbabilityGraphError::UnsupportedClaimForm);
@@ -2235,8 +2198,8 @@ pub(in crate::probability_certificate) fn replay_undefined(
             limit: limit.model_limit(),
             value: bound,
         },
-        ProbabilityDocumentError::Cancelled(cause) => {
-            Error::Graph(ExactProbabilityGraphError::Cancelled(cause))
+        ProbabilityDocumentError::Stopped(record) => {
+            Error::Graph(ExactProbabilityGraphError::Stopped(record))
         }
         ProbabilityDocumentError::Graph(error) => Error::Graph(error),
         _ => unsupported(),
@@ -2249,15 +2212,15 @@ pub(in crate::probability_certificate) fn replay_undefined(
         return Err(unsupported());
     }
     let timed = TimedSystem::for_subject(system, claim.subject()).map_err(|_| unsupported())?;
-    let document_limits = ProbabilityDocumentLimits::for_exact(limits, system.meter_limits());
-    let route = super::admission::certificate_route(system, &timed, claim, document_limits, cancel)
+    let document_limits = ProbabilityDocumentLimits::for_exact(limits);
+    let route = super::admission::certificate_route(system, &timed, claim, document_limits, exec)
         .map_err(from_document)?;
     if route != TimedProbabilityRoute::Digital {
         return Err(unsupported());
     }
     let scale = super::certificate_scale(system, &timed, claim, route).map_err(from_document)?;
     let mut storage = 0;
-    let measure = window_claim(system, claim, scale, document_limits, cancel, &mut storage)
+    let measure = window_claim(system, claim, scale, document_limits, exec, &mut storage)
         .map_err(from_document)?
         .ok_or_else(unsupported)?;
     let binding = claim_binding(system, claim)
@@ -2294,12 +2257,6 @@ pub(in crate::probability_certificate) fn replay_undefined(
     {
         return Ok(None);
     }
-    let mut meter = work
-        .map_or_else(
-            || filament_exact::Meter::new(document_limits.accounting),
-            |scope| scope.meter(),
-        )
-        .with_cancel(cancel.clone());
     let (graph, _, _) = rebuild(
         system,
         claim,
@@ -2308,8 +2265,7 @@ pub(in crate::probability_certificate) fn replay_undefined(
         scale,
         document_limits,
         None,
-        cancel,
-        &mut meter,
+        exec,
         &mut storage,
         None,
         None,
@@ -2365,8 +2321,7 @@ pub(in crate::probability_certificate) fn replay_undefined(
         &subject,
         evidence,
         &[0],
-        cancel,
-        &mut meter,
+        exec,
         Some(&mut reached),
     )
     .map_err(from_document)?
@@ -2394,8 +2349,7 @@ pub(in crate::probability_certificate) fn replay_subsystem(
     claim: &CheckedProbabilisticClaim,
     witness: &crate::probability_certificate::ProbabilisticCounterexample,
     limits: &crate::ExactProbLimits,
-    cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
+    exec: &Exec<'_>,
 ) -> Result<
     crate::probability_certificate::ProbabilityWitnessReplay,
     crate::probability_certificate::ProbabilityWitnessError,
@@ -2409,12 +2363,11 @@ pub(in crate::probability_certificate) fn replay_subsystem(
         return Err(Error::Refused);
     }
     let rows = crate::probability_certificate::deterministic_scheduler_rows(&witness.scheduler)?;
-    let document_limits = ProbabilityDocumentLimits::for_exact(limits, system.meter_limits());
-    let mut meter = document_limits.accounting_meter_in_scope(cancel, work);
+    let document_limits = ProbabilityDocumentLimits::for_exact(limits);
     let mut storage = 0;
     // A workload's subsystem is an exact document only.
     let wrapped = if every {
-        super::super::value_bounds::unwrap(subsystem.as_bytes(), document_limits, cancel)?
+        super::super::value_bounds::unwrap(subsystem.as_bytes(), document_limits, exec)?
     } else {
         None
     };
@@ -2424,8 +2377,7 @@ pub(in crate::probability_certificate) fn replay_subsystem(
             .as_ref()
             .map_or(subsystem.as_bytes(), |wrapped| wrapped.exact.as_slice()),
         document_limits,
-        cancel,
-        &mut meter,
+        exec,
         false,
         None,
         &mut storage,
@@ -2440,7 +2392,7 @@ pub(in crate::probability_certificate) fn replay_subsystem(
     let timed = TimedSystem::for_subject(system, claim.subject())
         .map_err(|_| ProbabilityDocumentError::Unsupported)?;
     let route =
-        super::admission::certificate_route(system, &timed, claim, document_limits, cancel)?;
+        super::admission::certificate_route(system, &timed, claim, document_limits, exec)?;
     let scale = super::certificate_scale(system, &timed, claim, route)?;
     if objective.chain.is_some()
         || objective.form != super::TimedProbabilityForm::TimeWindowMeasure
@@ -2491,8 +2443,7 @@ pub(in crate::probability_certificate) fn replay_subsystem(
         Some(&neutral),
         witnessed.as_ref(),
         document_limits,
-        cancel,
-        &mut meter,
+        exec,
         &mut storage,
     ) {
         Ok(Some(checked)) => checked,

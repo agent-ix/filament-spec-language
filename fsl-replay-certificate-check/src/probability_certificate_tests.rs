@@ -131,7 +131,7 @@ mod tests {
                 objective,
                 &bound,
                 GraphCycles::Reject,
-                &Cancel::new(),
+                &crate::exec_fixture::Root::new().exec(),
             )
             .expect("the checker evaluates every root")
         };
@@ -237,7 +237,7 @@ mod tests {
             ProbabilityObjective::Minimum,
             &Bound::AtLeast(rational(0)),
             GraphCycles::CollapseNonprogressive,
-            &Cancel::new(),
+            &crate::exec_fixture::Root::new().exec(),
         )
         .expect("checker evaluates the minimum MEC exit");
         assert!(matches!(
@@ -250,7 +250,7 @@ mod tests {
             ProbabilityObjective::Maximum,
             &Bound::AtLeast(rational(1)),
             GraphCycles::CollapseNonprogressive,
-            &Cancel::new(),
+            &crate::exec_fixture::Root::new().exec(),
         )
         .expect("checker evaluates the maximum MEC exit");
         assert!(matches!(
@@ -263,7 +263,7 @@ mod tests {
             ProbabilityObjective::Minimum,
             &Bound::AtLeast(rational(0)),
             GraphCycles::CollapseNonprogressive,
-            &Cancel::new(),
+            &crate::exec_fixture::Root::new().exec(),
         )
         .expect("a non-optimal MEC value is a typed rejection");
         assert!(matches!(
@@ -316,7 +316,7 @@ mod tests {
             ProbabilityObjective::Minimum,
             &Bound::AtLeast(rational(1)),
             GraphCycles::CollapseNonprogressive,
-            &Cancel::new(),
+            &crate::exec_fixture::Root::new().exec(),
         )
         .expect("the leaky cycle has an exact checker value");
         assert!(matches!(
@@ -497,7 +497,7 @@ mod tests {
         let positive_cost = BTreeMap::from([(no_clock.clone(), vec![vec![rational(1)]])]);
         assert!(nonprogressive_end_components(
             &graph(no_clock),
-            &Cancel::new(),
+            &crate::exec_fixture::Root::new().exec(),
             Some(&positive_cost),
             &mut GraphWork::default(),
         )
@@ -507,7 +507,7 @@ mod tests {
         assert_eq!(
             nonprogressive_end_components(
                 &graph(one_clock),
-                &Cancel::new(),
+                &crate::exec_fixture::Root::new().exec(),
                 Some(&reset_cost),
                 &mut GraphWork::default(),
             )
@@ -564,7 +564,7 @@ mod tests {
         let model = include_bytes!(
             "../../tools/fsl-probability-check/tests/fixtures/link.model-key-0.json"
         );
-        let key = model_state_product_key(None, model).expect("the production model key encodes");
+        let key = model_state_product_key(None, model, &crate::exec_fixture::Root::new().exec()).expect("the production model key encodes");
         let actual: serde_json::Value =
             serde_json::from_slice(key.as_bytes()).expect("the key is JSON");
         assert_eq!(
@@ -595,7 +595,7 @@ mod tests {
             ProbabilityObjective::Minimum,
             &Bound::AtLeast(Rational::new(Integer::from(3_i64), Integer::from(4_i64)).unwrap()),
             GraphCycles::Reject,
-            &Cancel::new(),
+            &crate::exec_fixture::Root::new().exec(),
         )
         .expect("the checker graph is acyclic and closed");
         assert_eq!(
@@ -619,7 +619,7 @@ mod tests {
             ProbabilityObjective::Minimum,
             &Bound::AtLeast(Rational::new(Integer::from(3_i64), Integer::from(4_i64)).unwrap()),
             GraphCycles::Reject,
-            &Cancel::new(),
+            &crate::exec_fixture::Root::new().exec(),
         )
         .expect("the checker graph is acyclic and closed");
         assert_eq!(
@@ -638,7 +638,7 @@ mod tests {
             ProbabilityObjective::Minimum,
             &Bound::AtLeast(Rational::new(Integer::from(9_i64), Integer::from(10_i64)).unwrap()),
             GraphCycles::Reject,
-            &Cancel::new(),
+            &crate::exec_fixture::Root::new().exec(),
         )
         .expect("the checker graph is acyclic and closed");
         assert_eq!(
@@ -664,7 +664,7 @@ mod tests {
                     objective,
                     &Bound::AtLeast(rational(0)),
                     GraphCycles::Reject,
-                    &Cancel::new(),
+                    &crate::exec_fixture::Root::new().exec(),
                 ),
                 Err(ExactProbabilityGraphError::Cycle)
             );
@@ -723,7 +723,7 @@ mod tests {
                         Rational::new(Integer::from(9_i64), Integer::from(10_i64)).unwrap()
                     ),
                     GraphCycles::Reject,
-                    &Cancel::new(),
+                    &crate::exec_fixture::Root::new().exec(),
                 ),
                 Err(ExactProbabilityGraphError::Cycle)
             );
@@ -741,13 +741,15 @@ mod tests {
             certificate(Rational::new(Integer::from(4_i64), Integer::from(5_i64)).unwrap());
         let bound = Bound::AtLeast(rational(0));
         let run = |cancel: &Cancel| {
+            let root = crate::exec_fixture::Root::with_cancel(cancel);
+            let exec = root.exec();
             check_exact_reachability(
                 &graph,
                 &certificate,
                 ProbabilityObjective::Minimum,
                 &bound,
                 GraphCycles::Reject,
-                cancel,
+                &exec,
             )
         };
         let live = Cancel::new();
@@ -775,9 +777,16 @@ mod tests {
                 });
                 slot.set(cancel.clone())
                     .expect("the slot is initialized once");
-                assert_eq!(
-                    run(&cancel),
-                    Err(ExactProbabilityGraphError::Cancelled(cause)),
+                let expected = if cause == CancelCause::Deadline {
+                    fsl_foundation::stop_record::StopCause::Deadline
+                } else {
+                    fsl_foundation::stop_record::StopCause::Cancelled
+                };
+                assert!(
+                    matches!(
+                        run(&cancel),
+                        Err(ExactProbabilityGraphError::Stopped(record)) if record.cause == expected
+                    ),
                     "validation poll {at}/{total} must stop instead of accepting"
                 );
                 assert_eq!(seen.load(Ordering::Relaxed), at);
@@ -987,7 +996,7 @@ mod tests {
                 ProbabilityBoundSide::AtLeast,
                 &activated.iter().copied().map(key).collect(),
                 TerminalOrder::Topological,
-                &Cancel::new(),
+                &crate::exec_fixture::Root::new().exec(),
                 &mut GraphWork::default(),
             )
             .expect("the check settles")
@@ -1080,7 +1089,7 @@ mod tests {
                 ProbabilityBoundSide::AtLeast,
                 &BTreeSet::new(),
                 TerminalOrder::Topological,
-                &Cancel::new(),
+                &crate::exec_fixture::Root::new().exec(),
                 &mut GraphWork::default(),
             )
             .expect("the check settles")
@@ -1198,12 +1207,12 @@ mod tests {
     fn a_chain_and_a_leaky_loop_stop_for_every_scheduler() {
         let chain = hand_graph(&[(0, vec![vec![edge(1, 1, 1)]])], &[1]);
         assert_eq!(
-            stops_for_every_scheduler(&chain, &[], &Cancel::new(), &mut GraphWork::default()),
+            stops_for_every_scheduler(&chain, &[], &crate::exec_fixture::Root::new().exec(), &mut GraphWork::default()),
             Ok(None)
         );
         let leaky = hand_graph(&[(0, vec![vec![edge(0, 1, 2), edge(1, 1, 2)]])], &[1]);
         assert_eq!(
-            stops_for_every_scheduler(&leaky, &[], &Cancel::new(), &mut GraphWork::default()),
+            stops_for_every_scheduler(&leaky, &[], &crate::exec_fixture::Root::new().exec(), &mut GraphWork::default()),
             Ok(None)
         );
     }
@@ -1217,7 +1226,7 @@ mod tests {
     fn a_positive_time_self_loop_does_not_stop() {
         let choosing = hand_graph(&[(0, vec![vec![edge(1, 1, 1)], vec![edge(0, 1, 1)]])], &[1]);
         assert_eq!(
-            stops_for_every_scheduler(&choosing, &[], &Cancel::new(), &mut GraphWork::default()),
+            stops_for_every_scheduler(&choosing, &[], &crate::exec_fixture::Root::new().exec(), &mut GraphWork::default()),
             Ok(Some(key(0)))
         );
         let only = hand_graph(
@@ -1228,7 +1237,7 @@ mod tests {
             &[1],
         );
         assert_eq!(
-            stops_for_every_scheduler(&only, &[], &Cancel::new(), &mut GraphWork::default()),
+            stops_for_every_scheduler(&only, &[], &crate::exec_fixture::Root::new().exec(), &mut GraphWork::default()),
             Ok(Some(key(0)))
         );
     }
@@ -1257,13 +1266,13 @@ mod tests {
             stops_for_every_scheduler(
                 &graph,
                 &component,
-                &Cancel::new(),
+                &crate::exec_fixture::Root::new().exec(),
                 &mut GraphWork::default()
             ),
             Ok(None)
         );
         assert_eq!(
-            stops_for_every_scheduler(&graph, &[], &Cancel::new(), &mut GraphWork::default()),
+            stops_for_every_scheduler(&graph, &[], &crate::exec_fixture::Root::new().exec(), &mut GraphWork::default()),
             Ok(Some(key(0)))
         );
         let closed = hand_graph(
@@ -1277,47 +1286,11 @@ mod tests {
             stops_for_every_scheduler(
                 &closed,
                 &component,
-                &Cancel::new(),
+                &crate::exec_fixture::Root::new().exec(),
                 &mut GraphWork::default()
             ),
             Ok(Some(key(0)))
         );
-    }
-
-    /// FR-921-AC-23: with a work budget of 0 units each graph pass stops at
-    /// the first edge it reads, with the meter's own work-unit refusal.
-    #[trace("TC-2490", "FR-921-AC-23")]
-    #[test]
-    fn a_spent_work_budget_stops_each_graph_pass() {
-        let graph = hand_graph(&[(0, vec![vec![edge(0, 1, 2), edge(1, 1, 2)]])], &[1]);
-        let values: BTreeMap<_, _> = [(key(0), rational(1)), (key(1), rational(1))]
-            .into_iter()
-            .collect();
-        let stopped = |pass: &dyn Fn(&mut GraphWork<'_>) -> Option<ExactProbabilityGraphError>| {
-            let mut limits = crate::AccountingLimits::default().0;
-            limits.work_units = 0;
-            let mut meter = filament_exact::Meter::new(limits);
-            let mut work = GraphWork::metered(&mut meter);
-            assert_eq!(
-                pass(&mut work),
-                Some(ExactProbabilityGraphError::LimitReached)
-            );
-            let spent = work.spent.expect("the meter refused");
-            assert_eq!(spent.limit_kind, filament_exact::LimitKind::WorkUnits);
-        };
-        stopped(&|work| nonprogressive_end_components(&graph, &Cancel::new(), None, work).err());
-        stopped(&|work| stops_for_every_scheduler(&graph, &[], &Cancel::new(), work).err());
-        stopped(&|work| {
-            component_exit_value(
-                &graph,
-                &[key(0)],
-                &values,
-                ProbabilityObjective::Maximum,
-                &Cancel::new(),
-                work,
-            )
-            .err()
-        });
     }
 
     /// FR-201-AC-63: restricted SCC decomposition preserves the typed
@@ -1331,7 +1304,11 @@ mod tests {
         let allowed = BTreeSet::from([0, 1]);
         let adjacency = vec![vec![1], vec![0]];
         let reverse = vec![vec![1], vec![0]];
-        let run = |cancel: &Cancel| restricted_components(&allowed, &adjacency, &reverse, cancel);
+        let run = |cancel: &Cancel| {
+            let root = crate::exec_fixture::Root::with_cancel(cancel);
+            let exec = root.exec();
+            restricted_components(&allowed, &adjacency, &reverse, &exec)
+        };
         let live = Cancel::new();
         let _counting = live.count_charges();
         assert_eq!(run(&live), Ok(vec![BTreeSet::from([0, 1])]));
@@ -1353,11 +1330,12 @@ mod tests {
             });
             slot.set(cancel.clone())
                 .expect("the slot is initialized once");
-            assert_eq!(
-                run(&cancel),
-                Err(ExactProbabilityGraphError::Cancelled(
-                    CancelCause::Requested
-                )),
+            assert!(
+                matches!(
+                    run(&cancel),
+                    Err(ExactProbabilityGraphError::Stopped(record))
+                        if record.cause == fsl_foundation::stop_record::StopCause::Cancelled
+                ),
                 "restricted SCC cancellation poll {at}/10 must stop traversal"
             );
             assert_eq!(seen.load(Ordering::Relaxed), at);
@@ -1399,7 +1377,7 @@ mod tests {
                 &members,
                 &values,
                 ProbabilityObjective::Maximum,
-                &Cancel::new(),
+                &crate::exec_fixture::Root::new().exec(),
                 &mut GraphWork::default()
             ),
             Ok(Ok(rational(1)))
@@ -1410,7 +1388,7 @@ mod tests {
                 &members,
                 &values,
                 ProbabilityObjective::Minimum,
-                &Cancel::new(),
+                &crate::exec_fixture::Root::new().exec(),
                 &mut GraphWork::default()
             ),
             Ok(Ok(rational(0)))
@@ -1422,7 +1400,7 @@ mod tests {
                 &members,
                 &values,
                 ProbabilityObjective::Maximum,
-                &Cancel::new(),
+                &crate::exec_fixture::Root::new().exec(),
                 &mut GraphWork::default()
             ),
             Ok(Err(key(0)))

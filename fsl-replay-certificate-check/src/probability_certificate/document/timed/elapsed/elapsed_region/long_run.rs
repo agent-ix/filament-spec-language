@@ -192,7 +192,7 @@ impl Frame {
         let point = self.physical(timed, scale, budget)?;
         let bounds = budget.invariants(timed, &self.state)?;
         for bound in bounds {
-            budget.work(1)?;
+            budget.work()?;
             if !bound.holds(point.clocks()) {
                 return Ok(false);
             }
@@ -212,7 +212,7 @@ impl Frame {
         if !self.lawful_region(timed, scale, budget)? || budget.urgent(timed, &self.state)? {
             return Ok(None);
         }
-        budget.work(self.live_slots.len().saturating_add(1))?;
+        budget.work()?;
         let (region, corner, elapsed) = if let Some(corner) = self.region.unit_corner(&self.corner)
         {
             (
@@ -268,7 +268,7 @@ impl Frame {
         let mut live_caps = budget.vector(caps.len())?;
         let mut values = budget.vector(caps.len())?;
         for (slot, place) in timed.places().iter().enumerate() {
-            budget.work(1)?;
+            budget.work()?;
             if budget.live(timed, place, actual.discrete())? {
                 let value = actual.clocks().get(slot).ok_or_else(unavailable)?;
                 crate::probability_certificate::document::check_scalar(value, budget.limits)?;
@@ -284,7 +284,7 @@ impl Frame {
             CheckerRegion::from_valuation(&values, &live_caps, scale).ok_or_else(unavailable)?;
         let mut corner = budget.vector(live_slots.len())?;
         for (place, cap) in region.places().into_iter().zip(&live_caps) {
-            budget.work(1)?;
+            budget.work()?;
             corner.push(match place {
                 ClockPlace::Integer(integer) | ClockPlace::Open { integer, .. } => integer,
                 ClockPlace::Saturated => cap.checked_sub(1).ok_or_else(unavailable)?,
@@ -320,7 +320,7 @@ impl Frame {
         let mut live_caps = budget.vector(caps.len())?;
         let mut values = budget.vector(caps.len())?;
         for (slot, place) in timed.places().iter().enumerate() {
-            budget.work(1)?;
+            budget.work()?;
             if budget.live(timed, place, state.discrete())? {
                 let value = state.clocks().get(slot).ok_or_else(unavailable)?;
                 if !value.is_zero() {
@@ -334,7 +334,7 @@ impl Frame {
         let region =
             CheckerRegion::from_valuation(&values, &live_caps, 1).ok_or_else(unavailable)?;
         let mut corner = budget.vector(live_slots.len())?;
-        budget.work(live_slots.len())?;
+        budget.work()?;
         corner.resize(live_slots.len(), 0);
         Ok(Self {
             state: budget.state_copy(timed, state.discrete())?,
@@ -352,22 +352,21 @@ impl Frame {
         scale: u64,
         budget: &mut Budget<'_>,
     ) -> Result<TimedState, Error> {
-        budget.work(self.live_slots.len())?;
+        budget.work()?;
         let values = {
             let mut admission = ProbabilityKeyAdmission::new(
-                budget.meter,
+                budget.exec,
                 budget.storage,
                 budget.limits.storage_bytes,
-                budget.cancel,
             );
             self.region
-                .representative_with_budget(scale, &mut admission, budget.cancel)
+                .representative_with_budget(scale, &mut admission, budget.exec)
                 .map_err(|error| admission.refusal(error))?
                 .ok_or_else(unavailable)?
         };
         let mut clocks = budget.vector(timed.places().len())?;
         let zero = budget.rational_copy(timed, &Rational::from_integer(Integer::from(0_u64)))?;
-        budget.work(timed.places().len())?;
+        budget.work()?;
         clocks.resize(timed.places().len(), zero);
         for (slot, value) in self.live_slots.iter().zip(values) {
             if !budget.live(
@@ -441,14 +440,14 @@ impl Frame {
             .collect::<BTreeMap<_, _>>();
         let mut carried = BTreeMap::new();
         for (to, from) in step.carries() {
-            budget.work(1)?;
+            budget.work()?;
             if carried.insert(*to, *from).is_some() {
                 return Err(unavailable());
             }
         }
         let mut written = BTreeMap::new();
         for (slot, value) in step.resets() {
-            budget.work(1)?;
+            budget.work()?;
             let value = budget
                 .ticks(value, scale)?
                 .as_big()
@@ -461,7 +460,7 @@ impl Frame {
         let mut sources = Vec::new();
         let mut resets = Vec::new();
         for (slot, place) in timed.places().iter().enumerate() {
-            budget.work(1)?;
+            budget.work()?;
             if !budget.live(timed, place, step.post())? {
                 continue;
             }
@@ -518,7 +517,7 @@ impl Frame {
         if caps.len() != timed.places().len() {
             return Err(unavailable());
         }
-        budget.work(caps.len())?;
+        budget.work()?;
         let slots = caps.len().checked_add(1).ok_or(Error::KeySizeOverflow)?;
         budget.retain(
             caps.len()
@@ -535,10 +534,9 @@ impl Frame {
         )?;
         let discrete = {
             let mut admission = ProbabilityKeyAdmission::new(
-                budget.meter,
+                budget.exec,
                 budget.storage,
                 budget.limits.storage_bytes,
-                budget.cancel,
             );
             timed
                 .system()
@@ -546,7 +544,7 @@ impl Frame {
                     &self.state,
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
                     &mut admission,
-                    budget.cancel,
+                    budget.exec.bounds().cancel(),
                 )
                 .map_err(|error| admission.refusal(error))?
         };
@@ -606,10 +604,9 @@ impl Frame {
             }),
         };
         let mut admission = ProbabilityKeyAdmission::new(
-            budget.meter,
+            budget.exec,
             budget.storage,
             budget.limits.storage_bytes,
-            budget.cancel,
         );
         let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
         let mut key = key
@@ -622,7 +619,7 @@ impl Frame {
                 timed.source().unit_node(),
                 identity,
                 &mut admission,
-                budget.cancel,
+                budget.exec,
             )
             .map_err(|error| admission.refusal(error))?;
         if let Some((instance, phase)) = activation {
@@ -632,7 +629,7 @@ impl Frame {
                 phase,
                 identity,
                 &mut admission,
-                budget.cancel,
+                budget.exec,
             )
             .map_err(|error| admission.refusal(error))?;
         }
@@ -656,7 +653,7 @@ impl<Post> PhysicalDraw<Post> {
         budget: &mut Budget<'_>,
         mut posts: impl FnMut(&[Post], &mut Budget<'_>) -> Result<Vec<Other>, Error>,
     ) -> Result<PhysicalDraw<Other>, Error> {
-        budget.work(1)?;
+        budget.work()?;
         Ok(PhysicalDraw {
             probability: budget.rational_copy(timed, &self.probability)?,
             pending: budget.copy_slice(&self.pending)?,
@@ -686,14 +683,13 @@ impl<Post> PhysicalChoice<Post> {
         budget: &mut Budget<'_>,
         mut posts: impl FnMut(&[Post], &mut Budget<'_>) -> Result<Vec<Other>, Error>,
     ) -> Result<PhysicalChoice<Other>, Error> {
-        budget.work(1)?;
+        budget.work()?;
         let schedule = SourceAction::fork_schedule(&self.schedule, budget)?;
         let identity = {
             let mut admission = ProbabilityKeyAdmission::new(
-                budget.meter,
+                budget.exec,
                 budget.storage,
                 budget.limits.storage_bytes,
-                budget.cancel,
             );
             timed
                 .system()
@@ -701,7 +697,7 @@ impl<Post> PhysicalChoice<Post> {
                     &self.identity,
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
                     &mut admission,
-                    budget.cancel,
+                    budget.exec.bounds().cancel(),
                 )
                 .map_err(|error| admission.refusal(error))?
         };
@@ -739,7 +735,7 @@ enum Payload {
 impl Payload {
     #[implements("FR-204-AC-45")]
     fn fork(&self, timed: &TimedSystem<'_, '_>, budget: &mut Budget<'_>) -> Result<Self, Error> {
-        budget.work(1)?;
+        budget.work()?;
         Ok(match self {
             Self::None => Self::None,
             Self::Fire(choices) => {
@@ -800,7 +796,7 @@ impl SourceAction {
     /// the original caller's byte, scalar and canonical Schedule owners.
     #[implements("FR-204-AC-45")]
     fn fork(&self, timed: &TimedSystem<'_, '_>, budget: &mut Budget<'_>) -> Result<Self, Error> {
-        budget.work(1)?;
+        budget.work()?;
         let choice = match &self.choice {
             ProductAction::Identity(schedule) => {
                 ProductAction::Identity(Self::fork_schedule(schedule, budget)?)
@@ -822,7 +818,7 @@ impl SourceAction {
             ProductAction::FreeDelays(rows) => {
                 let mut copied = budget.vector(rows.len())?;
                 for row in rows {
-                    budget.work(1)?;
+                    budget.work()?;
                     copied.push(crate::FreeDelayActionRow {
                         given: Self::fork_delays(&row.given, budget)?,
                         free: Self::fork_delays(&row.free, budget)?,
@@ -833,7 +829,7 @@ impl SourceAction {
         };
         let mut successors = budget.vector(self.successors.len())?;
         for (target, probability) in &self.successors {
-            budget.work(1)?;
+            budget.work()?;
             successors.push((
                 ProbabilityProductKey::from_canonical_bytes(budget.copy_slice(target.as_bytes())?),
                 budget.rational_copy(timed, probability)?,
@@ -855,16 +851,15 @@ impl SourceAction {
     #[implements("FR-204-AC-45")]
     fn fork_schedule(schedule: &Schedule, budget: &mut Budget<'_>) -> Result<Schedule, Error> {
         let mut admission = ProbabilityKeyAdmission::new(
-            budget.meter,
+            budget.exec,
             budget.storage,
             budget.limits.storage_bytes,
-            budget.cancel,
         );
         Schedule::read_canonical_with_budget(
             schedule.as_bytes(),
             filament_semantic_value::identity_limits::IdentityLimits::default(),
             &mut admission,
-            budget.cancel,
+            budget.exec.bounds().cancel(),
         )
         .map_err(|error| admission.refusal(error))
     }
@@ -876,7 +871,7 @@ impl SourceAction {
     ) -> Result<Vec<(Schedule, D)>, Error> {
         let mut copied = budget.vector(delays.len())?;
         for (schedule, delay) in delays {
-            budget.work(1)?;
+            budget.work()?;
             copied.push((Self::fork_schedule(schedule, budget)?, *delay));
         }
         Ok(copied)
@@ -927,37 +922,36 @@ impl<'a, 'm, 's> SourceContext<'a, 'm, 's> {
         budget: &mut Budget<'_>,
         mut visit: impl FnMut(usize, &mut Budget<'_>) -> Result<(), Error>,
     ) -> Result<&[Vec<u8>], Error> {
-        budget.work(0)?;
+        budget.work()?;
         if let Some(identities) = self.clock_identities.get() {
             for slot in 0..identities.len() {
                 visit(slot, budget)?;
             }
             return Ok(identities);
         }
-        budget.work(1)?;
+        budget.work()?;
         let mut identities = budget.vector(self.caps.len())?;
         for slot in 0..self.caps.len() {
-            budget.work(1)?;
+            budget.work()?;
             let identity = {
                 let mut admission = ProbabilityKeyAdmission::new(
-                    budget.meter,
+                    budget.exec,
                     budget.storage,
                     budget.limits.storage_bytes,
-                    budget.cancel,
                 );
                 self.timed
                     .clock_place_identity_bytes_with_budget(
                         slot,
                         filament_semantic_value::identity_limits::IdentityLimits::default(),
                         &mut admission,
-                        budget.cancel,
+                        budget.exec.bounds().cancel(),
                     )
                     .map_err(|error| admission.refusal(error))?
             };
             identities.push(identity);
             visit(slot, budget)?;
         }
-        budget.work(0)?;
+        budget.work()?;
         // Fallible construction above leaves the cell empty on every refusal.
         Ok(self.clock_identities.get_or_init(|| identities))
     }
@@ -996,20 +990,19 @@ impl SourceNode {
         timed: &TimedSystem<'_, '_>,
         budget: &mut Budget<'_>,
     ) -> Result<Self, Error> {
-        budget.work(1)?;
+        budget.work()?;
         let frame = self.frame.fork(timed, budget)?;
         let control = {
             let mut admission = ProbabilityKeyAdmission::new(
-                budget.meter,
+                budget.exec,
                 budget.storage,
                 budget.limits.storage_bytes,
-                budget.cancel,
             );
             self.control
                 .clone_with_budget(
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
                     &mut admission,
-                    budget.cancel,
+                    budget.exec,
                 )
                 .map_err(|error| admission.refusal(error))?
         };
@@ -1049,10 +1042,9 @@ impl SourceNode {
         budget: &mut Budget<'_>,
     ) -> Result<ObjectReference, Error> {
         let mut admission = ProbabilityKeyAdmission::new(
-            budget.meter,
+            budget.exec,
             budget.storage,
             budget.limits.storage_bytes,
-            budget.cancel,
         );
         timed
             .system()
@@ -1060,7 +1052,7 @@ impl SourceNode {
                 reference,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
                 &mut admission,
-                budget.cancel,
+                budget.exec.bounds().cancel(),
             )
             .map_err(|error| admission.refusal(error))
     }
@@ -1127,12 +1119,12 @@ impl SourceGraph {
     ) -> Result<BTreeSet<ProbabilityProductKey>, Error> {
         let mut locks = BTreeSet::new();
         for key in self.zero_time_locks.iter().chain(&self.source_locks) {
-            budget.work(1)?;
+            budget.work()?;
             budget.retain(key.as_bytes().len().saturating_add(128))?;
             locks.insert(key.clone());
         }
         for (key, node) in &self.nodes {
-            budget.work(1)?;
+            budget.work()?;
             if !node.actions.is_empty() || locks.contains(key) {
                 continue;
             }
@@ -1175,11 +1167,11 @@ impl SourceGraph {
             return Ok(false);
         }
         let point = original.frame.physical(timed, scale, budget)?;
-        budget.work(1)?;
+        budget.work()?;
         let lock = timed
             .time_lock_attained(&point)
             .map_err(reset_long_run::timed_stop);
-        budget.work(0)?;
+        budget.work()?;
         if lock? != Some(true) {
             return Ok(false);
         }
@@ -1199,7 +1191,7 @@ impl SourceGraph {
         // boundary is still not fabricated as a terminal state.
         let urgent = budget.urgent(timed, &node.frame.state)?;
         let invariants = budget.invariants(timed, &node.frame.state)?;
-        budget.work(invariants.len())?;
+        budget.work()?;
         Ok(urgent || !invariants.is_empty())
     }
 
@@ -1275,7 +1267,7 @@ impl SourceGraph {
                 return Ok(failed(first, ProbabilityCertificateRule::InequalityFails));
             }
             for key in &component.keys {
-                budget.work(1)?;
+                budget.work()?;
                 if *values.get(key).ok_or_else(unavailable)? != value {
                     return Ok(failed(key, ProbabilityCertificateRule::InequalityFails));
                 }
@@ -1316,7 +1308,7 @@ impl SourceGraph {
             .map(|(key, rank)| (key, *rank))
             .collect::<BTreeMap<_, _>>();
         for (key, node) in &self.nodes {
-            budget.work(1)?;
+            budget.work()?;
             let own = *values.get(key).ok_or_else(unavailable)?;
             if locks.contains(key) {
                 if !own.is_zero() {
@@ -1336,15 +1328,14 @@ impl SourceGraph {
             };
             let mut tight = None;
             for action in &node.actions {
-                budget.work(1)?;
+                budget.work()?;
                 let mut expected = Rational::from_integer(Integer::from(0_u64));
                 for (target, probability) in &action.successors {
-                    budget.work(1)?;
+                    budget.work()?;
                     let value = *values.get(target).ok_or_else(unavailable)?;
                     let weighted = crate::probability_certificate::document::arithmetic(
                         filament_exact::RationalArithmetic::Multiply(probability, value),
-                        budget.meter,
-                        budget.cancel,
+                        budget.exec,
                     )?;
                     crate::probability_certificate::document::check_scalar(
                         &weighted,
@@ -1352,8 +1343,7 @@ impl SourceGraph {
                     )?;
                     expected = crate::probability_certificate::document::arithmetic(
                         filament_exact::RationalArithmetic::Add(&expected, &weighted),
-                        budget.meter,
-                        budget.cancel,
+                        budget.exec,
                     )?;
                     crate::probability_certificate::document::check_scalar(
                         &expected,
@@ -1417,7 +1407,7 @@ impl SourceGraph {
         let mut operations = BTreeMap::<Schedule, String>::new();
         let mut nodes = Vec::with_capacity(keys.len());
         for key in &keys {
-            budget.work(1)?;
+            budget.work()?;
             let node = self.nodes.get(*key).ok_or_else(unavailable)?;
             let choices = enabled_physical_identities(&node.frame, timed, scale, budget)?;
             let mut enabled = Vec::new();
@@ -1444,7 +1434,7 @@ impl SourceGraph {
             for action in &node.actions {
                 let mut successors = Vec::new();
                 for (target, probability) in &action.successors {
-                    budget.work(1)?;
+                    budget.work()?;
                     if probability > &Rational::from_integer(Integer::from(0_u64)) {
                         successors.push(*positions.get(target).ok_or_else(unavailable)?);
                     }
@@ -1458,7 +1448,7 @@ impl SourceGraph {
         }
         let mut obligations = Vec::new();
         for constraint in claim.fairness() {
-            budget.work(1)?;
+            budget.work()?;
             let operation = constraint.operation();
             let operation = timed
                 .system()
@@ -1476,7 +1466,7 @@ impl SourceGraph {
                 let mut identities = Vec::new();
                 for node in &nodes {
                     for identity in &node.enabled {
-                        budget.work(1)?;
+                        budget.work()?;
                         if operations
                             .get(identity)
                             .is_some_and(|actual| actual == &operation)
@@ -1506,8 +1496,7 @@ impl SourceGraph {
                     .is_some_and(|actual| actual == operation)
             },
             budget.limits,
-            budget.cancel,
-            budget.meter,
+            budget.exec,
             budget.storage,
         )?;
         let mut accepting = Vec::new();
@@ -1517,7 +1506,7 @@ impl SourceGraph {
             for state in &candidate {
                 let node = self.nodes.get(keys[*state]).ok_or_else(unavailable)?;
                 for action in &node.actions {
-                    budget.work(1)?;
+                    budget.work()?;
                     if action.successors.iter().all(|(target, _)| {
                         positions
                             .get(target)
@@ -1557,7 +1546,7 @@ impl SourceGraph {
             let node = self.nodes.get(key).ok_or_else(unavailable)?;
             let mut count = 0;
             for action in &node.actions {
-                budget.work(1)?;
+                budget.work()?;
                 if !action
                     .successors
                     .iter()
@@ -1590,8 +1579,7 @@ impl SourceGraph {
             &least_elapsed.ok_or_else(unavailable)?,
             delta,
             budget.limits,
-            budget.cancel,
-            budget.meter,
+            budget.exec,
         )
     }
 
@@ -1650,7 +1638,7 @@ impl SourceGraph {
         let mut chain = Vec::new();
         let mut elapsed = Vec::new();
         for (key, row) in keys.iter().zip(policy) {
-            budget.work(1)?;
+            budget.work()?;
             let node = self.nodes.get(*key).ok_or_else(unavailable)?;
             let LongRunPolicyChoice::Deterministic(selected) = &row.choice else {
                 return Err(Error::MalformedMember("policy"));
@@ -1669,21 +1657,18 @@ impl SourceGraph {
                     Rational::from_integer(Integer::from(u64::from(node.control.held())));
                 let centered = crate::probability_certificate::document::arithmetic(
                     filament_exact::RationalArithmetic::Subtract(&indicator, &offered.value),
-                    budget.meter,
-                    budget.cancel,
+                    budget.exec,
                 )?;
                 let mut next = crate::probability_certificate::document::arithmetic(
                     filament_exact::RationalArithmetic::Multiply(&action.elapsed, &centered),
-                    budget.meter,
-                    budget.cancel,
+                    budget.exec,
                 )?;
                 for (target, probability) in &action.successors {
-                    budget.work(1)?;
+                    budget.work()?;
                     let target = *bias.get(target).ok_or_else(unavailable)?;
                     let weighted = crate::probability_certificate::document::arithmetic(
                         filament_exact::RationalArithmetic::Multiply(probability, target),
-                        budget.meter,
-                        budget.cancel,
+                        budget.exec,
                     )?;
                     crate::probability_certificate::document::check_scalar(
                         &weighted,
@@ -1691,8 +1676,7 @@ impl SourceGraph {
                     )?;
                     next = crate::probability_certificate::document::arithmetic(
                         filament_exact::RationalArithmetic::Add(&next, &weighted),
-                        budget.meter,
-                        budget.cancel,
+                        budget.exec,
                     )?;
                     crate::probability_certificate::document::check_scalar(&next, budget.limits)?;
                 }
@@ -1726,8 +1710,7 @@ impl SourceGraph {
             &chain,
             &elapsed,
             budget.limits,
-            budget.cancel,
-            budget.meter,
+            budget.exec,
             budget.storage,
         )? {
             return Ok(fail(first));
@@ -1836,7 +1819,7 @@ impl SourceGraph {
                 u64::try_from(self.edges).unwrap_or(u64::MAX),
             ));
         }
-        budget.work(action.successors.len())?;
+        budget.work()?;
         budget.retain(
             action
                 .successors
@@ -1957,7 +1940,7 @@ fn enumerate_stages(
             budget.retain(instances.as_slice().len().saturating_mul(256))?;
             let mut bindings = Vec::new();
             for instance in instances.as_slice() {
-                budget.work(1)?;
+                budget.work()?;
                 bindings.push(Some(timed_system.system().written_reference(object.clone(), instance).map_err(|_| crate::probability_certificate::ExactProbabilityGraphError::ExpansionRefused)?));
             }
             bindings
@@ -2032,7 +2015,7 @@ fn enumerate_stages(
         );
     }
     while let Some(key) = graph.pending_nodes.pop_front() {
-        budget.work(1)?;
+        budget.work()?;
         let original = graph.nodes.get(&key).ok_or_else(unavailable)?;
         let mut current = original.fork(timed_system, budget)?;
         let held = current.control.held();
@@ -2314,10 +2297,9 @@ fn discrete_key(
     budget: &mut Budget<'_>,
 ) -> Result<Vec<u8>, Error> {
     let mut admission = ProbabilityKeyAdmission::new(
-        budget.meter,
+        budget.exec,
         budget.storage,
         budget.limits.storage_bytes,
-        budget.cancel,
     );
     timed
         .system()
@@ -2325,7 +2307,7 @@ fn discrete_key(
             state,
             filament_semantic_value::identity_limits::IdentityLimits::default(),
             &mut admission,
-            budget.cancel,
+            budget.exec.bounds().cancel(),
         )
         .map_err(|error| admission.refusal(error))
 }
@@ -2386,10 +2368,9 @@ fn qualify_physical_draw<Post: std::borrow::Borrow<GuardedStep>>(
         let step: &GuardedStep = std::borrow::Borrow::borrow(post);
         let enabled = {
             let mut admission = ProbabilityKeyAdmission::new(
-                budget.meter,
+                budget.exec,
                 budget.storage,
                 budget.limits.storage_bytes,
-                budget.cancel,
             );
             timed
                 .guarded_step_enabled_with_budget(
@@ -2397,7 +2378,7 @@ fn qualify_physical_draw<Post: std::borrow::Borrow<GuardedStep>>(
                     step,
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
                     &mut admission,
-                    budget.cancel,
+                    budget.exec.bounds().cancel(),
                 )
                 .map_err(|error| admission.refusal(error))?
                 .map_err(reset_long_run::timed_stop)?
@@ -2492,7 +2473,7 @@ fn physical_choices_at_point_with(
     budget: &mut Budget<'_>,
 ) -> Result<Vec<PhysicalChoice>, Error> {
     if let Some((scope, _)) = current {
-        budget.work(scope.len())?;
+        budget.work()?;
         if scope.windows(2).any(|pair| pair[0] >= pair[1]) {
             return Err(unavailable());
         }
@@ -2537,10 +2518,9 @@ fn physical_choices_at_point_with(
         if complete || current.is_some() {
             let (identity, schedule) = {
                 let mut admission = ProbabilityKeyAdmission::new(
-                    budget.meter,
+                    budget.exec,
                     budget.storage,
                     budget.limits.storage_bytes,
-                    budget.cancel,
                 );
                 let identity = timed
                     .system()
@@ -2548,14 +2528,14 @@ fn physical_choices_at_point_with(
                         &template.identity,
                         filament_semantic_value::identity_limits::IdentityLimits::default(),
                         &mut admission,
-                        budget.cancel,
+                        budget.exec.bounds().cancel(),
                     )
                     .map_err(|error| admission.refusal(error))?;
                 let schedule = Schedule::read_canonical_with_budget(
                     template.schedule.as_bytes(),
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
                     &mut admission,
-                    budget.cancel,
+                    budget.exec.bounds().cancel(),
                 )
                 .map_err(|error| admission.refusal(error))?;
                 (identity, schedule)
@@ -2611,17 +2591,16 @@ fn physical_expansion(
 ) -> Result<GuardedSteps, Error> {
     let mut expansion = {
         let mut admission = ProbabilityKeyAdmission::new(
-            budget.meter,
+            budget.exec,
             budget.storage,
             budget.limits.storage_bytes,
-            budget.cancel,
         );
         timed
             .guarded_expansion_with_budget(
                 &frame.state,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
                 &mut admission,
-                budget.cancel,
+                budget.exec.bounds().cancel(),
             )
             .map_err(|error| admission.refusal(error))?
             .map_err(reset_long_run::timed_stop)?
@@ -2630,7 +2609,7 @@ fn physical_expansion(
         return Err(reset_long_run::timed_stop(timed.undefined_stop(finding)));
     }
     if let Some(finding) = expansion.refused.take() {
-        return Err(reset_long_run::refused_finding(&finding, budget.cancel));
+        return Err(reset_long_run::refused_finding(&finding, budget.exec));
     }
     Ok(expansion)
 }
@@ -2647,17 +2626,16 @@ fn physical_templates_with<'steps, Post>(
 ) -> Result<Vec<PhysicalChoice<Post>>, Error> {
     let actions = {
         let mut admission = ProbabilityKeyAdmission::new(
-            budget.meter,
+            budget.exec,
             budget.storage,
             budget.limits.storage_bytes,
-            budget.cancel,
         );
         timed
             .actions_with_budget(
                 &frame.state,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
                 &mut admission,
-                budget.cancel,
+                budget.exec.bounds().cancel(),
             )
             .map_err(|error| admission.expansion_refusal(error))?
             .map_err(|_| Error::Build(Box::new(crate::ExactProbBuildIssue::UndecidedSuccessor)))?
@@ -2674,17 +2652,16 @@ fn physical_templates_with<'steps, Post>(
             &action,
             steps,
             budget.limits,
-            budget.cancel,
-            budget.meter,
+            budget.exec,
             budget.storage,
         )?;
         for scheduled in scheduled {
-            budget.work(1)?;
+            budget.work()?;
             let schedule = schedule_of_transition(timed, &scheduled, budget)?;
             let mut draws = Vec::new();
             let mut mass = Rational::from_integer(Integer::from(0_u64));
             for draw in &action.draws {
-                budget.work(1)?;
+                budget.work()?;
                 crate::probability_certificate::document::check_scalar(
                     &draw.probability,
                     budget.limits,
@@ -2720,10 +2697,9 @@ fn physical_templates_with<'steps, Post>(
                 }
                 let pending = {
                     let mut admission = ProbabilityKeyAdmission::new(
-                        budget.meter,
+                        budget.exec,
                         budget.storage,
                         budget.limits.storage_bytes,
-                        budget.cancel,
                     );
                     let bytes = timed
                         .system()
@@ -2732,7 +2708,7 @@ fn physical_templates_with<'steps, Post>(
                             &draw.random,
                             filament_semantic_value::identity_limits::IdentityLimits::default(),
                             &mut admission,
-                            budget.cancel,
+                            budget.exec.bounds().cancel(),
                         )
                         .map_err(|error| admission.refusal(error))?;
                     bytes
@@ -2741,7 +2717,7 @@ fn physical_templates_with<'steps, Post>(
                 for (transition, post) in &draw.successors {
                     let expected = discrete_key(timed, post, budget)?;
                     for (step, actual) in &keyed_steps {
-                        budget.work(1)?;
+                        budget.work()?;
                         if actual == &expected
                             && reset_long_run::matches_selected_draw(
                                 step.transition(),
@@ -2757,8 +2733,7 @@ fn physical_templates_with<'steps, Post>(
                 }
                 mass = crate::probability_certificate::document::arithmetic(
                     filament_exact::RationalArithmetic::Add(&mass, &draw.probability),
-                    budget.meter,
-                    budget.cancel,
+                    budget.exec,
                 )?;
                 crate::probability_certificate::document::check_scalar(&mass, budget.limits)?;
                 budget.reserve_vector(&mut draws, 1)?;
@@ -2798,10 +2773,9 @@ fn schedule_of_transition(
 ) -> Result<Schedule, Error> {
     let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
     let mut admission = ProbabilityKeyAdmission::new(
-        budget.meter,
+        budget.exec,
         budget.storage,
         budget.limits.storage_bytes,
-        budget.cancel,
     );
     let encoded = timed
         .system()
@@ -2809,10 +2783,10 @@ fn schedule_of_transition(
             scheduled,
             identity,
             &mut admission,
-            budget.cancel,
+            budget.exec.bounds().cancel(),
         )
         .map_err(|error| admission.refusal(error))?;
-    Schedule::read_canonical_with_budget(&encoded, identity, &mut admission, budget.cancel)
+    Schedule::read_canonical_with_budget(&encoded, identity, &mut admission, budget.exec.bounds().cancel())
         .map_err(|error| admission.refusal(error))
 }
 

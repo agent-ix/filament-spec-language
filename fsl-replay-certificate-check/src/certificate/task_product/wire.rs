@@ -469,7 +469,7 @@ fn read_with<E: From<TaskProductShapeRefusal>>(
         ],
         &[],
     )?;
-    resources.work("/abstraction", TaskProductCertificate::ABSTRACTION.len())?;
+    resources.poll("/abstraction")?;
     if member(map, "abstraction").as_str() != Some(TaskProductCertificate::ABSTRACTION) {
         return refuse("/abstraction", TaskProductShapeReason::UnknownVariant).map_err(Into::into);
     }
@@ -602,7 +602,7 @@ fn write_with<E>(
     let mut queue_bounds = resources.vec(certificate.queue_bounds.len(), "/queue_bounds")?;
     for (index, row) in certificate.queue_bounds.iter().enumerate() {
         let at = resources.child("/queue_bounds", index)?;
-        resources.work(&at, 1)?;
+        resources.poll(&at)?;
         let mut map = Map::new();
         resources.put_text(&mut map, "arrival", row.arrival.as_str(), &at)?;
         for (name, value) in [
@@ -622,7 +622,7 @@ fn write_with<E>(
     let mut clock_ceilings = resources.vec(certificate.clock_ceilings.len(), "/clock_ceilings")?;
     for (index, row) in certificate.clock_ceilings.iter().enumerate() {
         let at = resources.child("/clock_ceilings", index)?;
-        resources.work(&at, 1)?;
+        resources.poll(&at)?;
         let mut map = Map::new();
         resources.put_text(&mut map, "clock", &row.clock, &at)?;
         resources.put_integer(&mut map, "maximum", &row.maximum, &at)?;
@@ -634,7 +634,7 @@ fn write_with<E>(
     )?;
     for (index, row) in certificate.diagonal_constraints.iter().enumerate() {
         let at = resources.child("/diagonal_constraints", index)?;
-        resources.work(&at, 1)?;
+        resources.poll(&at)?;
         let mut map = Map::new();
         resources.put_integer(&mut map, "constant", &row.constant, &at)?;
         resources.put_text(&mut map, "left", &row.left, &at)?;
@@ -645,7 +645,7 @@ fn write_with<E>(
     let mut subtractions = resources.vec(certificate.subtractions.len(), "/subtractions")?;
     for (index, row) in certificate.subtractions.iter().enumerate() {
         let at = resources.child("/subtractions", index)?;
-        resources.work(&at, 1)?;
+        resources.poll(&at)?;
         let mut map = Map::new();
         resources.put_text(&mut map, "clock", &row.clock, &at)?;
         resources.put_integer(&mut map, "constant", &row.constant, &at)?;
@@ -820,7 +820,7 @@ fn read_positive_integer<E: From<TaskProductShapeRefusal>>(
     resources: &mut WireResources<'_, '_, '_, '_, '_, E>,
 ) -> Result<Integer, E> {
     let value = resources.integer(value, pointer)?;
-    resources.work(pointer, 1)?;
+    resources.poll(pointer)?;
     if value.is_zero() || value.is_negative() {
         return refuse(pointer, TaskProductShapeReason::NotCanonical).map_err(Into::into);
     }

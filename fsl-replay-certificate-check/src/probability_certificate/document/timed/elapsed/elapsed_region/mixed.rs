@@ -28,10 +28,9 @@ impl Context<'_, '_, '_> {
         let before = *self.storage;
         let result = {
             let mut admission = crate::probability_certificate::ProbabilityKeyAdmission::new(
-                self.meter,
+                self.exec,
                 self.storage,
                 self.limits.storage_bytes,
-                self.cancel,
             );
             super::super::super::source_action::schedule(
                 self.system,
@@ -40,7 +39,7 @@ impl Context<'_, '_, '_> {
                     input_bytes: self.limits.bytes,
                 },
                 &mut admission,
-                self.cancel,
+                self.exec,
             )
             .map_err(|error| admission.refusal(error))
         };
@@ -87,7 +86,7 @@ impl Context<'_, '_, '_> {
         for identity in order {
             let mut next = Vec::new();
             for (probability, current) in branches {
-                self.work(1)?;
+                self.poll()?;
                 let values =
                     self.representative(&current.region, &self.caps_for(current.phase, source))?;
                 let concrete = TimedState::new(
@@ -99,7 +98,7 @@ impl Context<'_, '_, '_> {
                     self.timed,
                     &concrete,
                     self.claim,
-                    self.cancel,
+                    self.exec,
                 )?;
                 let Some(action) = enabled.iter().find(|action| action.identity == *identity)
                 else {
@@ -112,7 +111,7 @@ impl Context<'_, '_, '_> {
                     .map_err(|_| Error::Unsupported)?;
                 let mut mass = zero();
                 for draw in action.draws.iter().filter(|draw| draw.probability > zero()) {
-                    self.work(1)?;
+                    self.poll()?;
                     let [(transition, discrete_post)] = draw.successors.as_slice() else {
                         return Err(Error::Unsupported);
                     };
@@ -187,7 +186,7 @@ impl Context<'_, '_, '_> {
             .ok_or(Error::Unsupported)?;
         let mut points = Vec::new();
         loop {
-            self.work(1)?;
+            self.poll()?;
             if points.len() >= self.limits.states {
                 return Err(exceeded(
                     ProbabilityDocumentLimit::States,
@@ -213,7 +212,7 @@ impl Context<'_, '_, '_> {
                 ClockValuation::new(model[..self.caps.len()].to_vec()),
             );
             let enabled =
-                digital_enabled_actions(self.system, self.timed, &timed, self.claim, self.cancel)?
+                digital_enabled_actions(self.system, self.timed, &timed, self.claim, self.exec)?
                     .into_iter()
                     .map(|action| action.identity)
                     .collect::<Vec<_>>();
@@ -333,7 +332,7 @@ impl Context<'_, '_, '_> {
                 self.timed,
                 &concrete,
                 self.claim,
-                self.cancel,
+                self.exec,
             )?;
             for identity in &current.pending {
                 if !enabled.iter().any(|action| action.identity == *identity) {
@@ -359,7 +358,7 @@ impl Context<'_, '_, '_> {
                         self.timed,
                         &concrete,
                         self.claim,
-                        self.cancel,
+                        self.exec,
                     )?;
                     post.pending = current
                         .pending
@@ -393,7 +392,7 @@ impl Context<'_, '_, '_> {
         }
         let actions = self
             .system
-            .actions_with_cancel(&current.state, self.cancel)
+            .actions_with_cancel(&current.state, self.exec.bounds().cancel())
             .map_err(|_| Error::Unsupported)?
             .map_err(|_| Error::Unsupported)?;
         let has_given = actions
@@ -477,7 +476,6 @@ impl Context<'_, '_, '_> {
         let mut held = 0;
         let row_bytes = std::mem::size_of::<Vec<ClassDelta>>()
             .saturating_add(free.len().saturating_mul(std::mem::size_of::<ClassDelta>()));
-        let cancel = self.cancel;
         super::super::super::class_race::enumerate_classes_accounted(
             &points
                 .iter()
@@ -485,7 +483,7 @@ impl Context<'_, '_, '_> {
                 .collect::<Vec<_>>(),
             &sets,
             self.limits.states,
-            cancel,
+            self.exec,
             &mut assignments,
             &mut |count| {
                 let bytes = count.saturating_mul(row_bytes);
@@ -504,7 +502,7 @@ impl Context<'_, '_, '_> {
         let mut per_draw = Vec::new();
         let mut chosen = vec![0; given.len()];
         loop {
-            self.work(1)?;
+            self.poll()?;
             let mut probability = one();
             let mut drawn = Vec::new();
             let mut tied_given = Vec::new();
@@ -522,7 +520,7 @@ impl Context<'_, '_, '_> {
             }
             let mut options = Vec::new();
             for assignment in &assignments {
-                self.work(1)?;
+                self.poll()?;
                 let least = assignment
                     .iter()
                     .copied()
@@ -562,10 +560,9 @@ impl Context<'_, '_, '_> {
                 let result = {
                     let mut admission =
                         crate::probability_certificate::ProbabilityKeyAdmission::new(
-                            self.meter,
+                            self.exec,
                             self.storage,
                             self.limits.storage_bytes,
-                            self.cancel,
                         );
                     super::super::super::source_action::free_delays(
                         self.system,
@@ -574,7 +571,7 @@ impl Context<'_, '_, '_> {
                             input_bytes: self.limits.bytes,
                         },
                         &mut admission,
-                        self.cancel,
+                        self.exec,
                     )
                     .map_err(|error| admission.refusal(error))
                 };
@@ -869,7 +866,7 @@ pub(super) fn evaluation<'a>(
         };
         let mut root = Vec::new();
         for group in groups {
-            ctx.work(group.choices.len())?;
+            ctx.poll()?;
             if graph.positions.len() >= ctx.limits.states {
                 return Err(exceeded(
                     ProbabilityDocumentLimit::States,
@@ -1027,7 +1024,7 @@ pub(super) fn selected_action(
     let Some(groups) = groups(actions)? else {
         let mut selected: Option<&Action> = None;
         for action in actions {
-            ctx.work(1)?;
+            ctx.poll()?;
             if action.name == *offered || action.aliases.contains(offered) {
                 if selected.is_some_and(|first| first.edges != action.edges) {
                     return Err(Error::Malformed);
@@ -1076,7 +1073,7 @@ pub(super) fn selected_action(
         let name = ProductAction::FreeDelays(vec![(**row).clone()]);
         let mut selected: Option<&Action> = None;
         for at in group.choices {
-            ctx.work(1)?;
+            ctx.poll()?;
             if actions[at].name == name {
                 if selected.is_some_and(|first| first.edges != actions[at].edges) {
                     return Err(Error::Malformed);
@@ -1129,7 +1126,7 @@ pub(super) fn replay_policy(
     let mut offered = BTreeMap::new();
     let mut previous = None;
     for (key, choice) in &witness.scheduler {
-        ctx.work(1)?;
+        ctx.poll()?;
         if previous.is_some_and(|previous| previous >= key) {
             return Err(WError::Refused);
         }
@@ -1147,7 +1144,7 @@ pub(super) fn replay_policy(
     let mut selected = BTreeMap::new();
     let mut summaries = BTreeSet::new();
     while let Some(at) = pending.pop() {
-        ctx.work(1)?;
+        ctx.poll()?;
         if graph.rewards[at].is_some() {
             continue;
         }
@@ -1296,7 +1293,7 @@ pub(super) fn replay_paths(
     let mut violating = zero();
     let maximum = matches!(ctx.query()?.bound, Bound::AtLeast(_));
     while let Some((at, paths, mass)) = pending.pop() {
-        ctx.work(paths.len())?;
+        ctx.poll()?;
         if let Some((reward, within)) = &graph.rewards[at] {
             if paths.len() != 1
                 || paths
@@ -1382,7 +1379,7 @@ pub(super) fn replay_paths(
         steps: None,
     };
     let kept = (0..witness.paths.len()).collect::<Vec<_>>();
-    if !super::super::super::run::paths_run(&subject, witness, &kept, ctx.cancel, ctx.meter)? {
+    if !super::super::super::run::paths_run(&subject, witness, &kept, ctx.exec)? {
         return Ok(Replay::Parity);
     }
     Ok(Replay::Reproduced(Box::new(
@@ -1452,11 +1449,9 @@ mod tests {
             .find(|claim| claim.name() == "Labels")
             .expect("the checked quantile");
         let timed = TimedSystem::new(&system, &claim.subject().alias).expect("timed model");
-        let cancel = Cancel::new();
-        let limits = ProbabilityDocumentLimits::for_exact(
-            &crate::ExactProbLimits::default(),
-            system.meter_limits(),
-        );
+        let root = crate::exec_fixture::Root::new();
+        let exec = root.exec();
+        let limits = ProbabilityDocumentLimits::for_exact(&crate::ExactProbLimits::default());
         let scale =
             certificate_scale(&system, &timed, claim, TimedProbabilityRoute::Region).expect("LCD");
         let delays = super::super::super::super::admission::delays_of(&system, claim)
@@ -1467,7 +1462,6 @@ mod tests {
                 storage_bytes,
                 ..limits
             };
-            let mut meter = limits.accounting_meter(&cancel);
             let mut storage = 0;
             let mut ctx = Context {
                 system: &system,
@@ -1486,8 +1480,7 @@ mod tests {
                 threshold: 3 * scale,
                 threshold_negative: false,
                 limits,
-                cancel: &cancel,
-                meter: &mut meter,
+                exec: &exec,
                 storage: &mut storage,
                 edges: 0,
             };
@@ -1552,14 +1545,11 @@ mod tests {
             .expect("the checked quantile");
         let timed =
             TimedSystem::new(&system, &claim.subject().alias).expect("the timed hand model");
-        let cancel = Cancel::new();
-        let limits = ProbabilityDocumentLimits::for_exact(
-            &crate::ExactProbLimits::default(),
-            system.meter_limits(),
-        );
+        let root = crate::exec_fixture::Root::new();
+        let exec = root.exec();
+        let limits = ProbabilityDocumentLimits::for_exact(&crate::ExactProbLimits::default());
         let route = TimedProbabilityRoute::Region;
         let scale = certificate_scale(&system, &timed, claim, route).expect("exact LCD");
-        let mut meter = limits.accounting_meter(&cancel);
         let mut storage = 0;
         let (mut ctx, source, _) = build(
             &system,
@@ -1568,8 +1558,7 @@ mod tests {
             scale,
             route,
             limits,
-            &cancel,
-            &mut meter,
+            &exec,
             &mut storage,
         )
         .expect("the independent checker context");

@@ -2,7 +2,8 @@
 //! FR-898 finite-trace counterexample replay.
 
 use filament_eval::FamilyOutcome;
-use filament_exact::{Cancel, FieldValue, Integer, Meter, Outcome, Value, ValueType};
+use filament_exact::{Cancel, FieldValue, Integer, Outcome, Value, ValueType};
+use fsl_foundation::exec::Exec;
 use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
 use fsl_eval::hyper::FiniteFalseTuple;
 use fsl_semantics::check::{CheckedFiniteHyperClause, QuantifierKind};
@@ -11,7 +12,7 @@ use ix_trace_rs::implements;
 use serde_json::Value as Json;
 
 use crate::execute::refusal::ReplayRefusal;
-use crate::model_check::replay::ModelTraceRefusal;
+use crate::model_check::replay::{fault, ModelTraceRefusal};
 
 pub(crate) mod checked_body;
 mod data;
@@ -19,15 +20,12 @@ pub use data::{PopulationDocument, PopulationTrace};
 use fsl_replay_base::model_check::finite_hyper_replay::vocabulary;
 pub use vocabulary::FiniteHyperReplayRequest;
 
-/// A native replay refusal or an exact scalar accounting stop.
+/// A native replay refusal or an invalid population.
 #[derive(Debug, thiserror::Error)]
 pub enum FiniteHyperReplayFailure {
-    /// Input, evaluator or cancellation refusal.
+    /// Input, evaluator or stop refusal.
     #[error(transparent)]
     Refused(#[from] ReplayRefusal),
-    /// The body exhausted its original scalar accounting limit.
-    #[error("finite hyper body accounting stopped: {0:?}")]
-    Accounting(filament_exact::Incomplete),
     /// The supplied population violates its record or trace identity contract.
     #[error("invalid_runtime_input/invalid-value at {pointer}")]
     Population {
@@ -56,7 +54,7 @@ impl ReproducedFiniteHyperRefutation {
 /// only its exact falsifying trace identities and first positions.
 ///
 /// # Errors
-/// Returns native input, cancellation, evaluator and scalar limit failures.
+/// Returns native input, stop, evaluator and population failures.
 #[implements("FR-898-AC-6")]
 pub fn replay_finite_hyper_refutation(
     request: &FiniteHyperReplayRequest<'_, '_>,
@@ -142,7 +140,7 @@ pub fn replay_finite_hyper_refutation(
                 state,
                 &ValueType::Composite(clause.record().clone()),
                 types,
-                request.cancel,
+                request.exec.bounds().cancel(),
             );
             poll(request)?;
             record.ok_or_else(|| invalid("finite state does not conform to its checked record"))?;
@@ -156,7 +154,7 @@ pub fn replay_finite_hyper_refutation(
                     .find(|entry| entry.get("name").and_then(Json::as_str) == Some(field))
                     .and_then(|entry| entry.get("value"))
                     .ok_or_else(|| invalid("finite record field is absent"))?;
-                let projected = project_value(value, value_type, types, request.cancel);
+                let projected = project_value(value, value_type, types, request.exec.bounds().cancel());
                 poll(request)?;
                 values.push(
                     projected.ok_or_else(|| invalid("finite record field has the wrong type"))?,
@@ -170,8 +168,6 @@ pub fn replay_finite_hyper_refutation(
     if u64::try_from(unique.len()).map_or(true, |count| count > clause.bound()) {
         return Ok(false);
     }
-    let mut accounting_stop = None;
-    let mut meter = Meter::new(request.accounting).with_cancel(request.cancel.clone());
     let truth = quantify(request, clause, unique.len(), |selected| {
         let length = selected
             .iter()
@@ -194,14 +190,13 @@ pub fn replay_finite_hyper_refutation(
                 &expression,
                 arguments,
                 &ObjectEnvironment::default(),
-                &mut meter,
-                request.cancel,
+                request.exec,
             );
             poll(request)?;
             let evaluation = match evaluation {
                 Ok(evaluation) => evaluation,
                 Err(filament_eval::CallFailure::Cancelled(cause)) => {
-                    return Err(ReplayRefusal::Cancelled(cause).into())
+                    return Err(crate::model_check::replay::cancelled(request.exec, cause).into())
                 }
                 Err(filament_eval::CallFailure::Fault(fault)) => {
                     return Err(ReplayRefusal::Fault(fault).into())
@@ -227,9 +222,12 @@ pub fn replay_finite_hyper_refutation(
                             .map_err(|_| invalid("finite position is unrepresentable"))?,
                     }]));
                 }
-                FamilyOutcome::Evaluated(Outcome::Incomplete(incomplete)) => {
-                    accounting_stop = Some(incomplete);
-                    return Ok(Truth::Incomplete);
+                FamilyOutcome::Evaluated(Outcome::Stopped(stop)) => {
+                    return Err(match request.exec.stop_record(stop) {
+                        Ok(record) => ReplayRefusal::Stopped(record),
+                        Err(_) => fault("a-finite-hyper-body-stops-or-completes"),
+                    }
+                    .into());
                 }
                 _ => return Ok(Truth::Incomplete),
             }
@@ -239,11 +237,7 @@ pub fn replay_finite_hyper_refutation(
     poll(request)?;
     match truth {
         Truth::False(tuples) => Ok(tuples == counterexample),
-        Truth::True => Ok(false),
-        Truth::Incomplete => match accounting_stop {
-            Some(incomplete) => Err(FiniteHyperReplayFailure::Accounting(incomplete)),
-            None => Ok(false),
-        },
+        Truth::True | Truth::Incomplete => Ok(false),
     }
 }
 
@@ -271,11 +265,7 @@ fn invalid(reason: &'static str) -> ReplayRefusal {
 }
 
 fn poll(request: &FiniteHyperReplayRequest<'_, '_>) -> Result<(), ReplayRefusal> {
-    request.cancel.poll();
-    match request.cancel.tripped() {
-        Some(cause) => Err(ReplayRefusal::Cancelled(cause)),
-        None => Ok(()),
-    }
+    request.exec.poll().map_err(ReplayRefusal::Stopped)
 }
 
 enum Truth {

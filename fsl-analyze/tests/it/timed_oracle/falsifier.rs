@@ -20,7 +20,9 @@
 use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use std::cell::RefCell;
 
-use filament_exact::{Identifier, Integer, Meter, Rational, Value};
+use filament_exact::{Identifier, Integer, Rational, Value};
+use fsl_analyze::test_context::TestRoot;
+use fsl_foundation::exec::Exec;
 use fsl_eval::model_subject::{ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{
     step_rewards, ModelSimState, ModelSystem, TimedState, TimedSystem,
@@ -572,18 +574,18 @@ impl<L: ModelLetters> TemporalLetters for Letters<'_, L> {
         &mut self,
         atom: filament_checked::model::temporal::FormulaNodeId,
         position: TemporalPosition,
-        meter: &mut Meter,
+        exec: &Exec<'_>,
     ) -> Result<AtomReading, LetterStop> {
         let index = usize::try_from(position.index()).expect("a represented position");
         Ok(self
             .letters
-            .atom(atom, self.instance, &self.states[index], meter)?)
+            .atom(atom, self.instance, &self.states[index], exec)?)
     }
 
     fn activation(
         &mut self,
         _position: TemporalPosition,
-        _meter: &mut Meter,
+        _exec: &Exec<'_>,
     ) -> Result<AtomReading, LetterStop> {
         Ok(AtomReading::True)
     }
@@ -609,7 +611,7 @@ pub(super) fn holds(
             instance: &instance,
             states: &behaviour.states,
         },
-        &mut Meter::new(system.meter_limits()),
+        &TestRoot::new().exec(),
     )
     .expect("the formula evaluates");
     match outcome {
@@ -635,17 +637,14 @@ pub(super) fn truths(
         .formula()
         .node_id(evaluator_clause.formula().root().index())
         .expect("the root has an identity");
+    let context = TestRoot::new();
+    let exec = context.exec();
     behaviour
         .states
         .iter()
         .map(|state| {
             match model
-                .atom(
-                    root,
-                    &instance,
-                    state,
-                    &mut Meter::new(system.meter_limits()),
-                )
+                .atom(root, &instance, state, &exec)
                 .expect("the predicate reads")
             {
                 AtomReading::True => true,

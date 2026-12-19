@@ -22,9 +22,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::temporal::FormulaNodeId;
-use filament_exact::{Cancel, Meter, Value};
+use filament_exact::{Cancel, Value};
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_analyze::model_check::{check_model, ModelCheckRefusal, ModelCheckRequest};
+use fsl_analyze::test_context::TestRoot;
 use fsl_eval::automaton::translate;
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters, ModelSubject};
 use fsl_eval::simulation::model::{
@@ -32,6 +33,7 @@ use fsl_eval::simulation::model::{
 };
 use fsl_eval::simulation::TransitionSystem;
 use fsl_eval::temporal::{AtomReading, UndefinedCause};
+use fsl_foundation::exec::Exec;
 use fsl_foundation::SourceIdentity;
 use fsl_package::CheckedPackage;
 use fsl_replay::{
@@ -45,7 +47,6 @@ use fsl_semantics::model::intake::{admit_unit, meaning};
 use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
 use serde_json::{json, Value as Json};
 
-use crate::counter::UNLIMITED;
 use crate::reduction_world::{clause_identity, replay_unit, ReplayUnit};
 
 const PACKAGE: &str = "test/por";
@@ -441,7 +442,6 @@ impl Fixture {
                     expansion: ExpansionLimits {
                         max_candidates: 1_000_000,
                     },
-                    meter: UNLIMITED,
                     emit: fsl_package::EmitLimits::fixture(),
                 },
             },
@@ -477,14 +477,11 @@ impl Fixture {
     pub(crate) fn letters(&self, index: usize, atoms: Vec<Atom>) -> (Letters, Vec<FormulaNodeId>) {
         let clause = &self.clauses[index];
         let evaluator_clause = clause;
-        let nodes = translate(
-            evaluator_clause,
-            1 << 20,
-            filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)),
-        )
-        .expect("the clause translates")
-        .atoms()
-        .to_vec();
+        let root = TestRoot::new();
+        let nodes = translate(evaluator_clause, 1 << 20, &root.exec())
+            .expect("the clause translates")
+            .atoms()
+            .to_vec();
         assert_eq!(nodes.len(), atoms.len(), "one predicate per `holds` atom");
         let system = self.system();
         let node = &self.package.checked().temporal_clauses()[index];
@@ -536,6 +533,8 @@ impl Fixture {
             },
             _ => ModelCheckItem::DeadlockFreedom,
         };
+        let cancel = Cancel::new();
+        let root = TestRoot::with_cancel(&cancel);
         check_model(
             ModelCheckRequest {
                 fingerprint: None,
@@ -550,7 +549,8 @@ impl Fixture {
                 smt_run: Default::default(),
                 reductions,
             },
-            &Cancel::new(),
+            &cancel,
+            &root.exec(),
         )
     }
 
@@ -647,7 +647,7 @@ impl ModelLetters for Letters {
         atom: FormulaNodeId,
         instance: &ModelInstance,
         state: &ModelSimState,
-        _meter: &mut Meter,
+        _exec: &Exec<'_>,
     ) -> Result<AtomReading, AtomStop> {
         Ok(match (self.atoms[self.index(atom)])(state, &instance.key) {
             Some(true) => AtomReading::True,

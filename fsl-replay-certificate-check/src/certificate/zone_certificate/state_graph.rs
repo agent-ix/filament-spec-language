@@ -17,7 +17,7 @@
 //!   transition sequences, read backwards from `Y`, lead from one of them.
 //!
 //! Every zone held, every predecessor or successor computed, every piece a
-//! zone subtraction makes and every pair of zones intersected is charged to
+//! zone subtraction makes and every pair of zones intersected is counted against
 //! `max_certificate_edges`.
 
 use std::collections::{BTreeMap, VecDeque};
@@ -118,8 +118,7 @@ impl<O> Checker<'_, '_, O> {
         let mut seeds = Vec::new();
         self.timed
             .visit_initials(
-                &mut self.shape_meter(),
-                self.cancel,
+                self.exec,
                 |start| -> Step<(), O> {
                     self.poll()?;
                     let location = self.locate(&mut space, start.discrete())?;
@@ -136,7 +135,7 @@ impl<O> Checker<'_, '_, O> {
                     Ok(())
                 },
             )
-            .map_err(|stop| super::timed_halt(stop, self.cancel, self.timed))??;
+            .map_err(|stop| super::timed_halt(stop, self.exec))??;
         let reached = self.explore(&mut space, seeds)?;
 
         // The certificate node that names each location. A step whose clock
@@ -258,7 +257,7 @@ impl<O> Checker<'_, '_, O> {
         let steps = self
             .timed
             .guarded_steps(&space.locations[location].state)
-            .map_err(|stop| super::timed_halt(stop, self.cancel, self.timed))?;
+            .map_err(|stop| super::timed_halt(stop, self.exec))?;
         let mut arcs = Vec::new();
         for step in steps {
             let to = self.locate(space, step.post())?;
@@ -279,7 +278,7 @@ impl<O> Checker<'_, '_, O> {
     /// The valuations `arc` reaches from `zone`, closed under the delays its
     /// target allows.
     fn image(&self, space: &Space, arc: usize, zone: &Zone) -> Step<Zone, O> {
-        self.charge(1)?;
+        self.read_edges(1)?;
         let arc = &space.arcs[arc];
         let target = &space.locations[arc.to];
         let mut next = zone.clone();
@@ -296,7 +295,7 @@ impl<O> Checker<'_, '_, O> {
 
     /// The valuations from which a delay and then `arc` reach `landing`.
     fn origin(&self, space: &Space, arc: usize, landing: &Zone) -> Step<Zone, O> {
-        self.charge(1)?;
+        self.read_edges(1)?;
         let arc = &space.arcs[arc];
         let source = &space.locations[arc.from];
         let mut landing = landing.clone();
@@ -326,7 +325,7 @@ impl<O> Checker<'_, '_, O> {
                 if zone.is_empty() {
                     continue;
                 }
-                self.charge(1)?;
+                self.read_edges(1)?;
                 let at = held.entry(location).or_default();
                 let mut covered = false;
                 for &other in at.iter() {
@@ -375,7 +374,7 @@ impl<O> Checker<'_, '_, O> {
                         continue;
                     }
                     for piece in self.outside(&origin, &found[from])? {
-                        self.charge(1)?;
+                        self.read_edges(1)?;
                         found[from].push(piece);
                         grew = true;
                     }
@@ -416,7 +415,7 @@ impl<O> Checker<'_, '_, O> {
             if let Some((location, _)) = self.shared(&mine, &taken)?.first() {
                 return Ok(Some(*location));
             }
-            self.charge(mine.len() as u64)?;
+            self.read_edges(mine.len() as u64)?;
             taken.extend(mine);
             let mut longer: BTreeMap<&ModelTransition, Vec<Region>> = BTreeMap::new();
             for (arc, edge) in space.arcs.iter().enumerate() {
@@ -432,7 +431,7 @@ impl<O> Checker<'_, '_, O> {
                         .map(|(_, zone)| zone.clone())
                         .collect();
                     for piece in self.outside(&origin, &held)? {
-                        self.charge(1)?;
+                        self.read_edges(1)?;
                         regions.push((edge.from, piece));
                     }
                 }
@@ -446,20 +445,20 @@ impl<O> Checker<'_, '_, O> {
         Ok(None)
     }
 
-    /// [`outside`], charged to `max_certificate_edges`.
+    /// [`outside`], counted against `max_certificate_edges`.
     #[implements("FR-852-AC-33")]
     fn outside(&self, zone: &Zone, held: &[Zone]) -> Step<Vec<Zone>, O> {
-        outside(zone, held, &|count| self.charge(count))
+        outside(zone, held, &|count| self.read_edges(count))
     }
 
     /// The nonempty intersections of `left` with `right`, location by
-    /// location, each pair charged.
+    /// location, each pair counted.
     #[implements("FR-852-AC-33")]
     fn shared(&self, left: &[Region], right: &[Region]) -> Step<Vec<Region>, O> {
         let mut both = Vec::new();
         for (location, zone) in left {
             for (_, other) in right.iter().filter(|(other, _)| other == location) {
-                self.charge(1)?;
+                self.read_edges(1)?;
                 let mut zone = zone.clone();
                 intersect(&mut zone, other)?;
                 if !zone.is_empty() {
@@ -478,14 +477,14 @@ fn violation(rule: CertificateRule, at: CertificateLocus) -> Option<CertificateR
 
 /// The parts of `zone` that no zone of `held` holds.
 ///
-/// `charge` is called with one for each pair of a held zone and a piece it
+/// `count` is called with one for each pair of a held zone and a piece it
 /// reads, and with the number of pieces each split makes; its error stops
 /// the subtraction.
 #[implements("FR-852-AC-33")]
 fn outside<O>(
     zone: &Zone,
     held: &[Zone],
-    charge: &impl Fn(u64) -> Step<(), O>,
+    count: &impl Fn(u64) -> Step<(), O>,
 ) -> Step<Vec<Zone>, O> {
     let mut rest = Vec::new();
     if !zone.is_empty() {
@@ -497,7 +496,7 @@ fn outside<O>(
         }
         let mut next = Vec::new();
         for piece in rest {
-            charge(1)?;
+            count(1)?;
             let mut meet = piece.clone();
             intersect(&mut meet, other)?;
             if meet.is_empty() {
@@ -505,7 +504,7 @@ fn outside<O>(
                 continue;
             }
             let made = piece.minus(other)?;
-            charge(u64::try_from(made.len()).unwrap_or(u64::MAX))?;
+            count(u64::try_from(made.len()).unwrap_or(u64::MAX))?;
             next.extend(made);
         }
         rest = next;
@@ -552,7 +551,7 @@ mod tests {
         // 20,000 held zones, none meeting the point: nothing is split.
         let held: Vec<Zone> = (0..20_000).map(|index| unit(2 * index + 1)).collect();
         let point = Zone::zero(2);
-        // Each of the 20,000 pairs it reads is charged.
+        // Each of the 20,000 pairs it reads is counted.
         let rest = outside::<()>(&point, &held, &budget(20_000));
         assert!(matches!(rest, Ok(parts) if parts == vec![point.clone()]));
         let rest = outside::<()>(&point, &held, &budget(19_999));

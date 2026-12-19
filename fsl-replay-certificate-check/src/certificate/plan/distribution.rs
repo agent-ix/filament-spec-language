@@ -8,6 +8,7 @@ use fsl_eval::simulation::model::{
     Action, ClauseOutcome, Draw, ModelSimState, ModelSystem, ScheduledIdentity, SharedClauseOutcome,
 };
 use fsl_eval::simulation::ExpansionStop;
+use fsl_foundation::exec::Exec;
 use ix_trace_rs::implements;
 
 use super::types::{PlanOutcome, PlanScenario, RetainedPlanSemanticIncomplete};
@@ -128,14 +129,14 @@ pub(crate) fn group_action(actions: &mut Vec<Action>, mut action: Action) {
 pub(crate) fn actions_at(
     system: &ModelSystem<'_>,
     state: &ModelSimState,
-    cancel: &filament_exact::Cancel,
+    exec: &Exec<'_>,
 ) -> Result<Vec<Action>, AdvanceError> {
     let operations = system
         .operations()
         .into_iter()
         .map(|(declaring, name, _)| (declaring, name.to_owned()))
         .collect::<Vec<_>>();
-    actions_at_with_guards(system, state, &operations, None, cancel)
+    actions_at_with_guards(system, state, &operations, None, exec)
 }
 
 #[implements("FSpec-FR-809-AC-1", "FSpec-FR-809-AC-2")]
@@ -146,7 +147,7 @@ pub(crate) fn actions_at_with_guards(
     state: &ModelSimState,
     operations: &[(filament_exact::EffectiveId, String)],
     guards: Option<&[(filament_exact::EffectiveId, String, String)]>,
-    cancel: &filament_exact::Cancel,
+    exec: &Exec<'_>,
 ) -> Result<Vec<Action>, AdvanceError> {
     use fsl_eval::simulation::model::{
         NativeCandidateControl as Control, NativeCandidateEvent as Event,
@@ -157,7 +158,7 @@ pub(crate) fn actions_at_with_guards(
     let mut denied = None;
     let mut family_incomplete = None;
     let mut native_failure = None;
-    let mut native_accounting = None;
+    let mut stopped = None;
     let mut visit = |event: Event<'_>| match event {
         Event::Begin(_) | Event::Disabled(_) => Control::Continue,
         Event::Completed {
@@ -194,8 +195,8 @@ pub(crate) fn actions_at_with_guards(
                 let _ = transition;
                 Control::Stop
             }
-            ClauseOutcome::Incomplete(incomplete) => {
-                native_accounting = Some(incomplete.clone());
+            ClauseOutcome::Stopped(record) => {
+                stopped = Some(record.clone());
                 Control::Stop
             }
             ClauseOutcome::FamilyIncomplete(_) => {
@@ -211,8 +212,7 @@ pub(crate) fn actions_at_with_guards(
             ClauseOutcome::Allocation { .. }
             | ClauseOutcome::KernelRefused(_)
             | ClauseOutcome::FamilyRefused(_)
-            | ClauseOutcome::NotBoolean
-            | ClauseOutcome::Stopped(_) => {
+            | ClauseOutcome::NotBoolean => {
                 native_failure = Some(outcome);
                 Control::Stop
             }
@@ -220,9 +220,9 @@ pub(crate) fn actions_at_with_guards(
     };
     let native = match guards {
         Some(guards) => {
-            system.visit_timed_plan_candidates(state, operations, guards, Some(cancel), &mut visit)
+            system.visit_timed_plan_candidates(state, operations, guards, Some(exec.bounds().cancel()), &mut visit)
         }
-        None => system.visit_plan_candidates(state, operations, Some(cancel), &mut visit),
+        None => system.visit_plan_candidates(state, operations, Some(exec.bounds().cancel()), &mut visit),
     };
     if let Some(original) = encoding_failure {
         return Err(AdvanceError::StateKey(original));
@@ -230,8 +230,8 @@ pub(crate) fn actions_at_with_guards(
     if let Some(original) = native_failure {
         return Err(AdvanceError::RetainedNativeEvaluation(original));
     }
-    if let Some(original) = native_accounting {
-        return Err(AdvanceError::Invocation(fsl_eval::automaton::PolicyStateError::Accounting(original)));
+    if let Some(record) = stopped {
+        return Err(AdvanceError::Invocation(fsl_eval::automaton::PolicyStateError::Stopped(record)));
     }
     if let Some(error) = family_incomplete {
         return Err(error);
@@ -246,11 +246,8 @@ pub(crate) fn actions_at_with_guards(
         fsl_eval::simulation::model::NativeCandidateError::Identity(original) => {
             AdvanceError::Invocation(original)
         }
-        fsl_eval::simulation::model::NativeCandidateError::ContractAccounting(original) => {
-            AdvanceError::Invocation(fsl_eval::automaton::PolicyStateError::Accounting(original))
-        }
-        fsl_eval::simulation::model::NativeCandidateError::Cancelled(original) => {
-            AdvanceError::Invocation(fsl_eval::automaton::PolicyStateError::Cancelled(original))
+        fsl_eval::simulation::model::NativeCandidateError::Stopped(record) => {
+            AdvanceError::Invocation(fsl_eval::automaton::PolicyStateError::Stopped(record))
         }
         fsl_eval::simulation::model::NativeCandidateError::Preparation(original) => {
             AdvanceError::Preparation(original)
@@ -259,14 +256,14 @@ pub(crate) fn actions_at_with_guards(
     if let Some((state, clause)) = undecided {
         return Err(AdvanceError::Undecided { state, clause });
     }
-    fsl_eval::automaton::retain_complete_plan_actions(system, actions)
+    fsl_eval::automaton::retain_complete_plan_actions(system, actions, exec)
         .map_err(AdvanceError::Invocation)
 }
 
 pub(crate) fn common_actions(
     system: &ModelSystem<'_>,
     scenarios: &[PlanScenario],
-    cancel: &filament_exact::Cancel,
+    exec: &Exec<'_>,
 ) -> Result<Vec<Action>, AdvanceError> {
     let Some(first) = scenarios
         .first()
@@ -274,14 +271,14 @@ pub(crate) fn common_actions(
     else {
         return Ok(Vec::new());
     };
-    let actions = actions_at(system, &first.state, cancel)?;
+    let actions = actions_at(system, &first.state, exec)?;
     let mut remaining = scenarios
         .iter()
         .flat_map(|scenario| scenario.outcomes.iter())
         .skip(1);
     let mut others = Vec::new();
     for outcome in &mut remaining {
-        others.push(actions_at(system, &outcome.state, cancel)?);
+        others.push(actions_at(system, &outcome.state, exec)?);
     }
     Ok(actions
         .into_iter()
@@ -303,13 +300,13 @@ pub(crate) fn advance_scenario(
     system: &ModelSystem<'_>,
     scenario: &PlanScenario,
     identity: &ScheduledIdentity,
-    cancel: &filament_exact::Cancel,
+    exec: &Exec<'_>,
 ) -> Result<Option<Vec<PlanScenario>>, AdvanceError> {
     let mut partials = vec![PlanScenario {
         outcomes: Vec::new(),
     }];
     for prior in &scenario.outcomes {
-        let actions = actions_at(system, &prior.state, cancel)?;
+        let actions = actions_at(system, &prior.state, exec)?;
         let Some(action) = actions
             .into_iter()
             .find(|action| action.identity == *identity)
@@ -403,11 +400,11 @@ pub(crate) fn advance_scenarios(
     system: &ModelSystem<'_>,
     scenarios: &[PlanScenario],
     identity: &ScheduledIdentity,
-    cancel: &filament_exact::Cancel,
+    exec: &Exec<'_>,
 ) -> Result<Option<Vec<PlanScenario>>, AdvanceError> {
     let mut reached = Vec::new();
     for scenario in scenarios {
-        let Some(mut variants) = advance_scenario(system, scenario, identity, cancel)? else {
+        let Some(mut variants) = advance_scenario(system, scenario, identity, exec)? else {
             return Ok(None);
         };
         reached.append(&mut variants);

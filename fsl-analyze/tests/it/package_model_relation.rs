@@ -5,6 +5,7 @@ use filament_exact::Cancel;
 use fsl_analyze::model_check::{
     check_model_relation_input, ModelRelationInput, ModelRelationOutcome,
 };
+use fsl_analyze::test_context::TestRoot;
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{
     ExpansionLimits, ModelRelationDescriptor, ModelSimulationRequest, PackageModelInput,
@@ -39,7 +40,6 @@ fn relation_evaluations_equal(
         _ => false,
     }
 }
-use crate::counter::UNLIMITED;
 use crate::hyper_world::{self, request_files_over_starts, Vault, STARTS};
 use crate::relation_claims_support::{initial_world, step_with_result_document, DETERMINISTIC};
 
@@ -60,15 +60,12 @@ fn forget_source(ws: &Workspace) {
         .expect("delete retained sources");
 }
 
-/// Compare the two real evaluator ports on labelled reachable edges, retaining
-/// every admitted charge rather than only comparing the terminal verdict.
+/// Compare the two real evaluator ports on labelled reachable edges.
 pub(super) fn assert_tuple_evaluator_parity(
     ws: &Workspace,
     bytes: &[u8],
     swap_observations: bool,
-    expect_no_charges: bool,
 ) -> [bool; 3] {
-    use filament_exact::Meter;
     use fsl_eval::simulation::model::{ModelEvaluator, ModelRelationTuple, ModelSystem};
     use fsl_eval::simulation::TransitionSystem;
     use fsl_eval::value::ModelRelationEvaluation;
@@ -149,7 +146,6 @@ pub(super) fn assert_tuple_evaluator_parity(
             expansion: ExpansionLimits {
                 max_candidates: 1_000_000,
             },
-            meter: UNLIMITED,
             emit: fsl_package::EmitLimits::fixture(),
         },
     };
@@ -203,7 +199,8 @@ pub(super) fn assert_tuple_evaluator_parity(
             let results: Vec<_> = chosen.iter().map(|edge| edge.1.result.as_deref()).collect();
             let before: Vec<_> = pre.iter().map(|value| value.environment()).collect();
             let after: Vec<_> = post.iter().map(|value| value.environment()).collect();
-            let mut source_meter = Meter::new(UNLIMITED);
+            let root = TestRoot::new();
+            let exec = root.exec();
             let expected = source
                 .evaluate_model_relation(
                     &descriptor,
@@ -213,7 +210,7 @@ pub(super) fn assert_tuple_evaluator_parity(
                         pre: &before,
                         post: &after,
                     },
-                    &mut source_meter,
+                    &exec,
                 )
                 .unwrap_or_else(|failure| {
                     panic!(
@@ -223,7 +220,6 @@ pub(super) fn assert_tuple_evaluator_parity(
                         transitions.iter().map(|transition| transition.operation()).collect::<Vec<_>>()
                     )
                 });
-            let mut package_meter = Meter::new(UNLIMITED);
             let actual = bare
                 .evaluate_model_relation(
                     &package_descriptor,
@@ -233,20 +229,10 @@ pub(super) fn assert_tuple_evaluator_parity(
                         pre: &before,
                         post: &after,
                     },
-                    &mut package_meter,
+                    &exec,
                 )
                 .expect("package tuple evaluates");
             assert!(relation_evaluations_equal(&actual, &expected));
-            assert!(!source_meter.charge_log_truncated());
-            assert!(!package_meter.charge_log_truncated());
-            assert_eq!(
-                source_meter.admitted_charges().is_empty(),
-                expect_no_charges
-            );
-            assert_eq!(
-                package_meter.admitted_charges(),
-                source_meter.admitted_charges()
-            );
             match expected {
                 ModelRelationEvaluation::Holds => observed[0] = true,
                 ModelRelationEvaluation::Refuted => observed[1] = true,
@@ -271,7 +257,7 @@ pub(super) fn assert_tuple_evaluator_parity(
                             pre: &swapped_pre,
                             post: &swapped_post,
                         },
-                        &mut Meter::new(UNLIMITED),
+                        &exec,
                     )
                     .expect("swapped observation projection evaluates");
                 swapped_differs |= !relation_evaluations_equal(&swapped, &actual);
@@ -349,7 +335,7 @@ fn hp1_package_analyze_matches_source_after_source_deletion() {
         let request: Value = serde_json::from_slice(&std::fs::read(path).expect("request file"))
             .expect("request JSON");
         let (members, bytes) = package_selection(&ws, &request["request"]);
-        let tuple_outcomes = assert_tuple_evaluator_parity(&ws, &bytes, false, case == "results-holds");
+        let tuple_outcomes = assert_tuple_evaluator_parity(&ws, &bytes, false);
         let expected_tuple = if case == "undefined" { 2 }
             else if expected == "refuted" { 1 } else { 0 };
         assert!(tuple_outcomes[expected_tuple], "{case}: expected actual tuple outcome");
@@ -438,13 +424,13 @@ fn hp1_package_checker_accepts_and_refuses_tampering_without_source() {
                 expansion: ExpansionLimits {
                     max_candidates: 1_000_000,
                 },
-                meter: UNLIMITED,
                 emit: fsl_package::EmitLimits::fixture(),
             },
         },
         proof_bounds: Vec::new(),
     };
     let subjects = vec![subject];
+    let root = TestRoot::new();
     let outcome = check_model_relation_input(
         ModelRelationInput {
             fingerprint: None,
@@ -460,9 +446,9 @@ fn hp1_package_checker_accepts_and_refuses_tampering_without_source() {
                 .collect(),
             limits: ModelCheckLimits::default(),
             max_depth: None,
-            meter: UNLIMITED,
         },
         &Cancel::new(),
+        &root.exec(),
     )
     .expect("package EN-1 admits");
     let ModelRelationOutcome::Holds { certificate, stats } = outcome else {
@@ -488,14 +474,13 @@ fn hp1_package_checker_accepts_and_refuses_tampering_without_source() {
             ),
             position_limit: u64::MAX,
         },
-        meter: UNLIMITED,
     };
     for allowance in [64, 63, 64] {
         let limits = ModelCheckLimits {
             max_relation_tuples: allowance,
             ..ModelCheckLimits::default()
         };
-        let result = check_model_relation_closure(&request, &certificate, &limits, &Cancel::new())
+        let result = check_model_relation_closure(&request, &certificate, &limits, &root.exec())
             .expect("checker reconstructs from package inputs");
         if allowance == 64 {
             assert!(matches!(result, ProductClosureCheck::Accepted));
@@ -540,7 +525,7 @@ fn hp1_package_checker_accepts_and_refuses_tampering_without_source() {
             &request,
             &tampered,
             &ModelCheckLimits::default(),
-            &Cancel::new(),
+            &root.exec(),
         );
         if defect == 0 {
             assert!(matches!(checked, Ok(ProductClosureCheck::Rejected(_))));
@@ -636,7 +621,7 @@ fn hp1_package_separate_models_counterexample_replays() {
         "{}",
         source.document()
     );
-    let outcomes = assert_tuple_evaluator_parity(&ws, &bytes, false, false);
+    let outcomes = assert_tuple_evaluator_parity(&ws, &bytes, false);
     assert!(
         outcomes[0] && outcomes[1],
         "distinct models retain both matching and conflicting result tuples"
@@ -856,7 +841,6 @@ fn hp1_package_model_scope_preserves_original_document_refusals() {
                         expansion: ExpansionLimits {
                             max_candidates: 1_000_000,
                         },
-                        meter: UNLIMITED,
                         emit: fsl_package::EmitLimits::fixture(),
                     },
                 },
@@ -962,7 +946,7 @@ fn assert_declaration_order_and_distinct_aliases(separate_models: bool) {
         package.subjects()[0].identity == package.subjects()[1].identity,
         !separate_models
     );
-    assert_tuple_evaluator_parity(&ws, &bytes, true, false);
+    assert_tuple_evaluator_parity(&ws, &bytes, true);
     drop(source_read);
     drop(compiled);
     forget_source(&ws);

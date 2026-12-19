@@ -46,9 +46,10 @@ use fsl_replay_base::hybrid_replay::vocabulary;
 mod tests;
 
 use filament_checked::model::function::CheckedFunctions;
+use filament_exact::{LimitKind, Needed, Stop};
 use fsl_foundation::exec::Exec;
 use fsl_foundation::setting::Setting;
-use fsl_foundation::stop_record::StopRecord;
+use fsl_foundation::stop_record::{NotAStop, StopRecord};
 use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{CheckedHybridClaim, CheckedHybridModel, HybridModelIndex};
 
@@ -172,6 +173,27 @@ impl<'e, 'b> HybridVisits<'e, 'b> {
         self.exec
             .visit(Self::SETTING, self.bound)
             .map_err(HybridReplayRefusal::Stopped)
+    }
+
+    /// Take one visit for a step whose operands or result reach `bits` bits
+    /// in their largest integer part. Exact replay grows coefficients without
+    /// a fixed cap, so each step is admitted against the route's integer-bit
+    /// value limit before it allocates.
+    fn grow(&self, bits: u64) -> Result<(), HybridReplayRefusal> {
+        let bound = self.exec.bounds().limits().integer_bits;
+        if bits > bound {
+            let stop = Stop::ValueLimit {
+                limit: LimitKind::IntegerBits,
+                bound,
+                needed: Needed::Exact(bits),
+            };
+            let record = self
+                .exec
+                .stop_record(stop)
+                .unwrap_or_else(|NotAStop(_)| unreachable!("a value limit is a stop"));
+            return Err(HybridReplayRefusal::Stopped(record));
+        }
+        self.visit()
     }
 }
 

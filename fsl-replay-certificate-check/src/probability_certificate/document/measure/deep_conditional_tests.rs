@@ -50,8 +50,7 @@ fn validate_ranges_walks_a_deep_ratio_chain_on_a_small_stack() {
                 )));
                 document = outer;
             }
-            let mut meter = filament_exact::Meter::new(crate::AccountingLimits::default().0);
-            let result = validate_ranges(&document, &Cancel::new(), &mut meter);
+            let result = validate_ranges(&document, &crate::exec_fixture::Root::new().exec());
             assert_eq!((result).unwrap(), ());
         })
         .expect("the thread starts")

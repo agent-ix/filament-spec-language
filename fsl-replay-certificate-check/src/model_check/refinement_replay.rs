@@ -27,6 +27,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use fsl_foundation::exec::Exec;
+
 use crate::refinement::protocol_system::{
     protocol_charge_replay, protocol_initial, protocol_model, protocol_model_state,
     protocol_state_key, protocol_successors, protocol_transition_key,
@@ -171,11 +173,7 @@ fn protocol_assumption_witness_on(
         Err(InitialClosureStop::Limit(reached)) => {
             return Ok(ProtocolAssumptionReplaySettlement::Stopped(reached))
         }
-        Err(InitialClosureStop::Cancelled) => {
-            return Ok(ProtocolAssumptionReplaySettlement::Inconclusive(
-                disagreement(Category::Success),
-            ))
-        }
+        Err(InitialClosureStop::Stopped(record)) => return Err(ReplayRefusal::Stopped(record)),
         Err(InitialClosureStop::Refused(refusal)) => return Err(refusal),
     };
     let Some((mut candidate, initial_closure)) = closure else {
@@ -495,8 +493,8 @@ type InitialClosure = (
 enum InitialClosureStop {
     /// The replay's transition or retained-byte allowance ran out.
     Limit(ReachedLimit),
-    /// The run was cancelled; it decides nothing.
-    Cancelled,
+    /// A cancel or deadline stopped the run; it decides nothing.
+    Stopped(Box<fsl_foundation::stop_record::StopRecord>),
     /// The replay cannot be carried out.
     Refused(ReplayRefusal),
 }
@@ -505,7 +503,7 @@ impl From<ReplayStop> for InitialClosureStop {
     fn from(stop: ReplayStop) -> Self {
         match stop {
             ReplayStop::Limit(reached) => Self::Limit(reached),
-            ReplayStop::Cancelled => Self::Cancelled,
+            ReplayStop::Stopped(record) => Self::Stopped(record),
             ReplayStop::Fault => Self::Refused(fault("a-byte-charge-is-no-kernel-charge")),
         }
     }
@@ -874,10 +872,10 @@ pub fn replay_initial_refinement_query(
     request: &crate::certificate::smt::RefinementSmtRequest<'_>,
     initial: usize,
     payload: &TemporalCounterexample,
-    cancel: &filament_exact::Cancel,
+    exec: &Exec<'_>,
     output: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<RefinementTraceSettlement, ReplayRefusal> {
-    super::replay::poll_cancel(cancel)?;
+    super::replay::poll_cancel(exec)?;
     if initial != payload.initial_state
         || !matches!(payload.kind, CounterexampleKind::Formula)
         || payload.over_binding.is_some()
@@ -913,17 +911,17 @@ pub fn replay_initial_refinement_query(
         let concrete = fsl_eval::simulation::model::ModelSystem::over_model_with_cancel(
             selected.concrete.simulation.clone(),
             &facts.concrete_model_selection().identity,
-            cancel,
+            exec.bounds().cancel(),
         )
         .map_err(ReplayRefusal::Admission)?;
         let abstract_system = fsl_eval::simulation::model::ModelSystem::over_model_with_cancel(
             selected.abstract_.simulation.clone(),
             &facts.abstract_model_selection().identity,
-            cancel,
+            exec.bounds().cancel(),
         )
         .map_err(ReplayRefusal::Admission)?;
-        concrete.cancel_plan_with(cancel);
-        abstract_system.cancel_plan_with(cancel);
+        concrete.cancel_plan_with(exec.bounds().cancel());
+        abstract_system.cancel_plan_with(exec.bounds().cancel());
         // The Base query selects an initial snapshot, not a trace position.
         // Do not encode unrelated state keys or execute a later-step replay.
         let states = concrete
@@ -936,7 +934,7 @@ pub fn replay_initial_refinement_query(
             })
         })?;
         if let Some(reading) = initial_hypotheses::check(
-            request.package, declaration, &concrete, state, cancel, output,
+            request.package, declaration, &concrete, state, exec, output,
         )? {
             return Ok(reading);
         }
@@ -947,9 +945,9 @@ pub fn replay_initial_refinement_query(
             initial,
             state.state(),
         );
-        let reading = initial_verdict(verdict, initial, concrete.meter())?;
+        let reading = initial_verdict(verdict, initial)?;
         if !matches!(reading, RefinementTraceSettlement::Stopped(_)) {
-            super::replay::poll_cancel(cancel)?;
+            super::replay::poll_cancel(exec)?;
         }
         Ok(reading)
     })
@@ -960,7 +958,6 @@ pub fn replay_initial_refinement_query(
 fn initial_verdict(
     verdict: StepVerdict,
     initial: usize,
-    meter: filament_exact::ScalarLimits,
 ) -> Result<RefinementTraceSettlement, ReplayRefusal> {
     match verdict {
         StepVerdict::Fails(failure) if matches!(failure.as_ref(), RefinementFailure::InitialNotAbstract { initial: actual } if *actual == initial) => {
@@ -976,14 +973,8 @@ fn initial_verdict(
             Err(ReplayRefusal::InitialMapping(mapping))
         }
         StepVerdict::Undetermined(cause) => {
-            use crate::certificate::simulation::{
-                evaluation_meter_counter, evaluation_of_undetermined,
-            };
-            match evaluation_meter_counter(evaluation_of_undetermined(&cause)) {
-                Some(counter) => Ok(RefinementTraceSettlement::Stopped(ReachedLimit {
-                    limit: ModelCheckLimit::EvaluationMeter { counter },
-                    value: fsl_replay_base::model_check::limits::meter_bound(&meter, counter),
-                })),
+            match crate::certificate::simulation::stop_of_undetermined(&cause) {
+                Some(record) => Err(ReplayRefusal::Stopped(record)),
                 None => Ok(RefinementTraceSettlement::Inconclusive(no_value_cause())),
             }
         }
@@ -992,6 +983,7 @@ fn initial_verdict(
         ))),
     }
 }
+
 
 #[cfg(test)]
 #[path = "refinement_replay/initial_verdict_tests.rs"]
@@ -1011,7 +1003,7 @@ pub fn replay_refinement_trace_accounted(
     with_replay_systems_accounted(
         request,
         RefinementTraceSettlement::Stopped,
-        |refinement, systems| refinement_trace_on(refinement, systems, payload, request.cancel),
+        |refinement, systems| refinement_trace_on(refinement, systems, payload, request.exec),
     )
 }
 
@@ -1052,7 +1044,7 @@ pub fn replay_timed_refinement_trace(
                 systems,
                 payload,
                 &request.limits.limits,
-                request.cancel,
+                request.exec,
                 max_clocks,
             )
         },
@@ -1079,7 +1071,7 @@ pub fn replay_free_delay_refinement_trace(
                 systems,
                 payload,
                 &request.limits.limits,
-                request.cancel,
+                request.exec,
             )
         },
     )
@@ -1102,7 +1094,7 @@ fn refinement_trace_on(
     refinement: &dyn RefinementRead,
     systems: &RefinementSystems<'_>,
     payload: &TemporalCounterexample<ConcreteTransition>,
-    cancel: &filament_exact::Cancel,
+    exec: &Exec<'_>,
 ) -> Result<RefinementTraceSettlement, ReplayRefusal> {
     let Some(recorded) = payload.refinement.as_ref() else {
         return Err(refused(ModelTraceRefusal::NoRefinementFailure));
@@ -1121,7 +1113,7 @@ fn refinement_trace_on(
             &prefix.positions,
             &prefix.candidates,
             true,
-            cancel,
+            exec,
         );
     }
     let Some(positions) = reexecute(&systems.concrete, &model_trace(payload)?)? else {
@@ -1138,7 +1130,7 @@ fn refinement_trace_on(
         &positions,
         &[],
         true,
-        cancel,
+        exec,
     )
 }
 
@@ -1168,7 +1160,7 @@ fn timed_refinement_trace_on(
     systems: &RefinementSystems<'_>,
     payload: &TemporalCounterexample,
     exploration: &ExplorationLimits,
-    cancel: &filament_exact::Cancel,
+    exec: &Exec<'_>,
     max_clocks: std::num::NonZeroU64,
 ) -> Result<RefinementTraceSettlement, ReplayRefusal> {
     let model = crate::refinement::read::required_concrete_timed_model(
@@ -1189,7 +1181,7 @@ fn timed_refinement_trace_on(
         payload,
         exploration,
         &timed,
-        cancel,
+        exec,
     )
 }
 
@@ -1203,7 +1195,7 @@ fn free_delay_refinement_trace_on(
     systems: &RefinementSystems<'_>,
     payload: &TemporalCounterexample,
     exploration: &ExplorationLimits,
-    cancel: &filament_exact::Cancel,
+    exec: &Exec<'_>,
 ) -> Result<RefinementTraceSettlement, ReplayRefusal> {
     let timed = TimedSystem::free_delay(
         &systems.concrete,
@@ -1216,7 +1208,7 @@ fn free_delay_refinement_trace_on(
         payload,
         exploration,
         &timed,
-        cancel,
+        exec,
     )
 }
 
@@ -1228,9 +1220,9 @@ fn replay_refinement_trace_with_time_source(
     payload: &TemporalCounterexample,
     exploration: &ExplorationLimits,
     timed: &TimedSystem<'_, '_>,
-    cancel: &filament_exact::Cancel,
+    exec: &Exec<'_>,
 ) -> Result<RefinementTraceSettlement, ReplayRefusal> {
-    super::replay::poll_cancel(cancel)?;
+    super::replay::poll_cancel(exec)?;
     if systems.concrete_protocol.is_some() {
         return Err(refused(ModelTraceRefusal::TraceAlphabet {
             required: "model",
@@ -1271,7 +1263,7 @@ fn replay_refinement_trace_with_time_source(
             timed,
             post,
             exploration,
-            cancel,
+            exec,
             settle_failure(recorded, &payload.kind, Found::Failed(failure), mapped),
         );
     }
@@ -1283,7 +1275,7 @@ fn replay_refinement_trace_with_time_source(
         &positions,
         &[],
         false,
-        cancel,
+        exec,
     )?;
     let RefinementTraceSettlement::Reproduced { failure, .. } = &settlement else {
         return Ok(settlement);
@@ -1299,7 +1291,7 @@ fn replay_refinement_trace_with_time_source(
     let Some(point) = states.get(post) else {
         return Err(fault("a-failing-step-has-a-post-state"));
     };
-    settle_timed_continuation(timed, point, exploration, cancel, settlement)
+    settle_timed_continuation(timed, point, exploration, exec, settlement)
 }
 
 #[implements("FR-145-AC-9", "FR-145-AC-10")]
@@ -1307,12 +1299,12 @@ fn settle_timed_continuation(
     timed: &TimedSystem<'_, '_>,
     point: &fsl_eval::simulation::model::TimedState,
     exploration: &ExplorationLimits,
-    cancel: &filament_exact::Cancel,
+    exec: &Exec<'_>,
     settlement: RefinementTraceSettlement,
 ) -> Result<RefinementTraceSettlement, ReplayRefusal> {
-    Ok(match explore(timed, point, exploration, cancel) {
-        Err(crate::certificate::timed_explore::ExploreStop::Cancelled(cause)) => {
-            return Err(ReplayRefusal::Cancelled(cause))
+    Ok(match explore(timed, point, exploration, exec) {
+        Err(crate::certificate::timed_explore::ExploreStop::Stopped(record)) => {
+            return Err(ReplayRefusal::Stopped(record))
         }
         Ok(Closure::Divergent) => settlement,
         Ok(Closure::Locked) => {
@@ -1590,7 +1582,7 @@ fn settle_positions(
     positions: &[Position],
     candidates: &[ProtocolCandidate],
     merge_candidate_states: bool,
-    cancel: &filament_exact::Cancel,
+    exec: &Exec<'_>,
 ) -> Result<RefinementTraceSettlement, ReplayRefusal> {
     let mut mapped = Vec::new();
     let mut previous: Option<RefinementPosition> = None;
@@ -1831,7 +1823,7 @@ fn settle_positions(
             payload,
             walk,
             merge_candidate_states,
-            cancel,
+            exec,
         );
     }
     Ok(settle_failure(recorded, &payload.kind, found, mapped))
@@ -2020,7 +2012,7 @@ fn replay_lasso(
     payload: &TemporalCounterexample<ConcreteTransition>,
     mut walk: Walk<'_>,
     merge_candidate_states: bool,
-    cancel: &filament_exact::Cancel,
+    exec: &Exec<'_>,
 ) -> Result<RefinementTraceSettlement, ReplayRefusal> {
     let lasso = walk.lasso.clone();
     let steps = walk.positions.len() - 1;
@@ -2394,17 +2386,15 @@ fn replay_lasso(
                 &candidate_positions,
                 &candidate_steps,
                 &constraints,
-                cancel,
+                exec,
             )
             .map_err(|error| match error {
                 crate::refinement::CandidateLivenessError::Fairness(
                     fsl_eval::fairness::FairnessError::Cancelled,
-                ) => cancel
-                    .tripped()
-                    .map(ReplayRefusal::Cancelled)
-                    .unwrap_or_else(|| {
-                        fault("a-cancelled-candidate-filter-has-its-original-cause")
-                    }),
+                ) => match exec.poll() {
+                    Err(record) => ReplayRefusal::Stopped(record),
+                    Ok(()) => fault("a-cancelled-candidate-filter-has-its-original-cause"),
+                },
                 _ => fault("candidate-lasso-check-replays"),
             })
         };

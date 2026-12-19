@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-650's checker-side verification of the base plan-certificate transport.
 
-use filament_exact::{Cancel, Rational};
+use filament_exact::Rational;
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem, NativeCandidateError};
 use fsl_eval::simulation::TransitionSystem;
-use fsl_foundation::budget::{Budget, BudgetStop};
+use fsl_foundation::exec::Exec;
 use fsl_foundation::setting::Setting;
 use ix_trace_rs::implements;
 
@@ -24,25 +24,19 @@ type CheckedWeightedCell = (weighted_timed::Cell, Vec<PlanScenario>);
 #[implements("FR-755-AC-2", "FR-1012-AC-19")]
 fn native_candidate_stop(
     original: NativeCandidateError,
-    system: &ModelSystem<'_>,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> PlanStopCause {
-    use fsl_eval::automaton::PolicyStateError;
-
     match original {
         NativeCandidateError::Preparation(original) => {
             native_failure(PlanSearchError::PackageInput(Box::new(original)))
         }
         NativeCandidateError::Identity(original) => stop_cause(original.into()),
-        NativeCandidateError::ContractAccounting(original) => {
-            stop_cause(PolicyStateError::Accounting(original).into())
-        }
-        NativeCandidateError::Cancelled(original) => PlanStopCause::Cancelled(original),
+        NativeCandidateError::Stopped(record) => stop_cause(record.into()),
         NativeCandidateError::Expansion(original) => {
-            if let Some(cause) = cancel.cause() {
+            if let Some(cause) = exec.bounds().cancel().cause() {
                 return PlanStopCause::Cancelled(cause);
             }
-            match expansion_stop(original, system) {
+            match expansion_stop(original) {
                 Stop::Cause(cause) => cause,
                 Stop::Error(original) => native_failure(original),
             }
@@ -89,23 +83,24 @@ fn distribution_key(
     }
 }
 
-struct CheckMeter<'c> {
-    budget: Budget,
-    _cancel: &'c Cancel,
+/// The checker's own count of discrete entry and candidate visits against
+/// `plan_search.max_check_work`. The count lives in the route's context.
+struct CheckVisits<'e, 'b> {
+    exec: &'e Exec<'b>,
+    bound: u64,
 }
 
-pub(super) struct CheckRequest<'call, 'model, R> {
+pub(super) struct CheckRequest<'call, 'model, 'exec, R> {
     pub(super) system: &'call ModelSystem<'model>,
     pub(super) rules: &'call mut R,
     pub(super) certificate: &'call Certificate,
     pub(super) lengths: PlanLengths,
     pub(super) limits: PlanSearchLimits,
-    pub(super) budget: Budget,
-    pub(super) cancel: &'call Cancel,
+    pub(super) exec: &'call Exec<'exec>,
     pub(super) plan_value: Option<&'call Rational>,
 }
 
-struct DeterministicSuccessorRequest<'call, 'model, 'meter, R> {
+struct DeterministicSuccessorRequest<'call, 'model, 'visit, 'exec, R> {
     system: &'call ModelSystem<'model>,
     rules: &'call mut R,
     certificate: &'call Certificate,
@@ -114,24 +109,24 @@ struct DeterministicSuccessorRequest<'call, 'model, 'meter, R> {
     entries: &'call [Entry],
     states: &'call [ModelSimState],
     steps: &'call [PlanStep],
-    meter: &'call mut CheckMeter<'meter>,
-    cancel: &'call Cancel,
+    visits: &'call mut CheckVisits<'visit, 'exec>,
     dense_regions: Option<&'call mut [Option<super::timed_regions::Regions>]>,
 }
 
-impl CheckMeter<'_> {
-    fn charge(&mut self) -> Result<(), PlanStopCause> {
-        let bound = self.budget.held_bound(fsl_foundation::held_setting!(
-            Setting::PlanSearchMaxCheckWork
-        ));
-        self.budget
-            .charge(Setting::PlanSearchMaxCheckWork, 1)
-            .map_err(|stop| match stop {
-                BudgetStop::Cancelled(cause) => PlanStopCause::Cancelled(cause),
-                BudgetStop::Limit(_) | BudgetStop::Accounting(_) | BudgetStop::NotHeld(_) => {
-                    limit_reached(PlanLimit::MaxCheckWork, bound)
-                }
-            })
+impl<'e, 'b> CheckVisits<'e, 'b> {
+    fn exec(&self) -> &'e Exec<'b> {
+        self.exec
+    }
+
+    /// Count one visit. A cancel or deadline keeps its own cause; reaching the
+    /// bound is the existing `max_check_work` limit.
+    fn admit(&mut self) -> Result<(), PlanStopCause> {
+        self.exec
+            .poll()
+            .map_err(|record| stop_cause(record.into()))?;
+        self.exec
+            .visit(Setting::PlanSearchMaxCheckWork.name(), self.bound)
+            .map_err(|_| limit_reached(PlanLimit::MaxCheckWork, self.bound))
     }
 }
 
@@ -141,14 +136,14 @@ impl CheckMeter<'_> {
 /// certificate of infeasibility.
 ///
 /// # Errors
-/// [`PlanStopCause`] when `max_check_work`, the evaluation meter or a
+/// [`PlanStopCause`] when `max_check_work`, a value or storage bound or a
 /// cancellation stops the check before a verdict.
 #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
 #[implements("FR-262-AC-14")]
 #[implements("FR-090-AC-27")]
 #[implements("FR-259-AC-7")]
 pub(crate) fn check<R: PlanRules>(
-    request: CheckRequest<'_, '_, R>,
+    request: CheckRequest<'_, '_, '_, R>,
 ) -> Result<CertificateOutcome, PlanStopCause> {
     let CheckRequest {
         system,
@@ -156,13 +151,12 @@ pub(crate) fn check<R: PlanRules>(
         certificate,
         lengths,
         limits,
-        budget,
-        cancel,
+        exec,
         plan_value,
     } = request;
-    let mut meter = CheckMeter {
-        budget,
-        _cancel: cancel,
+    let mut visits = CheckVisits {
+        exec,
+        bound: limits.get(PlanLimit::MaxCheckWork),
     };
     let reject = |rule, entry| Ok(CertificateOutcome::Rejected { rule, entry });
     let entries = &certificate.entries;
@@ -187,10 +181,10 @@ pub(crate) fn check<R: PlanRules>(
         for policy in 0..rules.policy_count() {
             if rules.is_dense_policy(policy) {
                 let states = std::slice::from_ref(&start);
-                let regions = native_word_regions(system, rules, states, &[], None, &[], cancel)?;
+                let regions = native_word_regions(system, rules, states, &[], None, &[], exec)?;
                 let viable = match regions {
                     Some(regions) => super::timed_regions::policies::viable_prefix(
-                        system, cancel, rules, &regions, &[vec![&start]], Some(policy),
+                        system, exec, rules, &regions, &[vec![&start]], Some(policy),
                     ).map_err(stop_cause)?,
                     None => false,
                 };
@@ -242,7 +236,7 @@ pub(crate) fn check<R: PlanRules>(
             let goals = rules.timed_goal_bounds().map_err(stop_cause)?;
             let (timing, cell) = weighted_timed::Timing::initial(
                 timed,
-                cancel,
+                exec,
                 &start,
                 goals,
                 rules.dense_policy_bounds(),
@@ -252,7 +246,7 @@ pub(crate) fn check<R: PlanRules>(
                 return reject(CertificateRule::Initial, 0);
             };
             if !timing
-                .agrees(timed, cancel, &cell, claimed)
+                .agrees(timed, exec, &cell, claimed)
                 .map_err(|original| stop_cause(original.into()))?
             {
                 return reject(CertificateRule::Initial, 0);
@@ -261,7 +255,7 @@ pub(crate) fn check<R: PlanRules>(
             fsl_eval::automaton::grow_policy_storage(
                 &mut cells,
                 entries.len(),
-                &mut system.evaluation_meter(),
+                exec,
             )
             .map_err(|original| stop_cause(original.into()))?;
             cells.resize_with(entries.len(), || None);
@@ -284,7 +278,7 @@ pub(crate) fn check<R: PlanRules>(
         fsl_eval::automaton::grow_policy_storage(
             &mut cells,
             entries.len(),
-            &mut system.evaluation_meter(),
+            exec,
         )
         .map_err(|original| stop_cause(original.into()))?;
         cells.resize_with(entries.len(), || None);
@@ -293,7 +287,7 @@ pub(crate) fn check<R: PlanRules>(
         None
     };
     for (index, entry) in entries.iter().enumerate() {
-        meter.charge()?;
+        visits.admit()?;
         if !entry_has_valid_prefix(
             system, rules, entries, index, limits,
             weighted.as_ref().map(|(_, cells)| cells.get(index).is_some_and(Option::is_some)),
@@ -326,9 +320,8 @@ pub(crate) fn check<R: PlanRules>(
                     states: &states,
                     steps: &steps,
                     certificate,
-                    meter: &mut meter,
+                    visits: &mut visits,
                     limits,
-                    cancel,
                 },
                 weighted
                     .as_mut()
@@ -347,17 +340,16 @@ pub(crate) fn check<R: PlanRules>(
             entries,
             states: &states,
             steps: &steps,
-            meter: &mut meter,
-            cancel,
+            visits: &mut visits,
             dense_regions: dense_regions.as_deref_mut(),
         })? {
             return reject(rule, index);
         }
     }
     let goals = check_entry_goals(
-        EntryGoals { system, certificate, lengths, cancel, plan_value },
+        EntryGoals { system, certificate, lengths, plan_value },
         rules,
-        &mut meter,
+        &mut visits,
         weighted.as_ref().map(|(timing, cells)| (timing, cells.as_slice())),
         dense_regions.as_deref_mut(),
     )?;
@@ -390,7 +382,6 @@ struct EntryGoals<'a, 'model> {
     system: &'a ModelSystem<'model>,
     certificate: &'a Certificate,
     lengths: PlanLengths,
-    cancel: &'a Cancel,
     plan_value: Option<&'a Rational>,
 }
 
@@ -399,11 +390,12 @@ struct EntryGoals<'a, 'model> {
 fn check_entry_goals<R: PlanRules>(
     goals: EntryGoals<'_, '_>,
     rules: &mut R,
-    meter: &mut CheckMeter<'_>,
+    visits: &mut CheckVisits<'_, '_>,
     weighted: Option<(&weighted_timed::Timing, &[Option<CheckedWeightedCell>])>,
     mut dense_regions: Option<&mut [Option<super::timed_regions::Regions>]>,
 ) -> Result<CertificateOutcome, PlanStopCause> {
-    let EntryGoals { system, certificate, lengths, cancel, plan_value } = goals;
+    let EntryGoals { system, certificate, lengths, plan_value } = goals;
+    let exec = visits.exec();
     let entries = &certificate.entries;
     let reject = |rule, entry| Ok(CertificateOutcome::Rejected { rule, entry });
     let timed = rules.dense_timed_system().is_some();
@@ -425,8 +417,8 @@ fn check_entry_goals<R: PlanRules>(
                 entry,
                 &states,
                 &steps,
-                meter,
-                cancel,
+                visits,
+                exec,
                 weighted
                     .and_then(|(timing, cells)| cells.get(index)?.as_ref().map(|cell| (timing, cell))),
                 dense_regions
@@ -551,10 +543,10 @@ fn check_deterministic_successors<R: PlanRules>(
         entries,
         states,
         steps,
-        meter,
-        cancel,
+        visits,
         mut dense_regions,
     } = request;
+    let exec = visits.exec();
     let native = rules.native_operations();
     let mut derived = Vec::new();
     if let Some(operations) = &native {
@@ -572,14 +564,14 @@ fn check_deterministic_successors<R: PlanRules>(
                         arguments,
                         state,
                         outcome,
-                    } => match meter.charge() {
+                    } => match visits.admit() {
                         Ok(()) => {
                             let step = match PlanStep::from_native(
                                 transition.clone(),
                                 outcome,
                                 receiver,
                                 arguments,
-                                system,
+                                exec,
                             ) {
                                 Ok(step) => step,
                                 Err(stop) => {
@@ -627,11 +619,8 @@ fn check_deterministic_successors<R: PlanRules>(
                             });
                             Control::Stop
                         }
-                        ClauseOutcome::Incomplete(incomplete) => {
-                            denied = Some(stop_cause(
-                                fsl_eval::automaton::PolicyStateError::Accounting(incomplete.clone())
-                                    .into(),
-                            ));
+                        ClauseOutcome::Stopped(record) => {
+                            denied = Some(stop_cause(record.clone().into()));
                             Control::Stop
                         }
                         ClauseOutcome::FamilyIncomplete(_) => {
@@ -643,8 +632,7 @@ fn check_deterministic_successors<R: PlanRules>(
                         ClauseOutcome::Allocation { .. }
                         | ClauseOutcome::KernelRefused(_)
                         | ClauseOutcome::FamilyRefused(_)
-                        | ClauseOutcome::NotBoolean
-                        | ClauseOutcome::Stopped(_) => {
+                        | ClauseOutcome::NotBoolean => {
                             denied = Some(native_failure(
                                 PlanSearchError::RetainedNativeEvaluation(outcome),
                             ));
@@ -655,16 +643,16 @@ fn check_deterministic_successors<R: PlanRules>(
         };
         let visited = match guards {
             Some(guards) => system.visit_timed_plan_candidates(
-                &entry.state, operations, &guards, Some(cancel), &mut visitor,
+                &entry.state, operations, &guards, Some(exec.bounds().cancel()), &mut visitor,
             ),
             None => system.visit_plan_candidates(
-                &entry.state, operations, Some(cancel), &mut visitor,
+                &entry.state, operations, Some(exec.bounds().cancel()), &mut visitor,
             ),
         };
         if let Some(stop) = denied {
             return Err(stop);
         }
-        visited.map_err(|original| native_candidate_stop(original, system, cancel))?;
+        visited.map_err(|original| native_candidate_stop(original, exec))?;
     } else {
         let expansion = match system.successors(&entry.state) {
             Ok(expansion) => expansion,
@@ -704,10 +692,10 @@ fn check_deterministic_successors<R: PlanRules>(
     let mut records = 0_usize;
     for (_, step, state) in derived {
         if native.is_none() {
-            meter.charge()?;
+            visits.admit()?;
         }
         let region = if dense_regions.is_some() {
-            let Some(region) = viable_dense_child(system, rules, states, steps, (&step, &state), cancel)?
+            let Some(region) = viable_dense_child(system, rules, states, steps, (&step, &state), exec)?
             else {
                 continue;
             };
@@ -720,7 +708,7 @@ fn check_deterministic_successors<R: PlanRules>(
             Some(false) => continue,
             None => return Ok(Some(CertificateRule::Closure)),
         }
-        let prefix = DeterministicPolicyCut { system, cancel, region: region.as_ref(), states, post: &state };
+        let prefix = DeterministicPolicyCut { system, exec, region: region.as_ref(), states, post: &state };
         let Some(next_monitors) = advance_deterministic_policies(rules, prefix, &entry.monitors, &step)? else {
             continue;
         };
@@ -807,9 +795,8 @@ struct ProbabilisticSuccessorContext<'a, 's, 'c, R> {
     states: &'a [ModelSimState],
     steps: &'a [PlanStep],
     certificate: &'a Certificate,
-    meter: &'a mut CheckMeter<'c>,
+    visits: &'a mut CheckVisits<'c, 'exec>,
     limits: PlanSearchLimits,
-    cancel: &'a Cancel,
 }
 
 /// Re-derive one probabilistic entry's fixed actions and complete weighted
@@ -833,10 +820,10 @@ fn check_probabilistic_successors<R: PlanRules>(
         states,
         steps,
         certificate,
-        meter,
+        visits,
         limits,
-        cancel,
     } = context;
+    let exec = visits.exec();
     let storage_stop =
         |original: fsl_eval::automaton::PolicyStateError| stop_cause(original.into());
     let region_stop =
@@ -854,33 +841,31 @@ fn check_probabilistic_successors<R: PlanRules>(
             let Some(state) = history.states.last() else {
                 return Ok(false);
             };
-            meter.charge()?;
+            visits.admit()?;
             let Some(actions) = checked_distribution(
-                system,
                 super::distribution::actions_at_with_guards(
                     system,
                     state,
                     &operations,
                     guards.as_deref(),
-                    cancel,
+                    exec,
                 ),
             )?
             else {
                 return Ok(false);
             };
-            grow_policy_storage(&mut action_sets, 1, &mut system.evaluation_meter())
+            grow_policy_storage(&mut action_sets, 1, exec)
                 .map_err(storage_stop)?;
             action_sets.push(actions);
         }
     } else {
         let Some(actions) = checked_distribution(
-            system,
-            super::distribution::common_actions(system, &entry.scenarios, cancel),
+            super::distribution::common_actions(system, &entry.scenarios, exec),
         )?
         else {
             return Ok(false);
         };
-        grow_policy_storage(&mut action_sets, 1, &mut system.evaluation_meter())
+        grow_policy_storage(&mut action_sets, 1, exec)
             .map_err(storage_stop)?;
         action_sets.push(actions);
     }
@@ -896,7 +881,7 @@ fn check_probabilistic_successors<R: PlanRules>(
     grow_policy_storage(
         &mut seen,
         entry.successors.len(),
-        &mut system.evaluation_meter(),
+        exec,
     )
     .map_err(storage_stop)?;
     seen.resize(entry.successors.len(), false);
@@ -904,18 +889,18 @@ fn check_probabilistic_successors<R: PlanRules>(
         return Ok(entry.successors.is_empty());
     };
     for action in actions {
-        meter.charge()?;
+        visits.admit()?;
         let Some(draw) = action.draws.first() else {
             continue;
         };
-        let candidate = PlanStep::from_action(action, draw, system).map_err(stop_cause)?;
+        let candidate = PlanStep::from_action(action, draw, system, exec).map_err(stop_cause)?;
         let mut variants = Vec::new();
         if let Some((timing, cells)) = &weighted {
             let mut scheduled = Vec::new();
             grow_policy_storage(
                 &mut scheduled,
                 action_sets.len(),
-                &mut system.evaluation_meter(),
+                exec,
             )
             .map_err(storage_stop)?;
             for candidates in &action_sets {
@@ -940,44 +925,43 @@ fn check_probabilistic_successors<R: PlanRules>(
                 return Ok(false);
             };
             let original = timing
-                .advance(timed, cancel, current, position, &scheduled)
+                .advance(timed, exec, current, position, &scheduled)
                 .map_err(region_stop)?;
             grow_policy_storage(
                 &mut variants,
                 original.len(),
-                &mut system.evaluation_meter(),
+                exec,
             )
             .map_err(storage_stop)?;
             for cell in original {
                 if (0..rules.policy_count()).any(|policy| rules.is_dense_policy(policy)) {
-                    let regions = timing.goal_regions(system, cancel, &cell).map_err(region_stop)?;
+                    let regions = timing.goal_regions(system, exec, &cell).map_err(region_stop)?;
                     let parents = super::timed_regions::policies::weighted_histories(
-                        system, cell.history_words().map(|history| &history[..history.len() - 1]),
+                        exec, cell.history_words().map(|history| &history[..history.len() - 1]),
                     ).map_err(region_stop)?;
                     if !super::timed_regions::policies::viable_prefix(
-                        system, cancel, rules, &regions, &parents, None,
+                        system, exec, rules, &regions, &parents, None,
                     ).map_err(stop_cause)? {
                         continue;
                     }
                 }
-                let scenarios = weighted_timed::project_support(system, previous, &cell.support)
+                let scenarios = weighted_timed::project_support(system, previous, &cell.support, exec)
                     .map_err(region_stop)?;
                 variants.push((scenarios, Some(cell)));
             }
         } else {
             let Some(Some(scenarios)) = checked_distribution(
-                system,
                 super::distribution::advance_scenarios(
                     system,
                     &entry.scenarios,
                     &action.identity,
-                    cancel,
+                    exec,
                 ),
             )?
             else {
                 return Ok(false);
             };
-            grow_policy_storage(&mut variants, 1, &mut system.evaluation_meter())
+            grow_policy_storage(&mut variants, 1, exec)
                 .map_err(storage_stop)?;
             variants.push((scenarios, None));
         }
@@ -1009,7 +993,7 @@ fn check_probabilistic_successors<R: PlanRules>(
                 step
             };
             let timing = weighted.as_ref().zip(cell.as_ref()).map(|((timing, _), cell)| (*timing, cell));
-            match advance_scenario_policies(system, cancel, rules, timing, &step, &mut scenarios)? {
+            match advance_scenario_policies(system, exec, rules, timing, &step, &mut scenarios)? {
                 Some(true) => {}
                 Some(false) => continue,
                 None => return Ok(false),
@@ -1054,7 +1038,7 @@ fn check_probabilistic_successors<R: PlanRules>(
                 else {
                     return Ok(false);
                 };
-                timing.agrees(timed, cancel, cell, claimed).map_err(region_stop)
+                timing.agrees(timed, exec, cell, claimed).map_err(region_stop)
             })?;
             let Some((record, target, successor)) = found else {
                 return Ok(false);
@@ -1101,7 +1085,7 @@ fn check_probabilistic_successors<R: PlanRules>(
 #[implements("FR-755-AC-2", "FSpec-FR-809-AC-2")]
 fn advance_scenario_policies<R: PlanRules>(
     system: &ModelSystem<'_>,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
     rules: &mut R,
     timing: Option<(&weighted_timed::Timing, &weighted_timed::Cell)>,
     step: &PlanStep,
@@ -1121,14 +1105,14 @@ fn advance_scenario_policies<R: PlanRules>(
             for (policy, monitor) in outcome.monitors.iter().enumerate() {
                 if let Some((timing, cell)) = timing.filter(|_| policy >= next_dense && rules.is_dense_policy(policy)) {
                     if dense.is_none() {
-                        let regions = timing.goal_regions(system, cancel, cell).map_err(region_stop)?;
-                        let words = super::timed_regions::policies::weighted_histories(system, cell.history_words())
+                        let regions = timing.goal_regions(system, exec, cell).map_err(region_stop)?;
+                        let words = super::timed_regions::policies::weighted_histories(exec, cell.history_words())
                             .map_err(region_stop)?;
                         dense = Some((regions, words));
                     }
                     if let Some((regions, words)) = &dense {
                         if !super::timed_regions::policies::advance_prefix(
-                            system, cancel, rules, regions, words, policy, &mut viable,
+                            system, exec, rules, regions, words, policy, &mut viable,
                         ).map_err(stop_cause)? {
                             return Ok(Some(false));
                         }
@@ -1207,13 +1191,12 @@ fn descent_holds<R: PlanRules>(
 
 #[implements("FSpec-FR-809-AC-1", "FSpec-FR-809-AC-2")]
 fn checked_distribution<T>(
-    system: &ModelSystem<'_>,
     result: Result<T, super::distribution::AdvanceError>,
 ) -> Result<Option<T>, PlanStopCause> {
     match result {
         Ok(result) => Ok(Some(result)),
         Err(super::distribution::AdvanceError::Expansion(stop)) => {
-            return Err(match expansion_stop(stop, system) {
+            return Err(match expansion_stop(stop) {
                 Stop::Cause(cause) => cause,
                 Stop::Error(error) => native_failure(error),
             });
@@ -1270,7 +1253,7 @@ fn invariants_hold(
                 state: key,
             })
         }
-        Err(stop) => match expansion_stop(stop, system) {
+        Err(stop) => match expansion_stop(stop) {
             Stop::Cause(cause) => Err(cause),
             Stop::Error(_) => Ok(None),
         },
@@ -1421,8 +1404,8 @@ fn timed_value<R: PlanRules>(
     entry: &Entry,
     states: &[ModelSimState],
     steps: &[PlanStep],
-    meter: &mut CheckMeter<'_>,
-    cancel: &Cancel,
+    visits: &mut CheckVisits<'_, '_>,
+    exec: &Exec<'_>,
     weighted: Option<(&weighted_timed::Timing, &CheckedWeightedCell)>,
     dense_regions: Option<super::timed_regions::Regions>,
 ) -> Result<Option<Option<Rational>>, PlanStopCause> {
@@ -1431,7 +1414,7 @@ fn timed_value<R: PlanRules>(
         |original: fsl_eval::simulation::model::PlanRegionFailure| stop_cause(original.into());
     let actual;
     let (states, scenarios) = if let Some((_, (cell, scenarios))) = weighted {
-        actual = weighted_timed::representative_states(system, cell).map_err(translate)?;
+        actual = weighted_timed::representative_states(system, cell, exec).map_err(translate)?;
         (actual.as_slice(), scenarios.as_slice())
     } else {
         (states, entry.scenarios.as_slice())
@@ -1450,20 +1433,20 @@ fn timed_value<R: PlanRules>(
     let dense_policies = (0..rules.policy_count()).any(|policy| rules.is_dense_policy(policy));
     let schedules = if let Some((timing, (cell, _))) = weighted {
         if dense_policies {
-            let regions = timing.goal_regions(system, cancel, cell).map_err(translate)?;
-            let histories = super::timed_regions::policies::weighted_histories(system, cell.history_words())
+            let regions = timing.goal_regions(system, exec, cell).map_err(translate)?;
+            let histories = super::timed_regions::policies::weighted_histories(exec, cell.history_words())
                 .map_err(translate)?;
             super::timed_regions::policies::from_regions(
-                system, cancel, rules, regions, &histories, minimizes_elapsed, &entry.timed_cells,
+                system, exec, rules, regions, &histories, minimizes_elapsed, &entry.timed_cells,
             ).map_err(stop_cause)?
         } else {
             timing
-                .schedules(system, cancel, cell, minimizes_elapsed, &entry.timed_cells)
+                .schedules(system, exec, cell, minimizes_elapsed, &entry.timed_cells)
                 .map_err(translate)?
         }
     } else {
         let regions = if entry.key.depth == 0 {
-            native_word_regions(system, rules, states, steps, None, &bounds, cancel)?
+            native_word_regions(system, rules, states, steps, None, &bounds, exec)?
         } else {
             dense_regions
         };
@@ -1471,12 +1454,12 @@ fn timed_value<R: PlanRules>(
             return Ok(entry.timed_cells.is_empty().then_some(None));
         };
         if dense_policies {
-            let history = super::timed_regions::policies::history(system, states.iter()).map_err(translate)?;
+            let history = super::timed_regions::policies::history(exec, states.iter()).map_err(translate)?;
             super::timed_regions::policies::from_regions(
-                system, cancel, rules, regions, &[history], minimizes_elapsed, &entry.timed_cells,
+                system, exec, rules, regions, &[history], minimizes_elapsed, &entry.timed_cells,
             ).map_err(stop_cause)?
         } else {
-            super::timed_regions::schedules(system, cancel, regions, minimizes_elapsed, &entry.timed_cells)
+            super::timed_regions::schedules(system, exec, regions, minimizes_elapsed, &entry.timed_cells)
                 .map_err(translate)?
         }
     };
@@ -1485,9 +1468,9 @@ fn timed_value<R: PlanRules>(
     };
     let mut best = None;
     for (delays, elapsed, _) in schedules {
-        meter.charge()?;
+        visits.admit()?;
         let mut scheduled = Vec::new();
-        grow_policy_storage(&mut scheduled, steps.len(), &mut system.evaluation_meter())
+        grow_policy_storage(&mut scheduled, steps.len(), exec)
             .map_err(|original| stop_cause(original.into()))?;
         scheduled.extend(
             steps
@@ -1543,17 +1526,17 @@ fn viable_dense_child<R: PlanRules>(
     states: &[ModelSimState],
     steps: &[PlanStep],
     last: (&PlanStep, &ModelSimState),
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<Option<super::timed_regions::Regions>, PlanStopCause> {
     let bounds = rules.timed_goal_bounds().map_err(stop_cause)?;
-    let Some(region) = native_word_regions(system, rules, states, steps, Some(last), &bounds, cancel)? else {
+    let Some(region) = native_word_regions(system, rules, states, steps, Some(last), &bounds, exec)? else {
         return Ok(None);
     };
     if (0..rules.policy_count()).any(|policy| rules.is_dense_policy(policy)) {
-        let parent = super::timed_regions::policies::history(system, states.iter())
+        let parent = super::timed_regions::policies::history(exec, states.iter())
             .map_err(|original| stop_cause(original.into()))?;
         if !super::timed_regions::policies::viable_prefix(
-            system, cancel, rules, &region, &[parent], None,
+            system, exec, rules, &region, &[parent], None,
         ).map_err(stop_cause)? {
             return Ok(None);
         }
@@ -1561,9 +1544,9 @@ fn viable_dense_child<R: PlanRules>(
     Ok(Some(region))
 }
 
-struct DeterministicPolicyCut<'a, 'model> {
+struct DeterministicPolicyCut<'a, 'model, 'exec> {
     system: &'a ModelSystem<'model>,
-    cancel: &'a Cancel,
+    exec: &'a Exec<'exec>,
     region: Option<&'a super::timed_regions::Regions>,
     states: &'a [ModelSimState],
     post: &'a ModelSimState,
@@ -1571,27 +1554,27 @@ struct DeterministicPolicyCut<'a, 'model> {
 
 fn advance_deterministic_policies<R: PlanRules>(
     rules: &mut R,
-    cut: DeterministicPolicyCut<'_, '_>,
+    cut: DeterministicPolicyCut<'_, '_, '_>,
     monitors: &[Vec<u8>],
     step: &PlanStep,
 ) -> Result<Option<Vec<Vec<u8>>>, PlanStopCause> {
-    let DeterministicPolicyCut { system, cancel, region, states, post } = cut;
+    let DeterministicPolicyCut { system, exec, region, states, post } = cut;
     let mut next_monitors = rules.policy_states().map_err(stop_cause)?;
     let mut viable = None;
     let mut words = None;
     for (policy, monitor) in monitors.iter().enumerate() {
         if let Some(region) = region.filter(|_| rules.is_dense_policy(policy)) {
             if words.is_none() {
-                let mut word = super::timed_regions::policies::history(system, states.iter())
+                let mut word = super::timed_regions::policies::history(exec, states.iter())
                     .map_err(|original| stop_cause(original.into()))?;
-                fsl_eval::automaton::grow_policy_storage(&mut word, 1, &mut system.evaluation_meter())
+                fsl_eval::automaton::grow_policy_storage(&mut word, 1, exec)
                     .map_err(|original| stop_cause(original.into()))?;
                 word.push(post);
                 words = Some([word]);
             }
             if let Some(words) = &words {
                 if !super::timed_regions::policies::advance_prefix(
-                    system, cancel, rules, region, words, policy, &mut viable,
+                    system, exec, rules, region, words, policy, &mut viable,
                 ).map_err(stop_cause)? {
                     return Ok(None);
                 }
@@ -1613,7 +1596,7 @@ fn native_word_regions<R: PlanRules>(
     steps: &[PlanStep],
     last: Option<(&PlanStep, &ModelSimState)>,
     bounds: &[(bool, Rational)],
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<Option<super::timed_regions::Regions>, PlanStopCause> {
     use fsl_eval::automaton::{grow_policy_storage, AutomatonError};
     let bad = || {
@@ -1629,13 +1612,13 @@ fn native_word_regions<R: PlanRules>(
         .len()
         .checked_add(usize::from(last.is_some()))
         .ok_or_else(bad)?;
-    grow_policy_storage(&mut history, size, &mut system.evaluation_meter())
+    grow_policy_storage(&mut history, size, exec)
         .map_err(|original| stop_cause(original.into()))?;
     history.extend(states);
     history.extend(last.map(|(_, post)| post));
     let size = size.checked_sub(1).ok_or_else(bad)?;
     let mut calls = Vec::new();
-    grow_policy_storage(&mut calls, size, &mut system.evaluation_meter())
+    grow_policy_storage(&mut calls, size, exec)
         .map_err(|original| stop_cause(original.into()))?;
     for step in steps.iter().chain(last.map(|(step, _)| step)) {
         let (receiver, arguments) = step.native_values().ok_or_else(bad)?;
@@ -1644,7 +1627,7 @@ fn native_word_regions<R: PlanRules>(
     let timed = rules.dense_timed_system().ok_or_else(bad)?;
     super::timed_regions::native_regions(
         system,
-        cancel,
+        exec,
         timed,
         history.iter().copied(),
         calls.into_iter(),

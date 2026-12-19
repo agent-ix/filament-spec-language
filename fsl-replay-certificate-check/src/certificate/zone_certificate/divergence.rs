@@ -17,7 +17,7 @@
 //! state's valuations, whose stutter ticks, and the predecessors by a tick
 //! step of `Y` and by any other step of `X`. A move to a model state no
 //! node reaches is left out, which can only shrink the sets. Each round is
-//! charged to `max_certificate_edges`.
+//! counted against `max_certificate_edges`.
 
 use fsl_eval::simulation::StateKeyMap;
 use ix_trace_rs::implements;
@@ -191,12 +191,12 @@ impl<O> Checker<'_, '_, O> {
         self.constrain(&mut universe, &invariants)?;
         let mut outer = Federation(vec![universe]);
         loop {
-            self.charge(1)?;
+            self.read_edges(1)?;
             // Reset only the observer at the recurrent boundary. Model
             // valuations stay in outer and may drift on every lap.
             let mut goals = Vec::new();
             for zone in &outer.0 {
-                self.charge(1)?;
+                self.read_edges(1)?;
                 let mut goal = super::extend_with_zero_observer(zone)?;
                 goal.free(observer)?;
                 goal.constrain(0, observer, &self.certificate.scale.neg(), false)?;
@@ -205,10 +205,10 @@ impl<O> Checker<'_, '_, O> {
             let mut inner = Federation::default();
             let mut frontier = goals;
             loop {
-                self.charge(1)?;
+                self.read_edges(1)?;
                 let mut next = Vec::new();
                 for mut back in frontier {
-                    self.charge(u64::try_from(cycle.len()).unwrap_or(u64::MAX))?;
+                    self.read_edges(u64::try_from(cycle.len()).unwrap_or(u64::MAX))?;
                     for &edge in cycle.iter().rev() {
                         back = self.pre(edge, &back)?;
                         if back.is_empty() {
@@ -220,7 +220,7 @@ impl<O> Checker<'_, '_, O> {
                         back.down();
                         self.constrain(&mut back, &invariants)?;
                     }
-                    self.charge(u64::try_from(inner.0.len()).unwrap_or(u64::MAX))?;
+                    self.read_edges(u64::try_from(inner.0.len()).unwrap_or(u64::MAX))?;
                     if inner.add(back.clone())? {
                         next.push(back);
                     }
@@ -232,7 +232,7 @@ impl<O> Checker<'_, '_, O> {
             }
             let mut held = Federation::default();
             for mut zone in inner.0 {
-                self.charge(1)?;
+                self.read_edges(1)?;
                 zone.constrain(observer, 0, &Integer::zero(), false)?;
                 zone.constrain(0, observer, &Integer::zero(), false)?;
                 if zone.is_empty() {
@@ -248,7 +248,7 @@ impl<O> Checker<'_, '_, O> {
                 }
                 held.add(projected)?;
             }
-            self.charge(
+            self.read_edges(
                 u64::try_from(held.0.len().saturating_mul(outer.0.len())).unwrap_or(u64::MAX),
             )?;
             if held.covers_all(&outer)? {
@@ -352,7 +352,7 @@ impl<O> Checker<'_, '_, O> {
             .map(|place| within(place).map(|zone| Federation(vec![zone])))
             .collect::<Result<_, _>>()?;
         loop {
-            self.charge(moves_count.max(1))?;
+            self.read_edges(moves_count.max(1))?;
             let mut inner = vec![Federation::default(); places.len()];
             for (at, place) in places.iter().enumerate() {
                 if place.idles {
@@ -369,7 +369,7 @@ impl<O> Checker<'_, '_, O> {
                 }
             }
             loop {
-                self.charge(moves_count.max(1))?;
+                self.read_edges(moves_count.max(1))?;
                 let mut grew = false;
                 for (at, place) in places.iter().enumerate() {
                     for step in &place.moves {

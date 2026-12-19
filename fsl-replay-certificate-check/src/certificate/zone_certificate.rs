@@ -113,7 +113,7 @@ use filament_checked::model::temporal::FormulaNodeId;
 use filament_checked::model::temporal::TemporalProfile;
 use filament_checked::model::temporal::TimedPropertyForm;
 use filament_contract_model::CheckedPackageV2;
-use filament_exact::{Cancel, Integer, Meter, Rational, ValueType};
+use filament_exact::{Integer, Rational, ValueType};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::automaton::{
     position_automaton, AutomatonError, ClockedEdge, Read, Stamp, WindowAtomStop, WindowClaim,
@@ -126,6 +126,7 @@ use fsl_eval::simulation::model::{
 };
 use fsl_eval::temporal::AtomReading;
 use fsl_foundation::diagnostic::Code;
+use fsl_foundation::exec::Exec;
 use fsl_foundation::source::provenance::RawSourceRef;
 use fsl_package_base::{
     AnalysisEmission, CheckedPackage, EmitRefusal, EmittedPackage, PackageProvision,
@@ -141,9 +142,7 @@ use fsl_semantics::model::state::ModelState;
 use ix_trace_rs::implements;
 
 use super::closure::CertificateRejection;
-use super::simulation::{
-    evaluation_meter_counter, evaluation_of_undetermined, failed_step_of, position_matches,
-};
+use super::simulation::{failed_step_of, position_matches};
 use super::subject::{own_clause, CheckedSubject};
 use super::zone::{LuBounds, Zone, ZoneError};
 use super::{CertificateLocus, CertificateMember, CertificateRule};
@@ -430,7 +429,7 @@ mod obligation_identity {
 /// ```
 ///
 /// ```compile_fail,E0277
-/// use filament_exact::Cancel;
+/// use fsl_foundation::exec::Exec;
 /// use fsl_route::deadlock::ItemObligation;
 /// use fsl_replay_certificate_check::certificate::zone_certificate::{check_zone_certificate, ZoneCertificate, ZoneCertificateRequest};
 /// use fsl_replay_base::limits::CertificateCheckLimits;
@@ -444,8 +443,8 @@ mod obligation_identity {
 /// }
 /// impl Eq for Scope {}
 /// #[trace("FR-1051-AC-42")]
-/// fn check(request: ZoneCertificateRequest<'_>, item: &ItemObligation<Scope>, certificate: &ZoneCertificate<ItemObligation<Scope>>, cancel: &Cancel) {
-///     let _ = check_zone_certificate(request, item, certificate, CertificateCheckLimits::default(), cancel);
+/// fn check(request: ZoneCertificateRequest<'_>, item: &ItemObligation<Scope>, certificate: &ZoneCertificate<ItemObligation<Scope>>, exec: &Exec<'_>) {
+///     let _ = check_zone_certificate(request, item, certificate, CertificateCheckLimits::default(), exec);
 /// }
 /// ```
 ///
@@ -494,8 +493,6 @@ pub enum CheckerFault {
     UnreachedNode,
     /// A valid edge has no successor it covers.
     EdgeWithoutSuccessor,
-    /// A polled cancellation has no cause.
-    CancellationWithoutCause,
     /// The claim automaton broke an invariant of its own.
     Automaton,
     /// `check_initial` or `check_step` returned an internal fault.
@@ -748,8 +745,16 @@ fn undecided<T, O, E>(_: E) -> Step<T, O> {
     Err(Halt::Refusal(ZoneCertificateRefusal::Undecided))
 }
 
+/// An unreadable value is undecided, unless the read stopped: a stop is
+/// reported as stopped.
+fn undecided_at<T, O, E>(exec: &Exec<'_>, error: E) -> Step<T, O> {
+    poll_checker(exec)?;
+    undecided(error)
+}
+
 #[implements("FR-230-AC-78")]
-fn timed_halt<O>(stop: TimedStop, cancel: &Cancel, timed: &TimedSystem<'_, '_>) -> Halt<O> {
+fn timed_halt<O>(stop: TimedStop, exec: &Exec<'_>) -> Halt<O> {
+    let stopped = |record| Halt::Verdict(ZoneCertificateVerdict::Stopped(IncompleteCause::Stopped(record)));
     match stop {
         TimedStop::MaxClocks { max_clocks } => Halt::Verdict(ZoneCertificateVerdict::Stopped(
             IncompleteCause::LimitReached {
@@ -758,21 +763,11 @@ fn timed_halt<O>(stop: TimedStop, cancel: &Cancel, timed: &TimedSystem<'_, '_>) 
                 required: None,
             },
         )),
-        TimedStop::Expansion(stop) => match cancel.cause() {
-            Some(source) => Halt::Verdict(ZoneCertificateVerdict::Stopped(
-                IncompleteCause::Cancelled { source },
-            )),
-            None => match stop.limit {
-                Some(fsl_eval::simulation::ExpansionLimit::EvaluationMeter(counter)) => {
-                    Halt::Verdict(ZoneCertificateVerdict::Stopped(
-                        IncompleteCause::LimitReached {
-                            limit: ModelCheckLimit::EvaluationMeter { counter },
-                            value: crate::meter_bound(&timed.system().meter_limits(), counter),
-                            required: None,
-                        },
-                    ))
-                }
-                _ => stop.into(),
+        TimedStop::Expansion(stop) => match exec.poll() {
+            Err(record) => stopped(record),
+            Ok(()) => match &stop.stopped {
+                Some(record) => stopped(record.clone()),
+                None => stop.into(),
             },
         },
         _ => Halt::Refusal(ZoneCertificateRefusal::Undecided),
@@ -818,7 +813,7 @@ struct Refined<'c, 'a> {
 
 /// FR-245: check `certificate` for `request`'s item, whose obligation is
 /// `item`; the checker reads the item's identity from its obligation under `limits`,
-/// polling `cancel` throughout.
+/// polling the execution context throughout.
 ///
 /// # Errors
 ///
@@ -833,9 +828,9 @@ pub fn check_zone_certificate<O: Clone + Eq + ZoneObligation>(
     item: &O,
     certificate: &ZoneCertificate<O>,
     limits: CertificateCheckLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<ZoneCertificateVerdict, ZoneCertificateRefusal<O>> {
-    check_zone_certificate_accounted(request, item, certificate, limits, cancel)
+    check_zone_certificate_accounted(request, item, certificate, limits, exec)
         .map(|(verdict, _)| verdict)
 }
 
@@ -851,7 +846,7 @@ pub fn check_zone_certificate_accounted<O: Clone + Eq + ZoneObligation>(
     item: &O,
     certificate: &ZoneCertificate<O>,
     limits: CertificateCheckLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<(ZoneCertificateVerdict, Option<TaskProductQuotient>), ZoneCertificateRefusal<O>> {
     let mut quotient = None;
     let verdict = check_zone_certificate_with_time_source(
@@ -859,7 +854,7 @@ pub fn check_zone_certificate_accounted<O: Clone + Eq + ZoneObligation>(
         item,
         certificate,
         limits,
-        cancel,
+        exec,
         (false, &mut None, &mut quotient),
     )?;
     if !matches!(verdict, ZoneCertificateVerdict::Accepted) {
@@ -939,14 +934,14 @@ pub fn check_free_delay_zone_certificate<O: Clone + Eq + ZoneObligation>(
     item: &O,
     certificate: &ZoneCertificate<O>,
     limits: CertificateCheckLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<ZoneCertificateVerdict, ZoneCertificateRefusal<O>> {
     check_zone_certificate_with_time_source(
         &mut request,
         item,
         certificate,
         limits,
-        cancel,
+        exec,
         (true, &mut None, &mut None),
     )
 }
@@ -973,7 +968,7 @@ pub fn check_state_graph_certificate<'a, O: Clone + Eq + ZoneObligation>(
     item: &O,
     certificate: &ZoneCertificate<O>,
     limits: CertificateCheckLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<CheckedStateGraphCertificate<'a>, ZoneCertificateRefusal<O>> {
     let mut decision = None;
     let verdict = check_zone_certificate_with_time_source(
@@ -981,7 +976,7 @@ pub fn check_state_graph_certificate<'a, O: Clone + Eq + ZoneObligation>(
         item,
         certificate,
         limits,
-        cancel,
+        exec,
         (false, &mut decision, &mut None),
     )?;
     Ok(CheckedStateGraphCertificate {
@@ -1170,7 +1165,7 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
     item: &O,
     certificate: &ZoneCertificate<O>,
     limits: CertificateCheckLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
     (free_delay, decision, task_quotient): (
         bool,
         &mut Option<StateGraphCertificateDecision>,
@@ -1329,8 +1324,8 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
             systems.abstract_system = systems
                 .abstract_system
                 .with_identity_limits(request.identity);
-            systems.concrete.cancel_plan_with(cancel);
-            systems.abstract_system.cancel_plan_with(cancel);
+            systems.concrete.cancel_plan_with(exec.bounds().cancel());
+            systems.abstract_system.cancel_plan_with(exec.bounds().cancel());
             opened = systems;
             (
                 &opened.concrete,
@@ -1342,10 +1337,10 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
             )
         }
         _ => {
-            system = ModelSystem::new_with_cancel(simulation, cancel)
+            system = ModelSystem::new_with_cancel(simulation, exec.bounds().cancel())
                 .map_err(|failure| ZoneCertificateRefusal::Admission(Box::new(failure)))?
                 .with_identity_limits(request.identity);
-            system.cancel_plan_with(cancel);
+            system.cancel_plan_with(exec.bounds().cancel());
             (&system, None)
         }
     };
@@ -1354,18 +1349,11 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
     }
     let timed = certificate_timed_subject(concrete, &request, free_delay)
         .map_err(|refusal| ZoneCertificateRefusal::TimedSubject(Box::new(refusal)))?;
-    // The independently admitted checker owns one work allowance for
-    // every shape cursor and mask, including the vacuity probe.
-    let shapes = filament_exact::WorkScope::new(concrete.meter_limits());
     let probe = || {
         timed
-            .visit_initials(
-                &mut shapes.meter().with_cancel(cancel.clone()),
-                cancel,
-                |_| Err(()),
-            )
+            .visit_initials(exec, |_| Err(()))
             .map(|result| usize::from(result.is_err()))
-            .map_err(|stop| timed_halt(stop, cancel, &timed))
+            .map_err(|stop| timed_halt(stop, exec))
     };
     if let CertifiedItem::StateGraph { claim, .. } = &request.item {
         let initial_count = match probe() {
@@ -1391,14 +1379,14 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
     }
     let mut release_ops = None;
     if let CertifiedItem::Schedulability { claim } = request.item.clone() {
-        match task_check::route(&timed, claim, certificate, limits, cancel)? {
+        match task_check::route(&timed, claim, certificate, limits, exec)? {
             task_check::Route::FiniteProduct => {
                 return task_check::schedulability(
                     timed,
                     claim,
                     certificate,
                     limits,
-                    cancel,
+                    exec,
                     task_quotient,
                 );
             }
@@ -1483,15 +1471,14 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
                 let mut automaton = match position_automaton(
                     evaluator_clause,
                     limits.max_automaton_states,
-                    Meter::new(crate::spine::default_accounting(u64::MAX))
-                        .with_cancel(cancel.clone()),
+                    exec,
                 ) {
                     Ok(automaton) => automaton,
                     Err(AutomatonError::StateLimit { limit }) => return Ok(automaton_stop(limit)),
-                    Err(AutomatonError::Cancelled(source)) => {
-                        return Ok(ZoneCertificateVerdict::Stopped(
-                            IncompleteCause::Cancelled { source },
-                        ))
+                    Err(AutomatonError::Stopped(record)) => {
+                        return Ok(ZoneCertificateVerdict::Stopped(IncompleteCause::Stopped(
+                            record,
+                        )))
                     }
                     Err(
                         AutomatonError::ProfileNotTranslated { .. }
@@ -1503,10 +1490,10 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
                 let start = match automaton.initial() {
                     Ok(start) => start,
                     Err(AutomatonError::StateLimit { limit }) => return Ok(automaton_stop(limit)),
-                    Err(AutomatonError::Cancelled(source)) => {
-                        return Ok(ZoneCertificateVerdict::Stopped(
-                            IncompleteCause::Cancelled { source },
-                        ))
+                    Err(AutomatonError::Stopped(record)) => {
+                        return Ok(ZoneCertificateVerdict::Stopped(IncompleteCause::Stopped(
+                            record,
+                        )))
                     }
                     Err(_) => return Err(ZoneCertificateRefusal::Fault(CheckerFault::Automaton)),
                 };
@@ -1546,7 +1533,6 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
     let time_lock = matches!(request.item, CertifiedItem::TimeLockFreedom);
     let count = certificate.nodes.len();
     let mut checker = Checker {
-        shapes,
         timed: &timed,
         auxiliary_timed: auxiliary_timed.as_ref(),
         claim,
@@ -1560,7 +1546,7 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
         },
         refined,
         certificate,
-        cancel,
+        exec,
         cover: certificate.lu_bounds.clone(),
         leaving: vec![Vec::new(); count],
         states: vec![None; count],
@@ -1828,7 +1814,6 @@ fn equivalent_successor(left: &Successor, right: &Successor) -> bool {
 }
 
 struct Checker<'c, 'a, O> {
-    shapes: filament_exact::WorkScope,
     timed: &'c TimedSystem<'c, 'a>,
     auxiliary_timed: Option<&'c TimedSystem<'c, 'a>>,
     claim: Option<Claim<'c>>,
@@ -1847,7 +1832,7 @@ struct Checker<'c, 'a, O> {
     /// A refinement form's check.
     refined: Option<Refined<'c, 'a>>,
     certificate: &'c ZoneCertificate<O>,
-    cancel: &'c Cancel,
+    exec: &'c Exec<'c>,
     /// The bounds coverage is read under: the certificate's, or for the
     /// deadlock-freedom item `L = U = max(L, U)` per clock, the aM
     /// bisimulation, since the aLU simulation does not preserve deadlocks.
@@ -1890,8 +1875,8 @@ struct LivenessWork {
 }
 
 impl LivenessWork {
-    fn charge<O>(&self, count: u64, cancel: &Cancel) -> Step<(), O> {
-        poll_checker_cancel(cancel)?;
+    fn count<O>(&self, count: u64, exec: &Exec<'_>) -> Step<(), O> {
+        poll_checker(exec)?;
         let Some(work) = self
             .used
             .get()
@@ -1911,31 +1896,24 @@ impl LivenessWork {
     }
 }
 
-fn poll_checker_cancel<O>(cancel: &Cancel) -> Step<(), O> {
-    if cancel.poll() {
-        let Some(source) = cancel.cause() else {
-            return Err(fault(CheckerFault::CancellationWithoutCause));
-        };
-        return Err(Halt::Verdict(ZoneCertificateVerdict::Stopped(
-            IncompleteCause::Cancelled { source },
-        )));
-    }
-    Ok(())
+/// Poll the route's cancellation and deadline; a stop is reported as
+/// stopped, never as a rejection.
+fn poll_checker<O>(exec: &Exec<'_>) -> Step<(), O> {
+    exec.poll().map_err(|record| {
+        Halt::Verdict(ZoneCertificateVerdict::Stopped(IncompleteCause::Stopped(
+            record,
+        )))
+    })
 }
 
 impl<O> Checker<'_, '_, O> {
-    #[implements("FR-230-AC-78")]
-    fn shape_meter(&self) -> Meter {
-        self.shapes.meter().with_cancel(self.cancel.clone())
-    }
-
     #[implements("FR-230-AC-78")]
     fn free_inactive_banks(&self, state: &ModelSimState, zone: &mut Zone) -> Step<(), O> {
         if self.timed.has_nested_banks() && !zone.is_empty() {
             let live = self
                 .timed
-                .live_mask(state, &mut self.shape_meter(), self.cancel)
-                .map_err(|stop| timed_halt(stop, self.cancel, self.timed))?;
+                .live_mask(state, self.exec)
+                .map_err(|stop| timed_halt(stop, self.exec))?;
             for (index, live) in live.into_iter().enumerate() {
                 if self.timed.bank_start(index).is_some() && !live {
                     zone.free(index + 1)?;
@@ -1958,11 +1936,11 @@ impl<O> Checker<'_, '_, O> {
         // A writer supplies each node zone as its own closed matrix; the
         // checker accepts a zone only when it is its own shortest-path
         // closure. Each node's closure is polled for cancellation, after the
-        // refusals and budgets above; it is not charged against the edge
+        // refusals and budgets above; it is not counted against the edge
         // budget, which counts edges.
         for (node, entry) in self.certificate.nodes.iter().enumerate() {
             self.poll()?;
-            self.charge_live_work(1)?;
+            self.count_live_work(1)?;
             if !entry.zone.is_canonical() {
                 return reject(CertificateRule::Malformed, at_node(node));
             }
@@ -1978,7 +1956,7 @@ impl<O> Checker<'_, '_, O> {
             }
         }
         for (index, edge) in self.certificate.edges.iter().enumerate() {
-            self.charge_live_work(1)?;
+            self.count_live_work(1)?;
             self.leaving[edge.from].push(index);
         }
         self.initial()?;
@@ -1990,7 +1968,7 @@ impl<O> Checker<'_, '_, O> {
         };
         for node in 0..self.certificate.nodes.len() {
             self.poll()?;
-            self.charge_live_work(1)?;
+            self.count_live_work(1)?;
             self.check_edge_bindings(node)?;
             if self.states[node].is_some() {
                 self.node(node, &divergent)?;
@@ -2022,8 +2000,8 @@ impl<O> Checker<'_, '_, O> {
         }
     }
 
-    /// Charge `count` edge reads against `max_certificate_edges`.
-    fn charge(&self, count: u64) -> Step<(), O> {
+    /// Count `count` edge reads against `max_certificate_edges`.
+    fn read_edges(&self, count: u64) -> Step<(), O> {
         self.poll()?;
         let read = self.read.get().saturating_add(count);
         if read > self.max_edges {
@@ -2036,19 +2014,19 @@ impl<O> Checker<'_, '_, O> {
             )));
         }
         self.read.set(read);
-        self.charge_live_work(count)
+        self.count_live_work(count)
     }
 
-    /// Charge actual liveness certificate work separately from edge reads.
-    fn charge_live_work(&self, count: u64) -> Step<(), O> {
+    /// Count actual liveness certificate work separately from edge reads.
+    fn count_live_work(&self, count: u64) -> Step<(), O> {
         if self.live.is_none() {
             return Ok(());
         }
-        self.work.charge(count, self.cancel)
+        self.work.count(count, self.exec)
     }
 
     fn poll(&self) -> Step<(), O> {
-        poll_checker_cancel(self.cancel)
+        poll_checker(self.exec)
     }
 
     /// `max_certificate_edges` and `max_certificate_bytes`, before any
@@ -2518,7 +2496,7 @@ impl<O> Checker<'_, '_, O> {
     fn invariants(&self, state: &ModelSimState) -> Step<Vec<PlaceConstraint>, O> {
         self.timed
             .invariants(state)
-            .map_err(|stop| timed_halt(stop, self.cancel, self.timed))
+            .map_err(|stop| timed_halt(stop, self.exec))
     }
 
     /// Whether time may elapse at `state`.
@@ -2592,13 +2570,13 @@ impl<O> Checker<'_, '_, O> {
         let (Some(window), Some(claim)) = (&self.window, &self.claim) else {
             return Ok(0);
         };
-        let limits = self.timed.system().meter_limits();
+        let exec = self.exec;
         let mut atoms = |instance: usize, atom| {
             let instance = claim.instances.get(instance);
             let instance = instance.ok_or(WindowAtomStop::Instance)?;
             claim
                 .letters
-                .atom(atom, instance, state, &mut Meter::new(limits))
+                .atom(atom, instance, state, exec)
                 .map_err(|stop| WindowAtomStop::Letter(Box::new(stop)))
         };
         let mut automaton = window.claim.borrow_mut();
@@ -2608,7 +2586,11 @@ impl<O> Checker<'_, '_, O> {
         };
         match read {
             Read::State(q) => Ok(q),
-            Read::Atom(_) => Err(Halt::Refusal(ZoneCertificateRefusal::Undecided)),
+            Read::Atom(_) => {
+                // A stopped atom read is a stop, not an undecided reading.
+                poll_checker(self.exec)?;
+                Err(Halt::Refusal(ZoneCertificateRefusal::Undecided))
+            }
             Read::AutomatonStates => Err(Halt::Verdict(automaton_stop(self.max_automaton_states))),
             Read::Fault(_) => Err(fault(CheckerFault::Automaton)),
         }
@@ -2651,9 +2633,8 @@ impl<O> Checker<'_, '_, O> {
             return self.refined_initial();
         }
         let certificate = self.certificate;
-        let cancel = self.cancel;
         self.timed
-            .visit_initials(&mut self.shape_meter(), cancel, |start| {
+            .visit_initials(self.exec, |start| {
                 self.poll()?;
                 let state = start.discrete().clone();
                 let state_key = self.state_key(&state)?;
@@ -2684,7 +2665,7 @@ impl<O> Checker<'_, '_, O> {
                 self.states[node].get_or_insert(state);
                 Ok(())
             })
-            .map_err(|stop| timed_halt(stop, cancel, self.timed))?
+            .map_err(|stop| timed_halt(stop, self.exec))?
     }
 
     /// A refinement form's initial nodes (FR-245 "Refinement form"): each
@@ -2961,7 +2942,7 @@ impl<O> Checker<'_, '_, O> {
                     }
                 }
             }
-            self.charge(u64::try_from(next.len()).unwrap_or(u64::MAX))?;
+            self.read_edges(u64::try_from(next.len()).unwrap_or(u64::MAX))?;
             pieces = next;
         }
         Ok(pieces)
@@ -3176,7 +3157,7 @@ impl<O> Checker<'_, '_, O> {
                     }
                 }
             }
-            self.charge(u64::try_from(next.len()).unwrap_or(u64::MAX))?;
+            self.read_edges(u64::try_from(next.len()).unwrap_or(u64::MAX))?;
             patterns = next;
         }
         let mut pieces = Vec::new();
@@ -3707,33 +3688,16 @@ impl<O> Checker<'_, '_, O> {
     }
 
     /// A failing verdict's end of the check when it is no finding: a run
-    /// stop, a fault, or an `Undetermined` that only ran out of the
-    /// evaluation meter, which stops the check (V-7), never rejects it.
+    /// stop or a fault, which stops the check (V-7), never rejects it.
     fn unsound(&self, verdict: &StepVerdict) -> Step<(), O> {
-        let stop = |limit, value| {
-            Err(Halt::Verdict(ZoneCertificateVerdict::Stopped(
-                IncompleteCause::LimitReached {
-                    limit,
-                    value,
-                    required: None,
-                },
-            )))
-        };
         match verdict {
             StepVerdict::NativeConstruction(stop) => Err(Halt::Refusal(
-                ZoneCertificateRefusal::NativeConstruction(*stop),
+                ZoneCertificateRefusal::NativeConstruction(stop.clone()),
             )),
-            StepVerdict::Stopped(reached) => stop(reached.limit, reached.value),
+            StepVerdict::Stopped(record) => Err(Halt::Verdict(ZoneCertificateVerdict::Stopped(
+                IncompleteCause::Stopped(record.clone()),
+            ))),
             StepVerdict::Fault(_) => Err(fault(CheckerFault::RefinementStep)),
-            StepVerdict::Undetermined(undetermined) => {
-                match evaluation_meter_counter(evaluation_of_undetermined(undetermined)) {
-                    Some(counter) => stop(
-                        ModelCheckLimit::EvaluationMeter { counter },
-                        crate::meter_bound(&self.timed.system().meter(), counter),
-                    ),
-                    None => Ok(()),
-                }
-            }
             _ => Ok(()),
         }
     }
@@ -3744,9 +3708,8 @@ impl<O> Checker<'_, '_, O> {
     #[implements("FR-230-AC-78")]
     fn live_initial_nodes(&mut self) -> Step<(), O> {
         let certificate = self.certificate;
-        let cancel = self.cancel;
         self.timed
-            .visit_initials(&mut self.shape_meter(), cancel, |start| {
+            .visit_initials(self.exec, |start| {
                 self.poll()?;
                 let state = start.discrete().clone();
                 let state_key = self.state_key(&state)?;
@@ -3760,7 +3723,7 @@ impl<O> Checker<'_, '_, O> {
                     let cell = self.cell_zone_of(&state, &zone)?;
                     let mut covered = None;
                     for &node in &certificate.initials {
-                        self.charge_live_work(1)?;
+                        self.count_live_work(1)?;
                         let listed = &certificate.nodes[node];
                         if listed.state_key == state_key
                             && listed.product == Some(mark)
@@ -3780,7 +3743,7 @@ impl<O> Checker<'_, '_, O> {
                 }
                 Ok(())
             })
-            .map_err(|stop| timed_halt(stop, cancel, self.timed))?
+            .map_err(|stop| timed_halt(stop, self.exec))?
     }
 
     /// The model state of every node an edge reaches from an initial node,
@@ -3800,7 +3763,7 @@ impl<O> Checker<'_, '_, O> {
         while let Some(&node) = queue.get(next) {
             next += 1;
             self.poll()?;
-            self.charge_live_work(1)?;
+            self.count_live_work(1)?;
             let Some(state) = self.states[node].clone() else {
                 continue;
             };
@@ -3834,7 +3797,7 @@ impl<O> Checker<'_, '_, O> {
             // covered by one target.
             let mut claimed = vec![false; successors.len()];
             for index in self.leaving[node].clone() {
-                self.charge_live_work(1)?;
+                self.count_live_work(1)?;
                 let edge = &certificate.edges[index];
                 let target = &certificate.nodes[edge.to];
                 let mut matched = false;
@@ -3843,7 +3806,7 @@ impl<O> Checker<'_, '_, O> {
                         break;
                     }
                     for (position, successor) in successors.iter().enumerate() {
-                        self.charge_live_work(1)?;
+                        self.count_live_work(1)?;
                         if pass == 0 && claimed[position] {
                             continue;
                         }
@@ -4139,7 +4102,7 @@ impl<O> Checker<'_, '_, O> {
         let count = self.successors[node].as_ref().map_or(0, Vec::len);
         let mut covered = vec![false; count];
         for &index in &self.leaving[node] {
-            self.charge_live_work(1)?;
+            self.count_live_work(1)?;
             if let Some(position) = self.covers[index] {
                 covered[position] = true;
             }
@@ -4174,7 +4137,7 @@ impl<O> Checker<'_, '_, O> {
             }
             let successor = &successors[position];
             for &other in &witnesses {
-                self.charge_live_work(1)?;
+                self.count_live_work(1)?;
                 if equivalent_successor(successor, &successors[other]) {
                     covered[position] = true;
                     break;
@@ -4225,7 +4188,7 @@ impl<O> Checker<'_, '_, O> {
         let expanded = self
             .timed
             .guarded_expansion(state)
-            .map_err(|stop| timed_halt(stop, self.cancel, self.timed))?;
+            .map_err(|stop| timed_halt(stop, self.exec))?;
         if expanded.undefined.is_some() && !self.refutes_undefined_guards() {
             return undecided(());
         }
@@ -4256,7 +4219,7 @@ impl<O> Checker<'_, '_, O> {
         let expanded = self
             .timed
             .guarded_expansion(state)
-            .map_err(|stop| timed_halt(stop, self.cancel, self.timed))?;
+            .map_err(|stop| timed_halt(stop, self.exec))?;
         if expanded.undefined.is_some() {
             return Ok(true);
         }
@@ -4280,7 +4243,6 @@ impl<O> Checker<'_, '_, O> {
         }
         let atom = claim.atom.ok_or(fault(CheckerFault::Automaton))?;
         for instance in &claim.instances {
-            let mut meter = Meter::new(self.timed.system().meter_limits());
             match claim
                 .letters
                 .atom(
@@ -4289,9 +4251,9 @@ impl<O> Checker<'_, '_, O> {
                     ),
                     instance,
                     state,
-                    &mut meter,
+                    self.exec,
                 )
-                .or_else(undecided)?
+                .or_else(|error| undecided_at(self.exec, error))?
             {
                 AtomReading::True => {}
                 AtomReading::False | AtomReading::Undefined(_) => return Ok(true),
@@ -4389,7 +4351,7 @@ impl<O> Checker<'_, '_, O> {
     /// For each node, whether over valid edges it reaches a node where a
     /// behaviour may idle forever, or a strongly connected set whose
     /// divergence the checker cannot rule out. The components are computed
-    /// once, under the caller's `cancel`, and divergence is propagated back
+    /// once, under the route's context, and divergence is propagated back
     /// along the valid edges.
     #[implements("FR-245-AC-5")]
     fn divergent(&self) -> Step<Vec<bool>, O> {
@@ -4398,13 +4360,13 @@ impl<O> Checker<'_, '_, O> {
         let mut into = Vec::with_capacity(count);
         let mut within = Vec::with_capacity(count);
         for state in &self.states {
-            self.charge_live_work(1)?;
+            self.count_live_work(1)?;
             edges.push(Vec::new());
             into.push(Vec::new());
             within.push(state.is_some());
         }
         for (index, edge) in self.certificate.edges.iter().enumerate() {
-            self.charge_live_work(1)?;
+            self.count_live_work(1)?;
             if self.covers[index].is_some() {
                 if edge.to >= count || edge.from >= count {
                     return Err(fault(CheckerFault::Graph));
@@ -4419,7 +4381,7 @@ impl<O> Checker<'_, '_, O> {
             Some(&within),
             &mut |_| {
                 if self.live.is_some() {
-                    self.charge_live_work(1)
+                    self.count_live_work(1)
                 } else {
                     self.poll()
                 }
@@ -4428,15 +4390,15 @@ impl<O> Checker<'_, '_, O> {
         )?;
         let mut divergent = Vec::with_capacity(count);
         for (node, &reached) in within.iter().enumerate() {
-            self.charge_live_work(1)?;
+            self.count_live_work(1)?;
             divergent.push(reached && self.idles(node)?);
         }
         for component in &found {
-            self.charge_live_work(1)?;
+            self.count_live_work(1)?;
             let mut has_edge = component.len() > 1;
             if let [node] = component.as_slice() {
                 for &target in &edges[*node] {
-                    self.charge_live_work(1)?;
+                    self.count_live_work(1)?;
                     if target == *node {
                         has_edge = true;
                         break;
@@ -4449,14 +4411,14 @@ impl<O> Checker<'_, '_, O> {
             self.poll()?;
             let mut members = BTreeSet::new();
             for &member in component {
-                self.charge_live_work(1)?;
+                self.count_live_work(1)?;
                 members.insert(member);
             }
             let mut inside = Vec::new();
             for &member in &members {
-                self.charge_live_work(1)?;
+                self.count_live_work(1)?;
                 for &index in &self.leaving[member] {
-                    self.charge_live_work(1)?;
+                    self.count_live_work(1)?;
                     if self.covers[index].is_some()
                         && members.contains(&self.certificate.edges[index].to)
                     {
@@ -4466,22 +4428,22 @@ impl<O> Checker<'_, '_, O> {
             }
             if !self.zeno(&members, &inside)? {
                 for &member in &members {
-                    self.charge_live_work(1)?;
+                    self.count_live_work(1)?;
                     divergent[member] = true;
                 }
             }
         }
         let mut queue = Vec::new();
         for (node, &marked) in divergent.iter().enumerate() {
-            self.charge_live_work(1)?;
+            self.count_live_work(1)?;
             if marked {
                 queue.push(node);
             }
         }
         while let Some(node) = queue.pop() {
-            self.charge_live_work(1)?;
+            self.count_live_work(1)?;
             for &from in &into[node] {
-                self.charge_live_work(1)?;
+                self.count_live_work(1)?;
                 if !divergent[from] {
                     divergent[from] = true;
                     queue.push(from);
@@ -4496,13 +4458,13 @@ impl<O> Checker<'_, '_, O> {
     /// enables no step, whose stutter ticks (FR-231).
     fn idles(&self, node: usize) -> Step<bool, O> {
         let state = self.state(node)?;
-        self.charge_live_work(1)?;
+        self.count_live_work(1)?;
         if self.timed.tick_period().is_none() {
             return Ok(self.timed.is_quiescent(state).or_else(undecided)? && self.elapses(state)?);
         }
         if let Some(successors) = &self.successors[node] {
             for successor in successors {
-                self.charge_live_work(1)?;
+                self.count_live_work(1)?;
                 if successor.step.is_some() {
                     return Ok(false);
                 }
@@ -4531,7 +4493,7 @@ impl<O> Checker<'_, '_, O> {
     fn zeno(&self, members: &BTreeSet<usize>, edges: &[usize]) -> Step<bool, O> {
         if self.timed.tick_period().is_some() {
             for &index in edges {
-                self.charge_live_work(1)?;
+                self.count_live_work(1)?;
                 if self.ticks(index)? {
                     return Ok(false);
                 }
@@ -4559,7 +4521,7 @@ impl<O> Checker<'_, '_, O> {
                         )
                     }))
             },
-            || self.charge_live_work(1),
+            || self.count_live_work(1),
         )
     }
 
@@ -4582,7 +4544,7 @@ impl<O> Checker<'_, '_, O> {
                 self.poll()?;
                 let system = self.timed.system();
                 let readings = if let Some(body) = predicate.predicate_body() {
-                    system.state_predicates_with_cancel(state, &[(body, over)], self.cancel)
+                    system.state_predicates_with_cancel(state, &[(body, over)], self.exec.bounds().cancel())
                 } else {
                     let claim = self
                         .state_graph
@@ -4633,7 +4595,7 @@ impl<O> Checker<'_, '_, O> {
             return fails(at);
         };
         for &index in &witness.path {
-            self.charge_live_work(1)?;
+            self.count_live_work(1)?;
             let edge = &self.certificate.edges[index];
             if edge.from != at || self.covers[index].is_none() {
                 return fails(at);
@@ -4668,13 +4630,13 @@ impl<O> Checker<'_, '_, O> {
         let listed = &self.certificate.nodes[node];
         let result = self
             .timed
-            .visit_initials(&mut self.shape_meter(), self.cancel, |start| {
+            .visit_initials(self.exec, |start| {
                 match self.initial_match(listed, start.discrete()) {
                     Ok(None) => Ok(()),
                     found => Err(found),
                 }
             })
-            .map_err(|stop| timed_halt(stop, self.cancel, self.timed))?;
+            .map_err(|stop| timed_halt(stop, self.exec))?;
         result.err().unwrap_or(Ok(None))
     }
 
@@ -4849,7 +4811,7 @@ impl<O> Checker<'_, '_, O> {
     /// its bounds only falls, so the rounds end, at a fixed point or the
     /// empty set. A valuation of `zone` in the fixed point is reached and
     /// repeats the cycle forever: a clock the cycle never resets may drift
-    /// at each repetition. Each round reads the cycle's edges again, charged
+    /// at each repetition. Each round reads the cycle's edges again, counted
     /// to `max_certificate_edges`.
     #[implements("FR-245-AC-2")]
     fn repeats(&self, cycle: &[usize], zone: &Zone) -> Step<bool, O> {
@@ -4862,7 +4824,7 @@ impl<O> Checker<'_, '_, O> {
         self.constrain(&mut held, &invariants)?;
         let length = u64::try_from(cycle.len()).unwrap_or(u64::MAX);
         loop {
-            self.charge(length)?;
+            self.read_edges(length)?;
             let mut back = held.clone();
             for &index in cycle.iter().rev() {
                 back = self.pre(index, &back)?;
@@ -4901,7 +4863,7 @@ impl<O> Checker<'_, '_, O> {
     fn advancing_cycle(&self, at: usize, cycle: &[usize]) -> Step<bool, O> {
         let mut node = at;
         for &index in cycle {
-            self.charge_live_work(1)?;
+            self.count_live_work(1)?;
             let edge = &self.certificate.edges[index];
             if edge.from != node || self.covers[index].is_none() {
                 return Ok(false);
@@ -5127,7 +5089,7 @@ fn uniform_banks(timed: &TimedSystem<'_, '_>, bounds: &LuBounds) -> bool {
     })
 }
 
-/// The size a check charges against `max_certificate_bytes`: each node's
+/// The size a check counts against `max_certificate_bytes`: each node's
 /// key and zone cells, each edge, the LU bounds, the witnesses and the
 /// component numbering, at their integers' magnitudes. It bounds the certificate's in-memory reading,
 /// not an encoding: FR-418's byte encoding of the certificate does not

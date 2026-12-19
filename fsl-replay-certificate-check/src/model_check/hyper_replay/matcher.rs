@@ -7,7 +7,7 @@ use crate::certificate::subject::SubjectPackage;
 use crate::model_check::finite_hyper_replay::checked_body;
 use filament_checked::model::hyper::{CheckedHyperClause, QuantifierKind, StepRead};
 use filament_eval::CallFailure;
-use filament_exact::{Cancel, Meter};
+use fsl_foundation::exec::Exec;
 use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::hyper::{
     MatchIncomplete, MatchPart, MatchReading, ParameterBinding, StepLabel, StepMatch,
@@ -18,19 +18,16 @@ use ix_trace_rs::implements;
 pub(crate) struct MatchReader<'r, 'p> {
     package: &'r SubjectPackage<'p>,
     clause: &'r CheckedHyperClause,
-    cancel: &'r Cancel,
 }
 
 impl<'r, 'p> MatchReader<'r, 'p> {
     pub(crate) fn new(
         package: &'r SubjectPackage<'p>,
         clause: &'r CheckedHyperClause,
-        cancel: &'r Cancel,
     ) -> Self {
         Self {
             package,
             clause,
-            cancel,
         }
     }
 
@@ -39,7 +36,7 @@ impl<'r, 'p> MatchReader<'r, 'p> {
         &self,
         part: MatchPart,
         labels: &[StepLabel<'_>],
-        meter: &mut Meter,
+        exec: &Exec<'_>,
     ) -> Result<MatchReading, MatchIncomplete> {
         // A clause holds its conjuncts either source-checked or read from a
         // package, never both: each is evaluated by its own index.
@@ -148,8 +145,7 @@ impl<'r, 'p> MatchReader<'r, 'p> {
                 part,
                 conjunct,
                 arguments,
-                meter,
-                self.cancel,
+                exec,
             ) {
                 Ok(evaluation) => evaluation,
                 Err(CallFailure::Fault(fault)) => return Ok(MatchReading::Fault(fault)),
@@ -174,10 +170,7 @@ impl<'r, 'p> MatchReader<'r, 'p> {
                         return Ok(MatchReading::Undefined { conjunct, cause });
                     }
                     return match outcome {
-                        ClauseOutcome::Incomplete(incomplete) => Err(MatchIncomplete {
-                            conjunct,
-                            incomplete,
-                        }),
+                        ClauseOutcome::Stopped(record) => Err(MatchIncomplete { conjunct, record }),
                         outcome => Ok(MatchReading::Refused { conjunct, outcome }),
                     };
                 }
@@ -191,9 +184,9 @@ impl<'r, 'p> MatchReader<'r, 'p> {
         &self,
         _instance: &[ParameterBinding],
         steps: &[StepLabel<'_>],
-        meter: &mut Meter,
+        exec: &Exec<'_>,
     ) -> Result<MatchReading, MatchIncomplete> {
-        self.read(MatchPart::Universal, steps, meter)
+        self.read(MatchPart::Universal, steps, exec)
     }
 
     #[implements("FR-487-AC-4", "FR-487-AC-5", "FR-487-AC-11")]
@@ -201,9 +194,9 @@ impl<'r, 'p> MatchReader<'r, 'p> {
         &self,
         _instance: &[ParameterBinding],
         steps: &[StepLabel<'_>],
-        meter: &mut Meter,
+        exec: &Exec<'_>,
     ) -> Result<MatchReading, MatchIncomplete> {
-        self.read(MatchPart::Existential, steps, meter)
+        self.read(MatchPart::Existential, steps, exec)
     }
 }
 
@@ -212,18 +205,18 @@ impl StepMatch for MatchReader<'_, '_> {
         &self,
         instance: &[ParameterBinding],
         steps: &[StepLabel<'_>],
-        meter: &mut Meter,
+        exec: &Exec<'_>,
     ) -> Result<MatchReading, MatchIncomplete> {
-        MatchReader::universal(self, instance, steps, meter)
+        MatchReader::universal(self, instance, steps, exec)
     }
 
     fn existential(
         &self,
         instance: &[ParameterBinding],
         steps: &[StepLabel<'_>],
-        meter: &mut Meter,
+        exec: &Exec<'_>,
     ) -> Result<MatchReading, MatchIncomplete> {
-        MatchReader::existential(self, instance, steps, meter)
+        MatchReader::existential(self, instance, steps, exec)
     }
 }
 
@@ -231,7 +224,6 @@ impl StepMatch for MatchReader<'_, '_> {
 mod tests {
     use super::*;
     use crate::spine::{self, ComposedUnit};
-    use filament_exact::LimitKind;
     use ix_trace_rs::trace;
 
     fn fixture(condition: &str) -> ComposedUnit {
@@ -268,31 +260,24 @@ mod tests {
             package: &unit.package,
             read: None,
         };
-        let cancel = Cancel::new();
-        let reader = MatchReader::new(&package, clause, &cancel);
-        let mut meter =
-            Meter::new(crate::AccountingLimits::default().0).with_cancel(cancel.clone());
+        let root = crate::exec_fixture::Root::new();
+        let exec = root.exec();
+        let reader = MatchReader::new(&package, clause);
         assert!(matches!(
             reader
-                .universal(&[], &[StepLabel::Stutter, StepLabel::Stutter], &mut meter)
+                .universal(&[], &[StepLabel::Stutter, StepLabel::Stutter], &exec)
                 .expect("the source equality completes"),
             MatchReading::Holds
         ));
-        assert!(meter.consumed(LimitKind::WorkUnits) > 0);
-        let mut ended =
-            Meter::new(crate::AccountingLimits::default().0).with_cancel(cancel.clone());
         assert!(matches!(
             reader
-                .universal(&[], &[StepLabel::Ended, StepLabel::Stutter], &mut ended)
+                .universal(&[], &[StepLabel::Ended, StepLabel::Stutter], &exec)
                 .expect("the ended trace skips its conjunct"),
             MatchReading::Holds
         ));
-        assert_eq!(ended.consumed(LimitKind::WorkUnits), 0);
-        let mut malformed =
-            Meter::new(crate::AccountingLimits::default().0).with_cancel(cancel.clone());
         assert!(matches!(
             reader
-                .universal(&[], &[StepLabel::Stutter], &mut malformed)
+                .universal(&[], &[StepLabel::Stutter], &exec)
                 .expect("the label arity fault is typed"),
             MatchReading::Fault(fault)
                 if fault == InternalFault::new(
@@ -300,14 +285,12 @@ mod tests {
                     "step-predicate-reads-one-label-per-trace"
                 )
         ));
-        assert_eq!(malformed.consumed(LimitKind::WorkUnits), 0);
     }
 
     #[test]
     #[trace("FR-487-AC-4", "FR-487-AC-5")]
-    fn own_match_short_circuits_and_retains_the_original_expression_meter() {
+    fn own_match_fails_on_the_first_conjunct_alone_or_followed_by_another() {
         let labels = [StepLabel::Stutter, StepLabel::Stutter];
-        let mut prefix_work = None;
         for condition in [
             "a.step.op != b.step.op",
             "a.step.op != b.step.op and a.step.op = b.step.op",
@@ -318,30 +301,15 @@ mod tests {
                 package: &unit.package,
                 read: None,
             };
-            let cancel = Cancel::new();
-            let reader = MatchReader::new(&package, clause, &cancel);
-            let mut meter =
-                Meter::new(crate::AccountingLimits::default().0).with_cancel(cancel.clone());
+            let root = crate::exec_fixture::Root::new();
+            let exec = root.exec();
+            let reader = MatchReader::new(&package, clause);
             assert!(matches!(
                 reader
-                    .universal(&[], &labels, &mut meter)
+                    .universal(&[], &labels, &exec)
                     .expect("inequality completes"),
                 MatchReading::Fails
             ));
-            let spent = meter.consumed(LimitKind::WorkUnits);
-            assert!(spent > 0);
-            if let Some(prefix) = prefix_work {
-                assert_eq!(spent, prefix);
-            } else {
-                prefix_work = Some(spent);
-            }
-            let mut limits = crate::AccountingLimits::default().0;
-            limits.work_units = 0;
-            let mut exhausted = Meter::new(limits).with_cancel(cancel.clone());
-            let stopped = reader
-                .universal(&[], &labels, &mut exhausted)
-                .expect_err("the caller's empty work budget stops the first conjunct");
-            assert_eq!(stopped.conjunct, 0);
         }
     }
 
@@ -397,15 +365,14 @@ mod tests {
             )
             .expect("the package reader reads the match conjunct");
         assert_eq!(package_clause.package_steps().mu_universal().len(), 1);
-        let cancel = Cancel::new();
+        let root = crate::exec_fixture::Root::new();
+        let exec = root.exec();
         let package = SubjectPackage::Package(&input);
-        let reader = MatchReader::new(&package, &package_clause, &cancel);
-        // A malformed label arity is refused before any expression charge.
-        let mut malformed =
-            Meter::new(crate::AccountingLimits::default().0).with_cancel(cancel.clone());
+        let reader = MatchReader::new(&package, &package_clause);
+        // A malformed label arity is refused before any expression is evaluated.
         assert!(matches!(
             reader
-                .universal(&[], &[], &mut malformed)
+                .universal(&[], &[], &exec)
                 .expect("the arity refusal is a reading"),
             MatchReading::Fault(fault)
                 if fault == InternalFault::new(
@@ -413,7 +380,6 @@ mod tests {
                     "step-predicate-reads-one-label-per-trace"
                 )
         ));
-        assert_eq!(malformed.consumed(LimitKind::WorkUnits), 0);
         // The package conjunct evaluates over the labels as the source
         // conjunct does over the same clause.
         let labels = [StepLabel::Stutter, StepLabel::Stutter];
@@ -421,22 +387,17 @@ mod tests {
             package: &unit.package,
             read: None,
         };
-        let source_reader = MatchReader::new(&source, clause, &cancel);
-        let mut source_meter =
-            Meter::new(crate::AccountingLimits::default().0).with_cancel(cancel.clone());
+        let source_reader = MatchReader::new(&source, clause);
         let expected = source_reader
-            .universal(&[], &labels, &mut source_meter)
+            .universal(&[], &labels, &exec)
             .expect("the source conjunct completes");
         assert!(matches!(expected, MatchReading::Holds));
-        let mut meter =
-            Meter::new(crate::AccountingLimits::default().0).with_cancel(cancel.clone());
         assert!(matches!(
             reader
-                .universal(&[], &labels, &mut meter)
+                .universal(&[], &labels, &exec)
                 .expect("the package conjunct completes"),
             MatchReading::Holds
         ));
-        assert!(meter.consumed(LimitKind::WorkUnits) > 0);
         // Differing operation labels must fail the equality on both routes,
         // so a package evaluator that holds whatever it is given is caught.
         let operation = |text: &str| {
@@ -451,19 +412,15 @@ mod tests {
         let (inc, dec) = (operation("\"inc\""), operation("\"dec\""));
         for (first, second, holds) in [(&inc, &dec, false), (&inc, &inc, true)] {
             let labels = [StepLabel::Operation(first), StepLabel::Operation(second)];
-            let mut source_meter =
-                Meter::new(crate::AccountingLimits::default().0).with_cancel(cancel.clone());
-            let mut package_meter =
-                Meter::new(crate::AccountingLimits::default().0).with_cancel(cancel.clone());
             let source_reading = source_reader
-                .universal(&[], &labels, &mut source_meter)
+                .universal(&[], &labels, &exec)
                 .expect("the source conjunct completes");
             match (source_reading, holds) {
                 (MatchReading::Holds, true) | (MatchReading::Fails, false) => {}
                 (reading, _) => panic!("source conjunct returned {reading:?}"),
             }
             let package_reading = reader
-                .universal(&[], &labels, &mut package_meter)
+                .universal(&[], &labels, &exec)
                 .expect("the package conjunct completes");
             match (package_reading, holds) {
                 (MatchReading::Holds, true) | (MatchReading::Fails, false) => {}

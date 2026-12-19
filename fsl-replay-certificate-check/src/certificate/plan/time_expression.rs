@@ -2,14 +2,13 @@
 //! Independent affine interpretation of the plan's checked time expressions.
 
 use filament_checked::node::NodeKind;
-use filament_exact::{
-    ArithmeticOperator, Charge, ChargePoint, Integer, NodeKey, Quantity, Rational, Value, ValueType,
-};
+use filament_exact::{ArithmeticOperator, Integer, NodeKey, Quantity, Rational, Value, ValueType};
 use fsl_eval::automaton::{
     copy_policy_delay, copy_policy_integer, grow_policy_storage, policy_number, PolicyStateError,
 };
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::value::plan_nodes::{is_field, PlanNode};
+use fsl_foundation::exec::Exec;
 use ix_trace_rs::implements;
 
 /// The interpretation `slope * clock + offset` of one selected original term.
@@ -25,8 +24,9 @@ pub(super) fn has_elapsed_minimum<'a, N: PlanNode<'a>>(
     plan: &NodeKey,
     step: &NodeKey,
     system: &ModelSystem<'_>,
+    exec: &Exec<'_>,
 ) -> Result<bool, PolicyStateError> {
-    Ok(affine(original, plan, step, system)?
+    Ok(affine(original, plan, step, system, exec)?
         .is_some_and(|form| !form.delay && form.slope.numerator() > &Integer::zero()))
 }
 
@@ -36,13 +36,14 @@ pub(super) fn goal_cuts<'a, N: PlanNode<'a>>(
     plan: &NodeKey,
     step: &NodeKey,
     system: &ModelSystem<'_>,
+    exec: &Exec<'_>,
 ) -> Result<Vec<(bool, Rational)>, PolicyStateError> {
     let mut result = Vec::new();
     let mut pending = Vec::new();
-    grow_policy_storage(&mut pending, 1, &mut system.evaluation_meter())?;
+    grow_policy_storage(&mut pending, 1, exec)?;
     pending.push(root);
     while let Some(node) = pending.pop() {
-        work(system)?;
+        work(exec)?;
         if let NodeKind::Order(_, _, left, right) | NodeKind::Equality(_, _, left, right) =
             node.kind()
         {
@@ -56,15 +57,15 @@ pub(super) fn goal_cuts<'a, N: PlanNode<'a>>(
             if let Some((expression, bound)) = pair {
                 if matches!(expression.value_type(), ValueType::Quantity(unit) if unit == bound.unit())
                 {
-                    if let Some(form) = affine(expression, plan, step, system)? {
-                        let relative = policy_number(system, |mut fund| {
+                    if let Some(form) = affine(expression, plan, step, system, exec)? {
+                        let relative = policy_number(exec, |mut fund| {
                             bound.magnitude().sub_with_funding(&form.offset, &mut fund)
                         })?;
-                        let cut = policy_number(system, |mut fund| {
+                        let cut = policy_number(exec, |mut fund| {
                             relative.div_with_funding(&form.slope, &mut fund)
                         })?
                         .ok_or(PolicyStateError::Invalid)?;
-                        grow_policy_storage(&mut result, 1, &mut system.evaluation_meter())?;
+                        grow_policy_storage(&mut result, 1, exec)?;
                         result.push((form.delay, cut));
                         continue;
                     }
@@ -75,7 +76,7 @@ pub(super) fn goal_cuts<'a, N: PlanNode<'a>>(
             return Err(PolicyStateError::UnsupportedGoalComparison);
         }
         let children = node.children();
-        grow_policy_storage(&mut pending, children.len(), &mut system.evaluation_meter())?;
+        grow_policy_storage(&mut pending, children.len(), exec)?;
         pending.extend(children.rev());
     }
     Ok(result)
@@ -87,6 +88,7 @@ fn affine<'a, N: PlanNode<'a>>(
     plan: &NodeKey,
     step: &NodeKey,
     system: &ModelSystem<'_>,
+    exec: &Exec<'_>,
 ) -> Result<Option<Affine>, PolicyStateError> {
     let ValueType::Quantity(unit) = node.value_type() else {
         return Ok(None);
@@ -94,7 +96,7 @@ fn affine<'a, N: PlanNode<'a>>(
     let mut slope = Rational::from_integer(Integer::one());
     let mut offset = Rational::from_integer(Integer::zero());
     loop {
-        work(system)?;
+        work(exec)?;
         if !matches!(node.value_type(), ValueType::Quantity(actual) if actual == unit) {
             return Ok(None);
         }
@@ -109,18 +111,18 @@ fn affine<'a, N: PlanNode<'a>>(
         match node.kind() {
             NodeKind::QuantityScale { quantity, factor }
             | NodeKind::QuantityScaleDiv { quantity, factor } => {
-                let Some(factor) = factor_value(node.at(*factor), system)? else {
+                let Some(factor) = factor_value(node.at(*factor), system, exec)? else {
                     return Ok(None);
                 };
                 if factor.is_zero() {
                     return Ok(None);
                 }
                 slope = match node.kind() {
-                    NodeKind::QuantityScaleDiv { .. } => policy_number(system, |mut fund| {
+                    NodeKind::QuantityScaleDiv { .. } => policy_number(exec, |mut fund| {
                         slope.div_with_funding(&factor, &mut fund)
                     })?
                     .ok_or(PolicyStateError::Invalid)?,
-                    _ => policy_number(system, |mut fund| {
+                    _ => policy_number(exec, |mut fund| {
                         slope.mul_with_funding(&factor, &mut fund)
                     })?,
                 };
@@ -143,10 +145,10 @@ fn affine<'a, N: PlanNode<'a>>(
                 if constant.unit() != unit {
                     return Ok(None);
                 }
-                let adjustment = policy_number(system, |mut fund| {
+                let adjustment = policy_number(exec, |mut fund| {
                     slope.mul_with_funding(constant.magnitude(), &mut fund)
                 })?;
-                offset = policy_number(system, |mut fund| {
+                offset = policy_number(exec, |mut fund| {
                     if subtract_constant {
                         offset.sub_with_funding(&adjustment, &mut fund)
                     } else {
@@ -154,7 +156,7 @@ fn affine<'a, N: PlanNode<'a>>(
                     }
                 })?;
                 if negate_child {
-                    slope = policy_number(system, |mut fund| slope.neg_with_funding(&mut fund))?;
+                    slope = policy_number(exec, |mut fund| slope.neg_with_funding(&mut fund))?;
                 }
                 node = child;
             }
@@ -177,10 +179,11 @@ fn quantity_literal<'a, N: PlanNode<'a>>(node: N) -> Option<&'a Quantity> {
 fn factor_value<'a, N: PlanNode<'a>>(
     mut node: N,
     system: &ModelSystem<'_>,
+    exec: &Exec<'_>,
 ) -> Result<Option<Rational>, PolicyStateError> {
     let mut negative = false;
     loop {
-        work(system)?;
+        work(exec)?;
         match node.kind() {
             NodeKind::Coerce(inner, _) => node = node.at(*inner),
             NodeKind::Negate(inner)
@@ -191,17 +194,17 @@ fn factor_value<'a, N: PlanNode<'a>>(
             }
             NodeKind::Literal(index) => {
                 let value = match N::literal(index) {
-                    Value::Integer(value) => copy_policy_integer(system, value)?,
+                    Value::Integer(value) => copy_policy_integer(exec, value)?,
                     Value::Rational(value) => {
-                        copy_policy_delay(system, value, &mut system.evaluation_meter())?
+                        copy_policy_delay(system, value, exec)?
                     }
-                    Value::Decimal(value) => policy_number(system, |mut fund| {
+                    Value::Decimal(value) => policy_number(exec, |mut fund| {
                         value.normalized().to_rational_with_funding(&mut fund)
                     })?,
                     _ => return Ok(None),
                 };
                 if negative {
-                    return policy_number(system, |mut fund| value.neg_with_funding(&mut fund))
+                    return policy_number(exec, |mut fund| value.neg_with_funding(&mut fund))
                         .map(Some);
                 }
                 return Ok(Some(value));
@@ -211,9 +214,7 @@ fn factor_value<'a, N: PlanNode<'a>>(
     }
 }
 
-fn work(system: &ModelSystem<'_>) -> Result<(), PolicyStateError> {
-    system
-        .evaluation_meter()
-        .charge(Charge::new(ChargePoint::ModelCandidate).work(Integer::one()))
-        .map_err(PolicyStateError::Accounting)
+/// Observe cancellation and the deadline at each node visited.
+fn work(exec: &Exec<'_>) -> Result<(), PolicyStateError> {
+    exec.poll().map_err(PolicyStateError::Stopped)
 }

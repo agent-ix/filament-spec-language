@@ -198,7 +198,6 @@ impl Case {
                     &self.documents,
                     self.initial.clone(),
                     &["c"],
-                    UNLIMITED,
                 ),
                 item: ModelCheckItem::DeadlockFreedom,
                 max_depth: None,
@@ -267,7 +266,6 @@ impl Case {
             &self.documents,
             self.initial.clone(),
             &["c"],
-            UNLIMITED,
         )
     }
 
@@ -312,13 +310,14 @@ fn case_in_mode(body: &str, values: &[i64], mode: CheckMode) -> Case {
         .enumerate()
         .map(|(index, value)| documents.start(&format!("s{index}-{value}"), &[("c", *value)]))
         .collect();
+    let root = fsl_analyze::test_context::TestRoot::new();
     let outcome = check_model(
         ModelCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &[],
-            subject: subject(&checked, &documents, initial.clone(), &["c"], UNLIMITED),
+            subject: subject(&checked, &documents, initial.clone(), &["c"]),
             item: ModelCheckItem::DeadlockFreedom,
             max_depth: None,
             limits: ModelCheckLimits::default(),
@@ -327,6 +326,7 @@ fn case_in_mode(body: &str, values: &[i64], mode: CheckMode) -> Case {
             reductions: Default::default(),
         },
         &Cancel::new(),
+        &root.exec(),
     )
     .expect("checked");
     Case {

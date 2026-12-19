@@ -3,11 +3,12 @@
 
 use super::{arithmetic, completed, control, tick, zero};
 use filament_exact::{
-    Integer, Meter, OrderedOperands, OrderingOperator, Rational, RationalArithmetic,
+    Integer, OrderedOperands, OrderingOperator, Rational, RationalArithmetic,
 };
 use fsl_eval::probabilistic::{
     Accumulator, Amount, MeasureComparison, MeasureError, MeasurePayoff, MonitorState,
 };
+use fsl_foundation::exec::Exec;
 use ix_trace_rs::implements;
 
 #[implements("FR-1043-AC-1", "FR-1043-AC-3", "FR-1043-AC-5")]
@@ -15,14 +16,14 @@ pub(in crate::probability_certificate) fn terminal(
     payoff: &MeasurePayoff,
     state: MonitorState,
     sums: &Accumulator,
-    meter: &mut Meter,
+    exec: &Exec<'_>,
 ) -> Result<Option<Rational>, MeasureError> {
-    tick(meter)?;
+    tick(exec)?;
     if !control::is_decided(state) {
         return Ok(None);
     }
     if matches!(payoff, MeasurePayoff::Fraction) {
-        return fraction(sums, meter).map(Some);
+        return fraction(sums, exec).map(Some);
     }
     let (activated, amount) = match sums {
         Accumulator::Steps { activated, amount } | Accumulator::Reward { activated, amount } => {
@@ -51,25 +52,33 @@ pub(in crate::probability_certificate) fn terminal(
         MeasureComparison::Ge => OrderingOperator::GreaterOrEqual,
     };
     let satisfies = match amount {
-        Some(Amount::Exact(value)) => completed(filament_exact::order_numbers(
-            operator,
-            OrderedOperands::Rationals(value, bound),
-            meter,
-        ))?,
+        Some(Amount::Exact(value)) => completed(
+            exec,
+            filament_exact::order_numbers(
+                operator,
+                OrderedOperands::Rationals(value, bound),
+                exec.bounds(),
+                exec.storage().budget(),
+            ),
+            )?,
         Some(Amount::AboveBound | Amount::Censored) => comparison == MeasureComparison::Ge,
         None => {
-            let value = fraction(sums, meter)?;
-            completed(filament_exact::order_numbers(
-                operator,
-                OrderedOperands::Rationals(&value, bound),
-                meter,
-            ))?
+            let value = fraction(sums, exec)?;
+            completed(
+                exec,
+                filament_exact::order_numbers(
+                    operator,
+                    OrderedOperands::Rationals(&value, bound),
+                    exec.bounds(),
+                    exec.storage().budget(),
+                ),
+                )?
         }
     };
     let indicator = if satisfies { one } else { zero() };
     Ok(Some(match payoff {
         MeasurePayoff::Shifted(_, _, level) => {
-            arithmetic(RationalArithmetic::Subtract(&indicator, level), meter)?
+            arithmetic(RationalArithmetic::Subtract(&indicator, level), exec)?
         }
         MeasurePayoff::Event(_, _)
         | MeasurePayoff::Satisfied(_, _)
@@ -78,7 +87,7 @@ pub(in crate::probability_certificate) fn terminal(
     }))
 }
 
-fn fraction(sums: &Accumulator, meter: &mut Meter) -> Result<Rational, MeasureError> {
+fn fraction(sums: &Accumulator, exec: &Exec<'_>) -> Result<Rational, MeasureError> {
     let (numerator, denominator) = match sums {
         Accumulator::CountFraction {
             true_count,
@@ -95,5 +104,5 @@ fn fraction(sums: &Accumulator, meter: &mut Meter) -> Result<Rational, MeasureEr
             return Err(MeasureError::Broken("fraction-payoff-holds-fraction"))
         }
     };
-    arithmetic(RationalArithmetic::Divide(&numerator, &denominator), meter)
+    arithmetic(RationalArithmetic::Divide(&numerator, &denominator), exec)
 }

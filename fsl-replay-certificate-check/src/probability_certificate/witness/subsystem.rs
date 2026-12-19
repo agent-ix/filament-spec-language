@@ -17,22 +17,20 @@ pub(super) fn replay(
     claim: &CheckedProbabilisticClaim,
     witness: &ProbabilisticCounterexample,
     limits: &ExactProbLimits,
-    cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
+    exec: &Exec<'_>,
 ) -> Result<ProbabilityWitnessReplay, ProbabilityWitnessError> {
-    let document_limits = ProbabilityDocumentLimits::for_exact(limits, system.meter_limits());
+    let document_limits = ProbabilityDocumentLimits::for_exact(limits);
     if let Some(subsystem) = &witness.subsystem {
         if super::super::document::reset_long_run::owns(
             subsystem.as_bytes(),
             document_limits,
-            cancel,
+            exec,
         )? {
             return super::super::document::reset_long_run::replay(
                 system,
                 witness,
                 document_limits,
-                cancel,
-                work,
+                exec,
             );
         }
     }
@@ -59,7 +57,7 @@ pub(super) fn replay(
         });
     if fair_minimum_ranked
         && !super::super::cyclic::admit_acyclic_probabilistic_refutation_subject(
-            system, limits, cancel,
+            system, limits, exec,
         )
         .map_err(bounded::document_error)?
     {
@@ -134,14 +132,14 @@ pub(super) fn replay(
     }
     let mut initial = None;
     for candidate in &initials {
-        if key_of(system, reference, candidate, limits, cancel)? == witness.initial_key {
+        if key_of(system, reference, candidate, limits, exec)? == witness.initial_key {
             initial = Some(candidate);
             break;
         }
     }
     let initial = initial.ok_or(ProbabilityWitnessError::Refused)?;
-    if key_of(system, reference, initial, limits, cancel)? != witness.initial_key
-        || key_of(system, reference, &witness.initial, limits, cancel)? != witness.initial_key
+    if key_of(system, reference, initial, limits, exec)? != witness.initial_key
+        || key_of(system, reference, &witness.initial, limits, exec)? != witness.initial_key
         || initial.anchor() != witness.initial.anchor()
         || initial.reached_by() != witness.initial.reached_by()
     {
@@ -173,7 +171,7 @@ pub(super) fn replay(
     if workload && !rows.is_empty() {
         return Err(ProbabilityWitnessError::Refused);
     }
-    let document_limits = ProbabilityDocumentLimits::for_exact(limits, system.meter_limits());
+    let document_limits = ProbabilityDocumentLimits::for_exact(limits);
     let claims = system
         .input()
         .source_probabilistic
@@ -224,8 +222,7 @@ pub(super) fn replay(
             &long_run_rows,
             &witness.initial_key,
             document_limits,
-            cancel,
-            work,
+            exec,
         )
         .map_err(member)?
         {
@@ -256,8 +253,7 @@ pub(super) fn replay(
             witness.binding.as_ref(),
             &witness.initial_key,
             document_limits,
-            cancel,
-            work,
+            exec,
         )
         .map_err(member)?
         {
@@ -270,7 +266,7 @@ pub(super) fn replay(
             }
         }
     }
-    poll_cancel(cancel)?;
+    poll_cancel(exec)?;
     Ok(ProbabilityWitnessReplay::Reproduced(Box::new(
         ReproducedProbabilityWitness {
             evidence: witness.clone(),

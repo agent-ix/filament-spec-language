@@ -6,11 +6,12 @@
 
 #[cfg(feature = "test-support")]
 use filament_exact::CancelCause;
-use filament_exact::{Cancel, Rational, WorkScope};
+use filament_exact::{Cancel, Rational};
 use fsl_eval::simulation::model::{
     ModelCheckInput, ModelSimulationRequest, ModelSystem, PackageModelInput, PopulationUniverse,
     SubjectRunLimits,
 };
+use fsl_foundation::exec::Exec;
 use fsl_package_base::CheckedPackage;
 use fsl_package_base::ObligationIdentity;
 use fsl_semantics::model::intake::ModelPackageInput;
@@ -132,7 +133,7 @@ impl<'p> ProbabilityCheckSubject<'p> {
     fn build(
         input: ModelCheckInput<'p>,
         rest: ProbabilitySubjectInput<'p>,
-        cancel: &Cancel,
+        exec: &Exec<'_>,
     ) -> Result<ModelSystem<'p>, AdmissionFailure> {
         let request = ModelSimulationRequest {
             input,
@@ -142,7 +143,7 @@ impl<'p> ProbabilityCheckSubject<'p> {
             universes: rest.universes,
             limits: rest.limits,
         };
-        ModelSystem::new_with_cancel(request, cancel)
+        ModelSystem::new_with_cancel(request, exec.bounds().cancel())
     }
 
     /// The subject constructor of the source route: builds the system from
@@ -153,9 +154,9 @@ impl<'p> ProbabilityCheckSubject<'p> {
     pub fn from_checked(
         package: &'p CheckedPackage,
         input: ProbabilitySubjectInput<'p>,
-        cancel: &Cancel,
+        exec: &Exec<'_>,
     ) -> Result<Self, AdmissionFailure> {
-        Self::build(ModelCheckInput::source(package), input, cancel).map(|system| Self { system })
+        Self::build(ModelCheckInput::source(package), input, exec).map(|system| Self { system })
     }
 
     /// The subject constructor of the package route: builds the system from
@@ -166,34 +167,9 @@ impl<'p> ProbabilityCheckSubject<'p> {
     pub fn from_package(
         owner: &'p PackageModelInput<'p>,
         input: ProbabilitySubjectInput<'p>,
-        cancel: &Cancel,
+        exec: &Exec<'_>,
     ) -> Result<Self, AdmissionFailure> {
-        Self::build(owner.input(), input, cancel).map(|system| Self { system })
-    }
-
-    /// Settle the exact `on each` profile over the subject built by this
-    /// checker; the caller supplies the claim list and never a producer's
-    /// `ModelSystem` (FR-1051).
-    #[implements("FR-203-AC-29", "FR-875-AC-9", "FR-875-AC-10")]
-    #[allow(clippy::too_many_arguments)]
-    pub fn on_each_outcome_with_work_scope(
-        &self,
-        claims: Claims<'_>,
-        item: &ObligationIdentity,
-        limits: ProbabilityDocumentLimits,
-        max_paths: u64,
-        cancel: &Cancel,
-        work: Option<&WorkScope>,
-    ) -> Result<OnEachOutcome, ProbabilityDocumentError> {
-        super::document::on_each_outcome_with_work_scope(
-            &self.system,
-            claims,
-            item,
-            limits,
-            max_paths,
-            cancel,
-            work,
-        )
+        Self::build(owner.input(), input, exec).map(|system| Self { system })
     }
 
     /// Rebuild the exact `on each` outcome for an isolated checker process.
@@ -205,9 +181,9 @@ impl<'p> ProbabilityCheckSubject<'p> {
         item: &ObligationIdentity,
         limits: ProbabilityDocumentLimits,
         max_paths: u64,
-        cancel: &Cancel,
+        exec: &Exec<'_>,
     ) -> Result<OnEachOutcome, ProbabilityDocumentError> {
-        super::document::on_each_outcome(&self.system, claims, item, limits, max_paths, cancel)
+        super::document::on_each_outcome(&self.system, claims, item, limits, max_paths, exec)
     }
 
     /// `check_probability_certificate_document` over this subject.
@@ -220,7 +196,7 @@ impl<'p> ProbabilityCheckSubject<'p> {
         item: &ObligationIdentity,
         bytes: &[u8],
         limits: ProbabilityDocumentLimits,
-        cancel: &Cancel,
+        exec: &Exec<'_>,
     ) -> Check {
         super::check_probability_certificate_document(
             &self.system,
@@ -228,7 +204,7 @@ impl<'p> ProbabilityCheckSubject<'p> {
             item,
             bytes,
             limits,
-            cancel,
+            exec,
         )
     }
 
@@ -243,7 +219,7 @@ impl<'p> ProbabilityCheckSubject<'p> {
         bytes: &[u8],
         role: CertificateRole,
         limits: ProbabilityDocumentLimits,
-        cancel: &Cancel,
+        exec: &Exec<'_>,
     ) -> Check {
         super::check_probability_certificate_document_as(
             &self.system,
@@ -252,34 +228,7 @@ impl<'p> ProbabilityCheckSubject<'p> {
             bytes,
             role,
             limits,
-            cancel,
-        )
-    }
-
-    /// The `_with_work_scope` form of [`Self::check_document_as`].
-    ///
-    /// # Errors
-    /// The checker's document refusals.
-    #[allow(clippy::too_many_arguments)]
-    pub fn check_document_as_with_work_scope(
-        &self,
-        claims: Claims<'_>,
-        item: &ObligationIdentity,
-        bytes: &[u8],
-        role: CertificateRole,
-        limits: ProbabilityDocumentLimits,
-        cancel: &Cancel,
-        work: &WorkScope,
-    ) -> Check {
-        super::check_probability_certificate_document_as_with_work_scope(
-            &self.system,
-            claims,
-            item,
-            bytes,
-            role,
-            limits,
-            cancel,
-            work,
+            exec,
         )
     }
 
@@ -295,7 +244,7 @@ impl<'p> ProbabilityCheckSubject<'p> {
         certificate: &ExactProbabilityCertificate,
         max_states: usize,
         max_edges: usize,
-        cancel: &Cancel,
+        exec: &Exec<'_>,
     ) -> Result<ExactProbabilityCertificateCheck, ExactProbabilityGraphError> {
         super::check_claim_exact_reachability(
             &self.system,
@@ -304,7 +253,7 @@ impl<'p> ProbabilityCheckSubject<'p> {
             certificate,
             max_states,
             max_edges,
-            cancel,
+            exec,
         )
     }
 
@@ -320,10 +269,9 @@ impl<'p> ProbabilityCheckSubject<'p> {
         item: &ObligationIdentity,
         bytes: &[u8],
         limits: ProbabilityDocumentLimits,
-        cancel: &Cancel,
-        work: Option<&WorkScope>,
+        exec: &Exec<'_>,
     ) -> Result<Rational, ProbabilityDocumentError> {
-        super::check_timed_chain_refutation(&self.system, claims, item, bytes, limits, cancel, work)
+        super::check_timed_chain_refutation(&self.system, claims, item, bytes, limits, exec)
     }
 
     /// `reproduce_timed_chain_refutation` over this subject: the
@@ -338,18 +286,9 @@ impl<'p> ProbabilityCheckSubject<'p> {
         item: &ObligationIdentity,
         bytes: &[u8],
         limits: ProbabilityDocumentLimits,
-        cancel: &Cancel,
-        work: Option<&WorkScope>,
+        exec: &Exec<'_>,
     ) -> Result<ReproducedTimedChain, ProbabilityDocumentError> {
-        super::reproduce_timed_chain_refutation(
-            &self.system,
-            claims,
-            item,
-            bytes,
-            limits,
-            cancel,
-            work,
-        )
+        super::reproduce_timed_chain_refutation(&self.system, claims, item, bytes, limits, exec)
     }
 
     /// The route a `timed-product/v1` certificate for `claim` must name over
@@ -363,9 +302,9 @@ impl<'p> ProbabilityCheckSubject<'p> {
         &self,
         claim: &CheckedProbabilisticClaim,
         limits: ProbabilityDocumentLimits,
-        cancel: &Cancel,
+        exec: &Exec<'_>,
     ) -> Result<super::document::TimedProbabilityRoute, ProbabilityDocumentError> {
-        super::document::timed_certificate_route(&self.system, claim, limits, cancel)
+        super::document::timed_certificate_route(&self.system, claim, limits, exec)
     }
 
     /// The bounded-fair check, observed by `probe`.
@@ -379,7 +318,7 @@ impl<'p> ProbabilityCheckSubject<'p> {
         item: &ObligationIdentity,
         bytes: &[u8],
         limits: ProbabilityDocumentLimits,
-        cancel: &Cancel,
+        exec: &Exec<'_>,
         probe: &mut PhaseProbe<BoundedFairProbabilityPhase>,
     ) -> Check {
         super::check_bounded_fair_probability_certificate_observing(
@@ -388,8 +327,8 @@ impl<'p> ProbabilityCheckSubject<'p> {
             item,
             bytes,
             limits,
-            cancel,
-            &mut |phase| probe.observe(phase, cancel),
+            exec,
+            &mut |phase| probe.observe(phase, exec.bounds().cancel()),
         )
     }
 
@@ -404,7 +343,7 @@ impl<'p> ProbabilityCheckSubject<'p> {
         item: &ObligationIdentity,
         bytes: &[u8],
         limits: ProbabilityDocumentLimits,
-        cancel: &Cancel,
+        exec: &Exec<'_>,
         probe: &mut PhaseProbe<RewardProbabilityPhase>,
     ) -> Check {
         super::check_cyclic_reward_probability_certificate_observing(
@@ -413,8 +352,8 @@ impl<'p> ProbabilityCheckSubject<'p> {
             item,
             bytes,
             limits,
-            cancel,
-            &mut |phase| probe.observe(phase, cancel),
+            exec,
+            &mut |phase| probe.observe(phase, exec.bounds().cancel()),
         )
     }
 
@@ -429,7 +368,7 @@ impl<'p> ProbabilityCheckSubject<'p> {
         item: &ObligationIdentity,
         bytes: &[u8],
         limits: ProbabilityDocumentLimits,
-        cancel: &Cancel,
+        exec: &Exec<'_>,
         probe: &mut PhaseProbe<LongRunProbabilityPhase>,
     ) -> Check {
         super::check_long_run_probability_certificate_observing(
@@ -438,8 +377,8 @@ impl<'p> ProbabilityCheckSubject<'p> {
             item,
             bytes,
             limits,
-            cancel,
-            &mut |phase| probe.observe(phase, cancel),
+            exec,
+            &mut |phase| probe.observe(phase, exec.bounds().cancel()),
         )
     }
 
@@ -455,7 +394,7 @@ impl<'p> ProbabilityCheckSubject<'p> {
         bytes: &[u8],
         limits: ProbabilityDocumentLimits,
         identity: filament_semantic_value::identity_limits::IdentityLimits,
-        cancel: &Cancel,
+        exec: &Exec<'_>,
     ) -> Check {
         super::check_long_run_probability_certificate_with_identity(
             &self.system,
@@ -464,7 +403,7 @@ impl<'p> ProbabilityCheckSubject<'p> {
             bytes,
             limits,
             identity,
-            cancel,
+            exec,
         )
     }
 
@@ -479,7 +418,7 @@ impl<'p> ProbabilityCheckSubject<'p> {
         item: &ObligationIdentity,
         bytes: &[u8],
         limits: ProbabilityDocumentLimits,
-        cancel: &Cancel,
+        exec: &Exec<'_>,
         probe: &mut PhaseProbe<CyclicMdpProbabilityPhase>,
     ) -> Check {
         super::check_cyclic_mdp_probability_certificate_observing(
@@ -488,8 +427,8 @@ impl<'p> ProbabilityCheckSubject<'p> {
             item,
             bytes,
             limits,
-            cancel,
-            &mut |phase| probe.observe(phase, cancel),
+            exec,
+            &mut |phase| probe.observe(phase, exec.bounds().cancel()),
         )
     }
 
@@ -504,7 +443,7 @@ impl<'p> ProbabilityCheckSubject<'p> {
         item: &ObligationIdentity,
         bytes: &[u8],
         limits: ProbabilityDocumentLimits,
-        cancel: &Cancel,
+        exec: &Exec<'_>,
         identity: filament_semantic_value::identity_limits::IdentityLimits,
     ) -> Check {
         super::check_cyclic_mdp_probability_certificate_with_identity(
@@ -513,7 +452,7 @@ impl<'p> ProbabilityCheckSubject<'p> {
             item,
             bytes,
             limits,
-            cancel,
+            exec,
             identity,
         )
     }
@@ -529,7 +468,7 @@ impl<'p> ProbabilityCheckSubject<'p> {
         evidence: &ProbabilisticCounterexample,
         limits: ProbabilityDocumentLimits,
         max_paths: u64,
-        cancel: &Cancel,
+        exec: &Exec<'_>,
     ) -> Result<ProbabilityWitnessReplay, ProbabilityDocumentError> {
         super::replay_on_each_witness(
             &self.system,
@@ -538,34 +477,7 @@ impl<'p> ProbabilityCheckSubject<'p> {
             evidence,
             limits,
             max_paths,
-            cancel,
-        )
-    }
-
-    /// The `_with_work_scope` form of [`Self::replay_on_each_witness`].
-    ///
-    /// # Errors
-    /// The checker's document refusals.
-    #[allow(clippy::too_many_arguments)]
-    pub fn replay_on_each_witness_with_work_scope(
-        &self,
-        claims: Claims<'_>,
-        item: &ObligationIdentity,
-        evidence: &ProbabilisticCounterexample,
-        limits: ProbabilityDocumentLimits,
-        max_paths: u64,
-        cancel: &Cancel,
-        work: Option<&WorkScope>,
-    ) -> Result<ProbabilityWitnessReplay, ProbabilityDocumentError> {
-        super::replay_on_each_witness_with_work_scope(
-            &self.system,
-            claims,
-            item,
-            evidence,
-            limits,
-            max_paths,
-            cancel,
-            work,
+            exec,
         )
     }
 
@@ -580,30 +492,14 @@ impl<'p> ProbabilityCheckSubject<'p> {
         item: &ObligationIdentity,
         witness: &ProbabilisticCounterexample,
         limits: &ExactProbLimits,
-        cancel: &Cancel,
-    ) -> Replay {
-        self.replay_witness_with_work_scope(item, witness, limits, cancel, None)
-    }
-
-    /// The `_with_work_scope` form of [`Self::replay_witness`].
-    ///
-    /// # Errors
-    /// The witness refusals.
-    pub fn replay_witness_with_work_scope(
-        &self,
-        item: &ObligationIdentity,
-        witness: &ProbabilisticCounterexample,
-        limits: &ExactProbLimits,
-        cancel: &Cancel,
-        work: Option<&WorkScope>,
+        exec: &Exec<'_>,
     ) -> Replay {
         super::witness::replay_witness_owned(
             &self.system,
             item,
             witness,
             limits,
-            cancel,
-            work,
+            exec,
             #[cfg(feature = "test-support")]
             &mut |_| {},
         )
@@ -619,7 +515,7 @@ impl<'p> ProbabilityCheckSubject<'p> {
         item: &ObligationIdentity,
         witness: &ProbabilisticCounterexample,
         limits: &ExactProbLimits,
-        cancel: &Cancel,
+        exec: &Exec<'_>,
         probe: &mut PhaseProbe<ProbabilityWitnessSemanticPhase>,
     ) -> Replay {
         super::witness::replay_witness_owned(
@@ -627,9 +523,9 @@ impl<'p> ProbabilityCheckSubject<'p> {
             item,
             witness,
             limits,
-            cancel,
+            exec,
             None,
-            &mut |phase| probe.observe(phase, cancel),
+            &mut |phase| probe.observe(phase, exec.bounds().cancel()),
         )
     }
 
@@ -642,22 +538,7 @@ impl<'p> ProbabilityCheckSubject<'p> {
         item: &ObligationIdentity,
         witness: &ProbabilityUndefinedWitness,
         limits: &ExactProbLimits,
-        cancel: &Cancel,
-    ) -> Replay {
-        self.replay_undefined_with_work_scope(item, witness, limits, cancel, None)
-    }
-
-    /// The `_with_work_scope` form of [`Self::replay_undefined`].
-    ///
-    /// # Errors
-    /// The witness refusals.
-    pub fn replay_undefined_with_work_scope(
-        &self,
-        item: &ObligationIdentity,
-        witness: &ProbabilityUndefinedWitness,
-        limits: &ExactProbLimits,
-        cancel: &Cancel,
-        work: Option<&WorkScope>,
+        exec: &Exec<'_>,
     ) -> Replay {
         super::witness::replay_undefined_owned(
             self.system
@@ -669,8 +550,7 @@ impl<'p> ProbabilityCheckSubject<'p> {
             item,
             witness,
             limits,
-            cancel,
-            work,
+            exec,
         )
     }
 
@@ -685,7 +565,7 @@ impl<'p> ProbabilityCheckSubject<'p> {
         &self,
         claims: Claims<'_>,
         item: &ObligationIdentity,
-        cancel: &Cancel,
+        exec: &Exec<'_>,
     ) -> Result<Option<ExactProbabilityCertificateCheck>, ProbabilityDocumentError> {
         let source_claims = self
             .system
@@ -696,7 +576,7 @@ impl<'p> ProbabilityCheckSubject<'p> {
         if !std::ptr::eq(source_claims, claims) {
             return Err(ProbabilityDocumentError::IdentityMismatch);
         }
-        let claim = bind_claim(claims, item, cancel).map_err(ProbabilityDocumentError::from)?;
+        let claim = bind_claim(claims, item, exec).map_err(ProbabilityDocumentError::from)?;
         instancing_outcome(&self.system, claim).map_err(ProbabilityDocumentError::from)
     }
 }

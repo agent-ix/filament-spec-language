@@ -39,7 +39,8 @@ pub(crate) use fsl_replay_base::certificate::simulation::vocabulary;
 use fsl_replay_base::proof_result::failed_step::UndeterminedStepExt as _;
 pub use vocabulary::{CertifiedEdge, CertifiedPosition, SimulationCertificate};
 
-use filament_exact::{Cancel, LimitKind};
+use fsl_foundation::exec::Exec;
+use fsl_foundation::stop_record::StopRecord;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::PackageModelInput;
 use fsl_eval::simulation::model::{
@@ -56,7 +57,7 @@ use crate::certificate::check::{
     expansion_halt, finish, poll, stopped, widen, Budgets, Checker, Halt, Step,
 };
 use crate::certificate::closure::{
-    admit_capacity_rule, CapacityAdmissionRefusal, CertificateRejection, ClosureRefusal,
+    admit_capacity_rule, record_halt, CapacityAdmissionRefusal, CertificateRejection, ClosureRefusal,
     TemporalCertificateCheck,
 };
 use crate::certificate::subject::{CheckedSubject, SubjectPackage};
@@ -78,7 +79,7 @@ use crate::refinement::{
 use crate::refinement::{ProtocolBindingData, ProtocolSystemsRefusal};
 use crate::RefinementFailure;
 pub use fsl_replay_base::proof_result::failed_step::{
-    EvaluationOutcome, FailedStep, IncompleteLimit, UndeterminedStep,
+    EvaluationOutcome, FailedStep, UndeterminedStep,
 };
 use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 use vocabulary::ConcreteTransition;
@@ -133,51 +134,26 @@ pub(crate) fn protocol_step_matches(
         && listed.finished_recovery_summary() == actual.finished_recovery_summary()
 }
 
-/// The limit an incomplete evaluation of `limit` ran out of.
-fn incomplete_limit(limit: LimitKind) -> IncompleteLimit {
-    match limit {
-        LimitKind::WorkUnits => IncompleteLimit::EvaluationMeter,
-        other => IncompleteLimit::Counter(other),
-    }
-}
-
 /// The outcome of `cause`: a mapping read's evaluation, or a successor
-/// set that could not be decided.
-pub(crate) fn evaluation_of_undetermined(cause: &Undetermined) -> EvaluationOutcome {
+/// set that could not be decided. An evaluation that a stop ended is no
+/// outcome: the check stops with its record ([`stop_of_undetermined`]).
+pub(crate) fn evaluation_of_undetermined(_cause: &Undetermined) -> EvaluationOutcome {
+    EvaluationOutcome::Refused
+}
+
+/// The stop record of `cause`, when its evaluation was ended by a cancel,
+/// a deadline or a bound rather than by a refusal.
+pub(crate) fn stop_of_undetermined(cause: &Undetermined) -> Option<Box<StopRecord>> {
     match cause {
-        Undetermined::Mapping(mapping) => evaluation_of_mapping(&mapping.cause),
+        Undetermined::Mapping(mapping) => match &mapping.cause {
+            EvalFailure::Evaluation(ClauseOutcome::Stopped(record)) => Some(record.clone()),
+            EvalFailure::Evaluation(_) | EvalFailure::UnmappedType(_) | EvalFailure::OutOfType => {
+                None
+            }
+        },
         Undetermined::UndecidedSuccessor | Undetermined::ProtocolAssumptionNotEstablished(_) => {
-            EvaluationOutcome::Refused
+            None
         }
-    }
-}
-
-/// The outcome of a mapping read's `cause`.
-fn evaluation_of_mapping(cause: &EvalFailure) -> EvaluationOutcome {
-    match cause {
-        EvalFailure::Evaluation(outcome) => evaluation_of_clause(outcome),
-        EvalFailure::UnmappedType(_) | EvalFailure::OutOfType => EvaluationOutcome::Refused,
-    }
-}
-
-/// The outcome of a contract clause's evaluation.
-fn evaluation_of_clause(outcome: &ClauseOutcome) -> EvaluationOutcome {
-    match outcome {
-        ClauseOutcome::Incomplete(incomplete) => {
-            EvaluationOutcome::Incomplete(incomplete_limit(incomplete.limit_kind))
-        }
-        _ => EvaluationOutcome::Refused,
-    }
-}
-
-/// The accounting counter an incomplete evaluation exhausted.
-pub(crate) fn evaluation_meter_counter(outcome: EvaluationOutcome) -> Option<LimitKind> {
-    match outcome {
-        EvaluationOutcome::Incomplete(IncompleteLimit::EvaluationMeter) => {
-            Some(LimitKind::WorkUnits)
-        }
-        EvaluationOutcome::Incomplete(IncompleteLimit::Counter(counter)) => Some(counter),
-        EvaluationOutcome::Refused => None,
     }
 }
 
@@ -225,7 +201,7 @@ pub(crate) fn failed_step_of(
 /// the refinement and both subjects from that package itself, never from
 /// objects the producer built (FR-1051 "No producer objects").
 pub struct SimulationCertificateRequest<'a> {
-    /// The concrete subject, under the meter the check evaluates each clause
+    /// The concrete subject, whose evaluation limits the check evaluates each clause
     /// with. Its package (source or admitted) holds the refinement and the
     /// abstract model; the checker reads the subject's model input from
     /// that package itself (FR-1051 "No producer objects").
@@ -338,8 +314,8 @@ pub(crate) fn preparation_cancellation(
 }
 
 /// FR-149: check `certificate` for `request`'s refinement under `limits` and
-/// the concrete subject's own evaluation meter and candidate bound, polling
-/// `cancel` at every position and edge.
+/// the concrete subject's own candidate bound, polling the execution
+/// context at every position and edge.
 ///
 /// # Errors
 ///
@@ -352,7 +328,7 @@ pub fn check_simulation_certificate(
     request: &SimulationCertificateRequest<'_>,
     certificate: &SimulationCertificate,
     limits: &ModelCheckLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<TemporalCertificateCheck, SimulationRefusal> {
     if certificate.refinement != request.refinement {
         return Err(SimulationRefusal::Undeclared {
@@ -368,10 +344,12 @@ pub fn check_simulation_certificate(
                 .into())
         }
         Err(failure) => {
-            if let Some(source) = preparation_cancellation(&failure) {
-                return Ok(TemporalCertificateCheck::Stopped(
-                    fsl_replay_base::result::terminal_data::IncompleteCause::Cancelled { source },
-                ));
+            if preparation_cancellation(&failure).is_some() {
+                if let Err(record) = exec.poll() {
+                    return Ok(TemporalCertificateCheck::Stopped(fsl_replay_base::result::terminal_data::IncompleteCause::Stopped(
+                        record,
+                    )));
+                }
             }
             return Err(ClosureRefusal::RefinementPreparation(failure).into());
         }
@@ -411,7 +389,7 @@ pub fn check_simulation_certificate(
                     }
                 })?;
             }
-            check_opened(declared, systems, certificate, limits, cancel, budgets)
+            check_opened(declared, systems, certificate, limits, exec, budgets)
         },
     )
     .map_err(|refusal| match refusal {
@@ -458,7 +436,7 @@ fn check_opened(
     systems: RefinementSystems<'_>,
     certificate: &SimulationCertificate,
     limits: &ModelCheckLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
     budgets: Budgets,
 ) -> Result<TemporalCertificateCheck, SimulationRefusal> {
     let RefinementSystems {
@@ -489,7 +467,7 @@ fn check_opened(
         abstract_system: &abstract_system,
         certificate,
         limits,
-        cancel,
+        exec,
         budgets,
         known: vec![None; certificate.positions.len()],
         edges: 0,
@@ -512,7 +490,7 @@ struct Run<'r, 'a> {
     protocol: Option<&'r AbstractProtocolSystem<'a>>,
     certificate: &'r SimulationCertificate,
     limits: &'r ModelCheckLimits,
-    cancel: &'r Cancel,
+    exec: &'r Exec<'r>,
     budgets: Budgets,
     /// Each position's state, once an initial state or an edge reaches it.
     known: Vec<Option<Known>>,
@@ -544,22 +522,7 @@ impl Run<'_, '_> {
     }
 
     fn poll(&self) -> Step<()> {
-        poll(self.cancel)
-    }
-
-    /// The stop of a verdict, or a `BadState` finding, that only ran out of
-    /// the evaluation meter (PC-2: a certificate is rejected only when the
-    /// checker found it wrong).
-    fn meter_stop(&self, counter: LimitKind) -> Halt {
-        stopped(
-            ModelCheckLimit::EvaluationMeter { counter },
-            crate::meter_bound(&self.concrete.meter(), counter),
-        )
-    }
-
-    /// The counter `undetermined` exhausted, if its evaluation stopped.
-    fn meter_counter(undetermined: &Undetermined) -> Option<LimitKind> {
-        evaluation_meter_counter(evaluation_of_undetermined(undetermined))
+        poll(self.exec)
     }
 
     fn encoding<T>(result: Result<T, fsl_foundation::diagnostic::EncodingRefusal>) -> Step<T> {
@@ -720,8 +683,8 @@ impl Run<'_, '_> {
         Ok(())
     }
 
-    /// The end of a check that did not pass: a stop, a fault or a meter that
-    /// ran out ends the check as itself, any other verdict is `otherwise`.
+    /// The end of a check that did not pass: a stop or a fault
+    /// ends the check as itself, any other verdict is `otherwise`.
     fn unsound(&self, verdict: &StepVerdict, otherwise: Halt) -> Halt {
         match verdict {
             StepVerdict::NativeConstruction(stop) => {
@@ -729,8 +692,8 @@ impl Run<'_, '_> {
             }
             StepVerdict::Stopped(reached) => stopped(reached.limit, reached.value),
             StepVerdict::Fault(_) => Self::fault("refinement-step"),
-            StepVerdict::Undetermined(undetermined) => Self::meter_counter(undetermined)
-                .map_or(otherwise, |counter| self.meter_stop(counter)),
+            StepVerdict::Undetermined(undetermined) => stop_of_undetermined(undetermined)
+                .map_or(otherwise, record_halt),
             _ => otherwise,
         }
     }
@@ -869,8 +832,8 @@ impl Run<'_, '_> {
                 StepVerdict::Fault(_) => return Err(Self::fault("refinement-step")),
                 failure => {
                     if let StepVerdict::Undetermined(undetermined) = &failure {
-                        if let Some(counter) = Self::meter_counter(undetermined) {
-                            return Err(self.meter_stop(counter));
+                        if let Some(record) = stop_of_undetermined(undetermined) {
+                            return Err(record_halt(record));
                         }
                     }
                     let Some(verdict) = (match (&failure, transition) {

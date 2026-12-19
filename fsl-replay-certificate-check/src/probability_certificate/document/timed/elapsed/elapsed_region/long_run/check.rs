@@ -9,6 +9,7 @@ use crate::probability_certificate::{
 };
 use filament_checked::model::probabilistic::Bound;
 use fsl_eval::simulation::model::ModelSystem;
+use fsl_foundation::exec::Exec;
 
 #[path = "conditional.rs"]
 pub(super) mod conditional;
@@ -28,7 +29,6 @@ fn checked_subject(
     item: &crate::ObligationIdentity,
     bytes: &[u8],
     budget: &mut Budget<'_>,
-    scope: &filament_exact::WorkScope,
 ) -> Result<
     Result<(crate::GeneralLongRunDocument, SourceGraph, Bound), ExactProbabilityCertificateCheck>,
     Error,
@@ -36,18 +36,17 @@ fn checked_subject(
     let identity = document::general_long_run::identity_with_budget(
         bytes,
         budget.limits,
-        budget.cancel,
-        budget.meter,
+        budget.exec,
         budget.storage,
     )?;
     if &identity != item || !crate::probability_certificate::claims_match_evaluator(system, claims)
     {
         return Err(Error::IdentityMismatch);
     }
-    let original = document::bind_claim(claims, item, budget.cancel)?;
+    let original = document::bind_claim(claims, item, budget.exec)?;
     let worker = system
-        .scoped_probability_worker(scope.clone(), budget.cancel)
-        .map_err(|failure| reset_long_run::worker_failure(failure, budget.cancel))?;
+        .scoped_probability_worker(budget.exec)
+        .map_err(|failure| reset_long_run::worker_failure(failure, budget.exec))?;
     if let Some(outcome) = crate::probability_certificate::instancing_outcome(&worker, original)? {
         return Ok(Err(outcome));
     }
@@ -78,8 +77,7 @@ fn checked_subject(
     let offered = document::general_long_run::read_with_metadata(
         bytes,
         budget.limits,
-        budget.cancel,
-        budget.meter,
+        budget.exec,
         budget.storage,
         |identity, unit, scale, optimization, reading| {
             if identity != item {
@@ -104,23 +102,21 @@ fn checked_subject(
         &worker,
         original,
         budget.limits,
-        budget.cancel,
-        budget.meter,
+        budget.exec,
         budget.storage,
-        &fairness::Control::new(budget.cancel),
+        &fairness::Control::new(budget.exec),
     )?;
     if !fairness::same(
         &fair,
         &offered.certificate.fairness,
         budget.limits,
-        budget.cancel,
-        budget.meter,
+        budget.exec,
         budget.storage,
     )? {
         return Err(Error::ObjectiveMismatch);
     }
     for (key, node) in &graph.nodes {
-        budget.work(1)?;
+        budget.work()?;
         if matches!(node.control, GeneralLongRunControl::Fire { .. })
             && !graph.law_cells.contains_key(key)
         {
@@ -233,23 +229,16 @@ pub(in crate::probability_certificate) fn check(
     item: &crate::ObligationIdentity,
     bytes: &[u8],
     limits: document::ProbabilityDocumentLimits,
-    cancel: &crate::Cancel,
-    work: Option<&filament_exact::WorkScope>,
+    exec: &Exec<'_>,
 ) -> Result<ExactProbabilityCertificateCheck, Error> {
-    let scope = work.map_or_else(
-        || filament_exact::WorkScope::new(limits.accounting),
-        |scope| scope.narrow(limits.accounting),
-    );
-    let mut meter = scope.meter().with_cancel(cancel.clone());
     let mut storage = 0;
     let mut budget = Budget {
         limits,
-        cancel,
-        meter: &mut meter,
+        exec,
         storage: &mut storage,
     };
     let (offered, graph, bound) =
-        match checked_subject(system, claims, item, bytes, &mut budget, &scope) {
+        match checked_subject(system, claims, item, bytes, &mut budget) {
             Ok(Ok(checked)) => checked,
             Ok(Err(outcome)) => return Ok(outcome),
             Err(error) => return document::document_admission_error(error),
@@ -279,7 +268,7 @@ pub(in crate::probability_certificate) fn check(
     let mut instances = Vec::new();
     let mut value: Option<Rational> = None;
     for (position, key, binding) in &graph.roots {
-        budget.work(1)?;
+        budget.work()?;
         let instance = graph
             .nodes
             .get(key)
@@ -320,7 +309,7 @@ pub(in crate::probability_certificate) fn check(
             None => own.clone(),
         });
     }
-    document::poll(cancel)?;
+    document::poll(exec)?;
     Ok(ExactProbabilityCertificateCheck::Accepted(
         Box::new(ExactProbabilityAcceptance {
             initial_values: Some(CheckedInitialValues {
@@ -349,8 +338,7 @@ pub(in crate::probability_certificate) fn replay(
     system: &ModelSystem<'_>,
     witness: &crate::ProbabilisticCounterexample,
     limits: document::ProbabilityDocumentLimits,
-    cancel: &crate::Cancel,
-    work: Option<&filament_exact::WorkScope>,
+    exec: &Exec<'_>,
 ) -> Result<crate::ProbabilityWitnessReplay, crate::ProbabilityWitnessError> {
     if !witness.paths.is_empty() || !witness.scheduler.is_empty() {
         return Err(crate::ProbabilityWitnessError::CertificateRejected(
@@ -366,16 +354,10 @@ pub(in crate::probability_certificate) fn replay(
         .source_probabilistic
         .ok_or(Error::IdentityMismatch)?
         .claims();
-    let scope = work.map_or_else(
-        || filament_exact::WorkScope::new(limits.accounting),
-        |scope| scope.narrow(limits.accounting),
-    );
-    let mut meter = scope.meter().with_cancel(cancel.clone());
     let mut storage = 0;
     let mut budget = Budget {
         limits,
-        cancel,
-        meter: &mut meter,
+        exec,
         storage: &mut storage,
     };
     let (offered, graph, bound) = match checked_subject(
@@ -384,7 +366,6 @@ pub(in crate::probability_certificate) fn replay(
         &witness.item,
         subsystem.as_bytes(),
         &mut budget,
-        &scope,
     )? {
         Ok(checked) => checked,
         Err(ExactProbabilityCertificateCheck::Rejected(rejection)) => {
@@ -419,8 +400,7 @@ pub(in crate::probability_certificate) fn replay(
         &bound,
         &mut document::reset_long_run::ScaleAdmission {
             limits,
-            cancel,
-            meter: budget.meter,
+            exec,
             storage: budget.storage,
         },
     )
@@ -430,6 +410,7 @@ pub(in crate::probability_certificate) fn replay(
 mod tests {
 use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
     use super::*;
+    use crate::exec_fixture::Root;
     use ix_trace_rs::trace;
 
     #[trace("FR-204-AC-44", "FR-921-AC-33", "FR-924-AC-10", "FSpec-FR-725-AC-16")]
@@ -456,18 +437,16 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
             .find(|claim| claim.name() == "Lower")
             .unwrap();
         let timed = TimedSystem::for_subject(&system, original.subject()).unwrap();
-        let cancel = crate::Cancel::new();
+        let root = Root::new();
+        let exec = root.exec();
         let mut limits = document::tests::limits();
         limits.states = 16384;
         limits.edges = 65536;
         limits.storage_bytes = 512_000_000;
-        limits.accounting = system.meter_limits();
-        let mut meter = limits.accounting_meter(&cancel);
         let mut storage = 0;
         let mut budget = Budget {
             limits,
-            cancel: &cancel,
-            meter: &mut meter,
+            exec: &exec,
             storage: &mut storage,
         };
         let grid = grid::reconstruct(&timed, original, &mut budget).unwrap();

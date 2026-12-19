@@ -4,6 +4,7 @@
 
 use filament_exact::{Cancel, CancelCause};
 use fsl_analyze::model_check::{check_refinement, RefinementCheckRequest};
+use fsl_analyze::test_context::TestRoot;
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::operation_identity_text;
 use fsl_eval::simulation::ExplorationLimits;
@@ -15,11 +16,9 @@ use fsl_replay::{
 use ix_trace_rs::trace;
 
 use crate::refinement_fixture::{
-    cas_refines_counter, key, lost_update_refinement, mutated, Variant, World, CAS, UNLIMITED,
+    cas_refines_counter, key, lost_update_refinement, mutated, Variant, World, CAS,
 };
-use crate::ring_world::{
-    key as ring_key, RingWorld, Variant as RingVariant, QUEUE, RING, UNLIMITED as RING_UNLIMITED,
-};
+use crate::ring_world::{key as ring_key, RingWorld, Variant as RingVariant, QUEUE, RING};
 
 fn run_with(
     world: &World,
@@ -27,6 +26,7 @@ fn run_with(
     max_depth: Option<usize>,
     cancel: &Cancel,
 ) -> SafetyOutcome {
+    let root = TestRoot::with_cancel(cancel);
     let RefinementOutcome { safety, .. } = check_refinement(
         RefinementCheckRequest {
             concrete_protocol_binding: None,
@@ -35,7 +35,7 @@ fn run_with(
             spill_memory_ceiling_bytes: None,
             refinement: &world.refinement(),
             concrete: ModelSubject {
-                simulation: world.concrete_request(UNLIMITED),
+                simulation: world.concrete_request(),
                 proof_bounds: Vec::new(),
             },
             abstract_package: world.package(),
@@ -45,6 +45,7 @@ fn run_with(
             retained: None,
         },
         cancel,
+        &root.exec(),
     )
     .expect("the refinement is checked");
     safety
@@ -251,6 +252,7 @@ fn the_same_request_gives_the_same_outcome() {
 
 /// The safety half of the ring world `world`, under the default limits.
 fn run_ring(world: &RingWorld) -> SafetyOutcome {
+    let root = TestRoot::new();
     let RefinementOutcome { safety, .. } = check_refinement(
         RefinementCheckRequest {
             concrete_protocol_binding: None,
@@ -259,7 +261,7 @@ fn run_ring(world: &RingWorld) -> SafetyOutcome {
             spill_memory_ceiling_bytes: None,
             refinement: &world.refinement(),
             concrete: ModelSubject {
-                simulation: world.concrete_request(RING_UNLIMITED),
+                simulation: world.concrete_request(),
                 proof_bounds: Vec::new(),
             },
             abstract_package: world.package(),
@@ -269,6 +271,7 @@ fn run_ring(world: &RingWorld) -> SafetyOutcome {
             retained: None,
         },
         &Cancel::new(),
+        &root.exec(),
     )
     .expect("the refinement is checked");
     safety

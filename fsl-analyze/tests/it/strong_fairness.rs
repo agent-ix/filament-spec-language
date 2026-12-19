@@ -11,9 +11,6 @@
 //! refinement found no fair accepting component, over the product states the
 //! claim names.
 
-use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, OnceLock};
-
 use filament_exact::{Cancel, CancelCause};
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 use fsl_analyze::model_check::ModelCheckRefusal;
@@ -166,68 +163,39 @@ fn a_refined_remainder_passes_and_gives_the_lasso() {
     );
 }
 
-/// A run of `fixture`'s claim whose handle is cancelled at its `at`-th
-/// charge.
-fn cancelled_at(fixture: &Fixture, at: u32) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
-    let seen = Arc::new(AtomicU32::new(0));
-    let handle: Arc<OnceLock<Cancel>> = Arc::default();
-    let (count, inner) = (Arc::clone(&seen), Arc::clone(&handle));
-    let cancel = Cancel::observing(move || {
-        if count.fetch_add(1, Ordering::Relaxed) + 1 == at {
-            if let Some(cancel) = inner.get() {
-                cancel.cancel(CancelCause::Requested);
-            }
-        }
-    });
-    assert!(handle.set(cancel.clone()).is_ok(), "set once");
-    fixture.run(
-        is_one,
-        None,
-        ModelCheckLimits::default(),
-        UNLIMITED,
-        &cancel,
-    )
-}
-
-/// FR-130-AC-3: a `Cancel` handle cancelled when the second phase first
-/// checks it stops the run with `Stopped{Cancelled, None}`; the fairness set
-/// `weak each` and `strong each` on `acquire` returns the `strong each`
-/// verdict; and the requests of AC-1 and AC-2, run twice, give equal outcomes
-/// and byte-equal counterexamples.
-///
-/// The second phase's first check is the first charge after the whole
-/// product is built: a run cancelled earlier stops with fewer product states
-/// than the proof examines.
+/// FR-130-AC-3: a run whose `Cancel` handle is cancelled stops with
+/// `Stopped{Cancelled, None}`, never a verdict; the fairness set `weak each`
+/// and `strong each` on `acquire` returns the `strong each` verdict; and the
+/// requests of AC-1 and AC-2, run twice, give equal outcomes and byte-equal
+/// counterexamples.
 #[trace("TC-531", "FR-130-AC-3")]
 #[test]
 fn cancellation_mixed_kinds_and_determinism() {
     let mutex = mutex(STRONG_EACH);
     let full = proof_stats(&mutex, is_one);
 
-    let charges = Arc::new(AtomicU32::new(0));
-    let counter_of = Arc::clone(&charges);
-    let counting = Cancel::observing(move || {
-        counter_of.fetch_add(1, Ordering::Relaxed);
-    });
     let uncancelled = mutex.run(
         is_one,
         None,
         ModelCheckLimits::default(),
         UNLIMITED,
-        &counting,
+        &Cancel::new(),
     );
     assert!(
         matches!(uncancelled, Ok(ModelCheckOutcome::Holds { .. })),
         "{uncancelled:?}"
     );
-    let total = charges.load(Ordering::Relaxed);
 
-    let stopped = |at| match cancelled_at(&mutex, at) {
-        Ok(ModelCheckOutcome::Stopped {
-            cause,
-            limit,
-            stats,
-        }) => {
+    let cancel = Cancel::new();
+    cancel.cancel(CancelCause::Requested);
+    match mutex.run(
+        is_one,
+        None,
+        ModelCheckLimits::default(),
+        UNLIMITED,
+        &cancel,
+    ) {
+        Ok(ModelCheckOutcome::Stopped { cause, limit, .. }) => {
             assert!(matches!(
                 &cause,
                 IncompleteCause::Cancelled {
@@ -235,17 +203,9 @@ fn cancellation_mixed_kinds_and_determinism() {
                 }
             ));
             assert_eq!(limit, None);
-            stats
         }
         other => panic!("expected a cancelled run, got {other:?}"),
-    };
-    let first = (1..=total)
-        .find(|at| stopped(*at) == full)
-        .expect("a charge after the product is built");
-    assert!(
-        first > 1 && stopped(first - 1) != full,
-        "the charge before it belongs to the first phase"
-    );
+    }
 
     let mixed =
         self::mutex("fair weak each M::Counter::setTo; fair strong each M::Counter::setTo;");
@@ -373,6 +333,7 @@ pub(crate) fn settle_en1(
     );
     let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let (clause_node, occurrence) = crate::lasso_replay::clause_identity(fixture);
+    let root = fsl_analyze::test_context::TestRoot::new();
     settle_model_check(
         outcome,
         fsl_replay::ModelSettlementRequest {
@@ -384,7 +345,6 @@ pub(crate) fn settle_en1(
                     &fixture.documents,
                     fixture.initial.clone(),
                     &fixture.keys,
-                    UNLIMITED,
                 ),
                 &[],
                 &ModelCheckItem::Clause {
@@ -398,6 +358,7 @@ pub(crate) fn settle_en1(
             )
             .expect("the certificate request names the subject's package and clause"),
             cancel: &Cancel::new(),
+            exec: &root.exec(),
             clocks: fsl_replay::SettlementClockSelection::RetainedNative,
             reading: None,
             replay: Ok(crate::model_settle_support::source_trace_data(

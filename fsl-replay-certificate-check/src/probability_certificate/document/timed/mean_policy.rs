@@ -20,8 +20,7 @@ pub(in crate::probability_certificate) fn replay(
     claim: &CheckedProbabilisticClaim,
     witness: &super::super::super::ProbabilisticCounterexample,
     limits: &crate::ExactProbLimits,
-    cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
+    exec: &Exec<'_>,
     #[cfg(feature = "test-support")] observe: &mut dyn FnMut(
         super::super::super::ProbabilityWitnessSemanticPhase,
     ),
@@ -37,8 +36,8 @@ pub(in crate::probability_certificate) fn replay(
             limit: limit.model_limit(),
             value: bound,
         },
-        ProbabilityDocumentError::Cancelled(cause) => {
-            Error::Graph(ExactProbabilityGraphError::Cancelled(cause))
+        ProbabilityDocumentError::Stopped(record) => {
+            Error::Graph(ExactProbabilityGraphError::Stopped(record))
         }
         ProbabilityDocumentError::Graph(error) => Error::Graph(error),
         ProbabilityDocumentError::MalformedMember(member)
@@ -53,16 +52,16 @@ pub(in crate::probability_certificate) fn replay(
     if !witness.paths.is_empty() || witness.instance.is_some() {
         return Err(Error::Refused);
     }
-    let document_limits = ProbabilityDocumentLimits::for_exact(limits, system.meter_limits());
+    let document_limits = ProbabilityDocumentLimits::for_exact(limits);
     let bytes = witness.subsystem.as_ref().ok_or(Error::Refused)?.as_bytes();
-    let bound = super::super::value_bounds::unwrap(bytes, document_limits, cancel)
+    let bound = super::super::value_bounds::unwrap(bytes, document_limits, exec)
         .map_err(map)?
         .ok_or(Error::Refused)?;
     if bound.side != super::super::super::SubsystemBoundKind::Lower {
         return Err(Error::Refused);
     }
     let document =
-        read_probability_certificate(&bound.exact, document_limits, cancel).map_err(map)?;
+        read_probability_certificate(&bound.exact, document_limits, exec).map_err(map)?;
     if document.identity != witness.item {
         return Err(Error::Refused);
     }
@@ -72,7 +71,7 @@ pub(in crate::probability_certificate) fn replay(
     {
         return Err(Error::Refused);
     }
-    let route = admission::certificate_route(system, &timed, claim, document_limits, cancel)
+    let route = admission::certificate_route(system, &timed, claim, document_limits, exec)
         .map_err(map)?;
     let scale = certificate_scale(system, &timed, claim, route).map_err(map)?;
     let objective = document.timed.as_ref().ok_or(Error::Refused)?;
@@ -106,11 +105,10 @@ pub(in crate::probability_certificate) fn replay(
     {
         return Err(Error::Refused);
     }
-    let mut meter = document_limits.accounting_meter_in_scope(cancel, work);
     let mut storage = 0;
     let mut offered = Vec::new();
     for (key, choice) in document.policy.as_ref().ok_or(Error::Refused)? {
-        charge_work(&mut meter, cancel, 1).map_err(map)?;
+        poll(exec).map_err(map)?;
         reserve_storage(
             &mut storage,
             key.as_bytes().len().saturating_add(std::mem::size_of::<(
@@ -122,7 +120,7 @@ pub(in crate::probability_certificate) fn replay(
         .map_err(map)?;
         offered.push((
             key.clone(),
-            read_scheduler_choice(choice, document_limits, cancel, (&mut meter, &mut storage))
+            read_scheduler_choice(choice, document_limits, exec, &mut storage)
                 .map_err(map)?,
         ));
     }
@@ -140,8 +138,7 @@ pub(in crate::probability_certificate) fn replay(
             scale,
             relation: ValueRelation::Lower(super::super::super::CertificateRole::Counterpart),
             limits: document_limits,
-            cancel,
-            meter: &mut meter,
+            exec,
             storage: &mut storage,
         },
     )
@@ -163,7 +160,7 @@ pub(in crate::probability_certificate) fn replay(
     if accepted.value() <= &threshold {
         return Ok(Replay::Parity);
     }
-    charge_work(&mut meter, cancel, 1).map_err(map)?;
+    poll(exec).map_err(map)?;
     reserve_storage(
         &mut storage,
         bytes
@@ -190,7 +187,7 @@ pub(in crate::probability_certificate) fn replay(
     };
     #[cfg(feature = "test-support")]
     observe(super::super::super::ProbabilityWitnessSemanticPhase::SubsystemFinalPoll);
-    poll(cancel).map_err(map)?;
+    poll(exec).map_err(map)?;
     Ok(Replay::Reproduced(Box::new(
         super::super::super::ReproducedProbabilityWitness::reproduced(retained, one()),
     )))
@@ -234,11 +231,10 @@ fn verify(
         scale,
         relation,
         limits,
-        cancel,
-        meter,
+        exec,
         storage,
     } = cx;
-    let (route, scale, relation, limits, cancel) = (*route, *scale, *relation, *limits, *cancel);
+    let (route, scale, relation, limits, exec) = (*route, *scale, *relation, *limits, *exec);
     let Some((bound @ Bound::AtMost(_), predicate)) = mean_time_query(claim) else {
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     };
@@ -285,8 +281,7 @@ fn verify(
         scale,
         route,
         limits,
-        cancel,
-        meter,
+        exec,
         storage,
         None,
         false,
@@ -294,8 +289,8 @@ fn verify(
     let initial = graph.initial.clone();
     let mut policy = Policy::new();
     for (key, bytes) in offered {
-        charge_work(meter, cancel, 1)?;
-        let entry = read_scheduler_choice(bytes, limits, cancel, (meter, storage))?;
+        poll(exec)?;
+        let entry = read_scheduler_choice(bytes, limits, exec, storage)?;
         let alternatives = match entry {
             ProbabilisticSchedulerChoice::Deterministic(action) => vec![(action, one())],
             ProbabilisticSchedulerChoice::Randomized(alternatives) => alternatives,
@@ -306,7 +301,7 @@ fn verify(
             .ok_or(ProbabilityDocumentError::MalformedMember("policy"))?;
         let mut resolved = Vec::new();
         for (action, weight) in alternatives {
-            charge_work(meter, cancel, 1)?;
+            poll(exec)?;
             let index = aliases
                 .iter()
                 .position(|aliases| aliases.contains(&action))
@@ -326,7 +321,7 @@ fn verify(
             return Err(ProbabilityDocumentError::MalformedMember("policy"));
         }
     }
-    let reachable = reachable_policy(&graph, &policy, limits, cancel, meter, storage)?;
+    let reachable = reachable_policy(&graph, &policy, limits, exec, storage)?;
     if policy.len() != reachable.len() {
         return Err(ProbabilityDocumentError::MalformedMember("policy"));
     }
@@ -335,11 +330,11 @@ fn verify(
         &costs,
         &policy,
         &reachable,
-        (limits, cancel, meter, storage),
+        (limits, exec, storage),
     )?;
     let mut values = BTreeMap::new();
     for row in &document.values {
-        charge_work(meter, cancel, 1)?;
+        poll(exec)?;
         check_scalar(&row.value, limits)?;
         if row.value < zero() {
             return Err(ProbabilityDocumentError::MalformedMember("values"));
@@ -356,7 +351,7 @@ fn verify(
     }
     let mut ranks = BTreeMap::new();
     for (key, rank) in &document.ranking {
-        charge_work(meter, cancel, 1)?;
+        poll(exec)?;
         reserve_storage(
             storage,
             key.as_bytes()
@@ -406,7 +401,7 @@ fn verify(
         pending.push_back(initial.clone());
     }
     while let Some(key) = pending.pop_front() {
-        charge_work(meter, cancel, 1)?;
+        poll(exec)?;
         let state = graph
             .states
             .get(&key)
@@ -442,7 +437,7 @@ fn verify(
                 return Err(ProbabilityDocumentError::Malformed);
             }
             for ((edge, cost), goal) in choice.iter().zip(edge_costs).zip(goals) {
-                charge_work(meter, cancel, 1)?;
+                poll(exec)?;
                 if edge.probability <= zero() {
                     continue;
                 }
@@ -471,23 +466,19 @@ fn verify(
                 progress |= next_rank < *rank;
                 let probability = arithmetic(
                     filament_exact::RationalArithmetic::Multiply(weight, &edge.probability),
-                    meter,
-                    cancel,
+                    exec,
                 )?;
                 let step = arithmetic(
                     filament_exact::RationalArithmetic::Add(cost, &next),
-                    meter,
-                    cancel,
+                    exec,
                 )?;
                 let term = arithmetic(
                     filament_exact::RationalArithmetic::Multiply(&probability, &step),
-                    meter,
-                    cancel,
+                    exec,
                 )?;
                 sum = arithmetic(
                     filament_exact::RationalArithmetic::Add(&sum, &term),
-                    meter,
-                    cancel,
+                    exec,
                 )?;
                 check_scalar(&sum, limits)?;
             }
@@ -520,7 +511,7 @@ fn verify(
         .get(&initial)
         .ok_or(ProbabilityDocumentError::MalformedMember("values"))?
         .clone();
-    poll(cancel)?;
+    poll(exec)?;
     Ok((
         ExactProbabilityCertificateCheck::Accepted(Box::new(ExactProbabilityAcceptance {
             initial_values: None,
@@ -542,14 +533,13 @@ fn reachable_policy(
     graph: &CheckerGraph,
     policy: &Policy,
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    exec: &Exec<'_>,
     storage: &mut u64,
 ) -> Result<BTreeSet<ProbabilityProductKey>, ProbabilityDocumentError> {
     let mut reached = BTreeSet::new();
     let mut pending = VecDeque::from([graph.initial.clone()]);
     while let Some(key) = pending.pop_front() {
-        charge_work(meter, cancel, 1)?;
+        poll(exec)?;
         if reached.contains(&key) {
             continue;
         }
@@ -566,7 +556,7 @@ fn reachable_policy(
                 .get(*index)
                 .ok_or(ProbabilityDocumentError::Malformed)?
             {
-                charge_work(meter, cancel, 1)?;
+                poll(exec)?;
                 if edge.probability > zero() {
                     reserve_storage(
                         storage,
@@ -598,14 +588,13 @@ fn recurrent_progress(
     costs: &RegionPolicyWeights,
     policy: &Policy,
     reached: &BTreeSet<ProbabilityProductKey>,
-    accounting: (
+    stage: (
         ProbabilityDocumentLimits,
-        &Cancel,
-        &mut filament_exact::Meter,
+        &Exec<'_>,
         &mut u64,
     ),
 ) -> Result<(), ProbabilityDocumentError> {
-    let (limits, cancel, meter, storage) = accounting;
+    let (limits, exec, storage) = stage;
     reserve_storage(
         storage,
         reached.len().saturating_mul(
@@ -617,7 +606,7 @@ fn recurrent_progress(
     let mut edges = vec![Vec::new(); keys.len()];
     let mut reverse = vec![Vec::new(); keys.len()];
     for (from, key) in keys.iter().enumerate() {
-        charge_work(meter, cancel, 1)?;
+        poll(exec)?;
         let state = graph
             .states
             .get(*key)
@@ -627,7 +616,7 @@ fn recurrent_progress(
             .ok_or(ProbabilityDocumentError::MalformedMember("policy"))?
         {
             for edge in &state.choices[*choice] {
-                charge_work(meter, cancel, 1)?;
+                poll(exec)?;
                 if edge.probability <= zero() {
                     continue;
                 }
@@ -653,7 +642,7 @@ fn recurrent_progress(
     )?;
     let (_, components, closed) =
         super::super::super::bottom_components(&edges, &reverse, &mut |_| {
-            charge_work(meter, cancel, 1)
+            poll(exec)
         })?;
     for (members, closed) in components.iter().zip(closed) {
         if !closed {
@@ -664,7 +653,7 @@ fn recurrent_progress(
         for at in members {
             let key = keys[*at];
             for (choice, _) in &policy[key] {
-                charge_work(meter, cancel, 1)?;
+                poll(exec)?;
                 observation |= graph.scheduler_actions[key][*choice].iter().any(|action| {
                     matches!(
                         action,

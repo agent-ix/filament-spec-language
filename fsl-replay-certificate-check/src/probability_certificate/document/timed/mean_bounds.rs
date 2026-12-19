@@ -9,8 +9,7 @@ pub(super) struct Context<'a> {
     pub(super) scale: u64,
     pub(super) relation: super::super::super::ValueRelation,
     pub(super) limits: ProbabilityDocumentLimits,
-    pub(super) cancel: &'a Cancel,
-    pub(super) meter: &'a mut filament_exact::Meter,
+    pub(super) exec: &'a Exec<'a>,
     pub(super) storage: &'a mut u64,
 }
 
@@ -28,11 +27,10 @@ pub(super) fn check(
         scale,
         relation,
         limits,
-        cancel,
-        meter,
+        exec,
         storage,
     } = cx;
-    let (route, scale, relation, limits, cancel) = (*route, *scale, *relation, *limits, *cancel);
+    let (route, scale, relation, limits, exec) = (*route, *scale, *relation, *limits, *exec);
     let Some((bound, predicate)) = mean_time_query(claim) else {
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     };
@@ -58,7 +56,7 @@ pub(super) fn check(
     }
     let mut values = BTreeMap::new();
     for row in &document.values {
-        charge_work(meter, cancel, 1)?;
+        poll(exec)?;
         check_scalar(&row.value, limits)?;
         if row.value < zero() {
             return Err(ProbabilityDocumentError::Malformed);
@@ -72,7 +70,7 @@ pub(super) fn check(
     }
     let mut named = BTreeSet::new();
     for key in values.keys() {
-        charge_work(meter, cancel, 1)?;
+        poll(exec)?;
         reserve_storage(
             storage,
             key.as_bytes()
@@ -99,8 +97,7 @@ pub(super) fn check(
         scale,
         route,
         limits,
-        cancel,
-        meter,
+        exec,
         storage,
         Some(&named),
         true,
@@ -138,7 +135,7 @@ pub(super) fn check(
             }
             let mut sum = zero();
             for ((edge, cost), goal) in choice.iter().zip(edge_costs).zip(goals) {
-                charge_work(meter, cancel, 1)?;
+                poll(exec)?;
                 check_scalar(cost, limits)?;
                 let next = if *goal {
                     zero()
@@ -147,18 +144,15 @@ pub(super) fn check(
                 };
                 let step = arithmetic(
                     filament_exact::RationalArithmetic::Add(cost, &next),
-                    meter,
-                    cancel,
+                    exec,
                 )?;
                 let weighted = arithmetic(
                     filament_exact::RationalArithmetic::Multiply(&edge.probability, &step),
-                    meter,
-                    cancel,
+                    exec,
                 )?;
                 sum = arithmetic(
                     filament_exact::RationalArithmetic::Add(&sum, &weighted),
-                    meter,
-                    cancel,
+                    exec,
                 )?;
                 check_scalar(&sum, limits)?;
             }
@@ -184,7 +178,7 @@ pub(super) fn check(
             graph.initial,
         ));
     }
-    poll(cancel)?;
+    poll(exec)?;
     Ok(ExactProbabilityCertificateCheck::Accepted(
         Box::new(ExactProbabilityAcceptance {
             initial_values: None,

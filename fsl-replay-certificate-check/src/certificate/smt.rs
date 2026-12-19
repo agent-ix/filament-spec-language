@@ -22,9 +22,9 @@
 //!    `Unencodable` at a refused part that precedes it.
 //!
 //! Every byte of a carried query and proof and of an expected query is
-//! charged to `max_certificate_bytes`, and every command and premise or
+//! counted against `max_certificate_bytes`, and every command and premise or
 //! discharge entry to `max_certificate_edges`, before the work it pays for;
-//! the `Cancel` handle is polled at every charge.
+//! the route's cancellation is polled at every count.
 
 use std::cell::Cell;
 
@@ -35,9 +35,10 @@ use independent_query::{encode_refinement_query, encode_smt_query};
 use filament_checked::model::temporal::Activation;
 use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_checked::model::temporal::TemporalProfile;
-use filament_exact::{Cancel, NodeKey};
+use filament_exact::NodeKey;
 use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::model_subject::ModelSubject;
+use fsl_foundation::exec::Exec;
 use fsl_eval::smt::{
     RefinementCertificateRequest, RefinementQueryKind, SmtEncodingRefusal, SmtItem, SmtQueryKind,
 };
@@ -186,28 +187,22 @@ fn reject(rule: CertificateRule, at: CertificateLocus) -> Halt {
     Halt::Rejected(CertificateRejection { rule, at })
 }
 
-/// The two certificate budgets and the cancellation handle.
+/// The two certificate budgets and the route's execution context.
 struct Budget<'c> {
     limits: CertificateCheckLimits,
     bytes: Cell<u64>,
     edges: Cell<u64>,
-    cancel: &'c Cancel,
+    exec: &'c Exec<'c>,
 }
 
 impl Budget<'_> {
     fn poll(&self) -> Result<(), Halt> {
-        if self.cancel.poll() {
-            let Some(source) = self.cancel.cause() else {
-                return Err(proof_fault("a cancelled handle has a cause"));
-            };
-            return Err(Halt::Check(SmtProofCheck::Stopped(
-                IncompleteCause::Cancelled { source },
-            )));
-        }
-        Ok(())
+        self.exec.poll().map_err(|record| {
+            Halt::Check(SmtProofCheck::Stopped(IncompleteCause::Stopped(record)))
+        })
     }
 
-    fn charge(
+    fn admit(
         &self,
         counter: &Cell<u64>,
         limit: ModelCheckLimit,
@@ -230,7 +225,7 @@ impl Budget<'_> {
     }
 
     fn bytes(&self, count: usize) -> Result<(), Halt> {
-        self.charge(
+        self.admit(
             &self.bytes,
             ModelCheckLimit::CertificateMaxBytes,
             self.limits.max_certificate_bytes,
@@ -239,7 +234,7 @@ impl Budget<'_> {
     }
 
     fn edges(&self, count: u64) -> Result<(), Halt> {
-        self.charge(
+        self.admit(
             &self.edges,
             ModelCheckLimit::CertificateMaxEdges,
             self.limits.max_certificate_edges,
@@ -320,13 +315,13 @@ pub fn check_refinement_smt_proof(
     request: &RefinementSmtRequest<'_>,
     certificate: &RefinementSmtCertificate,
     limits: &CertificateCheckLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<SmtProofCheck, CertificateRejection> {
     let budget = Budget {
         limits: *limits,
         bytes: Cell::new(0),
         edges: Cell::new(0),
-        cancel,
+        exec,
     };
     match request.with_certificate_request(|inner| check(inner, certificate, &budget)) {
         Ok(check) => Ok(check),
@@ -345,13 +340,13 @@ pub fn check_smt_proof(
     basis: &SmtProofBasis,
     certificate: &SmtProofCertificate,
     limits: &CertificateCheckLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<SmtProofCheck, CertificateRejection> {
     let budget = Budget {
         limits: *limits,
         bytes: Cell::new(0),
         edges: Cell::new(0),
-        cancel,
+        exec,
     };
     match check_temporal(request, basis, certificate, &budget) {
         Ok(check) => Ok(check),

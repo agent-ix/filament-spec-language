@@ -10,7 +10,8 @@ use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_semantic_value::checking::CheckMode;
 
 use filament_checked::key::DeclarationKey;
-use filament_exact::{Meter, ObjectId, ObjectReference, ScalarLimits, Value};
+use filament_exact::{ObjectId, ObjectReference, Value, ValueLimits};
+use fsl_foundation::exec::Exec;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters, ModelSubject};
 use fsl_eval::simulation::model::{
@@ -478,7 +479,7 @@ pub(crate) fn universe(keys: &[&str]) -> Vec<PopulationUniverse> {
     }]
 }
 
-pub(crate) const UNLIMITED: ScalarLimits = ScalarLimits {
+pub(crate) const UNLIMITED: ValueLimits = ValueLimits {
     integer_bits: 1 << 20,
     decimal_digits: 1 << 20,
     scale_expansion: 1 << 20,
@@ -487,12 +488,9 @@ pub(crate) const UNLIMITED: ScalarLimits = ScalarLimits {
     normalized_scalars: 1 << 20,
     unit_edges: 1 << 20,
     value_occurrences: 1 << 20,
-    work_units: 1 << 30,
-    result_units: 1 << 30,
-    projection_bytes: 1 << 30,
 };
 
-pub(crate) const ZERO: ScalarLimits = ScalarLimits {
+pub(crate) const ZERO: ValueLimits = ValueLimits {
     integer_bits: 0,
     decimal_digits: 0,
     scale_expansion: 0,
@@ -501,9 +499,6 @@ pub(crate) const ZERO: ScalarLimits = ScalarLimits {
     normalized_scalars: 0,
     unit_edges: 0,
     value_occurrences: 0,
-    work_units: 0,
-    result_units: 0,
-    projection_bytes: 0,
 };
 
 /// The subject over `package` from `initial` with universe `keys`.
@@ -512,7 +507,6 @@ pub(crate) fn subject<'a>(
     documents: &'a ModelDocuments,
     initial: Vec<DocumentRef>,
     keys: &[&str],
-    meter: ScalarLimits,
 ) -> ModelSubject<'a> {
     ModelSubject {
         simulation: ModelSimulationRequest {
@@ -527,7 +521,6 @@ pub(crate) fn subject<'a>(
                 expansion: ExpansionLimits {
                     max_candidates: 1_000_000,
                 },
-                meter,
                 emit: fsl_package::EmitLimits::fixture(),
             },
         },
@@ -585,7 +578,7 @@ impl ModelLetters for Letters {
         _atom: filament_checked::model::temporal::FormulaNodeId,
         instance: &ModelInstance,
         state: &ModelSimState,
-        _meter: &mut Meter,
+        _exec: &Exec<'_>,
     ) -> Result<AtomReading, AtomStop> {
         Ok(match (self.atom)(value(state, &instance.key)) {
             Some(true) => AtomReading::True,

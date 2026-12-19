@@ -17,7 +17,7 @@ fn native_general_analysis_input_certifies_the_carried_package_claim() {
     assert_eq!(source_proof["objective"]["timed"]["scale"], "2");
     let caller_cancel = filament_exact::Cancel::new();
     let original = world.request();
-    assert_eq!(original.limits.meter, timed_world::METER);
+    assert_eq!(original.limits.meter, timed_world::VALUE_LIMITS);
     let emission = fsl_package::emit(
         &world.package,
         &fsl_package::EmitRequest::new(EmitLimits::fixture()).through_original_operation(),

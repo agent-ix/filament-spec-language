@@ -89,7 +89,7 @@ impl ClaimEval {
         claim: &CheckedHybridClaim,
         n: usize,
     ) -> Result<Self, Stop> {
-        let mut converter = Converter::new(&mut machine.expander, &mut machine.scratch);
+        let mut converter = Converter::new(&mut machine.expander, machine.work);
         let (formula, _) = converter.convert(&claim.formula)?;
         let raw_atoms = converter.into_atoms();
         let kinds: Vec<ResultKind> = claim

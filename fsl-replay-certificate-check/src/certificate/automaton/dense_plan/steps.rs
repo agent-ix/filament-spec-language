@@ -40,7 +40,7 @@ struct Branch {
 }
 
 impl Program {
-    pub(super) fn initial(&self, owner: &mut PlanZones<'_, '_>) -> Result<Control, Stop> {
+    pub(super) fn initial(&self, owner: &mut PlanZones<'_, '_, '_>) -> Result<Control, Stop> {
         let mut live = Vec::new();
         owner.reserve(&mut live, self.expressions.len())?;
         live.resize_with(self.expressions.len(), Vec::new);
@@ -56,7 +56,7 @@ impl Program {
 impl IdleNegation for Program {
     type State = Control;
 
-    fn copy_state(&self, source: &Control, owner: &mut PlanZones<'_, '_>) -> Result<Control, Stop> {
+    fn copy_state(&self, source: &Control, owner: &mut PlanZones<'_, '_, '_>) -> Result<Control, Stop> {
         source.copy(owner)
     }
 
@@ -72,7 +72,7 @@ impl IdleNegation for Program {
         state.marks[set]
     }
 
-    fn completed_witness(&self, state: &Control, owner: &mut PlanZones<'_, '_>) -> Result<bool, Stop> {
+    fn completed_witness(&self, state: &Control, owner: &mut PlanZones<'_, '_, '_>) -> Result<bool, Stop> {
         if !state.started || (self.each && !state.chosen) {
             return Ok(false);
         }
@@ -89,7 +89,7 @@ impl IdleNegation for Program {
         &mut self,
         state: &Control,
         letter: Letter,
-        owner: &mut PlanZones<'_, '_>,
+        owner: &mut PlanZones<'_, '_, '_>,
     ) -> Result<Vec<Edge<Control>>, Stop> {
         let origin = !state.started;
         let mut branch = Branch {
@@ -169,28 +169,28 @@ impl IdleNegation for Program {
     }
 }
 
-fn filled<T: Copy>(owner: &mut PlanZones<'_, '_>, length: usize, value: T) -> Result<Vec<T>, Stop> {
+fn filled<T: Copy>(owner: &mut PlanZones<'_, '_, '_>, length: usize, value: T) -> Result<Vec<T>, Stop> {
     let mut values = Vec::new();
     owner.reserve(&mut values, length)?;
     values.resize(length, value);
     Ok(values)
 }
 
-fn copy<T: Copy>(owner: &mut PlanZones<'_, '_>, values: &[T]) -> Result<Vec<T>, Stop> {
+fn copy<T: Copy>(owner: &mut PlanZones<'_, '_, '_>, values: &[T]) -> Result<Vec<T>, Stop> {
     let mut result = Vec::new();
     owner.reserve(&mut result, values.len())?;
     result.extend_from_slice(values);
     Ok(result)
 }
 
-fn append<T>(owner: &mut PlanZones<'_, '_>, values: &mut Vec<T>, value: T) -> Result<(), Stop> {
+fn append<T>(owner: &mut PlanZones<'_, '_, '_>, values: &mut Vec<T>, value: T) -> Result<(), Stop> {
     owner.reserve(values, 1)?;
     values.push(value);
     Ok(())
 }
 
 impl Control {
-    fn copy(&self, owner: &mut PlanZones<'_, '_>) -> Result<Self, Stop> {
+    fn copy(&self, owner: &mut PlanZones<'_, '_, '_>) -> Result<Self, Stop> {
         let mut live = Vec::new();
         owner.reserve(&mut live, self.live.len())?;
         for slots in &self.live {
@@ -206,7 +206,7 @@ impl Control {
 }
 
 impl Branch {
-    fn copy(&self, owner: &mut PlanZones<'_, '_>) -> Result<Self, Stop> {
+    fn copy(&self, owner: &mut PlanZones<'_, '_, '_>) -> Result<Self, Stop> {
         let mut tests = Vec::new();
         owner.reserve(&mut tests, self.tests.len())?;
         for test in &self.tests {
@@ -242,7 +242,7 @@ impl Branch {
         id.map_or(value, |id| self.require(id, value))
     }
 
-    fn reset(&mut self, owner: &mut PlanZones<'_, '_>, clock: usize) -> Result<(), Stop> {
+    fn reset(&mut self, owner: &mut PlanZones<'_, '_, '_>, clock: usize) -> Result<(), Stop> {
         if clock != 0 && !self.resets.contains(&clock) {
             append(owner, &mut self.resets, clock)?;
         }
@@ -260,7 +260,7 @@ impl Branch {
 
 impl Test {
     fn owned(
-        owner: &PlanZones<'_, '_>,
+        owner: &PlanZones<'_, '_, '_>,
         left: usize,
         right: usize,
         bound: &Integer,
@@ -278,7 +278,7 @@ impl Test {
 /// Split an exact bound and its logical complement. A clock reset in the
 /// current transition is read at age zero by a newly started obligation.
 fn split(
-    owner: &mut PlanZones<'_, '_>,
+    owner: &mut PlanZones<'_, '_, '_>,
     mut branch: Branch,
     left: usize,
     right: usize,
@@ -318,7 +318,7 @@ enum WindowPosition {
 }
 
 fn window(
-    owner: &mut PlanZones<'_, '_>,
+    owner: &mut PlanZones<'_, '_, '_>,
     branch: Branch,
     layout: &TimedWindow,
     slot: usize,
@@ -364,7 +364,7 @@ fn invalid() -> Stop {
 }
 
 fn open(
-    owner: &mut PlanZones<'_, '_>,
+    owner: &mut PlanZones<'_, '_, '_>,
     branch: &mut Branch,
     id: Occurrence,
     layout: &TimedWindow,
@@ -385,7 +385,7 @@ fn retire(branch: &mut Branch, id: Occurrence, slot: usize) {
 }
 
 fn past(
-    owner: &mut PlanZones<'_, '_>,
+    owner: &mut PlanZones<'_, '_, '_>,
     mut branch: Branch,
     id: Occurrence,
     layout: &TimedWindow,
@@ -456,7 +456,7 @@ fn past(
 /// Introduce a fresh window or merge into the last union block exactly when
 /// the translated intervals cover their meeting point.
 fn merge_union(
-    owner: &mut PlanZones<'_, '_>,
+    owner: &mut PlanZones<'_, '_, '_>,
     mut branch: Branch,
     id: Occurrence,
     layout: &TimedWindow,
@@ -484,7 +484,7 @@ fn merge_union(
 }
 
 fn advance(
-    owner: &mut PlanZones<'_, '_>,
+    owner: &mut PlanZones<'_, '_, '_>,
     mut branch: Branch,
     id: Occurrence,
     expression: &Formula,

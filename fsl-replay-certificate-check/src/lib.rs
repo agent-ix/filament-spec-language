@@ -127,7 +127,7 @@ use hybrid_replay::CertificateRefusal as HybridCertificateRefusal;
 use identity::DefinitionSourceRef;
 use limits::model_check_limits::{ExactProbLimits, ModelCheckLimits};
 use limits::spine_limits::StageLimits;
-use limits::{AccountingLimits, CertificateCheckLimits};
+use limits::CertificateCheckLimits;
 use model_check::refinement_replay::ProtocolAssumptionReplaySettlement;
 #[cfg(test)]
 use model_check::refinement_replay::RefinementReplayRequest;

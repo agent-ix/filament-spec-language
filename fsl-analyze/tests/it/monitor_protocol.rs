@@ -33,4 +33,3 @@ pub(crate) mod published_fspec;
 mod recording_population;
 mod stack_safe_monitor;
 
-use fsl_replay::spine::default_accounting as units_default_accounting;

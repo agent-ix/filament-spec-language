@@ -16,8 +16,7 @@ fn replay_first_undefined_race(
     steps: &[ProbabilityWitnessStep],
     exact_limits: &ExactProbLimits,
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    exec: &Exec<'_>,
     storage: &mut u64,
 ) -> Result<bool, ProbabilityWitnessError> {
     let unknown = || {
@@ -28,11 +27,10 @@ fn replay_first_undefined_race(
     let mut fire_elapsed = rational(0);
     let mut selected = None;
     for (position, step) in steps.iter().enumerate() {
-        bounded::visit(meter, cancel)?;
+        bounded::visit(exec)?;
         fire_elapsed = bounded::arithmetic(
             filament_exact::RationalArithmetic::Add(&fire_elapsed, &step.elapsed),
-            meter,
-            cancel,
+            exec,
         )?;
         check_bits(&fire_elapsed, exact_limits.max_rational_bits)?;
         if let Some(action) = step.action.as_ref() {
@@ -56,8 +54,7 @@ fn replay_first_undefined_race(
         &fire_elapsed,
         selected,
         limits,
-        cancel,
-        meter,
+        exec,
         storage,
     )
     .map_err(ProbabilityWitnessError::from)
@@ -80,8 +77,7 @@ pub(super) fn replay(
     claim: &CheckedProbabilisticClaim,
     witness: &ProbabilityUndefinedWitness,
     limits: &ExactProbLimits,
-    cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
+    exec: &Exec<'_>,
 ) -> Result<ProbabilityWitnessReplay, ProbabilityWitnessError> {
     let evidence = &witness.path;
     let [path] = evidence.paths.as_slice() else {
@@ -99,7 +95,7 @@ pub(super) fn replay(
         // for them.
         return Ok(
             match super::super::document::replay_window_undefined(
-                system, claim, witness, limits, cancel, work,
+                system, claim, witness, limits, exec,
             )? {
                 Some(mass) => {
                     ProbabilityWitnessReplay::Reproduced(Box::new(ReproducedProbabilityWitness {
@@ -114,12 +110,6 @@ pub(super) fn replay(
     }
     let timed = TimedSystem::for_subject(system, claim.subject())
         .map_err(|_| ExactProbabilityGraphError::UnsupportedClaimForm)?;
-    let mut meter = work
-        .map_or_else(
-            || filament_exact::Meter::new(system.meter_limits()),
-            |scope| scope.meter(),
-        )
-        .with_cancel(cancel.clone());
     let mut storage = 0;
     let workload = claim_workload(system, claim)?;
     let binding = claim_binding(system, claim)?;
@@ -128,7 +118,7 @@ pub(super) fn replay(
     }
     let activation = activation_instance(system, claim, evidence.instance.as_ref())?;
     let deterministic = deterministic_scheduler_rows(&evidence.scheduler)?;
-    let scheduler = step::scheduler(&deterministic, limits, &mut meter, &mut storage, cancel)?;
+    let scheduler = step::scheduler(&deterministic, limits, &mut storage, exec)?;
     let initial = timed.initial()?;
     let [current] = initial.as_slice() else {
         return Err(ExactProbabilityGraphError::UnsupportedInitial.into());
@@ -148,7 +138,7 @@ pub(super) fn replay(
             from,
             until,
             binding.as_ref().map(|binding| &binding.reference),
-            cancel,
+            exec,
         )? {
             update_elapsed_phase(
                 elapsed_phase
@@ -171,7 +161,7 @@ pub(super) fn replay(
         return Err(ProbabilityWitnessError::Refused);
     }
     if fsl_semantics::check::claim_bounded_measure(claim) && elapsed_quantile.is_none() {
-        match replay_measure_control(system, claim, witness, limits, cancel, work)? {
+        match replay_measure_control(system, claim, witness, limits, exec)? {
             ProbabilityWitnessReplay::Reproduced(_) => {}
             replay => {
                 return Ok(replay);
@@ -184,7 +174,7 @@ pub(super) fn replay(
         activation,
         binding.as_ref().map(|binding| &binding.reference),
         current.discrete(),
-        cancel,
+        exec,
     )?;
     let mut activated = matches!(guard, PredicateReading::True);
     if !key_matches_timed_state(
@@ -214,9 +204,8 @@ pub(super) fn replay(
             binding.as_ref().map(|binding| &binding.reference),
             &path.steps,
             limits,
-            ProbabilityDocumentLimits::for_exact(limits, system.meter_limits()),
-            cancel,
-            &mut meter,
+            ProbabilityDocumentLimits::for_exact(limits),
+            exec,
             &mut storage,
         )? {
             return Ok(ProbabilityWitnessReplay::Parity);
@@ -237,7 +226,7 @@ pub(super) fn replay(
         limits,
     )?;
     for (position, supplied) in path.steps.iter().enumerate() {
-        bounded::visit(&mut meter, cancel)?;
+        bounded::visit(exec)?;
         // An undefined activation guard read is a stop locus (FR-875-AC-9): a
         // run does not continue past it.
         if matches!(guard, PredicateReading::Undefined { .. }) {
@@ -261,7 +250,7 @@ pub(super) fn replay(
                         &current,
                         supplied,
                         &supplied.elapsed,
-                        cancel,
+                        exec,
                     )? => {}
                 None => return Err(ProbabilityWitnessError::Refused),
             }
@@ -286,7 +275,7 @@ pub(super) fn replay(
                     total: &elapsed_total,
                     measure_phase: elapsed_phase.as_deref(),
                 },
-                cancel,
+                exec,
             )?
         {
             return Ok(ProbabilityWitnessReplay::Parity);
@@ -297,8 +286,7 @@ pub(super) fn replay(
             .ok_or_else(|| ProbabilityWitnessError::Refused)?;
         elapsed_total = bounded::arithmetic(
             filament_exact::RationalArithmetic::Add(&elapsed_total, &supplied.elapsed),
-            &mut meter,
-            cancel,
+            exec,
         )?;
         check_bits(&elapsed_total, limits.max_rational_bits)?;
         if let (Some(phase), Some((_, _, window))) = (elapsed_phase.as_mut(), elapsed_quantile) {
@@ -338,16 +326,15 @@ pub(super) fn replay(
                 workload,
                 &untimed_step,
                 limits,
-                &mut meter,
                 &mut storage,
                 &mut edges,
-                cancel,
+                exec,
                 if timed_tie {
                     step::ActionRefusal::TimedDueEpisode
                 } else {
                     step::ActionRefusal::UnsupportedDraw
                 },
-                |_, _, _, _| Ok(Some(())),
+                |_, _, _| Ok(Some(())),
             );
             let (probability, post, ()) = replayed?;
             if probability <= rational(0) || !same_model_state(system, &post, &supplied.post)? {
@@ -382,7 +369,7 @@ pub(super) fn replay(
                 activation,
                 binding.as_ref().map(|binding| &binding.reference),
                 current.discrete(),
-                cancel,
+                exec,
             )?;
             activated = matches!(guard, PredicateReading::True);
         }
@@ -397,7 +384,7 @@ pub(super) fn replay(
                 from,
                 until,
                 binding.as_ref().map(|binding| &binding.reference),
-                cancel,
+                exec,
             )? {
                 update_elapsed_phase(
                     elapsed_phase
@@ -438,8 +425,7 @@ pub(super) fn replay(
         }
         mass = bounded::arithmetic(
             filament_exact::RationalArithmetic::Multiply(&mass, &probability),
-            &mut meter,
-            cancel,
+            exec,
         )?;
         check_bits(&mass, limits.max_rational_bits)?;
     }
@@ -489,7 +475,7 @@ pub(super) fn replay(
                 measure_started_at: measure_started_at.as_ref(),
             },
         )?
-        || !locus_matches(&timed, claim, &current, witness, &guard, cancel)?
+        || !locus_matches(&timed, claim, &current, witness, &guard, exec)?
         || !final_control_undecided(claim, witness, &elapsed_total, elapsed_phase.as_deref())?
         || witness
             .evaluation
@@ -505,7 +491,7 @@ pub(super) fn replay(
     }
     bounded::retain(raw.len(), &mut storage, limits)?;
     check_bits(&mass, limits.max_rational_bits)?;
-    poll_cancel(cancel)?;
+    poll_cancel(exec)?;
     Ok(ProbabilityWitnessReplay::Reproduced(Box::new(
         ReproducedProbabilityWitness {
             evidence: evidence.clone(),
@@ -525,7 +511,7 @@ fn unique_deterministic_due_winner(
     state: &TimedState,
     supplied: &ProbabilityWitnessStep,
     elapsed: &Rational,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<bool, ProbabilityWitnessError> {
     let Some(action) = supplied.action.as_ref() else {
         return Ok(false);
@@ -539,7 +525,7 @@ fn unique_deterministic_due_winner(
     if &selected != choice {
         return Ok(false);
     }
-    let actions = match timed.actions_with_cancel(state.discrete(), cancel) {
+    let actions = match timed.actions_with_cancel(state.discrete(), exec.bounds().cancel()) {
         Ok(Ok(actions)) => actions,
         _ => return Ok(false),
     };
@@ -644,7 +630,7 @@ fn activation_reading(
     instance: Option<&filament_exact::ObjectReference>,
     over: Option<&filament_exact::ObjectReference>,
     state: &fsl_eval::simulation::model::ModelSimState,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<PredicateReading, ProbabilityWitnessError> {
     let (Some(instance), Some(guard)) = (instance, claim.activation().guard()) else {
         return Ok(PredicateReading::True);
@@ -657,7 +643,7 @@ fn activation_reading(
                 over,
                 vec![filament_exact::Value::Reference(instance.clone())],
             )],
-            cancel,
+            exec.bounds().cancel(),
         )
         .map_err(|_| ProbabilityWitnessError::Refused)?;
     match (readings.pop(), readings.is_empty()) {
@@ -778,7 +764,7 @@ fn locus_matches(
     state: &TimedState,
     witness: &ProbabilityUndefinedWitness,
     guard: &PredicateReading,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<bool, ProbabilityWitnessError> {
     stop_locus(
         guard,
@@ -787,7 +773,7 @@ fn locus_matches(
             crate::UndefinedLocus::Activation
         ),
         &witness.evaluation.cause,
-        || undefined_read_matches(timed, claim, state, witness, cancel),
+        || undefined_read_matches(timed, claim, state, witness, exec),
     )
 }
 
@@ -838,8 +824,7 @@ fn replay_measure_control(
     claim: &CheckedProbabilisticClaim,
     witness: &ProbabilityUndefinedWitness,
     limits: &ExactProbLimits,
-    cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
+    exec: &Exec<'_>,
 ) -> Result<ProbabilityWitnessReplay, ProbabilityWitnessError> {
     let mut untimed = witness.clone();
     untimed.path.initial_key =
@@ -863,7 +848,7 @@ fn replay_measure_control(
         .unwrap_or(&witness.path.initial);
     untimed.product_state = untimed_key(system, &witness.product_state, final_state)?;
     untimed.evaluation.site.time = None;
-    super::measure::replay_undefined(system, claim, &untimed, limits, cancel, work)
+    super::measure::replay_undefined(system, claim, &untimed, limits, exec)
 }
 
 fn untimed_key(
@@ -900,7 +885,7 @@ fn source_claim_undecided(
     witness: &ProbabilityUndefinedWitness,
     binding: Option<&filament_exact::ObjectReference>,
     elapsed: &Elapsed<'_>,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<bool, ProbabilityWitnessError> {
     if fsl_semantics::check::claim_bounded_measure(claim) {
         if elapsed_quantile_predicates(claim).is_none() {
@@ -925,7 +910,7 @@ fn source_claim_undecided(
                     state,
                     first.ok_or(ProbabilityWitnessError::Refused)?,
                     binding,
-                    cancel,
+                    exec,
                 )?;
                 Ok(match operator {
                     filament_checked::model::temporal::UnaryTemporal::Eventually => !holds,
@@ -939,14 +924,14 @@ fn source_claim_undecided(
                     state,
                     first.ok_or(ProbabilityWitnessError::Refused)?,
                     binding,
-                    cancel,
+                    exec,
                 )?;
                 let until = read_bool(
                     timed,
                     state,
                     second.ok_or(ProbabilityWitnessError::Refused)?,
                     binding,
-                    cancel,
+                    exec,
                 )?;
                 Ok(from && !until)
             }
@@ -956,24 +941,24 @@ fn source_claim_undecided(
         ProbForm::Reach {
             target: ReachTarget::Eventually(predicate),
             ..
-        } => !read_bool(timed, state, predicate, binding, cancel)?,
+        } => !read_bool(timed, state, predicate, binding, exec)?,
         ProbForm::Reach {
             target: ReachTarget::Always(predicate),
             ..
-        } => read_bool(timed, state, predicate, binding, cancel)?,
+        } => read_bool(timed, state, predicate, binding, exec)?,
         ProbForm::Reach {
             target: ReachTarget::Until(from, until),
             ..
         } => {
-            let holds_from = read_bool(timed, state, from, binding, cancel)?;
-            let holds_until = read_bool(timed, state, until, binding, cancel)?;
+            let holds_from = read_bool(timed, state, from, binding, exec)?;
+            let holds_until = read_bool(timed, state, until, binding, exec)?;
             holds_from && !holds_until
         }
         ProbForm::ExpectedReward { until, .. } | ProbForm::MeanTime { until, .. } => {
-            !read_bool(timed, state, until, binding, cancel)?
+            !read_bool(timed, state, until, binding, exec)?
         }
         ProbForm::LongRunFraction { predicate, .. } => {
-            let _ = read_bool(timed, state, predicate, binding, cancel)?;
+            let _ = read_bool(timed, state, predicate, binding, exec)?;
             true
         }
         _ => false,
@@ -986,9 +971,9 @@ fn read_bool(
     state: &TimedState,
     predicate: &filament_checked::model::probabilistic::CheckedPredicate,
     binding: Option<&filament_exact::ObjectReference>,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<bool, ProbabilityWitnessError> {
-    match read_predicate(timed, state, predicate, binding, cancel)? {
+    match read_predicate(timed, state, predicate, binding, exec)? {
         PredicateReading::True => Ok(true),
         PredicateReading::False => Ok(false),
         PredicateReading::Undefined { .. } => Err(ProbabilityWitnessError::Refused),
@@ -1004,10 +989,14 @@ fn read_predicate(
     state: &TimedState,
     predicate: &filament_checked::model::probabilistic::CheckedPredicate,
     binding: Option<&filament_exact::ObjectReference>,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<PredicateReading, ProbabilityWitnessError> {
     let mut readings = timed
-        .claim_readings_bound_with_cancel(state, &[(predicate, binding, Vec::new())], cancel)
+        .claim_readings_bound_with_cancel(
+            state,
+            &[(predicate, binding, Vec::new())],
+            exec.bounds().cancel(),
+        )
         .map_err(|stop| {
             ProbabilityWitnessError::Build(Box::new(crate::ExactProbBuildIssue::Expansion(stop)))
         })?;
@@ -1204,11 +1193,15 @@ fn elapsed_truths(
     from: &filament_checked::model::probabilistic::CheckedPredicate,
     until: &filament_checked::model::probabilistic::CheckedPredicate,
     binding: Option<&filament_exact::ObjectReference>,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<Option<(bool, bool)>, ProbabilityWitnessError> {
     let readings = elapsed_readings(
-        system.state_predicates_with_cancel(state, &[(from, binding), (until, binding)], cancel),
-        cancel,
+        system.state_predicates_with_cancel(
+            state,
+            &[(from, binding), (until, binding)],
+            exec.bounds().cancel(),
+        ),
+        exec,
     )?;
     match readings.as_slice() {
         [PredicateReading::True, PredicateReading::True] => Ok(Some((true, true))),
@@ -1228,9 +1221,9 @@ fn elapsed_truths(
 #[implements("FR-202-AC-24")]
 fn elapsed_readings(
     readings: Result<Vec<PredicateReading>, fsl_eval::simulation::ExpansionStop>,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<Vec<PredicateReading>, ProbabilityWitnessError> {
-    readings.map_err(|stop| cancelled_expansion(stop, cancel))
+    readings.map_err(|stop| cancelled_expansion(stop, exec))
 }
 
 #[ix_trace_rs::string_edge]
@@ -1652,7 +1645,7 @@ fn undefined_read_matches(
     claim: &CheckedProbabilisticClaim,
     state: &TimedState,
     witness: &ProbabilityUndefinedWitness,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<bool, ProbabilityWitnessError> {
     if fsl_semantics::check::claim_bounded_measure(claim)
         && elapsed_quantile_predicates(claim).is_none()
@@ -1723,7 +1716,7 @@ fn undefined_read_matches(
         state,
         predicate,
         binding.as_ref().map(|binding| &binding.reference),
-        cancel,
+        exec,
     )? {
         PredicateReading::Undefined { cause, .. } => Ok(cause == witness.evaluation.cause),
         PredicateReading::True | PredicateReading::False => Ok(false),
@@ -1758,15 +1751,16 @@ mod tests {
     #[trace("FR-202-AC-24")]
     #[test]
     fn cancelled_elapsed_predicate_read_is_a_cancellation_stop() {
-        let cancel = Cancel::new();
+        let cancel = filament_exact::Cancel::new();
         cancel.cancel(filament_exact::CancelCause::Requested);
+        let root = crate::exec_fixture::Root::with_cancel(&cancel);
+        let exec = root.exec();
         let readings = Err(fsl_eval::simulation::ExpansionStop::allocation(17));
 
         assert!(matches!(
-            elapsed_readings(readings, &cancel),
-            Err(ProbabilityWitnessError::Graph(
-                ExactProbabilityGraphError::Cancelled(filament_exact::CancelCause::Requested)
-            ))
+            elapsed_readings(readings, &exec),
+            Err(ProbabilityWitnessError::Graph(ExactProbabilityGraphError::Stopped(record)))
+                if record.cause == fsl_foundation::stop_record::StopCause::Cancelled
         ));
     }
 

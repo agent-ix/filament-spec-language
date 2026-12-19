@@ -434,10 +434,9 @@ pub(super) fn ceiling_bound(x: &ExactReal) -> Rational {
 pub(crate) trait Evaluate {
     fn at(&mut self, at: &ExactReal) -> Result<(Vec<Ev>, Vec<Poly>), HybridReplayRefusal>;
 
-    /// Charge `work` words of operand to the meter the evaluator works
-    /// under, if it has one, before a step on them is taken.
-    fn charge(&mut self, work: u64) -> Result<(), HybridReplayRefusal> {
-        let _ = work;
+    /// Take one visit of the stage the evaluator works under, if it has
+    /// one, before a step on its operands is taken.
+    fn visit(&mut self) -> Result<(), HybridReplayRefusal> {
         Ok(())
     }
 }
@@ -511,8 +510,8 @@ pub(crate) fn cells_of(
         let mut splits: Vec<ExactReal> = Vec::new();
         for decision in &decisions {
             let found =
-                decision.roots_in_by(&floor_bound(&a), &ceiling_bound(&b), &mut |work| {
-                    evaluator.charge(work)
+                decision.roots_in_by(&floor_bound(&a), &ceiling_bound(&b), &mut |_| {
+                    evaluator.visit()
                 })?;
             for root in found {
                 if root > a && root < b {

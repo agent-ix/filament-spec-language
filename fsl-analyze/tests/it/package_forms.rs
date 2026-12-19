@@ -13,8 +13,9 @@ use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use filament_checked::model::temporal::FormulaNode;
 use std::collections::BTreeMap;
 
-use filament_exact::{LimitKind, Meter, ScalarLimits, Value};
+use filament_exact::Value;
 use filament_semantic_value::value_path::ObservationIdentity;
+use fsl_analyze::test_context::TestRoot;
 use fsl_eval::value::{CheckedPackageEvaluation, HoldsAtom, HoldsBinders};
 use fsl_package::{BarePackage, BareSupply, ReadEqualityRows, ReadIdentityRows};
 
@@ -31,14 +32,14 @@ use crate::counter::{document, package_with_mode, CONTRACT};
 use filament_semantic_value::checking::CheckMode;
 
 /// FR-940-AC-32: direct source and admitted-package calls over the same
-/// payload-bearing union argument retain their semantic outcomes and ordered
-/// evaluation charge logs. The command-level run test separately verifies
-/// the public canonical argument and requirement-item boundary.
+/// payload-bearing union argument retain their semantic outcomes. The
+/// command-level run test separately verifies the public canonical argument
+/// and requirement-item boundary.
 #[trace("TC-2958", "FR-940-AC-32")]
 #[test]
-fn package_union_function_call_has_source_charge_logs() {
+fn package_union_function_call_matches_source() {
     use filament_eval::FamilyOutcome;
-    use filament_exact::{Meter, Outcome, Value};
+    use filament_exact::{Outcome, Value};
     use fsl_eval::value::CheckedPackageEvaluation;
     use fsl_foundation::QualifiedName;
     use fsl_package::{
@@ -86,33 +87,22 @@ fn package_union_function_call_has_source_charge_logs() {
     let source = compiled.checked();
     let name = |function: &str| QualifiedName::unqualified(function).expect("function name");
     let objects = ObjectEnvironment::default();
+    let root = TestRoot::new();
+    let exec = root.exec();
 
     for (constructor, expected) in [("shape", true), ("emptyShape", false)] {
-        let mut value_meter = Meter::new(UNLIMITED);
         let value = source
-            .call(&name(constructor), Vec::new(), &objects, &mut value_meter)
+            .call(&name(constructor), Vec::new(), &objects, &exec)
             .expect("source constructor call");
         let argument = match value.outcome {
             FamilyOutcome::Evaluated(Outcome::Completed(value)) => value,
             other => panic!("constructor returns a union value: {other:?}"),
         };
-        let mut source_meter = Meter::new(UNLIMITED);
-        let mut package_meter = Meter::new(UNLIMITED);
         let source_result = source
-            .call(
-                &name("isCircle"),
-                vec![argument.clone()],
-                &objects,
-                &mut source_meter,
-            )
+            .call(&name("isCircle"), vec![argument.clone()], &objects, &exec)
             .expect("source function accepts the union argument");
         let package_result = bare
-            .call(
-                &name("isCircle"),
-                vec![argument],
-                &objects,
-                &mut package_meter,
-            )
+            .call(&name("isCircle"), vec![argument], &objects, &exec)
             .expect("admitted package function accepts the same union argument");
         assert_eq!(
             format!("{:?}", source_result.outcome),
@@ -122,25 +112,16 @@ fn package_union_function_call_has_source_charge_logs() {
             source_result.outcome,
             FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(actual))) if actual == expected
         ));
-        assert!(!source_meter.admitted_charges().is_empty());
-        assert!(!source_meter.charge_log_truncated());
-        assert!(!package_meter.charge_log_truncated());
-        assert_eq!(
-            package_meter.admitted_charges(),
-            source_meter.admitted_charges(),
-            "ordered semantic charge log for {constructor}"
-        );
     }
 }
 
 /// Same-spelled cases remain distinct; ordered ranks and enum primitive
-/// admissions are identical at the exact and first unpaid work boundaries.
+/// admissions are identical on the source and package routes.
 #[trace("TC-2958", "FR-940-AC-63")]
 #[test]
-fn source_and_package_enum_members_preserve_order_and_exact_charge_edges() {
+fn source_and_package_enum_members_preserve_order() {
     use filament_eval::FamilyOutcome;
     use filament_exact::Outcome;
-    use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
     use fsl_foundation::QualifiedName;
 
     const DECLARATIONS: &str = "ordered enum First { ZED, ALPHA, SHARED }\n\
@@ -163,28 +144,18 @@ fn source_and_package_enum_members_preserve_order_and_exact_charge_edges() {
     let objects = ObjectEnvironment::default();
     let name = |function: &str| QualifiedName::unqualified(function).unwrap();
     let mut members = Vec::new();
-    let mut constructor_work = 0;
+    let root = TestRoot::new();
+    let exec = root.exec();
     for function in ["pickFirst", "pickSecond", "firstOrdered", "secondOrdered"] {
-        let mut source_meter = Meter::new(UNLIMITED);
-        let mut package_meter = Meter::new(UNLIMITED);
         let source_result = source
-            .call(&name(function), vec![], &objects, &mut source_meter)
+            .call(&name(function), vec![], &objects, &exec)
             .unwrap();
-        let package_result = bare
-            .call(&name(function), vec![], &objects, &mut package_meter)
-            .unwrap();
+        let package_result = bare.call(&name(function), vec![], &objects, &exec).unwrap();
         assert_eq!(
             format!("{:?}", source_result.outcome),
             format!("{:?}", package_result.outcome)
         );
         assert_eq!(source_result.location, package_result.location);
-        assert_eq!(
-            source_meter.admitted_charges(),
-            package_meter.admitted_charges(),
-            "{function}"
-        );
-        assert!(!source_meter.charge_log_truncated());
-        assert!(!package_meter.charge_log_truncated());
         match (function, source_result.outcome) {
             (
                 "pickFirst" | "pickSecond",
@@ -196,62 +167,13 @@ fn source_and_package_enum_members_preserve_order_and_exact_charge_edges() {
             (_, FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(true)))) => {}
             (_, other) => panic!("{function} returns its declared value: {other:?}"),
         }
-        if function == "pickFirst" {
-            constructor_work = source_meter.consumed(LimitKind::WorkUnits);
-        }
     }
     assert_eq!(members.len(), 2);
     assert_ne!(members[0].variant(), members[1].variant());
-    assert!(constructor_work > 0);
-    for work_units in [constructor_work - 1, constructor_work] {
-        let limits = ScalarLimits {
-            work_units,
-            ..UNLIMITED
-        };
-        let mut source_meter = Meter::new(limits);
-        let mut package_meter = Meter::new(limits);
-        let source_result = source
-            .call(&name("pickFirst"), vec![], &objects, &mut source_meter)
-            .unwrap();
-        let package_result = bare
-            .call(&name("pickFirst"), vec![], &objects, &mut package_meter)
-            .unwrap();
-        assert_eq!(
-            format!("{:?}", source_result.outcome),
-            format!("{:?}", package_result.outcome)
-        );
-        assert_eq!(
-            source_result.location,
-            (work_units < constructor_work).then(|| {
-                ExpressionLocation::root(ExpressionOwner::Body {
-                    function: "pickFirst".to_owned(),
-                    index: 1,
-                })
-            })
-        );
-        assert_eq!(
-            package_result.location, None,
-            "the atomic body has no location row"
-        );
-        assert_eq!(
-            source_meter.admitted_charges(),
-            package_meter.admitted_charges()
-        );
-        if work_units == constructor_work {
-            assert!(matches!(
-                source_result.outcome,
-                FamilyOutcome::Evaluated(Outcome::Completed(Value::Enum(_)))
-            ));
-        } else {
-            assert!(
-                matches!(source_result.outcome, FamilyOutcome::Evaluated(Outcome::Incomplete(ref stop)) if stop.limit_kind == LimitKind::WorkUnits)
-            );
-        }
-    }
 }
 
 /// A model union's authentic tuple payload reaches real invariant and
-/// state-graph engines, and its pure functions preserve ordered charges.
+/// state-graph engines, and its pure functions agree on both routes.
 #[trace("TC-2958", "FR-940-AC-30")]
 #[test]
 fn a_model_union_tuple_payload_has_source_invariant_and_state_graph_parity() {
@@ -295,18 +217,16 @@ fn a_model_union_tuple_payload_has_source_invariant_and_state_graph_parity() {
         )
         .unwrap();
     let objects = ObjectEnvironment::default();
+    let root = TestRoot::new();
+    let exec = root.exec();
     for (function, expected) in [("tupleFirst", 1_i64), ("tupleSecond", 2_i64)] {
         let function = QualifiedName::unqualified(function).unwrap();
-        let mut source_meter = Meter::new(UNLIMITED);
-        let mut package_meter = Meter::new(UNLIMITED);
         let arguments = vec![Value::Integer(Integer::one())];
         let source = compiled
             .checked()
-            .call(&function, arguments.clone(), &objects, &mut source_meter)
+            .call(&function, arguments.clone(), &objects, &exec)
             .unwrap();
-        let package = bare
-            .call(&function, arguments, &objects, &mut package_meter)
-            .unwrap();
+        let package = bare.call(&function, arguments, &objects, &exec).unwrap();
         assert_eq!(
             format!("{:?}", source.outcome),
             format!("{:?}", package.outcome)
@@ -314,11 +234,6 @@ fn a_model_union_tuple_payload_has_source_invariant_and_state_graph_parity() {
         assert!(
             matches!(source.outcome, FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(ref value))) if value == &Integer::from(expected))
         );
-        assert_eq!(
-            source_meter.admitted_charges(),
-            package_meter.admitted_charges()
-        );
-        assert!(!source_meter.charge_log_truncated() && !package_meter.charge_log_truncated());
     }
     std::fs::remove_file(ws.path("program.fsl")).unwrap();
     std::fs::remove_dir_all(ws.path(&format!("{HANDOFF}/sources"))).unwrap();
@@ -403,7 +318,7 @@ fn model_tuple_union_document() -> Vec<u8> {
 /// Source tuples use the same admitted positional operation as model tuples.
 #[trace("TC-2958", "FR-940-AC-60")]
 #[test]
-fn source_tuple_positions_have_source_values_and_charge_logs() {
+fn source_tuple_positions_have_source_values() {
     use filament_eval::FamilyOutcome;
     use filament_exact::{Integer, Outcome};
     use fsl_foundation::QualifiedName;
@@ -422,19 +337,17 @@ fn source_tuple_positions_have_source_values_and_charge_logs() {
         )
         .unwrap();
     let objects = ObjectEnvironment::default();
+    let root = TestRoot::new();
+    let exec = root.exec();
     for function in ["sourceFirst", "sourceFlag"] {
         let name = QualifiedName::unqualified(function).unwrap();
         let arguments = vec![Value::Integer(Integer::one())];
-        let mut source_meter = Meter::new(UNLIMITED);
-        let mut package_meter = Meter::new(UNLIMITED);
         let source = handoff
             .compiled
             .checked()
-            .call(&name, arguments.clone(), &objects, &mut source_meter)
+            .call(&name, arguments.clone(), &objects, &exec)
             .unwrap();
-        let package = bare
-            .call(&name, arguments, &objects, &mut package_meter)
-            .unwrap();
+        let package = bare.call(&name, arguments, &objects, &exec).unwrap();
         assert_eq!(
             format!("{:?}", source.outcome),
             format!("{:?}", package.outcome)
@@ -449,11 +362,6 @@ fn source_tuple_positions_have_source_values_and_charge_logs() {
             ("sourceFlag", FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(true)))) => {}
             (_, other) => panic!("{function} returns its selected position: {other:?}"),
         }
-        assert_eq!(
-            source_meter.admitted_charges(),
-            package_meter.admitted_charges()
-        );
-        assert!(!source_meter.charge_log_truncated() && !package_meter.charge_log_truncated());
     }
 }
 
@@ -508,20 +416,6 @@ fn a_kernel_package_reports_an_undefined_invariant_beside_a_holding_enum_functio
     assert_eq!(label(&run.item(1)), "proved", "{}", run.document());
     assert_eq!(run.exit, 10, "{}", run.document());
 }
-
-const UNLIMITED: ScalarLimits = ScalarLimits {
-    integer_bits: u64::MAX,
-    decimal_digits: u64::MAX,
-    scale_expansion: u64::MAX,
-    text_input_bytes: u64::MAX,
-    text_scalars: u64::MAX,
-    normalized_scalars: u64::MAX,
-    unit_edges: u64::MAX,
-    value_occurrences: u64::MAX,
-    work_units: u64::MAX,
-    result_units: u64::MAX,
-    projection_bytes: u64::MAX,
-};
 
 /// The clauses whose `holds` conditions and guards the forms read: an
 /// `on origin` clause, a guarded `on each` clause, a clause whose condition
@@ -701,6 +595,8 @@ fn package_holds_equals_source_holds() {
         )
         .expect("the handoff's supply joins the package");
     let source = handoff.compiled.checked();
+    let root = TestRoot::new();
+    let exec = root.exec();
     let mut seen = Vec::new();
     for (index, captures) in [
         (0, vec![]),
@@ -717,22 +613,15 @@ fn package_holds_equals_source_holds() {
             let over = Value::Reference(counter(&objects));
             let mut readings = Vec::new();
             for atom in &atoms {
-                let mut source_meter = Meter::new(UNLIMITED);
                 let from_source = source
-                    .evaluate_holds(atom, over.clone(), &captures, &objects, &mut source_meter)
+                    .evaluate_holds(atom, over.clone(), &captures, &objects, &exec)
                     .expect("the source form evaluates");
-                let mut package_meter = Meter::new(UNLIMITED);
                 let from_package = bare
-                    .evaluate_holds(atom, over.clone(), &captures, &objects, &mut package_meter)
+                    .evaluate_holds(atom, over.clone(), &captures, &objects, &exec)
                     .expect("the package form evaluates");
                 let at = format!("clause {index} atom {} at value {value}", atom.position);
                 assert_eq!(outcome(&from_package), outcome(&from_source), "{at}");
                 assert_eq!(from_package.location, from_source.location, "{at}");
-                assert_eq!(
-                    package_meter.consumed(LimitKind::WorkUnits),
-                    source_meter.consumed(LimitKind::WorkUnits),
-                    "{at}"
-                );
                 let read = reading(&from_package);
                 if read.is_none() {
                     // An undefined reading is located at the dividing node,
@@ -754,10 +643,10 @@ fn package_holds_equals_source_holds() {
 }
 
 /// Every atom under a bounded past or future step operator keeps the source
-/// evaluator's ordered expression charges, including its true and false cases.
+/// evaluator's outcome, including its true and false cases.
 #[trace("TC-2958", "FR-940-AC-6")]
 #[test]
-fn bounded_step_interval_atoms_preserve_expression_charges() {
+fn bounded_step_interval_atoms_match_source() {
     let claims: String = ["once", "historically", "eventually", "always"]
         .iter()
         .enumerate()
@@ -777,6 +666,8 @@ fn bounded_step_interval_atoms_preserve_expression_charges() {
         .expect("the handoff supply joins");
     let source = handoff.compiled.checked();
     assert_eq!(source.checked().temporal_clauses().len(), 4);
+    let root = TestRoot::new();
+    let exec = root.exec();
     for index in 0..4 {
         let atoms = holds_atoms(clause(&handoff, index));
         assert_eq!(atoms.len(), 1, "clause {index}");
@@ -784,24 +675,16 @@ fn bounded_step_interval_atoms_preserve_expression_charges() {
             let objects = objects(&handoff, value);
             let over = Value::Reference(counter(&objects));
             for atom in &atoms {
-                let mut source_meter = Meter::new(UNLIMITED);
                 let from_source = source
-                    .evaluate_holds(atom, over.clone(), &[], &objects, &mut source_meter)
+                    .evaluate_holds(atom, over.clone(), &[], &objects, &exec)
                     .expect("the source atom evaluates");
-                let mut package_meter = Meter::new(UNLIMITED);
                 let from_package = bare
-                    .evaluate_holds(atom, over.clone(), &[], &objects, &mut package_meter)
+                    .evaluate_holds(atom, over.clone(), &[], &objects, &exec)
                     .expect("the byte-read atom evaluates");
                 let at = format!("clause {index} at value {value}");
                 assert_eq!(boolean(&from_source), value <= 2, "{at}");
                 assert_eq!(outcome(&from_package), outcome(&from_source), "{at}");
                 assert_eq!(from_package.location, from_source.location, "{at}");
-                assert!(!source_meter.admitted_charges().is_empty(), "{at}");
-                assert_eq!(
-                    package_meter.admitted_charges(),
-                    source_meter.admitted_charges(),
-                    "{at}"
-                );
             }
         }
     }
@@ -876,7 +759,7 @@ fn timed_intervals_remain_typed_refusals_for_untimed_model_checking() {
 /// FR-940-AC-6 (the forms' part): the package form of `evaluate_guard`
 /// returns the source form's value for the guarded `on each` clause on both
 /// sides of its guard, and `evaluate_holds_traced` returns the source form's
-/// evaluation, trail, receiver path and work for every atom of the guarded
+/// evaluation, trail and receiver path for every atom of the guarded
 /// and the two-atom clause.
 #[trace("TC-2958", "FR-940-AC-6")]
 #[test]
@@ -893,22 +776,17 @@ fn package_guard_and_traced_holds_equal_their_source_forms() {
         .expect("the handoff's supply joins the package");
     let source = handoff.compiled.checked();
     let guarded = clause(&handoff, 1);
+    let root = TestRoot::new();
+    let exec = root.exec();
     let mut guards = Vec::new();
     for value in [1, 2] {
         let objects = objects(&handoff, value);
         let over = Value::Reference(counter(&objects));
-        let mut source_meter = Meter::new(UNLIMITED);
         let from_source = source
-            .evaluate_guard(
-                &guarded.identity(),
-                over.clone(),
-                &objects,
-                &mut source_meter,
-            )
+            .evaluate_guard(&guarded.identity(), over.clone(), &objects, &exec)
             .expect("the source guard evaluates");
-        let mut package_meter = Meter::new(UNLIMITED);
         let from_package = bare
-            .evaluate_guard(&guarded.identity(), over, &objects, &mut package_meter)
+            .evaluate_guard(&guarded.identity(), over, &objects, &exec)
             .expect("the package guard evaluates");
         assert_eq!(
             outcome(&from_package),
@@ -916,10 +794,6 @@ fn package_guard_and_traced_holds_equal_their_source_forms() {
             "value {value}"
         );
         assert_eq!(from_package.location, from_source.location, "value {value}");
-        assert_eq!(
-            package_meter.consumed(LimitKind::WorkUnits),
-            source_meter.consumed(LimitKind::WorkUnits)
-        );
         guards.push(boolean(&from_package));
     }
     assert_eq!(guards, [false, true]);
@@ -929,8 +803,8 @@ fn package_guard_and_traced_holds_equal_their_source_forms() {
         identity: "start".to_owned(),
     };
     // The traced form over the guarded, and the two-atom clause:
-    // the trail (decisions, reads and stops by location), the receiver path
-    // and the work are the source form's.
+    // the trail (decisions, reads and stops by location) and the receiver
+    // path are the source form's.
     let mut traced = Vec::new();
     for index in [1, 3] {
         let clause = clause(&handoff, index);
@@ -942,35 +816,16 @@ fn package_guard_and_traced_holds_equal_their_source_forms() {
                     over: &over,
                     captures: &[],
                 };
-                let mut source_meter = Meter::new(UNLIMITED);
                 let from_source = source
-                    .evaluate_holds_traced(
-                        &atom,
-                        binders,
-                        &objects,
-                        observation.clone(),
-                        &mut source_meter,
-                    )
+                    .evaluate_holds_traced(&atom, binders, &objects, observation.clone(), &exec)
                     .expect("the source traced form evaluates");
-                let mut package_meter = Meter::new(UNLIMITED);
                 let from_package = bare
-                    .evaluate_holds_traced(
-                        &atom,
-                        binders,
-                        &objects,
-                        observation.clone(),
-                        &mut package_meter,
-                    )
+                    .evaluate_holds_traced(&atom, binders, &objects, observation.clone(), &exec)
                     .expect("the package traced form evaluates");
                 let at = format!("clause {index} atom {} at value {value}", atom.position);
                 assert_eq!(
                     format!("{from_package:?}"),
                     format!("{from_source:?}"),
-                    "{at}"
-                );
-                assert_eq!(
-                    package_meter.consumed(LimitKind::WorkUnits),
-                    source_meter.consumed(LimitKind::WorkUnits),
                     "{at}"
                 );
                 assert!(from_package.receiver_path().is_some(), "{at}");
@@ -1049,6 +904,8 @@ fn package_frame_equals_source_frame() {
     let mut snapshots = BTreeMap::from([(pre.clone(), snapshot("pre", "pre", &[("a", 0)]))]);
     let mut invocations = BTreeMap::new();
     let mut verdicts = Vec::new();
+    let root = TestRoot::new();
+    let exec = root.exec();
     for (label, post, created) in [
         ("inside", vec![("a", 1)], serde_json::json!([])),
         (
@@ -1095,9 +952,8 @@ fn package_frame_equals_source_frame() {
             ObservationLimits::default(),
         )
         .unwrap_or_else(|failure| panic!("{label}: the invocation admits: {failure:?}"));
-        let mut meter = Meter::new(UNLIMITED);
         let from_source = source
-            .evaluate_frame(frame.clone(), &admitted, &mut meter)
+            .evaluate_frame(frame.clone(), &admitted, &exec)
             .expect("the source frame evaluates");
         // The package route reads the declared effect from its own operation
         // table, the one S3 declares for its domain packages (FR-940).
@@ -1106,7 +962,7 @@ fn package_frame_equals_source_frame() {
             &frame,
             &admitted,
             &operations,
-            &mut Meter::new(UNLIMITED),
+            &exec,
         )
         .expect("the package frame evaluates");
         assert_eq!(
@@ -1151,7 +1007,7 @@ fn package_operations(
 }
 
 /// FR-940: the model-check evaluator of either route evaluates a `holds`
-/// atom and a `when` guard keyed by node with the value, location and work
+/// atom and a `when` guard keyed by node with the value and location
 /// of the source form, so a model check reaches the package forms through
 /// the evaluator its input carries.
 #[trace("TC-2958", "FR-940-AC-6")]
@@ -1171,34 +1027,29 @@ fn the_model_evaluator_reaches_the_package_holds_and_guard_forms() {
     let package: &dyn fsl_eval::simulation::model::ModelEvaluator = &bare;
     let guarded = clause(&handoff, 1);
     let mut readings = Vec::new();
+    let root = TestRoot::new();
+    let exec = root.exec();
     for value in [1, 2, 3] {
         let objects = objects(&handoff, value);
         let over = Value::Reference(counter(&objects));
         for index in [0, 3] {
             for atom in holds_atoms(clause(&handoff, index)) {
-                let (mut at_source, mut at_package) =
-                    (Meter::new(UNLIMITED), Meter::new(UNLIMITED));
                 let from_source = source
-                    .evaluate_holds(&atom, over.clone(), &[], &objects, &mut at_source)
+                    .evaluate_holds(&atom, over.clone(), &[], &objects, &exec)
                     .expect("the source form evaluates");
                 let from_package = package
-                    .evaluate_holds(&atom, over.clone(), &[], &objects, &mut at_package)
+                    .evaluate_holds(&atom, over.clone(), &[], &objects, &exec)
                     .expect("the package form evaluates");
                 assert_eq!(outcome(&from_package), outcome(&from_source));
                 assert_eq!(from_package.location, from_source.location);
-                assert_eq!(
-                    at_package.consumed(LimitKind::WorkUnits),
-                    at_source.consumed(LimitKind::WorkUnits)
-                );
                 readings.push(boolean(&from_package));
             }
         }
-        let (mut at_source, mut at_package) = (Meter::new(UNLIMITED), Meter::new(UNLIMITED));
         let from_source = source
-            .evaluate_guard(&guarded.identity(), over.clone(), &objects, &mut at_source)
+            .evaluate_guard(&guarded.identity(), over.clone(), &objects, &exec)
             .expect("the source guard evaluates");
         let from_package = package
-            .evaluate_guard(&guarded.identity(), over, &objects, &mut at_package)
+            .evaluate_guard(&guarded.identity(), over, &objects, &exec)
             .expect("the package guard evaluates");
         assert_eq!(outcome(&from_package), outcome(&from_source));
         assert_eq!(boolean(&from_package), value >= 2);
@@ -1212,7 +1063,7 @@ fn the_model_evaluator_reaches_the_package_holds_and_guard_forms() {
 /// FR-940-AC-6 with FR-495-AC-3: under `CheckMode::Kernel` a function whose
 /// divisor can be zero checks and is undefined there. For a `holds` condition
 /// that calls it, the package form over the bytes of the Kernel-checked
-/// Counter returns the source form's value, location, work and trail at the
+/// Counter returns the source form's value, location and trail at the
 /// values where it is true and where it is undefined.
 #[trace("TC-2958", "FR-940-AC-6", "FR-495-AC-3")]
 #[test]
@@ -1260,17 +1111,17 @@ fn package_holds_equals_source_holds_where_undefined() {
         identity: "start".to_owned(),
     };
     let mut readings = Vec::new();
+    let root = TestRoot::new();
+    let exec = root.exec();
     for value in [1, 2, 3] {
         let objects = admitted_objects(graph, &domain, value);
         let reference = counter(&objects);
         let over = Value::Reference(reference.clone());
-        let mut source_meter = Meter::new(UNLIMITED);
         let from_source = source
-            .evaluate_holds(&atom, over.clone(), &[], &objects, &mut source_meter)
+            .evaluate_holds(&atom, over.clone(), &[], &objects, &exec)
             .expect("the source form evaluates");
-        let mut package_meter = Meter::new(UNLIMITED);
         let from_package = bare
-            .evaluate_holds(&atom, over, &[], &objects, &mut package_meter)
+            .evaluate_holds(&atom, over, &[], &objects, &exec)
             .expect("the package form evaluates");
         assert_eq!(
             outcome(&from_package),
@@ -1278,11 +1129,6 @@ fn package_holds_equals_source_holds_where_undefined() {
             "value {value}"
         );
         assert_eq!(from_package.location, from_source.location, "value {value}");
-        assert_eq!(
-            package_meter.consumed(LimitKind::WorkUnits),
-            source_meter.consumed(LimitKind::WorkUnits),
-            "value {value}"
-        );
         let read = reading(&from_package);
         if read.is_none() {
             assert!(from_package.location.is_some(), "value {value}");
@@ -1293,34 +1139,15 @@ fn package_holds_equals_source_holds_where_undefined() {
             over: &reference,
             captures: &[],
         };
-        let mut source_meter = Meter::new(UNLIMITED);
         let traced_source = source
-            .evaluate_holds_traced(
-                &atom,
-                binders,
-                &objects,
-                observation.clone(),
-                &mut source_meter,
-            )
+            .evaluate_holds_traced(&atom, binders, &objects, observation.clone(), &exec)
             .expect("the source traced form evaluates");
-        let mut package_meter = Meter::new(UNLIMITED);
         let traced_package = bare
-            .evaluate_holds_traced(
-                &atom,
-                binders,
-                &objects,
-                observation.clone(),
-                &mut package_meter,
-            )
+            .evaluate_holds_traced(&atom, binders, &objects, observation.clone(), &exec)
             .expect("the package traced form evaluates");
         assert_eq!(
             format!("{traced_package:?}"),
             format!("{traced_source:?}"),
-            "value {value}"
-        );
-        assert_eq!(
-            package_meter.consumed(LimitKind::WorkUnits),
-            source_meter.consumed(LimitKind::WorkUnits),
             "value {value}"
         );
     }
@@ -1503,24 +1330,19 @@ fn package_state_clauses_equal_their_source_forms() {
         ),
     ];
     let mut readings = Vec::new();
+    let root = TestRoot::new();
+    let exec = root.exec();
     for (name, observations) in &cases {
         let qualified = QualifiedName::unqualified(*name).expect("a clause name");
-        let mut source_meter = Meter::new(UNLIMITED);
         let from_source = source
-            .evaluate_clause(&qualified, observations, &mut source_meter)
+            .evaluate_clause(&qualified, observations, &exec)
             .expect("the source clause evaluates");
-        let mut package_meter = Meter::new(UNLIMITED);
         let from_package = bare
-            .evaluate_clause(&qualified, observations, &mut package_meter)
+            .evaluate_clause(&qualified, observations, &exec)
             .expect("the package clause evaluates");
         assert_eq!(
             format!("{from_package:?}"),
             format!("{from_source:?}"),
-            "{name}"
-        );
-        assert_eq!(
-            package_meter.consumed(LimitKind::WorkUnits),
-            source_meter.consumed(LimitKind::WorkUnits),
             "{name}"
         );
         readings.push(boolean(&from_package.evaluation));
@@ -1544,10 +1366,10 @@ fn package_state_clauses_equal_their_source_forms() {
             ),
         ];
         let from_source = source
-            .evaluate_clause_set(&set, UNLIMITED)
+            .evaluate_clause_set(&set, &exec)
             .expect("the source set evaluates");
         let from_package = bare
-            .evaluate_clause_set(&set, UNLIMITED)
+            .evaluate_clause_set(&set, &exec)
             .expect("the package set evaluates");
         assert_eq!(
             format!("{from_package:?}"),
@@ -1762,6 +1584,8 @@ fn the_port_evaluates_each_state_graph_role_alike_at_each_explored_state() {
     let source: &dyn ModelEvaluator = handoff.compiled.checked();
     let package: &dyn ModelEvaluator = &bare;
     let mut compared = 0;
+    let root = TestRoot::new();
+    let exec = root.exec();
     for claim in handoff.compiled.checked().checked().state_graph_claims() {
         let name = claim.name();
         let occurrence = claim.occurrence().expect("an assembled claim");
@@ -1784,8 +1608,6 @@ fn the_port_evaluates_each_state_graph_role_alike_at_each_explored_state() {
             for value in 0..=3 {
                 let objects = objects(&handoff, value);
                 let over = Some(counter(&objects));
-                let (mut at_source, mut at_package) =
-                    (Meter::new(UNLIMITED), Meter::new(UNLIMITED));
                 let from_source = source
                     .evaluate_state_graph_predicate(
                         occurrence,
@@ -1794,7 +1616,7 @@ fn the_port_evaluates_each_state_graph_role_alike_at_each_explored_state() {
                         &objects,
                         over.clone(),
                         Vec::new(),
-                        &mut at_source,
+                        &exec,
                     )
                     .expect("the source predicate evaluates");
                 let from_package = package
@@ -1805,7 +1627,7 @@ fn the_port_evaluates_each_state_graph_role_alike_at_each_explored_state() {
                         &objects,
                         over,
                         Vec::new(),
-                        &mut at_package,
+                        &exec,
                     )
                     .expect("the package predicate evaluates");
                 let at = format!("{name} {role:?} at {value}");
@@ -1821,13 +1643,11 @@ fn the_port_evaluates_each_state_graph_role_alike_at_each_explored_state() {
 
 /// FR-940-AC-11, FR-940-AC-6: the target of a state-graph claim, read from the
 /// package's bytes, evaluates at each explored state to the source route's
-/// value and location and admits the source route's ordered charges, entry
-/// for entry. The Boolean `false` literal reads no field and applies no
-/// operation, so both routes admit no charge for it; `c.value < 0` reads a
-/// field and compares, so both admit the same non-empty log.
+/// value and location. The Boolean `false` literal reads no field and applies
+/// no operation; `c.value < 0` reads a field and compares.
 #[trace("TC-3034", "FR-940-AC-11")]
 #[test]
-fn a_state_graph_predicate_evaluates_and_charges_as_the_source() {
+fn a_state_graph_predicate_evaluates_as_the_source() {
     use filament_checked::model::state_graph::PredicateRole;
     use fsl_eval::simulation::model::ModelEvaluator;
     let (_ws, handoff, mut budget) = handoff_of(
@@ -1847,7 +1667,9 @@ fn a_state_graph_predicate_evaluates_and_charges_as_the_source() {
     let world = bare.world().expect("the package's declarations read");
     let source: &dyn ModelEvaluator = handoff.compiled.checked();
     let package: &dyn ModelEvaluator = &bare;
-    for (name, charges) in [("NeverHolds", false), ("Negative", true)] {
+    let root = TestRoot::new();
+    let exec = root.exec();
+    for name in ["NeverHolds", "Negative"] {
         let claim = handoff
             .compiled
             .checked()
@@ -1860,7 +1682,6 @@ fn a_state_graph_predicate_evaluates_and_charges_as_the_source() {
         for value in 0..=3 {
             let objects = objects(&handoff, value);
             let over = Some(counter(&objects));
-            let (mut at_source, mut at_package) = (Meter::new(UNLIMITED), Meter::new(UNLIMITED));
             let from_source = source
                 .evaluate_state_graph_predicate(
                     occurrence,
@@ -1869,7 +1690,7 @@ fn a_state_graph_predicate_evaluates_and_charges_as_the_source() {
                     &objects,
                     over.clone(),
                     Vec::new(),
-                    &mut at_source,
+                    &exec,
                 )
                 .expect("the source predicate evaluates");
             let from_package = package
@@ -1880,24 +1701,13 @@ fn a_state_graph_predicate_evaluates_and_charges_as_the_source() {
                     &objects,
                     over,
                     Vec::new(),
-                    &mut at_package,
+                    &exec,
                 )
                 .expect("the package predicate evaluates");
             let at = format!("{name} at value {value}");
             assert!(!boolean(&from_source), "{at}");
             assert_eq!(outcome(&from_package), outcome(&from_source), "{at}");
             assert_eq!(from_package.location, from_source.location, "{at}");
-            assert_eq!(
-                !at_source.admitted_charges().is_empty(),
-                charges,
-                "{at}: {:?}",
-                at_source.admitted_charges()
-            );
-            assert_eq!(
-                at_package.admitted_charges(),
-                at_source.admitted_charges(),
-                "{at}"
-            );
         }
     }
 }

@@ -43,6 +43,7 @@ use fsl_eval::simulation::model::{
 };
 use fsl_eval::simulation::ExpansionStop;
 use fsl_eval::temporal::UndefinedCause;
+use fsl_foundation::exec::Exec;
 use fsl_foundation::node_wire::WireNodeId;
 use fsl_package_base::CheckedPackage;
 use fsl_replay_base::contract_check::vocabulary::ContractCaseExt as _;
@@ -110,6 +111,7 @@ use crate::fault::contract as fault;
 
 /// The FR-353 key of the operation `name` that `declaring` declares.
 fn operation_key(
+    exec: &Exec<'_>,
     package: &CheckedPackage,
     declaring: EffectiveId,
     name: &str,
@@ -121,7 +123,7 @@ fn operation_key(
             .object_type_key(&declaring)
             .cloned()
             .ok_or_else(|| ContractSelection::Fault(fault("operation-owner-is-admitted")))?,
-        operation: Identifier::new(name)
+        operation: Identifier::construct(name.to_owned(), exec.bounds(), exec.storage().budget())
             .map_err(|_| ContractSelection::Fault(fault("operation-name-is-an-identifier")))?,
     })
 }
@@ -158,6 +160,7 @@ fn binding(
 pub fn select_contract(
     package: &CheckedPackage,
     claim: &OccurrenceKey,
+    exec: &Exec<'_>,
 ) -> Result<ContractClaim, ContractSelection> {
     let graph = package.checker_record();
     let role =
@@ -230,7 +233,7 @@ pub fn select_contract(
             }
             let operation = clause.operation().ok_or(ContractSelection::MissingNode)?;
             let name = operation.declaration().name().to_owned();
-            let key = operation_key(package, operation.declaring().clone(), &name)?;
+            let key = operation_key(exec, package, operation.declaring().clone(), &name)?;
             let elements = graph
                 .item_elements(claim)
                 .transpose()
@@ -263,6 +266,7 @@ pub fn select_contract(
                 return Err(ContractSelection::NoForm);
             }
             let key = operation_key(
+                exec,
                 package,
                 operation.declaring().clone(),
                 operation.declaration().name(),
@@ -488,8 +492,8 @@ struct Evaluated {
     undecided: bool,
 }
 
-/// A clause outcome as a goal reading: `Ok(Some(cause))` undefined,
-/// `Ok(None)` refused or not Boolean, `Err` a meter stop.
+/// A clause outcome as a goal reading: `Some(cause)` undefined,
+/// `None` refused or not Boolean.
 fn undefined_of(outcome: &ClauseOutcome) -> Option<UndefinedCause> {
     outcome.undefined_cause()
 }

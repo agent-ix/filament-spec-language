@@ -36,7 +36,7 @@ pub(super) fn after_integral_delay(
     let delay =
         Rational::new(Integer::from(ticks), Integer::from(scale)).map_err(|_| unavailable())?;
     let point = frame.physical(timed, scale, budget)?;
-    budget.work(1)?;
+    budget.work()?;
     if timed
         .delay(&point, &delay)
         .map_err(super::reset_long_run::timed_stop)?
@@ -56,11 +56,10 @@ pub(super) fn after_integral_delay(
     let values = frame.region.representative(scale).ok_or_else(unavailable)?;
     let mut after = Vec::with_capacity(values.len());
     for value in values {
-        budget.work(1)?;
+        budget.work()?;
         let value = crate::probability_certificate::document::arithmetic(
             filament_exact::RationalArithmetic::Add(&value, &delay),
-            budget.meter,
-            budget.cancel,
+            budget.exec,
         )?;
         crate::probability_certificate::document::check_scalar(&value, budget.limits)?;
         after.push(value);
@@ -178,7 +177,7 @@ fn conditioned_racers_with(
     };
     let mut racers = Vec::new();
     for (schedule, operation_name) in templates {
-        budget.work(1)?;
+        budget.work()?;
         let Some(declaration) =
             timed
                 .system()
@@ -204,7 +203,7 @@ fn conditioned_racers_with(
         let mut eligible = Vec::new();
         let mut mass = Rational::from_integer(Integer::from(0_u64));
         for (delay, probability) in support {
-            budget.work(1)?;
+            budget.work()?;
             crate::probability_certificate::document::check_scalar(probability, budget.limits)?;
             if probability < &Rational::from_integer(Integer::from(0_u64)) {
                 return Err(unavailable());
@@ -268,8 +267,7 @@ fn conditioned_racers_with(
             budget.retain(std::mem::size_of::<(u64, Rational)>())?;
             mass = crate::probability_certificate::document::arithmetic(
                 filament_exact::RationalArithmetic::Add(&mass, probability),
-                budget.meter,
-                budget.cancel,
+                budget.exec,
             )?;
             crate::probability_certificate::document::check_scalar(&mass, budget.limits)?;
             eligible.push((ticks, probability.clone()));
@@ -282,16 +280,14 @@ fn conditioned_racers_with(
         for (ticks, probability) in eligible {
             let probability = crate::probability_certificate::document::arithmetic(
                 filament_exact::RationalArithmetic::Divide(&probability, &mass),
-                budget.meter,
-                budget.cancel,
+                budget.exec,
             )?;
             crate::probability_certificate::document::check_scalar(&probability, budget.limits)?;
             if let Some((last_tick, last_probability)) = normalized.last_mut() {
                 if *last_tick == ticks {
                     *last_probability = crate::probability_certificate::document::arithmetic(
                         filament_exact::RationalArithmetic::Add(last_probability, &probability),
-                        budget.meter,
-                        budget.cancel,
+                        budget.exec,
                     )?;
                     crate::probability_certificate::document::check_scalar(
                         last_probability,
@@ -348,7 +344,7 @@ pub(super) fn public_vectors(
     budget.retain(racers.len().saturating_mul(std::mem::size_of::<usize>()))?;
     let mut at = vec![0_usize; racers.len()];
     loop {
-        budget.work(1)?;
+        budget.work()?;
         budget.retain(
             racers
                 .len()
@@ -357,14 +353,13 @@ pub(super) fn public_vectors(
         let mut vector = Vec::with_capacity(racers.len());
         let mut probability = Rational::from_integer(Integer::from(1_u64));
         for (racer, selected) in racers.iter().zip(&at) {
-            budget.work(1)?;
+            budget.work()?;
             let (ticks, weight) = racer.support.get(*selected).ok_or_else(unavailable)?;
             budget.retain(racer.schedule.as_bytes().len())?;
             vector.push((racer.schedule.clone(), *ticks));
             probability = crate::probability_certificate::document::arithmetic(
                 filament_exact::RationalArithmetic::Multiply(&probability, weight),
-                budget.meter,
-                budget.cancel,
+                budget.exec,
             )?;
             crate::probability_certificate::document::check_scalar(&probability, budget.limits)?;
         }
@@ -675,7 +670,7 @@ pub(super) fn operation_row(
     if remaining.binary_search(&choice.schedule).is_err() {
         return Err(unavailable());
     }
-    budget.work(remaining.len())?;
+    budget.work()?;
     budget.retain(
         remaining
             .iter()
@@ -707,7 +702,7 @@ pub(super) fn operation_row(
     let continuation = (!rest.is_empty()).then(|| (fire.clone(), rest));
     let mut successors = Vec::new();
     for draw in choice.draws {
-        budget.work(1)?;
+        budget.work()?;
         let target = graph.admit(
             source,
             SourceNode {
@@ -792,7 +787,7 @@ pub(super) fn tied(
     // original Tied state first, then consume each disabled identity through
     // neutral bookkeeping, without another actual position or P reading.
     for schedule in &disabled {
-        budget.work(remaining.len())?;
+        budget.work()?;
         budget.retain(
             remaining
                 .iter()
@@ -1189,7 +1184,7 @@ pub(super) fn ordered_trees_with(
             complete.push(cell);
             continue;
         };
-        budget.work(1)?;
+        budget.work()?;
         if let Some((_, inventory, scheduler)) = symbolic {
             if !cell.contains_ready_with_projection(
                 ready_projection.as_deref().ok_or_else(unavailable)?,
@@ -1282,7 +1277,7 @@ pub(super) fn ordered_trees_with(
                                 .iter()
                                 .filter(|part| part.iter().all(|atom| atom.holds(point.clocks())))
                             {
-                                budget.work(1)?;
+                                budget.work()?;
                                 let mut branch = prior.fork(budget)?;
                                 if !branch.constraints(None, &before, part, scale, budget)? {
                                     continue;
@@ -1299,7 +1294,7 @@ pub(super) fn ordered_trees_with(
                                 let mut posts = timed
                                     .steps_over_candidates(candidate, point)
                                     .map_err(super::reset_long_run::timed_stop)?;
-                                budget.work(0)?;
+                                budget.work()?;
                                 let Some((_, reached)) = posts.pop() else {
                                     continue;
                                 };
@@ -1329,7 +1324,7 @@ pub(super) fn ordered_trees_with(
                         }
                     } else {
                         for (branch, pending) in &mut branches {
-                            budget.work(1)?;
+                            budget.work()?;
                             let Some(part) = post
                                 .parts()
                                 .iter()
@@ -1393,10 +1388,10 @@ fn fork_choices<'a>(
 ) -> Result<Vec<SymbolicChoice<'a>>, Error> {
     let mut result = budget.vector(choices.len())?;
     for choice in choices {
-        budget.work(1)?;
+        budget.work()?;
         let mut draws = budget.vector(choice.draws.len())?;
         for draw in &choice.draws {
-            budget.work(1)?;
+            budget.work()?;
             draws.push(super::PhysicalDraw {
                 probability: draw.probability,
                 pending: draw.pending,
@@ -1539,10 +1534,10 @@ fn symbolic_choices<'a, Post: std::borrow::Borrow<GuardedStep>>(
         .iter()
         .filter(|choice| remaining.binary_search(&choice.schedule).is_ok())
     {
-        budget.work(1)?;
+        budget.work()?;
         let mut draws = budget.vector(template.draws.len())?;
         for draw in &template.draws {
-            budget.work(1)?;
+            budget.work()?;
             draws.push(super::PhysicalDraw {
                 probability: &draw.probability,
                 pending: draw.pending.as_slice(),
@@ -1950,14 +1945,14 @@ mod tests {
             .unwrap();
         let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
         let cancel = crate::Cancel::new();
-        let mut limits = crate::probability_certificate::document::tests::limits();
-        limits.accounting = system.meter_limits();
-        let mut meter = limits.accounting_meter(&cancel);
+        let root = crate::exec_fixture::Root::with_cancel(&cancel);
+        let exec = root.exec();
+        let limits = crate::probability_certificate::document::tests::limits();
+
         let mut storage = 23;
         let mut budget = Budget {
             limits,
-            cancel: &cancel,
-            meter: &mut meter,
+            exec: &exec,
             storage: &mut storage,
         };
         let grid = super::super::grid::reconstruct(&timed, claim, &mut budget).unwrap();
@@ -2186,7 +2181,7 @@ mod tests {
         cancel.cancel(filament_exact::CancelCause::Deadline);
         assert!(matches!(
             fork_choices(&choices, &mut budget),
-            Err(Error::Cancelled(filament_exact::CancelCause::Deadline))
+            Err(Error::Stopped(_))
         ));
         assert_eq!(*budget.storage, spent);
     }

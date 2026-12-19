@@ -53,13 +53,13 @@ pub fn pending_product_key_with_budget(
     pending: &[u8],
     identity: filament_semantic_value::identity_limits::IdentityLimits,
     budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<ProbabilityProductKey, fsl_eval::simulation::model::ModelKeyError> {
     use fsl_eval::simulation::model::ModelKeyError;
     // The original Schedule reader validates the complete drawn alternative,
     // including an empty public draw and opaque nonrandom arguments.
-    crate::Schedule::read_pending_with_budget(pending, identity, budget, cancel)?;
-    let scope = ModelKeyScope::new(identity, budget, cancel);
+    crate::Schedule::read_pending_with_budget(pending, identity, budget, exec.bounds().cancel())?;
+    let scope = ModelKeyScope::new(identity, budget, exec);
     let parsed = scope.read(key.as_bytes())?;
     let Node::Array(parts) = parsed.root().node() else {
         return Err(ModelKeyError::Unsupported("complete pending source key"));
@@ -126,13 +126,13 @@ pub fn reset_product_key_with_budget(
     root_count: usize,
     identity: filament_semantic_value::identity_limits::IdentityLimits,
     budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<ProbabilityProductKey, fsl_eval::simulation::model::ModelKeyError> {
     use fsl_eval::simulation::model::ModelKeyError;
     if root_count == 0 || usize::try_from(root).map_or(true, |root| root >= root_count) {
         return Err(ModelKeyError::Unsupported("reset initial root"));
     }
-    let scope = ModelKeyScope::new(identity, budget, cancel);
+    let scope = ModelKeyScope::new(identity, budget, exec);
     let parsed = scope.read(key.as_bytes())?;
     let Node::Array(parts) = parsed.root().node() else {
         return Err(ModelKeyError::Unsupported("complete reset source key"));
@@ -212,9 +212,9 @@ pub fn model_product_key(
     model_bytes: &[u8],
     monitor: Option<&fsl_eval::automaton::AutomatonStateKey>,
     limits: ProbabilityDocumentIoLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<ProbabilityProductKey, ProbabilityDocumentError> {
-    model_product_key_with_storage(binding, model_bytes, monitor, limits, cancel, &mut 0)
+    model_product_key_with_storage(binding, model_bytes, monitor, limits, exec, &mut 0)
 }
 
 pub(crate) fn model_product_key_with_storage(
@@ -222,16 +222,16 @@ pub(crate) fn model_product_key_with_storage(
     model_bytes: &[u8],
     monitor: Option<&fsl_eval::automaton::AutomatonStateKey>,
     limits: ProbabilityDocumentIoLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
     storage: &mut u64,
 ) -> Result<ProbabilityProductKey, ProbabilityDocumentError> {
-    poll(cancel)?;
+    poll(exec)?;
     let admission = RefCell::new(writer::Admission::with_used(
         limits.storage_bytes,
-        cancel,
+        exec,
         *storage,
     ));
-    let result = encode_product(binding, model_bytes, monitor, limits, cancel, &admission);
+    let result = encode_product(binding, model_bytes, monitor, limits, exec, &admission);
     *storage = admission.borrow().used();
     result
 }
@@ -240,12 +240,12 @@ pub(crate) fn same_model_state_key(
     left: &ProbabilityProductKey,
     right: &ProbabilityProductKey,
     limits: ProbabilityDocumentIoLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
     storage: &mut u64,
 ) -> Result<bool, ProbabilityDocumentError> {
     let admission = RefCell::new(writer::Admission::with_used(
         limits.storage_bytes,
-        cancel,
+        exec,
         *storage,
     ));
     let result = (|| {
@@ -265,12 +265,12 @@ pub(crate) fn same_product_key(
     left: &ProbabilityProductKey,
     right: &ProbabilityProductKey,
     limits: ProbabilityDocumentIoLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
     storage: &mut u64,
 ) -> Result<bool, ProbabilityDocumentError> {
     let admission = RefCell::new(writer::Admission::with_used(
         limits.storage_bytes,
-        cancel,
+        exec,
         *storage,
     ));
     let result = (|| {
@@ -315,7 +315,7 @@ fn encode_product(
     model_bytes: &[u8],
     monitor: Option<&fsl_eval::automaton::AutomatonStateKey>,
     limits: ProbabilityDocumentIoLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
     admission: &RefCell<writer::Admission<'_>>,
 ) -> Result<ProbabilityProductKey, ProbabilityDocumentError> {
     let model = read(model_bytes, limits.bytes, admission)?;
@@ -337,7 +337,7 @@ fn encode_product(
         monitor: monitor.as_ref().map(|key| key.root()),
     };
     let bytes = writer::encode_reserved(&product, limits.bytes, admission)?;
-    poll(cancel)?;
+    poll(exec)?;
     Ok(ProbabilityProductKey::from_canonical_bytes(bytes))
 }
 
@@ -375,13 +375,13 @@ pub(super) fn with_root_index(
     key: &ProbabilityProductKey,
     root: usize,
     limits: ProbabilityDocumentIoLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
     storage_used: &mut u64,
 ) -> Result<ProbabilityProductKey, ProbabilityDocumentError> {
-    poll(cancel)?;
+    poll(exec)?;
     let admission = RefCell::new(writer::Admission::with_used(
         limits.storage_bytes,
-        cancel,
+        exec,
         *storage_used,
     ));
     let parsed = read(key.as_bytes(), limits.bytes, &admission)?;
@@ -394,7 +394,7 @@ pub(super) fn with_root_index(
         limits.bytes,
         &admission,
     )?;
-    poll(cancel)?;
+    poll(exec)?;
     *storage_used = admission.borrow().used();
     Ok(ProbabilityProductKey::from_canonical_bytes(bytes))
 }
@@ -443,9 +443,9 @@ pub fn model_product_key_with_budget(
     model_bytes: &[u8],
     identity: filament_semantic_value::identity_limits::IdentityLimits,
     budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<ProbabilityProductKey, fsl_eval::simulation::model::ModelKeyError> {
-    formula_product_key_with_budget(binding, model_bytes, None, identity, budget, cancel)
+    formula_product_key_with_budget(binding, model_bytes, None, identity, budget, exec)
 }
 
 /// Construct the complete key using the raw identity policy and the caller's
@@ -461,7 +461,7 @@ pub fn formula_product_key_with_budget(
     monitor: Option<&fsl_eval::automaton::AutomatonStateKey>,
     identity: filament_semantic_value::identity_limits::IdentityLimits,
     budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<ProbabilityProductKey, fsl_eval::simulation::model::ModelKeyError> {
     use filament_canonical::{Reservation, ReservationDenied};
     use fsl_eval::simulation::model::ModelKeyError;
@@ -472,21 +472,8 @@ pub fn formula_product_key_with_budget(
             self.0.reserve(bytes).map_err(|_| ReservationDenied)
         }
     }
-    let poll = || {
-        cancel.poll();
-        match cancel.tripped() {
-            Some(cause) => Err(ModelKeyError::Cancelled(cause)),
-            None => Ok(()),
-        }
-    };
+    let poll = || exec.poll().map_err(ModelKeyError::Stopped);
     poll()?;
-    budget
-        .work(
-            u64::try_from(model_bytes.len())
-                .map_err(|_| ModelKeyError::SizeOverflow)?
-                .saturating_add(1),
-        )
-        .map_err(|_| ModelKeyError::Denied)?;
     let model = filament_canonical::read_with_reservation(
         model_bytes,
         identity.input_bytes,
@@ -516,9 +503,6 @@ pub fn formula_product_key_with_budget(
     }
     let monitor = monitor
         .map(|monitor| {
-            budget
-                .work(u64::try_from(monitor.as_bytes().len()).unwrap_or(u64::MAX))
-                .map_err(|_| ModelKeyError::Denied)?;
             let parsed = filament_canonical::read_with_reservation(
                 monitor.as_bytes(),
                 identity.input_bytes,
@@ -613,7 +597,7 @@ pub(in crate::probability_certificate) fn admit_general_node_with_scope(
         return Err(bad());
     }
     let part = |index| parts.clone().nth(index).ok_or_else(bad);
-    scope.work(8)?;
+    scope.poll()?;
     if !matches!(
         part(0)?.node(),
         Node::String("filament.probability-product-key/v1")
@@ -767,12 +751,12 @@ pub fn activated_product_key(
     instance: &ObjectReference,
     phase: ActivationPhase,
     limits: ProbabilityDocumentIoLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<ProbabilityProductKey, ProbabilityDocumentError> {
-    poll(cancel)?;
+    poll(exec)?;
     let admission = RefCell::new(writer::Admission::with_used(
         limits.storage_bytes,
-        cancel,
+        exec,
         0,
     ));
     let parsed = read(key.as_bytes(), limits.bytes, &admission)?;
@@ -788,7 +772,7 @@ pub fn activated_product_key(
         phase: phase.tag(),
     };
     let bytes = writer::encode_reserved(&activated, limits.bytes, &admission)?;
-    poll(cancel)?;
+    poll(exec)?;
     Ok(ProbabilityProductKey::from_canonical_bytes(bytes))
 }
 
@@ -805,9 +789,9 @@ pub fn activated_product_key_with_budget(
     phase: ActivationPhase,
     identity: filament_semantic_value::identity_limits::IdentityLimits,
     budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<ProbabilityProductKey, fsl_eval::simulation::model::ModelKeyError> {
-    let scope = ModelKeyScope::new(identity, budget, cancel);
+    let scope = ModelKeyScope::new(identity, budget, exec);
     let parsed = scope.read(key.as_bytes())?;
     let Node::Array(parts) = parsed.root().node() else {
         return Err(fsl_eval::simulation::model::ModelKeyError::Unsupported(
@@ -1136,7 +1120,8 @@ mod tests {
             super::super::tests::model_bytes(0),
             super::super::tests::model_bytes(1),
         ];
-        let cancel = Cancel::new();
+        let cancel_root = crate::exec_fixture::Root::new();
+        let exec = cancel_root.exec();
         let defaults = ProbabilityDocumentIoLimits::default();
         let mut used = 0;
         let mut expected = Vec::new();
@@ -1144,11 +1129,11 @@ mod tests {
         for model in models {
             let mut own = 0;
             let key =
-                model_product_key_with_storage(None, model, None, defaults, &cancel, &mut own)
+                model_product_key_with_storage(None, model, None, defaults, &exec, &mut own)
                     .unwrap();
             individual = individual.max(own);
             expected.push(key);
-            model_product_key_with_storage(None, model, None, defaults, &cancel, &mut used)
+            model_product_key_with_storage(None, model, None, defaults, &exec, &mut used)
                 .unwrap();
         }
         let required = used;
@@ -1164,7 +1149,7 @@ mod tests {
             let mut used = 0;
             for (index, model) in models.into_iter().enumerate() {
                 let result =
-                    model_product_key_with_storage(None, model, None, limits, &cancel, &mut used);
+                    model_product_key_with_storage(None, model, None, limits, &exec, &mut used);
                 if index == 0 || bound == required {
                     assert_eq!(result.unwrap(), expected[index]);
                 } else {
@@ -1191,7 +1176,7 @@ mod tests {
                     storage_bytes: individual,
                     ..defaults
                 },
-                &cancel,
+                &exec,
             )
             .is_ok());
         }
@@ -1201,11 +1186,12 @@ mod tests {
     #[test]
     fn root_index_key_admission_shares_its_storage_ceiling() {
         let model = super::super::tests::model_bytes(0);
-        let cancel = Cancel::new();
+        let cancel_root = crate::exec_fixture::Root::new();
+        let exec = cancel_root.exec();
         let limits = ProbabilityDocumentIoLimits::default();
-        let key = model_product_key(None, model, None, limits, &cancel).unwrap();
+        let key = model_product_key(None, model, None, limits, &exec).unwrap();
         let mut first_storage = 0;
-        with_root_index(&key, 0, limits, &cancel, &mut first_storage).unwrap();
+        with_root_index(&key, 0, limits, &exec, &mut first_storage).unwrap();
         assert!(first_storage > 0);
 
         let limits = ProbabilityDocumentIoLimits {
@@ -1213,10 +1199,10 @@ mod tests {
             ..limits
         };
         let mut used = 0;
-        with_root_index(&key, 0, limits, &cancel, &mut used).unwrap();
+        with_root_index(&key, 0, limits, &exec, &mut used).unwrap();
         assert_eq!(used, first_storage);
         assert!(matches!(
-            with_root_index(&key, 1, limits, &cancel, &mut used),
+            with_root_index(&key, 1, limits, &exec, &mut used),
             Err(ProbabilityDocumentError::Limit {
                 limit: ProbabilityDocumentLimit::StorageBytes,
                 bound,
@@ -1229,8 +1215,9 @@ mod tests {
     #[test]
     fn real_model_form_is_embedded_once_under_exact_constructor_budgets() {
         let model = super::super::tests::model_bytes(0);
-        let cancel = Cancel::new();
-        let make = |limits| model_product_key(None, model, None, limits, &cancel);
+        let cancel_root = crate::exec_fixture::Root::new();
+        let exec = cancel_root.exec();
+        let make = |limits| model_product_key(None, model, None, limits, &exec);
         let expected = make(ProbabilityDocumentIoLimits::default()).unwrap();
         let parsed: Value = serde_json::from_slice(expected.as_bytes()).unwrap();
         assert_eq!(
@@ -1302,11 +1289,13 @@ mod tests {
                 ..
             })
         ));
-        let cancel = Cancel::new();
-        cancel.cancel(CancelCause::Deadline);
+        let cancel = filament_exact::Cancel::new();
+        cancel.cancel(filament_exact::CancelCause::Deadline);
+        let cancel_root = crate::exec_fixture::Root::with_cancel(&cancel);
+        let exec = cancel_root.exec();
         assert!(matches!(
-            model_product_key(None, model, None, exact, &cancel),
-            Err(ProbabilityDocumentError::Cancelled(CancelCause::Deadline))
+            model_product_key(None, model, None, exact, &exec),
+            Err(ProbabilityDocumentError::Stopped(_))
         ));
     }
 
@@ -1452,17 +1441,15 @@ mod tests {
     }
     fn pending_funded<T>(
         bound: u64,
-        cancel: &Cancel,
+        exec: &Exec<'_>,
         operation: impl FnOnce(
             &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
         ) -> Result<T, fsl_eval::simulation::model::ModelKeyError>,
     ) -> (Result<T, ProbabilityDocumentError>, u64) {
-        let mut meter = filament_exact::Meter::new(crate::AccountingLimits::default().0)
-            .with_cancel(cancel.clone());
         let mut used = 0;
         let result = {
             let mut admission =
-                crate::ProbabilityKeyAdmission::new(&mut meter, &mut used, bound, cancel);
+                crate::ProbabilityKeyAdmission::new(exec, &mut used, bound);
             operation(&mut admission).map_err(|error| admission.refusal(error))
         };
         (result, used)
@@ -1472,11 +1459,12 @@ mod tests {
     #[test]
     fn native_pending_substitution_preserves_root_and_all_other_slots_and_distinguishes_full_draws()
     {
-        let cancel = Cancel::new();
+        let cancel_root = crate::exec_fixture::Root::new();
+        let exec = cancel_root.exec();
         let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
         let key = model_state_product_key(None, super::super::tests::model_bytes(0)).unwrap();
-        let (rooted, _) = pending_funded(u64::MAX, &cancel, |budget| {
-            reset_product_key_with_budget(&key, 1, 2, identity, budget, &cancel)
+        let (rooted, _) = pending_funded(u64::MAX, &exec, |budget| {
+            reset_product_key_with_budget(&key, 1, 2, identity, budget, &exec)
         });
         let rooted = rooted.unwrap();
         let before: Value = serde_json::from_slice(rooted.as_bytes()).unwrap();
@@ -1486,8 +1474,8 @@ mod tests {
             br#"["drawn",[{"node":"A","package":"fixture"},{"receiver":"original"},[{"field":{"node":"y","package":"fixture"},"object":{"receiver":"original"},"path":[],"type":"clock_place"}]],[]]"#.as_slice(),
             br#"["drawn",[{"node":"A","package":"fixture"},{"receiver":"original"},[{"field":{"node":"x","package":"fixture"},"object":{"receiver":"original"},"path":[],"type":"clock_place"}]],[true]]"#.as_slice(),
         ] {
-            let (attached, _) = pending_funded(u64::MAX, &cancel, |budget| {
-                pending_product_key_with_budget(&rooted, pending, identity, budget, &cancel)
+            let (attached, _) = pending_funded(u64::MAX, &exec, |budget| {
+                pending_product_key_with_budget(&rooted, pending, identity, budget, &exec)
             });
             let attached = attached.unwrap();
             let after: Value = serde_json::from_slice(attached.as_bytes()).unwrap();
@@ -1510,8 +1498,8 @@ mod tests {
             br#"["tied",[]]"#.as_slice(),
             br#"["drawn",[],[]]"#.as_slice(),
         ] {
-            assert!(pending_funded(u64::MAX, &cancel, |budget| {
-                pending_product_key_with_budget(&key, pending, identity, budget, &cancel)
+            assert!(pending_funded(u64::MAX, &exec, |budget| {
+                pending_product_key_with_budget(&key, pending, identity, budget, &exec)
             })
             .0
             .is_err());
@@ -1521,24 +1509,24 @@ mod tests {
     #[trace("FR-196-AC-25", "FR-196-AC-28", "FSpec-FR-725-AC-14")]
     #[test]
     fn native_pending_substitution_retains_spent_prefix_and_original_cancellation() {
-        let cancel = Cancel::new();
+        let cancel_root = crate::exec_fixture::Root::new();
+        let exec = cancel_root.exec();
         let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
         let key = model_state_product_key(None, super::super::tests::model_bytes(0)).unwrap();
         let pending =
             br#"["drawn",[{"node":"A","package":"fixture"},{"receiver":"original"},[]],[]]"#;
-        let (first, required) = pending_funded(u64::MAX, &cancel, |budget| {
-            pending_product_key_with_budget(&key, pending, identity, budget, &cancel)
+        let (first, required) = pending_funded(u64::MAX, &exec, |budget| {
+            pending_product_key_with_budget(&key, pending, identity, budget, &exec)
         });
         assert!(first.is_ok() && required > 0);
-        let mut meter = filament_exact::Meter::new(crate::AccountingLimits::default().0);
         let mut used = 0;
         {
             let mut admission =
-                crate::ProbabilityKeyAdmission::new(&mut meter, &mut used, required, &cancel);
-            pending_product_key_with_budget(&key, pending, identity, &mut admission, &cancel)
+                crate::ProbabilityKeyAdmission::new(&exec, &mut used, required);
+            pending_product_key_with_budget(&key, pending, identity, &mut admission, &exec)
                 .unwrap();
             assert!(matches!(
-                pending_product_key_with_budget(&key, pending, identity, &mut admission, &cancel),
+                pending_product_key_with_budget(&key, pending, identity, &mut admission, &exec),
                 Err(fsl_eval::simulation::model::ModelKeyError::Denied)
             ));
         }
@@ -1546,17 +1534,14 @@ mod tests {
             used, required,
             "the failed second call cannot reset or refund the first call"
         );
-        let cancelled = Cancel::new();
+        let cancelled = filament_exact::Cancel::new();
         cancelled.cancel(filament_exact::CancelCause::Deadline);
-        let (result, spent) = pending_funded(u64::MAX, &cancelled, |budget| {
-            pending_product_key_with_budget(&key, pending, identity, budget, &cancelled)
+        let cancelled_root = crate::exec_fixture::Root::with_cancel(&cancelled);
+        let cancelled_exec = cancelled_root.exec();
+        let (result, spent) = pending_funded(u64::MAX, &cancelled_exec, |budget| {
+            pending_product_key_with_budget(&key, pending, identity, budget, &cancelled_exec)
         });
-        assert!(matches!(
-            result,
-            Err(ProbabilityDocumentError::Cancelled(
-                filament_exact::CancelCause::Deadline
-            ))
-        ));
+        assert!(matches!(result, Err(ProbabilityDocumentError::Stopped(_))));
         assert_eq!(spent, 0);
     }
 }

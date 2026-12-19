@@ -319,9 +319,17 @@ mod tests {
         use filament_semantic_value::declaration::{
             CompositeDeclaration, CompositeShape, FieldDeclaration, TypeEnvironment,
         };
+        let root = crate::exec_fixture::Root::new();
+        let exec = root.exec();
         let record = CompositeDeclaration::new(
-            NodeKey::new("fixture", vec![PathSegment::Text("Money".to_owned())], 0)
-                .expect("a fixture node"),
+            NodeKey::construct(
+                "fixture".to_owned(),
+                vec![PathSegment::Text("Money".to_owned())],
+                0,
+                exec.bounds(),
+                exec.storage().budget(),
+            )
+            .expect("a fixture node"),
             "Money",
             CompositeShape::Record(vec![FieldDeclaration::new(
                 "amount_minor",
@@ -369,10 +377,14 @@ mod tests {
     }
 
     fn node(name: &str) -> NodeKey {
-        NodeKey::new(
-            "fixture",
+        let root = crate::exec_fixture::Root::new();
+        let exec = root.exec();
+        NodeKey::construct(
+            "fixture".to_owned(),
             vec![filament_exact::PathSegment::Text(name.to_owned())],
             0,
+            exec.bounds(),
+            exec.storage().budget(),
         )
         .expect("a fixture node")
     }

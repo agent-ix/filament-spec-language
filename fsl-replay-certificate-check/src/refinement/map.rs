@@ -7,7 +7,7 @@
 //! the concrete object's most-specific type, and each visible field is the
 //! value of its row, evaluated by the one clause evaluator over the concrete
 //! state's synthesized observation with `self` bound to the concrete object
-//! and a fresh meter per evaluation. A reference value maps to the reference
+//! under the route's bounds. A reference value maps to the reference
 //! with the same key, and a whole-population reference row maps element by
 //! element.
 //!
@@ -1131,10 +1131,17 @@ mod tests {
     }
 
     fn effective(name: &str) -> EffectiveId {
-        EffectiveId::new(
-            None,
-            filament_exact::OriginalDeclarationKey::new("test", name.to_owned()),
+        let root = crate::exec_fixture::Root::new();
+        let exec = root.exec();
+        let (bounds, storage) = (exec.bounds(), exec.storage().budget());
+        let original = filament_exact::OriginalDeclarationKey::construct(
+            "test".to_owned(),
+            name.to_owned(),
+            bounds,
+            storage,
         )
+        .expect("an admitted declaration key");
+        EffectiveId::construct(None, original, bounds, storage).expect("an admitted identity")
     }
 
     /// The values' debug forms equal: `Value` has no equality of its own.
@@ -1143,19 +1150,26 @@ mod tests {
     }
 
     fn reference_to(type_name: &str, key: &str) -> ObjectReference {
-        let root = filament_exact::NodeKey::new(
-            "test",
+        let fixture = crate::exec_fixture::Root::new();
+        let exec = fixture.exec();
+        let (bounds, storage) = (exec.bounds(), exec.storage().budget());
+        let root = filament_exact::NodeKey::construct(
+            "test".to_owned(),
             vec![filament_exact::PathSegment::Text("Root".to_owned())],
             0,
+            bounds,
+            storage,
         )
         .expect("a valid structural key");
-        ObjectReference::new(
-            filament_exact::UniverseId::new(root),
+        ObjectReference::construct(
+            filament_exact::UniverseId::construct(root, bounds, storage).expect("a universe"),
             effective(type_name),
-            filament_exact::ObjectId::new(key).expect("a key"),
+            filament_exact::ObjectId::construct(key.to_owned(), bounds, storage).expect("a key"),
+            bounds,
+            storage,
         )
+        .expect("an admitted reference")
     }
-
     /// Lifts `Ring` references to `Queue` references with the same key; a
     /// `Sub` reference is unmapped.
     fn ring_to_queue(

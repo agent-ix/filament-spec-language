@@ -40,13 +40,15 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
 
 use filament_checked::model::task::CheckedScheduleClaim;
-use filament_exact::{Cancel, Integer, Rational};
+use filament_exact::{Integer, Rational, StorageLease};
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::{
-    ClockAtom, ClockRole, EdgeKind, LocationInfo, ModelKeyBudget, ModelKeyError, Successors,
+    ClockAtom, ClockRole, EdgeKind, LocationInfo, ModelKeyError, Successors,
     TaskAutomatonRefusal, TaskEdge, TaskLocation, TaskTemplate, TimedSystem,
 };
 use fsl_eval::simulation::StateKey;
+use fsl_foundation::exec::Exec;
+use fsl_foundation::stop_record::StopRecord;
 use ix_trace_rs::implements;
 
 use super::super::task_product::{
@@ -62,28 +64,43 @@ use super::{
     ZoneCertificateVerdict,
 };
 
-/// The work meter: one unit per elementary step, polling `cancel`.
+/// The check's own work count: one unit per elementary step, observing the
+/// route's cancellation and deadline through its context. Retained bytes are
+/// reserved against the route's storage owner and released when the check's
+/// work ends.
 struct Work<'c> {
     used: Cell<u64>,
     limit: u64,
-    cancel: &'c Cancel,
-    cancelled: Cell<bool>,
+    exec: &'c Exec<'c>,
+    stopped: RefCell<Option<Box<StopRecord>>>,
+    retained: RefCell<Option<StorageLease>>,
 }
 
 impl<'c> Work<'c> {
-    fn new(limit: u64, cancel: &'c Cancel) -> Self {
+    fn new(limit: u64, exec: &'c Exec<'c>) -> Self {
         Self {
             used: Cell::new(0),
             limit,
-            cancel,
-            cancelled: Cell::new(false),
+            exec,
+            stopped: RefCell::new(None),
+            retained: RefCell::new(None),
         }
     }
 
-    /// Spends one unit; `false` when the limit or a cancel stopped the check.
-    fn charge(&self) -> bool {
-        if self.cancel.poll() {
-            self.cancelled.set(true);
+    /// Keep the first stop the context reports; `false` when there is one.
+    fn observe(&self) -> bool {
+        match self.exec.poll() {
+            Ok(()) => true,
+            Err(record) => {
+                self.stopped.borrow_mut().get_or_insert(record);
+                false
+            }
+        }
+    }
+
+    /// Counts one unit; `false` when the limit or a stop ended the check.
+    fn visit(&self) -> bool {
+        if !self.observe() {
             return false;
         }
         let used = self.used.get().saturating_add(1);
@@ -91,95 +108,90 @@ impl<'c> Work<'c> {
         used <= self.limit
     }
 
+    /// Reserve `bytes` against the storage owner; `false` when it refuses.
+    fn retain(&self, bytes: usize) -> bool {
+        if !self.observe() {
+            return false;
+        }
+        let Ok(bytes) = u64::try_from(bytes) else {
+            return false;
+        };
+        match self.exec.storage().budget().reserve(bytes) {
+            Ok(lease) => {
+                let mut held = self.retained.borrow_mut();
+                match held.as_mut() {
+                    None => *held = Some(lease),
+                    // Every lease of this check comes from the one storage
+                    // owner, so the merge cannot be refused.
+                    Some(held) => drop(held.merge(lease)),
+                }
+                true
+            }
+            Err(stop) => {
+                if let Ok(record) = self.exec.stop_record(stop) {
+                    self.stopped.borrow_mut().get_or_insert(record);
+                }
+                false
+            }
+        }
+    }
+
+    /// The check's end after a refused count or reservation: the observed
+    /// stop, the exhausted work bound, or a refused physical allocation.
     fn stop<O>(&self) -> Halt<O> {
-        if self.cancelled.get() {
-            return match self.cancel.cause() {
-                Some(source) => Halt::Verdict(ZoneCertificateVerdict::Stopped(
-                    IncompleteCause::Cancelled { source },
-                )),
-                None => fault(CheckerFault::CancellationWithoutCause),
-            };
+        if let Some(record) = self.stopped.borrow().as_ref() {
+            return Halt::Verdict(ZoneCertificateVerdict::Stopped(IncompleteCause::Stopped(
+                record.clone(),
+            )));
+        }
+        if self.used.get() > self.limit {
+            return Halt::Verdict(ZoneCertificateVerdict::Stopped(
+                IncompleteCause::LimitReached {
+                    limit: ModelCheckLimit::ZoneMaxCheckWork,
+                    value: self.limit,
+                    required: None,
+                },
+            ));
         }
         Halt::Verdict(ZoneCertificateVerdict::Stopped(
-            IncompleteCause::LimitReached {
-                limit: ModelCheckLimit::ZoneMaxCheckWork,
-                value: self.limit,
-                required: None,
-            },
+            IncompleteCause::ResourceExhausted,
         ))
     }
 }
 
 impl Funding for Work<'_> {
-    fn charge(&self) -> bool {
-        Work::charge(self)
+    fn visit(&self) -> bool {
+        Work::visit(self)
     }
 
-    fn retain(&self, _bytes: usize) -> bool {
-        // Certificate allocation counts remain in its existing structural work
-        // charges; it has no separate scalar result-unit policy.
-        true
+    fn retain(&self, bytes: usize) -> bool {
+        Work::retain(self, bytes)
     }
     #[implements("FR-940-AC-67", "FR-940-AC-76")]
     fn poll(&self) -> bool {
-        if self.cancel.poll() {
-            self.cancelled.set(true);
-            return false;
-        }
-        self.used.get() <= self.limit
-    }
-}
-
-/// Funds the permitted B6 source-metadata walk from the same checker meter.
-/// Source evaluation retains ModelCheckInput's original reference ledger.
-struct SourceFunding<'w, 'c>(&'w Work<'c>);
-
-impl filament_exact::Reservation for SourceFunding<'_, '_> {
-    fn reserve(&mut self, bytes: usize) -> Result<(), filament_exact::ReservationDenied> {
-        for _ in 0..bytes {
-            if !self.0.charge() {
-                return Err(filament_exact::ReservationDenied);
-            }
-        }
-        Ok(())
-    }
-}
-
-impl filament_exact::IntegerDecimalBudget for SourceFunding<'_, '_> {
-    fn work(&mut self, units: u64) -> Result<(), filament_exact::ReservationDenied> {
-        for _ in 0..units {
-            if !self.0.charge() {
-                return Err(filament_exact::ReservationDenied);
-            }
-        }
-        Ok(())
-    }
-}
-
-impl ModelKeyBudget for SourceFunding<'_, '_> {
-    fn integer(&mut self, _: &Integer) -> Result<(), filament_exact::ReservationDenied> {
-        if self.0.charge() {
-            Ok(())
-        } else {
-            Err(filament_exact::ReservationDenied)
-        }
+        self.observe() && self.used.get() <= self.limit
     }
 }
 
 #[implements("FR-249-AC-1")]
 fn source_halt<O>(error: ModelKeyError, work: &Work<'_>) -> Halt<O> {
     match error {
-        ModelKeyError::Denied | ModelKeyError::Cancelled(_) => {
-            if work.cancel.poll() {
-                work.cancelled.set(true);
-            }
+        ModelKeyError::Cancelled(_) => {
+            work.observe();
             work.stop()
         }
-        ModelKeyError::Encoding(_)
+        ModelKeyError::Denied
+        | ModelKeyError::Encoding(_)
         | ModelKeyError::Unsupported(_)
-        | ModelKeyError::SizeOverflow => Halt::Verdict(ZoneCertificateVerdict::Stopped(
-            IncompleteCause::ResourceExhausted,
-        )),
+        | ModelKeyError::SizeOverflow => {
+            if work.observe() {
+                Halt::Verdict(ZoneCertificateVerdict::Stopped(
+                    IncompleteCause::ResourceExhausted,
+                ))
+            } else {
+                work.stop()
+            }
+        }
         error @ (ModelKeyError::Origins(_)
         | ModelKeyError::Transition(_)
         | ModelKeyError::TransitionIdentity(_)
@@ -190,7 +202,7 @@ fn source_halt<O>(error: ModelKeyError, work: &Work<'_>) -> Halt<O> {
 fn semantic_halt<O>(stop: SemanticStop, work: &Work<'_>) -> Halt<O> {
     match stop {
         SemanticStop::Work => work.stop(),
-        SemanticStop::Allocation | SemanticStop::IdentityCopy(_) => Halt::Verdict(
+        SemanticStop::Allocation => Halt::Verdict(
             ZoneCertificateVerdict::Stopped(IncompleteCause::ResourceExhausted),
         ),
         SemanticStop::Plan(refusal) => {
@@ -240,7 +252,7 @@ impl From<SemanticStop> for QuotientStop {
     fn from(stop: SemanticStop) -> Self {
         match stop {
             SemanticStop::Work => Self::Work,
-            SemanticStop::Allocation | SemanticStop::IdentityCopy(_) => Self::Resource,
+            SemanticStop::Allocation => Self::Resource,
             SemanticStop::Automaton(refusal) => refusal.into(),
             SemanticStop::Plan(_) | SemanticStop::Key(_) => Self::Fault(CheckerFault::Automaton),
         }
@@ -467,7 +479,7 @@ impl Explorer<'_, '_, '_, '_> {
         if zone.is_empty() {
             return Ok(Vec::new());
         }
-        zone.region_normalize_charged(&self.ceilings, &self.diagonals, &mut || self.work.charge())?
+        zone.region_normalize_stepped(&self.ceilings, &self.diagonals, &mut || self.work.visit())?
             .ok_or(QuotientStop::Work)
     }
 
@@ -545,7 +557,7 @@ impl Explorer<'_, '_, '_, '_> {
     fn initial(&mut self) -> Explored<VecDeque<usize>> {
         let mut queue = VecDeque::new();
         for (location, valuation) in self.automaton.initial()? {
-            if !self.work.charge() {
+            if !self.work.visit() {
                 return Err(QuotientStop::Work);
             }
             let (key, data) = self.data(&location)?;
@@ -578,7 +590,7 @@ impl Explorer<'_, '_, '_, '_> {
     }
 
     fn expand(&mut self, at: usize, queue: &mut VecDeque<usize>) -> Explored<()> {
-        if !self.work.charge() {
+        if !self.work.visit() {
             return Err(QuotientStop::Work);
         }
         let location = self.locations[at].clone();
@@ -592,7 +604,7 @@ impl Explorer<'_, '_, '_, '_> {
         for (edge_position, edge) in successors.edges.iter().enumerate() {
             let identity = self.identity(identity_of(edge));
             for alternative in edge.guard.alternatives() {
-                if !self.work.charge() {
+                if !self.work.visit() {
                     return Err(QuotientStop::Work);
                 }
                 let mut post = zone.clone();
@@ -699,7 +711,7 @@ impl Explorer<'_, '_, '_, '_> {
     /// The bounded subtractions of an enabled edge, once each.
     fn rows(&mut self, edge: &TaskEdge) -> Explored<()> {
         for subtraction in &edge.subtractions {
-            if !self.work.charge() {
+            if !self.work.visit() {
                 return Err(QuotientStop::Work);
             }
             let row = TaskSubtraction {
@@ -742,7 +754,7 @@ impl Explorer<'_, '_, '_, '_> {
             }
             let mut rest = Vec::new();
             for piece in &free {
-                if !self.work.charge() {
+                if !self.work.visit() {
                     return Err(QuotientStop::Work);
                 }
                 rest.extend(piece.minus(&urgent)?);
@@ -791,7 +803,7 @@ impl Explorer<'_, '_, '_, '_> {
 }
 
 /// Explores `automaton` into its closed refined-region quotient under the
-/// caller's existing work meter. Constants are read at `scale`.
+/// caller's existing work count. Constants are read at `scale`.
 ///
 /// # Errors
 ///
@@ -1050,7 +1062,7 @@ fn compare_subtractions<O>(
     };
     let covered = |from: &[TaskSubtraction], other: &[TaskSubtraction]| -> Step<bool, O> {
         for row in from {
-            if !work.charge() {
+            if !work.visit() {
                 return Err(work.stop());
             }
             if !other.iter().any(|own| same(row, own)) {
@@ -1138,7 +1150,7 @@ struct Matcher<'q, 'c, O> {
 
 impl<O: Clone + Eq> Matcher<'_, '_, O> {
     fn spend(&self) -> Step<(), O> {
-        if self.work.charge() {
+        if self.work.visit() {
             Ok(())
         } else {
             Err(self.work.stop())
@@ -1158,7 +1170,7 @@ impl<O: Clone + Eq> Matcher<'_, '_, O> {
             &self.ceilings,
             &self.diagonals,
             TargetShape::Arbitrary,
-            &mut || self.work.charge(),
+            &mut || self.work.visit(),
         )?;
         match coverage {
             Coverage::Covered => {
@@ -1179,7 +1191,7 @@ impl<O: Clone + Eq> Matcher<'_, '_, O> {
             &self.ceilings,
             &self.diagonals,
             shape,
-            &mut || self.work.charge(),
+            &mut || self.work.visit(),
         )?;
         match coverage {
             Coverage::Covered => Ok(true),
@@ -1491,7 +1503,7 @@ trait CycleSteps {
     /// The vertices reached from `current` by delay.
     fn close(&self, current: usize) -> Result<BTreeSet<usize>, Self::Halt>;
 
-    /// Charge one step of work.
+    /// Count one step of work.
     fn spend(&self) -> Result<(), Self::Halt>;
 
     /// The `(effect, target)` of each step from `vertex` that takes the
@@ -1613,7 +1625,7 @@ struct Divergence {
 #[implements("FR-249-AC-1")]
 fn quotient_graph<O>(quotient: &TaskProductQuotient, work: &Work<'_>) -> Step<Divergence, O> {
     let spend = || {
-        if work.charge() {
+        if work.visit() {
             Ok(())
         } else {
             Err(work.stop())
@@ -1690,17 +1702,16 @@ pub(super) fn schedulability<'s, 'a, O: Clone + Eq>(
     claim: &CheckedScheduleClaim,
     certificate: &ZoneCertificate<O>,
     limits: CertificateCheckLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
     snapshot: &mut Option<TaskProductQuotient>,
 ) -> Result<ZoneCertificateVerdict, ZoneCertificateRefusal<O>> {
-    let work = Work::new(limits.max_check_work, cancel);
+    let work = Work::new(limits.max_check_work, exec);
     let checked = (|| -> Step<(), O> {
         budgets(certificate, limits)?;
         let plan =
             semantic::select(&timed, claim, &work).map_err(|stop| semantic_halt(stop, &work))?;
-        let mut source_funding = SourceFunding(&work);
         let compared = timed
-            .compared_constraints_with_budget(&mut source_funding, cancel)
+            .compared_constraints(exec)
             .map_err(|error| source_halt(error, &work))?;
         let maxima = semantic::source_maxima(&timed, &compared, &work)
             .map_err(|stop| semantic_halt(stop, &work))?;
@@ -1735,7 +1746,7 @@ pub(super) fn route<O>(
     claim: &CheckedScheduleClaim,
     certificate: &ZoneCertificate<O>,
     limits: CertificateCheckLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<Route, ZoneCertificateRefusal<O>> {
     let broken = || {
         Route::Verdict(ZoneCertificateVerdict::Rejected(
@@ -1751,7 +1762,7 @@ pub(super) fn route<O>(
     match member.time_progress.method {
         TaskClosureMethod::ClosedFiniteProduct => Ok(Route::FiniteProduct),
         TaskClosureMethod::ClosedNoReleaseProduct => {
-            let work = Work::new(limits.max_check_work, cancel);
+            let work = Work::new(limits.max_check_work, exec);
             let routed = (|| -> Step<Route, O> {
                 budgets(certificate, limits)?;
                 let plan = semantic::select(timed, claim, &work)
@@ -1791,7 +1802,27 @@ pub(super) fn route<O>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::exec_fixture::Root;
+    use fsl_foundation::stop_record::StopCause;
     use ix_trace_rs::trace;
+
+    #[trace("FR-249-AC-1")]
+    #[test]
+    fn a_storage_stop_ends_the_task_check_as_stopped_and_never_as_a_verdict() {
+        let root = Root::new().with_retained_bytes(64);
+        let exec = root.exec();
+        let work = Work::new(1_000, &exec);
+        let mut values = Vec::<u64>::new();
+        let refused = semantic::funding::reserve(&work, &mut values, 100);
+        assert!(matches!(refused, Err(SemanticStop::Work)), "{refused:?}");
+        let Halt::Verdict(ZoneCertificateVerdict::Stopped(IncompleteCause::Stopped(record))) =
+            semantic_halt::<()>(SemanticStop::Work, &work)
+        else {
+            panic!("a storage stop is a stop, not a rejection or an acceptance");
+        };
+        assert_eq!(record.cause, StopCause::StorageLimit);
+        assert_eq!(record.bound, Some(64));
+    }
 
     #[test]
     #[trace("FR-249-AC-1", "FR-245-AC-4")]
@@ -1865,8 +1896,9 @@ mod tests {
     #[trace("FR-249-AC-1")]
     #[test]
     fn source_identity_allocation_retains_its_original_requested_bytes() {
-        let cancel = Cancel::new();
-        let work = Work::new(8, &cancel);
+        let root = crate::exec_fixture::Root::new();
+        let exec = root.exec();
+        let work = Work::new(8, &exec);
         let stop: Halt<()> = source_halt(
             ModelKeyError::TransitionIdentity(
                 filament_semantic_value::semantic_node::IdentityRefusal::Allocation {

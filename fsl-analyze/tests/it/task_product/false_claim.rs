@@ -98,13 +98,11 @@ fn r53_a_miss_forged_for_a_schedulable_task_is_refused_at_the_miss_step() {
         closure_stutters: Vec::new(),
     };
     let (subject, claim) = super::replay_inputs(&world);
-    let replay_cancel = filament_exact::Cancel::new();
-    let mut replay_accounting =
-        filament_exact::Meter::new(world.request().limits.meter).with_cancel(replay_cancel.clone());
+    let replay_root = fsl_analyze::test_context::TestRoot::new();
+    let replay_exec = replay_root.exec();
     let mut replay_resources = fsl_replay::TaskReplayResources {
-        accounting: &mut replay_accounting,
+        exec: &replay_exec,
         identity: world.system().identity_limits(),
-        cancel: &replay_cancel,
     };
     let max_clocks = fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS;
     fsl_replay::replay_task_product_trace(

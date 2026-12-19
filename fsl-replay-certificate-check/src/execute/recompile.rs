@@ -13,7 +13,8 @@ use crate::request::{ReplayPackage, ReplayRequest, ReplayRequestRefusal};
 use crate::spine::{
     self, CompileRefusal, DependencyInput, ParseRequest, SpineLimits, SuppliedLibrary,
 };
-use filament_exact::{Cancel, ScalarLimits};
+use filament_exact::{Cancel, CancelCause, Stop};
+use fsl_foundation::exec::Exec;
 use filament_semantic_value::catalog::InternalFault;
 use fsl_foundation::Setting;
 use fsl_foundation::SourceIdentity;
@@ -76,10 +77,9 @@ impl ParseCallCounter for NoopParseCallCounter {
 #[doc(hidden)]
 pub fn request_limits(
     stage_limits: &StageLimits,
-    accounting: ScalarLimits,
     replay: ReplayLimits,
 ) -> Result<CallerLimits, ReplayRefusal> {
-    let limits = CallerLimits::for_request(stage_limits, accounting, replay);
+    let limits = CallerLimits::for_request(stage_limits, replay);
     if let Some(requested) = stage_limits.bound(Setting::S1InputBytes) {
         if requested > replay.input_bytes {
             return Err(ReplayRefusal::LimitAboveReader(LimitAboveReader {
@@ -89,6 +89,15 @@ pub fn request_limits(
         }
     }
     Ok(limits)
+}
+
+/// A front-end stage that observed the route's cancellation or deadline, as
+/// the route's own stop record.
+fn cancelled(exec: &Exec<'_>, cause: CancelCause) -> ReplayRefusal {
+    match exec.stop_record(Stop::Cancelled { cause }) {
+        Ok(record) => ReplayRefusal::Stopped(record),
+        Err(_) => ReplayRefusal::Fault(InternalFault::new("replay", "cancel-is-a-stop")),
+    }
 }
 
 /// The recompile of a request's unit: its checked package and the bytes it
@@ -202,8 +211,11 @@ mod unit {
         pub bytes: &'a [u8],
     }
 
-    fn refusal(failure: spine::FrontEndFailure) -> ReplayRefusal {
+    fn refusal(exec: &Exec<'_>, failure: spine::FrontEndFailure) -> ReplayRefusal {
         match failure {
+            fsl_foundation::diagnostic::StageFailure::Cancelled(cause) => {
+                super::cancelled(exec, cause)
+            }
             fsl_foundation::diagnostic::StageFailure::RefusedWithPayload(
                 refusal,
                 protocol_results,
@@ -261,6 +273,7 @@ mod unit {
             fsl_foundation::diagnostic::Staged<spine::EmittedUnit>,
             spine::FrontEndFailure,
         >,
+        exec: &Exec<'_>,
     ) -> Result<Recompiled, ReplayRefusal> {
         let UnitInputs {
             unit,
@@ -279,7 +292,7 @@ mod unit {
         } = unit;
         #[cfg(any(test, feature = "test-support"))]
         SPINE_RUNS.with(|runs| runs.set(runs.get() + 1));
-        let cancel = Cancel::new();
+        let cancel = exec.bounds().cancel();
         let parsed = spine::parse_for_continuation(
             &ParseRequest {
                 source: unit,
@@ -287,12 +300,12 @@ mod unit {
                 bytes,
             },
             limits.source,
-            &cancel,
+            cancel,
         )
-        .map_err(refusal)?
+        .map_err(|failure| refusal(exec, failure))?
         .into_value();
-        let models = spine::select(&parsed, packages, limits.model, &cancel)
-            .map_err(refusal)?
+        let models = spine::select(&parsed, packages, limits.model, cancel)
+            .map_err(|failure| refusal(exec, failure))?
             .into_value();
         let checked = check(
             spine::CheckSubject {
@@ -307,14 +320,14 @@ mod unit {
                     &models,
                     dependencies,
                     limits,
-                    &cancel,
+                    cancel,
                 )
             },
         )
-        .map_err(refusal)?
+        .map_err(|failure| refusal(exec, failure))?
         .into_value();
-        let emitted = package_unit(&checked, temporal_selections, limits.package, &cancel)
-            .map_err(refusal)?
+        let emitted = package_unit(&checked, temporal_selections, limits.package, cancel)
+            .map_err(|failure| refusal(exec, failure))?
             .into_value();
         Ok(Recompiled {
             binding: None,
@@ -343,6 +356,7 @@ mod unit {
             &std::collections::BTreeMap<String, filament_semantic_value::checking::CheckMode>,
         >,
         limits: SpineLimits,
+        exec: &Exec<'_>,
     ) -> Result<Recompiled, ReplayRefusal> {
         compile_unit(
             UnitInputs {
@@ -356,6 +370,7 @@ mod unit {
             },
             |subject, options| spine::check_for_continuation::<W>(subject, options, function_modes),
             spine::package_with_temporal_selections::<W>,
+            exec,
         )
     }
 }
@@ -387,8 +402,9 @@ pub fn recompile<W: SourceWriter>(
     request: &ReplayRequest,
     packages: &fsl_semantics::model::intake::ModelPackageInput,
     limits: &CallerLimits,
+    exec: &Exec<'_>,
 ) -> Result<Recompiled, ReplayRefusal> {
-    recompile_with_temporal_selections::<W>(request, packages, limits, &[])
+    recompile_with_temporal_selections::<W>(request, packages, limits, &[], exec)
 }
 
 pub(crate) fn recompile_with_temporal_selections<W: SourceWriter>(
@@ -396,6 +412,7 @@ pub(crate) fn recompile_with_temporal_selections<W: SourceWriter>(
     packages: &fsl_semantics::model::intake::ModelPackageInput,
     limits: &CallerLimits,
     temporal_selections: &[fsl_package_base::TemporalClockSelection],
+    exec: &Exec<'_>,
 ) -> Result<Recompiled, ReplayRefusal> {
     recompile_with_temporal_selections_and_counter::<W, _>(
         request,
@@ -403,7 +420,7 @@ pub(crate) fn recompile_with_temporal_selections<W: SourceWriter>(
         limits,
         temporal_selections,
         &mut NoopParseCallCounter,
-        &Cancel::new(),
+        exec,
     )
 }
 
@@ -417,17 +434,13 @@ pub fn recompile_with_temporal_selections_and_counter<W: SourceWriter, C: ParseC
     limits: &CallerLimits,
     temporal_selections: &[fsl_package_base::TemporalClockSelection],
     parse_calls: &mut C,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<Recompiled, ReplayRefusal> {
-    crate::model_check::replay::poll_cancel(cancel)?;
+    crate::model_check::replay::poll_cancel(exec)?;
     request
         .validate_execution(limits.replay, false)
         .map_err(ReplayRefusal::Request)?;
-    let admitted = request_limits(
-        request.stage_limits(),
-        request.accounting_limits(),
-        limits.replay,
-    )?;
+    let admitted = request_limits(request.stage_limits(), limits.replay)?;
     if *limits != admitted {
         return Err(ReplayRefusal::Request(
             ReplayRequestRefusal::AdmissionMismatch,
@@ -452,7 +465,7 @@ pub fn recompile_with_temporal_selections_and_counter<W: SourceWriter, C: ParseC
         limits,
         temporal_selections,
         parse_calls,
-        cancel,
+        exec,
     )?;
     compiled.binding = Some((
         std::sync::Arc::clone(request.admission()),
@@ -472,11 +485,11 @@ fn recompile_input<W: SourceWriter, C: ParseCallCounter>(
     limits: &CallerLimits,
     temporal_selections: &[fsl_package_base::TemporalClockSelection],
     parse_calls: &mut C,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<(Recompiled, Box<filament_contract_model::CheckedPackageV2>), ReplayRefusal> {
     // Rule 1: strictly ascending identities, before anything is built.
     for (index, pair) in request.dependencies().windows(2).enumerate() {
-        crate::model_check::replay::poll_cancel(cancel)?;
+        crate::model_check::replay::poll_cancel(exec)?;
         if let [before, entry] = pair {
             if entry.identity() <= before.identity() {
                 return Err(ReplayRefusal::DependencySelections(
@@ -493,17 +506,17 @@ fn recompile_input<W: SourceWriter, C: ParseCallCounter>(
     // Parse package documents once for this request and reuse the same
     // request-local input for owner checks and later admission.
     let definition_documents = DefinitionDocumentOwners::from_request(request, Some(packages));
-    let sources = package_sources(request, &definition_documents, cancel)?;
+    let sources = package_sources(request, &definition_documents, exec)?;
     let library_sources = request
         .dependencies()
         .iter()
         .enumerate()
         .map(|(index, entry)| {
-            canonical_dependency_sources(index, entry.sources(), &definition_documents, cancel)
+            canonical_dependency_sources(index, entry.sources(), &definition_documents, exec)
         })
         .collect::<Result<Vec<_>, _>>()?;
     let provided = |reference: &DefinitionSourceRef| {
-        crate::model_check::replay::poll_cancel(cancel)?;
+        crate::model_check::replay::poll_cancel(exec)?;
         (request.provide)(reference).ok_or_else(|| {
             // `decode_replay_request` refuses an incomplete provision.
             ReplayRefusal::Fault(InternalFault::new(
@@ -559,7 +572,7 @@ fn recompile_input<W: SourceWriter, C: ParseCallCounter>(
         .with_refinement_internals(supplied_internals)
         .map_err(ReplayRefusal::DependencyInput)?;
     for source in &sources {
-        crate::model_check::replay::poll_cancel(cancel)?;
+        crate::model_check::replay::poll_cancel(exec)?;
         dependencies
             .check_unit_owner(&labels(source))
             .map_err(ReplayRefusal::DependencyInput)?;
@@ -600,7 +613,7 @@ fn recompile_input<W: SourceWriter, C: ParseCallCounter>(
             check_mode: request.package().check_mode(),
             function_modes: &request.package().function_modes(),
             external_package_bytes: &request.external_package_allowance(),
-            cancel,
+            exec,
         },
         parse_calls,
     )
@@ -617,7 +630,7 @@ fn recompile_input<W: SourceWriter, C: ParseCallCounter>(
     // Rule 6: every entry names a selection of the recompiled closure.
     let selections = compiled.checked.package().dependency_selections();
     for entry in request.dependencies() {
-        crate::model_check::replay::poll_cancel(cancel)?;
+        crate::model_check::replay::poll_cancel(exec)?;
         if !selections.contains_key(entry.identity()) {
             return Err(ReplayRefusal::DependencySelections(
                 DependencySelectionsCause::Unselected {
@@ -627,7 +640,7 @@ fn recompile_input<W: SourceWriter, C: ParseCallCounter>(
         }
     }
     check_recorded_modes(request.package().functions(), compiled.emitted.emission())?;
-    crate::model_check::replay::poll_cancel(cancel)?;
+    crate::model_check::replay::poll_cancel(exec)?;
     let proved = if request.preparation {
         request
             .package()
@@ -820,9 +833,9 @@ fn canonical_dependency_sources<'a>(
     index: usize,
     references: &'a [DefinitionSourceRef],
     definition_documents: &DefinitionDocumentOwners,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<Vec<&'a DefinitionSourceRef>, ReplayRefusal> {
-    canonical_sources(references, definition_documents, cancel, |reason| {
+    canonical_sources(references, definition_documents, exec, |reason| {
         ReplayRefusal::DependencySources { index, reason }
     })
 }
@@ -833,14 +846,14 @@ fn canonical_dependency_sources<'a>(
 fn canonical_sources<'a>(
     references: &'a [DefinitionSourceRef],
     definition_documents: &DefinitionDocumentOwners,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
     refuse: impl Fn(&'static str) -> ReplayRefusal,
 ) -> Result<Vec<&'a DefinitionSourceRef>, ReplayRefusal> {
     if references.is_empty() {
         return Err(refuse("the list is empty"));
     }
     for (second, source) in references.iter().enumerate() {
-        crate::model_check::replay::poll_cancel(cancel)?;
+        crate::model_check::replay::poll_cancel(exec)?;
         if references[..second].iter().any(|earlier| {
             earlier.authority() == source.authority() && earlier.identity() == source.identity()
         }) {
@@ -937,12 +950,12 @@ impl DefinitionDocumentOwners {
 fn package_sources<'a>(
     request: &'a RecompileInput<'_>,
     definition_documents: &DefinitionDocumentOwners,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<Vec<&'a DefinitionSourceRef>, ReplayRefusal> {
     canonical_sources(
         request.sources(),
         definition_documents,
-        cancel,
+        exec,
         ReplayRefusal::PackageSources,
     )
 }
@@ -957,7 +970,7 @@ enum RecompileClocks<'a> {
 }
 
 struct SpineUnitRun<'a> {
-    cancel: &'a Cancel,
+    exec: &'a Exec<'a>,
     units: &'a [(SourceIdentity, String, &'a [u8])],
     package: &'a LibraryName,
     packages: &'a fsl_semantics::model::intake::ModelPackageInput,
@@ -1014,7 +1027,7 @@ fn run_spine_units<W: SourceWriter, C: ParseCallCounter>(
     parse_calls: &mut C,
 ) -> Result<(Recompiled, filament_contract_model::CheckedPackageEvidence), ReplayRefusal> {
     let SpineUnitRun {
-        cancel,
+        exec,
         units,
         package,
         packages,
@@ -1029,9 +1042,7 @@ fn run_spine_units<W: SourceWriter, C: ParseCallCounter>(
     #[cfg(any(test, feature = "test-support"))]
     SPINE_RUNS.with(|runs| runs.set(runs.get() + 1));
     let refusal = |failure: spine::FrontEndFailure| match failure {
-        fsl_foundation::diagnostic::StageFailure::Cancelled(cause) => {
-            ReplayRefusal::Cancelled(cause)
-        }
+        fsl_foundation::diagnostic::StageFailure::Cancelled(cause) => cancelled(exec, cause),
         fsl_foundation::diagnostic::StageFailure::RefusedWithPayload(refusal, protocol_results)
             if !protocol_results.protocol_results.is_empty() =>
         {
@@ -1076,7 +1087,7 @@ fn run_spine_units<W: SourceWriter, C: ParseCallCounter>(
         .iter()
         .map(|request| {
             parse_calls.record_source_parse();
-            spine::parse_for_continuation(request, limits.source, cancel)
+            spine::parse_for_continuation(request, limits.source, exec.bounds().cancel())
                 .map(|parsed| parsed.into_value())
                 .map_err(&refusal)
         })
@@ -1087,7 +1098,7 @@ fn run_spine_units<W: SourceWriter, C: ParseCallCounter>(
             pointer: None,
         }
     })?;
-    let models = spine::select_units(&admitted, packages, limits.model, limits.source, cancel)
+    let models = spine::select_units(&admitted, packages, limits.model, limits.source, exec.bounds().cancel())
         .map_err(&refusal)?
         .into_value();
     let check_selections: Vec<_> = match clocks {
@@ -1116,7 +1127,7 @@ fn run_spine_units<W: SourceWriter, C: ParseCallCounter>(
                 &models,
                 dependencies,
                 limits,
-                cancel,
+                exec.bounds().cancel(),
             )
         },
         spine::CheckControls {
@@ -1151,7 +1162,7 @@ fn run_spine_units<W: SourceWriter, C: ParseCallCounter>(
         &checked,
         &package_selections,
         limits.package,
-        cancel,
+        exec.bounds().cancel(),
     )
     .map_err(&refusal)?
     .into_value();

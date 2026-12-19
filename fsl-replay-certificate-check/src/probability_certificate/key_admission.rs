@@ -2,15 +2,14 @@
 //! One borrowed caller scope for model identity work, storage and representation.
 
 use super::ProbabilityDocumentError;
-use filament_exact::{
-    Cancel, Charge, ChargePoint, Integer, IntegerDecimalBudget, LimitKind, Meter, Reservation,
-    ReservationDenied,
-};
+use filament_canonical::ReservationDenied;
+use filament_exact::{Cancel, Integer, LimitKind, Needed, Stop};
 use filament_semantic_value::model_transition::TransitionCause;
 use filament_semantic_value::semantic_node::IdentityRefusal;
 use fsl_eval::simulation::model::{ModelKeyBudget, ModelKeyError};
 use fsl_foundation::diagnostic::EncodingRefusal;
 use fsl_foundation::diagnostic::LimitExceeded;
+use fsl_foundation::exec::Exec;
 use fsl_foundation::setting::Setting;
 use fsl_semantics::model::object_environment::ReferenceOriginProjectionError;
 use ix_trace_rs::implements;
@@ -29,39 +28,39 @@ impl StorageMark {
     }
 }
 
-/// Admission borrowed from an existing caller meter and cumulative storage count.
-/// Recreating the view never resets either counter or changes the cancellation
-/// handle. Identity byte limits remain the owner operation's separate argument.
-/// Transient working storage may be refunded back to a `StorageMark` taken from
-/// this view; a refund never raises the count or refunds earlier reservations.
+/// Admission borrowed from the route's execution context and an existing
+/// cumulative storage count. Recreating the view never resets the count or
+/// changes the context. Identity byte limits remain the owner operation's
+/// separate argument. Transient working storage may be refunded back to a
+/// `StorageMark` taken from this view; a refund never raises the count or
+/// refunds earlier reservations.
 pub struct ProbabilityKeyAdmission<'a> {
-    meter: &'a mut Meter,
+    exec: &'a Exec<'a>,
     storage: &'a mut u64,
     storage_bound: u64,
-    cancel: &'a Cancel,
     stopped: Option<ProbabilityDocumentError>,
 }
 
 impl<'a> ProbabilityKeyAdmission<'a> {
-    /// Borrow the real accounting state for one or more qualified key operations.
-    pub fn new(
-        meter: &'a mut Meter,
-        storage: &'a mut u64,
-        storage_bound: u64,
-        cancel: &'a Cancel,
-    ) -> Self {
+    /// Borrow the route's context and the real storage count for one or more
+    /// qualified key operations.
+    pub fn new(exec: &'a Exec<'a>, storage: &'a mut u64, storage_bound: u64) -> Self {
         Self {
-            meter,
+            exec,
             storage,
             storage_bound,
-            cancel,
             stopped: None,
         }
     }
 
-    /// The original cancellation handle used by every operation in this view.
+    /// The route's execution context used by every operation in this view.
+    pub fn exec(&self) -> &'a Exec<'a> {
+        self.exec
+    }
+
+    /// The route's original cancellation handle.
     pub fn cancel(&self) -> &'a Cancel {
-        self.cancel
+        self.exec.bounds().cancel()
     }
 
     /// Check a pending allocation against this original cumulative prefix.
@@ -110,7 +109,7 @@ impl<'a> ProbabilityKeyAdmission<'a> {
         value: &impl filament_canonical::Encode,
         identity: filament_semantic_value::identity_limits::IdentityLimits,
     ) -> Result<Vec<u8>, ModelKeyError> {
-        let cancel = self.cancel;
+        let cancel = self.cancel();
         super::ModelKeyScope::new(identity, self, cancel).encode(value)
     }
 
@@ -121,7 +120,7 @@ impl<'a> ProbabilityKeyAdmission<'a> {
         bytes: &[u8],
         identity: filament_semantic_value::identity_limits::IdentityLimits,
     ) -> Result<filament_canonical::Document, ModelKeyError> {
-        let cancel = self.cancel;
+        let cancel = self.cancel();
         super::ModelKeyScope::new(identity, self, cancel).read(bytes)
     }
 
@@ -145,7 +144,7 @@ impl<'a> ProbabilityKeyAdmission<'a> {
                 .stopped
                 .take()
                 .unwrap_or(ProbabilityDocumentError::KeyDenied),
-            ModelKeyError::Cancelled(cause) => ProbabilityDocumentError::Cancelled(cause),
+            ModelKeyError::Stopped(record) => ProbabilityDocumentError::Stopped(record),
             ModelKeyError::Encoding(error) => ProbabilityDocumentError::KeyEncoding(error),
             ModelKeyError::Unsupported(_) => ProbabilityDocumentError::Unsupported,
             ModelKeyError::Fault(_) => ProbabilityDocumentError::Build(Box::new(
@@ -186,9 +185,9 @@ impl<'a> ProbabilityKeyAdmission<'a> {
         match error {
             fsl_eval::simulation::model::ModelKeyExpansionError::Key(error) => self.refusal(error),
             fsl_eval::simulation::model::ModelKeyExpansionError::Expansion(stop) => {
-                match self.cancel.tripped() {
-                    Some(cause) => ProbabilityDocumentError::Cancelled(cause),
-                    None => ProbabilityDocumentError::Build(Box::new(
+                match self.exec.poll() {
+                    Err(record) => ProbabilityDocumentError::Stopped(record),
+                    Ok(()) => ProbabilityDocumentError::Build(Box::new(
                         crate::ExactProbBuildIssue::Expansion(stop),
                     )),
                 }
@@ -204,26 +203,13 @@ impl<'a> ProbabilityKeyAdmission<'a> {
     }
 
     fn poll(&mut self) -> Result<(), ReservationDenied> {
-        self.cancel.poll();
-        if let Some(cause) = self.cancel.tripped() {
-            return Err(self.deny(ProbabilityDocumentError::Cancelled(cause)));
-        }
-        Ok(())
-    }
-
-    fn charge(&mut self, charge: Charge) -> Result<(), ReservationDenied> {
-        self.poll()?;
-        self.meter.charge(charge).map_err(|error| {
-            let error = match self.cancel.tripped() {
-                Some(cause) => ProbabilityDocumentError::Cancelled(cause),
-                None => ProbabilityDocumentError::Accounting(Box::new(error)),
-            };
-            self.deny(error)
-        })
+        self.exec
+            .poll()
+            .map_err(|record| self.deny(ProbabilityDocumentError::Stopped(record)))
     }
 }
 
-impl Reservation for ProbabilityKeyAdmission<'_> {
+impl filament_canonical::Reservation for ProbabilityKeyAdmission<'_> {
     #[implements("FR-204-AC-45")]
     fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
         let bytes = u64::try_from(bytes)
@@ -231,44 +217,53 @@ impl Reservation for ProbabilityKeyAdmission<'_> {
         self.reserve_storage(bytes)
     }
 }
-impl filament_canonical::Reservation for ProbabilityKeyAdmission<'_> {
-    fn reserve(&mut self, bytes: usize) -> Result<(), filament_canonical::ReservationDenied> {
-        Reservation::reserve(self, bytes).map_err(|_| filament_canonical::ReservationDenied)
+
+impl ModelKeyBudget for ProbabilityKeyAdmission<'_> {
+    fn integer(&mut self, value: &Integer) -> Result<(), ReservationDenied> {
+        self.poll()?;
+        admit_integer_bits(self.exec, value.magnitude_bits()).map_err(|error| self.deny(error))
     }
 }
 
-impl IntegerDecimalBudget for ProbabilityKeyAdmission<'_> {
-    fn work(&mut self, units: u64) -> Result<(), ReservationDenied> {
-        self.charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(units)))
+/// Refuse an integer wider than the route's `integer_bits` value limit.
+pub(super) fn admit_integer_bits(
+    exec: &Exec<'_>,
+    bits: u64,
+) -> Result<(), ProbabilityDocumentError> {
+    let bound = exec.bounds().limits().integer_bits;
+    if bits <= bound {
+        return Ok(());
     }
-}
-impl ModelKeyBudget for ProbabilityKeyAdmission<'_> {
-    fn integer(&mut self, value: &Integer) -> Result<(), ReservationDenied> {
-        self.charge(
-            Charge::new(ChargePoint::GraphResultRetain)
-                .size(LimitKind::IntegerBits, value.magnitude_bits()),
-        )
-    }
+    let stop = Stop::ValueLimit {
+        limit: LimitKind::IntegerBits,
+        bound,
+        needed: Needed::Exact(bits),
+    };
+    Err(match exec.stop_record(stop) {
+        Ok(record) => ProbabilityDocumentError::Stopped(record),
+        Err(_) => ProbabilityDocumentError::KeyDenied,
+    })
 }
 
 impl fsl_eval::simulation::model::ModelRestoreBudget for ProbabilityKeyAdmission<'_> {
-    fn meter(&mut self) -> &mut filament_exact::Meter {
-        self.meter
+    fn exec(&self) -> &Exec<'_> {
+        self.exec
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::exec_fixture::Root;
     use ix_trace_rs::trace;
 
     #[trace("FR-204-AC-45")]
     #[test]
     fn release_to_refunds_to_an_earlier_mark_and_never_raises_the_count() {
-        let cancel = Cancel::new();
-        let mut meter = Meter::new(crate::AccountingLimits::default().0);
+        let root = Root::new();
+        let exec = root.exec();
         let mut storage = 0;
-        let mut admission = ProbabilityKeyAdmission::new(&mut meter, &mut storage, 1000, &cancel);
+        let mut admission = ProbabilityKeyAdmission::new(&exec, &mut storage, 1000);
         admission.reserve_storage(100).unwrap();
         let low = admission.storage_mark();
         admission.reserve_storage(50).unwrap();

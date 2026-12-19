@@ -145,9 +145,9 @@ struct WireWindowResetPolicy {
 pub fn write_on_each_window_document(
     document: &OnEachWindowDocument,
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<Vec<u8>, ProbabilityDocumentError> {
-    poll(cancel)?;
+    poll(exec)?;
     // The reader orders roots by the decoded initial key; base64url text order
     // does not preserve byte order.
     let text = |reference: &ObjectReference| {
@@ -415,12 +415,12 @@ fn each_claim<'a>(
     system: &ModelSystem<'_>,
     claims: &'a [CheckedProbabilisticClaim],
     item: &ObligationIdentity,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<&'a CheckedProbabilisticClaim, ProbabilityDocumentError> {
     if !crate::probability_certificate::claims_match_evaluator(system, claims) {
         return Err(ProbabilityDocumentError::IdentityMismatch);
     }
-    let claim = bind_claim(claims, item, cancel)?;
+    let claim = bind_claim(claims, item, exec)?;
     if !claim.activation().is_each() {
         return Err(ProbabilityDocumentError::Unsupported);
     }
@@ -431,9 +431,9 @@ fn subject<'a>(
     system: &ModelSystem<'a>,
     claims: &'a [CheckedProbabilisticClaim],
     item: &ObligationIdentity,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<Subject<'a>, ProbabilityDocumentError> {
-    admit(system, each_claim(system, claims, item, cancel)?)
+    admit(system, each_claim(system, claims, item, exec)?)
 }
 
 /// The `on-each-reachability/v1` profile's admission of `claim` (FR-875
@@ -507,7 +507,7 @@ fn holds<P: StatePredicate>(
     predicate: &P,
     over: Option<&ObjectReference>,
     instance: &ObjectReference,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<bool, ProbabilityDocumentError> {
     use fsl_eval::simulation::model::PredicateReading;
     let readings = system.state_predicates_bound_with_cancel(
@@ -517,9 +517,9 @@ fn holds<P: StatePredicate>(
             over,
             vec![filament_exact::Value::Reference(instance.clone())],
         )],
-        cancel,
+        exec.bounds().cancel(),
     );
-    poll(cancel)?;
+    poll(exec)?;
     let reading = readings
         .map_err(|stop| {
             ProbabilityDocumentError::Build(Box::new(crate::ExactProbBuildIssue::Expansion(stop)))
@@ -555,7 +555,7 @@ fn phase_key(
     state: &ModelSimState,
     phase: ActivationPhase,
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<Key, ProbabilityDocumentError> {
     let mut storage_used = 0;
     phase_key_with_root(
@@ -568,7 +568,7 @@ fn phase_key(
             root: None,
         },
         limits,
-        cancel,
+        exec,
         &mut storage_used,
     )
 }
@@ -576,7 +576,7 @@ fn phase_key(
 fn phase_key_with_root(
     context: PhaseKeyContext<'_, '_>,
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
     storage_used: &mut u64,
 ) -> Result<Key, ProbabilityDocumentError> {
     let PhaseKeyContext {
@@ -597,10 +597,10 @@ fn phase_key_with_root(
             filament_semantic_value::identity_limits::IdentityLimits::default(),
         )
         .map_err(|_| ProbabilityDocumentError::Malformed)?;
-    let model_key = model_product_key(over, &model, None, io, cancel)?;
-    let key = activated_product_key(&model_key, instance, phase, io, cancel)?;
+    let model_key = model_product_key(over, &model, None, io, exec)?;
+    let key = activated_product_key(&model_key, instance, phase, io, exec)?;
     match root {
-        Some(root) => key::with_root_index(&key, root, io, cancel, storage_used),
+        Some(root) => key::with_root_index(&key, root, io, exec, storage_used),
         None => Ok(key),
     }
 }
@@ -619,12 +619,12 @@ fn moves(
     system: &ModelSystem<'_>,
     state: &ModelSimState,
     workload: Option<&Workload>,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<Vec<WeightedStep>, ProbabilityDocumentError> {
     use fsl_eval::simulation::model::Unsteppable;
     let steps = if let Some(workload) = workload {
-        let stepped = system.weighted_steps_with_cancel(state, workload, cancel);
-        poll(cancel)?;
+        let stepped = system.weighted_steps_with_cancel(state, workload, exec.bounds().cancel());
+        poll(exec)?;
         stepped
             .map_err(|stop| {
                 ProbabilityDocumentError::Build(Box::new(crate::ExactProbBuildIssue::Expansion(
@@ -641,7 +641,7 @@ fn moves(
             })?
     } else {
         let actions = system
-            .actions_with_cancel(state, cancel)
+            .actions_with_cancel(state, exec.bounds().cancel())
             .map_err(|stop| {
                 ProbabilityDocumentError::Build(Box::new(crate::ExactProbBuildIssue::Expansion(
                     stop,
@@ -690,7 +690,7 @@ fn walk(
     binding: (Option<&ObjectReference>, &ObjectReference),
     limits: ProbabilityDocumentLimits,
     spent: &mut Spent,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<WalkOutcome, ProbabilityDocumentError> {
     let (over, instance) = binding;
     let key = |state: &ModelSimState, active: bool| {
@@ -701,11 +701,11 @@ fn walk(
             state,
             phase_of(active),
             limits,
-            cancel,
+            exec,
         )
     };
     let activates = |state: &ModelSimState| match &subject.guard {
-        Some(guard) => holds(system, state, *guard, over, instance, cancel),
+        Some(guard) => holds(system, state, *guard, over, instance, exec),
         None => Ok(true),
     };
     let first = match activates(start) {
@@ -732,9 +732,9 @@ fn walk(
     let mut parents = BTreeMap::<Key, (Key, usize)>::new();
     let mut pending = VecDeque::from([(root.clone(), start.clone(), first)]);
     while let Some((at, state, active)) = pending.pop_front() {
-        poll(cancel)?;
+        poll(exec)?;
         if active {
-            match holds(system, &state, subject.target, over, instance, cancel) {
+            match holds(system, &state, subject.target, over, instance, exec) {
                 Ok(true) => {
                     states.insert(
                         at,
@@ -763,7 +763,7 @@ fn walk(
                 Err(error) => return Err(error),
             }
         }
-        let steps = moves(system, &state, subject.workload, cancel)?;
+        let steps = moves(system, &state, subject.workload, exec)?;
         if steps.is_empty() {
             states.insert(
                 at,
@@ -780,7 +780,7 @@ fn walk(
         let mut edges = Vec::with_capacity(steps.len());
         let mut choices: Vec<ScheduledChoice> = Vec::new();
         for step in steps {
-            poll(cancel)?;
+            poll(exec)?;
             let (TransitionId::Operation(transition), Some(action)) =
                 (step.transition, step.identity)
             else {
@@ -901,12 +901,12 @@ struct Instances {
 fn canonical_initials(
     system: &ModelSystem<'_>,
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<Vec<ModelSimState>, ProbabilityDocumentError> {
     let mut ordered = BTreeMap::new();
     let mut storage = 0_u64;
     for state in system.try_initial()? {
-        poll(cancel)?;
+        poll(exec)?;
         let (key, _) = system
             .state_key(
                 &state,
@@ -962,10 +962,10 @@ fn roots(
     system: &ModelSystem<'_>,
     subject: &Subject<'_>,
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<RootsOutcome, ProbabilityDocumentError> {
     let instances = Instances::of(system, subject.claim)?;
-    roots_over(system, subject, &instances, limits, cancel)
+    roots_over(system, subject, &instances, limits, exec)
 }
 
 #[implements("FR-875-AC-9", "FR-875-AC-10")]
@@ -974,11 +974,11 @@ fn roots_over(
     subject: &Subject<'_>,
     instances: &Instances,
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<RootsOutcome, ProbabilityDocumentError> {
     let mut spent = Spent::default();
     let mut found = Vec::new();
-    for (initial_index, start) in canonical_initials(system, limits, cancel)?
+    for (initial_index, start) in canonical_initials(system, limits, exec)?
         .iter()
         .enumerate()
     {
@@ -991,7 +991,7 @@ fn roots_over(
                     (over.as_ref().map(|(_, reference)| reference), reference),
                     limits,
                     &mut spent,
-                    cancel,
+                    exec,
                 )?;
                 let walk = match walked {
                     WalkOutcome::Complete(walk) => walk,
@@ -1090,8 +1090,7 @@ enum Part {
 }
 
 struct Arith<'a> {
-    meter: &'a mut filament_exact::Meter,
-    cancel: &'a Cancel,
+    exec: &'a Exec<'a>,
     limits: ProbabilityDocumentLimits,
 }
 
@@ -1100,7 +1099,7 @@ impl Arith<'_> {
         &mut self,
         operation: filament_exact::RationalArithmetic<'_>,
     ) -> Result<Rational, ProbabilityDocumentError> {
-        let value = arithmetic(operation, self.meter, self.cancel)?;
+        let value = arithmetic(operation, self.exec)?;
         check_scalar(&value, self.limits)?;
         Ok(value)
     }
@@ -1144,7 +1143,7 @@ impl Arith<'_> {
 /// the rows below are the unique solution only on an acyclic graph.
 fn postorder<'a>(
     walk: &'a Walk,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<Vec<&'a Key>, ProbabilityDocumentError> {
     let mut order = Vec::with_capacity(walk.states.len());
     let mut done: BTreeSet<&Key> = BTreeSet::new();
@@ -1152,7 +1151,7 @@ fn postorder<'a>(
     let mut stack: Vec<(&Key, usize)> = vec![(&walk.root, 0)];
     open.insert(&walk.root);
     while let Some((at, next)) = stack.pop() {
-        poll(cancel)?;
+        poll(exec)?;
         let state = walk
             .states
             .get(at)
@@ -1193,7 +1192,7 @@ fn solve(
             .ok_or(ProbabilityDocumentError::Malformed)
     };
     for root in roots {
-        for key in postorder(&root.walk, arith.cancel)? {
+        for key in postorder(&root.walk, arith.exec)? {
             if numerator.contains_key(key) {
                 continue;
             }
@@ -1327,29 +1326,16 @@ pub enum OnEachInstances {
 /// # Errors
 /// An unsupported claim form or subject, a refused expansion or predicate,
 /// the configured limits or the supplied cancellation.
+#[implements("FR-203-AC-29", "FR-875-AC-9", "FR-875-AC-10")]
 pub(in crate::probability_certificate) fn on_each_outcome(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
     item: &ObligationIdentity,
     limits: ProbabilityDocumentLimits,
     max_paths: u64,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<OnEachOutcome, ProbabilityDocumentError> {
-    on_each_outcome_with_work_scope(system, claims, item, limits, max_paths, cancel, None)
-}
-
-/// [`on_each_outcome`] using the item's shared work allowance.
-#[implements("FR-203-AC-29", "FR-875-AC-9", "FR-875-AC-10")]
-pub(in crate::probability_certificate) fn on_each_outcome_with_work_scope(
-    system: &ModelSystem<'_>,
-    claims: &[CheckedProbabilisticClaim],
-    item: &ObligationIdentity,
-    limits: ProbabilityDocumentLimits,
-    max_paths: u64,
-    cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
-) -> Result<OnEachOutcome, ProbabilityDocumentError> {
-    let claim = each_claim(system, claims, item, cancel)?;
+    let claim = each_claim(system, claims, item, exec)?;
     // No initial state, then no instance, settle before the profile is
     // admitted (FR-125 "Instancing", FR-875-AC-1).
     match super::super::instancing_outcome(system, claim)? {
@@ -1361,17 +1347,15 @@ pub(in crate::probability_certificate) fn on_each_outcome_with_work_scope(
     }
     let instances = Instances::of(system, claim)?;
     let subject = admit(system, claim)?;
-    let found = match roots_over(system, &subject, &instances, limits, cancel)? {
+    let found = match roots_over(system, &subject, &instances, limits, exec)? {
         RootsOutcome::Complete(found) => found,
         RootsOutcome::Undefined(evidence) => return Ok(OnEachOutcome::Undefined { evidence }),
     };
     if subject.workload.is_none() {
-        return reset_optimum_outcome(system, item, &subject, &found, limits, cancel);
+        return reset_optimum_outcome(system, item, &subject, &found, limits, exec);
     }
-    let mut meter = limits.accounting_meter_in_scope(cancel, work);
     let mut arith = Arith {
-        meter: &mut meter,
-        cancel,
+        exec,
         limits,
     };
     let (numerator, denominator, heights) = solve(&found, &mut arith)?;
@@ -1399,10 +1383,10 @@ pub(in crate::probability_certificate) fn on_each_outcome_with_work_scope(
                 ranking: &ranking,
             }),
             limits,
-            cancel,
+            exec,
         )?
     } else {
-        encode(item, None, limits, cancel)?
+        encode(item, None, limits, exec)?
     };
     Ok(OnEachOutcome::Holds { document })
 }
@@ -1414,7 +1398,7 @@ fn reset_optimum_outcome(
     subject: &Subject<'_>,
     roots: &[Root],
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<OnEachOutcome, ProbabilityDocumentError> {
     let minimum = matches!(subject.bound, Bound::AtLeast(_));
     let mut post_values = BTreeMap::new();
@@ -1423,7 +1407,6 @@ fn reset_optimum_outcome(
     let mut reset_ranks = BTreeMap::new();
     let mut reset_policy = BTreeMap::new();
     let mut any_activation = false;
-    let mut reset_meter = filament_exact::Meter::new(limits.accounting).with_cancel(cancel.clone());
     let mut reset_process = false;
     let mut failing: Option<&Root> = None;
     for root in roots {
@@ -1432,7 +1415,7 @@ fn reset_optimum_outcome(
             .states
             .get(&root.walk.root)
             .is_some_and(|state| !state.active);
-        if starts_waiting && can_activate(&root.walk, &root.walk.root, cancel)? {
+        if starts_waiting && can_activate(&root.walk, &root.walk.root, exec)? {
             reset_process = true;
         }
     }
@@ -1451,13 +1434,13 @@ fn reset_optimum_outcome(
         }
     }
     for root in roots {
-        poll(cancel)?;
+        poll(exec)?;
         let starts_waiting = root
             .walk
             .states
             .get(&root.walk.root)
             .is_some_and(|state| !state.active);
-        if starts_waiting && !can_activate(&root.walk, &root.walk.root, cancel)? {
+        if starts_waiting && !can_activate(&root.walk, &root.walk.root, exec)? {
             continue;
         }
         let walk = if root_qualified {
@@ -1466,13 +1449,13 @@ fn reset_optimum_outcome(
                 root.initial_index,
                 limits,
                 &mut indexed_spent,
-                cancel,
+                exec,
             )?
         } else {
             root.walk.clone()
         };
         let (active_memo, active_ranks) =
-            post_graph_optimum(&walk, minimum, limits, &mut reset_meter, cancel)?;
+            post_graph_optimum(&walk, minimum, limits, exec)?;
         if walk
             .states
             .get(&walk.root)
@@ -1508,8 +1491,7 @@ fn reset_optimum_outcome(
                 minimum,
             },
             limits,
-            &mut reset_meter,
-            cancel,
+            exec,
         )?;
         if failing.is_none_or(|known| {
             (
@@ -1540,7 +1522,7 @@ fn reset_optimum_outcome(
     }
     if !any_activation {
         return Ok(OnEachOutcome::Holds {
-            document: encode(item, None, limits, cancel)?,
+            document: encode(item, None, limits, exec)?,
         });
     }
     let post_rows = rows_of(&post_values);
@@ -1573,10 +1555,10 @@ fn reset_optimum_outcome(
             reset_policy: &reset_policy_rows,
         },
         limits,
-        cancel,
+        exec,
     )?;
     if let Some(root) = failing {
-        let subsystem = subsystem_from_bytes(&document, limits, cancel)?;
+        let subsystem = subsystem_from_bytes(&document, limits, exec)?;
         return Ok(OnEachOutcome::Fails {
             evidence: Box::new(ProbabilisticCounterexample {
                 item: item.clone(),
@@ -1598,7 +1580,7 @@ fn indexed_walk(
     initial_index: usize,
     limits: ProbabilityDocumentLimits,
     spent: &mut Spent,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<Walk, ProbabilityDocumentError> {
     let io = ProbabilityDocumentIoLimits {
         bytes: limits.bytes,
@@ -1606,10 +1588,10 @@ fn indexed_walk(
     };
     let mut mapped = BTreeMap::new();
     for key in source.states.keys() {
-        poll(cancel)?;
+        poll(exec)?;
         spent.storage(key.as_bytes().len(), limits)?;
         let mut admission_used = spent.storage;
-        let indexed = key::with_root_index(key, initial_index, io, cancel, &mut admission_used)?;
+        let indexed = key::with_root_index(key, initial_index, io, exec, &mut admission_used)?;
         spent.storage = admission_used;
         spent.state(&indexed, limits)?;
         mapped.insert(key.clone(), indexed);
@@ -1622,7 +1604,7 @@ fn indexed_walk(
     };
     let mut states = BTreeMap::new();
     for (key, state) in &source.states {
-        poll(cancel)?;
+        poll(exec)?;
         let mut state = state.clone();
         for edge in &mut state.edges {
             let indexed = remap(&edge.to)?;
@@ -1674,8 +1656,7 @@ fn post_graph_optimum(
     walk: &Walk,
     minimum: bool,
     limits: ProbabilityDocumentLimits,
-    meter: &mut filament_exact::Meter,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<OptimumGraph, ProbabilityDocumentError> {
     let active = walk
         .states
@@ -1687,7 +1668,7 @@ fn post_graph_optimum(
     let mut zero = BTreeSet::new();
     let mut edges = 0_u64;
     for key in &active {
-        poll(cancel)?;
+        poll(exec)?;
         let state = walk
             .states
             .get(key)
@@ -1702,10 +1683,10 @@ fn post_graph_optimum(
             None => {
                 let mut state_choices = Vec::new();
                 for choice in &state.choices {
-                    poll(cancel)?;
+                    poll(exec)?;
                     let mut mass = rational(0);
                     for (to, probability) in choice {
-                        poll(cancel)?;
+                        poll(exec)?;
                         if !active.contains(to) || probability.is_zero() {
                             return Err(ProbabilityDocumentError::Malformed);
                         }
@@ -1751,10 +1732,10 @@ fn post_graph_optimum(
     if minimum {
         zero.extend(active.difference(&targets).cloned());
         loop {
-            poll(cancel)?;
+            poll(exec)?;
             let mut removed = Vec::new();
             for (key, actions) in &choices {
-                poll(cancel)?;
+                poll(exec)?;
                 if !zero.contains(key) {
                     continue;
                 }
@@ -1775,10 +1756,10 @@ fn post_graph_optimum(
     } else {
         let mut can_reach = targets.clone();
         loop {
-            poll(cancel)?;
+            poll(exec)?;
             let mut changed = false;
             for (key, actions) in &choices {
-                poll(cancel)?;
+                poll(exec)?;
                 if can_reach.contains(key)
                     || actions
                         .iter()
@@ -1818,10 +1799,10 @@ fn post_graph_optimum(
     // at a positive minimum state must progress; maximum needs one such action.
     let mut policy = BTreeMap::new();
     loop {
-        poll(cancel)?;
+        poll(exec)?;
         let mut changed = false;
         for key in &positive {
-            poll(cancel)?;
+            poll(exec)?;
             if ranks.contains_key(key) {
                 continue;
             }
@@ -1875,17 +1856,8 @@ fn post_graph_optimum(
         .collect::<BTreeMap<_, _>>();
     let mut iterations = 0_u64;
     loop {
-        poll(cancel)?;
+        poll(exec)?;
         iterations = iterations.saturating_add(1);
-        meter
-            .charge(
-                filament_exact::Charge::new(filament_exact::ChargePoint::GraphEdge)
-                    .work(filament_exact::Integer::from(edges.max(1))),
-            )
-            .map_err(|error| match cancel.tripped() {
-                Some(cause) => ProbabilityDocumentError::Cancelled(cause),
-                None => ProbabilityDocumentError::Accounting(Box::new(error)),
-            })?;
         if iterations > edges.saturating_mul(10_000).max(10_000) {
             return Err(ProbabilityDocumentError::Limit {
                 limit: ProbabilityDocumentLimit::Edges,
@@ -1899,17 +1871,16 @@ fn post_graph_optimum(
             &policy,
             &values,
             limits,
-            meter,
-            cancel,
+            exec,
         )?;
         let current = values.clone();
         let mut improved = false;
         for key in &positive {
-            poll(cancel)?;
+            poll(exec)?;
             let selected = *policy.get(key).ok_or(ProbabilityDocumentError::Malformed)?;
             let current_value = expectation_value(&choices[key][selected], &current)?;
             for (candidate, action) in choices[key].iter().enumerate() {
-                poll(cancel)?;
+                poll(exec)?;
                 let candidate_value = expectation_value(action, &current)?;
                 let better = if minimum {
                     candidate_value < current_value
@@ -1926,8 +1897,7 @@ fn post_graph_optimum(
                     &positive_choices,
                     &candidate_policy,
                     &targets,
-                    meter,
-                    cancel,
+                    exec,
                 )? {
                     policy = candidate_policy;
                     if !minimum {
@@ -1943,7 +1913,7 @@ fn post_graph_optimum(
         }
     }
     for key in &positive {
-        poll(cancel)?;
+        poll(exec)?;
         let rank = ranks
             .get(key)
             .copied()
@@ -1990,8 +1960,7 @@ struct ResetGraphContext<'a, 's> {
 fn reset_graph_optimum(
     context: ResetGraphContext<'_, '_>,
     limits: ProbabilityDocumentLimits,
-    meter: &mut filament_exact::Meter,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<ResetSolution, ProbabilityDocumentError> {
     let ResetGraphContext {
         system,
@@ -2003,7 +1972,7 @@ fn reset_graph_optimum(
     let mut waiting = BTreeSet::from([root.clone()]);
     let mut stack = vec![root.clone()];
     while let Some(key) = stack.pop() {
-        poll(cancel)?;
+        poll(exec)?;
         let state = walk
             .states
             .get(&key)
@@ -2018,7 +1987,7 @@ fn reset_graph_optimum(
     }
     let mut activates = BTreeMap::new();
     for key in &waiting {
-        activates.insert(key.clone(), can_activate(walk, key, cancel)?);
+        activates.insert(key.clone(), can_activate(walk, key, exec)?);
     }
     let reaches_activation = activates.get(root).copied().unwrap_or(false);
     let mut choices: BTreeMap<Key, Vec<Vec<(Key, Rational)>>> = BTreeMap::new();
@@ -2039,7 +2008,7 @@ fn reset_graph_optimum(
         choices.insert(key.clone(), actions);
         choice_ids.insert(key.clone(), ids);
     }
-    let reset_eligible = waiting_end_component_members(&waiting, &choices, meter, cancel)?;
+    let reset_eligible = waiting_end_component_members(&waiting, &choices, exec)?;
     for key in &reset_eligible {
         if !activates[key] {
             continue;
@@ -2103,7 +2072,7 @@ fn reset_graph_optimum(
     // Proper policy iteration: each single-state improvement is retained
     // only when the selected policy still has a decreasing progress rank.
     for _ in 0..10_000 {
-        values = evaluate_reset_policy(&waiting, &choices, &policy, post, limits, meter, cancel)?;
+        values = evaluate_reset_policy(&waiting, &choices, &policy, post, limits, exec)?;
         let mut improved = false;
         for key in &waiting {
             let current = *policy.get(key).ok_or(ProbabilityDocumentError::Malformed)?;
@@ -2125,8 +2094,7 @@ fn reset_graph_optimum(
                     &choices,
                     &candidate_policy,
                     &targets,
-                    meter,
-                    cancel,
+                    exec,
                 )? {
                     policy = candidate_policy;
                     ranks.extend(candidate_ranks);
@@ -2139,7 +2107,7 @@ fn reset_graph_optimum(
             break;
         }
     }
-    values = evaluate_reset_policy(&waiting, &choices, &policy, post, limits, meter, cancel)?;
+    values = evaluate_reset_policy(&waiting, &choices, &policy, post, limits, exec)?;
     let action_map = waiting
         .iter()
         .map(|key| {
@@ -2176,8 +2144,7 @@ fn evaluate_reset_policy(
     policy: &BTreeMap<Key, usize>,
     post: &BTreeMap<Key, Rational>,
     limits: ProbabilityDocumentLimits,
-    meter: &mut filament_exact::Meter,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<BTreeMap<Key, Rational>, ProbabilityDocumentError> {
     let keys = waiting.iter().cloned().collect::<Vec<_>>();
     let indices = keys
@@ -2228,27 +2195,10 @@ fn evaluate_reset_policy(
             actual: actual_storage,
         });
     }
-    let n = u64::try_from(size).unwrap_or(u64::MAX);
-    let elimination_work = n
-        .checked_mul(n)
-        .and_then(|work| work.checked_mul(n.saturating_add(1)))
-        .ok_or(ProbabilityDocumentError::Limit {
-            limit: ProbabilityDocumentLimit::Edges,
-            bound: u64::try_from(limits.edges).unwrap_or(u64::MAX),
-            actual: u64::MAX,
-        })?;
-    meter
-        .charge(
-            filament_exact::Charge::new(filament_exact::ChargePoint::GraphEdge)
-                .work(filament_exact::Integer::from(elimination_work)),
-        )
-        .map_err(|error| match cancel.tripped() {
-            Some(cause) => ProbabilityDocumentError::Cancelled(cause),
-            None => ProbabilityDocumentError::Accounting(Box::new(error)),
-        })?;
+    poll(exec)?;
     let mut matrix = vec![vec![rational(0); size + 1]; size];
     for (row, key) in keys.iter().enumerate() {
-        poll(cancel)?;
+        poll(exec)?;
         matrix[row][row] = rational(1);
         let selected = *policy.get(key).ok_or(ProbabilityDocumentError::Malformed)?;
         let action = choices
@@ -2270,20 +2220,20 @@ fn evaluate_reset_policy(
         }
     }
     for column in 0..size {
-        poll(cancel)?;
+        poll(exec)?;
         let pivot = (column..size)
             .find(|row| !matrix[*row][column].is_zero())
             .ok_or(ExactProbabilityGraphError::Cycle)?;
         matrix.swap(column, pivot);
         let divisor = matrix[column][column].clone();
         for value in matrix[column].iter_mut().skip(column) {
-            poll(cancel)?;
+            poll(exec)?;
             *value = value
                 .div(&divisor)
                 .ok_or(ProbabilityDocumentError::Malformed)?;
         }
         for row in 0..size {
-            poll(cancel)?;
+            poll(exec)?;
             if row == column || matrix[row][column].is_zero() {
                 continue;
             }
@@ -2305,8 +2255,7 @@ fn proper_policy_ranks(
     choices: &BTreeMap<Key, Vec<Vec<(Key, Rational)>>>,
     policy: &BTreeMap<Key, usize>,
     terminal: &BTreeSet<Key>,
-    meter: &mut filament_exact::Meter,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<Option<BTreeMap<Key, u64>>, ProbabilityDocumentError> {
     let mut ranks = terminal
         .iter()
@@ -2314,19 +2263,10 @@ fn proper_policy_ranks(
         .map(|key| (key, 0_u64))
         .collect::<BTreeMap<_, _>>();
     loop {
-        poll(cancel)?;
+        poll(exec)?;
         let mut changed = false;
         for key in waiting {
-            poll(cancel)?;
-            meter
-                .charge(
-                    filament_exact::Charge::new(filament_exact::ChargePoint::GraphEdge)
-                        .work(filament_exact::Integer::from(1_u64)),
-                )
-                .map_err(|error| match cancel.tripped() {
-                    Some(cause) => ProbabilityDocumentError::Cancelled(cause),
-                    None => ProbabilityDocumentError::Accounting(Box::new(error)),
-                })?;
+            poll(exec)?;
             if ranks.contains_key(key) {
                 continue;
             }
@@ -2362,26 +2302,24 @@ fn proper_policy_ranks(
 fn waiting_end_component_members(
     waiting: &BTreeSet<Key>,
     choices: &BTreeMap<Key, Vec<Vec<(Key, Rational)>>>,
-    meter: &mut filament_exact::Meter,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<BTreeSet<Key>, ProbabilityDocumentError> {
     fn reachable(
         start: &Key,
         choices: &BTreeMap<Key, Vec<Vec<(Key, Rational)>>>,
         candidate: &BTreeSet<Key>,
-        meter: &mut filament_exact::Meter,
-        cancel: &Cancel,
+        exec: &Exec<'_>,
     ) -> Result<BTreeSet<Key>, ProbabilityDocumentError> {
         let mut seen = BTreeSet::from([start.clone()]);
         let mut stack = vec![start.clone()];
         while let Some(key) = stack.pop() {
-            poll(cancel)?;
-            charge_reset_graph_work(meter, cancel)?;
+            poll(exec)?;
+            poll(exec)?;
             for action in choices
                 .get(&key)
                 .ok_or(ProbabilityDocumentError::Malformed)?
             {
-                charge_reset_graph_work(meter, cancel)?;
+                poll(exec)?;
                 if action.is_empty()
                     || action.iter().any(|(next, probability)| {
                         !probability.is_zero() && !candidate.contains(next)
@@ -2390,7 +2328,7 @@ fn waiting_end_component_members(
                     continue;
                 }
                 for (next, probability) in action {
-                    charge_reset_graph_work(meter, cancel)?;
+                    poll(exec)?;
                     if !probability.is_zero() && seen.insert(next.clone()) {
                         stack.push(next.clone());
                     }
@@ -2403,12 +2341,12 @@ fn waiting_end_component_members(
     let mut eligible = BTreeSet::new();
     let mut candidates = vec![waiting.clone()];
     while let Some(mut candidate) = candidates.pop() {
-        poll(cancel)?;
+        poll(exec)?;
         loop {
             let mut retained = BTreeSet::new();
             for key in &candidate {
-                poll(cancel)?;
-                charge_reset_graph_work(meter, cancel)?;
+                poll(exec)?;
+                poll(exec)?;
                 let actions = choices
                     .get(key)
                     .ok_or(ProbabilityDocumentError::Malformed)?;
@@ -2416,7 +2354,7 @@ fn waiting_end_component_members(
                 for action in actions {
                     let mut closed = !action.is_empty();
                     for (next, probability) in action {
-                        charge_reset_graph_work(meter, cancel)?;
+                        poll(exec)?;
                         if !probability.is_zero() && !candidate.contains(next) {
                             closed = false;
                         }
@@ -2441,10 +2379,10 @@ fn waiting_end_component_members(
         let mut remaining = candidate.clone();
         let mut components = Vec::new();
         while let Some(seed) = remaining.iter().next().cloned() {
-            let forward = reachable(&seed, choices, &candidate, meter, cancel)?;
+            let forward = reachable(&seed, choices, &candidate, exec)?;
             let mut component = BTreeSet::new();
             for key in &remaining {
-                let back = reachable(key, choices, &candidate, meter, cancel)?;
+                let back = reachable(key, choices, &candidate, exec)?;
                 if forward.contains(key) && back.contains(&seed) {
                     component.insert(key.clone());
                 }
@@ -2464,30 +2402,15 @@ fn waiting_end_component_members(
     Ok(eligible)
 }
 
-fn charge_reset_graph_work(
-    meter: &mut filament_exact::Meter,
-    cancel: &Cancel,
-) -> Result<(), ProbabilityDocumentError> {
-    meter
-        .charge(
-            filament_exact::Charge::new(filament_exact::ChargePoint::GraphEdge)
-                .work(filament_exact::Integer::one()),
-        )
-        .map_err(|error| match cancel.tripped() {
-            Some(cause) => ProbabilityDocumentError::Cancelled(cause),
-            None => ProbabilityDocumentError::Accounting(Box::new(error)),
-        })
-}
-
 fn can_activate(
     walk: &Walk,
     root: &Key,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<bool, ProbabilityDocumentError> {
     let mut seen = BTreeSet::from([root.clone()]);
     let mut stack = vec![root.clone()];
     while let Some(key) = stack.pop() {
-        poll(cancel)?;
+        poll(exec)?;
         for edge in &walk
             .states
             .get(&key)
@@ -2526,10 +2449,10 @@ fn expectation_value(
 /// included.
 fn activatable<'a>(
     walk: &'a Walk,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<BTreeSet<&'a Key>, ProbabilityDocumentError> {
     let mut set: BTreeSet<&Key> = BTreeSet::new();
-    for key in postorder(walk, cancel)? {
+    for key in postorder(walk, exec)? {
         let state = walk
             .states
             .get(key)
@@ -2635,7 +2558,7 @@ fn evidence(
     max_paths: u64,
     arith: &mut Arith<'_>,
 ) -> Result<ProbabilisticCounterexample, ProbabilityDocumentError> {
-    let reachable = activatable(&root.walk, arith.cancel)?;
+    let reachable = activatable(&root.walk, arith.exec)?;
     let mut paths: Vec<Vec<Edge>> = Vec::new();
     let mut violating = rational(0);
     let mut not_activated = rational(0);
@@ -2648,7 +2571,7 @@ fn evidence(
     }]);
     // Most probable first; the graph is acyclic, so every trail ends.
     while let Some(node) = frontier.pop() {
-        poll(arith.cancel)?;
+        poll(arith.exec)?;
         let state = root
             .walk
             .states
@@ -2752,6 +2675,8 @@ fn path_of(
 /// # Errors
 /// An unsupported subject, a refused expansion or predicate, the configured
 /// limits or the supplied cancellation.
+#[implements("FR-203-AC-32", "FR-875-AC-4", "FR-875-AC-9", "FR-875-AC-10")]
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn replay_on_each_witness(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
@@ -2759,37 +2684,19 @@ pub(crate) fn replay_on_each_witness(
     evidence: &ProbabilisticCounterexample,
     limits: ProbabilityDocumentLimits,
     max_paths: u64,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<ProbabilityWitnessReplay, ProbabilityDocumentError> {
-    replay_on_each_witness_with_work_scope(
-        system, claims, item, evidence, limits, max_paths, cancel, None,
-    )
-}
-
-/// [`replay_on_each_witness`] using the item's shared work allowance.
-#[implements("FR-203-AC-32", "FR-875-AC-4", "FR-875-AC-9", "FR-875-AC-10")]
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn replay_on_each_witness_with_work_scope(
-    system: &ModelSystem<'_>,
-    claims: &[CheckedProbabilisticClaim],
-    item: &ObligationIdentity,
-    evidence: &ProbabilisticCounterexample,
-    limits: ProbabilityDocumentLimits,
-    max_paths: u64,
-    cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
-) -> Result<ProbabilityWitnessReplay, ProbabilityDocumentError> {
-    let claim = bind_claim(claims, item, cancel)?;
+    let claim = bind_claim(claims, item, exec)?;
     if claim.activation().is_each()
         && super::timed::is_window_claim(claim)
         && evidence.instance.is_some()
         && evidence.subsystem.is_some()
     {
         return replay_on_each_window_subsystem(
-            system, claims, claim, item, evidence, limits, cancel, work,
+            system, claims, claim, item, evidence, limits, exec,
         );
     }
-    let subject = subject(system, claims, item, cancel)?;
+    let subject = subject(system, claims, item, exec)?;
     if &evidence.item != item {
         return Ok(ProbabilityWitnessReplay::Parity);
     }
@@ -2799,7 +2706,7 @@ pub(crate) fn replay_on_each_witness_with_work_scope(
     if u64::try_from(evidence.paths.len()).unwrap_or(u64::MAX) > max_paths {
         return Err(paths_limit(max_paths));
     }
-    let found = match roots(system, &subject, limits, cancel)? {
+    let found = match roots(system, &subject, limits, exec)? {
         RootsOutcome::Complete(found) => found,
         RootsOutcome::Undefined(evidence) => {
             return Err(ProbabilityDocumentError::UndefinedPredicate(
@@ -2830,21 +2737,19 @@ pub(crate) fn replay_on_each_witness_with_work_scope(
     };
     if evidence.subsystem.is_some() {
         return replay_on_each_optimum_subsystem(
-            system, claims, item, evidence, root, limits, cancel, work,
+            system, claims, item, evidence, root, limits, exec,
         );
     }
-    let mut meter = limits.accounting_meter_in_scope(cancel, work);
     let mut arith = Arith {
-        meter: &mut meter,
-        cancel,
+        exec,
         limits,
     };
-    let rebuilt = rebuilt::build(system, &subject, limits, cancel)?;
+    let rebuilt = rebuilt::build(system, &subject, limits, exec)?;
     let mut violating = rational(0);
     let mut not_activated = rational(0);
     let mut trails: BTreeSet<Vec<(Key, usize)>> = BTreeSet::new();
     for path in &evidence.paths {
-        poll(cancel)?;
+        poll(exec)?;
         let mut at = &root.walk.root;
         let mut probability = rational(1);
         let mut trail = Vec::new();
@@ -2892,7 +2797,7 @@ pub(crate) fn replay_on_each_witness_with_work_scope(
         }
         // A not-activated path ends where the checker's own search, over the
         // graph it rebuilds, finds no activating state reachable.
-        let activates = rebuilt::reaches_activation(&rebuilt, at, cancel)?;
+        let activates = rebuilt::reaches_activation(&rebuilt, at, exec)?;
         let leaf = root
             .walk
             .states
@@ -2931,8 +2836,7 @@ fn replay_on_each_optimum_subsystem(
     evidence: &ProbabilisticCounterexample,
     root: &Root,
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
+    exec: &Exec<'_>,
 ) -> Result<ProbabilityWitnessReplay, ProbabilityDocumentError> {
     if !evidence.paths.is_empty() || !evidence.scheduler.is_empty() {
         return Ok(ProbabilityWitnessReplay::Parity);
@@ -2946,8 +2850,7 @@ fn replay_on_each_optimum_subsystem(
         item,
         subsystem.as_bytes(),
         limits,
-        cancel,
-        work,
+        exec,
         OnEachDocumentRole::Refutation,
     )?;
     let ExactProbabilityCertificateCheck::Accepted(accepted) = checked else {
@@ -2972,7 +2875,7 @@ fn replay_on_each_optimum_subsystem(
     let Some(value) = value else {
         return Ok(ProbabilityWitnessReplay::Parity);
     };
-    let subject = subject(system, claims, item, cancel)?;
+    let subject = subject(system, claims, item, exec)?;
     if meets(subject.bound, value) {
         return Ok(ProbabilityWitnessReplay::Parity);
     }
@@ -2994,10 +2897,9 @@ pub(in crate::probability_certificate) fn replay_on_each_undefined_witness_with_
     witness: &ProbabilityUndefinedWitness,
     limits: ProbabilityDocumentLimits,
     max_paths: u64,
-    cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
+    exec: &Exec<'_>,
 ) -> Result<ProbabilityWitnessReplay, ProbabilityDocumentError> {
-    let subject = subject(system, claims, item, cancel)?;
+    let subject = subject(system, claims, item, exec)?;
     let evidence = &witness.path;
     let Some(named) = evidence.instance.as_ref() else {
         return Ok(ProbabilityWitnessReplay::Parity);
@@ -3059,23 +2961,17 @@ pub(in crate::probability_certificate) fn replay_on_each_undefined_witness_with_
     {
         return Ok(ProbabilityWitnessReplay::Parity);
     }
-    let mut meter = limits.accounting_meter_in_scope(cancel, work);
     let mut spent = Spent::default();
     spent.state(&evidence.initial_key, limits)?;
-    meter
-        .charge(filament_exact::Charge::new(
-            filament_exact::ChargePoint::GraphExpand,
-        ))
-        .map_err(|error| ProbabilityDocumentError::Accounting(Box::new(error)))?;
     let mut state = start.clone();
     let mut active = false;
     let instance = named;
     let binding = (over, instance);
     for position in 0..=path.steps.len() {
-        poll(cancel)?;
+        poll(exec)?;
         if !active {
             if let Some(guard) = &subject.guard {
-                match holds(system, &state, *guard, binding.0, binding.1, cancel) {
+                match holds(system, &state, *guard, binding.0, binding.1, exec) {
                     Ok(true) => active = true,
                     Ok(false) => {}
                     Err(ProbabilityDocumentError::UndefinedPredicate(cause)) => {
@@ -3090,7 +2986,7 @@ pub(in crate::probability_certificate) fn replay_on_each_undefined_witness_with_
                             crate::UndefinedLocus::Activation,
                             cause,
                             limits,
-                            cancel,
+                            exec,
                         )
                     }
                     Err(error) => return Err(error),
@@ -3106,13 +3002,13 @@ pub(in crate::probability_certificate) fn replay_on_each_undefined_witness_with_
             &state,
             phase_of(active),
             limits,
-            cancel,
+            exec,
         )?;
         if position == 0 && current_key != evidence.initial_key {
             return Ok(ProbabilityWitnessReplay::Parity);
         }
         if active {
-            match holds(system, &state, subject.target, binding.0, binding.1, cancel) {
+            match holds(system, &state, subject.target, binding.0, binding.1, exec) {
                 Ok(true) => return Ok(ProbabilityWitnessReplay::Parity),
                 Ok(false) => {}
                 Err(ProbabilityDocumentError::UndefinedPredicate(cause)) => {
@@ -3127,7 +3023,7 @@ pub(in crate::probability_certificate) fn replay_on_each_undefined_witness_with_
                         crate::UndefinedLocus::ClaimPredicate(crate::ClaimPredicate::Target),
                         cause,
                         limits,
-                        cancel,
+                        exec,
                     )
                 }
                 Err(error) => return Err(error),
@@ -3139,16 +3035,6 @@ pub(in crate::probability_certificate) fn replay_on_each_undefined_witness_with_
         let step = &path.steps[position];
         spent.edge(limits)?;
         spent.state(&step.post_key, limits)?;
-        meter
-            .charge(filament_exact::Charge::new(
-                filament_exact::ChargePoint::GraphEdge,
-            ))
-            .map_err(|error| ProbabilityDocumentError::Accounting(Box::new(error)))?;
-        meter
-            .charge(filament_exact::Charge::new(
-                filament_exact::ChargePoint::GraphExpand,
-            ))
-            .map_err(|error| ProbabilityDocumentError::Accounting(Box::new(error)))?;
         let schedule = crate::Schedule::of(
             system,
             step.action
@@ -3159,7 +3045,7 @@ pub(in crate::probability_certificate) fn replay_on_each_undefined_witness_with_
         if step.choice != crate::ProductAction::Identity(schedule) {
             return Ok(ProbabilityWitnessReplay::Parity);
         }
-        let available = moves(system, &state, subject.workload, cancel)?;
+        let available = moves(system, &state, subject.workload, exec)?;
         let found = available.iter().find(|candidate| {
             let Some(draw) = step.draw.as_ref() else {
                 return false;
@@ -3190,7 +3076,7 @@ pub(in crate::probability_certificate) fn replay_on_each_undefined_witness_with_
         } else {
             match &subject.guard {
                 Some(guard) => {
-                    match holds(system, &found.post, *guard, binding.0, binding.1, cancel) {
+                    match holds(system, &found.post, *guard, binding.0, binding.1, exec) {
                         Ok(active) => active,
                         Err(ProbabilityDocumentError::UndefinedPredicate(_)) => false,
                         Err(error) => return Err(error),
@@ -3206,7 +3092,7 @@ pub(in crate::probability_certificate) fn replay_on_each_undefined_witness_with_
             &found.post,
             phase_of(next_active),
             limits,
-            cancel,
+            exec,
         )?;
         if expected_key != step.post_key {
             return Ok(ProbabilityWitnessReplay::Parity);
@@ -3230,7 +3116,7 @@ fn replay_undefined_read(
     locus: crate::UndefinedLocus,
     cause: fsl_eval::temporal::UndefinedCause,
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<ProbabilityWitnessReplay, ProbabilityDocumentError> {
     if position != evidence.paths.first().map_or(0, |path| path.steps.len()) {
         return Ok(ProbabilityWitnessReplay::Parity);
@@ -3249,7 +3135,7 @@ fn replay_undefined_read(
         state,
         phase_of(active),
         limits,
-        cancel,
+        exec,
     )?;
     let expected = crate::UndefinedEvaluation {
         site: crate::UndefinedSite {
@@ -3275,10 +3161,9 @@ fn replay_undefined_read(
 pub(super) fn admit_on_each_window_subsystem(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<(), ProbabilityDocumentError> {
-    let mut meter = limits.accounting_meter(cancel);
-    decode_timed_windows(bytes, limits, cancel, &mut meter).map(|_| ())
+    decode_timed_windows(bytes, limits, exec).map(|_| ())
 }
 
 #[allow(
@@ -3293,8 +3178,7 @@ fn replay_on_each_window_subsystem(
     item: &ObligationIdentity,
     evidence: &ProbabilisticCounterexample,
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
+    exec: &Exec<'_>,
 ) -> Result<ProbabilityWitnessReplay, ProbabilityDocumentError> {
     use crate::probability_certificate::ProbabilityWitnessReplay as Replay;
 
@@ -3307,8 +3191,7 @@ fn replay_on_each_window_subsystem(
     let Some(subsystem) = &evidence.subsystem else {
         return Ok(Replay::Parity);
     };
-    let mut meter = limits.accounting_meter_in_scope(cancel, work);
-    let (identity, roots) = decode_timed_windows(subsystem.as_bytes(), limits, cancel, &mut meter)?;
+    let (identity, roots) = decode_timed_windows(subsystem.as_bytes(), limits, exec)?;
     if &identity != item {
         return Ok(Replay::Parity);
     }
@@ -3367,8 +3250,7 @@ fn replay_on_each_window_subsystem(
         item,
         subsystem.as_bytes(),
         limits,
-        cancel,
-        work,
+        exec,
         false,
     )?;
     let ExactProbabilityCertificateCheck::Accepted(accepted) = checked else {
@@ -3593,11 +3475,11 @@ fn encode(
     identity: &ObligationIdentity,
     parts: Option<Parts<'_>>,
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<Vec<u8>, ProbabilityDocumentError> {
     let admission = RefCell::new(writer::Admission::with_used(
         limits.storage_bytes,
-        cancel,
+        exec,
         0,
     ));
     let events = Events {
@@ -3749,7 +3631,7 @@ struct OptimumDocumentRows<'a> {
 fn encode_optimum(
     rows: OptimumDocumentRows<'_>,
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<Vec<u8>, ProbabilityDocumentError> {
     let OptimumDocumentRows {
         identity,
@@ -3762,7 +3644,7 @@ fn encode_optimum(
     } = rows;
     let admission = RefCell::new(writer::Admission::with_used(
         limits.storage_bytes,
-        cancel,
+        exec,
         0,
     ));
     let events = OptimumEvents {
@@ -3863,19 +3745,17 @@ struct DecodedWindowReset {
 pub(super) fn timed_window_identity(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<ObligationIdentity, ProbabilityDocumentError> {
-    let mut meter = limits.accounting_meter(cancel);
-    decode_timed_windows(bytes, limits, cancel, &mut meter).map(|(identity, _)| identity)
+    decode_timed_windows(bytes, limits, exec).map(|(identity, _)| identity)
 }
 
 fn decode_timed_windows(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    exec: &Exec<'_>,
 ) -> Result<(ObligationIdentity, Vec<DecodedWindowRoot>), ProbabilityDocumentError> {
-    poll(cancel)?;
+    poll(exec)?;
     if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > limits.bytes {
         return Err(exceeded(
             ProbabilityDocumentLimit::Bytes,
@@ -3897,12 +3777,12 @@ fn decode_timed_windows(
     let identity = identity_of(wire.identity)?;
     let mut roots = Vec::with_capacity(wire.roots.len());
     for root in wire.roots {
-        poll(cancel)?;
+        poll(exec)?;
         let initial = decode_key_with(&root.initial, limits, true)?;
         let mut activations = BTreeMap::new();
         let mut previous: Option<Key> = None;
         for activation in root.activations {
-            poll(cancel)?;
+            poll(exec)?;
             let key = decode_key_with(&activation.key, limits, true)?;
             let window_initial = decode_key_with(&activation.window_initial, limits, true)?;
             if previous.as_ref().is_some_and(|known| known >= &key) {
@@ -3923,10 +3803,10 @@ fn decode_timed_windows(
         }
         let mut reset_values = Vec::with_capacity(root.reset.values.len());
         for row in root.reset.values {
-            poll(cancel)?;
+            poll(exec)?;
             reset_values.push(ExactProbabilityValue {
                 state: decode_key_with(&row.state, limits, true)?,
-                value: ratio(row.value, limits.scalar_bits, meter, cancel)?,
+                value: ratio(row.value, limits.scalar_bits, exec)?,
             });
         }
         ordered(reset_values.iter().map(|row| row.state.clone()))
@@ -3934,12 +3814,12 @@ fn decode_timed_windows(
         let value = root
             .reset
             .value
-            .map(|value| ratio(value, limits.scalar_bits, meter, cancel))
+            .map(|value| ratio(value, limits.scalar_bits, exec))
             .transpose()?;
         let mut policy = BTreeMap::new();
         let mut previous_policy: Option<Key> = None;
         for row in root.reset.policy {
-            poll(cancel)?;
+            poll(exec)?;
             let state = decode_key_with(&row.state, limits, true)?;
             if previous_policy
                 .as_ref()
@@ -3958,7 +3838,7 @@ fn decode_timed_windows(
         let mut ranking = BTreeMap::new();
         let mut previous_rank: Option<Key> = None;
         for row in root.reset.ranking {
-            poll(cancel)?;
+            poll(exec)?;
             let state = decode_key_with(&row.state, limits, true)?;
             if row.rank == 0 || previous_rank.as_ref().is_some_and(|known| known >= &state) {
                 return Err(ProbabilityDocumentError::MalformedMember("reset.ranking"));
@@ -4006,10 +3886,9 @@ fn decode_timed_windows(
 fn decode(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    exec: &Exec<'_>,
 ) -> Result<Decoded, ProbabilityDocumentError> {
-    poll(cancel)?;
+    poll(exec)?;
     if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > limits.bytes {
         return Err(exceeded(
             ProbabilityDocumentLimit::Bytes,
@@ -4059,11 +3938,11 @@ fn decode(
                 }
                 let mut values = Vec::with_capacity(part.values.len());
                 for row in part.values {
-                    poll(cancel)?;
+                    poll(exec)?;
                     values.push(ExactProbabilityValue {
                         state: decode_key_with(&row.state, limits, true)
                             .map_err(|error| member_error(error, "values"))?,
-                        value: ratio(row.value, limits.scalar_bits, meter, cancel)
+                        value: ratio(row.value, limits.scalar_bits, exec)
                             .map_err(|error| member_error(error, "values"))?,
                     });
                 }
@@ -4071,7 +3950,7 @@ fn decode(
                     .map_err(|_| ProbabilityDocumentError::MalformedMember(name))?;
                 let mut ranks = Vec::with_capacity(part.ranking.len());
                 for row in part.ranking {
-                    poll(cancel)?;
+                    poll(exec)?;
                     if row.rank > MAX_COUNT {
                         return Err(ProbabilityDocumentError::MalformedMember("ranking"));
                     }
@@ -4128,11 +4007,11 @@ fn decode(
                 }
                 let mut values = Vec::with_capacity(part.values.len());
                 for row in part.values {
-                    poll(cancel)?;
+                    poll(exec)?;
                     values.push(ExactProbabilityValue {
                         state: decode_key_with(&row.state, limits, true)
                             .map_err(|error| member_error(error, "values"))?,
-                        value: ratio(row.value, limits.scalar_bits, meter, cancel)
+                        value: ratio(row.value, limits.scalar_bits, exec)
                             .map_err(|error| member_error(error, "values"))?,
                     });
                 }
@@ -4140,7 +4019,7 @@ fn decode(
                     .map_err(|_| ProbabilityDocumentError::MalformedMember("values"))?;
                 let mut ranks = Vec::with_capacity(part.ranking.len());
                 for row in part.ranking {
-                    poll(cancel)?;
+                    poll(exec)?;
                     if row.rank > MAX_COUNT {
                         return Err(ProbabilityDocumentError::MalformedMember("ranking"));
                     }
@@ -4154,7 +4033,7 @@ fn decode(
                     .map_err(|_| ProbabilityDocumentError::MalformedMember("ranking"))?;
                 let mut policy = Vec::new();
                 for row in part.policy.unwrap_or_default() {
-                    poll(cancel)?;
+                    poll(exec)?;
                     let state = decode_key_with(&row.state, limits, true)
                         .map_err(|error| member_error(error, "policy"))?;
                     let choice = reset_policy_action(row.choice.get())?;
@@ -4274,10 +4153,9 @@ fn reset_policy_action(text: &str) -> Result<crate::ProductAction, ProbabilityDo
 pub(super) fn identity(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<ObligationIdentity, ProbabilityDocumentError> {
-    let mut meter = limits.accounting_meter(cancel);
-    Ok(decode(bytes, limits, cancel, &mut meter)?.identity)
+    Ok(decode(bytes, limits, exec)?.identity)
 }
 
 /// The checker's own phase graph, rebuilt from the checked subject. Its
@@ -4316,16 +4194,16 @@ mod rebuilt {
         system: &ModelSystem<'_>,
         subject: &Subject<'_>,
         limits: ProbabilityDocumentLimits,
-        cancel: &Cancel,
+        exec: &Exec<'_>,
     ) -> Result<Graph, ProbabilityDocumentError> {
-        build_with_root_index(system, subject, limits, cancel, false)
+        build_with_root_index(system, subject, limits, exec, false)
     }
 
     pub(super) fn build_with_root_index(
         system: &ModelSystem<'_>,
         subject: &Subject<'_>,
         limits: ProbabilityDocumentLimits,
-        cancel: &Cancel,
+        exec: &Exec<'_>,
         root_indexed: bool,
     ) -> Result<Graph, ProbabilityDocumentError> {
         let claim = subject.claim;
@@ -4342,7 +4220,7 @@ mod rebuilt {
             nodes: BTreeMap::new(),
             roots: Vec::new(),
         };
-        for (position, start) in canonical_initials(system, limits, cancel)?
+        for (position, start) in canonical_initials(system, limits, exec)?
             .into_iter()
             .enumerate()
         {
@@ -4361,7 +4239,7 @@ mod rebuilt {
                         &mut spent,
                         &mut graph.nodes,
                         root_indexed.then_some(initial as usize),
-                        cancel,
+                        exec,
                     )?;
                     let (binding, bound_instance) = entry_binding(over.as_ref(), reference);
                     graph.roots.push(RootRef {
@@ -4388,10 +4266,10 @@ mod rebuilt {
         spent: &mut Spent,
         nodes: &mut BTreeMap<Key, Node>,
         root_index: Option<usize>,
-        cancel: &Cancel,
+        exec: &Exec<'_>,
     ) -> Result<Key, ProbabilityDocumentError> {
         let guard_holds = |state: &ModelSimState| match &subject.guard {
-            Some(guard) => holds(system, state, *guard, over, instance, cancel),
+            Some(guard) => holds(system, state, *guard, over, instance, exec),
             None => Ok(true),
         };
         let first = guard_holds(start)?;
@@ -4405,18 +4283,18 @@ mod rebuilt {
                 root: root_index,
             },
             limits,
-            cancel,
+            exec,
             &mut spent.storage,
         )?;
         let mut visited: BTreeSet<Key> = BTreeSet::from([root.clone()]);
         spent.state(&root, limits)?;
         let mut stack = vec![(root.clone(), start.clone(), first)];
         while let Some((key, state, active)) = stack.pop() {
-            poll(cancel)?;
+            poll(exec)?;
             if nodes.contains_key(&key) {
                 continue;
             }
-            if active && holds(system, &state, subject.target, over, instance, cancel)? {
+            if active && holds(system, &state, subject.target, over, instance, exec)? {
                 nodes.insert(
                     key,
                     Node {
@@ -4429,11 +4307,11 @@ mod rebuilt {
                 );
                 continue;
             }
-            let steps = moves(system, &state, subject.workload, cancel)?;
+            let steps = moves(system, &state, subject.workload, exec)?;
             let mut next = Vec::with_capacity(steps.len());
             let mut choices: Vec<ScheduledChoice> = Vec::new();
             for step in steps {
-                poll(cancel)?;
+                poll(exec)?;
                 let next_active = active || guard_holds(&step.post)?;
                 let to = phase_key_with_root(
                     PhaseKeyContext {
@@ -4445,7 +4323,7 @@ mod rebuilt {
                         root: root_index,
                     },
                     limits,
-                    cancel,
+                    exec,
                     &mut spent.storage,
                 )?;
                 spent.edge(limits)?;
@@ -4488,7 +4366,7 @@ mod rebuilt {
     /// remaining successor.
     pub(super) fn has_cycle(
         graph: &Graph,
-        cancel: &Cancel,
+        exec: &Exec<'_>,
     ) -> Result<bool, ProbabilityDocumentError> {
         let mut waiting: BTreeMap<&Key, usize> = graph
             .nodes
@@ -4508,7 +4386,7 @@ mod rebuilt {
             .collect();
         let mut removed = 0_usize;
         while let Some(key) = ready.pop() {
-            poll(cancel)?;
+            poll(exec)?;
             removed += 1;
             for before in predecessors.get(key).into_iter().flatten() {
                 if let Some(count) = waiting.get_mut(before) {
@@ -4526,12 +4404,12 @@ mod rebuilt {
     pub(super) fn reaches_activation(
         graph: &Graph,
         root: &Key,
-        cancel: &Cancel,
+        exec: &Exec<'_>,
     ) -> Result<bool, ProbabilityDocumentError> {
         let mut seen: BTreeSet<&Key> = BTreeSet::from([root]);
         let mut stack = vec![root];
         while let Some(key) = stack.pop() {
-            poll(cancel)?;
+            poll(exec)?;
             let node = graph
                 .nodes
                 .get(key)
@@ -4577,8 +4455,7 @@ fn check_cyclic_post_values(
     graph: &rebuilt::Graph,
     values: &BTreeMap<Key, Rational>,
     minimum: bool,
-    meter: &mut filament_exact::Meter,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<Option<ProbabilityCertificateRejection>, ProbabilityDocumentError> {
     let active = graph
         .nodes
@@ -4587,8 +4464,8 @@ fn check_cyclic_post_values(
         .collect::<BTreeSet<_>>();
     let mut targets = BTreeSet::new();
     for key in &active {
-        poll(cancel)?;
-        charge_post_check(meter, cancel)?;
+        poll(exec)?;
+        poll(exec)?;
         if graph
             .nodes
             .get(key)
@@ -4601,11 +4478,11 @@ fn check_cyclic_post_values(
     if minimum {
         zero.extend(active.difference(&targets).cloned());
         loop {
-            poll(cancel)?;
+            poll(exec)?;
             let mut removed = Vec::new();
             for key in &zero {
-                poll(cancel)?;
-                charge_post_check(meter, cancel)?;
+                poll(exec)?;
+                poll(exec)?;
                 let node = graph
                     .nodes
                     .get(key)
@@ -4632,11 +4509,11 @@ fn check_cyclic_post_values(
     } else {
         let mut can_reach = targets.clone();
         loop {
-            poll(cancel)?;
+            poll(exec)?;
             let mut added = Vec::new();
             for key in &active {
-                poll(cancel)?;
-                charge_post_check(meter, cancel)?;
+                poll(exec)?;
+                poll(exec)?;
                 if can_reach.contains(key) {
                     continue;
                 }
@@ -4660,8 +4537,8 @@ fn check_cyclic_post_values(
         zero.extend(active.difference(&can_reach).cloned());
     }
     for key in &active {
-        poll(cancel)?;
-        charge_post_check(meter, cancel)?;
+        poll(exec)?;
+        poll(exec)?;
         let value = values.get(key).ok_or(ProbabilityDocumentError::Malformed)?;
         let node = graph
             .nodes
@@ -4687,21 +4564,6 @@ fn check_cyclic_post_values(
     Ok(None)
 }
 
-fn charge_post_check(
-    meter: &mut filament_exact::Meter,
-    cancel: &Cancel,
-) -> Result<(), ProbabilityDocumentError> {
-    meter
-        .charge(
-            filament_exact::Charge::new(filament_exact::ChargePoint::GraphEdge)
-                .work(filament_exact::Integer::from(1_u64)),
-        )
-        .map_err(|error| match cancel.tripped() {
-            Some(cause) => ProbabilityDocumentError::Cancelled(cause),
-            None => ProbabilityDocumentError::Accounting(Box::new(error)),
-        })
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum OnEachDocumentRole {
     Claim,
@@ -4712,10 +4574,9 @@ enum OnEachDocumentRole {
 pub(super) fn admit_on_each_optimum_subsystem(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<(), ProbabilityDocumentError> {
-    let mut meter = limits.accounting_meter(cancel);
-    let document = decode(bytes, limits, cancel, &mut meter)?;
+    let document = decode(bytes, limits, exec)?;
     if !matches!(document.mode, Mode::Optimum { .. }) {
         return Err(ProbabilityDocumentError::MalformedMember("mode"));
     }
@@ -4729,8 +4590,7 @@ struct OptimumCheckContext<'a, 's> {
     mode: Mode,
     bytes: &'a [u8],
     limits: ProbabilityDocumentLimits,
-    cancel: &'a Cancel,
-    meter: &'a mut filament_exact::Meter,
+    exec: &'a Exec<'a>,
     role: OnEachDocumentRole,
 }
 
@@ -4745,8 +4605,7 @@ fn check_optimum_document(
         mode,
         bytes,
         limits,
-        cancel,
-        meter,
+        exec,
         role,
     } = context;
     let Mode::Optimum { post, reset } = mode else {
@@ -4806,20 +4665,19 @@ fn check_optimum_document(
     let minimum = matches!(subject.bound, Bound::AtLeast(_));
     // The independent cyclic Exact pass rejects arbitrary positive fixed
     // points in active end components before reset values are read.
-    if let Some(rejection) = check_cyclic_post_values(graph, &post_values, minimum, meter, cancel)?
+    if let Some(rejection) = check_cyclic_post_values(graph, &post_values, minimum, exec)?
     {
         return Ok(ExactProbabilityCertificateCheck::Rejected(rejection));
     }
     let mut arith = Arith {
-        meter,
-        cancel,
+        exec,
         limits,
     };
 
     // Re-derive post's Bellman value at every active state, independently of
     // the producer. Active terminal states are fixed by the target predicate.
     for (key, node) in graph.nodes.iter().filter(|(_, node)| node.active) {
-        poll(cancel)?;
+        poll(exec)?;
         let offered = post_values
             .get(key)
             .ok_or(ProbabilityDocumentError::Malformed)?;
@@ -4845,7 +4703,7 @@ fn check_optimum_document(
         }
     }
     for (key, node) in graph.nodes.iter().filter(|(_, node)| node.active) {
-        poll(cancel)?;
+        poll(exec)?;
         let value = post_values
             .get(key)
             .ok_or(ProbabilityDocumentError::Malformed)?;
@@ -4917,7 +4775,7 @@ fn check_optimum_document(
         let mut reached = BTreeSet::from([root.key.clone()]);
         let mut stack = vec![root.key.clone()];
         while let Some(key) = stack.pop() {
-            poll(cancel)?;
+            poll(exec)?;
             for (next, _) in graph
                 .nodes
                 .get(&key)
@@ -4946,7 +4804,7 @@ fn check_optimum_document(
             })
             .collect::<Result<BTreeMap<_, _>, _>>()?;
         let reset_eligible =
-            waiting_end_component_members(&partition, &partition_choices, arith.meter, cancel)?;
+            waiting_end_component_members(&partition, &partition_choices, exec)?;
         for key in &partition {
             owners
                 .entry(key.clone())
@@ -4956,7 +4814,7 @@ fn check_optimum_document(
                 .nodes
                 .get(key)
                 .ok_or(ProbabilityDocumentError::Malformed)?;
-            let actions = if !rebuilt::reaches_activation(graph, key, cancel)? {
+            let actions = if !rebuilt::reaches_activation(graph, key, exec)? {
                 vec![(vec![(root.key.clone(), rational(1))], true)]
             } else {
                 let mut actions = node
@@ -5104,7 +4962,7 @@ fn check_optimum_document(
             .ok_or(ProbabilityDocumentError::Malformed)?;
         let value = if node.active {
             post_values.get(&root.key)
-        } else if rebuilt::reaches_activation(graph, &root.key, cancel)? {
+        } else if rebuilt::reaches_activation(graph, &root.key, exec)? {
             reset_values.get(&root.key)
         } else {
             continue;
@@ -5231,8 +5089,7 @@ pub(super) fn check(
     item: &ObligationIdentity,
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
+    exec: &Exec<'_>,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     check_in_role(
         system,
@@ -5240,8 +5097,7 @@ pub(super) fn check(
         item,
         bytes,
         limits,
-        cancel,
-        work,
+        exec,
         OnEachDocumentRole::Claim,
     )
 }
@@ -5254,12 +5110,10 @@ fn check_in_role(
     item: &ObligationIdentity,
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
+    exec: &Exec<'_>,
     role: OnEachDocumentRole,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
-    let mut meter = limits.accounting_meter_in_scope(cancel, work);
-    let document = decode(bytes, limits, cancel, &mut meter)?;
+    let document = decode(bytes, limits, exec)?;
     if &document.identity != item {
         return Err(ProbabilityDocumentError::IdentityMismatch);
     }
@@ -5268,14 +5122,14 @@ fn check_in_role(
     }
     // A `ratio` document offered for a claim under every scheduler or a free
     // delay is malformed at `mode`: the profile is a workload's (FR-201).
-    if matches!(document.mode, Mode::Ratio { .. }) && free_scheduler(system, claims, item, cancel)?
+    if matches!(document.mode, Mode::Ratio { .. }) && free_scheduler(system, claims, item, exec)?
     {
         return Ok(reject(
             ProbabilityCertificateRule::Malformed,
             ProbabilityCertificateLocus::Member("mode"),
         ));
     }
-    let subject = subject(system, claims, item, cancel)?;
+    let subject = subject(system, claims, item, exec)?;
     if matches!(&document.mode, Mode::Optimum { .. }) {
         let expected = match (subject.workload.is_some(), subject.bound) {
             (false, Bound::AtLeast(_)) => ProbabilityObjective::Minimum,
@@ -5287,7 +5141,7 @@ fn check_in_role(
             return Err(ProbabilityDocumentError::OptimizationMismatch);
         }
     }
-    let preliminary = rebuilt::build(system, &subject, limits, cancel)?;
+    let preliminary = rebuilt::build(system, &subject, limits, exec)?;
     let mut reset_process = false;
     if matches!(&document.mode, Mode::Optimum { .. }) {
         for root in &preliminary.roots {
@@ -5295,7 +5149,7 @@ fn check_in_role(
                 .nodes
                 .get(&root.key)
                 .is_some_and(|node| !node.active);
-            if starts_waiting && rebuilt::reaches_activation(&preliminary, &root.key, cancel)? {
+            if starts_waiting && rebuilt::reaches_activation(&preliminary, &root.key, exec)? {
                 reset_process = true;
                 break;
             }
@@ -5309,7 +5163,7 @@ fn check_in_role(
         .len();
     let root_indexed = reset_process && initial_count > 1;
     let mut graph = if root_indexed {
-        rebuilt::build_with_root_index(system, &subject, limits, cancel, true)?
+        rebuilt::build_with_root_index(system, &subject, limits, exec, true)?
     } else {
         preliminary
     };
@@ -5321,12 +5175,12 @@ fn check_in_role(
         // their vacuity from the rebuilt graph before checking offered rows.
         let mut retained = BTreeSet::new();
         for root in std::mem::take(&mut graph.roots) {
-            if !rebuilt::reaches_activation(&graph, &root.key, cancel)? {
+            if !rebuilt::reaches_activation(&graph, &root.key, exec)? {
                 continue;
             }
             let mut stack = vec![root.key.clone()];
             while let Some(key) = stack.pop() {
-                poll(cancel)?;
+                poll(exec)?;
                 if !retained.insert(key.clone()) {
                     continue;
                 }
@@ -5349,12 +5203,11 @@ fn check_in_role(
             mode: document.mode,
             bytes,
             limits,
-            cancel,
-            meter: &mut meter,
+            exec,
             role,
         });
     }
-    if rebuilt::has_cycle(&graph, cancel)? {
+    if rebuilt::has_cycle(&graph, exec)? {
         return Err(ExactProbabilityGraphError::Cycle.into());
     }
     let side = match subject.bound {
@@ -5372,7 +5225,7 @@ fn check_in_role(
     // the checker's own search reaches a first activating state.
     let mut activating: Option<&Key> = None;
     for root in &graph.roots {
-        if rebuilt::reaches_activation(&graph, &root.key, cancel)?
+        if rebuilt::reaches_activation(&graph, &root.key, exec)?
             && activating.is_none_or(|known| root.key < *known)
         {
             activating = Some(&root.key);
@@ -5400,8 +5253,7 @@ fn check_in_role(
         Mode::Optimum { .. } => return Err(ProbabilityDocumentError::Malformed),
     };
     let mut arith = Arith {
-        meter: &mut meter,
-        cancel,
+        exec,
         limits,
     };
     // Shape and coverage of both parts, before any arithmetic.
@@ -5433,7 +5285,7 @@ fn check_in_role(
     for (part, values, ranks) in &covered {
         let part = *part;
         for (key, node) in &graph.nodes {
-            poll(cancel)?;
+            poll(exec)?;
             let expected = arith.expected(
                 node.active,
                 node.leaf,
@@ -5496,7 +5348,7 @@ fn check_in_role(
         match &value {
             // A zero denominator is vacuity only when the checker's own
             // search finds no activation reachable.
-            None if rebuilt::reaches_activation(&graph, &root.key, cancel)? => {
+            None if rebuilt::reaches_activation(&graph, &root.key, exec)? => {
                 return Ok(reject(
                     ProbabilityCertificateRule::InequalityFails,
                     part_locus(&root.key, Part::Denominator),
@@ -5529,7 +5381,7 @@ fn check_in_role(
             ProbabilityCertificateLocus::ProductState(key),
         ));
     }
-    poll(cancel)?;
+    poll(exec)?;
     let Some(least) = least else {
         return Err(ProbabilityDocumentError::Malformed);
     };
@@ -5563,10 +5415,9 @@ pub(super) fn check_timed_windows(
     item: &ObligationIdentity,
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
+    exec: &Exec<'_>,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
-    check_timed_windows_mode(system, claims, item, bytes, limits, cancel, work, true)
+    check_timed_windows_mode(system, claims, item, bytes, limits, exec, true)
 }
 
 #[allow(
@@ -5580,20 +5431,18 @@ fn check_timed_windows_mode(
     item: &ObligationIdentity,
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
+    exec: &Exec<'_>,
     enforce_bound: bool,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
-    let mut meter = limits.accounting_meter_in_scope(cancel, work);
     let mut storage = 0_u64;
-    let (identity, roots) = decode_timed_windows(bytes, limits, cancel, &mut meter)?;
+    let (identity, roots) = decode_timed_windows(bytes, limits, exec)?;
     if &identity != item {
         return Err(ProbabilityDocumentError::IdentityMismatch);
     }
     if !crate::probability_certificate::claims_match_evaluator(system, claims) {
         return Err(ProbabilityDocumentError::IdentityMismatch);
     }
-    let claim = bind_claim(claims, item, cancel)?;
+    let claim = bind_claim(claims, item, exec)?;
     if !claim.activation().is_each()
         || !super::timed::is_window_claim(claim)
         || !matches!(claim.scheduler(), ProbScheduler::Workload(_))
@@ -5607,7 +5456,7 @@ fn check_timed_windows_mode(
     };
     let timed = fsl_eval::simulation::model::TimedSystem::new(system, &claim.subject().alias)
         .map_err(|_| ProbabilityDocumentError::Unsupported)?;
-    let scale = super::timed::window_digital_scale(system, &timed, claim, limits, cancel)?;
+    let scale = super::timed::window_digital_scale(system, &timed, claim, limits, exec)?;
     let starts = timed.initial()?;
     let instances = Instances::of(system, claim)?;
     if starts.len() != instances.initials.len() {
@@ -5639,12 +5488,12 @@ fn check_timed_windows_mode(
     let mut least: Option<Rational> = None;
     let mut any_activated = false;
     for (initial_index, initial) in starts.into_iter().enumerate() {
-        poll(cancel)?;
+        poll(exec)?;
         let initial_index =
             u32::try_from(initial_index).map_err(|_| ProbabilityDocumentError::Malformed)?;
         for over in &instances.overs {
             for (_, reference) in &instances.each {
-                poll(cancel)?;
+                poll(exec)?;
                 let over_reference = over.as_ref().map(|(_, reference)| reference);
                 let over_text = over_reference
                     .map(fsl_eval::simulation::model::reference_canonical_text)
@@ -5672,8 +5521,7 @@ fn check_timed_windows_mode(
                     references,
                     scale,
                     limits,
-                    cancel,
-                    &mut meter,
+                    exec,
                     &mut storage,
                 )?;
                 if prefix_graph.initial != root.initial
@@ -5691,7 +5539,7 @@ fn check_timed_windows_mode(
                         .get(&key)
                         .ok_or(ProbabilityDocumentError::Malformed)?;
                     let (checked, checked_initial) = super::timed::check_window_from_activation(
-                        system, claims, item, inner, start, reference, limits, cancel, work,
+                        system, claims, item, inner, start, reference, limits, exec,
                     )?;
                     if &checked_initial != window_initial {
                         return Err(ProbabilityDocumentError::Malformed);
@@ -5719,8 +5567,7 @@ fn check_timed_windows_mode(
                     &root.reset.policy,
                     &root.reset.ranking,
                     objective,
-                    &mut meter,
-                    cancel,
+                    exec,
                 )?;
                 if value.is_some() {
                     any_activated = true;
@@ -5791,9 +5638,9 @@ fn free_scheduler(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
     item: &ObligationIdentity,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<bool, ProbabilityDocumentError> {
-    let claim = bind_claim(claims, item, cancel)?;
+    let claim = bind_claim(claims, item, exec)?;
     Ok(claim_workload(system, claim)?.is_none())
 }
 
@@ -5860,7 +5707,6 @@ mod tests {
             states: 10_000,
             edges: 100_000,
             scalar_bits: 512,
-            accounting: crate::AccountingLimits::default().0,
         }
     }
 
@@ -5875,7 +5721,7 @@ mod tests {
         ]);
         let walk = test_walk(states, first);
         let mut full_spent = Spent::default();
-        indexed_walk(&walk, 0, test_limits(), &mut full_spent, &Cancel::new())
+        indexed_walk(&walk, 0, test_limits(), &mut full_spent, &crate::exec_fixture::Root::new().exec())
             .expect("the complete indexed walk fits the full budget");
         assert!(full_spent.storage > 1);
 
@@ -5885,7 +5731,7 @@ mod tests {
         };
         let mut bounded_spent = Spent::default();
         assert!(matches!(
-            indexed_walk(&walk, 0, limits, &mut bounded_spent, &Cancel::new()),
+            indexed_walk(&walk, 0, limits, &mut bounded_spent, &crate::exec_fixture::Root::new().exec()),
             Err(ProbabilityDocumentError::Limit {
                 limit: ProbabilityDocumentLimit::StorageBytes,
                 bound,
@@ -5928,8 +5774,7 @@ mod tests {
             waiting_end_component_members(
                 &waiting,
                 &choices,
-                &mut filament_exact::Meter::new(crate::AccountingLimits::default().0),
-                &Cancel::new(),
+                &crate::exec_fixture::Root::new().exec(),
             )
             .expect("the two-state SCC is finite"),
             waiting,
@@ -5974,8 +5819,7 @@ mod tests {
             waiting_end_component_members(
                 &waiting,
                 &choices,
-                &mut filament_exact::Meter::new(crate::AccountingLimits::default().0),
-                &Cancel::new(),
+                &crate::exec_fixture::Root::new().exec(),
             )
             .expect("the closed supports are finite"),
             BTreeSet::from([u, v, w]),
@@ -6001,7 +5845,6 @@ mod tests {
             states: 10,
             edges: 10,
             scalar_bits: 64,
-            accounting: crate::AccountingLimits::default().0,
         };
         assert!(matches!(
             evaluate_reset_policy(
@@ -6010,8 +5853,7 @@ mod tests {
                 &policy,
                 &post,
                 limits,
-                &mut filament_exact::Meter::new(limits.accounting),
-                &Cancel::new(),
+                &crate::exec_fixture::Root::new().exec(),
             ),
             Err(ProbabilityDocumentError::Limit {
                 limit: ProbabilityDocumentLimit::StorageBytes,
@@ -6039,9 +5881,10 @@ mod tests {
             states: 10,
             edges: 10,
             scalar_bits: 64,
-            accounting: crate::AccountingLimits::default().0,
         };
-        let cancel = Cancel::new();
+        let cancel = filament_exact::Cancel::new();
+        let cancel_root = crate::exec_fixture::Root::with_cancel(&cancel);
+        let exec = cancel_root.exec();
         cancel.cancel(filament_exact::CancelCause::Deadline);
         assert!(matches!(
             evaluate_reset_policy(
@@ -6050,12 +5893,9 @@ mod tests {
                 &policy,
                 &post,
                 limits,
-                &mut filament_exact::Meter::new(limits.accounting).with_cancel(cancel.clone()),
-                &cancel,
+                &exec,
             ),
-            Err(ProbabilityDocumentError::Cancelled(
-                filament_exact::CancelCause::Deadline
-            ))
+            Err(ProbabilityDocumentError::Stopped(_))
         ));
     }
 
@@ -6078,9 +5918,8 @@ mod tests {
         };
         let forged = BTreeMap::from([(state.clone(), rational(1))]);
         let limits = test_limits();
-        let mut meter = filament_exact::Meter::new(limits.accounting);
         let rejection =
-            check_cyclic_post_values(&graph, &forged, false, &mut meter, &Cancel::new())
+            check_cyclic_post_values(&graph, &forged, false, &crate::exec_fixture::Root::new().exec())
                 .expect("the finite cyclic checker settles")
                 .expect("a positive fixed point in a closed non-target component is rejected");
         assert_eq!(
@@ -6127,9 +5966,8 @@ mod tests {
         ]);
         let walk = test_walk(states.clone(), x.clone());
         let limits = test_limits();
-        let mut meter = filament_exact::Meter::new(limits.accounting);
         let (maximum, maximum_ranks) =
-            post_graph_optimum(&walk, false, limits, &mut meter, &Cancel::new())
+            post_graph_optimum(&walk, false, limits, &crate::exec_fixture::Root::new().exec())
                 .expect("maximum on the active cycle is finite");
         assert_eq!(maximum[&x], rational(1));
         assert_eq!(maximum[&target], rational(1));
@@ -6175,20 +6013,19 @@ mod tests {
             &rebuilt_graph,
             &maximum,
             false,
-            &mut meter,
-            &Cancel::new(),
+            &crate::exec_fixture::Root::new().exec(),
         )
         .expect("independent maximum post check")
         .is_none());
 
         let (minimum, minimum_ranks) =
-            post_graph_optimum(&walk, true, limits, &mut meter, &Cancel::new())
+            post_graph_optimum(&walk, true, limits, &crate::exec_fixture::Root::new().exec())
                 .expect("minimum closed-cycle value is finite");
         assert_eq!(minimum[&x], rational(0));
         assert_eq!(minimum_ranks[&x], 0);
         assert_eq!(minimum_ranks[&target], 0);
         let zero_minimum_check =
-            check_cyclic_post_values(&rebuilt_graph, &minimum, true, &mut meter, &Cancel::new())
+            check_cyclic_post_values(&rebuilt_graph, &minimum, true, &crate::exec_fixture::Root::new().exec())
                 .expect("independent zero minimum post check");
         assert_eq!(zero_minimum_check, None, "minimum cycle is exact");
 
@@ -6200,8 +6037,7 @@ mod tests {
             &positive_minimum_walk,
             true,
             limits,
-            &mut meter,
-            &Cancel::new(),
+            &crate::exec_fixture::Root::new().exec(),
         )
         .expect("minimum positive cyclic reachability value is finite");
         assert_eq!(positive_minimum[&x], quarter);
@@ -6210,8 +6046,7 @@ mod tests {
             &rebuilt_graph,
             &positive_minimum,
             true,
-            &mut meter,
-            &Cancel::new(),
+            &crate::exec_fixture::Root::new().exec(),
         )
         .expect("independent positive minimum post check")
         .is_none());
@@ -6278,7 +6113,8 @@ mod window_root_tests {
                 root(instance("d"), value(3, 4)),
             ],
         };
-        let cancel = Cancel::new();
+        let cancel_root = crate::exec_fixture::Root::new();
+        let exec = cancel_root.exec();
         let bytes = write_on_each_window_document(
             &document,
             ProbabilityDocumentLimits {
@@ -6287,9 +6123,8 @@ mod window_root_tests {
                 states: 100,
                 edges: 100,
                 scalar_bits: 128,
-                accounting: crate::AccountingLimits::default().0,
             },
-            &cancel,
+            &exec,
         )
         .unwrap();
         let wire: WireOnEachWindow = serde_json::from_slice(&bytes).unwrap();
@@ -6385,15 +6220,15 @@ mod window_root_tests {
             states: 100,
             edges: 100,
             scalar_bits: 128,
-            accounting: crate::AccountingLimits::default().0,
         };
-        let cancel = Cancel::new();
-        let bytes = write_on_each_window_document(&document, limits, &cancel).unwrap();
+        let cancel_root = crate::exec_fixture::Root::new();
+        let exec = cancel_root.exec();
+        let bytes = write_on_each_window_document(&document, limits, &exec).unwrap();
         let wire: WireOnEachWindow = serde_json::from_slice(&bytes).unwrap();
         let written: Vec<_> = wire.roots.iter().map(|root| root.initial.clone()).collect();
         assert_eq!(written, [encoded(&low), encoded(&high)]);
         assert_eq!(
-            timed_window_identity(&bytes, limits, &cancel).unwrap(),
+            timed_window_identity(&bytes, limits, &exec).unwrap(),
             identity
         );
     }
@@ -6428,7 +6263,8 @@ mod window_root_tests {
     #[trace("FR-201-AC-9", "FR-255-AC-1", "FR-196-AC-28")]
     #[test]
     fn conditional_documents_are_written_in_rfc_8785_member_order() {
-        let cancel = Cancel::new();
+        let cancel_root = crate::exec_fixture::Root::new();
+        let exec = cancel_root.exec();
         let limits = super::super::tests::limits();
         let identity = ObligationIdentity::new(
             crate::fixture_node(1),
@@ -6455,10 +6291,10 @@ mod window_root_tests {
                 ranking: &ranks,
             }),
             limits,
-            &cancel,
+            &exec,
         )
         .expect("the ratio document is in RFC 8785 order");
-        let vacuous = encode(&identity, None, limits, &cancel)
+        let vacuous = encode(&identity, None, limits, &exec)
             .expect("the vacuous document is in RFC 8785 order");
         let optimum = encode_optimum(
             OptimumDocumentRows {
@@ -6471,7 +6307,7 @@ mod window_root_tests {
                 reset_policy: &policy,
             },
             limits,
-            &cancel,
+            &exec,
         )
         .expect("the optimum document is in RFC 8785 order");
 

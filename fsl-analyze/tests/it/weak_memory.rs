@@ -23,7 +23,9 @@ use ix_trace_rs::trace;
 
 use filament_checked::model::protocol::AccessClass;
 use filament_checked::model::temporal::FormulaNodeId;
-use filament_exact::{Cancel, Meter};
+use filament_exact::Cancel;
+use fsl_analyze::test_context::TestRoot;
+use fsl_foundation::exec::Exec;
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::memory::MemoryModelName;
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -230,6 +232,7 @@ fn the_resolved_model_is_the_identity_and_not_the_source_clause() {
                 ignore_memory_constraints: false,
             },
             &Cancel::new(),
+            &TestRoot::new().exec(),
         )
         .expect("the SB claim admits within its explicit I2 work budget")
     };
@@ -1653,7 +1656,7 @@ impl ModelLetters for NeverOne {
         _atom: FormulaNodeId,
         instance: &ModelInstance,
         state: &ModelSimState,
-        _meter: &mut Meter,
+        _exec: &Exec<'_>,
     ) -> Result<AtomReading, AtomStop> {
         Ok(if field(state, "cells", &instance.key, "v") == 1 {
             AtomReading::False
@@ -1682,7 +1685,7 @@ impl ModelLetters for R1NeverZero {
         _atom: FormulaNodeId,
         instance: &ModelInstance,
         state: &ModelSimState,
-        _meter: &mut Meter,
+        _exec: &Exec<'_>,
     ) -> Result<AtomReading, AtomStop> {
         Ok(if field(state, "cores", &instance.key, "r1") == 0 {
             AtomReading::False
@@ -2171,7 +2174,8 @@ fn third_store_at_the_tso_bound_is_not_a_deadlock_or_stutter() {
         limits: ModelCheckLimits::default(),
         ignore_memory_constraints: false,
     };
-    let outcome = check_protocol(request, &Cancel::new()).expect("the protocol admits");
+    let outcome = check_protocol(request, &Cancel::new(), &TestRoot::new().exec())
+        .expect("the protocol admits");
     let ModelCheckOutcome::Reduction {
         cause: fsl_replay::ReductionCause::ConstraintReached { boundary_states },
         stats,
@@ -2351,7 +2355,7 @@ impl ModelLetters for Forbid {
         _atom: FormulaNodeId,
         instance: &ModelInstance,
         state: &ModelSimState,
-        _meter: &mut Meter,
+        _exec: &Exec<'_>,
     ) -> Result<AtomReading, AtomStop> {
         Ok(if (self.0)(state, &instance.key) {
             AtomReading::False
@@ -3037,6 +3041,7 @@ fn the_memory_bound_settles_before_the_instance_bound() {
                 ignore_memory_constraints: false,
             },
             &Cancel::new(),
+            &TestRoot::new().exec(),
         )
         .expect("the depth-bounded protocol checks")
     };
@@ -3276,7 +3281,7 @@ fn multi_location_read_modify_write_is_locked_under_tso_and_ra() {
             _atom: FormulaNodeId,
             instance: &ModelInstance,
             state: &ModelSimState,
-            _meter: &mut Meter,
+            _exec: &Exec<'_>,
         ) -> Result<AtomReading, AtomStop> {
             Ok(
                 if field(state, "cells", &instance.key, "v")

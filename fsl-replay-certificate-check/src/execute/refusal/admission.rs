@@ -67,7 +67,7 @@ impl From<ReplayRefusal> for AdmittedRefusal {
             | ReplayRefusal::Storage { .. }
             | ReplayRefusal::Supplied(_)
             | ReplayRefusal::UnsupportedHelper(_)
-            | ReplayRefusal::Cancelled(_)
+            | ReplayRefusal::Stopped(_)
             | ReplayRefusal::NotAPredicate { .. }
             | ReplayRefusal::NotAValueFunction { .. }
             | ReplayRefusal::ScalarIdentity(_)

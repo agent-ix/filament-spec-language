@@ -498,8 +498,7 @@ fn check_universal_atoms_and_certificate<'a>(
     holds: bool,
     tight: Option<&filament_checked::model::hyper::CheckedHyperClause>,
 ) {
-    use crate::counter::UNLIMITED;
-    use filament_exact::{Cancel, Meter, ValueType};
+    use filament_exact::{Cancel, ValueType};
     use fsl_analyze::model_check::{check_hyper, HyperCheckRequest};
     use fsl_eval::hyper::{CheckedHyperLetters, CheckedStepMatch, HyperLetters, ParameterBinding};
     use fsl_eval::model_subject::ModelSubject;
@@ -514,6 +513,8 @@ fn check_universal_atoms_and_certificate<'a>(
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
     use fsl_semantics::model::observation::ObservationLimits;
 
+    let root = fsl_analyze::test_context::TestRoot::new();
+    let exec = root.exec();
     let compiled = fsl_command::checked_handoff::compile(&ws.path(HANDOFF))
         .expect("source oracle compiles before source deletion");
     let source = compiled.checked();
@@ -544,7 +545,6 @@ fn check_universal_atoms_and_certificate<'a>(
             expansion: ExpansionLimits {
                 max_candidates: 1_000_000,
             },
-            meter: UNLIMITED,
             emit: fsl_package::EmitLimits::fixture(),
         },
     };
@@ -618,27 +618,13 @@ fn check_universal_atoms_and_certificate<'a>(
                 }
                 let evaluator_atom =
                     filament_checked::model::temporal::FormulaNodeId::from_arena_index(index);
-                let mut source_meter = Meter::new(UNLIMITED);
-                let mut package_meter = Meter::new(UNLIMITED);
                 let expected = source_letters
-                    .atom(evaluator_atom, &instance, &[left, right], &mut source_meter)
+                    .atom(evaluator_atom, &instance, &[left, right], &exec)
                     .expect("source atom");
                 let actual = package_letters
-                    .atom(
-                        evaluator_atom,
-                        &instance,
-                        &[left, right],
-                        &mut package_meter,
-                    )
+                    .atom(evaluator_atom, &instance, &[left, right], &exec)
                     .expect("package atom");
                 assert_eq!(actual, expected);
-                assert!(!source_meter.charge_log_truncated());
-                assert!(!package_meter.charge_log_truncated());
-                assert!(!source_meter.admitted_charges().is_empty());
-                assert_eq!(
-                    package_meter.admitted_charges(),
-                    source_meter.admitted_charges()
-                );
                 evaluated += 1;
             }
         }
@@ -663,7 +649,6 @@ fn check_universal_atoms_and_certificate<'a>(
             claim: clause.occurrence().expect("occurrence").clone(),
             position_limit: 10_000,
         },
-        meter: UNLIMITED,
     };
     let matcher = CheckedStepMatch::for_evaluator(bare, evaluator_clause);
     let outcome = check_hyper(
@@ -683,11 +668,11 @@ fn check_universal_atoms_and_certificate<'a>(
             matcher: &matcher,
             limits: ModelCheckLimits::default(),
             max_depth: None,
-            meter: UNLIMITED,
             reductions: fsl_route::reductions::Reductions::default(),
             retained: None,
         },
         &Cancel::new(),
+        &exec,
     )
     .expect("package product runs");
     let certificates = match outcome {
@@ -702,7 +687,7 @@ fn check_universal_atoms_and_certificate<'a>(
                 &original,
                 &certificate,
                 &ModelCheckLimits::default(),
-                &Cancel::new()
+                &exec
             )
             .expect("independent check"),
             ProductClosureCheck::Accepted
@@ -719,7 +704,7 @@ fn check_universal_atoms_and_certificate<'a>(
                     &original,
                     &tampered,
                     &ModelCheckLimits::default(),
-                    &Cancel::new()
+                    &exec
                 ),
                 Ok(ProductClosureCheck::Rejected(_))
             ),
@@ -749,13 +734,12 @@ fn check_universal_atoms_and_certificate<'a>(
                     claim: tight.occurrence().expect("occurrence").clone(),
                     position_limit: 10_000,
                 },
-                meter: UNLIMITED,
             };
             let checked = check_package_hyper_closure(
                 &forged_request,
                 &certificate,
                 &ModelCheckLimits::default(),
-                &Cancel::new(),
+                &exec,
             );
             assert!(
                 matches!(

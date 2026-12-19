@@ -5,6 +5,7 @@ use crate::long_run_support::limits;
 use crate::prob_world::{self, Model, Operation, World};
 use filament_exact::{Cancel, CancelCause, Integer, Rational};
 use fsl_analyze::analyze::claim_identity;
+use fsl_analyze::test_context::TestRoot;
 use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, Engines};
 use fsl_replay::{
     read_probability_proof_document, ExactProbabilityCertificateCheck, ProbabilityDocumentError,
@@ -51,6 +52,7 @@ fn native_mixed_infinity_exact_minimum_is_certified() {
             vec![exact_probabilistic_item(
                 fsl_foundation::RequestIndex::new(0),
                 world.request("Cost", fsl_replay::ModelCheckLimits::default()),
+                output_limits.value,
             )],
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,
@@ -75,11 +77,8 @@ fn native_mixed_infinity_exact_minimum_is_certified() {
         .expect("the proof retains its independently checked document");
     let document = read_probability_proof_document(
         bytes,
-        fsl_replay::ProbabilityDocumentLimits::for_exact(
-            &fsl_replay::ExactProbLimits::default(),
-            fsl_replay::AccountingLimits::default().0,
-        ),
-        &Cancel::new(),
+        fsl_replay::ProbabilityDocumentLimits::for_exact(&fsl_replay::ExactProbLimits::default()),
+        &TestRoot::new().exec(),
     )
     .expect("the proof document is readable");
     assert_eq!(document.positive_infinity_values().len(), 1);
@@ -94,13 +93,15 @@ fn native_mixed_infinity_exact_minimum_is_certified() {
 fn initial_target_stops_query_and_real_reward_phases_preserve_cancellation() {
     let world = World::new(&model(0, "x.phase = 1", "<= 4", false));
     let bytes = produce(&world, "Cost");
-    let document = read_probability_proof_document(&bytes, limits(), &Cancel::new()).unwrap();
+    let root = TestRoot::new();
+    let exec = root.exec();
+    let document = read_probability_proof_document(&bytes, limits(), &exec).unwrap();
     assert!(document.is_cyclic_mdp_reward());
     let subject = world.checker();
     let item = claim_identity(world.claim("Cost")).unwrap();
     let claims = world.package.checked().probabilistic_model().claims();
     assert!(matches!(
-        subject.check_document(claims, &item, &bytes, limits(), &Cancel::new()),
+        subject.check_document(claims, &item, &bytes, limits(), &exec),
         Ok(ExactProbabilityCertificateCheck::Accepted(_))
     ));
     use fsl_replay::{PhaseProbe, RewardProbabilityPhase as P};
@@ -117,13 +118,15 @@ fn initial_target_stops_query_and_real_reward_phases_preserve_cancellation() {
     ] {
         for cause in [CancelCause::Requested, CancelCause::Deadline] {
             let cancel = Cancel::new();
+            let cancelled_root = TestRoot::with_cancel(&cancel);
+            let cancelled = cancelled_root.exec();
             let mut probe = PhaseProbe::stopping_at(phase, cause);
             let stopped = subject.check_cyclic_reward_observing(
                 claims,
                 &item,
                 &bytes,
                 limits(),
-                &cancel,
+                &cancelled,
                 &mut probe,
             );
             assert!(probe.has_reached(phase), "{phase:?}");
@@ -132,31 +135,30 @@ fn initial_target_stops_query_and_real_reward_phases_preserve_cancellation() {
     }
     let cancel = Cancel::new();
     cancel.cancel(CancelCause::Requested);
+    let cancelled_root = TestRoot::with_cancel(&cancel);
     assert_cancelled(
-        subject.check_document(claims, &item, &bytes, limits(), &cancel),
+        subject.check_document(claims, &item, &bytes, limits(), &cancelled_root.exec()),
         CancelCause::Requested,
     );
-    for which in 0..7 {
+    for which in 0..5 {
         let mut bound = limits();
         match which {
             0 => bound.storage_bytes = 1,
             1 => bound.bytes = 1,
             2 => bound.states = 1,
             3 => bound.edges = 1,
-            4 => bound.accounting.work_units = 1,
-            5 => bound.accounting.integer_bits = 1,
             _ => bound.scalar_bits = 1,
         }
         assert!(
             subject
-                .check_document(claims, &item, &bytes, bound, &Cancel::new())
+                .check_document(claims, &item, &bytes, bound, &exec)
                 .is_err(),
             "quota {which}"
         );
     }
     let initial = World::new(&model(1, "x.phase = 1", "<= 0", false));
     let bytes = produce(&initial, "Cost");
-    let document = read_probability_proof_document(&bytes, limits(), &Cancel::new()).unwrap();
+    let document = read_probability_proof_document(&bytes, limits(), &exec).unwrap();
     assert_eq!(document.document().values.len(), 1);
     assert_eq!(
         document.document().values[0].value,

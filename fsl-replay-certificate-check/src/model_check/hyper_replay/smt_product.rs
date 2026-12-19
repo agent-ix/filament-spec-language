@@ -19,14 +19,14 @@ pub(super) fn admit_instance(
     clause: &filament_checked::model::hyper::CheckedHyperClause,
     systems: &[fsl_eval::simulation::model::ModelSystem<'_>],
 ) -> Result<(), ReplayRefusal> {
-    crate::model_check::replay::poll_cancel(request.cancel)?;
+    crate::model_check::replay::poll_cancel(request.exec)?;
     if request.instance.len() != clause.parameters().len() {
         return Err(super::shape_error(
             "SMT instance differs from checked parameter count",
         ));
     }
     for (parameter, (name, key)) in clause.parameters().iter().zip(&request.instance) {
-        crate::model_check::replay::poll_cancel(request.cancel)?;
+        crate::model_check::replay::poll_cancel(request.exec)?;
         let slot = clause
             .identity()
             .aliases()

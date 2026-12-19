@@ -127,8 +127,8 @@ pub(super) fn read(
     let choice = super::super::scheduler_choice::read_using(
         bytes,
         cx.limits,
-        cx.cancel,
-        (&mut cx.meter, &mut cx.storage),
+        cx.exec,
+        &mut cx.storage,
         read_action,
     )?;
     if matches!(&choice, super::super::super::ProbabilisticSchedulerChoice::Randomized(rows)
@@ -143,10 +143,10 @@ pub(super) fn read(
 pub(super) fn write(
     choice: &super::super::super::ProbabilisticSchedulerChoice,
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<Vec<u8>, ProbabilityDocumentError> {
-    let bytes = super::super::scheduler_choice::write_using(choice, limits, cancel, write_action)?;
-    let mut cx = Context::new(limits, cancel);
+    let bytes = super::super::scheduler_choice::write_using(choice, limits, exec, write_action)?;
+    let mut cx = Context::new(limits, exec);
     read(&bytes, &mut cx)?;
     Ok(bytes)
 }
@@ -164,7 +164,7 @@ pub(super) fn restore(
     if cx.ordinary_operations.is_none() {
         let mut texts = Vec::new();
         for text in system.operation_identity_texts() {
-            cx.work(1)?;
+            cx.poll()?;
             cx.reserve(
                 text.len()
                     .saturating_mul(2)
@@ -176,7 +176,7 @@ pub(super) fn restore(
             Some(crate::written_operation::OperationIdentities::from_identity_texts(texts));
     }
     let mut action = |action: &crate::ProductAction| {
-        cx.work(1)?;
+        cx.poll()?;
         let crate::ProductAction::Identity(schedule) = action else {
             return Ok(action.clone());
         };

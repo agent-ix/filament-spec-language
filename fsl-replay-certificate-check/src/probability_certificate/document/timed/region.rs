@@ -9,6 +9,7 @@
 
 use crate::ClockPlace;
 use filament_exact::{Integer, Rational};
+use fsl_foundation::exec::Exec;
 use ix_trace_rs::implements;
 use num_bigint::BigInt;
 use num_integer::Integer as _;
@@ -62,13 +63,13 @@ impl CheckerRegion {
         caps: &[u64],
         append_zero: bool,
         budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
-        cancel: &filament_exact::Cancel,
+        exec: &Exec<'_>,
     ) -> Result<Option<Self>, fsl_eval::simulation::model::ModelKeyError> {
         use crate::probability_certificate::ModelKeyScope;
         let scope = ModelKeyScope::new(
             filament_semantic_value::identity_limits::IdentityLimits::default(),
             budget,
-            cancel,
+            exec,
         );
         scope.work(caps.len())?;
         if caps.len() > self.cells.len()
@@ -150,12 +151,12 @@ impl CheckerRegion {
     pub(super) fn zero_with_budget(
         caps: &[u64],
         budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
-        cancel: &filament_exact::Cancel,
+        exec: &Exec<'_>,
     ) -> Result<Option<Self>, fsl_eval::simulation::model::ModelKeyError> {
         let scope = crate::probability_certificate::ModelKeyScope::new(
             filament_semantic_value::identity_limits::IdentityLimits::default(),
             budget,
-            cancel,
+            exec,
         );
         scope.work(caps.len())?;
         if caps.contains(&0) {
@@ -182,12 +183,12 @@ impl CheckerRegion {
     pub(super) fn clone_with_budget(
         &self,
         budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
-        cancel: &filament_exact::Cancel,
+        exec: &Exec<'_>,
     ) -> Result<Self, fsl_eval::simulation::model::ModelKeyError> {
         let scope = crate::probability_certificate::ModelKeyScope::new(
             filament_semantic_value::identity_limits::IdentityLimits::default(),
             budget,
-            cancel,
+            exec,
         );
         scope.work(self.cells.len())?;
         let mut caps = scope.vector(self.caps.len())?;
@@ -201,12 +202,12 @@ impl CheckerRegion {
     pub(super) fn successor_with_budget(
         &self,
         budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
-        cancel: &filament_exact::Cancel,
+        exec: &Exec<'_>,
     ) -> Result<Self, fsl_eval::simulation::model::ModelKeyError> {
         let scope = crate::probability_certificate::ModelKeyScope::new(
             filament_semantic_value::identity_limits::IdentityLimits::default(),
             budget,
-            cancel,
+            exec,
         );
         scope.work(self.cells.len())?;
         scope.reserve(
@@ -230,12 +231,12 @@ impl CheckerRegion {
         clock: usize,
         value: u64,
         budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
-        cancel: &filament_exact::Cancel,
+        exec: &Exec<'_>,
     ) -> Result<Option<Self>, fsl_eval::simulation::model::ModelKeyError> {
         let scope = crate::probability_certificate::ModelKeyScope::new(
             filament_semantic_value::identity_limits::IdentityLimits::default(),
             budget,
-            cancel,
+            exec,
         );
         scope.work(self.cells.len())?;
         if clock >= self.cells.len() {
@@ -263,12 +264,12 @@ impl CheckerRegion {
         &self,
         scale: u64,
         budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
-        cancel: &filament_exact::Cancel,
+        exec: &Exec<'_>,
     ) -> Result<Option<Vec<Rational>>, fsl_eval::simulation::model::ModelKeyError> {
         let scope = crate::probability_certificate::ModelKeyScope::new(
             filament_semantic_value::identity_limits::IdentityLimits::default(),
             budget,
-            cancel,
+            exec,
         );
         scope.work(self.cells.len().saturating_add(1))?;
         if scale == 0 {
@@ -310,12 +311,12 @@ impl CheckerRegion {
         &self,
         scale: u64,
         budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
-        cancel: &filament_exact::Cancel,
+        exec: &Exec<'_>,
     ) -> Result<Option<Rational>, fsl_eval::simulation::model::ModelKeyError> {
         let scope = crate::probability_certificate::ModelKeyScope::new(
             filament_semantic_value::identity_limits::IdentityLimits::default(),
             budget,
-            cancel,
+            exec,
         );
         scope.work(self.cells.len().saturating_add(1))?;
         if scale == 0 || self.live().next().is_none() {
@@ -1269,8 +1270,9 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
     #[trace("FR-204-AC-45")]
     #[test]
     fn source_geometry_uses_original_integer_representation_quota() {
+        use crate::exec_fixture::{Root, LIMITS};
         use crate::{ProbabilityDocumentError, ProbabilityKeyAdmission};
-        use filament_exact::{Cancel, LimitKind};
+        use filament_exact::{Cancel, ValueLimits};
         let region = CheckerRegion::from_places(
             &[2],
             &[ClockPlace::Open {
@@ -1282,30 +1284,32 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
         for bits in [1, 2] {
             for delay in [false, true] {
                 let cancel = Cancel::new();
-                let mut limits = crate::probability_certificate::document::tests::limits();
-                limits.accounting.integer_bits = bits;
-                let mut meter = limits.accounting_meter(&cancel);
-                let mut storage = 0;
-                let mut admission = ProbabilityKeyAdmission::new(
-                    &mut meter,
-                    &mut storage,
-                    limits.storage_bytes,
+                let limits = crate::probability_certificate::document::tests::limits();
+                let root = Root::with_limits(
+                    ValueLimits {
+                        integer_bits: bits,
+                        ..LIMITS
+                    },
                     &cancel,
                 );
+                let exec = root.exec();
+                let mut storage = 0;
+                let mut admission =
+                    ProbabilityKeyAdmission::new(&exec, &mut storage, limits.storage_bytes);
                 let result = if delay {
-                    region.representative_delay_with_budget(1, &mut admission, &cancel)
+                    region.representative_delay_with_budget(1, &mut admission, &exec)
                 } else {
                     region
-                        .representative_with_budget(1, &mut admission, &cancel)
+                        .representative_with_budget(1, &mut admission, &exec)
                         .map(|values| values.and_then(|values| values.into_iter().next()))
                 };
                 if bits == 1 {
                     let error = result
-                        .expect_err("the original one-bit integer quota rejects denominator 2");
-                    assert!(
-                        matches!(admission.refusal(error), ProbabilityDocumentError::Accounting(issue)
-                        if issue.limit_kind == LimitKind::IntegerBits && issue.limit == bits && issue.next_charge == Integer::from(2_u64))
-                    );
+                        .expect_err("the original one-bit integer limit rejects denominator 2");
+                    assert!(matches!(
+                        admission.refusal(error),
+                        ProbabilityDocumentError::Stopped(_)
+                    ));
                 } else {
                     assert_eq!(
                         result.unwrap(),
@@ -1314,31 +1318,5 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
                 }
             }
         }
-    }
-
-    #[trace("FR-204-AC-45")]
-    #[test]
-    fn source_representative_charges_input_walk_before_output_allocation() {
-        use crate::{ProbabilityDocumentError, ProbabilityKeyAdmission};
-        use filament_exact::{Cancel, LimitKind};
-        let region = CheckerRegion::from_places(&[2], &[ClockPlace::Integer(0)]).unwrap();
-        let cancel = Cancel::new();
-        let mut limits = crate::probability_certificate::document::tests::limits();
-        limits.accounting.work_units = 0;
-        let mut meter = limits.accounting_meter(&cancel);
-        let mut storage = 0;
-        let mut admission =
-            ProbabilityKeyAdmission::new(&mut meter, &mut storage, limits.storage_bytes, &cancel);
-        let error = region
-            .representative_with_budget(1, &mut admission, &cancel)
-            .expect_err("the caller has no work left for the input scan");
-        assert!(
-            matches!(admission.refusal(error), ProbabilityDocumentError::Accounting(issue)
-            if issue.limit_kind == LimitKind::WorkUnits && issue.limit == 0)
-        );
-        assert_eq!(
-            storage, 0,
-            "input admission precedes the representative vector reservation"
-        );
     }
 }

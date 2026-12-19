@@ -89,8 +89,7 @@ fn two_model_parity(equal: bool) {
 }
 
 fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bool) {
-    use crate::counter::UNLIMITED;
-    use filament_exact::{Cancel, Meter, ValueType};
+    use filament_exact::{Cancel, ValueType};
     use filament_semantic_value::provenance::OccurrenceKey;
     use fsl_analyze::model_check::{check_hyper, HyperCheckRequest};
     use fsl_eval::hyper::{CheckedHyperLetters, CheckedStepMatch, HyperLetters, ParameterBinding};
@@ -108,6 +107,8 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
     use fsl_semantics::model::observation::ObservationLimits;
 
+    let root = fsl_analyze::test_context::TestRoot::new();
+    let exec = root.exec();
     let compiled = fsl_command::checked_handoff::compile(&ws.path(HANDOFF))
         .expect("source oracle before deletion");
     let source = compiled.checked();
@@ -173,7 +174,6 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
             expansion: ExpansionLimits {
                 max_candidates: 1_000_000,
             },
-            meter: UNLIMITED,
             emit: fsl_package::EmitLimits::fixture(),
         },
     };
@@ -343,22 +343,13 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
                 }
                 let atom =
                     filament_checked::model::temporal::FormulaNodeId::from_arena_index(index);
-                let mut source_meter = Meter::new(UNLIMITED);
-                let mut package_meter = Meter::new(UNLIMITED);
                 assert_eq!(
                     letters
-                        .atom(atom, &instance, &[left, right], &mut package_meter)
+                        .atom(atom, &instance, &[left, right], &exec)
                         .expect("package atom"),
                     source_letters
-                        .atom(atom, &instance, &[left, right], &mut source_meter)
+                        .atom(atom, &instance, &[left, right], &exec)
                         .expect("source atom")
-                );
-                assert!(!source_meter.admitted_charges().is_empty());
-                assert!(!source_meter.charge_log_truncated());
-                assert!(!package_meter.charge_log_truncated());
-                assert_eq!(
-                    package_meter.admitted_charges(),
-                    source_meter.admitted_charges()
                 );
                 readings += 1;
             }
@@ -389,7 +380,6 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
             claim: occurrence.clone(),
             position_limit: 10_000,
         },
-        meter: UNLIMITED,
     };
     let (independently_read, _) = input
         .hyper_clause_with_source(&occurrence, 10_000)
@@ -430,11 +420,11 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
             matcher: &matcher,
             limits: ModelCheckLimits::default(),
             max_depth: None,
-            meter: UNLIMITED,
             reductions: fsl_route::reductions::Reductions::default(),
             retained: None,
         },
         &Cancel::new(),
+        &exec,
     )
     .expect("two-model product");
     let certificates = match outcome {
@@ -449,7 +439,7 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
                 &originals,
                 &certificate,
                 &ModelCheckLimits::default(),
-                &Cancel::new()
+                &exec
             )
             .expect("independent certificate check"),
             ProductClosureCheck::Accepted
@@ -465,7 +455,7 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
                 &originals,
                 &tampered,
                 &ModelCheckLimits::default(),
-                &Cancel::new()
+                &exec
             ),
             Ok(ProductClosureCheck::Rejected(_))
         ));

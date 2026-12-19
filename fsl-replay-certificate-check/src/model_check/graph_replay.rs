@@ -48,6 +48,7 @@ use crate::request::ReplayRequest;
 use crate::result::{DisagreementCause, ReplayResultVerdict};
 use crate::written_operation::OperationIdentities;
 use filament_exact::Cancel;
+use fsl_foundation::exec::Exec;
 use fsl_package_base::PackageProvision;
 use fsl_replay_base::result::replay_values::{GraphReplayResult, GraphReplaySettlement};
 use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
@@ -62,7 +63,7 @@ pub struct GraphInput<'a> {
     provision: &'a PackageProvision,
     expected: Option<&'a crate::model_check::state_graph::StateGraphInstanceOutcome>,
     expected_over: Option<Option<&'a ObjectReference>>,
-    cancel: &'a Cancel,
+    exec: &'a Exec<'a>,
     reference_budget: Option<ReferenceBudget>,
     identity: filament_semantic_value::identity_limits::IdentityLimits,
 }
@@ -73,16 +74,16 @@ impl AsRef<(ReplayRequest, crate::limits::CallerLimits)> for GraphInput<'_> {
     }
 }
 
-/// Original native resources, identity bounds and cancellation for graph replay.
-pub struct GraphReplayControls<'cancel> {
+/// Original native resources, identity bounds and execution context for graph replay.
+pub struct GraphReplayControls<'exec> {
     /// The same optional native reference budget supplied by the caller.
     pub reference_budget: Option<ReferenceBudget>,
     /// The original structural-identity limits.
     pub identity: filament_semantic_value::identity_limits::IdentityLimits,
     /// The caller's effective replay bounds.
     pub replay_limits: ReplayLimits,
-    /// The original invocation cancellation handle.
-    pub cancel: &'cancel Cancel,
+    /// The route's execution context: value bounds, cancellation and storage.
+    pub exec: &'exec Exec<'exec>,
 }
 
 /// Validate the graph envelope before the producer recompiles the request.
@@ -100,7 +101,7 @@ pub fn preflight_graph<'a>(
         reference_budget,
         identity,
         replay_limits,
-        cancel,
+        exec,
     } = controls;
     let request = crate::request::decoder::decode(wire, replay_limits)?;
     let ReplaySource::ModelGraph(envelope) = request.source() else {
@@ -125,7 +126,6 @@ pub fn preflight_graph<'a>(
 
     let limits = request_limits(
         request.stage_limits(),
-        request.accounting_limits(),
         replay_limits,
     )?;
     Ok(GraphInput {
@@ -135,7 +135,7 @@ pub fn preflight_graph<'a>(
         provision,
         expected,
         expected_over,
-        cancel,
+        exec,
         reference_budget,
         identity,
     })
@@ -172,7 +172,7 @@ pub fn check_graph(
         provision,
         expected,
         expected_over,
-        cancel,
+        exec,
         packages,
         compilation,
         reference_budget,
@@ -210,10 +210,10 @@ pub fn check_graph(
             packages,
             claim,
             envelope.occurrence_key(),
-            cancel,
+            exec.bounds().cancel(),
             caller.spine.imports,
         )
-        .map_err(claim_root_refusal)?;
+        .map_err(|refusal| claim_root_refusal(refusal, exec))?;
         if !confirmed {
             return Err(ReplayRefusal::ModelGraphMismatch {
                 member: "claim_identity",
@@ -226,10 +226,10 @@ pub fn check_graph(
             packages,
             clause,
             envelope.occurrence_key(),
-            cancel,
+            exec.bounds().cancel(),
             caller.spine.imports,
         )
-        .map_err(claim_root_refusal)?;
+        .map_err(|refusal| claim_root_refusal(refusal, exec))?;
         if !confirmed {
             return Err(ReplayRefusal::ModelGraphMismatch {
                 member: "claim_identity",
@@ -252,7 +252,6 @@ pub fn check_graph(
             normalization: caller.spine.model,
             observation: caller.observation,
             expansion: subject.expansion,
-            meter: request.accounting_limits(),
             emit: caller.spine.package.emit().with_read(caller.spine.imports),
         },
     };
@@ -271,13 +270,13 @@ pub fn check_graph(
             .ok_or(ReplayRefusal::ModelGraphMismatch {
                 member: "claim_identity",
             })?;
-        ModelSystem::for_model_identity_with_cancel(simulation.clone(), model, cancel)
+        ModelSystem::for_model_identity_with_cancel(simulation.clone(), model, exec.bounds().cancel())
     } else {
-        ModelSystem::new_with_cancel(simulation.clone(), cancel)
+        ModelSystem::new_with_cancel(simulation.clone(), exec.bounds().cancel())
     }
     .map_err(ReplayRefusal::Admission)?
     .with_identity_limits(identity);
-    system.cancel_plan_with(cancel);
+    system.cancel_plan_with(exec.bounds().cancel());
     // The kind is what the replay resolved, never a caller's say-so: a
     // state-graph claim or a single-existential clause.
     let expected_kind = if claim.is_some() {
@@ -356,7 +355,7 @@ pub fn check_graph(
             Some(provision),
             model_limits,
             request.stage_limits(),
-            cancel,
+            exec,
         )?,
         None => None,
     };
@@ -383,8 +382,7 @@ pub fn check_graph(
             model_limits.limits.max_transitions,
             model_limits.max_automaton_states,
             subject.expansion.max_candidates,
-            request.accounting_limits(),
-            cancel,
+            exec,
         )?
     } else {
         return Err(ReplayRefusal::ModelGraphMismatch {
@@ -423,9 +421,9 @@ pub fn replay_model_graph_from_package(
         reference_budget,
         identity,
         replay_limits,
-        cancel,
+        exec,
     } = controls;
-    crate::model_check::replay::poll_cancel(cancel)?;
+    crate::model_check::replay::poll_cancel(exec)?;
     let fault = |cause: &'static str| ReplayRefusal::Fault(InternalFault::new("FR-850", cause));
     let request = crate::request::decoder::decode_package_route(wire, replay_limits)?;
     let ReplaySource::ModelGraph(envelope) = request.source() else {
@@ -454,7 +452,6 @@ pub fn replay_model_graph_from_package(
     }
     let caller = request_limits(
         request.stage_limits(),
-        request.accounting_limits(),
         replay_limits,
     )?;
     request.check_external_package_bytes(
@@ -502,7 +499,7 @@ pub fn replay_model_graph_from_package(
         &bare,
         packages,
         caller.spine.model,
-        cancel,
+        exec,
         reference_budget.as_ref(),
     )?;
     if let Some((budget, limits)) = reference_budget {
@@ -527,14 +524,13 @@ pub fn replay_model_graph_from_package(
             normalization: caller.spine.model,
             observation: caller.observation,
             expansion: subject.expansion,
-            meter: request.accounting_limits(),
             emit: caller.spine.package.emit().with_read(caller.spine.imports),
         },
     };
-    let system = ModelSystem::new_with_cancel(simulation.clone(), cancel)
+    let system = ModelSystem::new_with_cancel(simulation.clone(), exec.bounds().cancel())
         .map_err(ReplayRefusal::Admission)?
         .with_identity_limits(identity);
-    system.cancel_plan_with(cancel);
+    system.cancel_plan_with(exec.bounds().cancel());
     admit_subject_part(
         envelope,
         &simulation,
@@ -587,7 +583,7 @@ pub fn replay_model_graph_from_package(
         None,
         model_limits,
         request.stage_limits(),
-        cancel,
+        exec,
     )?;
     Ok(crate::result::ReplayResult::ModelGraph(replay_evidence(
         &system,
@@ -630,7 +626,7 @@ fn state_graph_truth<S>(
     provision: Option<&PackageProvision>,
     model_limits: crate::ModelCheckLimits,
     stage_limits: &crate::StageLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<Option<Result<bool, ReachedLimit>>, ReplayRefusal> {
     Ok(if let Some(stored) = envelope.zone_certificate() {
         let certificate =
@@ -662,7 +658,7 @@ fn state_graph_truth<S>(
             &certificate.obligation,
             &certificate,
             certificate_check_limits(stage_limits),
-            cancel,
+            exec,
         )
         .map(|checked| checked.into_observations())
         .map_err(|_| ReplayRefusal::ModelGraphMismatch {
@@ -703,7 +699,7 @@ fn state_graph_truth<S>(
                     evidence,
                     u64::try_from(model_limits.limits.max_states).unwrap_or(u64::MAX),
                     u64::try_from(model_limits.limits.max_transitions).unwrap_or(u64::MAX),
-                    cancel,
+                    exec,
                 )?))
             }
         } else {
@@ -1443,14 +1439,10 @@ fn digital_state_graph_truth<S>(
     evidence: &GraphEvidence<S>,
     max_states: u64,
     max_transitions: u64,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<bool, ReplayRefusal> {
     let graph =
-        CheckedDigitalGraph::explore(timed, max_states, max_transitions, cancel).map_err(|_| {
-            ReplayRefusal::ModelGraphMismatch {
-                member: "digital_state_graph",
-            }
-        })?;
+        CheckedDigitalGraph::explore(timed, max_states, max_transitions, exec).map_err(digital_refusal)?;
     let over = graph_over(system, claim, evidence)?;
     let read_values = || {
         graph
@@ -1465,7 +1457,7 @@ fn digital_state_graph_truth<S>(
                     },
                     node.discrete(),
                     over.as_ref(),
-                    Some(cancel),
+                    Some(exec.bounds().cancel()),
                 )? {
                     PredicateReading::True => Ok(true),
                     PredicateReading::False => Ok(false),
@@ -1518,7 +1510,18 @@ struct CheckedDigitalGraph {
 }
 
 /// The graph stopped at a limit, or the timed port stopped.
-struct DigitalStop;
+struct DigitalStop(Option<Box<fsl_foundation::stop_record::StopRecord>>);
+
+/// A cancel or deadline keeps its record; any other stop is a graph the
+/// subject cannot bound.
+fn digital_refusal(stop: DigitalStop) -> ReplayRefusal {
+    match stop.0 {
+        Some(record) => ReplayRefusal::Stopped(record),
+        None => ReplayRefusal::ModelGraphMismatch {
+            member: "digital_state_graph",
+        },
+    }
+}
 
 impl CheckedDigitalGraph {
     #[implements("FR-170-AC-10")]
@@ -1526,7 +1529,7 @@ impl CheckedDigitalGraph {
         timed: &TimedSystem<'_, '_>,
         max_states: u64,
         max_transitions: u64,
-        cancel: &Cancel,
+        exec: &Exec<'_>,
     ) -> Result<Self, DigitalStop> {
         use fsl_eval::simulation::model::{ClockValuation, TimedState, TimedStop};
         use num_integer::Integer as _;
@@ -1541,7 +1544,7 @@ impl CheckedDigitalGraph {
             filament_exact::Integer::one(),
             filament_exact::Integer::from_big(scale),
         )
-        .map_err(|_| DigitalStop)?;
+        .map_err(|_| DigitalStop(None))?;
         let cap = constants
             .into_iter()
             .max()
@@ -1572,12 +1575,12 @@ impl CheckedDigitalGraph {
                          queue: &mut VecDeque<usize>,
                          state: TimedState|
          -> Result<usize, DigitalStop> {
-            let key = timed.state_key(&state).map_err(|_| DigitalStop)?;
+            let key = timed.state_key(&state).map_err(|_| DigitalStop(None))?;
             if let Some(&index) = indices.get(&key) {
                 return Ok(index);
             }
             if u64::try_from(graph.nodes.len()).unwrap_or(u64::MAX) >= max_states {
-                return Err(DigitalStop);
+                return Err(DigitalStop(None));
             }
             graph.nodes.push(state);
             indices.insert(key, graph.nodes.len() - 1);
@@ -1586,24 +1589,24 @@ impl CheckedDigitalGraph {
         };
         let link = |graph: &mut Self, from: usize, to: usize| -> Result<(), DigitalStop> {
             if u64::try_from(graph.edges.len()).unwrap_or(u64::MAX) >= max_transitions {
-                return Err(DigitalStop);
+                return Err(DigitalStop(None));
             }
             graph.edges.push((from, to));
             Ok(())
         };
-        for initial in timed.initial().map_err(|_| DigitalStop)? {
+        for initial in timed.initial().map_err(|_| DigitalStop(None))? {
             let index = admit(&mut graph, &mut queue, capped(initial))?;
             graph.initials.push(index);
         }
         while let Some(from) = queue.pop_front() {
-            if cancel.poll() {
-                return Err(DigitalStop);
+            if let Err(record) = exec.poll() {
+                return Err(DigitalStop(Some(record)));
             }
             let state = graph.nodes[from].clone();
-            if let Some(next) = timed.delay(&state, &unit).map_err(|_| DigitalStop)? {
+            if let Some(next) = timed.delay(&state, &unit).map_err(|_| DigitalStop(None))? {
                 let next = capped(next);
-                if timed.state_key(&next).map_err(|_| DigitalStop)?
-                    != timed.state_key(&state).map_err(|_| DigitalStop)?
+                if timed.state_key(&next).map_err(|_| DigitalStop(None))?
+                    != timed.state_key(&state).map_err(|_| DigitalStop(None))?
                 {
                     let to = admit(&mut graph, &mut queue, next)?;
                     link(&mut graph, from, to)?;
@@ -1614,7 +1617,7 @@ impl CheckedDigitalGraph {
             let steps = match timed.steps(&state) {
                 Ok(steps) => steps,
                 Err(TimedStop::Undecided(reading)) if reading.cause.is_some() => Vec::new(),
-                Err(_) => return Err(DigitalStop),
+                Err(_) => return Err(DigitalStop(None)),
             };
             for (_, next) in steps {
                 let to = admit(&mut graph, &mut queue, capped(next))?;
@@ -2147,10 +2150,13 @@ impl Loci<'_> {
 /// cancellation stays one, a reached request `i2.*` limit refuses as that
 /// stage limit naming its setting, bound and actual (FR-255 Behavior 1), and
 /// anything else is a claim-identity mismatch.
-fn claim_root_refusal(refusal: crate::model_check::identity::ClauseRootRefusal) -> ReplayRefusal {
+fn claim_root_refusal(
+    refusal: crate::model_check::identity::ClauseRootRefusal,
+    exec: &Exec<'_>,
+) -> ReplayRefusal {
     use crate::model_check::identity::ClauseRootRefusal;
     match refusal {
-        ClauseRootRefusal::Cancelled(cause) => ReplayRefusal::Cancelled(cause),
+        ClauseRootRefusal::Cancelled(cause) => crate::model_check::replay::cancelled(exec, cause),
         ClauseRootRefusal::Limit(limit) => ReplayRefusal::Recompile {
             refusal: Box::new(crate::CompileRefusal::Limit(limit)),
             pointer: None,
@@ -2176,8 +2182,10 @@ mod claim_root_refusal_tests {
     #[test]
     fn a_reached_i2_limit_refuses_the_replay_naming_setting_bound_and_actual() {
         let limit = LimitExceeded::new(Setting::I2InputBytes, 999, 1_000);
+        let root = crate::exec_fixture::Root::new();
+        let exec = root.exec();
         let ReplayRefusal::Recompile { refusal, pointer } =
-            claim_root_refusal(ClauseRootRefusal::Limit(limit))
+            claim_root_refusal(ClauseRootRefusal::Limit(limit), &exec)
         else {
             panic!("a stage-limit refusal");
         };

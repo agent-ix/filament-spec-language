@@ -19,7 +19,7 @@ pub(super) struct Plan {
     pub(super) tie: Vec<Schedule>,
     pub(super) choices: Vec<PhysicalChoice>,
     pub(super) cell: law_cell::LawCell,
-    // Retained original-law payload: production keeps its ownership and charges;
+    // Retained original-law payload: production keeps its ownership;
     // the adversarial controls also inspect these fields directly.
     pub(super) _alternatives: Vec<law_cell::LawCell>,
     pub(super) _given_probability: Rational,
@@ -57,7 +57,7 @@ pub(super) fn authenticate_ready(
     let mut values = budget.vector(live.len())?;
     let mut live_caps = budget.vector(live.len())?;
     for (slot, present) in live.into_iter().enumerate() {
-        budget.work(1)?;
+        budget.work()?;
         if present {
             let value = actual.clocks().get(slot).ok_or_else(unavailable)?;
             crate::probability_certificate::document::check_scalar(value, budget.limits)?;
@@ -76,7 +76,7 @@ pub(super) fn authenticate_ready(
         return Err(unavailable());
     }
     for invariant in budget.invariants(timed, actual.discrete())? {
-        budget.work(1)?;
+        budget.work()?;
         if !invariant.holds(actual.clocks()) {
             return Err(unavailable());
         }
@@ -116,7 +116,7 @@ pub(super) fn windows(
                 let after = law_cell::post_ages(timed, &live, ages, post, scale, budget)?;
                 let post_invariants = budget.invariants(timed, post.post())?;
                 for part in post.parts() {
-                    budget.work(1)?;
+                    budget.work()?;
                     let mut branch = before.fork(budget)?;
                     if branch.constraints(Some(racer), ages, part, scale, budget)?
                         && branch.constraints(
@@ -157,7 +157,7 @@ fn targets(
     let mut frame = ready.begin_plan(timed, caps, bound, budget)?;
     let mut result: Vec<Frame> = Vec::new();
     loop {
-        budget.work(result.len().saturating_add(1))?;
+        budget.work()?;
         if result
             .iter()
             .any(|old| old.region == frame.region && old.corner == frame.corner)
@@ -209,7 +209,7 @@ pub(super) fn free_racer_legal_at(
 ) -> Result<bool, Error> {
     let eligible = eligible_racers(ready, &[], source, budget)?;
     for racer in &eligible {
-        budget.work(1)?;
+        budget.work()?;
         let (cells, ages, live_caps) =
             complete_cells(ready, &[], std::slice::from_ref(racer), source, budget)?;
         for cell in &cells {
@@ -456,8 +456,7 @@ pub(super) fn laws_at_fire(
             .ok_or_else(unavailable)?;
         given_probability = crate::probability_certificate::document::arithmetic(
             filament_exact::RationalArithmetic::Multiply(&given_probability, mass),
-            budget.meter,
-            budget.cancel,
+            budget.exec,
         )?;
         crate::probability_certificate::document::check_scalar(&given_probability, budget.limits)?;
     }
@@ -602,7 +601,7 @@ pub(super) fn enumerate(
                 break;
             }
             selected[at] = true;
-            budget.work(selected.len())?;
+            budget.work()?;
             let tie_indices = selected
                 .iter()
                 .enumerate()
@@ -769,7 +768,7 @@ pub(super) fn fire_at_current(
         .ok_or_else(unavailable)?
         .len();
     for index in 0..count {
-        budget.work(1)?;
+        budget.work()?;
         let fire = graph
             .ready_plans
             .get(ready_key)
@@ -801,6 +800,7 @@ pub(super) fn fire_at_current(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::exec_fixture::Root;
     use filament_exact::Integer;
     use fsl_eval::simulation::model::ClockValuation;
     use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
@@ -828,15 +828,13 @@ mod tests {
         let system = world.system();
         let claim = &world.package.checked().probabilistic_model().claims()[0];
         let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
-        let cancel = crate::Cancel::new();
-        let mut limits = crate::probability_certificate::document::tests::limits();
-        limits.accounting = system.meter_limits();
-        let mut meter = limits.accounting_meter(&cancel);
+        let root = Root::new();
+        let exec = root.exec();
+        let limits = crate::probability_certificate::document::tests::limits();
         let mut storage = 0;
         let mut budget = Budget {
             limits,
-            cancel: &cancel,
-            meter: &mut meter,
+            exec: &exec,
             storage: &mut storage,
         };
         let initial = budget.initial_states(&timed).unwrap().remove(0);
@@ -947,15 +945,13 @@ mod tests {
         let system = world.system();
         let claim = &world.package.checked().probabilistic_model().claims()[0];
         let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
-        let cancel = crate::Cancel::new();
-        let mut limits = crate::probability_certificate::document::tests::limits();
-        limits.accounting = system.meter_limits();
-        let mut meter = limits.accounting_meter(&cancel);
+        let root = Root::new();
+        let exec = root.exec();
+        let limits = crate::probability_certificate::document::tests::limits();
         let mut storage = 0;
         let mut budget = Budget {
             limits,
-            cancel: &cancel,
-            meter: &mut meter,
+            exec: &exec,
             storage: &mut storage,
         };
         let initial = budget.initial_states(&timed).unwrap().remove(0);
@@ -1070,15 +1066,13 @@ mod tests {
             let system = world.system();
             let claim = &world.package.checked().probabilistic_model().claims()[0];
             let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
-            let cancel = crate::Cancel::new();
-            let mut limits = crate::probability_certificate::document::tests::limits();
-            limits.accounting = system.meter_limits();
-            let mut meter = limits.accounting_meter(&cancel);
+            let root = Root::new();
+            let exec = root.exec();
+            let limits = crate::probability_certificate::document::tests::limits();
             let mut storage = 0;
             let mut budget = Budget {
                 limits,
-                cancel: &cancel,
-                meter: &mut meter,
+                exec: &exec,
                 storage: &mut storage,
             };
             let initial = budget.initial_states(&timed).unwrap().remove(0);
@@ -1166,15 +1160,13 @@ mod tests {
         let system = world.system();
         let claim = &world.package.checked().probabilistic_model().claims()[0];
         let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
-        let cancel = crate::Cancel::new();
-        let mut limits = crate::probability_certificate::document::tests::limits();
-        limits.accounting = system.meter_limits();
-        let mut meter = limits.accounting_meter(&cancel);
+        let root = Root::new();
+        let exec = root.exec();
+        let limits = crate::probability_certificate::document::tests::limits();
         let mut storage = 17;
         let mut budget = Budget {
             limits,
-            cancel: &cancel,
-            meter: &mut meter,
+            exec: &exec,
             storage: &mut storage,
         };
         let initial = budget.initial_states(&timed).unwrap().remove(0);
@@ -1291,14 +1283,13 @@ mod tests {
             let claim = &world.package.checked().probabilistic_model().claims()[0];
             let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
             let cancel = crate::Cancel::new();
-            let mut limits = crate::probability_certificate::document::tests::limits();
-            limits.accounting = system.meter_limits();
-            let mut meter = limits.accounting_meter(&cancel);
+            let root = Root::with_cancel(&cancel);
+            let exec = root.exec();
+            let limits = crate::probability_certificate::document::tests::limits();
             let mut storage = 31;
             let mut budget = Budget {
                 limits,
-                cancel: &cancel,
-                meter: &mut meter,
+                exec: &exec,
                 storage: &mut storage,
             };
             let initial = budget.initial_states(&timed).unwrap().remove(0);
@@ -1392,7 +1383,7 @@ mod tests {
                     &source,
                     &mut budget
                 ),
-                Err(Error::Cancelled(filament_exact::CancelCause::Deadline))
+                Err(Error::Stopped(_))
             ));
             assert_eq!(*budget.storage, spent);
         }
@@ -1421,15 +1412,13 @@ mod tests {
             .find(|claim| claim.name() == "Lower")
             .unwrap();
         let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
-        let cancel = crate::Cancel::new();
-        let mut limits = crate::probability_certificate::document::tests::limits();
-        limits.accounting = system.meter_limits();
-        let mut meter = limits.accounting_meter(&cancel);
+        let root = Root::new();
+        let exec = root.exec();
+        let limits = crate::probability_certificate::document::tests::limits();
         let mut storage = 0;
         let mut budget = Budget {
             limits,
-            cancel: &cancel,
-            meter: &mut meter,
+            exec: &exec,
             storage: &mut storage,
         };
         let grid = super::super::grid::reconstruct(&timed, claim, &mut budget).unwrap();
@@ -1512,15 +1501,13 @@ mod tests {
         let system = world.system();
         let claim = &world.package.checked().probabilistic_model().claims()[0];
         let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
-        let cancel = crate::Cancel::new();
-        let mut limits = crate::probability_certificate::document::tests::limits();
-        limits.accounting = system.meter_limits();
-        let mut meter = limits.accounting_meter(&cancel);
+        let root = Root::new();
+        let exec = root.exec();
+        let limits = crate::probability_certificate::document::tests::limits();
         let mut storage = 0;
         let mut budget = Budget {
             limits,
-            cancel: &cancel,
-            meter: &mut meter,
+            exec: &exec,
             storage: &mut storage,
         };
         let grid = super::super::grid::reconstruct(&timed, claim, &mut budget).unwrap();
@@ -1576,18 +1563,16 @@ mod tests {
             let system = world.system();
             let claim = &world.package.checked().probabilistic_model().claims()[0];
             let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
-            let cancel = crate::Cancel::new();
+            let root = Root::new();
+            let exec = root.exec();
             let mut limits = crate::probability_certificate::document::tests::limits();
             // The reset branch retains 8,042,973 bytes, above the shared 8,000,000-byte test
             // default; that default is a test constant, not a spec value.
             limits.storage_bytes = 512_000_000;
-            limits.accounting = system.meter_limits();
-            let mut meter = limits.accounting_meter(&cancel);
             let mut storage = 0;
             let mut budget = Budget {
                 limits,
-                cancel: &cancel,
-                meter: &mut meter,
+                exec: &exec,
                 storage: &mut storage,
             };
             let grid = super::super::grid::reconstruct(&timed, claim, &mut budget).unwrap();
@@ -1724,14 +1709,13 @@ mod tests {
             let claim = &world.package.checked().probabilistic_model().claims()[0];
             let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
             let cancel = crate::Cancel::new();
-            let mut limits = crate::probability_certificate::document::tests::limits();
-            limits.accounting = system.meter_limits();
-            let mut meter = limits.accounting_meter(&cancel);
+            let root = Root::with_cancel(&cancel);
+            let exec = root.exec();
+            let limits = crate::probability_certificate::document::tests::limits();
             let mut storage = 61;
             let mut budget = Budget {
                 limits,
-                cancel: &cancel,
-                meter: &mut meter,
+                exec: &exec,
                 storage: &mut storage,
             };
             let grid = super::super::grid::reconstruct(&timed, claim, &mut budget).unwrap();
@@ -1997,11 +1981,11 @@ mod tests {
                     &timed,
                     &mut budget
                 ),
-                Err(Error::Cancelled(filament_exact::CancelCause::Deadline))
+                Err(Error::Stopped(_))
             ));
             assert!(matches!(
                 super::super::physical_choices_at_point(&point, &templates, &timed, &mut budget),
-                Err(Error::Cancelled(filament_exact::CancelCause::Deadline))
+                Err(Error::Stopped(_))
             ));
             cancel.cancel(filament_exact::CancelCause::Requested);
             assert!(matches!(
@@ -2012,7 +1996,7 @@ mod tests {
                     &timed,
                     &mut budget
                 ),
-                Err(Error::Cancelled(filament_exact::CancelCause::Deadline))
+                Err(Error::Stopped(_))
             ));
             assert_eq!(*budget.storage, spent);
         }

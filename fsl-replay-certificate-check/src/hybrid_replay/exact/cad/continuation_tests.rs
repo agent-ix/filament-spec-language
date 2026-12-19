@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Private sign/PRS work-boundary contribution to FR-450-AC-20.
+//! Private sign/PRS contribution to FR-450-AC-20.
 //! These tests do not qualify the full public hybrid checker at arbitrary depth.
 
 use super::*;
+use crate::exec_fixture::Root as ExecRoot;
 use ix_trace_rs::trace;
 
 struct Recursive<'p, 'm> {
     time: &'p ExactReal,
     prefix: &'p [Coordinate],
-    meter: &'m mut HybridReplayMeter,
+    visits: &'m HybridVisits<'m, 'm>,
 }
 
 impl Recursive<'_, '_> {
@@ -16,13 +17,13 @@ impl Recursive<'_, '_> {
         let mut depth = depth;
         let mut p = std::borrow::Cow::Borrowed(p);
         loop {
-            self.meter.charge_by(p.size())?;
+            self.visits.grow(p.bits())?;
             if p.0.is_empty() {
                 return Ok(Ordering::Equal);
             }
             if depth == 0 {
-                let p = p.univariate(self.meter)?;
-                return self.time.sign_with(&p, &mut |w| self.meter.charge_by(w));
+                let p = p.univariate(self.visits)?;
+                return self.time.sign_with(&p, &mut |_| self.visits.visit());
             }
             if p.degree(depth) == Some(0) {
                 depth -= 1;
@@ -30,7 +31,7 @@ impl Recursive<'_, '_> {
             }
             match self.prefix[depth - 1].clone() {
                 Coordinate::Rational(q) => {
-                    let next = p.at(depth, &q, self.meter)?;
+                    let next = p.at(depth, &q, self.visits)?;
                     p = std::borrow::Cow::Owned(next);
                     depth -= 1;
                 }
@@ -54,7 +55,7 @@ impl Recursive<'_, '_> {
     fn trimmed(&mut self, p: &Polynomial, coordinate: usize) -> Result<Polynomial> {
         let mut p = p.clone();
         while let Some(degree) = p.degree(coordinate) {
-            self.meter.charge_by(p.size())?;
+            self.visits.grow(p.bits())?;
             if self.sign_over(&p.coefficient(coordinate, degree), coordinate - 1)?
                 != Ordering::Equal
             {
@@ -62,13 +63,13 @@ impl Recursive<'_, '_> {
             }
             p.0.retain(|powers, _| powers.get(coordinate).copied().unwrap_or(0) != degree);
         }
-        p.primitive(self.meter)
+        p.primitive(self.visits)
     }
 
     fn sign_at(&mut self, p: &Polynomial, coordinate: usize, bound: &Bound) -> Result<Ordering> {
         match bound {
             Bound::At(q) => {
-                let p = p.at(coordinate, q, self.meter)?;
+                let p = p.at(coordinate, q, self.visits)?;
                 self.sign_over(&p, coordinate - 1)
             }
             Bound::Below | Bound::Above => {
@@ -100,22 +101,22 @@ impl Recursive<'_, '_> {
         let negative = self.sign_over(&lead, coordinate - 1)? == Ordering::Less;
         let mut odd = false;
         while let Some(top) = remainder.degree(coordinate).filter(|top| *top >= degree) {
-            self.meter
-                .charge_by(remainder.size().saturating_mul(b.size()))?;
+            self.visits
+                .grow(remainder.bits().saturating_add(b.bits()))?;
             let factor = remainder.coefficient(coordinate, top);
             let subtrahend = b
-                .shifted(coordinate, top - degree, self.meter)?
-                .mul(&factor, self.meter)?;
+                .shifted(coordinate, top - degree, self.visits)?
+                .mul(&factor, self.visits)?;
             remainder = remainder
-                .mul(&lead, self.meter)?
-                .sub(&subtrahend, self.meter)?;
+                .mul(&lead, self.visits)?
+                .sub(&subtrahend, self.visits)?;
             remainder = self.trimmed(&remainder, coordinate)?;
             odd = !odd;
         }
         if negative && odd {
             Ok(remainder)
         } else {
-            remainder.neg(self.meter)
+            remainder.neg(self.visits)
         }
     }
 
@@ -127,9 +128,9 @@ impl Recursive<'_, '_> {
         low: &Bound,
         high: &Bound,
     ) -> Result<i64> {
-        self.meter.charge_by(p.size().saturating_mul(q.size()))?;
+        self.visits.grow(p.bits().saturating_add(q.bits()))?;
         let p = self.trimmed(p, coordinate)?;
-        let second = p.derivative(coordinate, self.meter)?.mul(q, self.meter)?;
+        let second = p.derivative(coordinate, self.visits)?.mul(q, self.visits)?;
         let second = self.trimmed(&second, coordinate)?;
         let mut sequence = vec![p];
         if !second.0.is_empty() {
@@ -274,59 +275,51 @@ fn prior(
     }
 }
 
-fn compare(
-    operation: Operation,
-    prefix: &[Coordinate],
-    p: &Polynomial,
-    q: &Polynomial,
-    budget: u64,
-) -> u64 {
+const VISITS: u64 = 1 << 40;
+
+fn compare(operation: Operation, prefix: &[Coordinate], p: &Polynomial, q: &Polynomial) {
     let time = ExactReal::Rational(n(0));
-    let mut old_meter = HybridReplayMeter::new(budget);
+    let root = ExecRoot::new();
+    let exec = root.exec();
+    let old_visits = HybridVisits::new(&exec, VISITS);
     let expected = prior(
         operation,
         &mut Recursive {
             time: &time,
             prefix,
-            meter: &mut old_meter,
+            visits: &old_visits,
         },
         p,
         q,
         prefix.len(),
     );
-    if budget == u64::MAX {
-        assert!(
-            expected.is_ok(),
-            "the valid bounded prior operation must complete: {expected:?}"
-        );
-    }
-    let mut new_meter = HybridReplayMeter::new(budget);
+    assert!(
+        expected.is_ok(),
+        "the valid bounded prior operation must complete: {expected:?}"
+    );
+    let new_root = ExecRoot::new();
+    let new_exec = new_root.exec();
+    let new_visits = HybridVisits::new(&new_exec, VISITS);
     let found = actual(
         operation,
         &mut Kernel {
             time: &time,
             prefix: prefix.to_vec(),
-            meter: &mut new_meter,
+            visits: &new_visits,
         },
         p,
         q,
         prefix.len(),
     );
-    assert_eq!(found, expected, "{operation:?}, budget={budget}");
-    assert_eq!(
-        new_meter.consumed(),
-        old_meter.consumed(),
-        "{operation:?}, budget={budget}"
-    );
-    new_meter.consumed()
+    assert_eq!(found, expected, "{operation:?}");
 }
 
 /// The existing recursive bodies are the oracle at bounded dimensions.
-/// Actual sign/PRS results, successful work and denial work all agree.
+/// Actual sign and PRS results agree.
 /// The public Coupled lasso/settlement obligations have their separate tests.
 #[trace("FR-450-AC-20")]
 #[test]
-fn cad_continuations_preserve_prior_sign_prs_and_work_boundaries() {
+fn cad_continuations_preserve_prior_sign_and_prs_results() {
     let operations = [
         Operation::Sign,
         Operation::Trim,
@@ -350,18 +343,20 @@ fn cad_continuations_preserve_prior_sign_prs_and_work_boundaries() {
             }
             let base = root_polynomial(depth);
             let time = ExactReal::Rational(n(0));
-            let mut fixture_meter = HybridReplayMeter::new(u64::MAX);
+            let root = ExecRoot::new();
+            let exec = root.exec();
+            let visits = HybridVisits::new(&exec, VISITS);
             assert_eq!(
                 Kernel {
                     time: &time,
                     prefix: prefix.clone(),
-                    meter: &mut fixture_meter,
+                    visits: &visits,
                 }
                 .count(&base, depth, &Bound::At(n(1)), &Bound::At(n(2))),
                 Ok(1),
                 "the fixture interval isolates exactly one defining root"
             );
-            let negative = base.neg(&mut HybridReplayMeter::new(u64::MAX)).unwrap();
+            let negative = base.neg(&visits).unwrap();
             let queries = [
                 c(1),
                 c(-1),
@@ -372,21 +367,7 @@ fn cad_continuations_preserve_prior_sign_prs_and_work_boundaries() {
             for p in [&base, &negative] {
                 for q in &queries {
                     for operation in operations {
-                        let work = compare(operation, &prefix, p, q, u64::MAX);
-                        assert!(work > 0);
-                        compare(operation, &prefix, p, q, work);
-                        compare(operation, &prefix, p, q, work - 1);
-                        compare(operation, &prefix, p, q, 0);
-                        // Exhaust every admission cut point for small cases;
-                        // larger cases retain early/middle/final denials.
-                        if work <= 64 {
-                            for budget in 1..work {
-                                compare(operation, &prefix, p, q, budget);
-                            }
-                        } else {
-                            compare(operation, &prefix, p, q, 1);
-                            compare(operation, &prefix, p, q, work / 2);
-                        }
+                        compare(operation, &prefix, p, q);
                     }
                 }
             }
@@ -394,58 +375,41 @@ fn cad_continuations_preserve_prior_sign_prs_and_work_boundaries() {
     }
 }
 
-fn measured_sign(
-    prefix: &mut Vec<Coordinate>,
-    query: &Polynomial,
-    budget: u64,
-) -> (Result<Ordering>, u64) {
+fn sign_of(prefix: &mut Vec<Coordinate>, query: &Polynomial) -> Result<Ordering> {
     let time = ExactReal::Rational(n(0));
-    let mut meter = HybridReplayMeter::new(budget);
+    let root = ExecRoot::new();
+    let exec = root.exec();
+    let visits = HybridVisits::new(&exec, VISITS);
     let mut kernel = Kernel {
         time: &time,
         prefix: std::mem::take(prefix),
-        meter: &mut meter,
+        visits: &visits,
     };
     let found = kernel.sign(query);
     *prefix = std::mem::take(&mut kernel.prefix);
-    (found, meter.consumed())
+    found
 }
 
-/// This private work-boundary fixture actually traverses nonrational Roots.
+/// This private fixture actually traverses nonrational Roots.
 /// Dense exponent vectors already cost D*(D+3)/2 usize words in the prefix:
 /// D=100,000 alone costs about 40 GB on 64-bit before maps or continuations.
 /// Its lower depth needs a separately recorded scoped-parent 512 KiB failure;
 /// this test does not claim the public hybrid checker qualification of AC-5.
 #[trace("FR-450-AC-20")]
 #[test]
-fn cad_algebraic_root_work_boundaries_complete_on_a_small_stack() {
+fn cad_algebraic_root_signs_complete_on_a_small_stack() {
     const DEPTH: usize = 1024;
     super::super::super::deep::on_small_stack(|| {
         let mut prefix = root_prefix(DEPTH);
         let positive = positive_query(DEPTH);
         // Positive query first: its pseudo-remainder, not merely the
         // leading-term trim, descends through the remaining Root prefix.
-        let (result, work) = measured_sign(&mut prefix, &positive, u64::MAX);
-        assert_eq!(result, Ok(Ordering::Greater));
-        assert!(work > 0);
+        assert_eq!(sign_of(&mut prefix, &positive), Ok(Ordering::Greater));
+        assert_eq!(sign_of(&mut prefix, &positive), Ok(Ordering::Greater));
         assert_eq!(
-            measured_sign(&mut prefix, &positive, u64::MAX),
-            (Ok(Ordering::Greater), work)
+            sign_of(&mut prefix, &zero_query(DEPTH)),
+            Ok(Ordering::Equal)
         );
-        assert_eq!(
-            measured_sign(&mut prefix, &positive, work),
-            (Ok(Ordering::Greater), work)
-        );
-        let (denied, consumed) = measured_sign(&mut prefix, &positive, work - 1);
-        assert_eq!(
-            denied,
-            Err(HybridReplayRefusal::ResourceExhausted {
-                counter: filament_exact::LimitKind::WorkUnits,
-            })
-        );
-        assert!(consumed < work);
-        let (zero, _) = measured_sign(&mut prefix, &zero_query(DEPTH), u64::MAX);
-        assert_eq!(zero, Ok(Ordering::Equal));
         assert_eq!(prefix.len(), DEPTH);
         // Prefix, both polynomial queries and engine temporaries release
         // normally on this same small stack.

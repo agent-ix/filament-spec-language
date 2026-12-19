@@ -36,7 +36,7 @@ fn phase_graph(
     let mut nodes = BTreeMap::new();
     let mut edges = 0_usize;
     for (key, node) in &graph.nodes {
-        budget.work(1)?;
+        budget.work()?;
         if active(node) != is_active {
             continue;
         }
@@ -49,7 +49,7 @@ fn phase_graph(
         // positive support stays waiting. Enabledness is still reconstructed
         // from the original physical frame by the fairness owner.
         for action in &node.actions {
-            budget.work(action.successors.len().saturating_add(1))?;
+            budget.work()?;
             if !action.successors.iter().all(|(target, probability)| {
                 probability <= &zero()
                     || graph
@@ -80,7 +80,7 @@ fn phase_graph(
     }
     let mut law_cells = BTreeMap::new();
     for (key, cell) in &graph.law_cells {
-        budget.work(1)?;
+        budget.work()?;
         if is_active && nodes.contains_key(key) {
             budget.retain(128)?;
             law_cells.insert(budget.key_copy(key)?, cell.fork(budget)?);
@@ -88,7 +88,7 @@ fn phase_graph(
     }
     let mut ready_plans = BTreeMap::new();
     for (key, plans) in &graph.ready_plans {
-        budget.work(1)?;
+        budget.work()?;
         if is_active && nodes.contains_key(key) {
             let copied_key = budget.key_copy(key)?;
             let mut copied_plans = budget.vector(plans.len())?;
@@ -100,7 +100,7 @@ fn phase_graph(
     }
     let mut zero_time_locks = BTreeSet::new();
     for key in &graph.zero_time_locks {
-        budget.work(1)?;
+        budget.work()?;
         if nodes.contains_key(key) {
             budget.retain(128)?;
             zero_time_locks.insert(budget.key_copy(key)?);
@@ -108,7 +108,7 @@ fn phase_graph(
     }
     let mut source_locks = BTreeSet::new();
     for key in &graph.source_locks {
-        budget.work(1)?;
+        budget.work()?;
         if nodes.contains_key(key) {
             budget.retain(128)?;
             source_locks.insert(budget.key_copy(key)?);
@@ -152,12 +152,18 @@ fn root_key(
         input_bytes: budget.limits.bytes,
     };
     let mut admission = ProbabilityKeyAdmission::new(
-        budget.meter,
+        budget.exec,
         budget.storage,
         budget.limits.storage_bytes,
-        budget.cancel,
     );
-    reset_product_key_with_budget(key, root, roots, identity, &mut admission, budget.cancel)
+    reset_product_key_with_budget(
+        key,
+        root,
+        roots,
+        identity,
+        &mut admission,
+        budget.exec.bounds().cancel(),
+    )
         .map_err(|error| admission.refusal(error))
 }
 
@@ -180,8 +186,7 @@ fn same_objective(
             &left.certificate.fairness,
             &right.certificate.fairness,
             budget.limits,
-            budget.cancel,
-            budget.meter,
+            budget.exec,
             budget.storage,
         )?
     {
@@ -218,7 +223,7 @@ fn coverage<'a, 'b>(
     budget: &mut Budget<'_>,
 ) -> Result<(), Error> {
     loop {
-        budget.work(1)?;
+        budget.work()?;
         match (expected.next(), actual.next()) {
             (Some(left), Some(right)) if left == right => {}
             (None, None) => return Ok(()),
@@ -255,7 +260,7 @@ fn waiting_rows<'a>(
 ) -> Result<BTreeMap<ProbabilityProductKey, Waiting<'a>>, Error> {
     let mut rows = BTreeMap::new();
     for (root, initial, _) in &graph.roots {
-        budget.work(1)?;
+        budget.work()?;
         if !can_activate.contains(initial)
             || active(graph.nodes.get(initial).ok_or_else(unavailable)?)
         {
@@ -264,7 +269,7 @@ fn waiting_rows<'a>(
         let mut pending = VecDeque::from([initial]);
         let mut seen = BTreeSet::new();
         while let Some(source) = pending.pop_front() {
-            budget.work(1)?;
+            budget.work()?;
             if !seen.insert(source) {
                 continue;
             }
@@ -297,7 +302,7 @@ fn waiting_rows<'a>(
             // reset construction replaces a nonactivating state's edges.
             for action in &node.actions {
                 for (target, probability) in &action.successors {
-                    budget.work(1)?;
+                    budget.work()?;
                     if probability > &zero() {
                         budget.retain(16)?;
                         pending.push_back(target);
@@ -315,8 +320,7 @@ fn arithmetic(
 ) -> Result<Rational, Error> {
     let value = crate::probability_certificate::document::arithmetic(
         operation,
-        budget.meter,
-        budget.cancel,
+        budget.exec,
     )?;
     crate::probability_certificate::document::check_scalar(&value, budget.limits)?;
     Ok(value)
@@ -368,7 +372,7 @@ impl ResetProof<'_> {
         let mut total = zero();
         let mut waiting = Vec::new();
         for (target, probability) in successors {
-            budget.work(1)?;
+            budget.work()?;
             if probability <= zero() {
                 continue;
             }
@@ -412,7 +416,7 @@ impl ResetProof<'_> {
         budget: &mut Budget<'_>,
     ) -> Result<Option<ProbabilityCertificateRejection>, Error> {
         for (state, row) in self.rows {
-            budget.work(1)?;
+            budget.work()?;
             let own = *self
                 .values
                 .get(state)
@@ -476,7 +480,7 @@ impl ResetProof<'_> {
                 .get(&selected.state)
                 .ok_or(Error::MalformedMember("ranking"))?;
             for (choice, probability) in choices {
-                budget.work(1)?;
+                budget.work()?;
                 let (own, waiting) = self.action(row, choice, budget)?;
                 let product = arithmetic(
                     filament_exact::RationalArithmetic::Multiply(&probability, &own),
@@ -534,7 +538,7 @@ fn waiting_position_in(
     key: &ProbabilityProductKey,
     budget: &mut Budget<'_>,
 ) -> Result<bool, Error> {
-    budget.work(1)?;
+    budget.work()?;
     let node = graph.nodes.get(key).ok_or_else(unavailable)?;
     Ok(locks.contains(key)
         && matches!(
@@ -561,7 +565,7 @@ fn visit_waiting_positions(
         return Ok(false);
     }
     for (_, key, _) in &graph.roots {
-        budget.work(1)?;
+        budget.work()?;
         if matches!(
             graph.nodes.get(key).ok_or_else(unavailable)?.control,
             GeneralLongRunControl::Ready { .. }
@@ -572,14 +576,14 @@ fn visit_waiting_positions(
         }
     }
     for node in graph.nodes.values() {
-        budget.work(1)?;
+        budget.work()?;
         for action in &node.actions {
-            budget.work(1)?;
+            budget.work()?;
             if !action.observed {
                 continue;
             }
             for (target, probability) in &action.successors {
-                budget.work(1)?;
+                budget.work()?;
                 if probability > &zero()
                     && waiting_position_in(graph, locks, target, budget)?
                     && visit(target, budget)?
@@ -636,7 +640,7 @@ pub(in super::super) fn has_competing_waiting_end(
     }
     let mut targets = BTreeSet::new();
     for (key, node) in &graph.nodes {
-        budget.work(1)?;
+        budget.work()?;
         if active(node) {
             budget.retain(std::mem::size_of::<&ProbabilityProductKey>())?;
             targets.insert(key);
@@ -711,7 +715,7 @@ pub(super) fn check(
     offered: &GeneralLongRunDocument,
     budget: &mut Budget<'_>,
 ) -> Result<Option<ProbabilityCertificateRejection>, Error> {
-    budget.work(graph.nodes.len())?;
+    budget.work()?;
     if !graph
         .nodes
         .iter()
@@ -759,8 +763,7 @@ pub(super) fn check(
     let post = crate::probability_certificate::document::general_long_run::read_with_metadata(
         post,
         budget.limits,
-        budget.cancel,
-        budget.meter,
+        budget.exec,
         budget.storage,
         |identity, unit, scale, optimization, reading| {
             if identity != &offered.certificate.identity {
@@ -793,8 +796,7 @@ pub(super) fn check(
         reset,
         root_count,
         budget.limits,
-        budget.cancel,
-        budget.meter,
+        budget.exec,
         budget.storage,
     )?;
     same_objective(offered, &reset, budget)?;
@@ -857,7 +859,7 @@ pub(super) fn check(
     }
     let mut expected = BTreeMap::new();
     for (root, key, _) in &graph.roots {
-        budget.work(1)?;
+        budget.work()?;
         if !can_activate.contains(key) {
             continue;
         }
@@ -884,7 +886,7 @@ pub(super) fn check(
         return Err(Error::MalformedMember("values"));
     }
     for ExactProbabilityValue { state, value } in &offered.certificate.values {
-        budget.work(1)?;
+        budget.work()?;
         if expected.get(state).copied() != Some(value) {
             return Ok(failed(state, ProbabilityCertificateRule::InequalityFails));
         }
@@ -902,7 +904,7 @@ fn activation_rows(
     budget: &mut Budget<'_>,
 ) -> Result<Option<ProbabilityCertificateRejection>, Error> {
     for (key, node) in &graph.nodes {
-        budget.work(1)?;
+        budget.work()?;
         let value = *values.get(key).ok_or(Error::MalformedMember("values"))?;
         let rank = *ranks.get(key).ok_or(Error::MalformedMember("ranking"))?;
         let mut valid = if targets.contains(key) {
@@ -918,7 +920,7 @@ fn activation_rows(
                 let mut expected = zero();
                 let mut advances = false;
                 for (target, probability) in &action.successors {
-                    budget.work(1)?;
+                    budget.work()?;
                     let next = *values.get(target).ok_or(Error::MalformedMember("values"))?;
                     let weighted = arithmetic(
                         filament_exact::RationalArithmetic::Multiply(probability, next),
@@ -972,7 +974,7 @@ fn ratio(
     super::continuation_domain(graph, timed, offered.scale, budget)?;
     let mut targets = BTreeSet::new();
     for (key, node) in &graph.nodes {
-        budget.work(1)?;
+        budget.work()?;
         if active(node) {
             budget.retain(key.as_bytes().len().saturating_add(128))?;
             targets.insert(key.clone());
@@ -1009,8 +1011,7 @@ fn ratio(
     let numerator = crate::probability_certificate::document::general_long_run::read_with_metadata(
         numerator,
         budget.limits,
-        budget.cancel,
-        budget.meter,
+        budget.exec,
         budget.storage,
         |identity, unit, scale, optimization, reading| {
             if identity != &offered.certificate.identity {
@@ -1036,8 +1037,7 @@ fn ratio(
         crate::probability_certificate::document::read_general_activation_with_budget(
             denominator,
             budget.limits,
-            budget.cancel,
-            budget.meter,
+            budget.exec,
             budget.storage,
         )?;
     if denominator.identity != offered.certificate.identity {
@@ -1092,7 +1092,7 @@ fn ratio(
         .collect::<BTreeMap<_, _>>();
     let mut expected = BTreeMap::new();
     for (_, key, _) in &graph.roots {
-        budget.work(1)?;
+        budget.work()?;
         let denominator = *values.get(key).ok_or(Error::MalformedMember("values"))?;
         if denominator.is_zero() {
             if can_activate.contains(key) {
@@ -1132,6 +1132,7 @@ fn ratio(
 mod tests {
 use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
     use super::*;
+    use crate::exec_fixture::Root;
     use ix_trace_rs::trace;
 
     #[trace("FR-204-AC-45")]
@@ -1175,42 +1176,18 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
 
     #[trace("FR-204-AC-45")]
     #[test]
-    fn native_product_key_copy_stops_first_work_then_original_deadline() {
-        use filament_exact::{CancelCause, Charge, ChargePoint, LimitKind};
+    fn native_product_key_copy_stops_at_original_deadline() {
+        use filament_exact::CancelCause;
         workload_stop(0, true, |graph, _, _, _, budget| {
             let key = &graph.roots[0].1;
             assert!(!key.as_bytes().is_empty());
-            let remaining = budget
-                .limits
-                .accounting
-                .work_units
-                .checked_sub(budget.meter.consumed(LimitKind::WorkUnits))
-                .unwrap();
-            budget
-                .meter
-                .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(remaining)))
-                .unwrap();
             let spent = *budget.storage;
-            budget.limits.storage_bytes = spent;
-            let error = budget.key_copy(key).unwrap_err();
-            assert!(
-                matches!(error, Error::Accounting(record) if record.limit_kind == LimitKind::WorkUnits),
-                "copy work must stop before the starved storage reservation"
-            );
-            assert_eq!(*budget.storage, spent);
-            assert_eq!(
-                budget.meter.consumed(LimitKind::WorkUnits),
-                budget.limits.accounting.work_units
-            );
-            budget.cancel.cancel(CancelCause::Deadline);
-            budget.cancel.cancel(CancelCause::Requested);
-            assert!(matches!(
-                budget.key_copy(key),
-                Err(Error::Cancelled(CancelCause::Deadline))
-            ));
+            budget.exec.bounds().cancel().cancel(CancelCause::Deadline);
+            budget.exec.bounds().cancel().cancel(CancelCause::Requested);
+            assert!(matches!(budget.key_copy(key), Err(Error::Stopped(_))));
             assert_eq!(
                 *budget.storage, spent,
-                "the native first poll precedes work and byte retention"
+                "the native first poll precedes byte retention"
             );
         });
     }
@@ -1417,17 +1394,15 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
             .find(|claim| claim.name() == "Lower")
             .unwrap();
         let timed = TimedSystem::for_subject(&system, original.subject()).unwrap();
-        let cancel = filament_exact::Cancel::new();
+        let root = Root::new();
+        let exec = root.exec();
         let limits = crate::ProbabilityDocumentLimits::for_exact(
             &crate::ExactProbLimits::default(),
-            system.meter_limits(),
         );
-        let mut meter = limits.accounting_meter(&cancel);
         let mut storage = 0;
         let mut budget = Budget {
             limits,
-            cancel: &cancel,
-            meter: &mut meter,
+            exec: &exec,
             storage: &mut storage,
         };
         let grid = grid::reconstruct(&timed, original, &mut budget).unwrap();
@@ -1521,17 +1496,15 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
             .find(|claim| claim.name() == "Lower")
             .unwrap();
         let timed = TimedSystem::for_subject(&system, original.subject()).unwrap();
-        let cancel = filament_exact::Cancel::new();
+        let root = Root::new();
+        let exec = root.exec();
         let limits = crate::ProbabilityDocumentLimits::for_exact(
             &crate::ExactProbLimits::default(),
-            system.meter_limits(),
         );
-        let mut meter = limits.accounting_meter(&cancel);
         let mut storage = 0;
         let mut budget = Budget {
             limits,
-            cancel: &cancel,
-            meter: &mut meter,
+            exec: &exec,
             storage: &mut storage,
         };
         let grid = grid::reconstruct(&timed, original, &mut budget).unwrap();
@@ -1743,17 +1716,15 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
             .find(|claim| claim.name() == "Lower")
             .unwrap();
         let timed = TimedSystem::for_subject(&system, original.subject()).unwrap();
-        let cancel = crate::Cancel::new();
+        let root = Root::new();
+        let exec = root.exec();
         let limits = crate::ProbabilityDocumentLimits::for_exact(
             &crate::ExactProbLimits::default(),
-            system.meter_limits(),
         );
-        let mut meter = limits.accounting_meter(&cancel);
         let mut storage = 0;
         let mut budget = Budget {
             limits,
-            cancel: &cancel,
-            meter: &mut meter,
+            exec: &exec,
             storage: &mut storage,
         };
         let grid = grid::reconstruct(&timed, original, &mut budget).unwrap();
@@ -1995,18 +1966,16 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
             .find(|claim| claim.name() == "Lower")
             .unwrap();
         let timed = TimedSystem::for_subject(&system, original.subject()).unwrap();
-        let cancel = crate::Cancel::new();
+        let root = Root::new();
+        let exec = root.exec();
         let mut limits = crate::probability_certificate::document::tests::limits();
-        limits.accounting = system.meter_limits();
         limits.states = 16384;
         limits.edges = 65536;
         limits.storage_bytes = 512_000_000;
-        let mut meter = limits.accounting_meter(&cancel);
         let mut storage = 0;
         let mut budget = Budget {
             limits,
-            cancel: &cancel,
-            meter: &mut meter,
+            exec: &exec,
             storage: &mut storage,
         };
         let grid = grid::reconstruct(&timed, original, &mut budget).unwrap();
@@ -2150,19 +2119,16 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
     #[test]
     fn general_reset_numerics_require_proper_policy_and_every_action_bound() {
         let world = fixture_world();
-        let source = world.system();
-        let cancel = filament_exact::Cancel::new();
+        let root = Root::new();
+        let exec = root.exec();
         let mut limits = crate::probability_certificate::document::tests::limits();
         limits.states = 16384;
         limits.edges = 65536;
         limits.storage_bytes = 512_000_000;
-        limits.accounting = source.meter_limits();
-        let mut meter = limits.accounting_meter(&cancel);
         let mut storage = 0;
         let mut budget = Budget {
             limits,
-            cancel: &cancel,
-            meter: &mut meter,
+            exec: &exec,
             storage: &mut storage,
         };
         let mut graph = fixture(&world, &mut budget);
@@ -2286,19 +2252,16 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
     #[test]
     fn general_reset_convergence_keeps_original_root_and_vacuous_roots_have_no_value() {
         let world = fixture_world();
-        let source = world.system();
-        let cancel = filament_exact::Cancel::new();
+        let root = Root::new();
+        let exec = root.exec();
         let mut limits = crate::probability_certificate::document::tests::limits();
         limits.states = 16384;
         limits.edges = 65536;
         limits.storage_bytes = 512_000_000;
-        limits.accounting = source.meter_limits();
-        let mut meter = limits.accounting_meter(&cancel);
         let mut storage = 0;
         let mut budget = Budget {
             limits,
-            cancel: &cancel,
-            meter: &mut meter,
+            exec: &exec,
             storage: &mut storage,
         };
         let mut graph = fixture(&world, &mut budget);
@@ -2422,17 +2385,15 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
             .find(|claim| claim.name() == "Each")
             .unwrap();
         let timed = TimedSystem::for_subject(&system, original.subject()).unwrap();
-        let cancel = filament_exact::Cancel::new();
+        let root = Root::new();
+        let exec = root.exec();
         let limits = crate::ProbabilityDocumentLimits::for_exact(
             &crate::ExactProbLimits::default(),
-            system.meter_limits(),
         );
-        let mut meter = limits.accounting_meter(&cancel);
         let mut storage = 0;
         let mut budget = Budget {
             limits,
-            cancel: &cancel,
-            meter: &mut meter,
+            exec: &exec,
             storage: &mut storage,
         };
         let mut graph = fixture(&world, &mut budget);

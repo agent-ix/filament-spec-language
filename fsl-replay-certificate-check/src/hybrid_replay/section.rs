@@ -9,25 +9,22 @@
 //! is taken and no field is constructed: a coefficient is a polynomial in
 //! `t`, and zero is decided by [`ExactReal::sign_of`].
 //!
-//! Work accounting (FR-450 "Exact replay": each work step is charged before
-//! it is taken, with no fixed cap, so the meter bounds the run time). A step
-//! is charged by the size of its operands: per coefficient the square of the
-//! 64-bit words of its largest part, 200 to a work unit and at least
-//! one unit ([`super::HybridReplayMeter`]). The meter is charged before every
-//! pseudo-remainder step of a Sturm or Sturm-Tarski sequence (by the sizes of
-//! the remainder and the divisor), every start of such a sequence, every
-//! candidate tried when a rational that is not a root is searched for, every
-//! step of the search for a root-free enclosing interval, every isolation
-//! split, every refinement of a root's interval, every comparison of two
-//! roots, every sample of the free variable, every reduction of a coefficient
-//! modulo `u`'s polynomial, and (in [`super::poly2::projection`]) every
-//! evaluation point of a subresultant interpolation. Every sign of a
-//! polynomial in `t` at an irrational `u` is charged by [`ExactReal::sign_with`]:
-//! the gcd with `u`'s polynomial, the square-free part, the Sturm sequence
-//! (built once) and each bisection of `u`'s interval, the last by the sizes of
-//! the sequence and the polynomial and by the degree times the size of the
-//! interval's ends, which gain a bit a bisection. Exhaustion is returned as
-//! the refusal, never a panic.
+//! Stage bound (FR-450 "Exact replay": each step is a discrete visit of the
+//! hybrid stage, taken before the step and bounded by the stage's visit
+//! count, [`super::HybridVisits`]). A step that builds a larger operand is
+//! also admitted against the integer-bit value limit before it allocates
+//! (`HybridVisits::grow`). A visit is taken before every
+//! pseudo-remainder step of a Sturm or Sturm-Tarski sequence, every start of
+//! such a sequence, every candidate tried when a rational that is not a root
+//! is searched for, every step of the search for a root-free enclosing
+//! interval, every isolation split, every refinement of a root's interval,
+//! every comparison of two roots, every sample of the free variable, every
+//! reduction of a coefficient modulo `u`'s polynomial, and (in
+//! [`super::poly2::projection`]) every evaluation point of a subresultant
+//! interpolation. Every sign of a polynomial in `t` at an irrational `u`
+//! visits through [`ExactReal::sign_with`]: the gcd with `u`'s polynomial,
+//! the square-free part, the Sturm sequence (built once) and each bisection
+//! of `u`'s interval. A stop is returned as the refusal, never a panic.
 //!
 //! Coefficients in `t` are reduced modulo `u`'s polynomial after every step,
 //! which does not change their sign at `u` and keeps their degree below its
@@ -47,10 +44,10 @@ use ix_trace_rs::implements;
 use super::eval::{eval_in, Bi, Env, Ev, Probe};
 use super::expand::Exp;
 use super::poly::{midpoint, Poly};
-use super::poly2::Poly2;
+use super::poly2::{poly_bits, Poly2};
 use super::real::ExactReal;
 use super::trace::zero;
-use super::{ExactGap, HybridReplayMeter, HybridReplayRefusal};
+use super::{ExactGap, HybridReplayRefusal, HybridVisits};
 
 fn one() -> Rational {
     Rational::from_integer(1_i64.into())
@@ -107,20 +104,20 @@ pub(crate) struct Section<'u, 'm> {
     /// modulo it, which leaves their value at `u` unchanged and keeps their
     /// degree below its own.
     modulus: Option<Poly>,
-    meter: RefCell<&'m mut HybridReplayMeter>,
+    visits: &'m HybridVisits<'m, 'm>,
     /// The exhaustion a probe met where it cannot return one.
     failure: RefCell<Option<HybridReplayRefusal>>,
 }
 
 impl<'u, 'm> Section<'u, 'm> {
-    pub(crate) fn new(u: &'u ExactReal, meter: &'m mut HybridReplayMeter) -> Self {
+    pub(crate) fn new(u: &'u ExactReal, visits: &'m HybridVisits<'m, 'm>) -> Self {
         Self {
             u,
             modulus: match u {
                 ExactReal::Rational(_) => None,
                 ExactReal::Root(root) => Some(Poly::new(root.coefficients().to_vec())),
             },
-            meter: RefCell::new(meter),
+            visits,
             failure: RefCell::new(None),
         }
     }
@@ -136,33 +133,32 @@ impl<'u, 'm> Section<'u, 'm> {
         self.failure.borrow_mut().take()
     }
 
-    /// Charge one work step to the meter.
-    pub(crate) fn charge(&self) -> Result<(), HybridReplayRefusal> {
-        self.meter.borrow_mut().charge()
+    /// Take one visit of the hybrid stage.
+    pub(crate) fn visit(&self) -> Result<(), HybridReplayRefusal> {
+        self.visits.visit()
     }
 
-    /// Charge a step that works on `weight` words of operand, one per
-    /// coefficient and per 64 bits of the largest, to the meter.
-    pub(crate) fn charge_by(&self, weight: u64) -> Result<(), HybridReplayRefusal> {
-        self.meter.borrow_mut().charge_by(weight)
+    /// Take one visit for a step whose operands reach `bits` bits.
+    pub(crate) fn grow(&self, bits: u64) -> Result<(), HybridReplayRefusal> {
+        self.visits.grow(bits)
     }
 
     /// `p` reduced modulo `u`'s polynomial: the same value at `u`.
     fn reduce(&self, p: &Poly) -> Result<Poly, HybridReplayRefusal> {
         match &self.modulus {
             Some(modulus) if p.degree() >= modulus.degree() => {
-                self.charge_by(p.size().saturating_mul(modulus.size()))?;
+                self.grow(poly_bits(p).saturating_add(poly_bits(modulus)))?;
                 Ok(p.rem(modulus))
             }
             _ => Ok(p.clone()),
         }
     }
 
-    /// The sign at `u` of the polynomial `p` in `t`; the work is charged
-    /// before it is done, down to each bisection of `u`'s interval.
+    /// The sign at `u` of the polynomial `p` in `t`; a visit is taken
+    /// before it is decided, down to each bisection of `u`'s interval.
     fn sign_u(&self, p: &Poly) -> Result<Ordering, HybridReplayRefusal> {
         let p = self.reduce(p)?;
-        self.u.sign_with(&p, &mut |weight| self.charge_by(weight))
+        self.u.sign_with(&p, &mut |_| self.visit())
     }
 
     /// `p` with every coefficient reduced modulo `u`'s polynomial, without
@@ -182,11 +178,12 @@ impl<'u, 'm> Section<'u, 'm> {
             coefficients.pop();
         }
         // The least positive multiple with integer parts of gcd 1.
-        self.charge_by(
+        self.grow(
             coefficients
                 .iter()
-                .map(Poly::size)
-                .fold(0, u64::saturating_add)
+                .map(poly_bits)
+                .max()
+                .unwrap_or(1)
                 .saturating_mul(2),
         )?;
         let mut divisor = zero();
@@ -220,7 +217,7 @@ impl<'u, 'm> Section<'u, 'm> {
     fn sign_at(&self, p: &Poly2, bound: &Bound) -> Result<Ordering, HybridReplayRefusal> {
         match bound {
             Bound::At(x) => {
-                self.charge_by(p.size())?;
+                self.grow(p.bits())?;
                 self.sign_u(&p.at_x(x))
             }
             Bound::Above => self.lead_sign(p),
@@ -250,11 +247,11 @@ impl<'u, 'm> Section<'u, 'm> {
             let subtrahend = Poly2::new(shifted).scale(&factor);
             // The step multiplies the remainder by the divisor's lead and
             // subtracts the divisor scaled by the remainder's lead.
-            self.charge_by(
+            self.grow(
                 remainder
-                    .size()
-                    .saturating_mul(lead.size())
-                    .saturating_add(subtrahend.size()),
+                    .bits()
+                    .saturating_add(poly_bits(lead))
+                    .max(subtrahend.bits()),
             )?;
             remainder = self.trimmed(&remainder.scale(lead).sub(&subtrahend))?;
             steps += 1;
@@ -268,7 +265,7 @@ impl<'u, 'm> Section<'u, 'm> {
 
     /// The Sturm-Tarski sequence of `p` and `q`.
     fn sequence(&self, p: &Poly2, q: &Poly2) -> Result<Vec<Poly2>, HybridReplayRefusal> {
-        self.charge_by(p.size().saturating_mul(q.size()))?;
+        self.grow(p.bits().saturating_add(q.bits()))?;
         let p = self.trimmed(p)?;
         let second = self.trimmed(&p.derivative().mul(q))?;
         let mut sequence = vec![p];
@@ -329,7 +326,7 @@ impl<'u, 'm> Section<'u, 'm> {
                     .div(&Rational::from_integer(denominator.into()))
                     .unwrap_or_else(|| unreachable!("a denominator is nonzero"));
                 let candidate = low.add(&width.mul(&fraction));
-                self.charge_by(p.size())?;
+                self.grow(p.bits())?;
                 if self.sign_u(&p.at_x(&candidate))? != Ordering::Equal {
                     return Ok(candidate);
                 }
@@ -347,9 +344,9 @@ impl<'u, 'm> Section<'u, 'm> {
         step: &Rational,
     ) -> Result<Rational, HybridReplayRefusal> {
         let mut x = start;
-        self.charge_by(p.size())?;
+        self.grow(p.bits())?;
         while self.sign_u(&p.at_x(&x))? == Ordering::Equal {
-            self.charge_by(p.size())?;
+            self.grow(p.bits())?;
             x = x.add(step);
         }
         Ok(x)
@@ -368,7 +365,7 @@ impl<'u, 'm> Section<'u, 'm> {
         let mut radius = one();
         let (mut low, mut high);
         loop {
-            self.charge()?;
+            self.visit()?;
             high = self.nonroot_from(&p, radius.clone(), &step)?;
             low = self.nonroot_from(&p, radius.neg(), &step)?;
             if self.count(&p, &Bound::At(low.clone()), &Bound::At(high.clone()))? == total {
@@ -400,7 +397,7 @@ impl<'u, 'm> Section<'u, 'm> {
                     high,
                 }),
                 _ => {
-                    self.charge()?;
+                    self.visit()?;
                     let middle = self.nonroot_between(p, &low, &high)?;
                     let left =
                         self.count(p, &Bound::At(low.clone()), &Bound::At(middle.clone()))?;
@@ -414,7 +411,7 @@ impl<'u, 'm> Section<'u, 'm> {
 
     /// Halve `root`'s isolating interval.
     fn refine(&self, root: &mut Root2) -> Result<(), HybridReplayRefusal> {
-        self.charge()?;
+        self.visit()?;
         let middle = self.nonroot_between(&root.poly, &root.low, &root.high)?;
         let left = self.count(
             &root.poly,
@@ -444,7 +441,7 @@ impl<'u, 'm> Section<'u, 'm> {
     fn compare(&self, a: &Root2, b: &Root2) -> Result<Ordering, HybridReplayRefusal> {
         let (mut a, mut b) = (a.clone(), b.clone());
         loop {
-            self.charge()?;
+            self.visit()?;
             if a.high <= b.low {
                 return Ok(Ordering::Less);
             }
@@ -500,27 +497,22 @@ impl<'u, 'm> Section<'u, 'm> {
         root: &Root2,
         over: &Poly,
     ) -> Result<ExactReal, HybridReplayRefusal> {
-        self.charge_by(over.gcd_work(over))?;
+        self.grow(poly_bits(over))?;
         let over = over.square_free();
         if over.degree().unwrap_or(0) == 0 {
             return Err(ExactGap::IllKindedTerm.into());
         }
         // The Sturm sequence is built once for every interval tried.
-        self.charge_by(over.gcd_work(&over))?;
+        self.grow(poly_bits(&over))?;
         let sequence = over.sturm();
         let mut root = root.clone();
         loop {
-            let ends = 1 + root.low.max_part_bits().max(root.high.max_part_bits()) / 64;
-            let work = sequence
-                .iter()
-                .map(|p| p.horner_work(ends))
-                .fold(0, u64::saturating_add);
-            self.charge_by(work.saturating_mul(4))?;
+            self.visit()?;
             let apart = over.sign_at(&root.low) != Ordering::Equal
                 && over.sign_at(&root.high) != Ordering::Equal;
             if apart && over.roots_between_by(&sequence, &root.low, &root.high) == 1 {
                 let found =
-                    over.roots_in_by(&root.low, &root.high, &mut |work| self.charge_by(work))?;
+                    over.roots_in_by(&root.low, &root.high, &mut |_| self.visit())?;
                 let one = found
                     .into_iter()
                     .next()
@@ -579,7 +571,7 @@ impl<'u, 'm> Section<'u, 'm> {
             let mut found = false;
             let mut grew = false;
             for sample in self.samples(&roots)? {
-                self.charge()?;
+                self.visit()?;
                 let mut decisions = Vec::new();
                 let point = XPoint {
                     section: self,
@@ -618,7 +610,7 @@ impl Probe<Bi> for XPoint<'_, '_, '_> {
         match self.at {
             Sample::Rational(x) => self
                 .section
-                .charge_by(poly.size())
+                .grow(poly.bits())
                 .and_then(|()| self.section.sign_u(&poly.at_x(x)))
                 .unwrap_or_else(|refusal| {
                     *self.section.failure.borrow_mut() = Some(refusal);
@@ -640,6 +632,7 @@ mod deep_tests {
     use ix_trace_rs::trace;
 
     use super::super::deep::{on_stack, TIGHT_STACK};
+    use crate::exec_fixture::Root;
     use super::*;
 
     /// TC-902: the two roots `0` and `2^-600` of `x (x - 2^-600)` in the
@@ -664,8 +657,10 @@ mod deep_tests {
                 Poly::constant(one()),
             ]);
             let at = ExactReal::Rational(zero());
-            let mut meter = HybridReplayMeter::new(u64::MAX);
-            let roots = Section::new(&at, &mut meter).roots(&p).expect("two roots");
+            let root = Root::new();
+            let exec = root.exec();
+            let visits = HybridVisits::new(&exec, 1 << 40);
+            let roots = Section::new(&at, &visits).roots(&p).expect("two roots");
             assert_eq!(roots.len(), 2);
         });
     }

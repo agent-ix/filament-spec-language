@@ -47,7 +47,8 @@ use std::collections::VecDeque;
 use filament_checked::model::state_graph::CheckedStateGraphClaim;
 use filament_checked::model::state_graph::PredicateRole;
 use filament_checked::model::state_graph::{StateGraphForm, StateGraphFormView};
-use filament_exact::{Cancel, ObjectReference, ValueType};
+use filament_exact::{ObjectReference, ValueType};
+use fsl_foundation::exec::Exec;
 use fsl_eval::simulation::model::{
     ModelSimState, ModelSystem, NoClaimInstances, PredicateReading, TerminalClass,
 };
@@ -80,8 +81,8 @@ pub struct StateGraphCertificateRequest<'a> {
 }
 
 /// FR-169: check `certificate` for `request`'s claim instance under
-/// `limits` and the subject's own evaluation meter and candidate bound,
-/// polling `cancel` at every state.
+/// `limits` and the subject's own candidate bound, polling the execution
+/// context at every state.
 ///
 /// # Errors
 ///
@@ -94,10 +95,10 @@ pub fn check_state_graph(
     request: &StateGraphCertificateRequest<'_>,
     certificate: &StateGraphCertificate,
     limits: &ModelCheckLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<TemporalCertificateCheck, ClosureRefusal> {
     let requested_carried = Carried::of(request.claim.form());
-    let shape = validate_certificate_shape(certificate, requested_carried, cancel);
+    let shape = validate_certificate_shape(certificate, requested_carried, exec);
     if shape.is_err() {
         return finish(shape);
     }
@@ -137,7 +138,7 @@ pub fn check_state_graph(
     let request = &original;
     let carried = Carried::of(request.claim.form());
     if carried != requested_carried {
-        let shape = validate_certificate_shape(certificate, carried, cancel);
+        let shape = validate_certificate_shape(certificate, carried, exec);
         if shape.is_err() {
             return finish(shape);
         }
@@ -166,7 +167,7 @@ pub fn check_state_graph(
         certificate,
         limits,
         budgets,
-        cancel,
+        exec,
         over: over.as_ref(),
         claim: request.claim,
         predicates: &predicates,
@@ -246,16 +247,16 @@ impl Carried {
 }
 
 /// Stop at the first `Malformed` entry, reading the certificate once: closure
-/// domain and order, then ranks, then counts, polling `cancel` at every
+/// domain and order, then ranks, then counts, polling the execution context at every
 /// closure state. Every entry of the list not `carried` is malformed.
 fn validate_certificate_shape(
     certificate: &StateGraphCertificate,
     carried: Carried,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Step<()> {
     let mut previous: Option<&StateKey> = None;
     for state in &certificate.closure {
-        poll(cancel)?;
+        poll(exec)?;
         let encoded = is_model_state_key(state.as_bytes()).map_err(|_| {
             Halt::Check(Box::new(TemporalCertificateCheck::Stopped(
                 IncompleteCause::ResourceExhausted,
@@ -336,7 +337,7 @@ struct Check<'c, 'a> {
     certificate: &'c StateGraphCertificate,
     limits: &'c ModelCheckLimits,
     budgets: Budgets,
-    cancel: &'c Cancel,
+    exec: &'c Exec<'c>,
     over: Option<&'c ObjectReference>,
     claim: &'c CheckedStateGraphClaim,
     predicates: &'c [PredicateRole],
@@ -344,7 +345,7 @@ struct Check<'c, 'a> {
 
 impl Check<'_, '_> {
     fn poll(&self) -> Step<()> {
-        poll(self.cancel)
+        poll(self.exec)
     }
 
     fn halt(&self, stop: &fsl_eval::simulation::ExpansionStop) -> Halt {
@@ -513,7 +514,7 @@ impl Check<'_, '_> {
         Ok(reached)
     }
 
-    /// Charge one more reached state against `max_states`.
+    /// Refuse one more reached state past `max_states`.
     fn admit(&self, reached: &StateKeyMap<Reached>) -> Step<()> {
         if reached.len() >= self.limits.limits.max_states {
             return Err(stopped(
@@ -655,10 +656,12 @@ mod tests {
         carried: Carried,
         certificate: StateGraphCertificate,
     ) -> Option<(CertificateRule, CertificateLocus)> {
+        let root = crate::exec_fixture::Root::new();
+        let exec = root.exec();
         match finish(validate_certificate_shape(
             &certificate,
             carried,
-            &Cancel::new(),
+            &exec,
         )) {
             Ok(TemporalCertificateCheck::Accepted) => None,
             Ok(TemporalCertificateCheck::Rejected(rejection)) => {
@@ -682,7 +685,7 @@ mod tests {
     }
 
     fn assert_shape_rejection(
-        owner: &mut fsl_foundation::budget::OutputAdmission,
+        _owner: &mut fsl_foundation::budget::OutputAdmission,
         actual: Option<(CertificateRule, CertificateLocus)>,
         expected: Option<(CertificateRule, CertificateLocus)>,
     ) {
@@ -693,12 +696,7 @@ mod tests {
                 match (actual, expected) {
                     (CertificateLocus::ModelKey(actual), CertificateLocus::ModelKey(expected)) => {
                         assert_eq!(
-                            filament_exact::compare_bytes_with_funding(
-                                actual.as_bytes(),
-                                expected.as_bytes(),
-                                &mut |event| owner.admit_value_funding(event)
-                            )
-                            .unwrap(),
+                            actual.as_bytes().cmp(expected.as_bytes()),
                             std::cmp::Ordering::Equal
                         )
                     }

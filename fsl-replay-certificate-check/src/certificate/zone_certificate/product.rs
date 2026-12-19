@@ -38,7 +38,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::certificate::scc::{fair_component_vertices_with_work, ProductGraph};
 use filament_checked::model::temporal::CaptureSite;
 use filament_checked::model::temporal::CheckedTemporalClause;
-use filament_exact::{Integer, Meter, Rational};
+use filament_exact::{Integer, Rational};
 use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity, FairnessKind};
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::automaton::{Atom, AutomatonError, ClockedEdge, Letter, PositionAutomaton, StateId};
@@ -49,7 +49,7 @@ use fsl_eval::temporal::{AtomReading, CaptureReading};
 use ix_trace_rs::implements;
 
 use super::{
-    at_edge, at_node, fault, reject, undecided, AcceptanceSet, CertificateLocus, CertificateRule,
+    at_edge, at_node, fault, reject, undecided, undecided_at, AcceptanceSet, CertificateLocus, CertificateRule,
     Checker, CheckerFault, ComponentReason, Components, FairnessMember, ProductMark, SilentMove,
     Step, Successor, UNDEFINED_POSITION_STATE,
 };
@@ -112,8 +112,8 @@ impl<'c> LiveClaim<'c> {
 fn automaton<T, O>(result: Result<T, AutomatonError>) -> Step<T, O> {
     result.map_err(|error| match error {
         AutomatonError::StateLimit { limit } => super::Halt::Verdict(super::automaton_stop(limit)),
-        AutomatonError::Cancelled(source) => super::Halt::Verdict(
-            super::ZoneCertificateVerdict::Stopped(super::IncompleteCause::Cancelled { source }),
+        AutomatonError::Stopped(record) => super::Halt::Verdict(
+            super::ZoneCertificateVerdict::Stopped(super::IncompleteCause::Stopped(record)),
         ),
         _ => fault(CheckerFault::Automaton),
     })
@@ -232,15 +232,14 @@ impl<O> Checker<'_, '_, O> {
             .instances
             .get(instance)
             .ok_or(fault(CheckerFault::UnreachedNode))?;
-        let limits = self.timed.system().meter_limits();
         let mut letter = Letter::default();
         let when = live.automaton.borrow().when();
         let mut defined = true;
         if let Some(when) = when {
             match live
                 .letters
-                .activation(binding, state, &mut Meter::new(limits))
-                .or_else(undecided)?
+                .activation(binding, state, self.exec)
+                .or_else(|error| undecided_at(self.exec, error))?
             {
                 AtomReading::True => letter = letter.with(when),
                 AtomReading::False => {}
@@ -255,8 +254,8 @@ impl<O> Checker<'_, '_, O> {
         if defined && capturing {
             if let CaptureReading::Undefined { .. } = live
                 .letters
-                .captures(binding, state, &mut Meter::new(limits))
-                .or_else(undecided)?
+                .captures(binding, state, self.exec)
+                .or_else(|error| undecided_at(self.exec, error))?
             {
                 defined = false;
             }
@@ -268,8 +267,8 @@ impl<O> Checker<'_, '_, O> {
             }
             match live
                 .letters
-                .atom(atom, binding, state, &mut Meter::new(limits))
-                .or_else(undecided)?
+                .atom(atom, binding, state, self.exec)
+                .or_else(|error| undecided_at(self.exec, error))?
             {
                 AtomReading::True => {
                     letter =
@@ -358,10 +357,10 @@ impl<O> Checker<'_, '_, O> {
         // The admission instance is read only when the certificate has one.
         let admission = (0..self.certificate.nodes.len()).any(|node| self.admission(node));
         for instance in 0..live.instances.len() + usize::from(admission) {
-            self.charge_live_work(1)?;
+            self.count_live_work(1)?;
             let taken = self.take(instance, live.start.index(), state, true)?;
             for (q, read) in taken {
-                self.charge_live_work(1)?;
+                self.count_live_work(1)?;
                 let mut zero = Zone::zero(self.dim());
                 self.read_at(&mut zero, &read)?;
                 if zero.is_empty() {
@@ -426,13 +425,13 @@ impl<O> Checker<'_, '_, O> {
         let live = self.live()?;
         let mut atoms = Vec::new();
         for step in self.live_steps(state)? {
-            self.charge_live_work(1)?;
+            self.count_live_work(1)?;
             if !live.operations.iter().any(|text| text == step.operation()) {
                 continue;
             }
             for part in self.enabling_parts(&step)? {
                 for constraint in &part {
-                    self.charge_live_work(1)?;
+                    self.count_live_work(1)?;
                     atoms.push((constraint.place() + 1, self.scaled(constraint.bound())?));
                 }
             }
@@ -449,7 +448,7 @@ impl<O> Checker<'_, '_, O> {
             let mut split = Vec::new();
             for (signs, piece) in pieces {
                 for sign in [Sign::Below, Sign::At, Sign::Above] {
-                    self.charge_live_work(1)?;
+                    self.count_live_work(1)?;
                     let mut part = piece.clone();
                     hold(&mut part, atom, sign)?;
                     if !part.is_empty() {
@@ -555,7 +554,7 @@ impl<O> Checker<'_, '_, O> {
     fn live_steps(&self, state: &ModelSimState) -> Step<Vec<GuardedStep>, O> {
         self.timed
             .guarded_steps(state)
-            .map_err(|stop| super::timed_halt(stop, self.cancel, self.timed))
+            .map_err(|stop| super::timed_halt(stop, self.exec))
     }
 
     /// FR-240's product successors of node `node`, at `state` with
@@ -583,13 +582,13 @@ impl<O> Checker<'_, '_, O> {
         let instance = mark.instance;
         if !mark.tail {
             for step in self.live_steps(state)? {
-                self.charge_live_work(1)?;
+                self.count_live_work(1)?;
                 let target = self.invariants(step.post())?;
                 let post_state_key = self.state_key(step.post())?;
                 let tick =
                     self.timed.tick_of(step.operation()) > Rational::from_integer(Integer::zero());
                 for (part, constraints) in step.parts().iter().enumerate() {
-                    self.charge_live_work(1)?;
+                    self.count_live_work(1)?;
                     let mut next = zone.clone();
                     self.constrain(&mut next, constraints)?;
                     if next.is_empty() {
@@ -602,7 +601,7 @@ impl<O> Checker<'_, '_, O> {
                     }
                     let taken = self.take(instance, q, step.post(), false)?;
                     for (target_q, read) in taken {
-                        self.charge_live_work(1)?;
+                        self.count_live_work(1)?;
                         let mut read_zone = next.clone();
                         self.read_at(&mut read_zone, &read)?;
                         if read_zone.is_empty() {
@@ -643,7 +642,7 @@ impl<O> Checker<'_, '_, O> {
             later.up();
             self.constrain(&mut later, &self.invariants(state)?)?;
             for (cell, piece) in self.cells(state, &later)? {
-                self.charge_live_work(1)?;
+                self.count_live_work(1)?;
                 if !next_cell(&own, &cell) {
                     continue;
                 }
@@ -707,7 +706,7 @@ impl<O> Checker<'_, '_, O> {
         if mark.tail || self.idles_at(state)? {
             let taken = self.take(instance, q, state, false)?;
             for (target_q, read) in taken {
-                self.charge_live_work(1)?;
+                self.count_live_work(1)?;
                 let mut read_zone = zone.clone();
                 self.read_at(&mut read_zone, &read)?;
                 if read_zone.is_empty() {
@@ -749,7 +748,7 @@ impl<O> Checker<'_, '_, O> {
             return super::malformed(super::CertificateMember::Components);
         };
         for node in 0..self.certificate.nodes.len() {
-            self.charge_live_work(1)?;
+            self.count_live_work(1)?;
             if self.states[node].is_some()
                 && !self.admission(node)
                 && components.numbering[node].is_none()
@@ -758,7 +757,7 @@ impl<O> Checker<'_, '_, O> {
             }
         }
         for (index, edge) in self.certificate.edges.iter().enumerate() {
-            self.charge_live_work(1)?;
+            self.count_live_work(1)?;
             if self.covers[index].is_none() {
                 continue;
             }
@@ -786,12 +785,12 @@ impl<O> Checker<'_, '_, O> {
         let mut transitions = Vec::<ModelTransition>::new();
         let mut enabled_by_node = vec![Vec::<usize>::new(); count];
         for (node, enabled) in enabled_by_node.iter_mut().enumerate() {
-            self.charge_live_work(1)?;
+            self.count_live_work(1)?;
             if self.states[node].is_none() {
                 continue;
             }
             for step in self.live_steps(self.state(node)?)? {
-                self.charge_live_work(1)?;
+                self.count_live_work(1)?;
                 let transition = step.transition().clone();
                 let index = match transitions.iter().position(|known| known == &transition) {
                     Some(index) => index,
@@ -804,7 +803,7 @@ impl<O> Checker<'_, '_, O> {
                 // the node's zone, as the search reads enabledness.
                 let mut meets = false;
                 for part in self.enabling_parts(&step)? {
-                    self.charge_live_work(1)?;
+                    self.count_live_work(1)?;
                     let mut at = self.certificate.nodes[node].zone.clone();
                     self.constrain(&mut at, &part)?;
                     if !at.is_empty() {
@@ -830,7 +829,7 @@ impl<O> Checker<'_, '_, O> {
             .collect::<Result<_, _>>()
             .map_err(|_| fault(CheckerFault::Graph))?;
         for (index, edge) in self.certificate.edges.iter().enumerate() {
-            self.charge_live_work(1)?;
+            self.count_live_work(1)?;
             if self.covers[index].is_none() || self.admission(edge.from) {
                 continue;
             }
@@ -854,7 +853,7 @@ impl<O> Checker<'_, '_, O> {
         for set in 0..automaton_sets {
             let mut members = Vec::new();
             for (node, vertex) in vertices.iter().enumerate().take(count) {
-                self.charge_live_work(1)?;
+                self.count_live_work(1)?;
                 if self.states[node].is_some()
                     && !self.admission(node)
                     && self.in_set(node, AcceptanceSet::Automaton(set))?
@@ -868,7 +867,7 @@ impl<O> Checker<'_, '_, O> {
         }
         let mut positioned = Vec::new();
         for (node, vertex) in vertices.iter().enumerate().take(count) {
-            self.charge_live_work(1)?;
+            self.count_live_work(1)?;
             if self.states[node].is_some()
                 && !self.admission(node)
                 && self.in_set(node, AcceptanceSet::Position)?
@@ -881,7 +880,7 @@ impl<O> Checker<'_, '_, O> {
             .map_err(|_| fault(CheckerFault::Graph))?;
         let mut constraints = Vec::new();
         for (index, fairness) in live.fairness.iter().enumerate() {
-            self.charge_live_work(u64::try_from(transitions.len()).unwrap_or(u64::MAX).max(1))?;
+            self.count_live_work(u64::try_from(transitions.len()).unwrap_or(u64::MAX).max(1))?;
             let operation = live
                 .operations
                 .get(index)
@@ -918,7 +917,7 @@ impl<O> Checker<'_, '_, O> {
             &within,
             &constraints,
             || self.poll(),
-            |count| self.charge_live_work(count),
+            |count| self.count_live_work(count),
             |_| fault(CheckerFault::Graph),
         )?
         .is_empty();
@@ -955,7 +954,7 @@ impl<O> Checker<'_, '_, O> {
                 continue;
             };
             frame.2 += 1;
-            self.charge_live_work(
+            self.count_live_work(
                 u64::try_from(self.certificate.nodes.len())
                     .unwrap_or(u64::MAX)
                     .max(1),
@@ -976,7 +975,7 @@ impl<O> Checker<'_, '_, O> {
                 .collect();
             let mut inside = Vec::new();
             for &edge in members.iter().flat_map(|&node| &self.leaving[node]) {
-                self.charge_live_work(1)?;
+                self.count_live_work(1)?;
                 if self.covers[edge].is_some() && members.contains(&self.certificate.edges[edge].to)
                 {
                     inside.push(edge);
@@ -1037,7 +1036,7 @@ impl<O> Checker<'_, '_, O> {
             .iter()
             .enumerate()
         {
-            self.charge_live_work(1)?;
+            self.count_live_work(1)?;
             let numbered = number.is_some();
             if !members.contains(&node) {
                 if numbered {
@@ -1054,7 +1053,7 @@ impl<O> Checker<'_, '_, O> {
             }
         }
         for (index, edge) in self.certificate.edges.iter().enumerate() {
-            self.charge_live_work(1)?;
+            self.count_live_work(1)?;
             if self.covers[index].is_none() {
                 continue;
             }
@@ -1124,7 +1123,7 @@ impl<O> Checker<'_, '_, O> {
     /// Whether an edge of `edges` takes `member`.
     fn taken(&self, member: &FairnessMember, edges: &[usize]) -> Step<bool, O> {
         for &edge in edges {
-            self.charge_live_work(1)?;
+            self.count_live_work(1)?;
             if let Some(step) = &self.covered(edge)?.step {
                 if self.names(member, step.transition())? {
                     return Ok(true);
@@ -1147,7 +1146,7 @@ impl<O> Checker<'_, '_, O> {
         self.constrain(&mut zone, &self.invariants(state)?)?;
         let mut steps = Vec::new();
         for step in self.live_steps(state)? {
-            self.charge_live_work(1)?;
+            self.count_live_work(1)?;
             if self.names(member, step.transition())? {
                 steps.push(step);
             }
@@ -1164,7 +1163,7 @@ impl<O> Checker<'_, '_, O> {
             let mut enabled = false;
             for step in &steps {
                 for part in self.enabling_parts(step)? {
-                    self.charge_live_work(1)?;
+                    self.count_live_work(1)?;
                     let mut holds = Zone::universe(zone.dim());
                     self.constrain(&mut holds, &part)?;
                     enabled |= holds.includes(&zone)?;
@@ -1182,7 +1181,7 @@ impl<O> Checker<'_, '_, O> {
         let (steps, zone) = self.member_steps(member, node)?;
         for step in &steps {
             for part in self.enabling_parts(step)? {
-                self.charge_live_work(1)?;
+                self.count_live_work(1)?;
                 let mut at = zone.clone();
                 self.constrain(&mut at, &part)?;
                 if !at.is_empty() {

@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use filament_checked::model::hyper::CheckedHyperClause;
 use filament_checked::model::hyper::HyperForm;
-use filament_exact::{Cancel, ScalarLimits};
+use fsl_foundation::exec::Exec;
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::automaton::PropertyAutomaton;
 use fsl_eval::fairness::{Constraint, EdgeLabel, Identity};
@@ -101,8 +101,6 @@ pub enum ProductClosureCheck {
 pub struct ProductClosureRequest<'a> {
     /// Authenticated checked owner, authored occurrence and original alias inputs.
     pub subject: super::subject::CheckedProductSubject<'a>,
-    /// Original atom and match accounting limits.
-    pub meter: ScalarLimits,
 }
 
 /// The same native input shape used by the HP-1 check entry.
@@ -157,7 +155,6 @@ impl<'a> ProductClosureRequest<'a> {
                 .input
                 .evaluator,
             subjects: &subjects,
-            meter: self.meter,
         })
     }
 }
@@ -165,7 +162,6 @@ impl<'a> ProductClosureRequest<'a> {
 struct RelationOriginals<'c, 'a> {
     evaluator: &'a dyn ModelEvaluator,
     subjects: &'c [ModelSubject<'a>],
-    meter: ScalarLimits,
 }
 
 /// Check HP-1 evidence against the selected checked occurrence.
@@ -177,7 +173,7 @@ pub fn check_model_relation_closure(
     request: &ModelRelationClosureRequest<'_>,
     certificate: &ProductClosureCertificate,
     limits: &ModelCheckLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<ProductClosureCheck, ProductClosureRefusal> {
     let descriptor = admission::relation_descriptor(&request.subject)
         .map_err(|_| ProductClosureRefusal::Input("checked-relation"))?;
@@ -192,9 +188,8 @@ pub fn check_model_relation_closure(
             .input
             .evaluator,
         subjects: &subjects,
-        meter: request.meter,
     };
-    match relation::check(&originals, &descriptor, certificate, limits, cancel) {
+    match relation::check(&originals, &descriptor, certificate, limits, exec) {
         Err(ProductClosureRefusal::Stopped(cause)) => {
             Ok(ProductClosureCheck::Stopped { cause, tuple: None })
         }
@@ -206,7 +201,6 @@ struct HyperOriginals<'c, 'a> {
     clause: &'c CheckedHyperClause,
     evaluator: &'a dyn ModelEvaluator,
     subjects: &'c [ModelSubject<'a>],
-    meter: ScalarLimits,
 }
 
 impl HyperOriginals<'_, '_> {
@@ -224,9 +218,9 @@ pub fn check_package_hyper_closure(
     request: &PackageHyperClosureRequest<'_>,
     certificate: &ProductClosureCertificate,
     limits: &ModelCheckLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<ProductClosureCheck, ProductClosureRefusal> {
-    request.with_hyper(|originals| checked_hyper(originals, certificate, limits, cancel))
+    request.with_hyper(|originals| checked_hyper(originals, certificate, limits, exec))
 }
 
 #[implements("FR-163-AC-1")]
@@ -502,12 +496,12 @@ pub fn check_product_closure(
     request: &ProductClosureRequest<'_>,
     certificate: &ProductClosureCertificate,
     limits: &ModelCheckLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<ProductClosureCheck, ProductClosureRefusal> {
     let result = if certificate.form == HyperForm::StepRelation {
-        check_model_relation_closure(request, certificate, limits, cancel)
+        check_model_relation_closure(request, certificate, limits, exec)
     } else {
-        request.with_hyper(|originals| checked_hyper(originals, certificate, limits, cancel))
+        request.with_hyper(|originals| checked_hyper(originals, certificate, limits, exec))
     };
     match result {
         Err(ProductClosureRefusal::Stopped(cause)) => {
@@ -525,9 +519,9 @@ fn checked_hyper(
     request: &HyperOriginals<'_, '_>,
     certificate: &ProductClosureCertificate,
     limits: &ModelCheckLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<ProductClosureCheck, ProductClosureRefusal> {
-    match check(request, certificate, limits, cancel) {
+    match check(request, certificate, limits, exec) {
         Ok(TemporalCertificateCheck::Accepted) => Ok(ProductClosureCheck::Accepted),
         Ok(TemporalCertificateCheck::Rejected(rejection)) => {
             Ok(ProductClosureCheck::Rejected(rejection))
@@ -555,7 +549,7 @@ fn check(
     request: &HyperOriginals<'_, '_>,
     certificate: &ProductClosureCertificate,
     limits: &ModelCheckLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<TemporalCertificateCheck, ProductClosureRefusal> {
     let clause = request.hyper_clause()?;
     let ProductClosure::Product(closure) = &certificate.closure else {
@@ -679,8 +673,7 @@ fn check(
             group: evaluator_copy,
         }),
         limits: *limits,
-        meter: request.meter,
-        cancel,
+        exec,
     })?;
     if product.start().is_err() {
         return Err(product_stop(&product, request, limits)?);
@@ -710,12 +703,10 @@ fn check(
     let mut undefined = None;
     let mut violating = None;
     while let Some((key, state)) = pending.pop_front() {
-        if cancel.poll() {
-            if let Some(source) = cancel.cause() {
-                return Ok(TemporalCertificateCheck::Stopped(
-                    IncompleteCause::Cancelled { source },
-                ));
-            }
+        if let Err(record) = exec.poll() {
+            return Ok(TemporalCertificateCheck::Stopped(IncompleteCause::Stopped(
+                record,
+            )));
         }
         if retained.len() >= limits.limits.max_states {
             return Ok(stopped(
@@ -785,7 +776,7 @@ fn check(
         &product.automaton(),
     )?;
     if let Some(components) = &certificate.components {
-        let result = check_partition(&checked, components, &constraints, cancel)
+        let result = check_partition(&checked, components, &constraints, exec)
             .map_err(|_| ProductClosureRefusal::Recompute("empty-product"))?;
         if !matches!(result, TemporalCertificateCheck::Accepted) {
             return Ok(result);
@@ -835,8 +826,7 @@ struct ProductBuild<'r, 's> {
     matcher: &'r CheckedStepMatch<'r>,
     copy_swap: Option<CopySwapInputs<'r>>,
     limits: ModelCheckLimits,
-    meter: ScalarLimits,
-    cancel: &'r Cancel,
+    exec: &'r Exec<'r>,
 }
 
 impl<'r, 's> Product<'r, 's> {
@@ -850,8 +840,7 @@ impl<'r, 's> Product<'r, 's> {
             matcher,
             copy_swap,
             limits,
-            meter,
-            cancel,
+            exec,
         } = inputs;
         let result = match clause.form() {
             Some(HyperForm::Universal | HyperForm::SingleExistential) => {
@@ -868,8 +857,7 @@ impl<'r, 's> Product<'r, 's> {
                     letters,
                     matcher: has_universal_match(evaluator_clause).then_some(matcher),
                     max_automaton_states: limits.max_automaton_states,
-                    meter,
-                    cancel,
+                    exec,
                     copy_swap,
                     key_generators: Vec::new(),
                     constraint: None,
@@ -893,8 +881,7 @@ impl<'r, 's> Product<'r, 's> {
                 existential_match: has_existential_match(evaluator_clause).then_some(matcher),
                 max_automaton_states: limits.max_automaton_states,
                 max_witness_set: limits.max_witness_set,
-                meter,
-                cancel,
+                exec,
             })
             .map(Self::Witness),
             Some(HyperForm::ProjectionAligned) => ProjectedProduct::new(ProjectedInputs {
@@ -906,8 +893,7 @@ impl<'r, 's> Product<'r, 's> {
                 letters,
                 matcher: has_universal_match(evaluator_clause).then_some(matcher),
                 max_automaton_states: limits.max_automaton_states,
-                meter,
-                cancel,
+                exec,
             })
             .map(Self::Projected),
             _ => return Err(ProductClosureRefusal::Input("form")),
@@ -920,9 +906,10 @@ impl<'r, 's> Product<'r, 's> {
                     required: None,
                 })
             }
-            fsl_eval::automaton::AutomatonError::Cancelled(source) => {
-                ProductClosureRefusal::Stopped(IncompleteCause::Cancelled { source })
-            }
+            fsl_eval::automaton::AutomatonError::Cancelled(_) => match exec.poll() {
+                Err(record) => ProductClosureRefusal::Stopped(IncompleteCause::Stopped(record)),
+                Ok(()) => ProductClosureRefusal::Recompute("automaton"),
+            },
             _ => ProductClosureRefusal::Recompute("automaton"),
         })
     }
@@ -1005,19 +992,12 @@ fn product_stop(
             HyperProductHalt::WitnessSet(_) => {
                 stopped(ModelCheckLimit::MaxWitnessSet, limits.max_witness_set)
             }
-            HyperProductHalt::Meter(counter) => stopped(
-                ModelCheckLimit::EvaluationMeter { counter },
-                crate::meter_bound(&request.meter, counter),
-            ),
-            HyperProductHalt::Cancelled(source) => {
-                ProductClosureRefusal::Stopped(IncompleteCause::Cancelled { source })
+            HyperProductHalt::Stopped(record) => {
+                ProductClosureRefusal::Stopped(IncompleteCause::Stopped(record))
             }
-            HyperProductHalt::Expansion { component, stop } => match stop.limit {
-                Some(fsl_eval::simulation::ExpansionLimit::EvaluationMeter(counter)) => stopped(
-                    ModelCheckLimit::EvaluationMeter { counter },
-                    crate::meter_bound(&request.meter, counter),
-                ),
-                Some(fsl_eval::simulation::ExpansionLimit::MaxCandidates) => {
+            HyperProductHalt::Expansion { component, stop } => match (stop.stopped.clone(), stop.limit) {
+                (Some(record), _) => ProductClosureRefusal::Stopped(IncompleteCause::Stopped(record)),
+                (None, Some(fsl_eval::simulation::ExpansionLimit::MaxCandidates)) => {
                     let quantifier = clause
                         .quantifiers()
                         .get(component)
@@ -1037,7 +1017,7 @@ fn product_stop(
                         subject.simulation.limits.expansion.max_candidates,
                     )
                 }
-                None => ProductClosureRefusal::Recompute("expansion"),
+                (None, None) => ProductClosureRefusal::Recompute("expansion"),
             },
             HyperProductHalt::ConstraintUndefined(_) => {
                 // Core products apply no selected state constraint. A halt

@@ -670,7 +670,6 @@ fn resolve_graph_only(
             normalization: limits.model,
             observation: Default::default(),
             expansion: ExpansionLimits { max_candidates: 1 },
-            meter: fsl_replay_base::limits::AccountingLimits::default().0,
             emit: limits.package.emit(),
         },
     };
@@ -690,6 +689,8 @@ fn resolve_graph_only(
         },
         ClosureProvision::default(),
     );
+    let root = crate::exec_fixture::Root::new();
+    let exec = root.exec();
     super::reading::over_for_run(
         &simulation,
         &SubjectPackage::Source {
@@ -699,7 +700,7 @@ fn resolve_graph_only(
         &OwnClause::Source(node),
         &claim,
         selections,
-        &filament_exact::Cancel::new(),
+        &exec,
         Some(&provision),
     )
 }

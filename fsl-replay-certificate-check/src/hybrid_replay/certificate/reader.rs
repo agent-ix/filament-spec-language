@@ -3,7 +3,7 @@
 //! contractor, guarded parts and post images, the Picard condition and the
 //! narrowed jump time are the functions FSpec FR-652's checker applies, so a
 //! box a provider writes with them is a box the checker recomputes. One
-//! evaluation of an expression over a box is one unit of the meter the
+//! evaluation of an expression over a box is one visit of the stage the
 //! reader was given.
 
 use filament_exact::{Integer, Rational};
@@ -15,7 +15,7 @@ use super::super::expand::Exp;
 use super::super::flow::{poly_of, Flow};
 use super::super::interval::{Interval, Tri};
 use super::super::poly::Poly;
-use super::super::{HybridReplayMeter, HybridReplayRefusal};
+use super::super::{HybridReplayRefusal, HybridVisits};
 use super::flowpipe::narrowed_over;
 use super::machine::{self, Machine, ModelX, Stop};
 
@@ -25,7 +25,7 @@ pub type HybridBox = Vec<Interval>;
 /// Why a read stopped before it decided.
 #[derive(Debug)]
 pub enum ReadStop {
-    /// The meter the reader was given stopped it.
+    /// The stage bound the reader was given stopped it.
     WorkLimit,
     /// A fault of the checked model.
     Fault(HybridReplayRefusal),
@@ -72,14 +72,14 @@ impl<'g, 'w> ModelReader<'g, 'w> {
     ///
     /// # Errors
     ///
-    /// [`ReadStop`] when the meter stops the expansion or a call cannot be
+    /// [`ReadStop`] when the stage bound stops the expansion or a call cannot be
     /// expanded.
     pub fn new(
         graph: &'g SourceCheckedGraph,
         model: &CheckedHybridModel,
-        meter: &'w mut HybridReplayMeter,
+        visits: &'w HybridVisits<'w, 'w>,
     ) -> Read<Self> {
-        let mut machine = Machine::new(graph, meter);
+        let mut machine = Machine::new(graph, visits);
         let mx = machine.expand_model(model)?;
         Ok(Self { machine, mx })
     }
@@ -119,7 +119,7 @@ impl<'g, 'w> ModelReader<'g, 'w> {
     ///
     /// # Errors
     ///
-    /// [`ReadStop`] when the meter stops the read.
+    /// [`ReadStop`] when the stage bound stops the read.
     pub fn initial_hull(&mut self, entry: usize) -> Read<Option<InitialHull>> {
         let (mode, condition) = &self.mx.initial[entry];
         let invariant = &self.mx.modes[*mode].invariant;
@@ -137,7 +137,7 @@ impl<'g, 'w> ModelReader<'g, 'w> {
     ///
     /// # Errors
     ///
-    /// [`ReadStop`] when the meter stops the read.
+    /// [`ReadStop`] when the stage bound stops the read.
     pub fn satisfies_initial(&mut self, entry: usize, point: &[Rational]) -> Read<bool> {
         let bx: HybridBox = point.iter().cloned().map(Interval::point).collect();
         let (mode, condition) = &self.mx.initial[entry];
@@ -152,7 +152,7 @@ impl<'g, 'w> ModelReader<'g, 'w> {
     ///
     /// # Errors
     ///
-    /// [`ReadStop`] when the meter stops the read.
+    /// [`ReadStop`] when the stage bound stops the read.
     pub fn invariant(&mut self, mode: usize, bx: &HybridBox) -> Read<(Tri, bool)> {
         let (tri, def) = self.machine.reading(&self.mx.modes[mode].invariant, bx)?;
         Ok((tri, def.is_yes()))
@@ -162,7 +162,7 @@ impl<'g, 'w> ModelReader<'g, 'w> {
     ///
     /// # Errors
     ///
-    /// [`ReadStop`] when the meter stops the read.
+    /// [`ReadStop`] when the stage bound stops the read.
     pub fn contract_invariant(&mut self, mode: usize, bx: HybridBox) -> Read<Option<HybridBox>> {
         Ok(self
             .machine
@@ -173,7 +173,7 @@ impl<'g, 'w> ModelReader<'g, 'w> {
     ///
     /// # Errors
     ///
-    /// [`ReadStop`] when the meter stops the read.
+    /// [`ReadStop`] when the stage bound stops the read.
     pub fn rates(&mut self, mode: usize, bx: &HybridBox) -> Read<Vec<Interval>> {
         Ok(self.machine.rates(&self.mx.modes[mode], bx)?)
     }
@@ -184,7 +184,7 @@ impl<'g, 'w> ModelReader<'g, 'w> {
     ///
     /// # Errors
     ///
-    /// [`ReadStop`] when the meter stops the read.
+    /// [`ReadStop`] when the stage bound stops the read.
     pub fn picard_holds(
         &mut self,
         mode: usize,
@@ -200,7 +200,7 @@ impl<'g, 'w> ModelReader<'g, 'w> {
     ///
     /// # Errors
     ///
-    /// [`ReadStop`] when the meter stops the read.
+    /// [`ReadStop`] when the stage bound stops the read.
     pub fn flow_defined(&mut self, mode: usize, ap: &HybridBox) -> Read<bool> {
         let x = &self.mx.modes[mode];
         for exp in x.rates.iter().chain(std::iter::once(&x.invariant)) {
@@ -217,7 +217,7 @@ impl<'g, 'w> ModelReader<'g, 'w> {
     ///
     /// # Errors
     ///
-    /// [`ReadStop`] when the meter stops the read.
+    /// [`ReadStop`] when the stage bound stops the read.
     pub fn rates_strictly_decided(
         &mut self,
         mode: usize,
@@ -237,7 +237,7 @@ impl<'g, 'w> ModelReader<'g, 'w> {
     ///
     /// # Errors
     ///
-    /// [`ReadStop`] when the meter stops the read.
+    /// [`ReadStop`] when the stage bound stops the read.
     pub fn next_box(
         &mut self,
         mode: usize,
@@ -256,7 +256,7 @@ impl<'g, 'w> ModelReader<'g, 'w> {
     ///
     /// # Errors
     ///
-    /// [`ReadStop`] when the meter stops the read.
+    /// [`ReadStop`] when the stage bound stops the read.
     pub fn guard_defined(&mut self, mode: usize, transition: usize, bx: &HybridBox) -> Read<bool> {
         let guard = &self.mx.modes[mode].transitions[transition].guard;
         Ok(self.machine.defined(guard, bx)?.is_yes())
@@ -267,7 +267,7 @@ impl<'g, 'w> ModelReader<'g, 'w> {
     ///
     /// # Errors
     ///
-    /// [`ReadStop`] when the meter stops the read.
+    /// [`ReadStop`] when the stage bound stops the read.
     pub fn guard_reading(&mut self, mode: usize, transition: usize, bx: &HybridBox) -> Read<Tri> {
         let guard = &self.mx.modes[mode].transitions[transition].guard;
         Ok(self.machine.reading(guard, bx)?.0)
@@ -278,7 +278,7 @@ impl<'g, 'w> ModelReader<'g, 'w> {
     ///
     /// # Errors
     ///
-    /// [`ReadStop`] when the meter stops the read.
+    /// [`ReadStop`] when the stage bound stops the read.
     pub fn resets_defined(
         &mut self,
         mode: usize,
@@ -298,7 +298,7 @@ impl<'g, 'w> ModelReader<'g, 'w> {
     ///
     /// # Errors
     ///
-    /// [`ReadStop`] when the meter stops the read.
+    /// [`ReadStop`] when the stage bound stops the read.
     pub fn fire(&mut self, mode: usize, transition: usize, bx: &HybridBox) -> Read<Option<Fired>> {
         let x = &self.mx.modes[mode].transitions[transition];
         let target = &self.mx.modes[x.target].invariant;
@@ -315,7 +315,7 @@ impl<'g, 'w> ModelReader<'g, 'w> {
     ///
     /// # Errors
     ///
-    /// [`ReadStop`] when the meter stops the read.
+    /// [`ReadStop`] when the stage bound stops the read.
     pub fn narrowed_time(
         &mut self,
         mode: usize,
@@ -459,7 +459,7 @@ impl ModelReader<'_, '_> {
     ///
     /// # Errors
     ///
-    /// [`ReadStop`] when the meter stops the read.
+    /// [`ReadStop`] when the stage bound stops the read.
     pub fn reset_point(
         &mut self,
         mode: usize,
@@ -489,7 +489,7 @@ impl ModelReader<'_, '_> {
     ///
     /// # Errors
     ///
-    /// [`ReadStop`] when the meter stops the read.
+    /// [`ReadStop`] when the stage bound stops the read.
     pub fn reset_box(
         &mut self,
         mode: usize,

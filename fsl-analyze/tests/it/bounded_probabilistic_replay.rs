@@ -224,7 +224,8 @@ fn replay(
     cancel: &Cancel,
 ) -> Result<ProbabilityWitnessReplay, ProbabilityWitnessError> {
     let subject = world.checker();
-    subject.replay_witness(&witness.item, witness, limits, cancel)
+    let root = TestRoot::with_cancel(cancel);
+    subject.replay_witness(&witness.item, witness, limits, &root.exec())
 }
 fn mass(world: &World, witness: &ProbabilisticCounterexample) -> Rational {
     match replay(world, witness, &ExactProbLimits::default(), &Cancel::new()).unwrap() {
@@ -512,7 +513,7 @@ fn rekey(world: &World, name: &str, witness: &mut ProbabilisticCounterexample) {
                 .0,
             Some(&monitor.key(control).unwrap()),
             ExactProbLimits::default().document,
-            &Cancel::new(),
+            &TestRoot::new().exec(),
         )
         .unwrap()
     };
@@ -554,8 +555,8 @@ fn cancellation_and_configured_native_limits_never_return_a_token() {
         assert!(matches!(
             replay(&world, &witness, &ExactProbLimits::default(), &cancel),
             Err(ProbabilityWitnessError::Graph(
-                ExactProbabilityGraphError::Cancelled(CancelCause::Requested)
-            ))
+                ExactProbabilityGraphError::Stopped(ref record)
+            )) if record.cause == StopCause::Cancelled
         ));
         let mut limits = ExactProbLimits::default();
         limits.model.limits.max_states = 0;
@@ -605,13 +606,16 @@ fn final_acceptance_cancellation_has_no_truth_or_evidence() {
     for fixture in [model(CLAIMS), health(false)] {
         let world = World::new(&fixture);
         let witness = evidence(&world, "Min");
-        let live = Cancel::new();
-        let _count = live.count_charges();
+        let observed = Arc::new(AtomicU32::new(0));
+        let counter = Arc::clone(&observed);
+        let live = Cancel::observing(move || {
+            counter.fetch_add(1, Ordering::Relaxed);
+        });
         assert!(matches!(
             replay(&world, &witness, &ExactProbLimits::default(), &live),
             Ok(ProbabilityWitnessReplay::Reproduced(_))
         ));
-        let final_poll = live.charges();
+        let final_poll = observed.load(Ordering::Relaxed);
         let slot = Arc::new(OnceLock::<Cancel>::new());
         let weak = Arc::downgrade(&slot);
         let count = Arc::new(AtomicU32::new(0));
@@ -629,8 +633,8 @@ fn final_acceptance_cancellation_has_no_truth_or_evidence() {
         assert!(matches!(
             replay(&world, &witness, &ExactProbLimits::default(), &cancel),
             Err(ProbabilityWitnessError::Graph(
-                fsl_replay::ExactProbabilityGraphError::Cancelled(CancelCause::Requested)
-            ))
+                fsl_replay::ExactProbabilityGraphError::Stopped(ref record)
+            )) if record.cause == StopCause::Cancelled
         ));
         assert_eq!(count.load(Ordering::Relaxed), final_poll);
     }
@@ -928,7 +932,7 @@ fn one_admitted_over_binding_uses_the_actual_s3_parameter_node() {
             &witness.item,
             witness,
             &ExactProbLimits::default(),
-            &Cancel::new()
+            &TestRoot::new().exec()
         ),
         Ok(ProbabilityWitnessReplay::Reproduced(_))
     ));
@@ -970,7 +974,7 @@ fn one_admitted_over_binding_uses_the_actual_s3_parameter_node() {
                 .0,
             Some(&monitor.key(root).unwrap()),
             ExactProbLimits::default().document,
-            &Cancel::new(),
+            &TestRoot::new().exec(),
         )
         .unwrap();
         assert!(matches!(
@@ -978,7 +982,7 @@ fn one_admitted_over_binding_uses_the_actual_s3_parameter_node() {
                 &counterfeit.item,
                 &counterfeit,
                 &ExactProbLimits::default(),
-                &Cancel::new()
+                &TestRoot::new().exec()
             ),
             Err(ProbabilityWitnessError::Refused)
         ));
@@ -1085,7 +1089,7 @@ fn an_unwindowed_atom_claim_replays_exactly_as_eventually_at_horizon_zero() {
             &at_most,
             &witness,
             &ExactProbLimits::default(),
-            &Cancel::new(),
+            &TestRoot::new().exec(),
         );
         assert!(
             matches!(reused, Err(ProbabilityWitnessError::Refused)),
@@ -1156,7 +1160,7 @@ fn check_document(
             &item,
             bytes,
             limits,
-            &Cancel::new(),
+            &TestRoot::new().exec(),
         )
         .unwrap()
 }
@@ -1228,7 +1232,7 @@ fn an_unwindowed_atom_claim_is_proved_exactly_as_eventually_at_horizon_zero() {
                     &ExactProbLimits::default(),
                     fsl_replay::AccountingLimits::default().0,
                 ),
-                &Cancel::new(),
+                &TestRoot::new().exec(),
             )
             .unwrap();
             assert_eq!(

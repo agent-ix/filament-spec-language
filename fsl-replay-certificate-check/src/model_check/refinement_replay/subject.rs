@@ -6,6 +6,7 @@ use crate::refinement::protocol_system::{
 };
 use fsl_eval::simulation::ExpansionLimit;
 use fsl_foundation::budget::Budget;
+use fsl_foundation::exec::Exec;
 use ix_trace_rs::implements;
 
 use crate::certificate::simulation::{
@@ -22,8 +23,8 @@ use fsl_replay_base::refinement::read::vocabulary::{RefinementRead, RefinementWo
 /// subjects. The simulation request is the same plain claim-and-subject
 /// record used by its certificate checker.
 pub struct RefinementReplayRequest<'p, 'r> {
-    /// The original caller cancellation handle for admission and replay.
-    pub cancel: &'r filament_exact::Cancel,
+    /// The route's execution context for admission and replay.
+    pub exec: &'r Exec<'r>,
     /// The checked concrete package, refinement name and initial bindings.
     pub subject: SimulationCertificateRequest<'p>,
     /// The original replay's expansion and model-check ceilings.
@@ -82,7 +83,7 @@ pub(crate) fn with_systems_accounted<R: ReplayCompletion>(
     stopped: impl FnOnce(ReachedLimit) -> R,
     read: impl FnOnce(&dyn RefinementRead, &RefinementSystems<'_>) -> Result<R, ReplayRefusal>,
 ) -> Result<(R, Option<(u64, u64)>), ReplayRefusal> {
-    crate::model_check::replay::poll_cancel(request.cancel)?;
+    crate::model_check::replay::poll_cancel(request.exec)?;
     let declared = find_declared(
         &request.subject.concrete.package,
         &request.subject.refinement,
@@ -94,7 +95,7 @@ pub(crate) fn with_systems_accounted<R: ReplayCompletion>(
                     Box::new(fsl_eval::simulation::model::PendingPackageForm::Preparation(failure)),
                 )))
             },
-            ReplayRefusal::Cancelled,
+            |cause| crate::model_check::replay::cancelled(request.exec, cause),
         )
     })?
     .ok_or_else(|| ReplayRefusal::UnknownRefinement {
@@ -113,7 +114,7 @@ pub(crate) fn with_systems_accounted<R: ReplayCompletion>(
         refinement,
         &concrete,
         abstract_world,
-        request.cancel,
+        request.exec.bounds().cancel(),
         |world| with_world_accounted(request, refinement, &concrete, world, stopped, read),
     )
     .map_err(|refusal| ReplayRefusal::RefinementSubject(Box::new(refusal)))?
@@ -148,14 +149,10 @@ fn with_world_accounted<R: ReplayCompletion>(
         Err(ProtocolSystemsRefusal::Subject(SubjectRefusal::Stopped(stop)))
             if !stop.is_internal_failure() && stop.limit.is_some() =>
         {
-            let reached = match stop.limit {
-                Some(ExpansionLimit::EvaluationMeter(counter)) => ReachedLimit {
-                    limit: ModelCheckLimit::EvaluationMeter { counter },
-                    value: fsl_replay_base::model_check::limits::meter_bound(
-                        &concrete.limits.meter,
-                        counter,
-                    ),
-                },
+            let reached = match &stop.limit {
+                Some(ExpansionLimit::Stopped(record)) => {
+                    return Err(ReplayRefusal::Stopped(record.clone()));
+                }
                 Some(ExpansionLimit::MaxCandidates) => ReachedLimit {
                     limit: ModelCheckLimit::MaxCandidates,
                     value: concrete.limits.expansion.max_candidates,
@@ -183,7 +180,7 @@ fn read_opened<R: ReplayCompletion>(
     mut systems: RefinementSystems<'_>,
     read: impl FnOnce(&dyn RefinementRead, &RefinementSystems<'_>) -> Result<R, ReplayRefusal>,
 ) -> Result<(R, Option<(u64, u64)>), ReplayRefusal> {
-    crate::model_check::replay::poll_cancel(request.cancel)?;
+    crate::model_check::replay::poll_cancel(request.exec)?;
     systems.concrete = systems
         .concrete
         .with_proof_bounds(&request.subject.concrete.proof_bounds);
@@ -209,8 +206,8 @@ fn read_opened<R: ReplayCompletion>(
             })
         })?;
     }
-    systems.concrete.cancel_plan_with(request.cancel);
-    systems.abstract_system.cancel_plan_with(request.cancel);
+    systems.concrete.cancel_plan_with(request.exec.bounds().cancel());
+    systems.abstract_system.cancel_plan_with(request.exec.bounds().cancel());
     for protocol in systems
         .abstract_protocol
         .iter()
@@ -227,14 +224,14 @@ fn read_opened<R: ReplayCompletion>(
     let result = match read(refinement, &systems) {
         Ok(result) => {
             if !result.has_resource_stop() {
-                crate::model_check::replay::poll_cancel(request.cancel)?;
+                crate::model_check::replay::poll_cancel(request.exec)?;
             }
             result
         }
         Err(error) => {
             if error.code() == fsl_foundation::diagnostic::Code::Cancelled {
-                if let Some(cause) = request.cancel.tripped() {
-                    return Err(ReplayRefusal::Cancelled(cause));
+                if let Some(cause) = request.exec.bounds().cancel().tripped() {
+                    return Err(crate::model_check::replay::cancelled(request.exec, cause));
                 }
             }
             return Err(error);
@@ -270,9 +267,9 @@ mod cancellation_tests {
     use super::*;
     use crate::refinement_cas::{cas_refines_counter, World, UNLIMITED};
 
-    fn request<'p, 'r>(world: &'p World, cancel: &'r Cancel) -> RefinementReplayRequest<'p, 'r> {
+    fn request<'p, 'r>(world: &'p World, exec: &'r Exec<'r>) -> RefinementReplayRequest<'p, 'r> {
         RefinementReplayRequest {
-            cancel,
+            exec,
             subject: SimulationCertificateRequest {
                 concrete: crate::certificate::subject::checked_subject(
                     &world.concrete_request(UNLIMITED),
@@ -297,12 +294,14 @@ mod cancellation_tests {
         let world = World::new(&cas_refines_counter());
         for cause in [CancelCause::Requested, CancelCause::Deadline] {
             let cancel = Cancel::new();
-            let request = request(&world, &cancel);
+            let root = crate::exec_fixture::Root::with_cancel(&cancel);
+            let exec = root.exec();
+            let request = request(&world, &exec);
             with_systems(&request, |_| (), |_, _| Ok(())).expect("the live request opens");
             cancel.cancel(cause);
             assert!(matches!(
                 with_systems(&request, |_| (), |_, _| panic!("cancelled admission must not read evidence")),
-                Err(ReplayRefusal::Cancelled(found)) if found == cause
+                Err(ReplayRefusal::Stopped(found)) if found.cause == fsl_foundation::stop_record::StopCause::from(cause)
             ));
             assert_eq!(cancel.tripped(), Some(cause));
         }
@@ -331,7 +330,9 @@ mod cancellation_tests {
             original
                 .set(cancel.clone())
                 .expect("one original caller handle");
-            let request = request(&world, &cancel);
+            let root = crate::exec_fixture::Root::with_cancel(&cancel);
+            let exec = root.exec();
+            let request = request(&world, &exec);
             let result = with_systems(
                 &request,
                 |_| (),
@@ -341,7 +342,7 @@ mod cancellation_tests {
                     Ok(())
                 },
             );
-            assert!(matches!(result, Err(ReplayRefusal::Cancelled(found)) if found == cause));
+            assert!(matches!(result, Err(ReplayRefusal::Stopped(found)) if found.cause == fsl_foundation::stop_record::StopCause::from(cause)));
             assert_eq!(cancel.tripped(), Some(cause));
             assert!(observations.load(Ordering::SeqCst) >= 3);
         }
@@ -367,7 +368,9 @@ mod cancellation_tests {
             original
                 .set(cancel.clone())
                 .expect("one original caller handle");
-            let mut request = request(&world, &cancel);
+            let root = crate::exec_fixture::Root::with_cancel(&cancel);
+            let exec = root.exec();
+            let mut request = request(&world, &exec);
             request.subject.concrete.limits.observation.document_bytes = 0;
             let result = with_systems(
                 &request,
@@ -407,7 +410,9 @@ mod cancellation_tests {
             original
                 .set(cancel.clone())
                 .expect("one original caller handle");
-            let request = request(&world, &cancel);
+            let root = crate::exec_fixture::Root::with_cancel(&cancel);
+            let exec = root.exec();
+            let request = request(&world, &exec);
             let mut after_denial = 0;
             let result = with_systems(
                 &request,
@@ -435,76 +440,6 @@ mod cancellation_tests {
             );
             assert_eq!(cancel.tripped(), Some(cause));
             assert_eq!(observations.load(Ordering::SeqCst), after_denial);
-        }
-    }
-
-    #[test]
-    #[trace("FR-145-AC-6", "FR-145-AC-9")]
-    fn native_completed_work_stop_precedes_a_later_cancellation() {
-        use fsl_eval::simulation::TransitionSystem;
-        let world = World::new(&cas_refines_counter());
-        for cause in [CancelCause::Requested, CancelCause::Deadline] {
-            let original = Arc::new(OnceLock::<Cancel>::new());
-            let denied = Arc::new(std::sync::atomic::AtomicBool::new(false));
-            let observations = Arc::new(AtomicUsize::new(0));
-            let watched = Arc::clone(&original);
-            let denial_observed = Arc::clone(&denied);
-            let observed = Arc::clone(&observations);
-            let cancel = Cancel::observing(move || {
-                observed.fetch_add(1, Ordering::SeqCst);
-                if denial_observed.load(Ordering::SeqCst) {
-                    watched
-                        .get()
-                        .expect("the original caller handle")
-                        .cancel(cause);
-                }
-            });
-            original.set(cancel.clone()).expect("one original handle");
-            let mut request = request(&world, &cancel);
-            request.subject.concrete.limits.meter.work_units = 0;
-            let mut after_denial = None;
-            let result = with_systems(
-                &request,
-                crate::RefinementTraceSettlement::Stopped,
-                |_, systems| {
-                    let initial = systems
-                        .concrete
-                        .try_initial()
-                        .expect("the actual source initial state admits");
-                    let state = initial.first().expect("one initial state");
-                    let stop = match systems.concrete.successors(state) {
-                        Ok(_) => panic!("the original zero-work bound must stop actual expansion"),
-                        Err(stop) => stop,
-                    };
-                    assert_eq!(
-                        stop.limit,
-                        Some(ExpansionLimit::EvaluationMeter(
-                            filament_exact::LimitKind::WorkUnits
-                        ))
-                    );
-                    denied.store(true, Ordering::SeqCst);
-                    assert!(cancel.poll());
-                    after_denial = Some(observations.load(Ordering::SeqCst));
-                    Ok(crate::RefinementTraceSettlement::Stopped(ReachedLimit {
-                        limit: ModelCheckLimit::EvaluationMeter {
-                            counter: filament_exact::LimitKind::WorkUnits,
-                        },
-                        value: request.subject.concrete.limits.meter.work_units,
-                    }))
-                },
-            )
-            .expect("a completed native work stop is not replaced");
-            assert!(matches!(
-                result,
-                crate::RefinementTraceSettlement::Stopped(ReachedLimit {
-                    limit: ModelCheckLimit::EvaluationMeter {
-                        counter: filament_exact::LimitKind::WorkUnits,
-                    },
-                    value: 0
-                })
-            ));
-            assert_eq!(cancel.tripped(), Some(cause));
-            assert_eq!(Some(observations.load(Ordering::SeqCst)), after_denial);
         }
     }
 }

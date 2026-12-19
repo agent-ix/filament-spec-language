@@ -35,9 +35,9 @@ pub(super) fn derive(
     for slot in 0..count {
         let mut bad = BTreeSet::new();
         for (key, node) in &graph.nodes {
-            budget.work(node.frame.live_slots.len().saturating_add(1))?;
+            budget.work()?;
             let bounds = budget.invariants(timed, &node.frame.state)?;
-            budget.work(bounds.len())?;
+            budget.work()?;
             let mut eligible = node.frame.live_slots.contains(&slot)
                 && budget.live(timed, &timed.places()[slot], &node.frame.state)?
                 && bounds.iter().any(|bound| {
@@ -50,17 +50,16 @@ pub(super) fn derive(
             if eligible {
                 let expansion = {
                     let mut admission = ProbabilityKeyAdmission::new(
-                        budget.meter,
+                        budget.exec,
                         budget.storage,
                         budget.limits.storage_bytes,
-                        budget.cancel,
                     );
                     timed
                         .guarded_expansion_with_budget(
                             &node.frame.state,
                             IdentityLimits::default(),
                             &mut admission,
-                            budget.cancel,
+                            budget.exec.bounds().cancel(),
                         )
                         .map_err(|error| admission.refusal(error))?
                         .map_err(reset_long_run::timed_stop)?
@@ -69,7 +68,7 @@ pub(super) fn derive(
                     return Err(reset_long_run::timed_stop(timed.undefined_stop(finding)));
                 }
                 if let Some(finding) = expansion.refused {
-                    return Err(reset_long_run::refused_finding(&finding, budget.cancel));
+                    return Err(reset_long_run::refused_finding(&finding, budget.exec));
                 }
                 // With no operation to take, the tightest bound of every clock
                 // decides where time stops: a strict one is only approached, so
@@ -79,12 +78,7 @@ pub(super) fn derive(
                     eligible = false;
                 }
                 for step in &expansion.steps {
-                    budget.work(
-                        step.resets()
-                            .len()
-                            .saturating_add(step.carries().len())
-                            .saturating_add(1),
-                    )?;
+                    budget.work()?;
                     if !step.task_releases().is_empty()
                         || !budget.live(timed, &timed.places()[slot], step.post())?
                         || step.resets().iter().any(|(target, _)| *target == slot)
@@ -105,13 +99,13 @@ pub(super) fn derive(
         }
         let bad = continuation::predecessors_borrowed_where(graph, bad, |_, _| true, budget)?;
         for (at, key) in graph.nodes.keys().enumerate() {
-            budget.work(1)?;
+            budget.work()?;
             proved[at] |= u8::from(!bad.contains(key));
         }
     }
     let mut facts = BTreeSet::new();
     for (at, (key, node)) in graph.nodes.iter().enumerate() {
-        budget.work(1)?;
+        budget.work()?;
         if proved[at] != 0
             && matches!(
                 node.control,
@@ -140,11 +134,10 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
             super::super::super::source_lock::tests::original_source(
                 bounded,
                 predicate,
-                |timed, original, limits, cancel, meter, storage| {
+                |timed, original, limits, exec, storage| {
                     let mut budget = Budget {
                         limits,
-                        cancel,
-                        meter,
+                        exec,
                         storage,
                     };
                     let grid = grid::reconstruct(timed, original, &mut budget).unwrap();
@@ -205,17 +198,14 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
             .find(|claim| claim.name() == "Upper")
             .unwrap();
         let timed = TimedSystem::for_subject(&system, original.subject()).unwrap();
-        let cancel = filament_exact::Cancel::new();
-        let limits = crate::probability_certificate::document::ProbabilityDocumentLimits::for_exact(
-            &crate::ExactProbLimits::default(),
-            system.meter_limits(),
-        );
-        let mut meter = limits.accounting_meter(&cancel);
+        let root = crate::exec_fixture::Root::new();
+        let exec = root.exec();
+        let limits = crate::probability_certificate::document::ProbabilityDocumentLimits::for_exact(&crate::ExactProbLimits::default());
+
         let mut storage = 0;
         let mut budget = Budget {
             limits,
-            cancel: &cancel,
-            meter: &mut meter,
+            exec: &exec,
             storage: &mut storage,
         };
         let grid = grid::reconstruct(&timed, original, &mut budget).unwrap();
@@ -266,18 +256,15 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
                 .find(|claim| claim.name() == "Upper")
                 .unwrap();
             let timed = TimedSystem::for_subject(&system, original.subject()).unwrap();
-            let cancel = filament_exact::Cancel::new();
+            let root = crate::exec_fixture::Root::new();
+            let exec = root.exec();
             let limits =
-                crate::probability_certificate::document::ProbabilityDocumentLimits::for_exact(
-                    &crate::ExactProbLimits::default(),
-                    system.meter_limits(),
-                );
-            let mut meter = limits.accounting_meter(&cancel);
+                crate::probability_certificate::document::ProbabilityDocumentLimits::for_exact(&crate::ExactProbLimits::default());
+
             let mut storage = 0;
             let mut budget = Budget {
                 limits,
-                cancel: &cancel,
-                meter: &mut meter,
+                exec: &exec,
                 storage: &mut storage,
             };
             let grid = grid::reconstruct(&timed, original, &mut budget).unwrap();

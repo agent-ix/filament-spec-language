@@ -10,11 +10,12 @@ use filament_eval::{
     CallAdmissionFailure, CallAdmissionLocus, CallAdmissionRecord, CallFailure, CheckedClosure,
     Evaluation, LiveContext, Registry, RequestRefusal, SessionLimits, Signature, Transition,
 };
-use filament_exact::{Cancel, Meter, NodeKey, Value, ValueType};
+use filament_exact::{NodeKey, Value, ValueType};
 use filament_semantic_value::admission::AdmissionRecord;
 use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
 use filament_semantic_value::location::ExpressionLocation;
+use fsl_foundation::exec::Exec;
 use fsl_package_base::CheckedPackage;
 use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
@@ -33,8 +34,7 @@ pub(in super::super) fn evaluate(
     expression: &filament_checked::model::expression::ExpressionRecord,
     arguments: Vec<Value>,
     objects: &ObjectEnvironment,
-    meter: &mut Meter,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<Evaluation, CallFailure> {
     if !expression.is_from_graph(package.checked()) {
         return Err(CallFailure::Admission(Box::new(
@@ -71,25 +71,24 @@ pub(in super::super) fn evaluate(
         &arguments,
         objects,
         package.checked().scope().types(),
-        cancel,
+        exec.bounds().cancel(),
     )?;
     // These are the native expression-session bounds of the original entry.
-    // Scalar work continues on the one borrowed finite-replay meter.
-    let mut registry = Registry::new(Closure { package, cancel });
+    // Scalar work continues on the one borrowed route context.
+    let mut registry = Registry::new(Closure { package });
     registry
         .begin_expression(
             expression,
             arguments,
             SessionLimits::default(),
             objects,
-            meter,
+            exec,
         )?
         .run()
 }
 
 struct Closure<'a> {
     package: &'a CheckedPackage,
-    cancel: &'a Cancel,
 }
 
 enum Activation<'a> {
@@ -168,7 +167,7 @@ impl<'a> CheckedClosure for Closure<'a> {
         identity: &NodeKey,
         arguments: &[Value],
         environment: &ObjectEnvironment,
-        _meter: &Meter,
+        exec: &Exec<'_>,
     ) -> Result<(), CallFailure> {
         let graph = self
             .graph(identity)
@@ -183,7 +182,7 @@ impl<'a> CheckedClosure for Closure<'a> {
             arguments,
             environment,
             graph.checked().scope().types(),
-            self.cancel,
+            exec.bounds().cancel(),
         )
     }
 
@@ -226,7 +225,7 @@ impl<'a> CheckedClosure for Closure<'a> {
         _expression: &&CheckedExpression,
         _arguments: &[Value],
         _environment: &ObjectEnvironment,
-        _meter: &Meter,
+        _exec: &Exec<'_>,
     ) -> Result<(), CallFailure> {
         // evaluate already checked graph ownership, typed arity and the actual
         // environment. B2 Begin must not admit them under another ledger.
@@ -263,7 +262,7 @@ impl<'a> CheckedClosure for Closure<'a> {
         delivered: Option<Evaluation>,
         context: &mut LiveContext,
         environment: &ObjectEnvironment,
-        meter: &mut Meter,
+        exec: &Exec<'_>,
     ) -> Result<Transition, InternalFault> {
         if delivered.is_some() {
             return Err(InternalFault::new(
@@ -280,7 +279,7 @@ impl<'a> CheckedClosure for Closure<'a> {
                 expression,
                 arguments,
                 environment,
-                meter,
+                exec,
                 context,
             )
             .map_err(|fault| fault.identity().clone())?,
@@ -296,7 +295,7 @@ impl<'a> CheckedClosure for Closure<'a> {
                     .functions()
                     .function_by_identity(&identity)
                     .ok_or_else(|| InternalFault::new("S6a", "evaluation-callable-unresolved"))?;
-                Driver::function(graph, function, arguments, environment, meter, context)
+                Driver::function(graph, function, arguments, environment, exec, context)
                     .map_err(|fault| fault.identity().clone())?
             }
             Activation::Finished => {

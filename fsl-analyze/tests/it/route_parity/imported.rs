@@ -11,7 +11,7 @@ use fsl_eval::simulation::TransitionSystem;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use serde_json::{json, Value as Json};
 
-use super::{counter, with_package, CounterStarts, ModelDocuments, CONTRACT, UNLIMITED};
+use super::{counter, with_package, CounterStarts, ModelDocuments, CONTRACT};
 
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Expected {
@@ -76,7 +76,7 @@ pub(super) fn check(pre: &[&str], post: &[&str], expected: Expected) {
     );
     let mut documents = ModelDocuments::new(document);
     let start = documents.start("start", &[("c", 0)]);
-    let subject = counter::subject(&source, &documents, vec![start], &["c"], UNLIMITED);
+    let subject = counter::subject(&source, &documents, vec![start], &["c"]);
     let receiver = counter::reference(&source, &documents, "c");
     with_package(&source, &documents, |package| {
         let owned = PackageModelInput::of(

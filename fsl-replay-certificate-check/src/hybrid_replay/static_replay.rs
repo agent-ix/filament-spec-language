@@ -12,7 +12,7 @@ use fsl_semantics::check::{CheckedHybridModel, CompareOp, HybridTerm};
 use super::expand::Expander;
 use super::interval::{compare, Interval, IntervalEvaluator, Tri};
 use super::trace::{before_pointer, jump_pointer, loop_pointer, state_pointer, ExactInterval};
-use super::{HybridReplayMeter, HybridReplayRefusal, HybridTrace, StaticCheck, StaticReplay};
+use super::{HybridReplayRefusal, HybridTrace, HybridVisits, StaticCheck, StaticReplay};
 
 fn intervals(enclosure: &[ExactInterval]) -> Vec<Interval> {
     enclosure
@@ -67,12 +67,12 @@ pub(super) fn replay(
     model: &CheckedHybridModel,
     expander: &mut Expander<'_>,
     trace: &HybridTrace,
-    meter: &mut HybridReplayMeter,
+    visits: &HybridVisits<'_, '_>,
 ) -> Result<StaticReplay, HybridReplayRefusal> {
     let delta = trace.tolerance();
     let mut checker = Checker {
         model,
-        evaluator: IntervalEvaluator::new(expander, delta.clone(), meter),
+        evaluator: IntervalEvaluator::new(expander, delta.clone(), visits),
     };
     let inconsistent =
         |at: JsonPointer, check: StaticCheck| Ok(StaticReplay::Inconsistent { at, check });

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 use super::*;
 use crate::{ExactProbabilityValue, ProbabilityDocumentLimit};
+use crate::exec_fixture::Root;
 use ix_trace_rs::trace;
 
 fn ratio(numerator: i64, denominator: i64) -> Rational {
@@ -48,14 +49,13 @@ fn delay_fraction(horizon: u64, scale: u64) -> WindowQuery {
 
 fn with_arithmetic<T>(f: impl FnOnce(&mut Arithmetic<'_>) -> T) -> T {
     let limits = crate::probability_certificate::document::tests::limits();
-    let cancel = Cancel::new();
-    let mut meter = limits.accounting_meter(&cancel);
+    let root = Root::new();
+    let exec = root.exec();
     let mut storage = 0;
     f(&mut Arithmetic {
         limits,
-        meter: &mut meter,
+        exec: &exec,
         storage: &mut storage,
-        cancel: &cancel,
     })
 }
 
@@ -178,12 +178,13 @@ fn delay_fraction_physical_scalars_use_original_storage_and_cancel() {
         assert_eq!(*work.storage, 0);
     });
     with_arithmetic(|work| {
-        work.cancel.cancel(filament_exact::CancelCause::Deadline);
+        work.exec
+            .bounds()
+            .cancel()
+            .cancel(filament_exact::CancelCause::Deadline);
         assert!(matches!(
             keyed.delay_sums(work),
-            Err(ProbabilityDocumentError::Cancelled(
-                filament_exact::CancelCause::Deadline
-            ))
+            Err(ProbabilityDocumentError::Stopped(_))
         ));
         assert_eq!(*work.storage, 0);
     });
@@ -198,12 +199,13 @@ fn delay_fraction_authenticates_original_clock_free_given_source() {
     let system = world.system();
     let claims = world.package.checked().probabilistic_model().claims();
     let limits = crate::probability_certificate::document::tests::limits();
-    let cancel = Cancel::new();
+    let root = Root::new();
+    let exec = root.exec();
     let mut storage = 0;
     let clock = claims.iter().find(|claim| claim.name() == "Clock").unwrap();
     assert!(fsl_semantics::check::claim_reads_clock(clock));
     assert!(matches!(
-        window_claim(&system, clock, 1, limits, &cancel, &mut storage),
+        window_claim(&system, clock, 1, limits, &exec, &mut storage),
         Err(ProbabilityDocumentError::Unsupported)
     ));
     let huge = claims.iter().find(|claim| claim.name() == "Huge").unwrap();
@@ -211,7 +213,7 @@ fn delay_fraction_authenticates_original_clock_free_given_source() {
     assert!(horizon.numerator().magnitude_bits() > 128);
     let mut oversize_storage = 0;
     assert!(matches!(
-        window_claim(&system, huge, 1, limits, &cancel, &mut oversize_storage),
+        window_claim(&system, huge, 1, limits, &exec, &mut oversize_storage),
         Err(ProbabilityDocumentError::Unsupported)
     ));
     assert_eq!(
@@ -220,7 +222,7 @@ fn delay_fraction_authenticates_original_clock_free_given_source() {
     );
     let data = claims.iter().find(|claim| claim.name() == "Data").unwrap();
     assert!(!fsl_semantics::check::claim_reads_clock(data));
-    let admitted = window_claim(&system, data, 1, limits, &cancel, &mut storage)
+    let admitted = window_claim(&system, data, 1, limits, &exec, &mut storage)
         .unwrap()
         .unwrap();
     let timed = TimedSystem::for_subject(&system, data.subject()).unwrap();
@@ -236,11 +238,11 @@ fn delay_fraction_authenticates_original_clock_free_given_source() {
     let binding = claim_binding(&system, data).unwrap().unwrap().reference;
     let before = admitted
         .watch
-        .read(&system, Some(&binding), initial.discrete(), &cancel)
+        .read(&system, Some(&binding), initial.discrete(), &exec)
         .unwrap();
     let after = admitted
         .watch
-        .read(&system, Some(&binding), delayed.discrete(), &cancel)
+        .read(&system, Some(&binding), delayed.discrete(), &exec)
         .unwrap();
     assert_eq!(before, after);
     let steps = timed.guarded_steps(delayed.discrete()).unwrap();
@@ -251,7 +253,7 @@ fn delay_fraction_authenticates_original_clock_free_given_source() {
         assert_eq!(
             admitted
                 .watch
-                .read(&system, Some(&binding), post, &cancel)
+                .read(&system, Some(&binding), post, &exec)
                 .unwrap(),
             before
         );
@@ -755,6 +757,8 @@ fn graph_of(states: Vec<FixtureState>) -> CheckerGraph {
 #[trace("FR-204-AC-57")]
 #[test]
 fn reset_checker_verifies_shared_choice_extrema_and_proper_ranks() {
+    let root = Root::new();
+    let exec = root.exec();
     let key = |byte: u8| ProbabilityProductKey::from_canonical_bytes(vec![byte]);
     let initial = key(0);
     let row = key(1);
@@ -823,8 +827,7 @@ fn reset_checker_verifies_shared_choice_extrema_and_proper_ranks() {
                 &policies,
                 &ranks,
                 objective,
-                &mut meter(),
-                &Cancel::new(),
+                &exec,
             ))
             .unwrap(),
             Some(value)
@@ -841,6 +844,8 @@ fn reset_checker_verifies_shared_choice_extrema_and_proper_ranks() {
 #[trace("FR-204-AC-57")]
 #[test]
 fn reset_checker_rejects_each_forged_reset_part() {
+    let root = Root::new();
+    let exec = root.exec();
     let key = |byte: u8| ProbabilityProductKey::from_canonical_bytes(vec![byte]);
     let (initial, row, zero_root, one_root) = (key(0), key(1), key(2), key(3));
     let graph = || {
@@ -914,8 +919,7 @@ fn reset_checker_rejects_each_forged_reset_part() {
             &policies,
             &ranks,
             ProbabilityObjective::Minimum,
-            &mut meter(),
-            &Cancel::new(),
+            &exec,
         )
     };
     assert_eq!(
@@ -954,22 +958,20 @@ fn reset_checker_rejects_each_forged_reset_part() {
     ));
 }
 
-fn meter() -> filament_exact::Meter {
-    filament_exact::Meter::new(crate::AccountingLimits::default().0)
-}
-
 /// FR-921-AC-22: a two-state class with no terminal is not absorbing and
 /// the window check refuses it; a leaky self-loop that exits to a
 /// terminal, and a chain, are absorbing.
 #[test]
 #[trace("TC-2490", "FR-921-AC-22")]
 fn checker_refuses_a_graph_that_is_not_absorbing() {
+    let root = Root::new();
+    let exec = root.exec();
     let key = |byte: u8| ProbabilityProductKey::from_canonical_bytes(vec![byte]);
     let closed = graph_of(vec![
         (key(0), None, vec![vec![(key(1), int(1))]]),
         (key(1), None, vec![vec![(key(0), int(1))]]),
     ]);
-    assert!(!(absorbing(&closed, &mut meter(), &Cancel::new())).unwrap());
+    assert!(!(absorbing(&closed, &exec)).unwrap());
     let leaky = graph_of(vec![
         (
             key(0),
@@ -978,7 +980,7 @@ fn checker_refuses_a_graph_that_is_not_absorbing() {
         ),
         (key(1), Some(true), Vec::new()),
     ]);
-    assert!((absorbing(&leaky, &mut meter(), &Cancel::new())).unwrap());
+    assert!((absorbing(&leaky, &exec)).unwrap());
     // A choice that stays in a closed pair keeps its state out, though
     // another choice exits.
     let partly = graph_of(vec![
@@ -990,7 +992,7 @@ fn checker_refuses_a_graph_that_is_not_absorbing() {
         (key(1), None, vec![vec![(key(0), int(1))]]),
         (key(2), Some(false), Vec::new()),
     ]);
-    assert!(!(absorbing(&partly, &mut meter(), &Cancel::new())).unwrap());
+    assert!(!(absorbing(&partly, &exec)).unwrap());
 }
 
 /// FR-921-AC-22: a member of a zero-time end component with no exit is
@@ -999,6 +1001,8 @@ fn checker_refuses_a_graph_that_is_not_absorbing() {
 #[test]
 #[trace("TC-2490", "FR-921-AC-22")]
 fn checker_lock_pre_pass_needs_a_derived_value() {
+    let root = Root::new();
+    let exec = root.exec();
     let locked = crate::digital_probability_product_key(crate::DigitalProductKeyInput {
         binding: None,
         discrete: serde_json::json!([]),
@@ -1039,7 +1043,7 @@ fn checker_lock_pre_pass_needs_a_derived_value() {
             &mut graph(),
             &watch,
             &mut terminals,
-            &Cancel::new(),
+            &exec,
             &mut GraphWork::default(),
         ),
         Err(ProbabilityDocumentError::Unsupported)
@@ -1053,7 +1057,7 @@ fn checker_lock_pre_pass_needs_a_derived_value() {
         &mut rebuilt,
         &watch,
         &mut terminals,
-        &Cancel::new(),
+        &exec,
         &mut GraphWork::default(),
     )
     .expect("the lock is valued");

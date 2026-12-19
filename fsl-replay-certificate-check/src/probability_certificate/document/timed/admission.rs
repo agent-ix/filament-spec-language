@@ -47,7 +47,7 @@ pub(super) fn certificate_route(
     timed: &TimedSystem<'_, '_>,
     claim: &CheckedProbabilisticClaim,
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<TimedProbabilityRoute, ProbabilityDocumentError> {
     let (form, takes_event_maximum) = claimed_form(claim);
     let evaluator_claim = system
@@ -69,7 +69,7 @@ pub(super) fn certificate_route(
                 ..
             }
         ),
-        read_from: position_of(system, timed, claim, cancel)?,
+        read_from: position_of(system, timed, claim, exec)?,
         takes_event_maximum,
         workload_mean_time: workload_mean_time(evaluator_claim),
         workload: matches!(
@@ -77,7 +77,7 @@ pub(super) fn certificate_route(
             filament_checked::model::probabilistic::ProbScheduler::Workload(_)
         ),
     };
-    let lock = || time_lock_reachable(system, timed, limits, cancel);
+    let lock = || time_lock_reachable(system, timed, limits, exec);
     let mut choice = en5_route(conditions, lock)?;
     if matches!(choice, RouteChoice::NotBuilt(RegionCause::Fairness))
         && matches!(claim.form(), ProbForm::MeanTime { .. })
@@ -86,7 +86,7 @@ pub(super) fn certificate_route(
         // this checker's own scan establishes the premises, the claim takes the
         // route of its fairness-free twin.
         if !super::super::reset_long_run::fairness_premises_hold(
-            system, claim, limits, cancel, None,
+            system, claim, limits, exec,
         )? {
             return Err(ProbabilityDocumentError::ObjectiveMismatch);
         }
@@ -154,7 +154,7 @@ fn position_of(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
     claim: &CheckedProbabilisticClaim,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<ReadFrom, ProbabilityDocumentError> {
     if claim.activation().is_each() {
         return Ok(ReadFrom::Later);
@@ -172,12 +172,12 @@ fn position_of(
     };
     let binding = claim_binding(system, claim)?.map(|binding| binding.reference);
     for initial in timed.initial()? {
-        poll(cancel)?;
+        poll(exec)?;
         let readings = system
             .state_predicates_with_cancel(
                 initial.discrete(),
                 &[(&**from, binding.as_ref())],
-                cancel,
+                exec.bounds().cancel(),
             )
             .map_err(|_| ProbabilityDocumentError::Unsupported)?;
         if readings
@@ -593,9 +593,9 @@ fn time_lock_reachable(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<bool, ProbabilityDocumentError> {
-    poll(cancel)?;
+    poll(exec)?;
     // This is a fact of the checked declarations, independent of the
     // producer's product and of the goal or offered numerical rows.
     if timed.timed_model().is_some_and(|model| {
@@ -648,7 +648,7 @@ fn time_lock_reachable(
     let stopped = |_| ProbabilityDocumentError::Unsupported;
     let mut next = 0;
     while let Some((discrete, region)) = states.get(next).cloned() {
-        poll(cancel)?;
+        poll(exec)?;
         let from = next;
         next += 1;
         let values = grid.representative(&region)?;
@@ -702,7 +702,7 @@ fn time_lock_reachable(
     }
     let mut divergent = vec![true; states.len()];
     loop {
-        poll(cancel)?;
+        poll(exec)?;
         let mut kept = vec![false; states.len()];
         let mut queue = VecDeque::new();
         let ticking = edges
@@ -748,9 +748,9 @@ pub(crate) fn timed_certificate_route(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<TimedProbabilityRoute, ProbabilityDocumentError> {
     let timed = TimedSystem::for_subject(system, claim.subject())
         .map_err(|_| ProbabilityDocumentError::Unsupported)?;
-    certificate_route(system, &timed, claim, limits, cancel)
+    certificate_route(system, &timed, claim, limits, exec)
 }

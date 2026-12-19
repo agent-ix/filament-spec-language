@@ -16,7 +16,6 @@ use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{DocumentProvision, DocumentRef, ObservationLimits};
 use serde_json::Value as Json;
 
-use crate::counter::UNLIMITED;
 use crate::hyper_world::{self, Vault};
 
 pub(crate) const DETERMINISTIC: &str =
@@ -86,7 +85,6 @@ pub(crate) fn subjects<'a>(
                     expansion: ExpansionLimits {
                         max_candidates: 1_000_000,
                     },
-                    meter: UNLIMITED,
                     emit: fsl_package::EmitLimits::fixture(),
                 },
             },

@@ -993,7 +993,7 @@ enum Combine {
 
 struct Normalizing<'a, C> {
     query: &'a Query,
-    charge: &'a mut C,
+    admit: &'a mut C,
 }
 
 struct PolynomialFrame<'t> {
@@ -1007,10 +1007,10 @@ fn add_into(
     into: &mut Polynomial,
     from: Polynomial,
     factor: &Integer,
-    charge: &mut impl FnMut(u64) -> bool,
+    admit: &mut impl FnMut(u64) -> bool,
 ) -> Result<(), ()> {
     for (monomial, coefficient) in from {
-        if !charge(1) {
+        if !admit(1) {
             return Err(());
         }
         let coefficient = coefficient.mul(factor);
@@ -1031,18 +1031,18 @@ fn add_into(
 fn multiply(
     result: &Polynomial,
     part: &Polynomial,
-    charge: &mut impl FnMut(u64) -> bool,
+    admit: &mut impl FnMut(u64) -> bool,
 ) -> Result<Polynomial, ()> {
     let mut product = Polynomial::new();
     for (left, a) in result {
         for (right, b) in part {
-            if !charge(1) {
+            if !admit(1) {
                 return Err(());
             }
             let mut monomial = left.clone();
             monomial.extend(right.iter().cloned());
             monomial.sort();
-            if !charge(1) {
+            if !admit(1) {
                 return Err(());
             }
             let coefficient = a.mul(b);
@@ -1067,7 +1067,7 @@ impl<'t, C: FnMut(u64) -> bool> Fold<'t> for Normalizing<'_, C> {
     type Out = Result<Option<Polynomial>, ()>;
 
     fn enter(&mut self, term: &'t Term) -> Entered<PolynomialFrame<'t>, Self::Out> {
-        if !(self.charge)(1) {
+        if !(self.admit)(1) {
             return Entered::Leaf(Err(()));
         }
         match term {
@@ -1119,7 +1119,7 @@ impl<'t, C: FnMut(u64) -> bool> Fold<'t> for Normalizing<'_, C> {
             };
             let combined = match (frame.combine, frame.index) {
                 (Combine::Add, _) => {
-                    add_into(&mut frame.result, part, &Integer::one(), &mut *self.charge)
+                    add_into(&mut frame.result, part, &Integer::one(), &mut *self.admit)
                 }
                 (Combine::Sub, 1) => {
                     frame.result = part;
@@ -1129,9 +1129,9 @@ impl<'t, C: FnMut(u64) -> bool> Fold<'t> for Normalizing<'_, C> {
                     &mut frame.result,
                     part,
                     &Integer::from(-1_i64),
-                    &mut *self.charge,
+                    &mut *self.admit,
                 ),
-                (Combine::Mul, _) => multiply(&frame.result, &part, &mut *self.charge)
+                (Combine::Mul, _) => multiply(&frame.result, &part, &mut *self.admit)
                     .map(|product| frame.result = product),
             };
             if combined.is_err() {
@@ -1157,9 +1157,9 @@ impl<'t, C: FnMut(u64) -> bool> Fold<'t> for Normalizing<'_, C> {
 pub(super) fn polynomial(
     term: &Term,
     query: &Query,
-    charge: &mut impl FnMut(u64) -> bool,
+    admit: &mut impl FnMut(u64) -> bool,
 ) -> Result<Option<Polynomial>, ()> {
-    run(&mut Normalizing { query, charge }, term)
+    run(&mut Normalizing { query, admit }, term)
 }
 
 // ---------------------------------------------------------------------

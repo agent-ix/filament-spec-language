@@ -8,6 +8,7 @@ use filament_semantic_value::fairness::{
     FairnessConstraint, FairnessGranularity, FairnessKind, FairnessOperation,
 };
 use fsl_eval::simulation::model::PackageModelInput;
+use fsl_foundation::exec::Exec;
 use fsl_package_read::bare::BarePackage;
 use fsl_package_read::refinement_view::RefinementView;
 use fsl_replay_base::refinement::package::history::{
@@ -166,6 +167,7 @@ fn source_operation<'a>(
 /// owns the row, including declarations named across the abstract boundary.
 #[implements("FR-143-AC-5")]
 fn package_fairness(
+    exec: &Exec<'_>,
     package: &BarePackage<'_>,
     node: &CheckedNodeId,
     kind: &filament_contract_model::RefinementFairnessKind,
@@ -181,10 +183,18 @@ fn package_fairness(
                 "fairness operation anchor",
             ))?;
     let key = object_key(package, owner)?;
-    let declaring = filament_exact::EffectiveId::new(
-        None,
-        filament_exact::OriginalDeclarationKey::new(key.package, key.node),
-    );
+    let (bounds, storage) = (exec.bounds(), exec.storage().budget());
+    let declaring = filament_exact::OriginalDeclarationKey::construct(
+        key.package,
+        key.node,
+        bounds,
+        storage,
+    )
+    .and_then(|original| filament_exact::EffectiveId::construct(None, original, bounds, storage))
+    .map_err(|stop| match exec.stop_record(stop) {
+        Ok(record) => PackageRefinementRefusal::Stopped(record),
+        Err(_) => PackageRefinementRefusal::Unsupported("fairness operation identity"),
+    })?;
     Ok(FairnessConstraint::new(
         match kind {
             Kind::Weak => FairnessKind::Weak,
@@ -300,6 +310,7 @@ pub fn read_package_refinement<'a>(
     package: &BarePackage<'_>,
     input: &'a PackageModelInput<'_>,
     open_arguments: OpenArgumentRows,
+    exec: &Exec<'_>,
 ) -> Result<PackageRefinement<'a>, PackageRefinementRefusal> {
     let unsupported = |fact| PackageRefinementRefusal::Unsupported(fact);
     let region = view
@@ -557,14 +568,14 @@ pub fn read_package_refinement<'a>(
     let concrete_fairness = view
         .assume()
         .iter()
-        .map(|row| package_fairness(package, &row.operation, &row.kind, &row.granularity))
+        .map(|row| package_fairness(exec, package, &row.operation, &row.kind, &row.granularity))
         .collect::<Result<Vec<_>, _>>()?;
     let abstract_fairness = view
         .ensure()
         .iter()
         .map(|row| {
             let (owner, node) = selected(package, &row.operation)?;
-            package_fairness(owner, node, &row.kind, &row.granularity)
+            package_fairness(exec, owner, node, &row.kind, &row.granularity)
         })
         .collect::<Result<Vec<_>, _>>()?;
     Ok(PackageRefinement {
@@ -602,7 +613,7 @@ mod tests {
     #[test]
     #[trace("FR-630-AC-13", "FSpec-FR-425-AC-1")]
     fn package_protocol_rows_open_the_admitted_protocol_with_original_internal_classes() {
-        use crate::refinement_cas::{key, Variant, World, SPEC, UNLIMITED};
+        use crate::refinement_cas::{key, Variant, World, SPEC};
         use fsl_semantics::model::accounting::ModelNormalizationLimits;
         let source = r#"profile p = "filament.protocol.finite-global/v1";
 protocol Twice using p over (c: Spec::Counter) on origin {
@@ -706,12 +717,13 @@ step Impl::Counter::retryB -> stutter;
         let foreign_view =
             fsl_package_read::analysis_view::AnalysisView::refinement(&foreign_bare, &node.node_id)
                 .expect("same node ordinal and nominal refinement in the separate owner");
-        let cancel = filament_exact::Cancel::new();
+        let root = crate::exec_fixture::Root::new();
+        let exec = root.exec();
         for views in [&[][..], std::slice::from_ref(&foreign_view)] {
             assert!(
                 matches!(PackageModelInput::of_protocol_refinements_cancellable(
                 &bare, views, world.package_provision(), ModelNormalizationLimits::default(),
-                &cancel, &mut budget,
+                exec.bounds().cancel(), &mut budget,
             ), Err(fsl_eval::simulation::model::PendingPackageForm::Form {
                 form: fsl_package_read::model_input_form::UnreadModelForm::State, node,
             }) if node == unread_transition),
@@ -723,7 +735,7 @@ step Impl::Counter::retryB -> stutter;
             &[view],
             world.package_provision(),
             ModelNormalizationLimits::default(),
-            &cancel,
+            exec.bounds().cancel(),
             &mut budget,
         )
         .expect("the original selected protocol refinement covers its model derivatives");
@@ -749,7 +761,7 @@ step Impl::Counter::retryB -> stutter;
             view.class_catalog().is_some(),
             "the admitted class correspondence is retained"
         );
-        let refinement = read_package_refinement(view, &bare, &input, OpenArgumentRows::Refuse)
+        let refinement = read_package_refinement(view, &bare, &input, OpenArgumentRows::Refuse, &exec)
             .expect("the package rows read without a source refinement substitute");
         assert_eq!(
             refinement.abstract_internal_names().collect::<Vec<_>>(),
@@ -766,7 +778,7 @@ step Impl::Counter::retryB -> stutter;
                 .map(|row| row.source_class.as_ref())
                 .collect::<Vec<_>>()
         );
-        let mut concrete = world.concrete_request(UNLIMITED);
+        let mut concrete = world.concrete_request();
         concrete.input = input.input();
         super::super::subject::with_protocol_systems_with_initial_limit(
             &refinement,

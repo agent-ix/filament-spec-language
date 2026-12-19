@@ -23,30 +23,25 @@
 //! read shifted by each difference of the window offsets, so the projection
 //! holds their resultants.
 //!
-//! Work accounting: the meter is charged before every pass of the fixpoint,
-//! every sample of `tau`, every re-evaluation of a segment's atoms at a
-//! sample, every cell of an atom read bivariately, every capture read, every
-//! root isolation of a projected polynomial, every period of the past-reach
-//! ceiling, and at an algebraic activation instant every capture read and
-//! every evaluation of the atoms at an instant. A step that does arithmetic
-//! on polynomials is charged by the size of its operands (per coefficient the
-//! square of its words, 200 to the unit, each step at least one: a rational
-//! product costs the product of its operands' words, so a unit is about
-//! the same time on every path): the resultant with `tau`'s polynomial
+//! Stage bound: a visit of the hybrid stage is taken before every pass of
+//! the fixpoint, every sample of `tau`, every re-evaluation of a segment's
+//! atoms at a sample, every cell of an atom read bivariately, every capture
+//! read, every root isolation of a projected polynomial, every period of the
+//! past-reach ceiling, and at an algebraic activation instant every capture
+//! read and every evaluation of the atoms at an instant. A step that builds
+//! larger polynomials is also admitted against the integer-bit value limit
+//! before it runs: the resultant with `tau`'s polynomial
 //! ([`super::super::poly2::eliminate`]) and the subresultants of
 //! [`super::super::poly2::projection`] by the determinant of each evaluation
 //! point and the interpolation, and every sign at `tau` (see
 //! [`super::super::section::Section`]) down to each bisection of `tau`'s
-//! isolating interval. A root isolation ([`Poly::roots_in_by`]) is charged
-//! for its square-free part and Sturm sequence, whose coefficients grow with
-//! the square of the degree, and for the evaluation of the sequence at both
-//! ends of every interval it splits; comparing two algebraic cuts is charged
-//! by the gcd of their polynomials, once per cut already held for each new
-//! one and for the sort of every pass. The curve an instant of no value moves
-//! along is charged by its polynomial's size, each isolation of its roots at
-//! the activation instant and at every separator, the resultant that
-//! isolates its limit, and every refinement of that limit's interval and
-//! test of it for a rational.
+//! isolating interval. A root isolation ([`Poly::roots_in_by`]) visits for
+//! its square-free part and Sturm sequence and for each interval it splits;
+//! comparing two algebraic cuts is one visit for each new cut. The curve an
+//! instant of no value moves along, each isolation of its roots at the
+//! activation instant and at every separator, the resultant that isolates its
+//! limit, and every refinement of that limit's interval and test of it for a
+//! rational are each visited.
 use fsl_replay_base::hybrid_replay::real::ExactRealExt as _;
 use std::cmp::Ordering;
 
@@ -60,12 +55,12 @@ use super::super::eval::{
 use super::super::expand::{result_kind, Exp, ResultKind};
 use super::super::interval::Tri;
 use super::super::poly::Poly;
-use super::super::poly2::{eliminate, projection, stationary, Poly2};
+use super::super::poly2::{eliminate, poly_bits, projection, stationary, Poly2};
 use super::super::real::ExactReal;
 use super::super::section::{Sample, Section};
 use super::super::signal::{partition, Span, Timeline};
 use super::super::trace::zero;
-use super::super::{ExactGap, ExpressionSite, HybridReplayMeter, HybridReplayRefusal};
+use super::super::{ExactGap, ExpressionSite, HybridReplayRefusal, HybridVisits};
 use super::{
     Claim, ClaimSegment, ExpressionLocus, Formula, Period, Record, Records, UndefinedCause,
 };
@@ -124,12 +119,12 @@ struct Atoms<'a, 'u, 'm> {
 }
 
 impl Evaluate for Atoms<'_, '_, '_> {
-    fn charge(&mut self, work: u64) -> Result<(), HybridReplayRefusal> {
-        self.section.charge_by(work)
+    fn visit(&mut self) -> Result<(), HybridReplayRefusal> {
+        self.section.visit()
     }
 
     fn at(&mut self, at: &ExactReal) -> Result<(Vec<Ev>, Vec<Poly>), HybridReplayRefusal> {
-        self.section.charge()?;
+        self.section.visit()?;
         let sample = Sample::of(at);
         let probe = SectionAt {
             section: self.section,
@@ -156,7 +151,7 @@ impl Evaluate for Atoms<'_, '_, '_> {
                 None => {
                     let section = self.section;
                     let eliminated = if decision.degree().is_some_and(|degree| degree > 0) {
-                        section.charge_by(decision.size().saturating_mul(self.minimal.size()))?;
+                        section.grow(decision.bits().saturating_add(poly_bits(self.minimal)))?;
                         // `tau`'s polynomial is square-free, not irreducible:
                         // a factor it shares with every coefficient of the
                         // decision makes the resultant vanish. If `tau` is a
@@ -171,7 +166,7 @@ impl Evaluate for Atoms<'_, '_, '_> {
                         if shared.degree().is_some_and(|degree| degree > 0) {
                             if self
                                 .tau
-                                .sign_with(&shared, &mut |work| section.charge_by(work))?
+                                .sign_with(&shared, &mut |_| section.visit())?
                                 == Ordering::Equal
                             {
                                 Poly::zero()
@@ -179,11 +174,11 @@ impl Evaluate for Atoms<'_, '_, '_> {
                                 eliminate(
                                     &self.minimal.exact_div(&shared),
                                     &decision,
-                                    &mut |work| section.charge_by(work),
+                                    &mut |bits| section.grow(bits),
                                 )?
                             }
                         } else {
-                            eliminate(self.minimal, &decision, &mut |work| section.charge_by(work))?
+                            eliminate(self.minimal, &decision, &mut |bits| section.grow(bits))?
                         }
                     } else {
                         Poly::zero()
@@ -246,11 +241,11 @@ fn bound(upper: Option<&Rational>, lower: &Rational, period: &Rational) -> Ratio
 
 /// The last activation instant of a lasso replay decides: `onset` plus
 /// `1 + ceil(R / P)` periods, `R` the past reach and `P` the period. The
-/// ceiling is taken one charged period at a time.
+/// ceiling is taken one visited period at a time.
 pub(super) fn decided_until(
     formula: &Formula,
     period: &Period,
-    meter: &mut HybridReplayMeter,
+    visits: &HybridVisits<'_, '_>,
 ) -> Result<Rational, HybridReplayRefusal> {
     if period.period <= zero() {
         return Ok(period.onset.clone());
@@ -259,7 +254,7 @@ pub(super) fn decided_until(
     let mut covered = zero();
     let mut periods = one();
     while covered < reach {
-        meter.charge()?;
+        visits.visit()?;
         covered = covered.add(&period.period);
         periods = periods.add(&one());
     }
@@ -325,22 +320,6 @@ struct Outcome {
 /// One cell of a dwell's activation instants: the instant `low` when
 /// `point`, else the open interval `(low, high)`.
 type Cell = (ExactReal, ExactReal, bool);
-
-/// The work of comparing `root` with every one of `others`: two algebraic
-/// numbers are told apart by the gcd of their polynomials and bisection.
-fn comparison_work(root: &ExactReal, others: &[ExactReal]) -> u64 {
-    let ExactReal::Root(root) = root else {
-        return 1;
-    };
-    let own = Poly::new(root.coefficients().to_vec());
-    others
-        .iter()
-        .map(|other| match other {
-            ExactReal::Root(other) => own.gcd_work(&Poly::new(other.coefficients().to_vec())),
-            ExactReal::Rational(_) => 1,
-        })
-        .fold(1, u64::saturating_add)
-}
 
 /// What placing an expression with no value over a cell settles.
 enum Over {
@@ -474,7 +453,7 @@ impl<'a, 'c> Decider<'a, 'c> {
         tau: &Rational,
         state: &[Poly],
         captures: Option<&[Constant]>,
-        meter: &mut HybridReplayMeter,
+        visits: &HybridVisits<'_, '_>,
     ) -> Result<(Vec<Poly>, Vec<Poly2>), HybridReplayRefusal> {
         let mut read: Vec<Poly2> = Vec::new();
         let activation: Vec<Poly2> = segment
@@ -494,7 +473,7 @@ impl<'a, 'c> Decider<'a, 'c> {
             eval_in::<Bi, _>(guard, &env, &here, &mut read)?;
         }
         for (index, capture) in self.captures.iter().enumerate() {
-            meter.charge()?;
+            visits.visit()?;
             let Ev::Number(value) = eval_in::<Bi, _>(capture, &env, &here, &mut read)? else {
                 continue;
             };
@@ -515,7 +494,7 @@ impl<'a, 'c> Decider<'a, 'c> {
         }
         if let Some(captures) = captures {
             for k in self.segments {
-                meter.charge()?;
+                visits.visit()?;
                 let found = cells(
                     &self.claim.atoms,
                     &Env {
@@ -539,12 +518,7 @@ impl<'a, 'c> Decider<'a, 'c> {
                     } else {
                         cell.low.between(&cell.high).into()
                     };
-                    // Each atom's polynomials are signed at `t`, the work of
-                    // which grows with its size.
-                    meter.charge_by(
-                        t.size()
-                            .saturating_mul(u64::try_from(self.atoms.len()).unwrap_or(u64::MAX)),
-                    )?;
+                    visits.visit()?;
                     let at = Instant { tau, t: &t };
                     for atom in &self.atoms {
                         eval_in::<Bi, _>(atom, &env, &at, &mut read)?;
@@ -552,7 +526,7 @@ impl<'a, 'c> Decider<'a, 'c> {
                 }
             }
         }
-        self.project(read, &mut |work| meter.charge_by(work))
+        self.project(read, &mut |bits| visits.grow(bits))
     }
 
     /// The projection onto `tau` of `read` and the lines, with the shifted
@@ -560,7 +534,7 @@ impl<'a, 'c> Decider<'a, 'c> {
     fn project(
         &self,
         read: Vec<Poly2>,
-        charge: &mut dyn FnMut(u64) -> Result<(), HybridReplayRefusal>,
+        grow: &mut dyn FnMut(u64) -> Result<(), HybridReplayRefusal>,
     ) -> Result<(Vec<Poly>, Vec<Poly2>), HybridReplayRefusal> {
         let mut set = self.lines.clone();
         let mut fresh: Vec<Poly2> = Vec::new();
@@ -587,7 +561,7 @@ impl<'a, 'c> Decider<'a, 'c> {
                 set.push(poly);
             }
         }
-        Ok((projection(&set, charge)?, held))
+        Ok((projection(&set, grow)?, held))
     }
 
     /// The obligation activated at `tau` in `segment` (position `j`), its
@@ -598,7 +572,7 @@ impl<'a, 'c> Decider<'a, 'c> {
         j: usize,
         segment: &ClaimSegment,
         tau: &Rational,
-        meter: &mut HybridReplayMeter,
+        visits: &HybridVisits<'_, '_>,
     ) -> Result<(Outcome, Vec<Poly>, Vec<Poly2>), HybridReplayRefusal> {
         let at: ExactReal = tau.clone().into();
         let state: Vec<Poly> = segment
@@ -637,7 +611,7 @@ impl<'a, 'c> Decider<'a, 'c> {
             captures = self.claim.captures(&here, &state, &mut records)?;
             if let Some(captures) = &captures {
                 for _ in self.segments {
-                    meter.charge()?;
+                    visits.visit()?;
                 }
                 let signal = self.claim.formula_signal(
                     self.timeline,
@@ -649,7 +623,7 @@ impl<'a, 'c> Decider<'a, 'c> {
                 value = guard.not().or(Timeline::value(&signal, j, &at));
             }
         }
-        let (bounds, read) = self.reads(segment, tau, &state, captures.as_deref(), meter)?;
+        let (bounds, read) = self.reads(segment, tau, &state, captures.as_deref(), visits)?;
         Ok((
             Outcome {
                 value,
@@ -672,14 +646,14 @@ impl<'a, 'c> Decider<'a, 'c> {
         j: usize,
         segment: &ClaimSegment,
         tau: &ExactReal,
-        meter: &mut HybridReplayMeter,
+        visits: &HybridVisits<'_, '_>,
     ) -> Result<(Outcome, Vec<Poly>, Vec<Poly2>), HybridReplayRefusal> {
         let root = match tau {
-            ExactReal::Rational(tau) => return self.at(j, segment, tau, meter),
+            ExactReal::Rational(tau) => return self.at(j, segment, tau, visits),
             ExactReal::Root(root) => root,
         };
         let minimal = Poly::new(root.coefficients().to_vec());
-        let section = Section::new(tau, meter);
+        let section = Section::new(tau, visits);
         let activation: Vec<Poly2> = segment
             .values
             .iter()
@@ -731,7 +705,7 @@ impl<'a, 'c> Decider<'a, 'c> {
         if guard != Tri::False {
             let mut valid = true;
             for (capture, exp) in self.captures.iter().enumerate() {
-                section.charge()?;
+                section.visit()?;
                 let site = ExpressionSite::Capture { capture };
                 let found = eval_in::<Bi, _>(exp, &env, &probe, &mut read)?;
                 if let Some(refusal) = section.take_failure() {
@@ -792,7 +766,7 @@ impl<'a, 'c> Decider<'a, 'c> {
             }
             if valid {
                 for _ in self.segments {
-                    section.charge()?;
+                    section.visit()?;
                 }
                 let signal = self.claim.formula_signal_over(
                     self.timeline,
@@ -827,7 +801,7 @@ impl<'a, 'c> Decider<'a, 'c> {
                 value = guard.not().or(Timeline::value(&signal, j, tau));
             }
         }
-        let (bounds, held) = self.project(read, &mut |work| section.charge_by(work))?;
+        let (bounds, held) = self.project(read, &mut |bits| section.grow(bits))?;
         Ok((
             Outcome {
                 value,
@@ -861,7 +835,7 @@ impl<'a, 'c> Decider<'a, 'c> {
         read: &[Poly2],
         segment: &ClaimSegment,
         requested: &[Poly],
-        meter: &mut HybridReplayMeter,
+        visits: &HybridVisits<'_, '_>,
     ) -> Result<Over, HybridReplayRefusal> {
         let Some(mut record) = record else {
             return Ok(Over::Record(None));
@@ -885,7 +859,7 @@ impl<'a, 'c> Decider<'a, 'c> {
         }
         let mut curved: Option<&Poly2> = None;
         for poly in read {
-            meter.charge_by(poly.size().saturating_mul(time.size()))?;
+            visits.grow(poly.bits())?;
             if (Instant { tau, t: &time }).sign(poly) != Ordering::Equal {
                 continue;
             }
@@ -906,7 +880,7 @@ impl<'a, 'c> Decider<'a, 'c> {
                         .map(|c| c.coefficients().get(power).cloned().unwrap_or_else(zero))
                         .collect(),
                 );
-                if time.sign_with(&part, &mut |work| meter.charge_by(work))? != Ordering::Equal {
+                if time.sign_with(&part, &mut |_| visits.visit())? != Ordering::Equal {
                     stationary = false;
                     break;
                 }
@@ -943,7 +917,7 @@ impl<'a, 'c> Decider<'a, 'c> {
         let Some(poly) = curved else {
             return Err(ExactGap::IllKindedTerm.into());
         };
-        self.curve(record, cell, tau, poly, requested, meter)
+        self.curve(record, cell, tau, poly, requested, visits)
     }
 
     /// `record`, an expression with no value at an instant that moves with
@@ -968,23 +942,23 @@ impl<'a, 'c> Decider<'a, 'c> {
         tau: &Rational,
         poly: &Poly2,
         requested: &[Poly],
-        meter: &mut HybridReplayMeter,
+        visits: &HybridVisits<'_, '_>,
     ) -> Result<Over, HybridReplayRefusal> {
-        meter.charge_by(poly.size().saturating_mul(poly.size()))?;
+        visits.grow(poly.bits().saturating_mul(2))?;
         let g = poly.primitive_t().without_vertical_factors().squarefree_x();
-        let critical = stationary(&g, &mut |work| meter.charge_by(work))?;
+        let critical = stationary(&g, &mut |bits| visits.grow(bits))?;
         if critical.degree().is_some_and(|degree| degree > 0) && !requested.contains(&critical) {
             return Ok(Over::Cuts(vec![critical]));
         }
         let rank = {
             let here = g.at_t(tau);
-            here.real_roots_by(&mut |work| meter.charge_by(work))?
+            here.real_roots_by(&mut |_| visits.visit())?
                 .iter()
                 .filter(|root| **root < record.time)
                 .count()
         };
-        let start = self.limit(&g, &cell.0, true, cell, rank, meter)?;
-        let end = self.limit(&g, &cell.1, false, cell, rank, meter)?;
+        let start = self.limit(&g, &cell.0, true, cell, rank, visits)?;
+        let end = self.limit(&g, &cell.1, false, cell, rank, visits)?;
         record.time = start.min(end);
         record.open = true;
         Ok(Over::Record(Some(Box::new(record))))
@@ -999,13 +973,13 @@ impl<'a, 'c> Decider<'a, 'c> {
         above: bool,
         cell: &Cell,
         rank: usize,
-        meter: &mut HybridReplayMeter,
+        visits: &HybridVisits<'_, '_>,
     ) -> Result<ExactReal, HybridReplayRefusal> {
         let minimal = match end {
             ExactReal::Rational(q) => Poly::new(vec![q.neg(), one()]),
             ExactReal::Root(root) => Poly::new(root.coefficients().to_vec()),
         };
-        let section = Section::new(end, meter);
+        let section = Section::new(end, visits);
         let roots = section.roots(g)?;
         let separators = section.separators(&roots)?;
         let (floor, ceiling) = (floor_bound(&cell.0), ceiling_bound(&cell.1));
@@ -1019,7 +993,7 @@ impl<'a, 'c> Decider<'a, 'c> {
         for separator in &separators {
             for crossing in g
                 .at_x(separator)
-                .roots_in_by(&floor, &ceiling, &mut |work| section.charge_by(work))?
+                .roots_in_by(&floor, &ceiling, &mut |_| section.visit())?
             {
                 let nearer = if above {
                     crossing > *end && crossing < bound
@@ -1038,7 +1012,7 @@ impl<'a, 'c> Decider<'a, 'c> {
         };
         let at = g.at_t(&near);
         let branch = at
-            .real_roots_by(&mut |work| section.charge_by(work))?
+            .real_roots_by(&mut |_| section.visit())?
             .into_iter()
             .nth(rank);
         let (Some(branch), false) = (branch, roots.is_empty()) else {
@@ -1051,7 +1025,7 @@ impl<'a, 'c> Decider<'a, 'c> {
         else {
             return Err(ExactGap::IllKindedTerm.into());
         };
-        let eliminated = eliminate(&minimal, g, &mut |work| section.charge_by(work))?;
+        let eliminated = eliminate(&minimal, g, &mut |bits| section.grow(bits))?;
         section.real_root(&roots[gap], &eliminated)
     }
 
@@ -1062,20 +1036,14 @@ impl<'a, 'c> Decider<'a, 'c> {
         j: usize,
         segment: &ClaimSegment,
         span: &Span,
-        meter: &mut HybridReplayMeter,
+        visits: &HybridVisits<'_, '_>,
     ) -> Result<Vec<(Cell, Outcome)>, HybridReplayRefusal> {
         let mut cuts: Vec<ExactReal> = Vec::new();
         let mut requested: Vec<Poly> = Vec::new();
         let mut done: Vec<(Cell, Outcome, Reading)> = Vec::new();
         let (floor, ceiling) = (floor_bound(&span.low), ceiling_bound(&span.high));
         loop {
-            meter.charge()?;
-            // Sorting the cuts compares each with about log-many others.
-            let sorting = cuts
-                .iter()
-                .map(|cut| comparison_work(cut, &cuts))
-                .fold(0, u64::saturating_add);
-            meter.charge_by(sorting)?;
+            visits.visit()?;
             let mut results = Vec::new();
             let mut grew = false;
             for cell in partition(span, cuts.clone()) {
@@ -1089,18 +1057,18 @@ impl<'a, 'c> Decider<'a, 'c> {
                 } else {
                     cell.0.between(&cell.1).into()
                 };
-                meter.charge()?;
+                visits.visit()?;
                 let (outcome, bounds, read) = match &tau {
-                    ExactReal::Rational(tau) => self.at(j, segment, tau, meter)?,
-                    ExactReal::Root(_) => self.at_algebraic(j, segment, &tau, meter)?,
+                    ExactReal::Rational(tau) => self.at(j, segment, tau, visits)?,
+                    ExactReal::Root(_) => self.at_algebraic(j, segment, &tau, visits)?,
                 };
                 for poly in bounds {
-                    meter.charge()?;
+                    visits.visit()?;
                     let found =
-                        poly.roots_in_by(&floor, &ceiling, &mut |work| meter.charge_by(work))?;
+                        poly.roots_in_by(&floor, &ceiling, &mut |_| visits.visit())?;
                     for root in found {
                         if root > span.low && root < span.high {
-                            meter.charge_by(comparison_work(&root, &cuts))?;
+                            visits.visit()?;
                             if !cuts.contains(&root) {
                                 cuts.push(root);
                                 grew = true;
@@ -1129,20 +1097,20 @@ impl<'a, 'c> Decider<'a, 'c> {
                             &read,
                             segment,
                             &requested,
-                            meter,
+                            visits,
                         )? {
                             Over::Record(record) => outcome.record = record.map(|found| *found),
                             Over::Cuts(polys) => {
                                 again = true;
                                 for poly in polys {
-                                    meter.charge()?;
+                                    visits.visit()?;
                                     let found =
-                                        poly.roots_in_by(&floor, &ceiling, &mut |work| {
-                                            meter.charge_by(work)
+                                        poly.roots_in_by(&floor, &ceiling, &mut |_| {
+                                            visits.visit()
                                         })?;
                                     for root in found {
                                         if root > span.low && root < span.high {
-                                            meter.charge_by(comparison_work(&root, &cuts))?;
+                                            visits.visit()?;
                                             if !cuts.contains(&root) {
                                                 cuts.push(root);
                                             }
@@ -1174,7 +1142,7 @@ impl Claim<'_> {
         obligations: &Obligations,
         segments: &[ClaimSegment],
         tail: &ExactReal,
-        meter: &mut HybridReplayMeter,
+        visits: &HybridVisits<'_, '_>,
         records: &mut Records,
     ) -> Result<Tri, HybridReplayRefusal> {
         let timeline = Timeline {
@@ -1187,7 +1155,7 @@ impl Claim<'_> {
             let Some(span) = activations(segment, obligations.until.as_ref()) else {
                 continue;
             };
-            for (_, outcome) in decider.scan(j, segment, &span, meter)? {
+            for (_, outcome) in decider.scan(j, segment, &span, visits)? {
                 claim = claim.and(outcome.value);
                 if let Some(record) = outcome.record {
                     records.keep(record);

@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Check the model images of an implementation execution supplied by the Driver.
 
-use filament_exact::{Cancel, CancelCause, Meter, Value};
+use filament_exact::Value;
 use fsl_eval::simulation::model::{
     rows_of, verdict, ClauseEvaluationVerdict, ClauseOutcome, ContractEntryOutcome,
     ContractRootObservation, ModelKeyError, ModelRestoreError, StateClauseEntry, StateRecordShape,
 };
+use fsl_foundation::exec::Exec;
+use fsl_foundation::stop_record::StopRecord;
 use fsl_foundation::QualifiedName;
 use fsl_semantics::model::observation::{AdmittedObservations, SelfKind};
 use ix_trace_rs::implements;
@@ -33,8 +35,15 @@ pub enum ImplementationContractRefusal {
     Evaluation(Box<filament_eval::CallFailure>),
     /// A checked premise or selected clause returned a typed undecided outcome.
     EvaluationUndecided(std::sync::Arc<ClauseOutcome>),
-    /// Cancellation stopped replay.
-    Cancelled(CancelCause),
+    /// A cancel, deadline or storage stop ended replay; it establishes
+    /// nothing about the contract.
+    Stopped(Box<StopRecord>),
+}
+
+impl From<Box<StopRecord>> for ImplementationContractRefusal {
+    fn from(record: Box<StopRecord>) -> Self {
+        Self::Stopped(record)
+    }
 }
 
 impl From<ContractRefusal> for ImplementationContractRefusal {
@@ -85,10 +94,13 @@ impl ImplementationContractRefusal {
         Self::Member(name.to_owned())
     }
 
-    fn restore(member: &str, error: ModelRestoreError) -> Self {
+    fn restore(exec: &Exec<'_>, member: &str, error: ModelRestoreError) -> Self {
         match error {
             ModelRestoreError::Malformed(_) => Self::member(member),
-            ModelRestoreError::Key(ModelKeyError::Cancelled(cause)) => Self::Cancelled(cause),
+            ModelRestoreError::Key(ModelKeyError::Cancelled(_)) => match exec.poll() {
+                Err(record) => Self::Stopped(record),
+                Ok(()) => fault("a-cancelled-key-read-leaves-the-route-stopped").into(),
+            },
             other => Self::Restore(Box::new(other)),
         }
     }
@@ -105,17 +117,15 @@ impl ImplementationContractRefusal {
 pub fn read_implementation_contract(
     request: &ContractReplayRequest<'_>,
     replay: DriverContractReplay,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<ReadDocument, ImplementationContractRefusal> {
     use crate::certificate::subject::{subject_simulation, SubjectPackage};
 
-    if let Some(cause) = cancel.cause() {
-        return Err(ImplementationContractRefusal::Cancelled(cause));
-    }
+    poll_route(exec)?;
     let document = replay.document;
     let (claim, package) = match request.subject.package {
         SubjectPackage::Source { package, .. } => {
-            (select_contract(package, &request.claim), Some(package))
+            (select_contract(package, &request.claim, exec), Some(package))
         }
         SubjectPackage::Package(owner) => (select_package_contract(owner, &request.claim), None),
     };
@@ -146,8 +156,11 @@ pub fn read_implementation_contract(
         return Err(ImplementationContractRefusal::member("abstract_arguments"));
     }
 
-    let concrete = ModelSystem::new_with_cancel(subject_simulation(&request.subject), cancel);
-    bail_cancel(cancel)?;
+    let concrete = ModelSystem::new_with_cancel(
+        subject_simulation(&request.subject),
+        exec.bounds().cancel(),
+    );
+    poll_route(exec)?;
     let concrete = concrete.map_err(|_| ContractRefusal::Admission)?;
     let target = ContractTargetData {
         claim,
@@ -156,19 +169,15 @@ pub fn read_implementation_contract(
         concrete: &concrete,
         abstract_system: None,
     };
-    let mut reading = read_execution(&target, execution, obligation, cancel)?;
+    let mut reading = read_execution(&target, execution, obligation, exec)?;
     if let ReadDocument::Reproduced(found) = &mut reading {
         found.implementation_document = Some(document);
     }
     Ok(reading)
 }
 
-fn bail_cancel(cancel: &Cancel) -> Result<(), ImplementationContractRefusal> {
-    cancel.poll();
-    match cancel.tripped() {
-        Some(cause) => Err(ImplementationContractRefusal::Cancelled(cause)),
-        None => Ok(()),
-    }
+fn poll_route(exec: &Exec<'_>) -> Result<(), ImplementationContractRefusal> {
+    Ok(exec.poll()?)
 }
 
 struct Invocation {
@@ -187,7 +196,7 @@ fn read_invocation(
     clause: &StateClauseEntry,
     execution: &ContractExecutionDocument,
     operation_override: Option<(&EffectiveId, &str)>,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<Invocation, ImplementationContractRefusal> {
     let (declaring, operation) = clause
         .operation
@@ -232,16 +241,16 @@ fn read_invocation(
                 return Err(ImplementationContractRefusal::member(name));
             }
             let value = system
-                .contract_value_of_with_cancel(&wire.value, ty, cancel)
-                .map_err(|error| ImplementationContractRefusal::restore(name, error))?;
+                .contract_value_of_with_cancel(&wire.value, ty, exec.bounds().cancel())
+                .map_err(|error| ImplementationContractRefusal::restore(exec, name, error))?;
             Ok((name.clone(), value))
         })
         .collect::<Result<_, ImplementationContractRefusal>>()?;
     let result = match (declaration.result(), execution.result.as_ref()) {
         (Some(ty), Some(value)) => Some(
             system
-                .contract_value_of_with_cancel(value, ty, cancel)
-                .map_err(|error| ImplementationContractRefusal::restore("result", error))?,
+                .contract_value_of_with_cancel(value, ty, exec.bounds().cancel())
+                .map_err(|error| ImplementationContractRefusal::restore(exec, "result", error))?,
         ),
         (None, None) => None,
         _ => return Err(ImplementationContractRefusal::member("result")),
@@ -270,30 +279,31 @@ fn read_state(
     receiver: Option<&Json>,
     member: &'static str,
     record: &Json,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<ExecutionImage, ImplementationContractRefusal> {
-    bail_cancel(cancel)?;
+    poll_route(exec)?;
     let read = state_read::read_state_record(record, shape)
         .map_err(|refusal| ImplementationContractRefusal::StateRecord { member, refusal })?;
-    bail_cancel(cancel)?;
+    poll_route(exec)?;
     let mut bad_field = None;
     let state = system
-        .contract_state_of_record_with_cancel(&read, context, cancel, |name| {
+        .contract_state_of_record_with_cancel(&read, context, exec.bounds().cancel(), |name| {
             bad_field = Some(name.to_owned())
         })
         .map_err(|error| {
-            ImplementationContractRefusal::restore(bad_field.as_deref().unwrap_or(member), error)
+            ImplementationContractRefusal::restore(exec, bad_field.as_deref().unwrap_or(member), error)
         })?;
     if shape.populations.is_empty() {
         if receiver.is_some() {
             return Err(ImplementationContractRefusal::member("context_object"));
         }
         let root = system
-            .contract_root_observation(&state, context, &read.first_part, cancel, |name| {
+            .contract_root_observation(&state, context, &read.first_part, exec.bounds().cancel(), |name| {
                 bad_field = Some(name.to_owned())
             })
             .map_err(|error| {
                 ImplementationContractRefusal::restore(
+                    exec,
                     bad_field.as_deref().unwrap_or(member),
                     error,
                 )
@@ -344,7 +354,7 @@ fn read_execution(
     target: &ContractTargetData<'_, '_>,
     execution: &ContractExecutionDocument,
     obligation: ContractObligation,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<ReadDocument, ImplementationContractRefusal> {
     let system = target.concrete;
     let input = system.input();
@@ -385,7 +395,7 @@ fn read_execution(
         operation_override
             .as_ref()
             .map(|(declaring, operation)| (declaring, operation.as_str())),
-        cancel,
+        exec,
     )?;
     let shape = system
         .contract_state_shape(&invocation.context)
@@ -398,7 +408,7 @@ fn read_execution(
         receiver,
         "pre_state",
         &execution.pre_state,
-        cancel,
+        exec,
     )?;
     let post = execution
         .post_state
@@ -411,7 +421,7 @@ fn read_execution(
                 receiver,
                 "post_state",
                 record,
-                cancel,
+                exec,
             )
         })
         .transpose()?;
@@ -419,7 +429,7 @@ fn read_execution(
     if (is_postcondition || preservation) && post.is_none() {
         return Err(ImplementationContractRefusal::member("post_state"));
     }
-    bail_cancel(cancel)?;
+    poll_route(exec)?;
 
     let ExecutionImage { state, root } = pre;
     let receiver = match &root {
@@ -445,7 +455,7 @@ fn read_execution(
             }
         }
     };
-    bail_cancel(cancel)?;
+    poll_route(exec)?;
     if !premises {
         return Ok(ReadDocument::NotReproduced(None));
     }
@@ -457,11 +467,11 @@ fn read_execution(
                 .then_some((&invocation.declaring, invocation.operation.as_str())),
             &clause.context,
             (&receiver, &invocation.arguments),
-            cancel,
+            exec.bounds().cancel(),
         )? {
             ContractEntryOutcome::Holds => {}
             ContractEntryOutcome::DoesNotHold => {
-                bail_cancel(cancel)?;
+                poll_route(exec)?;
                 return Ok(ReadDocument::NotReproduced(None));
             }
             ContractEntryOutcome::Undecided(evaluation) => {
@@ -516,13 +526,12 @@ fn read_execution(
         created: Vec::new(),
         deleted: Vec::new(),
     };
-    let name = QualifiedName::unqualified(&clause.name)
+    let name = QualifiedName::unqualified(&clause.name, exec.bounds(), exec.storage().budget())
         .map_err(|_| fault("the-selected-clause-has-a-qualified-name"))?;
-    let mut meter = Meter::new(system.meter()).with_cancel(cancel.clone());
     let evaluated = input
         .evaluator
-        .evaluate_clause(&name, &observations, input.types, &mut meter);
-    bail_cancel(cancel)?;
+        .evaluate_clause(&name, &observations, input.types, exec);
+    poll_route(exec)?;
     let evaluated =
         evaluated.map_err(|error| ImplementationContractRefusal::Evaluation(Box::new(error)))?;
     let undefined = match verdict(
@@ -569,4 +578,37 @@ fn read_execution(
             },
         },
     )))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::exec_fixture::Root;
+    use filament_exact::{Cancel, CancelCause};
+    use fsl_foundation::stop_record::StopCause;
+
+    /// A deadline observed by a key read is a stop of the route, not a
+    /// refusal of the contract.
+    #[test]
+    fn a_cancelled_key_read_is_the_routes_stop() {
+        let cancel = Cancel::new();
+        let root = Root::with_cancel(&cancel);
+        let exec = root.exec();
+        cancel.cancel(CancelCause::Deadline);
+        let refusal = ImplementationContractRefusal::restore(
+            &exec,
+            "pre_state",
+            ModelRestoreError::Key(ModelKeyError::Cancelled(CancelCause::Deadline)),
+        );
+        match refusal {
+            ImplementationContractRefusal::Stopped(record) => {
+                assert_eq!(record.cause, StopCause::Deadline);
+            }
+            other => panic!("expected a stop, got {other:?}"),
+        }
+        assert!(matches!(
+            poll_route(&exec),
+            Err(ImplementationContractRefusal::Stopped(_))
+        ));
+    }
 }

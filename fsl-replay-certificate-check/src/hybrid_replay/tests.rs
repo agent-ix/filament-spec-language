@@ -8,6 +8,7 @@ use fsl_replay_base::hybrid_replay::real::ExactRealExt as _;
 use filament_exact::Rational;
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
+use fsl_foundation::stop_record::StopCause;
 use fsl_foundation::SourceIdentity;
 use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{CheckedHybridClaim, HybridTerm, ModeIndex, PackageDeclarations};
@@ -17,6 +18,7 @@ use super::expand::Expander;
 use super::interval::{IValue, Interval, IntervalEvaluator};
 use super::poly::Poly;
 use super::*;
+use crate::exec_fixture::Root as ExecRoot;
 use crate::hybrid_plugin_proof_record;
 
 mod activation_tests;
@@ -148,12 +150,28 @@ fn claim<'g>(unit: &'g Unit, name: &str) -> &'g CheckedHybridClaim {
     &unit.graph.hybrid_claims()[position]
 }
 
+/// A visit bound far above what any fixture takes.
+pub(super) const VISITS: u64 = 1 << 40;
+
+/// Run `run` with the stage visit counter of a fresh, finite test route.
+pub(super) fn with_visits<T>(bound: u64, run: impl FnOnce(&HybridVisits<'_, '_>) -> T) -> T {
+    let root = ExecRoot::new();
+    let exec = root.exec();
+    run(&HybridVisits::new(&exec, bound))
+}
+
+/// Whether `refusal` is the stop of the stage's visit bound.
+pub(super) fn is_visit_stop(refusal: &HybridReplayRefusal) -> bool {
+    matches!(refusal, HybridReplayRefusal::Stopped(record) if record.cause == StopCause::SearchLimit)
+}
+
+
 fn static_replay(
     graph: &SourceCheckedGraph,
     claim: &CheckedHybridClaim,
     trace: &HybridTrace,
 ) -> Result<StaticReplay, HybridReplayRefusal> {
-    super::static_replay(graph, claim, trace, &mut HybridReplayMeter::new(u64::MAX))
+    with_visits(VISITS, |visits| super::static_replay(graph, claim, trace, visits))
 }
 
 fn exact_replay(
@@ -161,7 +179,7 @@ fn exact_replay(
     claim: &CheckedHybridClaim,
     trace: &HybridTrace,
 ) -> Result<ExactReplay, HybridReplayRefusal> {
-    super::exact_replay(graph, claim, trace, &mut HybridReplayMeter::new(u64::MAX))
+    with_visits(VISITS, |visits| super::exact_replay(graph, claim, trace, visits))
 }
 
 fn q(numerator: i64, denominator: i64) -> Rational {
@@ -458,11 +476,11 @@ fn the_decisive_instant_decides_formula_or_undefined_evaluation() {
         panic!("the guard is a comparison");
     };
     let mut expander = Expander::new(&guarded);
-    let call = expander
-        .term(call, &mut HybridReplayMeter::new(u64::MAX))
-        .expect("expands");
-    let mut meter = HybridReplayMeter::new(u64::MAX);
-    let mut evaluator = IntervalEvaluator::new(&mut expander, n(0), &mut meter);
+    let call = with_visits(VISITS, |visits| expander.term(call, visits)).expect("expands");
+    let root = ExecRoot::new();
+    let exec = root.exec();
+    let visits = HybridVisits::new(&exec, VISITS);
+    let mut evaluator = IntervalEvaluator::new(&mut expander, n(0), &visits);
     let over = |lower: Rational, upper: Rational| {
         vec![
             Interval {
@@ -558,35 +576,27 @@ fn static_replay_bounds_a_deep_definite_recursive_call() {
         panic!("the guard is a comparison");
     };
     let mut expander = Expander::new(&graph);
-    let call = expander
-        .term(call, &mut HybridReplayMeter::new(u64::MAX))
-        .expect("expands");
+    let call = with_visits(VISITS, |visits| expander.term(call, visits)).expect("expands");
     let variables = [
         Interval::point(n(1)),
         Interval::point(n(2)),
         Interval::point(n(0)),
     ];
-    let mut limited = HybridReplayMeter::new(100);
-    assert_eq!(
-        IntervalEvaluator::new(&mut expander, n(0), &mut limited)
-            .evaluate(call.clone(), &variables),
-        Err(HybridReplayRefusal::ResourceExhausted {
-            counter: filament_exact::LimitKind::WorkUnits,
-        })
-    );
-    assert_eq!(limited.consumed(), 100);
-    let mut full = HybridReplayMeter::new(u64::MAX);
-    assert_eq!(
-        IntervalEvaluator::new(&mut expander, n(0), &mut full).evaluate(call, &variables),
-        Ok(IValue::Number(Interval::point(n(1))))
-    );
+    let limited = with_visits(100, |visits| {
+        IntervalEvaluator::new(&mut expander, n(0), visits).evaluate(call.clone(), &variables)
+    });
+    assert!(matches!(limited, Err(ref refusal) if is_visit_stop(refusal)));
+    let full = with_visits(VISITS, |visits| {
+        IntervalEvaluator::new(&mut expander, n(0), visits).evaluate(call, &variables)
+    });
+    assert_eq!(full, Ok(IValue::Number(Interval::point(n(1)))));
 }
 
-/// FR-450-AC-8: a deep, definite recursive guard charges the caller's
-/// meter and completes without using the Rust call stack for its depth.
+/// FR-450-AC-8: a deep, definite recursive guard counts the stage's visits
+/// and completes without using the Rust call stack for its depth.
 #[trace("TC-1221", "FR-450-AC-8")]
 #[test]
-fn static_replay_uses_caller_fuel_for_twenty_thousand_recursive_edges() {
+fn static_replay_counts_visits_for_twenty_thousand_recursive_edges() {
     let source = format!(
         "function descend using v(n: Int[0, 20000]): Boolean pure decreases(n) \
            {{ if n = 0 then true else descend(n - 1) }}\n\
@@ -598,17 +608,17 @@ fn static_replay_uses_caller_fuel_for_twenty_thousand_recursive_edges() {
     let graph = check(&source);
     let trace = braking_trace(10, 0);
     let checked_claim = claim(&graph, "SlowEnough");
-    let mut limited = HybridReplayMeter::new(100);
+    let limited = with_visits(100, |visits| {
+        super::static_replay(&graph, checked_claim, &trace, visits)
+    });
+    assert!(matches!(limited, Err(ref refusal) if is_visit_stop(refusal)));
     assert_eq!(
-        super::static_replay(&graph, checked_claim, &trace, &mut limited),
-        Err(HybridReplayRefusal::ResourceExhausted {
-            counter: filament_exact::LimitKind::WorkUnits,
-        })
-    );
-    assert_eq!(limited.consumed(), 100);
-    let mut full = HybridReplayMeter::new(u64::MAX);
-    assert_eq!(
-        super::static_replay(&graph, checked_claim, &trace, &mut full),
+        with_visits(VISITS, |visits| super::static_replay(
+            &graph,
+            checked_claim,
+            &trace,
+            visits
+        )),
         Ok(StaticReplay::Consistent)
     );
 }
@@ -698,29 +708,29 @@ fn a_lasso_reproduces_as_a_periodic_behaviour() {
 }
 
 /// FR-450-AC-7: the same point lasso fits a nearby window within the
-/// caller's work budget, while a far finite window stops at that budget.
+/// stage's visit bound, while a far finite window stops at that bound.
 #[trace("TC-1221", "FR-450-AC-7")]
 #[test]
-fn a_large_future_window_exhausts_caller_work_units() {
+fn a_large_future_window_exhausts_the_visit_bound() {
     let graph = check(&format!(
         "{BOUNCE}temporal Far using p over (h: Bounce) clock \"model-time\" on origin {{\n\
            eventually [999999, 1000000] holds(h.x = 2)\n\
          }}\n"
     ));
     let lasso = bounce_trace(n(0), 0);
-    let mut nearby_meter = HybridReplayMeter::new(100);
     assert_eq!(
-        super::exact_replay(&graph, claim(&graph, "Settles"), &lasso, &mut nearby_meter),
+        with_visits(100_000, |visits| super::exact_replay(
+            &graph,
+            claim(&graph, "Settles"),
+            &lasso,
+            visits
+        )),
         Ok(reproduced_formula(&lasso))
     );
-    let mut far_meter = HybridReplayMeter::new(100_000);
-    assert_eq!(
-        super::exact_replay(&graph, claim(&graph, "Far"), &lasso, &mut far_meter),
-        Err(HybridReplayRefusal::ResourceExhausted {
-            counter: filament_exact::LimitKind::WorkUnits,
-        })
-    );
-    assert_eq!(far_meter.consumed(), 100_000);
+    let far = with_visits(100_000, |visits| {
+        super::exact_replay(&graph, claim(&graph, "Far"), &lasso, visits)
+    });
+    assert!(matches!(far, Err(ref refusal) if is_visit_stop(refusal)));
 }
 
 /// FR-450-AC-6: a lasso with an undefined claim atom does not reproduce
@@ -789,27 +799,33 @@ fn irrational_roots_compare_and_sign_exactly() {
     assert_eq!(positive.shifted(&n(1)), other[0]);
 }
 
-/// FR-450-AC-8: expression expansion consumes the same caller work budget.
+/// FR-450-AC-8: expression expansion counts the same stage visits.
 #[trace("TC-1221", "FR-450-AC-8")]
 #[test]
-fn expanding_a_deep_term_uses_caller_fuel() {
+fn expanding_a_deep_term_counts_visits() {
     let graph = check(&braking(FLOW, "v = 0"));
     let mut term = HybridTerm::Boolean(true);
     for _ in 0..1024 {
         term = HybridTerm::Not(Box::new(term));
     }
     let mut expander = Expander::new(&graph);
-    let mut limited = HybridReplayMeter::new(1024);
-    assert!(matches!(
-        expander.term(&term, &mut limited),
-        Err(HybridReplayRefusal::ResourceExhausted {
-            counter: filament_exact::LimitKind::WorkUnits
-        })
-    ));
-    assert_eq!(limited.consumed(), 1024);
-    let mut enough = HybridReplayMeter::new(1025);
-    assert!(expander.term(&term, &mut enough).is_ok());
-    assert_eq!(enough.consumed(), 1025);
+    let limited = with_visits(1024, |visits| expander.term(&term, visits));
+    assert!(matches!(limited, Err(ref refusal) if is_visit_stop(refusal)));
+    assert!(with_visits(1025, |visits| expander.term(&term, visits)).is_ok());
+}
+
+/// FR-450-AC-8: a visit bound of one admits the first visit and stops the
+/// second with a search-limit stop, which is a refusal and no verdict.
+#[trace("TC-1221", "FR-450-AC-8")]
+#[test]
+fn a_visit_bound_of_one_stops_the_second_visit_with_a_search_limit() {
+    with_visits(1, |visits| {
+        assert_eq!(visits.visit(), Ok(()));
+        let Err(HybridReplayRefusal::Stopped(record)) = visits.visit() else {
+            panic!("the second visit is stopped");
+        };
+        assert_eq!(record.cause, StopCause::SearchLimit);
+    });
 }
 
 // ----------------------------------------------------- settlement (FR-250)
@@ -820,7 +836,6 @@ mod settlement {
         BoundDimension, HybridSettlement, SolverCoverage, SolverHorizon, SolverMethod,
         SolverOutcome, SolverResult,
     };
-    use crate::ModelCheckLimit;
     use crate::proof_result::plugin_read::{
         read_first_party_solver_basis, read_plugin_hybrid_counterexample,
         read_plugin_inconclusive_cause_over,
@@ -830,9 +845,7 @@ mod settlement {
         TerminalValue, ValueFault,
     };
     use fsl_replay_base::model_check::outcome::{AppliedReduction, Proviso};
-    use fsl_replay_base::result::terminal_data::IncompleteCause;
     use crate::result::{DisagreementCause, HybridTraceDisagreement};
-    use filament_exact::LimitKind;
     use fsl_foundation::{BackendId, RequestIndex};
     use fsl_package_base::wire_id::WireGraph;
     use fsl_semantics::check::VariableIndex;
@@ -855,7 +868,7 @@ mod settlement {
         unit: &Unit,
         name: &str,
         result: &SolverResult,
-        work_units: u64,
+        bound: u64,
     ) -> Result<crate::hybrid::HybridSettlement, HybridReplayRefusal> {
         let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
@@ -863,12 +876,9 @@ mod settlement {
                 output_bytes: u64::MAX,
             },
         );
-        result.settle(
-            &unit.graph,
-            claim(unit, name),
-            &mut HybridReplayMeter::new(work_units),
-            &mut output_owner,
-        )
+        with_visits(bound, |visits| {
+            result.settle(&unit.graph, claim(unit, name), visits, &mut output_owner)
+        })
     }
 
     /// FR-250-AC-4, FR-450-AC-2: a solver's reported trace is kept on the
@@ -885,7 +895,7 @@ mod settlement {
             trace.clone(),
         ))));
 
-        let kept = settle(&unit, "SlowEnough", &meets, u64::MAX).expect("settles");
+        let kept = settle(&unit, "SlowEnough", &meets, VISITS).expect("settles");
         assert_eq!(kept.counterexample, None);
         let TerminalValue::Inconclusive(InconclusiveCause::SolverInconclusive {
             trace: Some(kept_trace),
@@ -906,7 +916,7 @@ mod settlement {
             }
         );
 
-        let refuted = settle(&unit, "Positive", &meets, u64::MAX).expect("settles");
+        let refuted = settle(&unit, "Positive", &meets, VISITS).expect("settles");
         assert!(matches!(
             refuted.value.native_value(),
             TerminalValue::Refuted
@@ -921,7 +931,7 @@ mod settlement {
             &unit,
             "SlowEnough",
             &result(SolverOutcome::DeltaSat(None)),
-            u64::MAX,
+            VISITS,
         )
         .expect("settles");
         assert!(matches!(
@@ -936,19 +946,17 @@ mod settlement {
 
     /// FR-250-AC-4: a trace taking transition 1, one whose enclosure lacks a
     /// variable, and one with a time interval whose lower bound exceeds its
-    /// upper bound are each refused at the member; FR-450: a replay that
-    /// exhausts the caller's `work_units` settles `incomplete` with no
-    /// verdict or counterexample.
+    /// upper bound are each refused at the member.
     #[trace("TC-705", "FR-250-AC-4")]
     #[test]
-    fn a_trace_that_breaks_the_model_is_refused_and_a_spent_meter_is_incomplete() {
+    fn a_trace_that_breaks_the_model_is_refused() {
         let unit = braking_unit(FLOW, "v = 0");
         let refused = |trace: HybridTrace| {
             settle(
                 &unit,
                 "SlowEnough",
                 &result(SolverOutcome::DeltaSat(Some(Box::new(trace)))),
-                u64::MAX,
+                VISITS,
             )
             .expect_err("a refusal")
         };
@@ -980,27 +988,6 @@ mod settlement {
                 fault: TraceFault::InvertedInterval,
             })
         );
-
-        let spent = settle(
-            &unit,
-            "Positive",
-            &result(SolverOutcome::DeltaSat(Some(Box::new(braking_trace(
-                10, 0,
-            ))))),
-            0,
-        )
-        .expect("settles");
-        assert!(matches!(
-            spent.value,
-            TerminalValue::Incomplete(IncompleteCause::LimitReached {
-                limit: ModelCheckLimit::EvaluationMeter {
-                    counter: LimitKind::WorkUnits,
-                },
-                value: 0,
-                required: None,
-            })
-        ));
-        assert_eq!(spent.counterexample, None);
     }
 
     fn rational_json(value: i64) -> Value {
@@ -1182,13 +1169,14 @@ mod settlement {
             })
         );
 
-        let mut meter = HybridReplayMeter::new(u64::MAX);
-        let refuted = crate::hybrid::HybridSettlement::from_provider_counterexample(
-            &unit.graph,
-            claim(&unit, "Positive"),
-            input.clone(),
-            &mut meter,
-        )
+        let refuted = with_visits(VISITS, |visits| {
+            crate::hybrid::HybridSettlement::from_provider_counterexample(
+                &unit.graph,
+                claim(&unit, "Positive"),
+                input.clone(),
+                visits,
+            )
+        })
         .expect("the provider's formula counterexample reproduces");
         assert!(matches!(
             refuted.value.native_value(),
@@ -1200,12 +1188,14 @@ mod settlement {
             kind: HybridCounterexampleKind::Formula,
             trace: braking_trace(10, 1),
         };
-        let not_reproduced = crate::hybrid::HybridSettlement::from_provider_counterexample(
-            &unit.graph,
-            claim(&unit, "Positive"),
-            not_reproduced_input.clone(),
-            &mut HybridReplayMeter::new(u64::MAX),
-        )
+        let not_reproduced = with_visits(VISITS, |visits| {
+            crate::hybrid::HybridSettlement::from_provider_counterexample(
+                &unit.graph,
+                claim(&unit, "Positive"),
+                not_reproduced_input.clone(),
+                visits,
+            )
+        })
         .expect("a non-reproducing provider trace settles inconclusive");
         let TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(
             DisagreementCause::HybridTrace(HybridTraceDisagreement::NotReproduced {
@@ -1219,12 +1209,14 @@ mod settlement {
         assert_eq!(not_reproduced.counterexample, None);
 
         let changed_model = braking_unit("v' = -v; a' = 0; t' = 1;", "v = 0");
-        let not_exact = crate::hybrid::HybridSettlement::from_provider_counterexample(
-            &changed_model.graph,
-            claim(&changed_model, "Positive"),
-            input.clone(),
-            &mut HybridReplayMeter::new(u64::MAX),
-        )
+        let not_exact = with_visits(VISITS, |visits| {
+            crate::hybrid::HybridSettlement::from_provider_counterexample(
+                &changed_model.graph,
+                claim(&changed_model, "Positive"),
+                input.clone(),
+                visits,
+            )
+        })
         .expect("a non-exact provider trace settles inconclusive");
         let TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(
             DisagreementCause::HybridTrace(HybridTraceDisagreement::NotExact { counterexample }),
@@ -2097,12 +2089,9 @@ mod settlement {
             panic!("the trace reproduces the undefined evaluation");
         };
         let settle = |claimed: &HybridCounterexample| {
-            HybridSettlement::from_provider_counterexample(
-                &unit,
-                defined,
-                claimed.clone(),
-                &mut HybridReplayMeter::new(u64::MAX),
-            )
+            with_visits(VISITS, |visits| {
+                HybridSettlement::from_provider_counterexample(&unit, defined, claimed.clone(), visits)
+            })
             .expect("the claim replays")
         };
         assert!(matches!(

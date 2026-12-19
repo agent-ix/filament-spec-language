@@ -7,7 +7,7 @@
 //! removes a step. [`initial_history`] gives every object of a type with a
 //! history row the row's initial literal. [`step_history`] evaluates the
 //! updates of a step's operation through the one clause evaluator over the
-//! pre-state and post-state observations, each with a fresh meter, and writes
+//! pre-state and post-state observations under the route's bounds, and writes
 //! the receiver's fields only; every other value is kept, an object the step
 //! creates takes the initial literal, and an object it deletes loses its
 //! values. The values are a function of the concrete prefix.

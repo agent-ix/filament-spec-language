@@ -8,12 +8,13 @@
 //! same causes and polls cancellation the same way, so the checkers cannot
 //! drift from each other.
 
-use filament_exact::Cancel;
 use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::simulation::model::{check_model_bounds, ModelSimulationRequest, ModelSystem};
 use fsl_eval::simulation::{ExpansionLimit, ExpansionStop, BOUND_POSITIONS};
 use fsl_foundation::bound::ProofBound;
 use fsl_foundation::diagnostic::EncodingRefusal;
+use fsl_foundation::exec::Exec;
+use fsl_foundation::stop_record::StopRecord;
 use ix_trace_rs::implements;
 
 use crate::certificate::closure::{ClosureRefusal, TemporalCertificateCheck};
@@ -49,8 +50,6 @@ impl Checker {
 /// The budgets a check's expansion and predicate stops name.
 #[derive(Clone, Copy)]
 pub(super) struct Budgets {
-    /// The evaluation meter's configured counters.
-    pub(super) meter: filament_exact::ScalarLimits,
     /// The expansion's candidate bound.
     pub(super) max_candidates: u64,
 }
@@ -59,7 +58,6 @@ impl Budgets {
     /// The budgets of `simulation`.
     pub(super) fn of(simulation: &ModelSimulationRequest<'_>) -> Self {
         Self {
-            meter: simulation.limits.meter,
             max_candidates: simulation.limits.expansion.max_candidates,
         }
     }
@@ -148,15 +146,23 @@ pub(super) fn family_incomplete(
     )))
 }
 
-/// Stop `Cancelled` when `cancel` is cancelled.
-pub(super) fn poll(cancel: &Cancel) -> Step<()> {
-    if cancel.poll() {
-        if let Some(source) = cancel.cause() {
-            return Err(Halt::Check(Box::new(TemporalCertificateCheck::Stopped(
-                IncompleteCause::Cancelled { source },
-            ))));
-        }
+/// The stop `record` an execution context observed: the check ends stopped,
+/// never with a verdict.
+pub(super) fn stopped_record(record: Box<StopRecord>) -> Halt {
+    Halt::Check(Box::new(TemporalCertificateCheck::Stopped(
+        IncompleteCause::Stopped(record),
+    )))
+}
+
+impl From<Box<StopRecord>> for Halt {
+    fn from(record: Box<StopRecord>) -> Self {
+        stopped_record(record)
     }
+}
+
+/// Stop when the route is cancelled or past its deadline.
+pub(super) fn poll(exec: &Exec<'_>) -> Step<()> {
+    exec.poll()?;
     Ok(())
 }
 
@@ -166,14 +172,13 @@ pub(super) fn poll(cancel: &Cancel) -> Step<()> {
 pub(super) fn expansion_halt(stop: &ExpansionStop, budgets: Budgets, checker: Checker) -> Halt {
     if stop.allocation_requested.is_some() {
         return Halt::Refusal(Box::new(ClosureRefusal::from_not_simulated(
-            fsl_eval::simulation::NotSimulated::native_construction(*stop),
+            fsl_eval::simulation::NotSimulated::native_construction(stop.clone()),
         )));
     }
+    if let Some(record) = &stop.stopped {
+        return stopped_record(record.clone());
+    }
     match stop.limit {
-        Some(ExpansionLimit::EvaluationMeter(counter)) => stopped(
-            ModelCheckLimit::EvaluationMeter { counter },
-            fsl_replay_base::model_check::limits::meter_bound(&budgets.meter, counter),
-        ),
         Some(ExpansionLimit::MaxCandidates) => {
             stopped(ModelCheckLimit::MaxCandidates, budgets.max_candidates)
         }
