@@ -17,13 +17,10 @@
 //! (`crate::model::population::ReferenceKey::universe`, ADR-013 §8 OQ-C
 //! ruling), never re-hashed.
 //!
-//! `crate::model::population::all_instances`/`lookup` already perform every
-//! FR-153 charge (`lookup.key`, `lookup.result-retain`, `population.visit`,
-//! `collection.bound`, `collection.result-retain`) against this crate's own
-//! `filament.value.accounting/v1` [`Meter`] before returning their typed
-//! outcome, so this module never charges again for a well-formed reference:
-//! it only bridges identities and materializes the already-charged,
-//! already-ordered result as a [`Value`].
+//! `crate::model::population::all_instances`/`lookup` select and order the
+//! result under the caller's bounds and storage; this module only bridges
+//! identities and materializes that result as a [`Value`] under the same
+//! bounds and storage.
 //!
 //! # Malformed references
 //!
@@ -31,7 +28,7 @@
 //! untrusted producer, but ADR-013 §8's OQ-C ruling now bounds what "not
 //! well-formed" can mean: the kernel [`filament_exact::UniverseId`] is always a
 //! 32-byte digest and the kernel [`filament_exact::ObjectId`] is always
-//! non-empty, exact UTF-8 (its one constructor, `ObjectId::new`, refuses
+//! non-empty, exact UTF-8 (its one constructor, `ObjectId::construct`, refuses
 //! anything else), so a `Value::Reference` can no longer carry a
 //! wrong-length universe or invalid-UTF-8 object identity at all -- those
 //! byte-level malformations are prevented at construction, not handled at
@@ -83,10 +80,9 @@ use filament_semantic_value::catalog::InternalFault;
 use fsl_foundation::diagnostic::Code;
 
 use filament_exact::{
-    from_admitted, CollectionType, Incomplete, Meter, ObjectId, ObjectReference, OptionValue,
-    PopulationId, Value, ValueType,
+    form, Bounds, CollectionType, ObjectId, ObjectReference, OptionValue, Outcome, PopulationId,
+    Stop, StorageBudget, Value, ValueType,
 };
-use filament_semantic_value::stop::Stop;
 
 /// Why a population query stopped without a value. The evaluator
 /// (`value::expression`, layer 5) turns `Refused` and `AbsentKey` into the
@@ -119,9 +115,17 @@ pub enum ModelQueryHalt {
     },
 }
 
-impl From<Incomplete> for ModelQueryHalt {
-    fn from(record: Incomplete) -> Self {
-        Self::Stop(Stop::Incomplete(record))
+impl From<Stop> for ModelQueryHalt {
+    fn from(stop: Stop) -> Self {
+        Self::Stop(stop)
+    }
+}
+
+/// The completed value of `outcome`, or its stop.
+fn completed<T>(outcome: Outcome<T>) -> Result<T, ModelQueryHalt> {
+    match outcome {
+        Outcome::Completed(value) => Ok(value),
+        Outcome::Stopped(stop) => Err(ModelQueryHalt::Stop(stop)),
     }
 }
 
@@ -137,14 +141,26 @@ fn invariant(identifier: &'static str) -> ModelQueryHalt {
 /// [`filament_exact::ObjectId`] from `key.object`'s own authored bytes. Fails
 /// only when the object identity is empty. Population binding admission
 /// does not establish nonempty member keys, so public evaluation can reach it.
-fn to_object_reference(key: &ReferenceKey) -> Result<ObjectReference, ModelQueryHalt> {
-    let object = ObjectId::new(key.object.clone())
-        .map_err(|_| invariant("model-query-object-identity-empty"))?;
-    Ok(ObjectReference::new(
+fn to_object_reference(
+    key: &ReferenceKey,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<ObjectReference, ModelQueryHalt> {
+    if key.object.is_empty() {
+        return Err(invariant("model-query-object-identity-empty"));
+    }
+    let object = ObjectId::construct(
+        crate::model::key::owned_text(&key.object, bounds)?,
+        bounds,
+        storage,
+    )?;
+    Ok(ObjectReference::construct(
         key.universe.clone(),
         key.type_identity.clone(),
         object,
-    ))
+        bounds,
+        storage,
+    )?)
 }
 
 /// `reference`'s own identity triple as a [`LookupKey`] for [`lookup`],
@@ -195,22 +211,23 @@ fn resolve_target(
 pub fn evaluate_all_instances(
     binding: &PopulationBinding,
     collection_type: &CollectionType,
-    meter: &mut Meter,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<Value, ModelQueryHalt> {
     let ValueType::Reference(target_key) = collection_type.element() else {
         return Err(invariant("model-query-reference-element-expected"));
     };
     let target = resolve_target(binding, target_key.clone())?;
-    match all_instances(binding, &target, meter) {
+    match all_instances(binding, &target, bounds) {
         AllInstancesOutcome::Completed(set) => {
             let mut elements = Vec::with_capacity(set.len());
             for key in set.members() {
-                elements.push(Value::Reference(to_object_reference(key)?));
+                elements.push(Value::Reference(to_object_reference(key, bounds, storage)?));
             }
-            Ok(from_admitted(collection_type.clone(), elements))
+            completed(form(collection_type, elements, bounds, storage))
         }
         AllInstancesOutcome::Refused(refusal) => Err(ModelQueryHalt::Refused(Box::new(refusal))),
-        AllInstancesOutcome::Incomplete(incomplete) => Err(incomplete.into()),
+        AllInstancesOutcome::Stopped(stop) => Err(ModelQueryHalt::Stop(stop)),
         AllInstancesOutcome::IncompleteSubtypeClosure(incomplete) => {
             Err(ModelQueryHalt::IncompleteClosure {
                 queried_type: incomplete.queried_type.node,
@@ -237,7 +254,8 @@ pub fn evaluate_lookup(
     reference: Value,
     absence: AbsenceMode,
     result_type: &ValueType,
-    meter: &mut Meter,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<Value, ModelQueryHalt> {
     let Value::Reference(reference) = reference else {
         return Err(invariant("model-query-reference-value-expected"));
@@ -246,13 +264,13 @@ pub fn evaluate_lookup(
     let static_type = resolve_target(binding, static_type)?;
 
     let lookup_key = bridge_lookup_key(static_type, &reference);
-    match lookup(binding, &target, &lookup_key, absence, meter) {
+    match lookup(binding, &target, &lookup_key, absence, bounds) {
         LookupOutcome::Completed(Some(typed)) => {
-            let found = Value::Reference(to_object_reference(typed.key())?);
+            let found = Value::Reference(to_object_reference(typed.key(), bounds, storage)?);
             match absence {
                 // `found`'s `object_type` is `r`'s own runtime most-specific
                 // type `F` (FR-143's identity triple), not `T`; see
-                // `OptionValue::from_admitted`'s own doc comment for the
+                // `OptionValue::construct_admitted`'s own doc comment for the
                 // soundness chain (`F` conforms to `S` by parameter
                 // admission, `S` conforms to `T` by `lookup`'s own
                 // `ModelIndex::conforms` call) that lets this bypass the checked
@@ -260,29 +278,37 @@ pub fn evaluate_lookup(
                 // would wrongly refuse every genuine upcast (`b1: M::B`
                 // present as `Reference<M::A>`) that this operation's whole
                 // Outputs clause exists to produce.
-                AbsenceMode::Empty => Ok(OptionValue::from_admitted(
-                    option_payload(result_type)?,
+                AbsenceMode::Empty => completed(OptionValue::construct_admitted(
+                    option_payload(result_type, bounds, storage)?,
                     Some(found),
+                    bounds,
+                    storage,
                 )),
                 AbsenceMode::Undefined | AbsenceMode::Refused => Ok(found),
             }
         }
-        LookupOutcome::Completed(None) => Ok(OptionValue::from_admitted(
-            option_payload(result_type)?,
+        LookupOutcome::Completed(None) => completed(OptionValue::construct_admitted(
+            option_payload(result_type, bounds, storage)?,
             None,
+            bounds,
+            storage,
         )),
         LookupOutcome::Undefined => Err(ModelQueryHalt::AbsentKey {
             population: binding.population_id(),
             key: lookup_key.object,
         }),
         LookupOutcome::Refused(refusal) => Err(ModelQueryHalt::Refused(Box::new(refusal))),
-        LookupOutcome::Incomplete(incomplete) => Err(incomplete.into()),
+        LookupOutcome::Stopped(stop) => Err(ModelQueryHalt::Stop(stop)),
     }
 }
 
-fn option_payload(result_type: &ValueType) -> Result<ValueType, ModelQueryHalt> {
+fn option_payload(
+    result_type: &ValueType,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<ValueType, ModelQueryHalt> {
     match result_type {
-        ValueType::Option(payload) => Ok((**payload).clone()),
+        ValueType::Option(payload) => Ok(payload.checked_copy(bounds, storage)?),
         _ => Err(invariant("model-query-option-result-expected")),
     }
 }
