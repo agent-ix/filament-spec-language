@@ -690,6 +690,17 @@ fn lower_with_occurrences<T>(
     lower_in_scope(&scope, models, units, build)
 }
 
+/// A scope carrying the checked types of the selected model `view` under
+/// `alias`, as assembly builds it: lowering a selected object or record
+/// value type reads that object's attributes or record fields from it.
+fn model_scope(alias: &str, view: &EffectiveView) -> Scope {
+    crate::check::family::fixtures::scope_with(
+        crate::check::model_type_environment(alias, view, bounds(), storage())
+            .expect("the model's types admit"),
+        Vec::new(),
+    )
+}
+
 /// Shared lowering setup over an explicit scope, for defensive model-shape
 /// tests whose admitted union type must reach the payload lowering branch.
 fn lower_in_scope<T>(
@@ -1251,22 +1262,24 @@ fn keying_a_second_declaration_onto_a_recorded_node_refuses() {
     let models = std::slice::from_ref(&acme.model);
     let location = generated_location();
     let (d1, d2) = (key("Invoice"), key("Order"));
-    let (n, _) = lower(models, Default::default(), |lowering| {
+    let scope = model_scope("M", &acme.view);
+    let (n, _, _) = lower_in_scope(&scope, models, Default::default(), |lowering| {
         lowering.model_node(&d2, &location)
     });
     let n = n.expect("`Order` keys");
-    let ((keyed, resolved), _) = lower(models, Default::default(), |lowering| {
-        assert_eq!(
-            filament_checked::construct::record_correspondence(
-                &mut lowering.correspondence,
-                n.clone(),
-                d1.clone()
-            ),
-            Ok(())
-        );
-        let keyed = lowering.model_node(&d2, &location);
-        (keyed, lowering.correspondence.resolve(&n).cloned())
-    });
+    let ((keyed, resolved), _, _) =
+        lower_in_scope(&scope, models, Default::default(), |lowering| {
+            assert_eq!(
+                filament_checked::construct::record_correspondence(
+                    &mut lowering.correspondence,
+                    n.clone(),
+                    d1.clone()
+                ),
+                Ok(())
+            );
+            let keyed = lowering.model_node(&d2, &location);
+            (keyed, lowering.correspondence.resolve(&n).cloned())
+        });
     let Err(SemanticCheckRefusal { ref cause, .. }) = keyed else {
         panic!("expected an internal fault, got {keyed:?}");
     };
@@ -2628,7 +2641,9 @@ fn keyed_form(records: Vec<DomainPackageRecord>, name: &str) -> (NodeTag, String
     let model = AdmittedModel::new(&package, &view, bounds(), storage())
         .expect("the view is the package's own");
     let location = generated_location();
-    let (node, graph) = lower(
+    let scope = model_scope("M", &view);
+    let (node, graph, _) = lower_in_scope(
+        &scope,
         std::slice::from_ref(&model),
         Default::default(),
         |lowering| lowering.model_node(&key(name), &location),

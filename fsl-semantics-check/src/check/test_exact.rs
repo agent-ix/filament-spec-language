@@ -213,6 +213,15 @@ pub(crate) fn key_text(key: &NodeKey) -> String {
     exact().key_text(key).expect("within the fixture limits")
 }
 
+/// The full owner-chain text of `id`, under the roomy context. Outside the
+/// kernel's own tests an `EffectiveId`'s `Debug` names only its depth.
+pub(crate) fn effective_id_text(id: &filament_exact::EffectiveId) -> String {
+    id.to_debug_text(bounds(), storage())
+        .expect("within the fixture limits")
+        .as_str()
+        .to_owned()
+}
+
 /// The bounded quantity type `quantity`, formed under the roomy context.
 pub(crate) fn bounded_quantity_of(quantity: filament_exact::BoundedQuantityType) -> ValueType {
     ValueType::bounded_quantity(quantity, bounds(), storage()).expect("within the fixture limits")
