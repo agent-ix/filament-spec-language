@@ -589,11 +589,15 @@ pub fn derived_node_key(
     semantic_form: &str,
     operands: Vec<filament_exact::PathSegment>,
     ordinal: u64,
-) -> Result<filament_exact::NodeKey, filament_exact::InvalidNodeKey> {
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<filament_exact::NodeKey, filament_exact::Stop> {
     node_path::node_key(
         package_name,
-        node_path::derived_path(node_tag.as_str(), semantic_form, operands)?,
+        node_path::derived_path(node_tag.as_str(), semantic_form, operands, bounds)?,
         ordinal,
+        bounds,
+        storage,
     )
 }
 
