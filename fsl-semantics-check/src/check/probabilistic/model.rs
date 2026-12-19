@@ -1732,7 +1732,6 @@ fn fault(location: Location, invariant: &'static str) -> SemanticCheckRefusal {
 #[cfg(all(test, not(feature = "test-heavy")))]
 mod declaring_key_tests {
     use super::*;
-    use filament_exact::OriginalDeclarationKey;
 
     fn id(node: &str) -> EffectiveId {
         crate::check::test_exact::effective_id(None, "fixture", node)

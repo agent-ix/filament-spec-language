@@ -521,7 +521,7 @@ fn component_obligations<'m>(
 mod tests {
     use std::collections::BTreeSet;
 
-    use filament_exact::{Integer, IntegerInterval};
+    use filament_exact::Integer;
     use ix_trace_rs::trace;
 
     use super::*;

@@ -6,7 +6,7 @@ use std::fmt;
 
 use crate::check::ConstraintTargetNodes;
 use filament_checked::model::protocol::{CheckedJoinPolicy, CheckedProtocolNodeKeys};
-use filament_exact::{NodeKey, PathSegment};
+use filament_exact::PathSegment;
 use filament_semantic_value::node_table::scoped;
 
 /// Keys retained by timed and protocol records join the package's node

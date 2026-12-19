@@ -6,8 +6,7 @@ mod tests {
     use crate::check::SourceCheckedGraph;
     use crate::check::{test_support::ZeroRewardEvaluator, PackageDeclarations};
     use crate::model::intake::SelectedModels;
-    use filament_checked::key::DeclarationKey;
-    use filament_exact::{Identifier, NodeKey};
+    use filament_exact::Identifier;
     use filament_semantic_value::checking::{CheckMode, CheckingLimits};
     use fsl_semantics_model::model::clock_reference::identity::DeclarationScope;
     use fsl_semantics_model::model::clock_reference::normalization::*;

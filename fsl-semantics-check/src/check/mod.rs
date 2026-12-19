@@ -90,8 +90,6 @@ mod refusal_region_tests;
 mod retained_debug_tests;
 use filament_checked::model::protocol::ProtocolNodeId;
 use filament_checked::node::CollectionLoss;
-#[cfg(any(test, feature = "test-support"))]
-use filament_checked::node::NodeKind;
 use ix_trace_rs::implements;
 mod abstraction;
 mod assemble;

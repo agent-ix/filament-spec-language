@@ -876,7 +876,7 @@ impl<'a> Fold for Duplicate<'a> {
 
 #[cfg(test)]
 mod key_tests {
-    use filament_exact::{NodeKey, PathSegment};
+    use filament_exact::PathSegment;
 
     use super::key;
     use crate::check::test_exact::{exact, node_key_of};

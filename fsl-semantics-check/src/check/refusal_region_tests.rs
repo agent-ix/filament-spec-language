@@ -7,7 +7,6 @@
 //! a refinement, timed or task-set refusal raised for a whole declaration is
 //! located under that declaration's owner, so its span resolves the same way.
 
-use filament_exact::Cancel;
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
