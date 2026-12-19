@@ -1080,13 +1080,23 @@ fn finish_refinements<'a>(
         let Some(checked) = checked.as_mut().filter(|_| selected.is_none()) else {
             continue;
         };
-        if let Err(fault) = checked.catalog_concrete_protocols(&declarations, &views) {
-            typing.refusals.push(SemanticCheckRefusal {
-                location: location.clone(),
-                cause: Box::new(CheckCause::InternalFault(Box::new(KeyFault::StageFault(
-                    fault,
-                )))),
-            });
+        let exec = &typing.budget.contract_exec;
+        let exact = crate::check::exact_ops::Exact::new(exec.bounds(), exec.storage());
+        match checked.catalog_concrete_protocols(&declarations, &views, exact) {
+            Ok(()) => {}
+            Err(refinement::CatalogFailure::Fault(fault)) => {
+                typing.refusals.push(SemanticCheckRefusal {
+                    location: location.clone(),
+                    cause: Box::new(CheckCause::InternalFault(Box::new(KeyFault::StageFault(
+                        fault,
+                    )))),
+                });
+            }
+            Err(refinement::CatalogFailure::Stopped(stop)) => {
+                typing
+                    .refusals
+                    .push(crate::check::stage_exec::stop_refusal(&location, &stop));
+            }
         }
     }
     slots

@@ -3983,6 +3983,18 @@ impl<'a> Typer<'a> {
             .map_err(|stop| super::stage_exec::stop_refusal(location, &stop))
     }
 
+    /// `draft` copied under this pass's bounds and storage, a stop refused at
+    /// `location`.
+    pub(crate) fn copy_draft(
+        &self,
+        draft: &NodeDraft,
+        location: &Location,
+    ) -> Result<NodeDraft, SemanticCheckRefusal> {
+        draft
+            .checked_copy(super::exact_ops::Exact::new(self.bounds(), self.storage()))
+            .map_err(|stop| super::stage_exec::stop_refusal(location, &stop))
+    }
+
     /// The value limits and cancellation this pass's kernel operations run under.
     pub(crate) const fn bounds(&self) -> &filament_exact::Bounds {
         self.exec.bounds()
@@ -6318,7 +6330,7 @@ impl<'a> Typer<'a> {
         // Index node. Facts can then prove its slot live from `size(q) > i`
         // (or refuse `unproved-presence` at the selector) while S4 unwraps
         // the same node back to its authored selector for the place-ref call.
-        let mut current = selected_owner.clone();
+        let mut current = self.copy_draft(&selected_owner, location)?;
         let mut checked_slots = Vec::new();
         let mut selector = selectors.iter().skip(selector_offset);
         for (index, (field, selector_location)) in path[path_offset..].iter().enumerate() {
@@ -6329,8 +6341,9 @@ impl<'a> Typer<'a> {
                 continue;
             }
             if let Some(field) = field {
+                let owner = self.copy_draft(&current, location)?;
                 current = if let Some(collection) =
-                    self.clock_collection_field(current.clone(), field, location)?
+                    self.clock_collection_field(owner, field, location)?
                 {
                     collection
                 } else {
@@ -6366,13 +6379,17 @@ impl<'a> Typer<'a> {
             let checked = node(
                 NodeKind::Index {
                     collection: self.push(current),
-                    index: self.push(index.clone()),
+                    index: {
+                        let index = self.copy_draft(index, location)?;
+                        self.push(index)
+                    },
                     kind,
                 },
                 value_type,
                 selector_location,
             );
-            checked_slots.push(self.push(checked.clone()));
+            let slot = self.copy_draft(&checked, selector_location)?;
+            checked_slots.push(self.push(slot));
             current = checked;
         }
         let reference = self.push(selected_owner);
@@ -6537,7 +6554,8 @@ impl<'a> Typer<'a> {
         // The slot domain of the collection (FSpec FR-772): the selectors of
         // its live slots, `Set<Integer>` bounded by the collection's maximum.
         // Its slot terms are the selectors of the slot steps before the last.
-        let operand_id = self.push(operand.clone());
+        let operand = self.copy_draft(operand, location)?;
+        let operand_id = self.push(operand);
         let slot_nodes = slot_nodes
             .into_iter()
             .map(|slot| slot.unwrap_or(operand_id))

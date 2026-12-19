@@ -1195,14 +1195,14 @@ fn extensions(
 /// The tables read out of `models`.
 fn model_tables(
     models: &[AdmittedModel],
-    exact: crate::check::exact_ops::Exact<'_>,
+    exact: super::super::exact_ops::Exact<'_>,
 ) -> Result<ModelTables, filament_exact::Stop> {
-    let (model_objects, object_types) = model_object_tables(models);
-    let (model_owners, owner_types) = model_owner_tables(models);
-    let model_non_owners = model_non_owner_tables(models);
+    let (model_objects, object_types) = model_object_tables(models, exact)?;
+    let (model_owners, owner_types) = model_owner_tables(models, exact)?;
+    let model_non_owners = model_non_owner_tables(models, exact)?;
     let model_names = abstraction::model_names(models, exact)?;
-    let model_populations = model_population_tables(models);
-    let population_bounds = checked_population_bounds(models);
+    let model_populations = model_population_tables(models, exact)?;
+    let population_bounds = checked_population_bounds(models, exact)?;
     let population_keys = population_key_table(models);
     let mut protocol_population_types = BTreeMap::new();
     for population in models.iter().flat_map(AdmittedModel::named_populations) {

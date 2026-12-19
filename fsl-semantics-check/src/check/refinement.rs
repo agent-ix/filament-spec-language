@@ -44,13 +44,15 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::check::node_key::{LeafTerm, LiteralValue};
 
+pub(crate) use catalog::CatalogFailure;
 pub use catalog::{
     KeyedCatalogClass, KeyedClassCatalog, KeyedMemoryClass, RefinementCatalogClass,
     RefinementCatalogNode, RefinementClassCatalog,
 };
+use super::exact_ops::Exact;
 use filament_exact::{
-    CollectionKind, EffectiveId, IllTypedCause, Integer,
-    IntegerInterval, NodeKey, Presence, ValueType,
+    Bounds, CollectionKind, EffectiveId, IllTypedCause, Integer, IntegerInterval, NodeKey,
+    Presence, Stop, StorageBudget, ValueType,
 };
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::declaration::{
@@ -472,7 +474,7 @@ impl RowDraft {
 /// `n` and records the bound that does, against the type of the row's use;
 /// [`admit_universes`](crate::check::source_facts::admit_universes) checks it once a subject supplies
 /// the universes.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub(crate) struct UseDraft {
     pub(crate) row: String,
     pub(crate) span: Span,
@@ -494,7 +496,8 @@ impl RefinementDraft {
         &mut self,
         declarations: &ClauseDeclarations<'_>,
         protocols: &[ProtocolView<'_>],
-    ) -> Result<(), InternalFault> {
+        exact: Exact<'_>,
+    ) -> Result<(), CatalogFailure> {
         if self.abstract_side != AbstractSide::Model {
             return Ok(());
         }
@@ -520,6 +523,7 @@ impl RefinementDraft {
             declarations,
             protocols,
             has_abstract_protocol: false,
+            exact,
         })?;
         Ok(())
     }
@@ -534,22 +538,25 @@ impl RefinementDraft {
     ///
     /// # Errors
     ///
-    /// The reason the refinement has no V2 node.
+    /// The kernel [`Stop`] of minting the id under `exact`; inside it, the
+    /// reason the refinement has no V2 node.
     #[implements("FSpec-FR-322-AC-200")]
-    pub(crate) fn v2_identity(&self) -> Result<NodeKey, RefinementEmissionFailure> {
+    pub(crate) fn v2_identity(
+        &self,
+        exact: Exact<'_>,
+    ) -> Result<Result<NodeKey, RefinementEmissionFailure>, Stop> {
         let (Some(_), Some(concrete_subject)) =
             (&self.abstract_subject_node, &self.concrete_subject_node)
         else {
-            return Err(RefinementEmissionFailure::MissingSubject);
+            return Ok(Err(RefinementEmissionFailure::MissingSubject));
         };
-        let rows = self
-            .row_keys
-            .as_ref()
-            .ok_or(RefinementEmissionFailure::MissingRows)?;
+        let Some(rows) = self.row_keys.as_ref() else {
+            return Ok(Err(RefinementEmissionFailure::MissingRows));
+        };
         if !rows.leaves().all(has_v2_spelling) {
-            return Err(RefinementEmissionFailure::Encoding);
+            return Ok(Err(RefinementEmissionFailure::Encoding));
         }
-        crate::check::derived_node_key(
+        match crate::check::derived_node_key(
             self.package_name
                 .as_deref()
                 .unwrap_or_else(|| concrete_subject.package()),
@@ -557,8 +564,14 @@ impl RefinementDraft {
             "refinement",
             vec![filament_exact::PathSegment::Text(self.name.clone())],
             0,
-        )
-        .map_err(|_| RefinementEmissionFailure::Encoding)
+            exact.bounds(),
+            exact.storage(),
+        ) {
+            Ok(key) => Ok(Ok(key)),
+            // A name the path cannot carry has no V2 spelling.
+            Err(Stop::Semantic(_)) => Ok(Err(RefinementEmissionFailure::Encoding)),
+            Err(stop) => Err(stop),
+        }
     }
 
     /// Whether this declaration is in the current V2 emission slice: its
@@ -716,7 +729,6 @@ impl StepRowDraft {
 
 /// FR-146 "Claim extent": what an operation row's `Step` record ranges over
 /// besides the populations its contract clauses and the state mapping walk.
-#[derive(Clone)]
 pub(crate) struct RowRoots {
     /// The concrete operation, as a record references it (ADR-017 AR-4).
     pub(crate) operation: (EffectiveId, String),
@@ -1313,6 +1325,16 @@ impl Findings {
         );
     }
 
+    /// The kernel stop of an operation the check ran, located under the
+    /// refinement's own site.
+    fn stopped(&mut self, stop: &Stop) {
+        let location = Location::root(Origin::TypeDeclaration {
+            name: super::refinement_origin(&self.refinement),
+        });
+        self.refusals
+            .push(super::stage_exec::stop_refusal(&location, stop));
+    }
+
     fn fault(&mut self, invariant: &'static str) {
         self.refusals.push(SemanticCheckRefusal {
             location: Location::root(Origin::Expression),
@@ -1371,19 +1393,41 @@ fn split_member(name: &str) -> Option<(&str, &str)> {
 /// or collection type is invariant in its payload, as FR-359 states: a type's
 /// identity includes its element type, so `Option<S>` or `Sequence<S>` is not
 /// an `Option<P>` or `Sequence<P>` for a child `S` of `P`.
-pub(super) fn conforms(types: &TypeEnvironment, actual: &ValueType, required: &ValueType) -> bool {
+/// A copy of the named parameters `parameters`, each type copied under
+/// `exact`.
+fn copy_parameters(
+    parameters: &[(String, ValueType)],
+    exact: Exact<'_>,
+) -> Result<Vec<(String, ValueType)>, Stop> {
+    parameters
+        .iter()
+        .map(|(name, value_type)| {
+            Ok((
+                name.clone(),
+                value_type.checked_copy(exact.bounds(), exact.storage())?,
+            ))
+        })
+        .collect()
+}
+
+pub(super) fn conforms(
+    types: &TypeEnvironment,
+    actual: &ValueType,
+    required: &ValueType,
+    exact: Exact<'_>,
+) -> Result<bool, Stop> {
     match (actual, required) {
-        (ValueType::Integer | ValueType::Int(_), ValueType::Integer) => true,
+        (ValueType::Integer | ValueType::Int(_), ValueType::Integer) => Ok(true),
         (ValueType::Int(source), ValueType::Int(target)) => {
-            target.lower() <= source.lower() && source.upper() <= target.upper()
+            Ok(target.lower() <= source.lower() && source.upper() <= target.upper())
         }
         (ValueType::Reference(sub), ValueType::Reference(sup)) => {
-            types.conforms(sub.clone(), sup.clone())
+            types.conforms(sub, sup, exact.bounds(), exact.storage())
         }
         (ValueType::Composite(sub), ValueType::Composite(sup)) => {
-            types.composite_conforms(sub.clone(), sup.clone())
+            types.composite_conforms(sub, sup, exact.bounds(), exact.storage())
         }
-        _ => actual == required,
+        _ => Ok(actual == required),
     }
 }
 
@@ -1394,8 +1438,9 @@ fn conforms_lifted(
     lifting: &BTreeMap<EffectiveId, EffectiveId>,
     actual: &ValueType,
     required: &ValueType,
-) -> bool {
-    lifted_mismatch(types, lifting, actual, required).is_none()
+    exact: Exact<'_>,
+) -> Result<bool, Stop> {
+    Ok(lifted_mismatch(types, lifting, actual, required, exact)?.is_none())
 }
 
 /// The first semantic component, in required-side declaration order, at which
@@ -1406,10 +1451,12 @@ fn lifted_mismatch(
     lifting: &BTreeMap<EffectiveId, EffectiveId>,
     actual: &ValueType,
     required: &ValueType,
-) -> Option<String> {
+    exact: Exact<'_>,
+) -> Result<Option<String>, Stop> {
     LiftedPairing {
         types,
         lifting,
+        exact,
         paired: BTreeSet::new(),
     }
     .mismatch(actual, required)
@@ -1419,6 +1466,7 @@ fn lifted_mismatch(
 struct LiftedPairing<'a> {
     types: &'a TypeEnvironment,
     lifting: &'a BTreeMap<EffectiveId, EffectiveId>,
+    exact: Exact<'a>,
     /// Composite pairs already entered. A recursive declaration reaches its
     /// own pair again, which holds unless another component of it fails.
     paired: BTreeSet<(NodeKey, NodeKey)>,
@@ -1432,7 +1480,7 @@ impl LiftedPairing<'_> {
     /// The walk is a fold (FR-356-AC-9): the native stack does not grow with
     /// the nesting of the types, and the path text is built once, at the
     /// first mismatch, from the components above it.
-    fn mismatch(&mut self, actual: &ValueType, required: &ValueType) -> Option<String> {
+    fn mismatch(&mut self, actual: &ValueType, required: &ValueType) -> Result<Option<String>, Stop> {
         let mut walk = PairWalk {
             site: self,
             path: Vec::new(),
@@ -1442,10 +1490,7 @@ impl LiftedPairing<'_> {
             required,
             head: None,
         };
-        match fold(&mut walk, root) {
-            Ok(found) => found,
-            Err(never) => match never {},
-        }
+        fold(&mut walk, root)
     }
 }
 
@@ -1513,10 +1558,10 @@ impl<'s, 'a: 's> PairWalk<'s, 'a> {
         required: &'s ValueType,
         head: Option<String>,
         kids: &mut Kids<'_, '_, PairNode<'s>>,
-    ) -> Entered<PairFrame<'s>, Option<String>> {
+    ) -> Result<Entered<PairFrame<'s>, Option<String>>, Stop> {
         let pushed = head.is_some();
         self.path.extend(head);
-        match self.pair(actual, required, kids) {
+        Ok(match self.pair(actual, required, kids)? {
             Entered::Done(found) => {
                 if pushed {
                     self.path.pop();
@@ -1524,7 +1569,7 @@ impl<'s, 'a: 's> PairWalk<'s, 'a> {
                 Entered::Done(found)
             }
             Entered::Open(tail) => Entered::Open(PairFrame { pushed, tail }),
-        }
+        })
     }
 
     fn pair(
@@ -1532,14 +1577,21 @@ impl<'s, 'a: 's> PairWalk<'s, 'a> {
         mut actual: &'s ValueType,
         mut required: &'s ValueType,
         kids: &mut Kids<'_, '_, PairNode<'s>>,
-    ) -> Entered<PairTail<'s>, Option<String>> {
+    ) -> Result<Entered<PairTail<'s>, Option<String>>, Stop> {
+        let exact = self.site.exact;
         loop {
             match (actual, required) {
                 (ValueType::Reference(actual), ValueType::Reference(required)) => {
-                    let supplied = self.site.lifting.get(required).is_some_and(|mapped| {
-                        self.site.types.conforms(actual.clone(), mapped.clone())
-                    });
-                    return Entered::Done((!supplied).then(|| self.hit("")).flatten());
+                    let supplied = match self.site.lifting.get(required) {
+                        Some(mapped) => self.site.types.conforms(
+                            actual,
+                            mapped,
+                            exact.bounds(),
+                            exact.storage(),
+                        )?,
+                        None => false,
+                    };
+                    return Ok(Entered::Done((!supplied).then(|| self.hit("")).flatten()));
                 }
                 // An option adds no path component.
                 (ValueType::Option(inner_actual), ValueType::Option(inner_required)) => {
@@ -1548,18 +1600,18 @@ impl<'s, 'a: 's> PairWalk<'s, 'a> {
                 }
                 (ValueType::Collection(actual), ValueType::Collection(required)) => {
                     if actual.kind() != required.kind() || actual.bound() != required.bound() {
-                        return Entered::Done(self.hit("[0]"));
+                        return Ok(Entered::Done(self.hit("[0]")));
                     }
                     kids.push(PairNode::Types {
                         actual: actual.element(),
                         required: required.element(),
                         head: Some("[0]".to_owned()),
                     });
-                    return Entered::Open(PairTail::Nothing);
+                    return Ok(Entered::Open(PairTail::Nothing));
                 }
                 (ValueType::Map(actual), ValueType::Map(required)) => {
                     if actual.bound() != required.bound() {
-                        return Entered::Done(self.hit("[key]"));
+                        return Ok(Entered::Done(self.hit("[key]")));
                     }
                     kids.push(PairNode::Types {
                         actual: actual.key(),
@@ -1571,14 +1623,14 @@ impl<'s, 'a: 's> PairWalk<'s, 'a> {
                         required: required.values(),
                         head: Some("[value]".to_owned()),
                     });
-                    return Entered::Open(PairTail::Nothing);
+                    return Ok(Entered::Open(PairTail::Nothing));
                 }
                 (ValueType::Composite(actual), ValueType::Composite(required)) => {
                     return self.composite(actual, required, kids);
                 }
                 _ => {
-                    let conforming = conforms(self.site.types, actual, required);
-                    return Entered::Done((!conforming).then(|| self.hit("")).flatten());
+                    let conforming = conforms(self.site.types, actual, required, exact)?;
+                    return Ok(Entered::Done((!conforming).then(|| self.hit("")).flatten()));
                 }
             }
         }
@@ -1592,18 +1644,19 @@ impl<'s, 'a: 's> PairWalk<'s, 'a> {
         actual: &NodeKey,
         required: &NodeKey,
         kids: &mut Kids<'_, '_, PairNode<'s>>,
-    ) -> Entered<PairTail<'s>, Option<String>> {
+    ) -> Result<Entered<PairTail<'s>, Option<String>>, Stop> {
         if !self.site.paired.insert((actual.clone(), required.clone())) {
-            return Entered::Done(None);
+            return Ok(Entered::Done(None));
         }
         let types: &'a TypeEnvironment = self.site.types;
+        let exact = self.site.exact;
         let (Some(actual), Some(required)) = (
-            types.composite(actual.clone()),
-            types.composite(required.clone()),
+            types.composite(actual, exact.bounds(), exact.storage())?,
+            types.composite(required, exact.bounds(), exact.storage())?,
         ) else {
-            return Entered::Done(self.hit(""));
+            return Ok(Entered::Done(self.hit("")));
         };
-        match (actual.shape(), required.shape()) {
+        Ok(match (actual.shape(), required.shape()) {
             (CompositeShape::Record(actual), CompositeShape::Record(required)) => {
                 kids.extend(required.iter().map(|field| PairNode::Field {
                     actual,
@@ -1635,7 +1688,7 @@ impl<'s, 'a: 's> PairWalk<'s, 'a> {
                 })
             }
             _ => Entered::Done(self.hit("")),
-        }
+        })
     }
 }
 
@@ -1643,7 +1696,7 @@ impl<'s, 'a: 's> Fold for PairWalk<'s, 'a> {
     type Node = PairNode<'s>;
     type Frame = PairFrame<'s>;
     type Out = Option<String>;
-    type Err = std::convert::Infallible;
+    type Err = Stop;
 
     fn enter(
         &mut self,
@@ -1655,7 +1708,7 @@ impl<'s, 'a: 's> Fold for PairWalk<'s, 'a> {
                 actual,
                 required,
                 head,
-            } => self.enter_types(actual, required, head, kids),
+            } => self.enter_types(actual, required, head, kids)?,
             PairNode::Field { actual, required } => {
                 let name = required.name();
                 let Some(paired) = actual.iter().find(|paired| paired.name() == name) else {
@@ -1669,7 +1722,7 @@ impl<'s, 'a: 's> Fold for PairWalk<'s, 'a> {
                     required.value_type(),
                     Some(name.to_owned()),
                     kids,
-                )
+                )?
             }
             PairNode::Member { actual, required } => {
                 let Some(paired) = actual
@@ -1793,62 +1846,100 @@ fn component_path(head: &str, rest: &str) -> String {
     }
 }
 
+/// The one type nested directly in `value_type`: an option's payload, a
+/// collection's element or a map's values. A map key is a leaf, so a type's
+/// nesting is a chain and is walked with a loop.
+fn nested(value_type: &ValueType) -> Option<&ValueType> {
+    match value_type {
+        ValueType::Option(payload) => Some(payload),
+        ValueType::Collection(collection) => Some(collection.element()),
+        ValueType::Map(map) => Some(map.values()),
+        _ => None,
+    }
+}
+
 fn requires_composite_pairing(value_type: &ValueType) -> bool {
-    value_type.fold(|node, kids: &[bool]| match node {
-        ValueType::Composite(_) => true,
-        ValueType::Option(_) | ValueType::Collection(_) => kids.first().copied().unwrap_or(false),
-        // A map key is a leaf: it pairs only when it is a composite.
-        ValueType::Map(map) => {
-            matches!(map.key(), ValueType::Composite(_)) || kids.first().copied().unwrap_or(false)
+    let mut node = value_type;
+    loop {
+        match node {
+            ValueType::Composite(_) => return true,
+            // A map key is a leaf: it pairs only when it is a composite.
+            ValueType::Map(map) if matches!(map.key(), ValueType::Composite(_)) => return true,
+            _ => match nested(node) {
+                Some(inner) => node = inner,
+                None => return false,
+            },
         }
-        _ => false,
-    })
+    }
 }
 
 /// Whether an object row maps every reference `value_type` holds outside a
 /// composite; [`lifted_mismatch`] checks those inside one.
 fn references_mapped(lifting: &BTreeMap<EffectiveId, EffectiveId>, value_type: &ValueType) -> bool {
-    value_type.fold(|node, kids: &[bool]| match node {
-        ValueType::Reference(object) => lifting.contains_key(object),
-        ValueType::Option(_) | ValueType::Collection(_) => kids.first().copied().unwrap_or(true),
-        // A map key is a leaf: a reference key needs its row.
-        ValueType::Map(map) => {
-            !matches!(map.key(), ValueType::Reference(object) if !lifting.contains_key(object))
-                && kids.first().copied().unwrap_or(true)
+    let mut node = value_type;
+    loop {
+        match node {
+            ValueType::Reference(object) => return lifting.contains_key(object),
+            // A map key is a leaf: a reference key needs its row.
+            ValueType::Map(map)
+                if matches!(map.key(), ValueType::Reference(object) if !lifting.contains_key(object)) =>
+            {
+                return false;
+            }
+            _ => match nested(node) {
+                Some(inner) => node = inner,
+                None => return true,
+            },
         }
-        _ => true,
-    })
+    }
 }
 
 /// `value_type` with each reference to an abstract object type that an
 /// object row maps replaced by a reference to the concrete type it is mapped
-/// from (ADR-020 RM-3 reference lifting).
-fn lift(lifting: &BTreeMap<EffectiveId, EffectiveId>, value_type: &ValueType) -> ValueType {
+/// from (ADR-020 RM-3 reference lifting), built under `exact`.
+fn lift(
+    lifting: &BTreeMap<EffectiveId, EffectiveId>,
+    value_type: &ValueType,
+    exact: Exact<'_>,
+) -> Result<ValueType, Stop> {
     let lifted_reference =
         |object: &EffectiveId| ValueType::Reference(lifting.get(object).unwrap_or(object).clone());
-    value_type.fold(|node, kids: &[ValueType]| match (node, kids.first()) {
-        (ValueType::Reference(object), _) => lifted_reference(object),
-        (ValueType::Option(_), Some(payload)) => ValueType::option(payload.clone()),
-        (ValueType::Collection(collection), Some(element)) => {
-            ValueType::collection(filament_exact::CollectionType::new(
-                collection.kind(),
-                element.clone(),
-                collection.bound(),
-            ))
-        }
-        (ValueType::Map(map), Some(values)) => {
-            // A map key is a leaf: only a reference key changes.
-            let key = match map.key() {
-                ValueType::Reference(object) => lifted_reference(object),
-                other => other.clone(),
-            };
-            ValueType::Map(std::sync::Arc::new(
-                filament_exact::MapType::new(key, values.clone(), map.bound())
-                    .expect("a built map key is a leaf"),
-            ))
-        }
-        (other, _) => other.clone(),
-    })
+    let mut chain = Vec::new();
+    let mut node = value_type;
+    while let Some(inner) = nested(node) {
+        chain.push(node);
+        node = inner;
+    }
+    let mut lifted = match node {
+        ValueType::Reference(object) => lifted_reference(object),
+        leaf => leaf.checked_copy(exact.bounds(), exact.storage())?,
+    };
+    for wrapper in chain.into_iter().rev() {
+        lifted = match wrapper {
+            ValueType::Option(_) => ValueType::option(lifted, exact.bounds(), exact.storage())?,
+            ValueType::Collection(collection) => ValueType::collection(
+                filament_exact::CollectionType::new(collection.kind(), lifted, collection.bound()),
+                exact.bounds(),
+                exact.storage(),
+            )?,
+            ValueType::Map(map) => {
+                // A map key is a leaf: only a reference key changes.
+                let key = match map.key() {
+                    ValueType::Reference(object) => lifted_reference(object),
+                    other => other.checked_copy(exact.bounds(), exact.storage())?,
+                };
+                ValueType::map(
+                    filament_exact::MapType::new(key, lifted, map.bound())
+                        .expect("a built map key is a leaf"),
+                    exact.bounds(),
+                    exact.storage(),
+                )?
+            }
+            // `nested` holds no other wrapper.
+            _ => lifted,
+        };
+    }
+    Ok(lifted)
 }
 
 /// What the check of one refinement declaration found.
@@ -1953,6 +2044,7 @@ pub(crate) fn check_refinement<'f: 'c, 'a, 'c>(
             &abstract_side,
             declarations.scope.types(),
             declarations.scope,
+            Exact::new(cx.exec.bounds(), cx.exec.storage()),
         ),
     };
     let internal = internal_list(
@@ -1969,6 +2061,8 @@ pub(crate) fn check_refinement<'f: 'c, 'a, 'c>(
     };
     let mut checker = Checker {
         declarations,
+        bounds: cx.exec.bounds().clone(),
+        storage: cx.exec.storage().clone(),
         clock_reading: env.clock_reading,
         protocols,
         abstract_side,
@@ -1988,17 +2082,34 @@ pub(crate) fn check_refinement<'f: 'c, 'a, 'c>(
         internal,
     };
     checker.baseline = checker.findings.refusals.len();
-    let headers = checker.history_headers(form);
-    let populations = checker.populations(form);
-    let objects = checker.objects(form, cx);
-    let StepRows {
-        operations,
-        written,
-        protocol,
-    } = checker.steps(form, cx);
-    let history = checker.history_rows(headers, cx);
-    let concrete_fairness = checker.fairness(form, FairnessSide::Assume);
-    let abstract_fairness = checker.fairness(form, FairnessSide::Ensure);
+    let parts = (|| -> Result<_, Stop> {
+        let headers = checker.history_headers(form)?;
+        let populations = checker.populations(form);
+        let objects = checker.objects(form, cx)?;
+        let steps = checker.steps(form, cx)?;
+        let history = checker.history_rows(headers, cx)?;
+        let concrete_fairness = checker.fairness(form, FairnessSide::Assume)?;
+        let abstract_fairness = checker.fairness(form, FairnessSide::Ensure)?;
+        Ok((populations, objects, steps, history, concrete_fairness, abstract_fairness))
+    })();
+    let (
+        populations,
+        objects,
+        StepRows {
+            operations,
+            written,
+            protocol,
+        },
+        history,
+        concrete_fairness,
+        abstract_fairness,
+    ) = match parts {
+        Ok(parts) => parts,
+        Err(stop) => {
+            checker.findings.stopped(&stop);
+            return (RefinementCheck::Refused(checker.findings.refusals), nodes);
+        }
+    };
     let simulation = (protocol.is_none() && history.is_empty())
         .then(|| checker.simulation_roots(&objects, &operations, form.name.span))
         .flatten();
@@ -2019,16 +2130,12 @@ pub(crate) fn check_refinement<'f: 'c, 'a, 'c>(
         declarations,
         protocols: env.protocols,
         has_abstract_protocol: checker.protocol_subject && checker.protocol.is_some(),
+        exact: Exact::new(&checker.bounds, &checker.storage),
     }) {
         Ok(catalog) => catalog,
-        Err(fault) => {
+        Err(failure) => {
             return (
-                RefinementCheck::Refused(vec![SemanticCheckRefusal {
-                    location: Location::root(Origin::Expression),
-                    cause: Box::new(CheckCause::InternalFault(Box::new(KeyFault::StageFault(
-                        fault,
-                    )))),
-                }]),
+                RefinementCheck::Refused(vec![catalog_refusal(failure)]),
                 nodes,
             );
         }
@@ -2201,6 +2308,7 @@ fn resolve_protocol(
     abstract_side: &Side<'_>,
     types: &TypeEnvironment,
     scope: &super::check::Scope,
+    exact: Exact<'_>,
 ) -> ListSubject {
     // A build that has not built the side refused it already and reports
     // nothing else about it.
@@ -2278,13 +2386,15 @@ fn resolve_protocol(
             }
             return ListSubject::Unresolved;
         }
+        let classes = match ProtocolClasses::of(view.form, checked, view.attempts, types, exact) {
+            Ok(classes) => classes,
+            Err(stop) => {
+                findings.stopped(&stop);
+                return ListSubject::Refused;
+            }
+        };
         return ListSubject::Protocol {
-            classes: Box::new(ProtocolClasses::of(
-                view.form,
-                checked,
-                view.attempts,
-                types,
-            )),
+            classes: Box::new(classes),
             dependency: None,
         };
     }
@@ -2397,6 +2507,9 @@ fn internal_list(
 
 struct Checker<'c, 'a> {
     declarations: &'c ClauseDeclarations<'a>,
+    /// The bounds and storage of the stage the declaration is checked in.
+    bounds: Bounds,
+    storage: StorageBudget,
     /// The unit's clock-reading declarations (FR-230).
     clock_reading: &'c [super::assemble::ClockReadingDeclaration],
     /// The unit's protocol declarations, which a step row may select.
@@ -2519,6 +2632,12 @@ impl<'c, 'a> Checker<'c, 'a> {
         self.declarations.scope.types()
     }
 
+    /// The bounds and storage this declaration's types are compared and
+    /// built under.
+    fn exact(&self) -> Exact<'_> {
+        Exact::new(&self.bounds, &self.storage)
+    }
+
     /// FR-135 "Population map".
     fn populations(&mut self, form: &RefinementForm) -> Vec<CheckedPopulationRow> {
         let abstract_populations = {
@@ -2597,14 +2716,19 @@ impl<'c, 'a> Checker<'c, 'a> {
                 }
             }
             if let Some(source) = source {
-                let Ok(order_key) = crate::model::key::model_declaration_key(
+                let order_key = match crate::model::key::model_declaration_key(
                     &target.record.key.package,
                     "relation",
                     "population",
                     &target.record.key.node,
-                ) else {
-                    self.fault("admitted-abstract-population-has-a-population-node-key");
-                    continue;
+                    &self.bounds,
+                    &self.storage,
+                ) {
+                    Ok(order_key) => order_key,
+                    Err(stop) => {
+                        self.findings.stopped(&stop);
+                        continue;
+                    }
                 };
                 rows.push(filament_checked::construct::checked_refinement_population(
                     target.record.key.clone(),
@@ -2630,23 +2754,44 @@ impl<'c, 'a> Checker<'c, 'a> {
     /// The abstract object types the abstract population `population`
     /// admits: its member types and each object type of the model that
     /// conforms to one.
-    fn admitted(&self, population: &Population<'_>, types: &[ObjectType]) -> Vec<EffectiveId> {
+    fn admitted(
+        &self,
+        population: &Population<'_>,
+        types: &[ObjectType],
+    ) -> Result<Vec<EffectiveId>, Stop> {
         let members: Vec<EffectiveId> = population
             .record
             .member_types
             .iter()
             .filter_map(|key| self.abstract_side.model.effective_id(key))
             .collect();
-        types
+        let mut admitted = Vec::new();
+        for object in types
             .iter()
             .filter(|object| object.kind == RefinementTypeKind::ObjectType)
-            .filter(|object| {
-                members
-                    .iter()
-                    .any(|member| self.types().conforms(object.id.clone(), member.clone()))
-            })
-            .map(|object| object.id.clone())
-            .collect()
+        {
+            if self.conforms_to_any(&object.id, &members)? {
+                admitted.push(object.id.clone());
+            }
+        }
+        Ok(admitted)
+    }
+
+    /// Whether the object type `sub` conforms to one of `supers`.
+    fn conforms_to_any<'i>(
+        &self,
+        sub: &EffectiveId,
+        supers: impl IntoIterator<Item = &'i EffectiveId>,
+    ) -> Result<bool, Stop> {
+        for sup in supers {
+            if self
+                .types()
+                .conforms(sub, sup, &self.bounds, &self.storage)?
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// FR-135 "Object map".
@@ -2654,7 +2799,7 @@ impl<'c, 'a> Checker<'c, 'a> {
         &mut self,
         form: &RefinementForm,
         cx: &mut CheckContext<'a, ClauseDeclarations<'a>>,
-    ) -> Vec<ObjectRowDraft> {
+    ) -> Result<Vec<ObjectRowDraft>, Stop> {
         let abstract_types = {
             let found = self.abstract_side.refinement_types(self.types());
             self.or_fault(found)
@@ -2724,13 +2869,12 @@ impl<'c, 'a> Checker<'c, 'a> {
                 // An object-type mapping is admitted through the paired
                 // populations; a state-machine field set is not population
                 // bound (FR-135, FSpec FR-375).
-                let admitting: Vec<&Population<'_>> = abstract_populations
-                    .iter()
-                    .filter(|population| {
-                        self.admitted(population, &abstract_types)
-                            .contains(&target.id)
-                    })
-                    .collect();
+                let mut admitting: Vec<&Population<'_>> = Vec::new();
+                for population in &abstract_populations {
+                    if self.admitted(population, &abstract_types)?.contains(&target.id) {
+                        admitting.push(population);
+                    }
+                }
                 if admitting.is_empty() {
                     self.findings.malformed(&row.target.name, row.target.span);
                     continue;
@@ -2744,16 +2888,20 @@ impl<'c, 'a> Checker<'c, 'a> {
                     })
                     .map(|(_, concrete_population)| *concrete_population)
                     .collect();
-                if !sources.is_empty()
-                    && !sources.iter().any(|population| {
-                        population
-                            .record
-                            .member_types
-                            .iter()
-                            .filter_map(|key| self.concrete_side.model.effective_id(key))
-                            .any(|member| self.types().conforms(source.id.clone(), member))
-                    })
-                {
+                let mut sourced = sources.is_empty();
+                for population in &sources {
+                    let members: Vec<EffectiveId> = population
+                        .record
+                        .member_types
+                        .iter()
+                        .filter_map(|key| self.concrete_side.model.effective_id(key))
+                        .collect();
+                    if self.conforms_to_any(&source.id, &members)? {
+                        sourced = true;
+                        break;
+                    }
+                }
+                if !sourced {
                     self.findings.malformed(&row.source.name, row.source.span);
                     continue;
                 }
@@ -2774,7 +2922,7 @@ impl<'c, 'a> Checker<'c, 'a> {
         }
         let mut reported = std::collections::BTreeSet::new();
         for population in &named {
-            for id in self.admitted(population, &abstract_types) {
+            for id in self.admitted(population, &abstract_types)? {
                 if !first_rows.contains_key(&id) && reported.insert(id.clone()) {
                     let name = abstract_types
                         .iter()
@@ -2808,11 +2956,11 @@ impl<'c, 'a> Checker<'c, 'a> {
         self.maps_complete = self.findings.refusals.len() == self.baseline;
         let mut objects = Vec::new();
         for (row, target, source) in resolved {
-            if let Some(object) = self.object_row(row, target, source, cx) {
+            if let Some(object) = self.object_row(row, target, source, cx)? {
                 objects.push(object);
             }
         }
-        objects
+        Ok(objects)
     }
 
     /// The refinable declaration of `types` that `name` spells; a name that
@@ -2843,7 +2991,7 @@ impl<'c, 'a> Checker<'c, 'a> {
         target: &ObjectType,
         source: &ObjectType,
         cx: &mut CheckContext<'a, ClauseDeclarations<'a>>,
-    ) -> Option<ObjectRowDraft> {
+    ) -> Result<Option<ObjectRowDraft>, Stop> {
         let types = self.types();
         let mut defined: BTreeMap<&str, Span> = BTreeMap::new();
         let mut fields = Vec::new();
@@ -2901,10 +3049,13 @@ impl<'c, 'a> Checker<'c, 'a> {
             }
             defined.insert(written, field.span);
             let declared = attribute.field();
+            let declared_type = declared
+                .value_type()
+                .checked_copy(&self.bounds, &self.storage)?;
             let required = if declared.presence() == Presence::Optional {
-                ValueType::option(declared.value_type().clone())
+                ValueType::option(declared_type, &self.bounds, &self.storage)?
             } else {
-                declared.value_type().clone()
+                declared_type
             };
             let key = self.abstract_side.model.field_key(&attribute.identity());
             // FSpec FR-154-AC-31: a constant written to a field typed by a
@@ -2940,7 +3091,7 @@ impl<'c, 'a> Checker<'c, 'a> {
         let mut hidden = Vec::new();
         let Some(attributes) = types.attributes(target.id.clone()) else {
             self.fault("abstract-object-type-has-attributes");
-            return None;
+            return Ok(None);
         };
         for attribute in attributes.iter() {
             if defined.contains_key(attribute.field().name()) {
@@ -2954,12 +3105,12 @@ impl<'c, 'a> Checker<'c, 'a> {
                 }
             }
         }
-        complete.then(|| ObjectRowDraft {
+        Ok(complete.then(|| ObjectRowDraft {
             abstract_type: target.key.clone(),
             concrete_type: source.key.clone(),
             fields,
             hidden,
-        })
+        }))
     }
 
     /// `found`, or an empty list and the internal fault of the invariant it
@@ -3045,6 +3196,8 @@ impl<'c, 'a> Checker<'c, 'a> {
             range_agnostic,
         } = context;
         let populations = self.population_scope();
+        let exact = Exact::new(&self.bounds, &self.storage);
+        let stopped = |stop: Stop| super::stage_exec::stop_refusal(&location, &stop);
         let typed = (|| {
             let mut typer = Typer::new(
                 declarations.scope,
@@ -3085,7 +3238,10 @@ impl<'c, 'a> Checker<'c, 'a> {
             // cannot see the cross-model component pairing. Infer rows that
             // carry a lifted reference without that expected type, then apply
             // the refinement's recursive lifted conformance rule below.
-            let lifted = required.map(|required| lift(&self.lifting, required));
+            let lifted = required
+                .map(|required| lift(&self.lifting, required, exact))
+                .transpose()
+                .map_err(stopped)?;
             let type_context = lifted
                 .as_ref()
                 .filter(|lifted| !requires_composite_pairing(lifted));
@@ -3094,8 +3250,14 @@ impl<'c, 'a> Checker<'c, 'a> {
             let uses = match required.zip(lifted.as_ref()) {
                 None => Vec::new(),
                 Some((required, _)) if requires_composite_pairing(required) => {
-                    if let Some(component) =
-                        lifted_mismatch(types, &self.lifting, body.root().value_type(), required)
+                    if let Some(component) = lifted_mismatch(
+                        types,
+                        &self.lifting,
+                        body.root().value_type(),
+                        required,
+                        exact,
+                    )
+                    .map_err(stopped)?
                     {
                         let field = label.rsplit('.').next().unwrap_or(&label);
                         let path = if component.starts_with('[') {
@@ -3124,7 +3286,8 @@ impl<'c, 'a> Checker<'c, 'a> {
                 }
                 Some((_, lifted))
                     if range_agnostic
-                        && relaxed_conforms(types, body.root().value_type(), lifted) =>
+                        && relaxed_conforms(types, body.root().value_type(), lifted, exact)
+                            .map_err(stopped)? =>
                 {
                     Vec::new()
                 }
@@ -3137,10 +3300,14 @@ impl<'c, 'a> Checker<'c, 'a> {
                         .spans
                         .at(&[])
                         .unwrap_or(Span { start: 0, end: 0 }),
+                    exact,
                 )
-                .map_err(|cause| match cause {
-                    Some(cause) => refuse_with(&location, cause),
-                    None => SemanticCheckRefusal::ill_typed(&location, IllTypedCause::TypeMismatch),
+                .map_err(|refused| match refused {
+                    UsesRefused::Unchecked(cause) => refuse_with(&location, cause),
+                    UsesRefused::Mismatch => {
+                        SemanticCheckRefusal::ill_typed(&location, IllTypedCause::TypeMismatch)
+                    }
+                    UsesRefused::Stopped(stop) => stopped(stop),
                 })?,
             };
             Ok::<_, SemanticCheckRefusal>((body, typer.slots(), typer.slot_names().to_vec(), uses))
@@ -3266,7 +3433,7 @@ impl<'c, 'a> Checker<'c, 'a> {
         &mut self,
         form: &'f RefinementForm,
         cx: &mut CheckContext<'a, ClauseDeclarations<'a>>,
-    ) -> StepRows<'f> {
+    ) -> Result<StepRows<'f>, Stop> {
         let scope = self.declarations.scope;
         let types = self.types();
         let abstract_types = {
@@ -3312,7 +3479,7 @@ impl<'c, 'a> Checker<'c, 'a> {
                 }
             };
             let Some((object, declaring, concrete)) =
-                self.operation_named(source, &concrete_types, None)
+                self.operation_named(source, &concrete_types, None)?
             else {
                 continue;
             };
@@ -3336,7 +3503,10 @@ impl<'c, 'a> Checker<'c, 'a> {
             }
             first_rows.insert((declaring.clone(), concrete.name().to_owned()), row.span);
             let clause_operation =
-                filament_checked::construct::clause_operation(declaring.clone(), concrete.clone());
+                filament_checked::construct::clause_operation(
+                    declaring.clone(),
+                    super::declaration_copy::operation(concrete, &self.bounds, &self.storage)?,
+                );
             let Some(key) = self.concrete_side.model.operation_key(&clause_operation) else {
                 self.fault("concrete-operation-has-a-declaration-key");
                 continue;
@@ -3348,7 +3518,7 @@ impl<'c, 'a> Checker<'c, 'a> {
                 StepTargetForm::Node {
                     node, arguments, ..
                 } => self
-                    .node_target(row.span, node, arguments, (object, concrete), cx)
+                    .node_target(row.span, node, arguments, (object, concrete), cx)?
                     .map(|target| (target, Vec::new())),
                 StepTargetForm::Apply {
                     operation,
@@ -3361,7 +3531,7 @@ impl<'c, 'a> Checker<'c, 'a> {
                     (object, concrete),
                     &abstract_types,
                     cx,
-                ),
+                )?,
             };
             // FSpec FR-375: the class is spelled by the object type the row
             // names, as the catalog spells its owner's operations.
@@ -3379,13 +3549,12 @@ impl<'c, 'a> Checker<'c, 'a> {
                 // types, each `_` argument's abstract parameter domain, and
                 // the context population.
                 let mut root_types = vec![ValueType::Reference(object.id.clone())];
-                root_types.extend(concrete.result().cloned());
-                root_types.extend(
-                    concrete
-                        .parameters()
-                        .iter()
-                        .map(|(_, value_type)| value_type.clone()),
-                );
+                if let Some(result) = concrete.result() {
+                    root_types.push(result.checked_copy(&self.bounds, &self.storage)?);
+                }
+                for (_, value_type) in concrete.parameters() {
+                    root_types.push(value_type.checked_copy(&self.bounds, &self.storage)?);
+                }
                 root_types.extend(open);
                 let context = super::state_clause::population_of(
                     std::slice::from_ref(self.concrete_side.model),
@@ -3425,11 +3594,11 @@ impl<'c, 'a> Checker<'c, 'a> {
                 }
             }
         }
-        StepRows {
+        Ok(StepRows {
             operations: steps,
             written,
             protocol: selection.map(|selection| (selection, deferred)),
-        }
+        })
     }
 
     /// The operation `name` (`Alias::Type::operation`) spells among the
@@ -3439,22 +3608,32 @@ impl<'c, 'a> Checker<'c, 'a> {
         name: &fsl_forms::NameForm,
         types: &'t [ObjectType],
         held_by: Option<&str>,
-    ) -> Option<(
-        &'t ObjectType,
-        EffectiveId,
-        &'a filament_checked::model::operation::OperationDeclaration,
-    )> {
+    ) -> Result<
+        Option<(
+            &'t ObjectType,
+            EffectiveId,
+            &'a filament_checked::model::operation::OperationDeclaration,
+        )>,
+        Stop,
+    > {
         let scope = self.declarations.scope;
-        let lookup = split_member(&name.name).and_then(|(type_name, member)| {
-            let object = types.iter().find(|object| object.name == type_name)?;
-            Some((
-                object,
-                scope
-                    .operations()
-                    .resolve(self.types(), object.id.clone(), member),
-            ))
+        let object = split_member(&name.name).and_then(|(type_name, member)| {
+            Some((types.iter().find(|object| object.name == type_name)?, member))
         });
-        match lookup {
+        let lookup = match object {
+            Some((object, member)) => Some((
+                object,
+                scope.operations().resolve(
+                    self.types(),
+                    object.id.clone(),
+                    member,
+                    &self.bounds,
+                    &self.storage,
+                )?,
+            )),
+            None => None,
+        };
+        Ok(match lookup {
             Some((
                 object,
                 OperationLookup::Declared {
@@ -3475,7 +3654,7 @@ impl<'c, 'a> Checker<'c, 'a> {
                 self.findings.unresolved(&name.name, name.span, held_by);
                 None
             }
-        }
+        })
     }
 
     /// A step row whose right side is `node <A>::<protocol>::<node>(...)`
@@ -3490,15 +3669,17 @@ impl<'c, 'a> Checker<'c, 'a> {
             &filament_checked::model::operation::OperationDeclaration,
         ),
         cx: &mut CheckContext<'a, ClauseDeclarations<'a>>,
-    ) -> Option<StepTargetDraft> {
+    ) -> Result<Option<StepTargetDraft>, Stop> {
         if !self.protocol_subject {
             // While the abstract side is a model subject, a right side
             // naming a protocol node is malformed.
             self.findings.malformed(&node.name, node.span);
-            return None;
+            return Ok(None);
         }
         // A protocol subject that did not resolve reported why.
-        let classes = self.protocol.as_ref()?;
+        let Some(classes) = self.protocol.as_ref() else {
+            return Ok(None);
+        };
         let named = match node.name.split("::").collect::<Vec<_>>()[..] {
             [alias, protocol, member]
                 if alias == self.abstract_side.alias
@@ -3520,7 +3701,7 @@ impl<'c, 'a> Checker<'c, 'a> {
             }
             _ => {
                 self.findings.unresolved(&node.name, node.span, None);
-                return None;
+                return Ok(None);
             }
         };
         if let Some((_, entry)) = self.internal.iter().find(|(class, _)| *class == named) {
@@ -3529,11 +3710,16 @@ impl<'c, 'a> Checker<'c, 'a> {
                 entry: entry.clone(),
             };
             self.findings.refuse(row_span, conflict);
-            return None;
+            return Ok(None);
         }
-        let (protocol, member) = named.spelling().split_once("::")?;
+        let Some((protocol, member)) = named.spelling().split_once("::") else {
+            return Ok(None);
+        };
         // FSpec FR-432 "The binder record of an abstract node".
-        let record: Option<Vec<ValueType>> = classes.record(member).map(<[ValueType]>::to_vec);
+        let record: Option<Vec<ValueType>> = classes
+            .record(member)
+            .map(|record| super::declaration_copy::value_types(record, &self.bounds, &self.storage))
+            .transpose()?;
         if let Some(record) = &record {
             if !arguments.is_empty() && arguments.len() != record.len() {
                 self.findings.refuse(
@@ -3544,11 +3730,11 @@ impl<'c, 'a> Checker<'c, 'a> {
                         actual: arguments.len(),
                     },
                 );
-                return None;
+                return Ok(None);
             }
         }
         let mut parameters = vec![("self".to_owned(), ValueType::Reference(object.id.clone()))];
-        parameters.extend(concrete.parameters().iter().cloned());
+        parameters.extend(copy_parameters(concrete.parameters(), self.exact())?);
         let mut checked = Vec::new();
         let mut complete = true;
         for (position, argument) in arguments.iter().enumerate() {
@@ -3556,7 +3742,7 @@ impl<'c, 'a> Checker<'c, 'a> {
                 ArgumentForm::Open { .. } => checked.push(None),
                 ArgumentForm::Expression(expression) => {
                     let context = RowContext {
-                        parameters: parameters.clone(),
+                        parameters: copy_parameters(&parameters, self.exact())?,
                         kind: filament_semantic_value::temporal::StateClauseKind::Postcondition,
                         operation: Some(concrete.name().to_owned()),
                         label: format!("step {}", concrete.name()),
@@ -3569,12 +3755,13 @@ impl<'c, 'a> Checker<'c, 'a> {
                     let field = record.as_ref().and_then(|record| record.get(position));
                     if let Some(field) = field {
                         let actual = row.body().value_type();
-                        if !conforms_lifted(self.types(), &self.lifting, actual, field) {
+                        let exact = self.exact();
+                        if !conforms_lifted(self.types(), &self.lifting, actual, field, exact)? {
                             let cause = RefinementCause::NodeArgumentType {
                                 node: node.name.clone(),
                                 position,
-                                expected: Box::new(field.clone()),
-                                actual: Box::new(actual.clone()),
+                                expected: Box::new(field.checked_copy(exact.bounds(), exact.storage())?),
+                                actual: Box::new(actual.checked_copy(exact.bounds(), exact.storage())?),
                             };
                             match expression.spans.at(&[]) {
                                 Some(span) => self.findings.refuse(span, cause),
@@ -3592,11 +3779,11 @@ impl<'c, 'a> Checker<'c, 'a> {
         if arguments.is_empty() {
             checked.resize_with(record.map_or(0, |record| record.len()), || None);
         }
-        complete.then(|| StepTargetDraft::Node {
+        Ok(complete.then(|| StepTargetDraft::Node {
             protocol: protocol.to_owned(),
             node: member.to_owned(),
             arguments: checked,
-        })
+        }))
     }
 
     /// A step row whose right side applies an abstract operation.
@@ -3611,37 +3798,44 @@ impl<'c, 'a> Checker<'c, 'a> {
         ),
         abstract_types: &[ObjectType],
         cx: &mut CheckContext<'a, ClauseDeclarations<'a>>,
-    ) -> Option<(StepTargetDraft, Vec<ValueType>)> {
+    ) -> Result<Option<(StepTargetDraft, Vec<ValueType>)>, Stop> {
         let types = self.types();
-        let (target_type, declaring, abstract_operation) =
-            self.operation_named(operation, abstract_types, None)?;
+        let Some((target_type, declaring, abstract_operation)) =
+            self.operation_named(operation, abstract_types, None)?
+        else {
+            return Ok(None);
+        };
         let parameters = abstract_operation.parameters();
         if arguments.len() != parameters.len() + 1 {
             self.findings.refuse(
                 row_span,
                 RefinementCause::Check(CheckCause::IllTyped(IllTypedCause::OperatorIneligible)),
             );
-            return None;
+            return Ok(None);
         }
         if !self.maps_complete {
-            return None;
+            return Ok(None);
         }
         let key =
             self.abstract_side
                 .model
                 .operation_key(&filament_checked::construct::clause_operation(
                     declaring,
-                    abstract_operation.clone(),
+                    super::declaration_copy::operation(
+                        abstract_operation,
+                        &self.bounds,
+                        &self.storage,
+                    )?,
                 ));
         let Some(key) = key.cloned() else {
             self.fault("abstract-operation-has-a-declaration-key");
-            return None;
+            return Ok(None);
         };
         let mut context_parameters =
             vec![("self".to_owned(), ValueType::Reference(object.id.clone()))];
-        context_parameters.extend(concrete.parameters().iter().cloned());
-        let context = |parameters: &Vec<(String, ValueType)>| RowContext {
-            parameters: parameters.clone(),
+        context_parameters.extend(copy_parameters(concrete.parameters(), self.exact())?);
+        let context = |parameters: Vec<(String, ValueType)>| RowContext {
+            parameters,
             kind: filament_semantic_value::temporal::StateClauseKind::Postcondition,
             operation: Some(concrete.name().to_owned()),
             label: format!("step {}", concrete.name()),
@@ -3651,7 +3845,10 @@ impl<'c, 'a> Checker<'c, 'a> {
         let receiver_type = ValueType::Reference(target_type.id.clone());
         let receiver = match &arguments[0] {
             ArgumentForm::Expression(expression) => {
-                self.check_row(expression, &receiver_type, context(&context_parameters), cx)
+                {
+                let parameters = copy_parameters(&context_parameters, self.exact())?;
+                self.check_row(expression, &receiver_type, context(parameters), cx)
+            }
             }
             ArgumentForm::Open { .. } => None,
         };
@@ -3662,7 +3859,7 @@ impl<'c, 'a> Checker<'c, 'a> {
             match argument {
                 ArgumentForm::Open { .. } => {
                     checked.push(None);
-                    open.push(lift(&self.lifting, declared));
+                    open.push(lift(&self.lifting, declared, self.exact())?);
                 }
                 ArgumentForm::Expression(expression) => {
                     // FSpec FR-154-AC-31: a constant argument to a parameter
@@ -3672,11 +3869,12 @@ impl<'c, 'a> Checker<'c, 'a> {
                         .scope
                         .parameter_bounds(&format!("{}/{name}", key.node))
                         .to_vec();
+                    let parameters = copy_parameters(&context_parameters, self.exact())?;
                     match self.check_row_with(
                         expression,
                         Some(declared),
                         &bounds,
-                        context(&context_parameters),
+                        context(parameters),
                         cx,
                     ) {
                         Some(row) => checked.push(Some(row)),
@@ -3685,13 +3883,19 @@ impl<'c, 'a> Checker<'c, 'a> {
                 }
             }
         }
-        let binds_result = match (concrete.result(), abstract_operation.result()) {
-            (Some(actual), Some(required))
-                if conforms_lifted(types, &self.lifting, actual, required) =>
-            {
-                true
-            }
-            (Some(_), Some(_)) => {
+        let lifted_result = match (concrete.result(), abstract_operation.result()) {
+            (Some(actual), Some(required)) => Some(conforms_lifted(
+                types,
+                &self.lifting,
+                actual,
+                required,
+                self.exact(),
+            )?),
+            _ => None,
+        };
+        let binds_result = match lifted_result {
+            Some(true) => true,
+            Some(false) => {
                 self.findings.refuse(
                     row_span,
                     RefinementCause::Check(CheckCause::IllTyped(IllTypedCause::TypeMismatch)),
@@ -3699,10 +3903,12 @@ impl<'c, 'a> Checker<'c, 'a> {
                 complete = false;
                 false
             }
-            _ => false,
+            None => false,
         };
-        let receiver = receiver?;
-        complete.then_some((
+        let Some(receiver) = receiver else {
+            return Ok(None);
+        };
+        Ok(complete.then_some((
             StepTargetDraft::Abstract {
                 operation: key,
                 target_type: target_type.key.clone(),
@@ -3711,11 +3917,15 @@ impl<'c, 'a> Checker<'c, 'a> {
                 binds_result,
             },
             open,
-        ))
+        )))
     }
 
     /// FR-137: the rows of `side`, each constraint once, in source order.
-    fn fairness(&mut self, form: &RefinementForm, side: FairnessSide) -> Vec<RefinementFairness> {
+    fn fairness(
+        &mut self,
+        form: &RefinementForm,
+        side: FairnessSide,
+    ) -> Result<Vec<RefinementFairness>, Stop> {
         let scope = self.declarations.scope;
         let abstract_types = {
             let found = self.abstract_side.object_types(self.types());
@@ -3738,25 +3948,34 @@ impl<'c, 'a> Checker<'c, 'a> {
                 continue;
             }
             let written: &FairnessConstraintForm = &row.constraint;
-            let resolve = |types: &[ObjectType]| {
-                let (type_name, member) = split_member(&written.operation.name)?;
-                let object = types.iter().find(|object| object.name == type_name)?;
-                match scope
-                    .operations()
-                    .resolve(self.types(), object.id.clone(), member)
-                {
-                    OperationLookup::Declared {
-                        declaring,
-                        operation,
-                    } => Some(FairnessOperation::new(
-                        declaring,
-                        operation.name().to_owned(),
-                    )),
-                    OperationLookup::Missing | OperationLookup::Ambiguous(_) => None,
-                }
+            let resolve = |types: &[ObjectType]| -> Result<_, Stop> {
+                let Some((type_name, member)) = split_member(&written.operation.name) else {
+                    return Ok(None);
+                };
+                let Some(object) = types.iter().find(|object| object.name == type_name) else {
+                    return Ok(None);
+                };
+                Ok(
+                    match scope.operations().resolve(
+                        self.types(),
+                        object.id.clone(),
+                        member,
+                        &self.bounds,
+                        &self.storage,
+                    )? {
+                        OperationLookup::Declared {
+                            declaring,
+                            operation,
+                        } => Some(FairnessOperation::new(
+                            declaring,
+                            operation.name().to_owned(),
+                        )),
+                        OperationLookup::Missing | OperationLookup::Ambiguous(_) => None,
+                    },
+                )
             };
-            let Some(operation) = resolve(own_types) else {
-                let held_by = resolve(other_types).map(|_| other_alias);
+            let Some(operation) = resolve(own_types)? else {
+                let held_by = resolve(other_types)?.map(|_| other_alias);
                 self.findings
                     .unresolved(&written.operation.name, written.operation.span, held_by);
                 continue;
@@ -3787,7 +4006,7 @@ impl<'c, 'a> Checker<'c, 'a> {
             }
             set.push((member, written.span));
         }
-        set.into_iter().map(|(constraint, _)| constraint).collect()
+        Ok(set.into_iter().map(|(constraint, _)| constraint).collect())
     }
 }
 
@@ -3813,21 +4032,60 @@ fn refuse_with(location: &Location, cause: CheckCause) -> SemanticCheckRefusal {
     }
 }
 
+/// The refusal of a class catalog that could not be built.
+fn catalog_refusal(failure: CatalogFailure) -> SemanticCheckRefusal {
+    let location = Location::root(Origin::Expression);
+    match failure {
+        CatalogFailure::Fault(fault) => SemanticCheckRefusal {
+            location,
+            cause: Box::new(CheckCause::InternalFault(Box::new(KeyFault::StageFault(fault)))),
+        },
+        CatalogFailure::Stopped(stop) => super::stage_exec::stop_refusal(&location, &stop),
+    }
+}
+
+/// Why [`population_uses`] records no use.
+enum UsesRefused {
+    /// A mismatch that holds whatever `n` is.
+    Mismatch,
+    /// A row whose bound depends on `n` through a form S3 does not read yet.
+    Unchecked(CheckCause),
+    /// The kernel stop of an operation the check ran.
+    Stopped(Stop),
+}
+
+impl From<Stop> for UsesRefused {
+    fn from(stop: Stop) -> Self {
+        Self::Stopped(stop)
+    }
+}
+
+/// The interval `[lower, upper]` of a static range, or `None` for an empty
+/// one.
+fn static_interval(
+    range: Option<(Integer, Integer)>,
+    exact: Exact<'_>,
+) -> Result<Option<IntegerInterval>, Stop> {
+    match range {
+        Some((lower, upper)) if lower <= upper => Ok(Some(exact.interval(lower, upper)?)),
+        _ => Ok(None),
+    }
+}
+
 /// The population-size-dependent bounds of a row `body` used as `required`,
 /// a lifted type (FR-139): empty when the row's type already conforms. S3
 /// checks every typing rule that does not depend on the universe size `n` and
-/// records the bound that does. `Err(None)` is a mismatch that holds whatever
-/// `n` is; `Err(Some(_))` is a row whose bound depends on `n` through a form S3
-/// does not read yet.
+/// records the bound that does.
 fn population_uses(
     types: &TypeEnvironment,
     body: &CheckedBody,
     required: &ValueType,
     (label, scope): (&str, &PopulationScope),
     span: Span,
-) -> Result<Vec<UseDraft>, Option<CheckCause>> {
+    exact: Exact<'_>,
+) -> Result<Vec<UseDraft>, UsesRefused> {
     let root = body.root();
-    if conforms(types, root.value_type(), required) {
+    if conforms(types, root.value_type(), required, exact)? {
         return Ok(Vec::new());
     }
     let reads_population = root
@@ -3835,7 +4093,7 @@ fn population_uses(
         .iter()
         .any(|node| matches!(node.kind(), NodeKind::PopulationObjects { .. }));
     if !reads_population {
-        return Err(None);
+        return Err(UsesRefused::Mismatch);
     }
     let source_population = |node: CheckedNode<'_>| {
         let mut node = node;
@@ -3851,36 +4109,34 @@ fn population_uses(
             }
         }
     };
-    let population_query = |query: CheckedNode<'_>| {
-        let (key, value) = match query.kind() {
+    let summand_range = |summand: CheckedNode<'_>| {
+        static_interval(
+            static_integer_range((summand.kind(), summand.value_type()), &|id| {
+                let found = body.node(id);
+                Some((found.kind(), found.value_type()))
+            }),
+            exact,
+        )
+    };
+    let population_query = |query: CheckedNode<'_>| -> Result<_, Stop> {
+        Ok(match query.kind() {
             NodeKind::Query {
                 visit: Visit::Count,
                 source,
                 ..
-            } => (
-                source_population(query.at(*source))?,
-                PopulationValue::Count,
-            ),
+            } => source_population(query.at(*source)).map(|key| (key, PopulationValue::Count)),
             NodeKind::Query {
                 visit: Visit::Sum,
                 source,
                 body: summand,
                 ..
-            } => {
-                let summand = query.at(*summand);
-                let range = static_integer_range((summand.kind(), summand.value_type()), &|id| {
-                    let found = body.node(id);
-                    Some((found.kind(), found.value_type()))
-                })
-                .and_then(|(lower, upper)| IntegerInterval::new(lower, upper).ok())?;
-                (
-                    source_population(query.at(*source))?,
-                    PopulationValue::Sum { summand: range },
-                )
-            }
-            _ => return None,
-        };
-        Some((key, value))
+            } => match summand_range(query.at(*summand))? {
+                Some(range) => source_population(query.at(*source))
+                    .map(|key| (key, PopulationValue::Sum { summand: range })),
+                None => None,
+            },
+            _ => None,
+        })
     };
     let (key, value) = match root.kind() {
         NodeKind::PopulationObjects { population } => {
@@ -3892,7 +4148,7 @@ fn population_uses(
             ..
         } => match source_population(root.at(*source)) {
             Some(key) => (key, PopulationValue::Count),
-            None => return Err(Some(depends_on_size())),
+            None => return Err(UsesRefused::Unchecked(depends_on_size())),
         },
         NodeKind::Query {
             visit: Visit::Sum,
@@ -3900,60 +4156,51 @@ fn population_uses(
             body: summand,
             ..
         } => {
-            let summand = root.at(*summand);
-            let range = static_integer_range((summand.kind(), summand.value_type()), &|id| {
-                let found = body.node(id);
-                Some((found.kind(), found.value_type()))
-            })
-            .and_then(|(lower, upper)| IntegerInterval::new(lower, upper).ok());
+            let range = summand_range(root.at(*summand))?;
             match (source_population(root.at(*source)), range) {
                 (Some(key), Some(summand)) => (key, PopulationValue::Sum { summand }),
                 // An unbounded summand gives an unbounded sum, whatever `n`
                 // is.
-                (Some(_), None) => return Err(None),
-                (None, _) => return Err(Some(depends_on_size())),
+                (Some(_), None) => return Err(UsesRefused::Mismatch),
+                (None, _) => return Err(UsesRefused::Unchecked(depends_on_size())),
             }
         }
         _ => {
-            if let NodeKind::Arithmetic(Arithmetic::Add, left, right) = root.kind() {
-                let zero = |node: CheckedNode<'_>| {
-                    static_integer_range((node.kind(), node.value_type()), &|id| {
-                        let found = body.node(id);
-                        Some((found.kind(), found.value_type()))
-                    }) == Some((Integer::zero(), Integer::zero()))
-                };
-                let query = if zero(root.at(*right)) {
-                    population_query(root.at(*left))
-                } else {
-                    None
-                }
-                .or_else(|| {
-                    if zero(root.at(*left)) {
-                        population_query(root.at(*right))
-                    } else {
-                        None
-                    }
-                });
-                if let Some((key, value)) = query {
-                    (key, value)
-                } else {
-                    return if relaxed_conforms(types, root.value_type(), required) {
-                        Err(Some(depends_on_size()))
-                    } else {
-                        Err(None)
+            let query = match root.kind() {
+                NodeKind::Arithmetic(Arithmetic::Add, left, right) => {
+                    let zero = |node: CheckedNode<'_>| {
+                        static_integer_range((node.kind(), node.value_type()), &|id| {
+                            let found = body.node(id);
+                            Some((found.kind(), found.value_type()))
+                        }) == Some((Integer::zero(), Integer::zero()))
                     };
+                    let mut query = None;
+                    if zero(root.at(*right)) {
+                        query = population_query(root.at(*left))?;
+                    }
+                    if query.is_none() && zero(root.at(*left)) {
+                        query = population_query(root.at(*right))?;
+                    }
+                    query
                 }
-            } else {
-                return if relaxed_conforms(types, root.value_type(), required) {
-                    Err(Some(depends_on_size()))
-                } else {
-                    Err(None)
-                };
+                _ => None,
+            };
+            match query {
+                Some(found) => found,
+                None => {
+                    return Err(
+                        if relaxed_conforms(types, root.value_type(), required, exact)? {
+                            UsesRefused::Unchecked(depends_on_size())
+                        } else {
+                            UsesRefused::Mismatch
+                        },
+                    );
+                }
             }
         }
     };
     let Some(population) = scope.populations.iter().find(|found| found.key == key) else {
-        return Err(None);
+        return Err(UsesRefused::Mismatch);
     };
     let used = UseDraft {
         row: label.to_owned(),
@@ -3962,7 +4209,7 @@ fn population_uses(
         key,
         member: population.member.clone(),
         value,
-        required: required.clone(),
+        required: required.checked_copy(exact.bounds(), exact.storage())?,
     };
     // The part of the check that does not depend on `n`: the value's kind
     // and its bounds that hold for every `n`.
@@ -3985,7 +4232,7 @@ fn population_uses(
     if independent {
         Ok(vec![used])
     } else {
-        Err(None)
+        Err(UsesRefused::Mismatch)
     }
 }
 
@@ -3998,16 +4245,21 @@ fn depends_on_size() -> CheckCause {
 /// Whether `actual` would fit `required` if the integer and collection
 /// bounds were ignored: the shape of a row that only a universe size can
 /// settle.
-fn relaxed_conforms(types: &TypeEnvironment, actual: &ValueType, required: &ValueType) -> bool {
+fn relaxed_conforms(
+    types: &TypeEnvironment,
+    actual: &ValueType,
+    required: &ValueType,
+    exact: Exact<'_>,
+) -> Result<bool, Stop> {
     let (mut actual, mut required) = (actual, required);
     loop {
         match (actual, required) {
             (ValueType::Integer | ValueType::Int(_), ValueType::Integer | ValueType::Int(_)) => {
-                return true;
+                return Ok(true);
             }
             (ValueType::Collection(inner_actual), ValueType::Collection(inner_required)) => {
                 if inner_actual.kind() != inner_required.kind() {
-                    return false;
+                    return Ok(false);
                 }
                 actual = inner_actual.element();
                 required = inner_required.element();
@@ -4016,7 +4268,7 @@ fn relaxed_conforms(types: &TypeEnvironment, actual: &ValueType, required: &Valu
                 actual = inner_actual;
                 required = inner_required;
             }
-            _ => return conforms(types, actual, required),
+            _ => return conforms(types, actual, required, exact),
         }
     }
 }

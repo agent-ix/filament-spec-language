@@ -77,7 +77,14 @@ pub(in crate::check) fn assemble(
         functions.drafts,
         lowered.identities,
         lowered.function_formed,
-    );
+        &budget.contract_exec,
+    )
+    .map_err(|stop| {
+        vec![super::super::stage_exec::stop_refusal(
+            &Location::root(Origin::Expression),
+            &stop,
+        )]
+    })?;
     let unwritten = graph_parts::unwritten_members(
         unit.emit_unwritten_refinements,
         unit.emit_unwritten_timed_members,
@@ -100,7 +107,17 @@ pub(in crate::check) fn assemble(
         &protocols.checked_protocols,
         &lowered.lowered_protocol_members,
         scope.types(),
-    );
+        crate::check::exact_ops::Exact::new(
+            budget.contract_exec.bounds(),
+            budget.contract_exec.storage(),
+        ),
+    )
+    .map_err(|stop| {
+        vec![super::super::stage_exec::stop_refusal(
+            &Location::root(Origin::Expression),
+            &stop,
+        )]
+    })?;
     let mut dependency_references = dependency_references(
         budget.contract_diagnostics.take_dependency_references(),
         &Referring {
@@ -130,11 +147,23 @@ pub(in crate::check) fn assemble(
     );
     let source_clock_members = source_clock_members(&environment.models);
     let (checked_task_sets, task_set_facts) = task_sets.publish();
-    let (refinements, refinement_facts): (Vec<_>, Vec<_>) = protocols
-        .refinements
-        .into_iter()
-        .map(refinement::RefinementDraft::publish)
-        .unzip();
+    let mut refinements = Vec::with_capacity(protocols.refinements.len());
+    let mut refinement_facts = Vec::with_capacity(protocols.refinements.len());
+    for draft in protocols.refinements {
+        let (refinement, facts) = draft
+            .publish(super::super::exact_ops::Exact::new(
+                budget.contract_exec.bounds(),
+                budget.contract_exec.storage(),
+            ))
+            .map_err(|stop| {
+                vec![super::super::stage_exec::stop_refusal(
+                    &Location::root(Origin::Expression),
+                    &stop,
+                )]
+            })?;
+        refinements.push(refinement);
+        refinement_facts.push(facts);
+    }
     let (checked_protocols, protocol_facts): (Vec<_>, Vec<_>) = protocols
         .checked_protocols
         .into_iter()
@@ -438,24 +467,27 @@ fn checked_functions(
     )>,
     identities: Vec<Option<filament_exact::NodeKey>>,
     function_formed: Vec<FormedUnits>,
-) -> CheckedFunctions {
-    CheckedFunctions::new(
-        drafts
-            .into_iter()
-            .zip(identities)
-            .zip(function_formed)
-            .filter_map(|(((signature, body, _), identity), formed_units)| {
-                let function = super::super::checked_function(
-                    &signature,
-                    identity?,
-                    body.body,
-                    body.slots,
-                    formed_units,
-                );
-                Some((signature, function))
-            })
-            .collect(),
-    )
+    exec: &StageExec,
+) -> Result<CheckedFunctions, filament_exact::Stop> {
+    let mut functions = Vec::with_capacity(drafts.len());
+    for (((signature, body, _), identity), formed_units) in
+        drafts.into_iter().zip(identities).zip(function_formed)
+    {
+        let Some(identity) = identity else {
+            continue;
+        };
+        let function = super::super::checked_function(
+            &signature,
+            identity,
+            body.body,
+            body.slots,
+            formed_units,
+            exec.bounds(),
+            exec.storage(),
+        )?;
+        functions.push((signature, function));
+    }
+    Ok(CheckedFunctions::new(functions))
 }
 
 /// The clock members of every admitted model, by clock.
@@ -750,7 +782,10 @@ fn finish(
     exec: &mut StageExec,
     authoring: Option<&super::AuthoringObservation>,
 ) -> Result<(), Vec<SemanticCheckRefusal>> {
-    graph.check_clock_declaration_table()?;
+    graph.check_clock_declaration_table(super::super::exact_ops::Exact::new(
+        exec.bounds(),
+        exec.storage(),
+    ))?;
     // FR-304: the unit's `abstraction` declarations check to the one
     // relation the package carries.
     match graph.check_declared_abstraction() {
@@ -815,7 +850,13 @@ fn finish(
     }
     graph.step_relation_lowerings = lowered_relations;
     let lowered_relations = graph.step_relation_lowerings.clone();
-    finish_step_relations(graph, checked_relations, lowered_relations, authoring)?;
+    finish_step_relations(
+        graph,
+        checked_relations,
+        lowered_relations,
+        authoring,
+        super::super::exact_ops::Exact::new(exec.bounds(), exec.storage()),
+    )?;
     // FSpec FR-746 admits no empty checked graph. A type alias is a
     // name for another node and does not itself populate the wire graph,
     // so refuse it here at S3 rather than letting E4 report an empty

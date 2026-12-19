@@ -329,6 +329,7 @@ pub(in crate::check) fn check(
         occurrences,
         nodes,
         (prepared.evaluation_units, prepared.function_formed),
+        &budget.contract_exec,
     )?;
     Ok(LoweredStage {
         lowered,
@@ -2591,7 +2592,15 @@ fn settle(
     mut occurrences: family::DeclarationOccurrences<Location>,
     nodes: Nodes,
     (evaluation_units, function_formed): (FormedUnits, Vec<FormedUnits>),
+    exec: &super::super::stage_exec::StageExec,
 ) -> Result<(Lowered, RecordInputs), Vec<SemanticCheckRefusal>> {
+    let exact = super::super::exact_ops::Exact::new(exec.bounds(), exec.storage());
+    let stopped = |stop: filament_exact::Stop| {
+        vec![super::super::stage_exec::stop_refusal(
+            &Location::root(Origin::Expression),
+            &stop,
+        )]
+    };
     let Work {
         environment,
         spans,
@@ -2645,7 +2654,9 @@ fn settle(
         family::OccurrenceRole::Type,
         &lowered.population_nodes,
         |location| regions.region(location).map(|region| region.start()),
-    );
+        exact,
+    )
+    .map_err(stopped)?;
     let parameter_spans = lowered.parameter_spans;
     let source_parameter_nodes = lowered.source_parameter_nodes;
     let source_value_member_nodes = lowered.source_value_member_nodes;
@@ -2706,7 +2717,9 @@ fn settle(
             .chain(attempt_frames)
             .chain(template_frames)
             .chain(abstraction_frames),
-    );
+        exact,
+    )
+    .map_err(stopped)?;
     // FR-094: `check` is the model correspondence's only writer; it
     // holds exactly the model declaration nodes lowering keyed, and a
     // conflicting entry refused the lowering above (FR-303).
@@ -2776,14 +2789,19 @@ fn settle(
         // same emitted record share one source occurrence, just as the
         // lowering's canonical record array does.
         let canonical_related_sites: BTreeSet<_> = related_renames.values().cloned().collect();
-        occurrences.deduplicate_locations(|location| match &location.origin {
-            Origin::TypeDeclaration { name } => canonical_related_sites.contains(name),
-            _ => false,
-        });
+        occurrences
+            .deduplicate_locations(
+                |location| match &location.origin {
+                    Origin::TypeDeclaration { name } => canonical_related_sites.contains(name),
+                    _ => false,
+                },
+                exact,
+            )
+            .map_err(stopped)?;
         for checked in checked_protocols.iter_mut() {
             for related in &mut checked.slots.related {
                 for end in &mut related.ends {
-                    *end = scope.facts.relocate(end, moved);
+                    *end = scope.facts.relocate(end, moved, exact).map_err(stopped)?;
                 }
             }
         }

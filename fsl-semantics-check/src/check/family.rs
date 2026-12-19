@@ -83,7 +83,8 @@ use filament_exact::IllTypedCause;
 use filament_exact::QuantityCarrier;
 use filament_exact::RoundingMode;
 use filament_exact::TextProfile;
-use filament_exact::ValueType;
+use filament_exact::{Stop, ValueType};
+use super::exact_ops::Exact;
 use filament_exact::{UnitDomain, UnitId};
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::declaration::CompositeShape;
@@ -244,30 +245,19 @@ fn encode_quantity_unit(out: &mut DeclarationMeter, unit: UnitId) {
     out.write_str(&format!("{unit:?}"));
 }
 
-// PR #262 review, round 2: this function and `encode_expression` write
-// several `filament_exact::Integer` leaves through `.to_string()`
-// (`Int`/`Rational`/`Decimal` bounds below; `Expression::Integer`/
-// `Rational` literals in `encode_expression`) -- `Display`, the same
-// mechanism `{:?}` (`Debug`) was rejected for elsewhere in this file. The
-// two are not equivalent here: `Integer`'s `Display` is not incidental
-// formatting `std` warns is unstable, it is `filament_exact::integer::
-// Integer`'s own documented "canonical wire spelling used by complete-V1
-// schemas" (`filament_exact::integer::Integer`'s `FromStr` doc), paired with a
-// `FromStr` that refuses any non-canonical spelling (leading zeros, `+`,
-// etc.) -- a real, enforced, round-tripping contract, not a Debug-style
-// dump of whatever fields happen to exist. `src/value/semantic_node.rs`'s own
-// `CanonicalRational` already relies on exactly this contract for this
-// codebase's other content-addressed digest (RFC 8785 JCS preimages).
-// Repointing these leaves at a bespoke byte encoding would introduce a
-// second, parallel integer serialization where one canonical, tested one
-// already exists and is already trusted for identity purposes -- so they
-// are left on `Integer::to_string()` deliberately, not as an oversight.
+// The `Int`/`Rational`/`Decimal` bounds below are written as their canonical
+// decimal spelling, the kernel's bounded `to_decimal_text` (`Exact::text`),
+// the same spelling a checked package's identity preimages use.
 ///
 /// An `option` or collection writes its own tag, then its inner type, then
 /// (a collection) its bound: a loop down the chain writes each tag, and the
 /// bounds are written innermost first after the leaf, so a type of any
 /// depth encodes on a constant native stack (ADR-030).
-fn encode_value_type(out: &mut DeclarationMeter, value_type: &ValueType) {
+fn encode_value_type(
+    out: &mut DeclarationMeter,
+    value_type: &ValueType,
+    exact: Exact<'_>,
+) -> Result<(), Stop> {
     // Each enclosing collection's bound, outermost first.
     let mut bounds = Vec::new();
     let mut current = value_type;
@@ -282,20 +272,20 @@ fn encode_value_type(out: &mut DeclarationMeter, value_type: &ValueType) {
             ValueType::ClockReference => out.write_str("clock_reference"),
             ValueType::Int(interval) => {
                 out.write_str("int");
-                out.write_str(&interval.lower().to_string());
-                out.write_str(&interval.upper().to_string());
+                out.write_str(&exact.text(interval.lower())?);
+                out.write_str(&exact.text(interval.upper())?);
             }
             ValueType::Rational(domain) => {
                 out.write_str("rational");
-                out.write_str(&domain.numerator().lower().to_string());
-                out.write_str(&domain.numerator().upper().to_string());
-                out.write_str(&domain.denominator().lower().to_string());
-                out.write_str(&domain.denominator().upper().to_string());
+                out.write_str(&exact.text(domain.numerator().lower())?);
+                out.write_str(&exact.text(domain.numerator().upper())?);
+                out.write_str(&exact.text(domain.denominator().lower())?);
+                out.write_str(&exact.text(domain.denominator().upper())?);
             }
             ValueType::Decimal(decimal) => {
                 out.write_str("decimal");
-                out.write_str(&decimal.lower().to_string());
-                out.write_str(&decimal.upper().to_string());
+                out.write_str(&exact.text(decimal.lower())?);
+                out.write_str(&exact.text(decimal.upper())?);
                 out.write_u64(u64::from(decimal.min_scale()));
                 out.write_u64(u64::from(decimal.max_scale()));
                 out.write_str(rounding_mode_tag(decimal.rounding()));
@@ -320,7 +310,7 @@ fn encode_value_type(out: &mut DeclarationMeter, value_type: &ValueType) {
                     match bound {
                         Some(bound) => {
                             out.write_str("bounded");
-                            out.write_str(&bound.magnitude().to_string());
+                            out.write_str(&exact.rational_text(bound.magnitude())?);
                         }
                         None => out.write_str("unbounded"),
                     }
@@ -333,24 +323,24 @@ fn encode_value_type(out: &mut DeclarationMeter, value_type: &ValueType) {
                 match carried.carrier() {
                     QuantityCarrier::Decimal(decimal) => {
                         out.write_str("decimal");
-                        out.write_str(&decimal.lower().to_string());
-                        out.write_str(&decimal.upper().to_string());
+                        out.write_str(&exact.text(decimal.lower())?);
+                        out.write_str(&exact.text(decimal.upper())?);
                         out.write_u64(u64::from(decimal.min_scale()));
                         out.write_u64(u64::from(decimal.max_scale()));
                         out.write_str(rounding_mode_tag(decimal.rounding()));
                     }
                     QuantityCarrier::Integer { domain, rounding } => {
                         out.write_str("int");
-                        out.write_str(&domain.lower().to_string());
-                        out.write_str(&domain.upper().to_string());
+                        out.write_str(&exact.text(domain.lower())?);
+                        out.write_str(&exact.text(domain.upper())?);
                         out.write_str(rounding_mode_tag(*rounding));
                     }
                     QuantityCarrier::Rational(domain) => {
                         out.write_str("rational");
-                        out.write_str(&domain.numerator().lower().to_string());
-                        out.write_str(&domain.numerator().upper().to_string());
-                        out.write_str(&domain.denominator().lower().to_string());
-                        out.write_str(&domain.denominator().upper().to_string());
+                        out.write_str(&exact.text(domain.numerator().lower())?);
+                        out.write_str(&exact.text(domain.numerator().upper())?);
+                        out.write_str(&exact.text(domain.denominator().lower())?);
+                        out.write_str(&exact.text(domain.denominator().upper())?);
                         out.write_str(rounding_mode_tag(RoundingMode::Exact));
                     }
                 }
@@ -376,7 +366,7 @@ fn encode_value_type(out: &mut DeclarationMeter, value_type: &ValueType) {
             }
             ValueType::Composite(key) => {
                 out.write_str("composite");
-                out.write_str(&key.to_string());
+                out.write_str(&exact.key_text(key)?);
             }
             ValueType::Collection(collection_type) => {
                 out.write_str("collection");
@@ -389,7 +379,7 @@ fn encode_value_type(out: &mut DeclarationMeter, value_type: &ValueType) {
                 out.write_str("map");
                 // The key nests no type (filament-exact FR-386), so this
                 // recursion is one level deep.
-                encode_value_type(out, map_type.key());
+                encode_value_type(out, map_type.key(), exact)?;
                 bounds.push(map_type.bound());
                 current = map_type.values();
                 continue;
@@ -422,11 +412,11 @@ fn encode_value_type(out: &mut DeclarationMeter, value_type: &ValueType) {
             None => out.write_str("unbounded"),
         }
     }
+    Ok(())
 }
 
-// `Expression::Integer`/`Rational`'s `.to_string()` below: same
-// `Integer::Display` canonical-wire-spelling contract, same reasoning --
-// see `encode_value_type`'s own doc comment above.
+// `Expression::Integer`/`Rational` literals below are written as their
+// authored canonical spelling.
 //
 // The walk keeps its pending sub-expressions on a heap stack, not
 // the host stack, so an expression of any depth is measured in constant
@@ -628,7 +618,8 @@ fn encode_expression(
             }
             ExprNode::Convert { target, operand } => {
                 out.write_str("convert");
-                encode_value_type(out, &targets.resolve(target)?);
+                encode_value_type(out, &targets.resolve(target)?, targets.exact)
+                    .map_err(|stop| super::stage_exec::stop_refusal(targets.location, &stop))?;
                 pending.push(expr.at(*operand));
             }
             ExprNode::Query {
@@ -889,11 +880,12 @@ pub(crate) fn measure_declaration(
     meter.write_str("value.function-declaration");
     meter.write_str(&declaration.name);
     meter.write_u64(signature.parameters.len() as u64);
+    let stopped = |stop: Stop| super::stage_exec::stop_refusal(targets.location, &stop);
     for (name, value_type) in &signature.parameters {
         meter.write_str(name);
-        encode_value_type(&mut meter, value_type);
+        encode_value_type(&mut meter, value_type, targets.exact).map_err(stopped)?;
     }
-    encode_value_type(&mut meter, &signature.result);
+    encode_value_type(&mut meter, &signature.result, targets.exact).map_err(stopped)?;
     meter.write_bool(declaration.measure.is_some());
     if let Some(measure) = &declaration.measure {
         encode_expression(&mut meter, measure, targets)?;
@@ -927,16 +919,19 @@ pub(crate) struct TargetTypes<'a> {
     source: Option<&'a fsl_foundation::source::provenance::RawSourceRef>,
     location: &'a CheckLocation,
     cancel: Option<&'a filament_exact::Cancel>,
+    /// The bounds and storage the targets are resolved and measured under.
+    exact: Exact<'a>,
 }
 
 impl<'a> TargetTypes<'a> {
-    /// Resolve targets against `scope`, refusing at `location`.
-    pub(crate) fn new(scope: &'a Scope, location: &'a CheckLocation) -> Self {
+    /// Resolve targets against `scope` under `exact`, refusing at `location`.
+    pub(crate) fn new(scope: &'a Scope, location: &'a CheckLocation, exact: Exact<'a>) -> Self {
         Self {
             scope,
             source: None,
             location,
             cancel: None,
+            exact,
         }
     }
 
@@ -960,7 +955,7 @@ impl<'a> TargetTypes<'a> {
 
     fn resolve(&self, target: &fsl_forms::TypeForm) -> Result<ValueType, SemanticCheckRefusal> {
         super::type_form::resolve_type_form(
-            &self.scope.in_source(self.source),
+            &self.scope.in_source(self.source, self.exact),
             target,
             self.location,
         )
@@ -1050,7 +1045,7 @@ pub(crate) enum Application<'a> {
         /// The intrinsic the call names.
         intrinsic: IeeeIntrinsic,
         /// Expected float type, when the surrounding expression supplies one.
-        expected: Option<ValueType>,
+        expected: Option<filament_exact::FloatType>,
     },
 }
 
@@ -1198,7 +1193,12 @@ impl<'a> Application<'a> {
             }
             return Ok(Self::Ieee {
                 intrinsic,
-                expected: hint.filter(|_| intrinsic.yields_float()).cloned(),
+                expected: hint
+                    .filter(|_| intrinsic.yields_float())
+                    .and_then(|hint| match hint {
+                        ValueType::Float(float) => Some(*float),
+                        _ => None,
+                    }),
             });
         }
         if let Some((qualifier, member)) = name.split_once("::") {
@@ -1232,11 +1232,13 @@ impl<'a> Application<'a> {
         };
         match &declared {
             Some(ValueType::Composite(key)) => {
-                let Some(CompositeShape::Tuple(positions)) = typer
+                let composite = typer
                     .scope()
                     .types()
-                    .composite(key.clone())
-                    .map(|declaration| declaration.shape())
+                    .composite(key, typer.bounds(), typer.storage())
+                    .map_err(|stop| super::stage_exec::stop_refusal(location, &stop))?;
+                let Some(CompositeShape::Tuple(positions)) =
+                    composite.map(|declaration| declaration.shape())
                 else {
                     return Err(SemanticCheckRefusal::ill_typed(
                         location,
@@ -1365,28 +1367,38 @@ impl<'a> Application<'a> {
     }
 
     /// The type the argument at `index` is checked against.
-    pub(crate) fn parameter(&self, index: usize) -> Option<ValueType> {
-        match self {
+    pub(crate) fn parameter(
+        &self,
+        index: usize,
+        typer: &Typer<'_>,
+        location: &CheckLocation,
+    ) -> Result<Option<ValueType>, SemanticCheckRefusal> {
+        let declared = match self {
             Self::Function { signature, .. } | Self::Imported { signature, .. } => signature
                 .parameters
                 .get(index)
-                .map(|(_, parameter)| parameter.clone()),
-            Self::Tuple { positions, .. } => positions.get(index).cloned(),
-            Self::Ieee { expected, .. } => expected
-                .as_ref()
-                .filter(|value_type| matches!(value_type, ValueType::Float(_)))
-                .cloned(),
-        }
+                .map(|(_, parameter)| parameter),
+            Self::Tuple { positions, .. } => positions.get(index),
+            Self::Ieee { expected, .. } => return Ok(expected.map(ValueType::Float)),
+        };
+        declared
+            .map(|parameter| typer.copy_type(parameter, location))
+            .transpose()
     }
 
     /// The declared parameter type at `index` for a function call (local or
     /// imported) or tuple constructor, whose operand types must be explicit.
-    pub(crate) fn call_parameter(&self, index: usize) -> Option<ValueType> {
+    pub(crate) fn call_parameter(
+        &self,
+        index: usize,
+        typer: &Typer<'_>,
+        location: &CheckLocation,
+    ) -> Result<Option<ValueType>, SemanticCheckRefusal> {
         match self {
             Self::Function { .. } | Self::Imported { .. } | Self::Tuple { .. } => {
-                self.parameter(index)
+                self.parameter(index, typer, location)
             }
-            Self::Ieee { .. } => None,
+            Self::Ieee { .. } => Ok(None),
         }
     }
 
@@ -1402,11 +1414,12 @@ impl<'a> Application<'a> {
         Some(
             siblings
                 .iter()
-                .find(|each| matches!(each, ValueType::Float(_)))
-                .or(expected
-                    .as_ref()
-                    .filter(|each| matches!(each, ValueType::Float(_))))
-                .cloned(),
+                .find_map(|each| match each {
+                    ValueType::Float(float) => Some(*float),
+                    _ => None,
+                })
+                .or(*expected)
+                .map(ValueType::Float),
         )
     }
 
@@ -1416,6 +1429,7 @@ impl<'a> Application<'a> {
         arguments: Vec<filament_checked::node::NodeId>,
         argument_types: Vec<ValueType>,
         location: &CheckLocation,
+        typer: &Typer<'_>,
     ) -> Result<NodeDraft, SemanticCheckRefusal> {
         match self {
             // FR-093: the call's identity is the key of the `expression`
@@ -1428,7 +1442,7 @@ impl<'a> Application<'a> {
                     function,
                     arguments,
                 },
-                value_type: signature.result.clone(),
+                value_type: typer.copy_type(&signature.result, location)?,
                 location: location.clone(),
                 equality_producer: None,
                 field_population: None,
@@ -1447,7 +1461,7 @@ impl<'a> Application<'a> {
                     function,
                     arguments,
                 },
-                value_type: signature.result.clone(),
+                value_type: typer.copy_type(&signature.result, location)?,
                 location: location.clone(),
                 equality_producer: None,
                 field_population: None,
@@ -1697,10 +1711,12 @@ pub(crate) fn check_declaration_body(
         }
         None => None,
     };
+    let exact = Exact::new(cx.exec.bounds(), cx.exec.storage());
     let mut definedness = Definedness::new(
         parameters.len(),
         input.dispatch_tables,
         &input.scope.dispatch_operations,
+        exact,
     )
     .with_source_facts(&input.scope.facts)
     .with_check_mode(input.mode);
@@ -1715,6 +1731,7 @@ pub(crate) fn check_declaration_body(
             parameters.len(),
             input.dispatch_tables,
             &input.scope.dispatch_operations,
+            exact,
         )
         .with_source_facts(&input.scope.facts)
         .check(measure.root())?;
@@ -1746,7 +1763,8 @@ pub(crate) fn check_declaration_body(
 ///
 /// Keyed by identity, then role: each role's value holds its spans in
 /// ordinal order, so the next ordinal is its length and an ordinal's span
-/// is an index. Neither `record` nor `resolve` scans another entry, and
+/// is an index; each holds the kernel `Origin` it was recorded under. Neither
+/// `record` nor `resolve` scans another entry, and
 /// neither compares node keys beyond a hash and an equality test, so a key's
 /// nesting depth never multiplies their cost. The ascending iterations rank
 /// the keys once per call (`super::key_order`).
@@ -1763,7 +1781,7 @@ type Roles<S> = BTreeMap<OccurrenceRole, Spans<S>>;
 /// ordinal ([`DeclarationOccurrences::record_at`]), so a placed ordinal costs one
 /// entry however large it is.
 #[derive(Clone, Eq, PartialEq)]
-struct Spans<S>(Vec<(u64, S)>);
+struct Spans<S>(Vec<(Origin, S)>);
 
 impl<S> Spans<S> {
     /// An empty list with room for the one occurrence most nodes have.
@@ -1775,7 +1793,7 @@ impl<S> Spans<S> {
     fn next_ordinal(&self) -> u64 {
         self.0
             .last()
-            .map_or(0, |(ordinal, _)| ordinal.saturating_add(1))
+            .map_or(0, |(origin, _)| origin.ordinal().saturating_add(1))
     }
 
     /// The span at exactly `ordinal`.
@@ -1783,19 +1801,19 @@ impl<S> Spans<S> {
         // Counted occurrences sit at their own index.
         let at = usize::try_from(ordinal).ok()?;
         if let Some((held, span)) = self.0.get(at) {
-            if *held == ordinal {
+            if held.ordinal() == ordinal {
                 return Some(span);
             }
         }
         let at = self
             .0
-            .binary_search_by_key(&ordinal, |(held, _)| *held)
+            .binary_search_by_key(&ordinal, |(held, _)| held.ordinal())
             .ok()?;
         self.0.get(at).map(|(_, span)| span)
     }
 
-    fn iter(&self) -> impl Iterator<Item = (u64, &S)> {
-        self.0.iter().map(|(ordinal, span)| (*ordinal, span))
+    fn iter(&self) -> impl Iterator<Item = (&Origin, &S)> {
+        self.0.iter().map(|(origin, span)| (origin, span))
     }
 }
 
@@ -1809,9 +1827,15 @@ pub(crate) struct OrdinalTaken;
 /// [`scoped`] call no node's text repeats.
 impl<S: fmt::Debug> DebugWith for DeclarationOccurrences<S> {
     fn fmt_with(&self, f: &mut std::fmt::Formatter<'_>, table: &DebugTable) -> std::fmt::Result {
+        // Debug output has no stage bounds to rank the keys under; it orders
+        // them by `NodeKey`'s public `Ord`, each node's occurrences in
+        // (role, ordinal) order.
+        let mut entries: Vec<_> = self.iter_any_order().collect();
+        entries.sort_by(|(left, ..), (right, ..)| left.cmp(right));
         f.debug_list()
             .entries(
-                self.iter()
+                entries
+                    .into_iter()
                     .map(|(node, origin, span)| (NodeKeyDebugOwned(node, table), origin, span)),
             )
             .finish()
@@ -1858,15 +1882,26 @@ pub(crate) enum OccurrenceRole {
 
 impl OccurrenceRole {
     /// The kernel role this role is carried as.
-    pub(crate) fn kernel_role(self) -> Role {
-        Role::new(match self {
+    pub(crate) fn kernel_role(self, exact: Exact<'_>) -> Result<Role, Stop> {
+        let spelling = match self {
             Self::Anchor => "anchor",
             Self::Claim => "claim",
             Self::Declaration => "declaration",
             Self::Expression => "expression",
             Self::Generated => "generated",
             Self::Type => "type",
-        })
+        };
+        Role::construct(spelling.to_owned(), exact.bounds(), exact.storage())
+    }
+
+    /// The kernel origin of this role's occurrence at `ordinal`.
+    pub(crate) fn origin(self, ordinal: u64, exact: Exact<'_>) -> Result<Origin, Stop> {
+        Origin::construct(
+            self.kernel_role(exact)?,
+            ordinal,
+            exact.bounds(),
+            exact.storage(),
+        )
     }
 
     /// The role a kernel role carries, or `None` for a spelling FSL never
@@ -1919,7 +1954,17 @@ impl<S> DeclarationOccurrences<S> {
     /// ordinal disambiguating repeated occurrences of that role on the same
     /// node") -- reordering *other* nodes' occurrences never changes this
     /// one's ordinal, only its own role's own repeat count does.
-    pub(crate) fn record(&mut self, identity: NodeKey, role: OccurrenceRole, span: S) -> Origin {
+    ///
+    /// # Errors
+    ///
+    /// The kernel [`Stop`] of minting the occurrence's origin under `exact`.
+    pub(crate) fn record(
+        &mut self,
+        identity: NodeKey,
+        role: OccurrenceRole,
+        span: S,
+        exact: Exact<'_>,
+    ) -> Result<Origin, Stop> {
         // Most (identity, role) pairs occur once; a capacity of one keeps a
         // single occurrence from reserving a vector's default four slots.
         let spans = self
@@ -1928,9 +1973,9 @@ impl<S> DeclarationOccurrences<S> {
             .or_default()
             .entry(role)
             .or_insert_with(Spans::new);
-        let ordinal = spans.next_ordinal();
-        spans.0.push((ordinal, span));
-        Origin::new(role.kernel_role(), ordinal)
+        let origin = role.origin(spans.next_ordinal(), exact)?;
+        spans.0.push((origin.clone(), span));
+        Ok(origin)
     }
 
     /// Record the occurrence of `identity` under `role` at exactly
@@ -1941,6 +1986,7 @@ impl<S> DeclarationOccurrences<S> {
     ///
     /// # Errors
     ///
+    /// The kernel [`Stop`] of minting the origin under `exact`; inside it,
     /// [`OrdinalTaken`] when `identity` already holds a `role` occurrence at
     /// `ordinal`, or at a greater one.
     pub(crate) fn record_at(
@@ -1949,18 +1995,24 @@ impl<S> DeclarationOccurrences<S> {
         role: OccurrenceRole,
         ordinal: u64,
         span: S,
-    ) -> Result<Origin, OrdinalTaken> {
+        exact: Exact<'_>,
+    ) -> Result<Result<Origin, OrdinalTaken>, Stop> {
         let spans = self
             .spans
             .entry(identity)
             .or_default()
             .entry(role)
             .or_insert_with(Spans::new);
-        if spans.0.last().is_some_and(|(last, _)| *last >= ordinal) {
-            return Err(OrdinalTaken);
+        if spans
+            .0
+            .last()
+            .is_some_and(|(last, _)| last.ordinal() >= ordinal)
+        {
+            return Ok(Err(OrdinalTaken));
         }
-        spans.0.push((ordinal, span));
-        Ok(Origin::new(role.kernel_role(), ordinal))
+        let origin = role.origin(ordinal, exact)?;
+        spans.0.push((origin.clone(), span));
+        Ok(Ok(origin))
     }
 
     /// Replace every recorded span for which `relocate` returns a new one,
@@ -1979,12 +2031,20 @@ impl<S> DeclarationOccurrences<S> {
 
     /// Collapse occurrences that lowering mapped to the same canonical
     /// source location, then restore the contiguous repeat ordinals.
-    pub(crate) fn deduplicate_locations(&mut self, is_canonical_location: impl Fn(&S) -> bool)
+    ///
+    /// # Errors
+    ///
+    /// The kernel [`Stop`] of minting a renumbered origin under `exact`.
+    pub(crate) fn deduplicate_locations(
+        &mut self,
+        is_canonical_location: impl Fn(&S) -> bool,
+        exact: Exact<'_>,
+    ) -> Result<(), Stop>
     where
         S: Clone + Eq,
     {
         for roles in self.spans.values_mut() {
-            for spans in roles.values_mut() {
+            for (role, spans) in roles.iter_mut() {
                 let original_len = spans.0.len();
                 let mut locations = Vec::new();
                 spans.0.retain(|(_, location)| {
@@ -1999,13 +2059,13 @@ impl<S> DeclarationOccurrences<S> {
                     }
                 });
                 if spans.0.len() != original_len {
-                    for (ordinal, (held, _)) in spans.0.iter_mut().enumerate() {
-                        *held = u64::try_from(ordinal)
-                            .expect("an occurrence vector fits its u64 ordinal");
+                    for (ordinal, (held, _)) in (0_u64..).zip(spans.0.iter_mut()) {
+                        *held = role.origin(ordinal, exact)?;
                     }
                 }
             }
         }
+        Ok(())
     }
 
     /// Renumber the `role` occurrences of each node of `nodes` into
@@ -2014,12 +2074,17 @@ impl<S> DeclarationOccurrences<S> {
     /// occurrences take their ordinals in source order, whichever writer
     /// recorded them first). Only meant to run once lowering is done and
     /// nothing holds an ordinal it returned.
+    ///
+    /// # Errors
+    ///
+    /// The kernel [`Stop`] of minting a renumbered origin under `exact`.
     pub(crate) fn order_by<K: Ord>(
         &mut self,
         role: OccurrenceRole,
         nodes: &BTreeSet<NodeKey>,
         position: impl Fn(&S) -> K,
-    ) {
+        exact: Exact<'_>,
+    ) -> Result<(), Stop> {
         for node in nodes {
             if let Some(spans) = self
                 .spans
@@ -2029,9 +2094,14 @@ impl<S> DeclarationOccurrences<S> {
                 // The counted ordinals `0..n` follow the spans' new order.
                 let mut ordered: Vec<S> = spans.0.drain(..).map(|(_, span)| span).collect();
                 ordered.sort_by_key(&position);
-                spans.0 = (0_u64..).zip(ordered).collect();
+                let mut renumbered = Vec::with_capacity(ordered.len());
+                for (ordinal, span) in (0_u64..).zip(ordered) {
+                    renumbered.push((role.origin(ordinal, exact)?, span));
+                }
+                spans.0 = renumbered;
             }
         }
+        Ok(())
     }
 
     /// Whether any occurrence of `identity` is recorded.
@@ -2041,10 +2111,18 @@ impl<S> DeclarationOccurrences<S> {
 
     /// Every recorded occurrence, ascending by (identity, role), each role's
     /// occurrences in ordinal order.
-    pub(crate) fn iter(&self) -> impl Iterator<Item = (NodeKey, Origin, &S)> {
-        self.ascending(|_| true)
+    ///
+    /// # Errors
+    ///
+    /// The kernel [`Stop`] of ranking the identities under `exact`.
+    pub(crate) fn iter(
+        &self,
+        exact: Exact<'_>,
+    ) -> Result<impl Iterator<Item = (NodeKey, Origin, &S)>, Stop> {
+        Ok(self
+            .ascending(|_| true, exact)?
             .into_iter()
-            .flat_map(|(identity, roles)| occurrences_of(identity, roles))
+            .flat_map(|(identity, roles)| occurrences_of(identity, roles)))
     }
 
     /// Every recorded occurrence, each node's in (role, ordinal) order but
@@ -2058,18 +2136,22 @@ impl<S> DeclarationOccurrences<S> {
 
     /// Every recorded occurrence of exactly `role`, ascending by identity,
     /// each identity's occurrences in ordinal order.
+    ///
+    /// # Errors
+    ///
+    /// The kernel [`Stop`] of ranking the identities under `exact`.
     pub(crate) fn iter_role(
         &self,
         role: OccurrenceRole,
-    ) -> impl Iterator<Item = (NodeKey, Origin, &S)> {
-        self.ascending(|roles| roles.contains_key(&role))
+        exact: Exact<'_>,
+    ) -> Result<impl Iterator<Item = (NodeKey, Origin, &S)>, Stop> {
+        Ok(self
+            .ascending(|roles| roles.contains_key(&role), exact)?
             .into_iter()
             .flat_map(move |(identity, roles)| {
                 let spans = roles.get(&role);
-                spans
-                    .into_iter()
-                    .flat_map(move |spans| role_occurrences(identity, role, spans))
-            })
+                spans.into_iter().flat_map(move |spans| role_occurrences(identity, spans))
+            }))
     }
 
     /// The `Origin` of the first `role` occurrence of `identity` whose span
@@ -2081,8 +2163,8 @@ impl<S> DeclarationOccurrences<S> {
         at: impl Fn(&S) -> bool,
     ) -> Option<Origin> {
         let spans = self.spans.get(identity)?.get(&role)?;
-        let (ordinal, _) = spans.iter().find(|(_, span)| at(span))?;
-        Some(Origin::new(role.kernel_role(), ordinal))
+        let (origin, _) = spans.iter().find(|(_, span)| at(span))?;
+        Some(origin.clone())
     }
 
     /// The span recorded for `identity` at exactly `origin`, if any.
@@ -2094,13 +2176,22 @@ impl<S> DeclarationOccurrences<S> {
     }
 
     /// The nodes whose roles `admits`, ascending by key.
-    fn ascending(&self, admits: impl Fn(&Roles<S>) -> bool) -> Vec<(&NodeKey, &Roles<S>)> {
+    fn ascending(
+        &self,
+        admits: impl Fn(&Roles<S>) -> bool,
+        exact: Exact<'_>,
+    ) -> Result<Vec<(&NodeKey, &Roles<S>)>, Stop> {
         let nodes = self
             .spans
             .iter()
             .filter(|(_, roles)| admits(roles))
             .collect();
-        super::key_order::sorted_by_key(nodes, |(identity, _)| identity)
+        super::key_order::sorted_by_key(
+            nodes,
+            |(identity, _)| identity,
+            exact.bounds(),
+            exact.storage(),
+        )
     }
 }
 
@@ -2111,22 +2202,17 @@ fn occurrences_of<'m, S>(
 ) -> impl Iterator<Item = (NodeKey, Origin, &'m S)> + 'm {
     roles
         .iter()
-        .flat_map(move |(role, spans)| role_occurrences(identity, *role, spans))
+        .flat_map(move |(_, spans)| role_occurrences(identity, spans))
 }
 
 /// `identity`'s `role` occurrences in ordinal order.
 fn role_occurrences<'m, S>(
     identity: &'m NodeKey,
-    role: OccurrenceRole,
     spans: &'m Spans<S>,
 ) -> impl Iterator<Item = (NodeKey, Origin, &'m S)> + 'm {
-    spans.iter().map(move |(ordinal, span)| {
-        (
-            identity.clone(),
-            Origin::new(role.kernel_role(), ordinal),
-            span,
-        )
-    })
+    spans
+        .iter()
+        .map(move |(origin, span)| (identity.clone(), origin.clone(), span))
 }
 
 /// [`ValueFunctionFamily`]'s [`crate::family::FamilyContract::Declarations`]:
@@ -2287,7 +2373,11 @@ impl crate::family::FamilyContract for ValueFunctionFamily {
         let measured = measure_declaration(
             form,
             declarations.own_signature,
-            &TargetTypes::new(declarations.scope, declarations.location)
+            &TargetTypes::new(
+                declarations.scope,
+                declarations.location,
+                Exact::new(cx.exec.bounds(), cx.exec.storage()),
+            )
                 .with_source(declarations.source_owner.as_ref())
                 .with_cancel(declarations.cancel),
         );

@@ -746,7 +746,7 @@ impl<'r> Callee<'r> {
         location: &Location,
     ) -> Result<Option<ValueType>, SemanticCheckRefusal> {
         match self {
-            Self::Value(application) => Ok(application.parameter(index)),
+            Self::Value(application) => application.parameter(index, typer, location),
             Self::Union(member) => member
                 .parameter(index)
                 .map(|parameter| typer.copy_type(parameter, location))
@@ -764,7 +764,7 @@ impl<'r> Callee<'r> {
         location: &Location,
     ) -> Result<Option<ValueType>, SemanticCheckRefusal> {
         match self {
-            Self::Value(application) => Ok(application.call_parameter(index)),
+            Self::Value(application) => application.call_parameter(index, typer, location),
             Self::Union(_) => self.parameter(index, typer, location),
         }
     }
@@ -783,9 +783,12 @@ impl<'r> Callee<'r> {
         arguments: Vec<NodeId>,
         argument_types: Vec<ValueType>,
         location: &Location,
+        typer: &Typer<'_>,
     ) -> Result<NodeDraft, SemanticCheckRefusal> {
         match self {
-            Self::Value(application) => application.finish(arguments, argument_types, location),
+            Self::Value(application) => {
+                application.finish(arguments, argument_types, location, typer)
+            }
             Self::Union(member) => Ok(member.finish(arguments, location)),
         }
     }
@@ -4059,7 +4062,7 @@ impl<'a> Typer<'a> {
                     }
                 }
                 application
-                    .finish(typed, argument_types, &location)
+                    .finish(typed, argument_types, &location, self)
                     .map(Step::Typed)
             }
         }
@@ -4820,16 +4823,24 @@ impl<'a> Typer<'a> {
             return Err(mismatch(&typed.location));
         }
         let (left, right) = (first, typed);
+        let exact = crate::check::exact_ops::Exact::new(self.bounds(), self.storage());
+        let copy = |draft: &NodeDraft| {
+            draft
+                .checked_copy(exact)
+                .map_err(|stop| self.stopped(&frame.location, &stop))
+        };
+        let (left_operand, right_operand) = (copy(&left)?, copy(&right)?);
         let condition = self.ordering(
             OrderingOperator::Less,
-            left.clone(),
-            right.clone(),
+            left_operand,
+            right_operand,
             &frame.location,
         )?;
+        let value_type = self.copy_type(&left.value_type, &frame.location)?;
         let (then, otherwise) = if frame.minimum {
-            (left.clone(), right)
+            (left, right)
         } else {
-            (right, left.clone())
+            (right, left)
         };
         Ok(Step::Typed(node(
             NodeKind::If {
@@ -4837,7 +4848,7 @@ impl<'a> Typer<'a> {
                 then: self.push(then),
                 otherwise: self.push(otherwise),
             },
-            left.value_type,
+            value_type,
             &frame.location,
         )))
     }
@@ -4887,6 +4898,13 @@ impl<'a> Typer<'a> {
                     Branches::Expected(expected) => expected.into_type(self, &body.location)?,
                     Branches::Inferred(_) => self.copy_type(&body.value_type, &body.location)?,
                 };
+                let annotation = annotation
+                    .map(|annotation| {
+                        crate::check::exact_ops::Exact::new(self.bounds(), self.storage())
+                            .retain(annotation)
+                    })
+                    .transpose()
+                    .map_err(|stop| self.stopped(&location, &stop))?;
                 Ok(Step::Typed(
                     node(
                         NodeKind::Let {
@@ -6217,6 +6235,10 @@ impl<'a> Typer<'a> {
                 )
                 .map_err(|stop| self.stopped(&location, &stop))?;
                 self.check_declared_type(&value_type, &location)?;
+                let binder_annotation =
+                    crate::check::exact_ops::Exact::new(self.bounds(), self.storage())
+                        .retain(*binder_type)
+                        .map_err(|stop| self.stopped(&location, &stop))?;
                 Ok(Step::Typed(
                     node(
                         NodeKind::Seq {
@@ -6229,7 +6251,7 @@ impl<'a> Typer<'a> {
                         value_type,
                         &location,
                     )
-                    .with_binder_annotation(Some(*binder_type)),
+                    .with_binder_annotation(Some(binder_annotation)),
                 ))
             }
         }

@@ -551,11 +551,14 @@ pub use profile::{
 /// explicit, ordered path segments. An opaque IR declaration string is one
 /// segment; callers must not split it into inferred scopes.
 pub(crate) fn declared_node_key(
-    package: String,
-    declared_path: Vec<String>,
+    package: &str,
+    declared_path: &[String],
     ordinal: u64,
-) -> Result<filament_exact::NodeKey, filament_exact::InvalidNodeKey> {
-    node_path::node_key(&package, node_path::declared_path(declared_path)?, ordinal)
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<filament_exact::NodeKey, filament_exact::Stop> {
+    let path = node_path::declared_path(declared_path.iter().map(String::as_str), bounds)?;
+    node_path::node_key(package, path, ordinal, bounds, storage)
 }
 
 /// Mint a producer-selected structural identity under FSpec FR-322's
@@ -565,8 +568,10 @@ pub fn structural_node_key(
     package_name: &str,
     path: Vec<filament_exact::PathSegment>,
     ordinal: u64,
-) -> Result<filament_exact::NodeKey, filament_exact::InvalidNodeKey> {
-    node_path::node_key(package_name, path, ordinal)
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<filament_exact::NodeKey, filament_exact::Stop> {
+    node_path::node_key(package_name, path, ordinal, bounds, storage)
 }
 
 /// The structural identity S3 assigns to the `ordinal`th clock-place
@@ -574,8 +579,11 @@ pub fn structural_node_key(
 pub(crate) fn clock_place_node_key(
     package_name: &str,
     ordinal: u64,
-) -> Result<filament_exact::NodeKey, filament_exact::InvalidNodeKey> {
-    node_path::node_key(package_name, node_path::clock_place_path()?, ordinal)
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<filament_exact::NodeKey, filament_exact::Stop> {
+    let path = node_path::clock_place_path(bounds)?;
+    node_path::node_key(package_name, path, ordinal, bounds, storage)
 }
 
 /// The kernel type of `Reference<Clock>` (FR-230-AC-71): filament-exact's
@@ -592,21 +600,19 @@ pub fn derived_node_key(
     bounds: &filament_exact::Bounds,
     storage: &filament_exact::StorageBudget,
 ) -> Result<filament_exact::NodeKey, filament_exact::Stop> {
-    node_path::node_key(
-        package_name,
-        node_path::derived_path(node_tag.as_str(), semantic_form, operands, bounds)?,
-        ordinal,
-        bounds,
-        storage,
-    )
+    let path = node_path::derived_path(node_tag.as_str(), semantic_form, operands, bounds)?;
+    node_path::node_key(package_name, path, ordinal, bounds, storage)
 }
 
 /// The structural key of the built-in `scalar` type (FSpec FR-322), ordinal 0.
 pub fn builtin_scalar_type_key(
     package_name: &str,
     scalar: BuiltinScalar,
-) -> Result<filament_exact::NodeKey, filament_exact::InvalidNodeKey> {
-    node_path::node_key(package_name, node_path::builtin_scalar_path(scalar)?, 0)
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<filament_exact::NodeKey, filament_exact::Stop> {
+    let path = node_path::builtin_scalar_path(scalar, bounds)?;
+    node_path::node_key(package_name, path, 0, bounds, storage)
 }
 
 /// The operands of a `clock_predicate` expression's structural path
@@ -685,8 +691,10 @@ pub fn push_timed_literal(
 /// unit contains no other rational expression from which S4 could discover it.
 pub fn builtin_rational_type_key(
     package_name: &str,
-) -> Result<filament_exact::NodeKey, filament_exact::InvalidNodeKey> {
-    builtin_scalar_type_key(package_name, BuiltinScalar::Rational)
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<filament_exact::NodeKey, filament_exact::Stop> {
+    builtin_scalar_type_key(package_name, BuiltinScalar::Rational, bounds, storage)
 }
 
 /// The structural key of FSpec's built-in Integer scalar type (FSpec FR-322): the
@@ -694,8 +702,10 @@ pub fn builtin_rational_type_key(
 /// "Timed-model nodes") references it.
 pub fn builtin_integer_type_key(
     package_name: &str,
-) -> Result<filament_exact::NodeKey, filament_exact::InvalidNodeKey> {
-    builtin_scalar_type_key(package_name, BuiltinScalar::Integer)
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<filament_exact::NodeKey, filament_exact::Stop> {
+    builtin_scalar_type_key(package_name, BuiltinScalar::Integer, bounds, storage)
 }
 
 /// The structural key of FSpec's built-in Boolean scalar type (FSpec FR-322): the
@@ -703,16 +713,20 @@ pub fn builtin_integer_type_key(
 /// whose claim node sits beside the semantic graph.
 pub fn builtin_boolean_type_key(
     package_name: &str,
-) -> Result<filament_exact::NodeKey, filament_exact::InvalidNodeKey> {
-    builtin_scalar_type_key(package_name, BuiltinScalar::Boolean)
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<filament_exact::NodeKey, filament_exact::Stop> {
+    builtin_scalar_type_key(package_name, BuiltinScalar::Boolean, bounds, storage)
 }
 
 /// The structural key of the built-in String scalar type. A requirement
 /// record's occurrence role is a `String` literal of this type.
 pub fn builtin_string_type_key(
     package_name: &str,
-) -> Result<filament_exact::NodeKey, filament_exact::InvalidNodeKey> {
-    builtin_scalar_type_key(package_name, BuiltinScalar::String)
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<filament_exact::NodeKey, filament_exact::Stop> {
+    builtin_scalar_type_key(package_name, BuiltinScalar::String, bounds, storage)
 }
 
 /// The structural key of FSpec's built-in Text scalar type (FSpec FR-322).
@@ -720,8 +734,10 @@ pub fn builtin_string_type_key(
 /// already caused its scalar node to enter the checked graph.
 pub fn builtin_text_type_key(
     package_name: &str,
-) -> Result<filament_exact::NodeKey, filament_exact::InvalidNodeKey> {
-    builtin_scalar_type_key(package_name, BuiltinScalar::Text)
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<filament_exact::NodeKey, filament_exact::Stop> {
+    builtin_scalar_type_key(package_name, BuiltinScalar::Text, bounds, storage)
 }
 // PR #303 review, finding N7b: `empty_scope`/`root_location` used to be
 // defined twice -- once here (`check::family`'s own `checking_tests`
@@ -941,31 +957,40 @@ struct CheckedFunctions {
 }
 
 /// One checked function, joined to its signature: the provider's record
-/// (FR-400) for the signature's name, parameters, result and call rules.
+/// (FR-400) for the signature's name, parameters, result and call rules,
+/// its types copied under `bounds` and `storage`.
 fn checked_function(
     signature: &Signature,
     identity: filament_exact::NodeKey,
     body: filament_checked::CheckedBody,
     slots: usize,
     formed_units: FormedUnits,
-) -> filament_checked::model::function::CheckedFunction {
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<filament_checked::model::function::CheckedFunction, filament_exact::Stop> {
     let importable = signature
         .parameters
         .iter()
         .map(|(_, parameter)| parameter)
         .chain([&signature.result])
         .all(family::is_package_independent);
-    filament_checked::construct::checked_function(
+    let Signature {
+        name,
+        parameters,
+        result,
+        callable_by_name,
+    } = signature.checked_copy(bounds, storage)?;
+    Ok(filament_checked::construct::checked_function(
         identity,
-        signature.name.clone(),
-        signature.parameters.clone(),
-        signature.result.clone(),
+        name,
+        parameters,
+        result,
         body,
         slots,
         formed_units,
-        signature.callable_by_name,
+        callable_by_name,
         importable,
-    )
+    ))
 }
 
 impl CheckedFunctions {
@@ -1122,7 +1147,6 @@ fn relocate_application_rows<T>(
 /// ```
 ///
 /// filament:canonical
-#[derive(Clone)]
 pub struct SourceCheckedGraph {
     use_captures: std::sync::Arc<lowering::use_capture::Captures>,
     /// FR-400: the evaluation-visible content of this check, shared with
@@ -2023,7 +2047,8 @@ fn time_operation_origin(index: usize) -> String {
 /// and the same frame occurrence (FR-105, FR-104-AC-5).
 fn operation_frames<'a>(
     named: impl Iterator<Item = (&'a ClauseOperation, &'a lowering::OperationBinding)>,
-) -> Vec<CheckedOperationFrame> {
+    exact: exact_ops::Exact<'_>,
+) -> Result<Vec<CheckedOperationFrame>, filament_exact::Stop> {
     let mut frames: Vec<CheckedOperationFrame> = Vec::new();
     for (operation, binding) in named {
         let seen = frames.iter().any(|known| {
@@ -2032,14 +2057,14 @@ fn operation_frames<'a>(
         });
         if !seen {
             frames.push(filament_checked::construct::checked_operation_frame(
-                operation.clone(),
+                declaration_copy::clause_operation(operation, exact.bounds(), exact.storage())?,
                 binding.anchor.clone(),
                 binding.frame.clone(),
                 binding.frame_origin.clone(),
             ));
         }
     }
-    frames
+    Ok(frames)
 }
 
 fn invalid_dispatch(
@@ -2125,10 +2150,11 @@ fn resolve_signature(
     scope: &Scope,
     function: &FunctionDeclaration,
     location: &Location,
+    exact: exact_ops::Exact<'_>,
 ) -> Result<check::ResolvedSignature, Vec<SemanticCheckRefusal>> {
     let mut refusals = Vec::new();
     let mut parameters = Vec::with_capacity(function.parameters.len());
-    let types = scope.for_declaration(&function.name);
+    let types = scope.for_declaration(&function.name, exact);
     for (name, type_form) in &function.parameters {
         match type_form::resolve_type_form(&types, type_form, location) {
             Ok(value_type) => parameters.push((name.clone(), value_type)),
@@ -2202,27 +2228,46 @@ const fn seed_nodes_used(synthesis_nodes: u64) -> u64 {
     synthesis_nodes
 }
 
+/// The type a synthesis domain name denotes: a declared alias's type, or
+/// the type an enum, composite or builtin name builds.
+enum DomainType<'a> {
+    /// A declared alias's type.
+    Alias(&'a ValueType),
+    /// The type an enum, composite or builtin name builds.
+    Named(ValueType),
+}
+
+impl DomainType<'_> {
+    /// The denoted type.
+    fn value_type(&self) -> &ValueType {
+        match self {
+            Self::Alias(value_type) => value_type,
+            Self::Named(value_type) => value_type,
+        }
+    }
+}
+
 impl PackageDeclarations {
     #[ix_trace_rs::string_edge]
-    fn synthesis_domain_type(&self, name: &str) -> Option<ValueType> {
+    fn synthesis_domain_type(&self, name: &str) -> Option<DomainType<'_>> {
         self.aliases
             .iter()
-            .find_map(|(alias, value_type)| (alias == name).then(|| value_type.clone()))
+            .find_map(|(alias, value_type)| (alias == name).then_some(DomainType::Alias(value_type)))
             .or_else(|| {
                 self.enums
                     .iter()
                     .find(|enumeration| enumeration.name == name)
-                    .map(|enumeration| ValueType::Enum(enumeration.shape()))
+                    .map(|enumeration| DomainType::Named(ValueType::Enum(enumeration.shape())))
             })
             .or_else(|| {
                 self.types
                     .composites()
                     .find(|composite| composite.name() == name)
-                    .map(|composite| ValueType::Composite(composite.key()))
+                    .map(|composite| DomainType::Named(ValueType::Composite(composite.key())))
             })
             // The mathematical `Integer` is a builtin no declaration names;
             // it is the one builtin whose value set has no finite bound.
-            .or_else(|| (name == "Integer").then_some(ValueType::Integer))
+            .or_else(|| (name == "Integer").then_some(DomainType::Named(ValueType::Integer)))
     }
 
     /// Check every function: duplicate names, declared types, typing, static
@@ -2557,11 +2602,15 @@ impl SourceCheckedGraph {
     ///
     /// Every refusal of the bindings, or an [`AbstractionRefusal`] when a
     /// derivation refuses; a refusal leaves `shared` as it was.
+    /// The derivation copies and records under `bounds` and `storage`; their
+    /// stop is a refusal too.
     #[implements("FR-306-AC-5")]
     pub fn bind_abstraction(
         shared: &mut std::sync::Arc<Self>,
         bindings: &[AuthoredBinding],
         sites: Vec<Location>,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<(), Vec<AbstractionRefusal>> {
         let relation = shared.check_abstraction(bindings)?.with_sites(sites);
         let mut graph = Self::clone(shared);
@@ -2574,7 +2623,8 @@ impl SourceCheckedGraph {
         })?;
         let relations = graph.retract_step_relations();
         let lowered_relations = graph.step_relation_lowerings.clone();
-        finish_step_relations(&mut graph, relations, lowered_relations, None).map_err(|found| {
+        let exact = exact_ops::Exact::new(bounds, storage);
+        finish_step_relations(&mut graph, relations, lowered_relations, None, exact).map_err(|found| {
             found
                 .into_iter()
                 .map(|refusal| match *refusal.cause {
@@ -2628,6 +2678,7 @@ fn finish_step_relations(
     checked: Vec<hyper_clause::RelationDraft>,
     lowered: Vec<lowering::LoweredStepRelation>,
     authoring: Option<&AuthoringObservation>,
+    exact: exact_ops::Exact<'_>,
 ) -> Result<(), Vec<SemanticCheckRefusal>> {
     if checked.len() != lowered.len() {
         return Err(vec![SemanticCheckRefusal {
@@ -2701,15 +2752,25 @@ fn finish_step_relations(
                 ))),
             }]
         })?;
-        graph.occurrences.record(
-            key.clone(),
-            family::OccurrenceRole::Declaration,
-            location.clone(),
-        );
-        let claim_origin =
-            graph
-                .occurrences
-                .record(key.clone(), family::OccurrenceRole::Claim, location.clone());
+        let stopped = |stop: filament_exact::Stop| vec![stage_exec::stop_refusal(&location, &stop)];
+        graph
+            .occurrences
+            .record(
+                key.clone(),
+                family::OccurrenceRole::Declaration,
+                location.clone(),
+                exact,
+            )
+            .map_err(stopped)?;
+        let claim_origin = graph
+            .occurrences
+            .record(
+                key.clone(),
+                family::OccurrenceRole::Claim,
+                location.clone(),
+                exact,
+            )
+            .map_err(stopped)?;
         let occurrence = OccurrenceKey::new(claims::wire(key.clone()), claim_origin);
         if let Some(query) = authoring {
             query.with_state(|state| {
@@ -2872,8 +2933,11 @@ fn with_deferred(
 /// Each `model` alias's object types by artifact id (the `T` of
 /// `ix://<package>/T`), and every object type's effective identity by
 /// declaration key: the tables field selection and population keys read.
-fn model_object_tables(models: &[AdmittedModel]) -> (ModelTypeTable, TypeIdentities) {
-    type_tables(models, |model| Box::new(model.object_types()))
+fn model_object_tables(
+    models: &[AdmittedModel],
+    exact: exact_ops::Exact<'_>,
+) -> Result<(ModelTypeTable, TypeIdentities), filament_exact::Stop> {
+    type_tables(models, |model| Box::new(model.object_types()), exact)
 }
 
 /// FR-115, FR-121: the same tables over every operation owner (an object
@@ -2881,8 +2945,11 @@ fn model_object_tables(models: &[AdmittedModel]) -> (ModelTypeTable, TypeIdentit
 /// [`SourceCheckedGraph::resolve_operation`] and [`SourceCheckedGraph::operation_frame`]
 /// read. The artifact id is derived once here, so a selection resolves by
 /// map lookup.
-fn model_owner_tables(models: &[AdmittedModel]) -> (ModelTypeTable, TypeIdentities) {
-    type_tables(models, |model| Box::new(model.operation_owners()))
+fn model_owner_tables(
+    models: &[AdmittedModel],
+    exact: exact_ops::Exact<'_>,
+) -> Result<(ModelTypeTable, TypeIdentities), filament_exact::Stop> {
+    type_tables(models, |model| Box::new(model.operation_owners()), exact)
 }
 
 pub(crate) type ModelTypeTable =
@@ -2902,17 +2969,15 @@ fn type_tables<'m>(
                 ),
             > + 'm,
     >,
-) -> (ModelTypeTable, TypeIdentities) {
+    exact: exact_ops::Exact<'_>,
+) -> Result<(ModelTypeTable, TypeIdentities), filament_exact::Stop> {
     let mut by_alias = ModelTypeTable::default();
     let mut identities = BTreeMap::new();
     for model in models {
         let mut objects = BTreeMap::new();
         for (key, id) in select(model) {
             identities.insert(key.clone(), id);
-            if let Some(artifact) =
-                crate::model::intake::type_identity_segment(&key.package, &key.node)
-                    .and_then(|artifact| Identifier::new(artifact).ok())
-            {
+            if let Some(artifact) = artifact_identifier(key, exact)? {
                 objects.insert(artifact, key.clone());
             }
         }
@@ -2927,28 +2992,50 @@ fn type_tables<'m>(
                 .extend(objects);
         }
     }
-    (by_alias, identities)
+    Ok((by_alias, identities))
+}
+
+/// The artifact id (the `T` of `ix://<package>/T`) of the declaration `key`
+/// names, retained under `exact`; `None` when its segment is no identifier.
+fn artifact_identifier(
+    key: &filament_checked::key::DeclarationKey,
+    exact: exact_ops::Exact<'_>,
+) -> Result<Option<Identifier>, filament_exact::Stop> {
+    let Some(artifact) = crate::model::intake::type_identity_segment(&key.package, &key.node)
+    else {
+        return Ok(None);
+    };
+    match Identifier::construct(artifact.into(), exact.bounds(), exact.storage()) {
+        Ok(identifier) => Ok(Some(identifier)),
+        Err(filament_exact::Stop::Semantic(filament_exact::SemanticStop::InvalidIdentifier)) => {
+            Ok(None)
+        }
+        Err(stop) => Err(stop),
+    }
 }
 
 /// FR-116, FR-121: each `model` alias's top-level declarations that are not
 /// operation owners, by artifact id.
 fn model_non_owner_tables(
     models: &[AdmittedModel],
-) -> PackageTable<std::collections::BTreeSet<Identifier>> {
+    exact: exact_ops::Exact<'_>,
+) -> Result<PackageTable<std::collections::BTreeSet<Identifier>>, filament_exact::Stop> {
     let mut table: PackageTable<std::collections::BTreeSet<Identifier>> = PackageTable::default();
     for model in models {
         let Some(alias) = model.alias() else {
             continue;
         };
-        let names = model.non_owner_declarations().filter_map(|key| {
-            crate::model::intake::type_identity_segment(&key.package, &key.node)
-                .and_then(|artifact| Identifier::new(artifact).ok())
-        });
+        let mut names = Vec::new();
+        for key in model.non_owner_declarations() {
+            if let Some(name) = artifact_identifier(key, exact)? {
+                names.push(name);
+            }
+        }
         table
             .entry(alias, &model.selection().identity)
             .extend(names);
     }
-    table
+    Ok(table)
 }
 
 /// ADR-012 §15.7: each `model` alias's population declarations by artifact
@@ -2957,59 +3044,59 @@ fn model_non_owner_tables(
 /// iterator a requirement record's population domain comes from.
 fn model_population_tables(
     models: &[AdmittedModel],
-) -> PackageTable<BTreeMap<Identifier, PopulationDomain>> {
+    exact: exact_ops::Exact<'_>,
+) -> Result<PackageTable<BTreeMap<Identifier, PopulationDomain>>, filament_exact::Stop> {
     let mut table: PackageTable<BTreeMap<Identifier, PopulationDomain>> = PackageTable::default();
     for model in models {
         let Some(alias) = model.alias() else {
             continue;
         };
-        let populations = model
-            .population_domains()
-            .filter_map(|(ordinal, population, object)| {
-                let artifact = crate::model::intake::type_identity_segment(
-                    &population.key.package,
-                    &population.key.node,
-                )
-                .and_then(|artifact| Identifier::new(artifact).ok())?;
-                let maximum = model
-                    .population_bound(&population.key)
-                    .map(|bound| bound.maximum);
-                Some((
-                    artifact,
-                    filament_checked::construct::population_domain(object, ordinal, maximum),
-                ))
-            });
+        let mut populations = Vec::new();
+        for (ordinal, population, object) in model.population_domains() {
+            let Some(artifact) = artifact_identifier(&population.key, exact)? else {
+                continue;
+            };
+            let maximum = model
+                .population_bound(&population.key)
+                .map(|bound| bound.maximum);
+            populations.push((
+                artifact,
+                filament_checked::construct::population_domain(object, ordinal, maximum),
+            ));
+        }
         table
             .entry(alias, &model.selection().identity)
             .extend(populations);
     }
-    table
+    Ok(table)
 }
 
 /// FR-380: each `bound` declaration the admitted models hold, ascending by
 /// label (a label names one bound, so the order depends on no declaration
 /// order).
-fn checked_population_bounds(models: &[AdmittedModel]) -> Vec<CheckedPopulationBound> {
-    let mut bounds: Vec<CheckedPopulationBound> = models
-        .iter()
-        .flat_map(|model| {
-            model.population_bounds().filter_map(|bound| {
-                let population = crate::model::intake::type_identity_segment(
-                    &bound.population.package,
-                    &bound.population.node,
-                )
-                .and_then(|artifact| Identifier::new(artifact).ok())?;
-                Some(filament_checked::construct::checked_population_bound(
-                    bound.label.clone(),
-                    model.alias()?.to_owned(),
-                    population,
-                    bound.maximum,
-                ))
-            })
-        })
-        .collect();
+fn checked_population_bounds(
+    models: &[AdmittedModel],
+    exact: exact_ops::Exact<'_>,
+) -> Result<Vec<CheckedPopulationBound>, filament_exact::Stop> {
+    let mut bounds: Vec<CheckedPopulationBound> = Vec::new();
+    for model in models {
+        let Some(alias) = model.alias() else {
+            continue;
+        };
+        for bound in model.population_bounds() {
+            let Some(population) = artifact_identifier(&bound.population, exact)? else {
+                continue;
+            };
+            bounds.push(filament_checked::construct::checked_population_bound(
+                bound.label.clone(),
+                alias.to_owned(),
+                population,
+                bound.maximum,
+            ));
+        }
+    }
     bounds.sort_by(|left, right| left.label().cmp(right.label()));
-    bounds
+    Ok(bounds)
 }
 
 /// FR-304: each admitted population's declaration key, with the population
@@ -3215,7 +3302,10 @@ impl SourceCheckedGraph {
         &self.clock_declaration_table
     }
 
-    fn check_clock_declaration_table(&mut self) -> Result<(), Vec<SemanticCheckRefusal>> {
+    fn check_clock_declaration_table(
+        &mut self,
+        exact: exact_ops::Exact<'_>,
+    ) -> Result<(), Vec<SemanticCheckRefusal>> {
         use crate::model::clock_reference::normalization::{
             ClockDeclarationResolutionError, ClockDeclarationTable,
         };
@@ -3266,6 +3356,9 @@ impl SourceCheckedGraph {
                         ClockDeclarationResolutionError::Fault(fault) => {
                             CheckCause::InternalFault(Box::new(KeyFault::StageFault(fault)))
                         }
+                        ClockDeclarationResolutionError::Stopped(stop) => {
+                            return vec![stage_exec::stop_refusal(&location, &stop)];
+                        }
                     }),
                 }]
             };
@@ -3279,10 +3372,20 @@ impl SourceCheckedGraph {
                     continue;
                 }
                 let template = declarations
-                    .clock_template_rows(clock.path(), clock_facts.resolved_path())
+                    .clock_template_rows(
+                        clock.path(),
+                        clock_facts.resolved_path(),
+                        exact.bounds(),
+                        exact.storage(),
+                    )
                     .map_err(resolution)?;
                 let origin = declarations
-                    .clock_origin_rows(clock.path(), clock_facts.resolved_path())
+                    .clock_origin_rows(
+                        clock.path(),
+                        clock_facts.resolved_path(),
+                        exact.bounds(),
+                        exact.storage(),
+                    )
                     .map_err(resolution)?;
                 locations.insert(origin.clone(), location.clone());
                 run_places.push((node.clone(), clock.owner().clone(), template.clone()));
@@ -3725,30 +3828,36 @@ impl SourceCheckedGraph {
         let mut typer = typer.with_context(cx.reborrow(&self.scope));
         typer.include_formed_units(&self.evaluation_units, &location)?;
         if let Err(refusal) = bind_parameters(&mut typer, &parameters, &location) {
-            fn contains_composite_key(value_type: &ValueType, missing: &str) -> bool {
+            fn contains_composite_key(
+                value_type: &ValueType,
+                missing: &str,
+                exact: exact_ops::Exact<'_>,
+            ) -> Result<bool, filament_exact::Stop> {
                 let mut pending = Vec::new();
                 if pending.try_reserve(1).is_err() {
-                    return false;
+                    return Ok(false);
                 }
                 pending.push(value_type);
                 while let Some(value_type) = pending.pop() {
                     match value_type {
-                        ValueType::Composite(key) if key.to_string() == missing => return true,
+                        ValueType::Composite(key) if exact.key_text(key)? == missing => {
+                            return Ok(true);
+                        }
                         ValueType::Option(payload) => {
                             if pending.try_reserve(1).is_err() {
-                                return false;
+                                return Ok(false);
                             }
                             pending.push(payload);
                         }
                         ValueType::Collection(collection) => {
                             if pending.try_reserve(1).is_err() {
-                                return false;
+                                return Ok(false);
                             }
                             pending.push(collection.element());
                         }
                         ValueType::Map(map) => {
                             if pending.try_reserve(2).is_err() {
-                                return false;
+                                return Ok(false);
                             }
                             pending.push(map.key());
                             pending.push(map.values());
@@ -3756,7 +3865,7 @@ impl SourceCheckedGraph {
                         _ => {}
                     }
                 }
-                false
+                Ok(false)
             }
             // This entry point accepts kernel `ValueType` handles from its
             // caller, not source type spellings. A composite handle from a
@@ -3764,12 +3873,18 @@ impl SourceCheckedGraph {
             // opaque key as `MissingName` leaks an internal identity and
             // disagrees with the typed-expression boundary's type-mismatch
             // contract.
-            let foreign_composite = match refusal.cause.as_ref() {
-                CheckCause::MissingName(missing) => parameters
-                    .iter()
-                    .any(|(_, value_type)| contains_composite_key(value_type, missing)),
-                _ => false,
-            };
+            let exact = exact_ops::Exact::new(typer.bounds(), typer.storage());
+            let mut foreign_composite = false;
+            if let CheckCause::MissingName(missing) = refusal.cause.as_ref() {
+                for (_, value_type) in &parameters {
+                    if contains_composite_key(value_type, missing, exact)
+                        .map_err(|stop| stage_exec::stop_refusal(&location, &stop))?
+                    {
+                        foreign_composite = true;
+                        break;
+                    }
+                }
+            }
             if foreign_composite {
                 return Err(SemanticCheckRefusal::ill_typed(
                     &location,
@@ -3796,6 +3911,7 @@ impl SourceCheckedGraph {
             parameters.len(),
             self.checked.dispatch_tables(),
             &self.scope.dispatch_operations,
+            exact_ops::Exact::new(typer.bounds(), typer.storage()),
         )
         .with_source_facts(&self.scope.facts)
         .with_check_mode(mode)
