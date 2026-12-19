@@ -34,7 +34,9 @@ use filament_checked::model::probabilistic::ProbScheduler;
 use filament_checked::model::probabilistic::Weighting;
 use filament_checked::model::task::Workload;
 use filament_checked::model::temporal::TemporalProfile;
-use filament_exact::{Cancel, Identifier, Integer, ObjectReference, Rational, Value, ValueType};
+use filament_exact::{
+    length_amount, Cancel, Identifier, Integer, ObjectReference, Rational, Value, ValueType,
+};
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::selection::DefinitionRef;
 use fsl_eval::automaton::{translate_body, AutomatonError, Monitor, PropertyAutomaton, StateId};
@@ -50,6 +52,7 @@ use fsl_eval::simulation::{
     TimedRecord, TotalAboveDrawRange, TransitionSystem,
 };
 use fsl_eval::temporal::UndefinedCause;
+use fsl_foundation::cache::BoundedCache;
 use fsl_package::CheckedPackage;
 use fsl_replay_base::limits::model_check_limits::DEFAULT_MAX_AUTOMATON_STATES;
 use fsl_replay_base::limits::statistical_limits::{StatisticalLimits, TimedSampling};
@@ -415,6 +418,8 @@ fn check_statistical_inner(
             let initial = shared.initial.clone();
             let bindings = shared.bindings.clone();
             let sample_truths = Arc::clone(&shared.sample_truths);
+            // Workers' caches reserve against the run's one cache owner.
+            let cache_owner = shared.system.cache_owner().clone();
             for _ in 0..worker_count {
                 let (worker_sender, worker_receiver) = std::sync::mpsc::sync_channel(1);
                 let (result_sender, result_receiver) = std::sync::mpsc::channel();
@@ -431,11 +436,13 @@ fn check_statistical_inner(
                 let initial = initial.clone();
                 let bindings = bindings.clone();
                 let sample_truths = Arc::clone(&sample_truths);
+                let cache_owner = cache_owner.clone();
                 thread_scope.spawn(move || {
                     let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                         let system =
                             ModelSystem::new_probability_worker(simulation, scope, &worker_cancel)
-                                .ok();
+                                .ok()
+                                .map(|system| system.with_cache_owner(cache_owner));
                         let mut shared = system.as_ref().and_then(|system| {
                             open_worker(
                                 system,
@@ -608,8 +615,7 @@ fn open<'s, 'a, 'c>(
         timed_sampling,
         initial,
         bindings,
-        truths: BTreeMap::new(),
-        sample_truths: Arc::new(Mutex::new(BTreeMap::new())),
+        sample_truths: Arc::new(Mutex::new(BoundedCache::new(system.cache_owner().clone()))),
         cancel,
     };
     Ok((shared, tests))
@@ -669,7 +675,6 @@ fn open_worker<'s, 'a, 'c>(
         timed_sampling,
         initial,
         bindings,
-        truths: BTreeMap::new(),
         sample_truths,
         cancel,
     })
@@ -784,28 +789,37 @@ fn orbit_representatives(
         .collect())
 }
 
-/// Cached predicate readings keyed by binding index and canonical state bytes.
-type SampleTruths = Arc<Mutex<BTreeMap<(usize, Vec<u8>), Vec<PredicateReading>>>>;
+/// Cached predicate readings keyed by binding index and canonical state
+/// bytes: an optional cache on the run's cache owner (`storage.cache_bytes`),
+/// shared by the run's parallel model workers. Readings that do not fit evict
+/// older ones or are not kept, and are evaluated again when read.
+type SampleTruths = Arc<Mutex<BoundedCache<(usize, Vec<u8>), Vec<PredicateReading>>>>;
+
+/// The payload of one cached reading row: the state bytes, held by the
+/// cache's lookup and order maps, and the readings.
+fn sample_truth_bytes(key: &(usize, Vec<u8>), readings: &[PredicateReading]) -> u64 {
+    length_amount(
+        key.1
+            .len()
+            .saturating_mul(2)
+            .saturating_add(std::mem::size_of_val(readings)),
+    )
+}
 
 /// A cache hit needs no ordered work admission, but it still observes
 /// cancellation before returning the cached readings.
-#[implements("FR-191-AC-7", "FR-191-AC-8")]
+#[implements("FR-191-AC-7", "FR-191-AC-8", "FR-255-AC-75")]
 fn cached_predicate_readings(
     cache: &SampleTruths,
     key: &(usize, Vec<u8>),
     cancel: &Cancel,
 ) -> Result<Option<Vec<PredicateReading>>, SampleHalt> {
-    let cached = cache
+    cache
         .lock()
         .expect("sample truth cache lock is not poisoned")
-        .get(key)
-        .cloned();
-    if cached.is_some() {
-        if let Some(cause) = super::cancelled(cancel) {
-            return Err(SampleHalt::Cancelled(cause));
-        }
-    }
-    Ok(cached)
+        .get(key, Some(cancel))
+        .map(|cached| cached.cloned())
+        .map_err(SampleHalt::Cancelled)
 }
 
 /// A test's `over` binding, and the reference its predicates read.
@@ -1300,10 +1314,6 @@ struct Shared<'s, 'a, 'c> {
     timed_sampling: TimedSampling,
     initial: Vec<ModelSimState>,
     bindings: Vec<Binding>,
-    /// The readings of the claim's predicates by binding and state key. It
-    /// grows with the states a run visits; no FR-191 budget bounds it, a known
-    /// memory cost over a large reachable space.
-    truths: BTreeMap<(usize, Vec<u8>), Vec<PredicateReading>>,
     /// One sample cache for the run, shared by parallel model workers. Cache
     /// misses acquire ordered work admission before taking the lock again.
     /// Reading an existing entry does not perform predicate evaluation.
@@ -1586,11 +1596,13 @@ impl Shared<'_, '_, '_> {
                         .sample_truths
                         .lock()
                         .expect("sample truth cache lock is not poisoned");
-                    if let Some(known) = cache.get(&key) {
+                    // Another worker's entry raced in since the polled read.
+                    if let Ok(Some(known)) = cache.get(&key, None) {
                         return Ok(known.clone());
                     }
                     let readings = system.state_predicates(position.state(), &predicates)?;
-                    cache.insert(key, readings.clone());
+                    let payload = sample_truth_bytes(&key, &readings);
+                    cache.insert(key, readings.clone(), payload);
                     Ok(readings)
                 })
                 .map_err(SampleHalt::Expansion)?
@@ -2761,14 +2773,25 @@ mod cache_tests {
     use filament_exact::CancelCause;
     use ix_trace_rs::trace;
 
+    fn cache(owner: filament_exact::StorageBudget) -> SampleTruths {
+        Arc::new(Mutex::new(BoundedCache::new(owner)))
+    }
+
+    fn remember(cache: &SampleTruths, key: &(usize, Vec<u8>), readings: Vec<PredicateReading>) {
+        let payload = sample_truth_bytes(key, &readings);
+        cache
+            .lock()
+            .expect("cache lock")
+            .insert(key.clone(), readings, payload);
+    }
+
     #[trace("FR-191-AC-7", "FR-191-AC-8")]
+    #[trace("TC-3312", "FR-255-AC-75")]
     #[test]
     fn cached_predicate_read_observes_an_unpolled_cancellation() {
         let key = (0, vec![1]);
-        let cache = Arc::new(Mutex::new(BTreeMap::from([(
-            key.clone(),
-            vec![PredicateReading::True],
-        )])));
+        let cache = cache(fsl_foundation::cache::default_cache_owner());
+        remember(&cache, &key, vec![PredicateReading::True]);
         for cause in [CancelCause::Requested, CancelCause::Deadline] {
             let cancel = Cancel::new();
             cancel.cancel(cause);
@@ -2778,6 +2801,35 @@ mod cache_tests {
                 Err(SampleHalt::Cancelled(observed)) if observed == cause
             ));
             assert_eq!(cancel.tripped(), Some(cause));
+        }
+    }
+
+    /// Off, at one row and at the default, a reading is the evaluator's:
+    /// a skipped or evicted row is read again, never stopped on.
+    #[trace("TC-3312", "FR-255-AC-75")]
+    #[test]
+    fn sample_truths_skip_or_evict_over_the_cache_owner_bound() {
+        let first = (0, vec![1]);
+        let second = (0, vec![2]);
+        let row = BoundedCache::<(usize, Vec<u8>), Vec<PredicateReading>>::entry_bytes(
+            sample_truth_bytes(&first, &[PredicateReading::True]),
+        );
+        let cancel = Cancel::new();
+        for (owner, kept_first, kept_second) in [
+            (fsl_foundation::cache::cache_owner(0), false, false),
+            (fsl_foundation::cache::cache_owner(row), false, true),
+            (fsl_foundation::cache::default_cache_owner(), true, true),
+        ] {
+            let cache = cache(owner.clone());
+            remember(&cache, &first, vec![PredicateReading::True]);
+            remember(&cache, &second, vec![PredicateReading::False]);
+            let read =
+                |key| cached_predicate_readings(&cache, key, &cancel).expect("not cancelled");
+            assert_eq!(read(&first).is_some(), kept_first);
+            assert_eq!(read(&second).is_some(), kept_second);
+            assert!(owner.live() <= owner.bound());
+            drop(cache);
+            assert_eq!(owner.live(), 0);
         }
     }
 }

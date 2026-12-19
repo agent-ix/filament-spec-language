@@ -5,10 +5,9 @@
 //! order and the record of why an exploration stopped.
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
 
 use filament_checked::model::temporal::FormulaNodeId;
-use filament_exact::{Cancel, Meter, ScalarLimits};
+use filament_exact::{length_amount, Cancel, Meter, ScalarLimits};
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::model_transition::ModelTransition;
@@ -22,6 +21,7 @@ use crate::hyper::seam::{
 use crate::model_subject::AtomStop;
 use crate::simulation::model::{ModelFinding, ModelSimState, ModelSystem};
 use crate::simulation::{ExpansionStop, TransitionSystem};
+use fsl_foundation::cache::BoundedCache;
 use fsl_foundation::diagnostic::EncodingRefusal;
 use crate::temporal::{AtomReading, UndefinedCause};
 
@@ -37,6 +37,21 @@ pub(super) enum Reading {
         atom: FormulaNodeId,
         cause: UndefinedCause,
     },
+}
+
+/// The cache payload of a tuple of state keys, held by a cache's lookup and
+/// order maps.
+pub(super) fn state_keys_bytes(keys: &Vec<crate::simulation::StateKey>) -> u64 {
+    let bytes = keys
+        .iter()
+        .map(|key| key.as_bytes().len())
+        .fold(
+            keys.capacity()
+                .saturating_mul(std::mem::size_of::<crate::simulation::StateKey>()),
+            usize::saturating_add,
+        )
+        .saturating_mul(2);
+    length_amount(bytes)
 }
 
 /// What `μ` made of one joint step.
@@ -83,7 +98,9 @@ pub(super) struct Joint<'r, 's> {
     instance: &'r [ParameterBinding],
     seams: Seams<'r>,
     atoms: Vec<FormulaNodeId>,
-    readings: RefCell<BTreeMap<Vec<crate::simulation::StateKey>, Reading>>,
+    /// Each joint position's reading, an optional cache on the run's cache
+    /// owner (`storage.cache_bytes`).
+    readings: RefCell<BoundedCache<Vec<crate::simulation::StateKey>, Reading>>,
     meter: ScalarLimits,
     cancel: &'r Cancel,
     halt: RefCell<Option<HyperProductHalt>>,
@@ -98,16 +115,26 @@ impl<'r, 's> Joint<'r, 's> {
         meter: ScalarLimits,
         cancel: &'r Cancel,
     ) -> Self {
+        let owner = systems
+            .first()
+            .map_or_else(fsl_foundation::cache::default_cache_owner, |system| {
+                system.cache_owner().clone()
+            });
         Self {
             systems,
             instance,
             seams,
             atoms,
-            readings: RefCell::new(BTreeMap::new()),
+            readings: RefCell::new(BoundedCache::new(owner)),
             meter,
             cancel,
             halt: RefCell::new(None),
         }
+    }
+
+    /// The run's cache owner the joint caches reserve against.
+    pub(super) fn cache_owner(&self) -> filament_exact::StorageBudget {
+        self.readings.borrow().owner().clone()
     }
 
     /// Why the exploration stopped, once; `None` when it did not stop here.
@@ -181,10 +208,18 @@ impl<'r, 's> Joint<'r, 's> {
     /// The letter of the joint position `components`, read once per tuple of
     /// model states.
     #[implements("FR-090-AC-27")]
+    #[implements("FR-255-AC-75")]
     pub(super) fn reading(&self, components: &[ModelSimState]) -> Result<Reading, ExpansionStop> {
         let state_keys = self.state_keys(components)?;
-        if let Some(known) = self.readings.borrow().get(&state_keys) {
-            return Ok(known.clone());
+        let known = self
+            .readings
+            .borrow()
+            .get(&state_keys, Some(self.cancel))
+            .map(|known| known.cloned());
+        match known {
+            Ok(Some(known)) => return Ok(known),
+            Ok(None) => {}
+            Err(source) => return Err(self.record(HyperProductHalt::Cancelled(source))),
         }
         let states: Vec<&ModelSimState> = components.iter().collect();
         let mut letter = Letter::default();
@@ -220,9 +255,10 @@ impl<'r, 's> Joint<'r, 's> {
             }
         }
         let reading = reading.unwrap_or(Reading::Defined(letter));
+        let payload = state_keys_bytes(&state_keys);
         self.readings
             .borrow_mut()
-            .insert(state_keys, reading.clone());
+            .insert(state_keys, reading.clone(), payload);
         Ok(reading)
     }
 

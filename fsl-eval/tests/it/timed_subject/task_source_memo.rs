@@ -363,15 +363,14 @@ fn retention_uses_existing_byte_allowance_and_never_changes_fresh_output() {
         .remove(0);
     let expected = timed.guarded_expansion(initial.discrete()).expect("warm");
     assert_eq!(timed.task_source_memo_entries(), 1);
-    let needed = system.optional_result_retention_units();
+    let needed = system.cache_owner().live();
     assert!(
         needed > 1_000,
         "post states and their lazy keys consume real storage"
     );
     for (bound, entries, expansions) in [(needed, 1, 1), (needed - 1, 0, 2)] {
-        let mut limits = METER;
-        limits.result_units = bound;
-        let system = system_metered(&world, &["c"], 1_000_000, limits);
+        let system = system_metered(&world, &["c"], 1_000_000, METER)
+            .with_cache_owner(fsl_foundation::cache::cache_owner(bound));
         let product = product(&system);
         let timed = product.source();
         let initial = timed
@@ -381,18 +380,6 @@ fn retention_uses_existing_byte_allowance_and_never_changes_fresh_output() {
         let first = timed
             .guarded_expansion(initial.discrete())
             .expect("fresh result survives optional admission");
-        if entries == 0 {
-            let before = system.canonical_encode_count();
-            for step in &first.steps {
-                system
-                    .state_key(step.post(), IdentityLimits::default())
-                    .expect("full post encoding remains valid");
-            }
-            assert!(
-                system.canonical_encode_count() > before,
-                "one below retention must leave a refused optional post key cold"
-            );
-        }
         let second = timed
             .guarded_expansion(initial.discrete())
             .expect("fresh or retained");
@@ -400,7 +387,7 @@ fn retention_uses_existing_byte_allowance_and_never_changes_fresh_output() {
         assert_eq!(relation(&second), relation(&expected));
         assert_eq!(timed.task_source_memo_entries(), entries);
         assert_eq!(timed.task_source_expansion_count(), expansions);
-        assert!(system.optional_result_retention_units() <= bound);
+        assert!(system.cache_owner().live() <= bound);
     }
     drop(first_product);
     let fresh = product(&system);
@@ -525,9 +512,10 @@ fn optional_source_key_refusal_preserves_fresh_expansion() {
         + std::mem::align_of::<std::sync::atomic::AtomicUsize>()
         - 1;
     for bound in [bytes.len() - 1, publication_bytes - 1] {
-        let mut limits = METER;
-        limits.result_units = u64::try_from(bound).expect("key storage size");
-        let ordinary_system = system_metered(&world, &["c"], 1_000_000, limits);
+        let owner =
+            || fsl_foundation::cache::cache_owner(u64::try_from(bound).expect("key storage size"));
+        let ordinary_system =
+            system_metered(&world, &["c"], 1_000_000, METER).with_cache_owner(owner());
         let ordinary = TimedSystem::new(&ordinary_system, "M").expect("ordinary");
         let ordinary_initial = ordinary
             .initial()
@@ -536,7 +524,7 @@ fn optional_source_key_refusal_preserves_fresh_expansion() {
         let expected = ordinary
             .guarded_expansion(ordinary_initial.discrete())
             .expect("ordinary expansion under the same retention bound");
-        let system = system_metered(&world, &["c"], 1_000_000, limits);
+        let system = system_metered(&world, &["c"], 1_000_000, METER).with_cache_owner(owner());
         let product = product(&system);
         let timed = product.source();
         let initial = timed
@@ -549,8 +537,8 @@ fn optional_source_key_refusal_preserves_fresh_expansion() {
         assert_eq!(relation(&first), relation(&expected));
         assert_eq!(timed.task_source_memo_entries(), 0);
         assert_eq!(
-            system.optional_result_retention_units(),
-            ordinary_system.optional_result_retention_units(),
+            system.cache_owner().live(),
+            ordinary_system.cache_owner().live(),
             "refused optional preparation adds no retention beyond ordinary transition keys"
         );
         let before = system.canonical_encode_count();
@@ -565,8 +553,8 @@ fn optional_source_key_refusal_preserves_fresh_expansion() {
             .state_key(ordinary_initial.discrete(), IdentityLimits::default())
             .expect("the ordinary owner's identity works too");
         assert_eq!(
-            system.optional_result_retention_units(),
-            ordinary_system.optional_result_retention_units(),
+            system.cache_owner().live(),
+            ordinary_system.cache_owner().live(),
             "normal identity reads preserve the same shared-ledger accounting"
         );
     }
@@ -615,10 +603,5 @@ fn concurrent_anchor_insertion_keeps_the_shared_retention_ledger_bounded() {
         }
     });
     assert_eq!(timed.task_source_memo_entries(), 4);
-    assert!(
-        system.optional_result_retention_units()
-            <= METER
-                .result_units
-                .min(IdentityLimits::default().input_bytes)
-    );
+    assert!(system.cache_owner().live() <= system.cache_owner().bound());
 }

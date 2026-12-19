@@ -119,10 +119,10 @@ engine limits and the typed inspection operation's limit have their own table
 | `value.normalized_scalars` | S6a | normalized scalars | `Bounds.normalized_scalars` | `TBD(measurement)` |
 | `value.value_occurrences` | S6a | value occurrences | `Bounds.value_occurrences` | `TBD(measurement)` |
 | `value.unit_edges` | S6a | unit-path edges | `Bounds.unit_edges` | `TBD(measurement)` |
-| `storage.builder_bytes` | S6a collection formation | retained bytes | collection-builder storage owner | `TBD(measurement)` |
-| `storage.session_bytes` | S6a suspended evaluation | retained bytes | session storage owner | `TBD(measurement)` |
-| `storage.checker_bytes` | certificate checking | retained bytes | mandatory checker storage owner | `TBD(measurement)` |
-| `storage.cache_bytes` | evaluation caches | retained bytes | optional cache storage owner | `TBD(measurement)` |
+| `storage.builder_bytes` | S6a collection formation | retained bytes | collection-builder storage owner | 268435456 bytes |
+| `storage.session_bytes` | S6a suspended evaluation | retained bytes | session storage owner | 268435456 bytes |
+| `storage.checker_bytes` | certificate checking | retained bytes | mandatory checker storage owner | 1073741824 bytes |
+| `storage.cache_bytes` | evaluation caches | retained bytes | optional cache storage owner | 268435456 bytes |
 | `storage.single_projection_bytes` | output projection | retained bytes | per-projection storage owner | `TBD(measurement)` |
 | `extraction.source_bytes` | S0 | input bytes | `fsl_source::SourceReadLimits.source_bytes` through `CheckLimits.extraction`; a library caller can change it, while `check --markdown` uses the default and exposes no override | 1048576 bytes |
 | `extraction.lines` | S0 | line count | `fsl_source::SourceReadLimits.lines` through `CheckLimits.extraction`; a library caller can change it, while `check --markdown` uses the default and exposes no override | 4096 lines |
@@ -738,6 +738,12 @@ The eight semantic value-size settings are `integer_bits`,
 `normalized_scalars`, `unit_edges` and `value_occurrences`. Each bounds one
 value at its language-level boundary and has a finite practical default,
 recorded as `TBD(measurement)` until QSL-4938 publishes calibrated values.
+The four owner storage settings `storage.checker_bytes`,
+`storage.cache_bytes`, `storage.session_bytes` and `storage.builder_bytes` are
+protective ceilings, not example peaks: 1 GiB for the certificate checker's
+retained and working bytes, and 256 MiB each for evaluator caches, suspended
+sessions with their pending operands, and collection builders with their key
+bytes.
 Raw input bytes, scale distances and unit-path lengths retain their own named
 input constraints. A workspace reservation denial is distinct from a
 semantic value-limit refusal.
@@ -1008,6 +1014,12 @@ add aliases to `StopRecord.cause`.
 | FR-255-AC-70 | With one universe of at least three keys, population admission counts attempted key visits against its own finite `admission.*` stage bound and stops before copying a key beyond that bound. It does not debit a kernel or shared work counter. | Test |
 | FR-255-AC-71 | An `analyze` request with a caller's `model_check.spill_memory_ceiling_bytes` applies it to every FR-126 exact state-key search. With a one-byte ceiling, the protocol `global-conformance` deadlock-freedom search in TC-721 step 15 and the temporal search in TC-3245 each stop as `incomplete` naming `spill_memory_bytes`, the setting and value 1. A value-validity item alongside a search runs unchanged without the option. With no search item, the request refuses before dispatch at stage `request`, exit 20, with `invalid-request` naming the setting. | Test (TC-721, TC-3245) |
 | FR-255-AC-72 | For checked navigation and completion on a document without imports, the output owner reserves each output byte against `emit.output_bytes` before retention. A zero byte bound stops at the first byte reservation with a storage stop carrying the setting and needed size; no cumulative work limit participates, and a stale receipt exposes no denial or applicable payload. | Test (TC-720) |
+| FR-255-AC-73 | The settings operation lists `storage.checker_bytes` 1073741824, `storage.cache_bytes` 268435456, `storage.session_bytes` 268435456 and `storage.builder_bytes` 268435456, each a finite default that is not `u64::MAX`; a caller override changes only the selected setting, and none of the four names appears under an unrelated operation's limits. | Test (TC-3312) |
+| FR-255-AC-74 | The certificate checker reserves its retained and working bytes against `storage.checker_bytes` before growing and releases them when the retained value is dropped, on success, failure and cancellation alike. A certificate whose retained data needs more than the bound returns FR-286's common `StopRecord` with cause `storage-limit`, setting `storage.checker_bytes`, the configured bound and the exact bytes needed, never an allocation failure and never a rejection of a valid certificate as invalid. | Test (TC-3312) |
+| FR-255-AC-75 | An evaluator cache reserves each entry against `storage.cache_bytes` before inserting it and releases the entry's bytes when it is evicted or dropped. When an entry does not fit, the cache skips or evicts and the evaluation still returns the answer it returns with the cache disabled; no `storage-limit` stop is raised for an optional cache. Every cache hit polls cancellation, so a cancel raised while a run is served only from hits stops it as `cancelled`. A bound of 0 equals running with the cache off. | Test (TC-3312) |
+| FR-255-AC-76 | A suspended evaluation reserves its pending operands and suspended-task bytes against `storage.session_bytes` before growth. A deep pending list that needs more than the bound stops with cause `storage-limit` naming `storage.session_bytes`, the bound and the needed bytes, before the allocation, and releases every reserved byte when the session is dropped. | Test (TC-3312) |
+| FR-255-AC-77 | A collection builder reserves its element and key bytes against `storage.builder_bytes` before each growth, including growth by duplicate-heavy input that is later collapsed, and releases them when the builder or its result is dropped. A builder whose large leaves or key bytes need more than the bound stops with cause `storage-limit` naming `storage.builder_bytes`, the bound and the needed bytes, and the distinct-result semantics of the builder are unchanged below the bound. | Test (TC-3312) |
+| FR-255-AC-78 | With spill enabled and with spill disabled, with an evaluator cache on and with it off, each of large leaves, deep pending lists and high duplicate rates that exceeds its owner's byte bound ends with a `storage-limit` stop naming that owner's setting and not with an allocation failure or an abort; spilled keys count toward the owner's logical retained bytes. | Test (TC-3312) |
 
 ## Status
 

@@ -476,10 +476,13 @@ impl Funding for Scope<'_, '_> {
 mod tests {
     use super::super::funding::{self, Stop};
     use super::*;
+    use crate::certificate::resources::checker_storage;
     use filament_exact::{
-        Cancel, CancelCause, Charge, ChargePoint, Integer, LimitKind, Meter, ScalarLimits,
+        Bounds, Cancel, CancelCause, Charge, ChargePoint, Integer, LimitKind, Meter, ScalarLimits,
+        ValueLimits,
     };
     use filament_semantic_value::identity_limits::IdentityLimits;
+    use fsl_foundation::exec::Exec;
     use ix_trace_rs::trace;
 
     fn limits(work_units: u64) -> ScalarLimits {
@@ -511,15 +514,30 @@ mod tests {
         let new = |work| {
             let cancel = Cancel::new();
             let meter = Meter::new(limits(work)).with_cancel(cancel.clone());
-            (cancel, meter)
+            let bounds = Bounds::new(
+                ValueLimits {
+                    integer_bits: 4096,
+                    decimal_digits: 1000,
+                    scale_expansion: 1000,
+                    text_input_bytes: 1000,
+                    text_scalars: 1000,
+                    normalized_scalars: 1000,
+                    unit_edges: 100,
+                    value_occurrences: 1000,
+                },
+                cancel.clone(),
+            );
+            (cancel, meter, bounds)
         };
 
-        let (cancel, mut meter) = new(10);
+        let (cancel, mut meter, bounds) = new(10);
         cancel.cancel(CancelCause::Deadline);
+        let exec = Exec::route_root(&bounds, checker_storage(1 << 20));
         let mut resources = TaskReplayResources {
             accounting: &mut meter,
             identity: IdentityLimits::default(),
             cancel: &cancel,
+            exec: &exec,
         };
         assert!(matches!(
             Scope::borrow(&mut resources),
@@ -527,11 +545,13 @@ mod tests {
         ));
         assert_eq!(meter.consumed(LimitKind::WorkUnits), 0);
 
-        let (cancel, mut meter) = new(0);
+        let (cancel, mut meter, bounds) = new(0);
+        let exec = Exec::route_root(&bounds, checker_storage(1 << 20));
         let mut resources = TaskReplayResources {
             accounting: &mut meter,
             identity: IdentityLimits::default(),
             cancel: &cancel,
+            exec: &exec,
         };
         let scope = Scope::borrow(&mut resources).expect("an uncancelled handle");
         assert!(matches!(funding::spend(&scope, 1), Err(Stop::Work)));
@@ -542,14 +562,16 @@ mod tests {
         drop(scope);
         assert_eq!(meter.consumed(LimitKind::WorkUnits), 0);
 
-        let (cancel, mut meter) = new(3);
+        let (cancel, mut meter, bounds) = new(3);
         meter
             .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(2_u64)))
             .expect("caller prefix");
+        let exec = Exec::route_root(&bounds, checker_storage(1 << 20));
         let mut resources = TaskReplayResources {
             accounting: &mut meter,
             identity: IdentityLimits::default(),
             cancel: &cancel,
+            exec: &exec,
         };
         let scope = Scope::borrow(&mut resources).expect("an uncancelled handle");
         assert!(funding::spend(&scope, 1).is_ok());
@@ -557,11 +579,13 @@ mod tests {
         drop(scope);
         assert_eq!(meter.consumed(LimitKind::WorkUnits), 3);
 
-        let (cancel, mut meter) = new(1000);
+        let (cancel, mut meter, bounds) = new(1000);
+        let exec = Exec::route_root(&bounds, checker_storage(1 << 20));
         let mut resources = TaskReplayResources {
             accounting: &mut meter,
             identity: IdentityLimits::default(),
             cancel: &cancel,
+            exec: &exec,
         };
         let scope = Scope::borrow(&mut resources).expect("an uncancelled handle");
         assert!(funding::spend(&scope, 10).is_ok());

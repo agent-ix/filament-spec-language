@@ -3126,7 +3126,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             return self.compute_guarded_expansion(state, None, None);
         };
         self.poll_source_cancel()?;
-        let Some((key, _)) = self.system.optional_source_key(state) else {
+        let Some(key) = self.system.optional_source_key(state) else {
             return self.compute_guarded_expansion(state, None, None);
         };
         if let Some(found) = memo.find(key, state.anchor(), state) {
@@ -3154,7 +3154,9 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
 
     #[implements("FR-249-AC-8")]
     pub(super) fn with_task_source_memo(mut self) -> Self {
-        self.task_guarded = Some(guarded_memo::GuardedMemo::default());
+        self.task_guarded = Some(guarded_memo::GuardedMemo::new(
+            self.system.cache_owner().clone(),
+        ));
         self
     }
 

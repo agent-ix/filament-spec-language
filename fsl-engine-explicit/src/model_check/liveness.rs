@@ -110,7 +110,9 @@ use filament_canonical::{Encode, Sink, Writer};
 use filament_checked::model::temporal::CaptureSite;
 use filament_checked::model::temporal::FormulaNodeId as EvaluatorFormulaNodeId;
 use filament_checked::model::temporal::FormulaNodeId as SourceFormulaNodeId;
-use filament_exact::{Cancel, CancelCause, Charge, ChargePoint, Meter, ScalarLimits};
+use filament_exact::{
+    length_amount, Cancel, CancelCause, Charge, ChargePoint, Meter, ScalarLimits, StorageBudget,
+};
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
 use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity};
 use filament_semantic_value::identity_limits::IdentityLimits;
@@ -141,6 +143,7 @@ use fsl_eval::simulation::{
 };
 use fsl_eval::temporal::{AtomReading, CaptureReading, UndefinedCause};
 use fsl_foundation::budget::{Budget, BudgetStop};
+use fsl_foundation::cache::BoundedCache;
 use fsl_foundation::{diagnostic::EncodingRefusal, Setting};
 use fsl_replay_base::instance_records::vocabulary::{
     Combined, InstanceRecordStep, InstanceVerdict,
@@ -700,6 +703,10 @@ fn model_state_retained_bytes(state: &fsl_semantics::model::state::ModelState) -
 trait LiveSubject: SubjectSystem<TransitionId: Ord> + Sized {
     type Reconstruction: Clone + std::fmt::Debug;
 
+    /// The run's cache owner (`storage.cache_bytes`) the product's optional
+    /// key caches reserve against.
+    fn cache_owner(&self) -> &StorageBudget;
+
     /// Heap storage owned by a successor state beyond its canonical key.
     #[implements("FR-259-AC-7")]
     fn successor_state_retained_bytes(
@@ -813,7 +820,7 @@ type BoundedExpansion<Transition, State> =
 type PrefetchedExpansions<State, Transition> =
     RefCell<BTreeMap<RawExpansionKey, BoundedExpansion<Transition, State>>>;
 type ProductIdentity = (StateKey, PropertyKey, u64);
-type ProductKeyCache = RefCell<ByteCache<ProductIdentity, Arc<[u8]>>>;
+type ProductKeyCache = RefCell<BoundedCache<ProductIdentity, Arc<[u8]>>>;
 
 /// The retained product of `product` under `group` and `ample`.
 #[implements("FR-126-AC-34")]
@@ -855,6 +862,10 @@ fn retained<'l, S: LiveSubject>(
 
 impl<'a> LiveSubject for ModelSystem<'a> {
     type Reconstruction = ModelLiveReconstruction;
+
+    fn cache_owner(&self) -> &StorageBudget {
+        ModelSystem::cache_owner(self)
+    }
 
     #[implements("FR-255-AC-42")]
     #[implements("FR-259-AC-7")]
@@ -1048,6 +1059,10 @@ where
     type Reconstruction = Self::State;
 
     const COUNTED_STEPS: bool = true;
+
+    fn cache_owner(&self) -> &StorageBudget {
+        self.model().cache_owner()
+    }
 
     #[implements("FR-126-AC-35")]
     fn counts_step(&self, transition: &ProtocolTransition) -> bool {
@@ -1647,126 +1662,56 @@ struct DeadRoot<State, T> {
     depth: usize,
 }
 
-const LASSO_CACHE_BYTES_PER_MAP: usize = 24 * 1024 * 1024;
 const CACHE_ENTRY_OVERHEAD_BYTES: usize = 128;
 
-struct Cached<V> {
-    value: V,
-    bytes: usize,
-    sequence: u64,
-}
-
-/// FIFO cache whose retained allocation estimate never exceeds its byte cap.
-struct ByteCache<K, V> {
-    entries: BTreeMap<K, Cached<V>>,
-    order: BTreeMap<u64, K>,
-    bytes: usize,
-    limit: usize,
-    next_sequence: u64,
-}
-
-impl<K: Clone + Ord, V> ByteCache<K, V> {
-    fn new(limit: usize) -> Self {
-        Self {
-            entries: BTreeMap::new(),
-            order: BTreeMap::new(),
-            bytes: 0,
-            limit,
-            next_sequence: 0,
-        }
-    }
-
-    fn get(&self, key: &K) -> Option<&V> {
-        self.entries.get(key).map(|entry| &entry.value)
-    }
-
-    #[cfg(test)]
-    fn used_bytes(&self) -> usize {
-        self.bytes
-    }
-
-    fn remove(&mut self, key: &K) -> Option<V> {
-        let removed = self.entries.remove(key)?;
-        self.bytes = self.bytes.saturating_sub(removed.bytes);
-        self.order.remove(&removed.sequence);
-        Some(removed.value)
-    }
-
-    fn insert(&mut self, key: K, value: V, bytes: usize) -> bool {
-        if bytes > self.limit {
-            return false;
-        }
-        self.remove(&key);
-        while self.bytes.saturating_add(bytes) > self.limit {
-            let Some((sequence, oldest)) = self.order.pop_first() else {
-                return false;
-            };
-            let Some(removed) = self.entries.remove(&oldest) else {
-                continue;
-            };
-            debug_assert_eq!(removed.sequence, sequence);
-            self.bytes = self.bytes.saturating_sub(removed.bytes);
-        }
-        let mut sequence = self.next_sequence;
-        while self.order.contains_key(&sequence) {
-            sequence = sequence.wrapping_add(1);
-        }
-        self.next_sequence = sequence.wrapping_add(1);
-        self.bytes = self.bytes.saturating_add(bytes);
-        self.order.insert(sequence, key.clone());
-        self.entries.insert(
-            key,
-            Cached {
-                value,
-                bytes,
-                sequence,
-            },
-        );
-        true
-    }
-}
-
-fn product_key_cache_bytes(key: &(StateKey, PropertyKey, u64), value_bytes: usize) -> usize {
-    CACHE_ENTRY_OVERHEAD_BYTES
-        .saturating_add(std::mem::size_of_val(key).saturating_mul(2))
-        // The state key is owned by both the lookup tree and FIFO order; a
-        // factor of four covers both byte buffers plus spare Vec capacity.
-        .saturating_add(key.0.as_bytes().len().saturating_mul(4))
-        .saturating_add(value_bytes)
+/// The payload of a cached product key: the state key, held by the cache's
+/// lookup and order maps, and the encoded bytes.
+fn product_key_cache_bytes(key: &ProductIdentity, value_bytes: usize) -> u64 {
+    length_amount(
+        key.0
+            .as_bytes()
+            .len()
+            .saturating_mul(2)
+            .saturating_add(value_bytes),
+    )
 }
 
 fn cache_product_key(
-    cache: &mut ByteCache<(StateKey, PropertyKey, u64), Arc<[u8]>>,
-    key: (StateKey, PropertyKey, u64),
+    cache: &mut BoundedCache<ProductIdentity, Arc<[u8]>>,
+    key: ProductIdentity,
     bytes: &[u8],
 ) {
     let cached: Arc<[u8]> = Arc::from(bytes.to_vec());
-    let charge = product_key_cache_bytes(&key, cached.len());
-    cache.insert(key, cached, charge);
+    let payload = product_key_cache_bytes(&key, cached.len());
+    cache.insert(key, cached, payload);
 }
 
+/// The payload of cached successor keys: the state key, held by the cache's
+/// lookup and order maps, the successor vector's slots and each successor's
+/// bytes.
 fn successor_keys_cache_bytes(
     key: &StateKey,
     successors: &[StateKey],
     successor_capacity: usize,
-) -> usize {
-    successors.iter().fold(
-        CACHE_ENTRY_OVERHEAD_BYTES
-            .saturating_add(std::mem::size_of::<(StateKey, Vec<StateKey>)>())
-            .saturating_add(std::mem::size_of::<StateKey>())
-            .saturating_add(key.as_bytes().len().saturating_mul(4))
-            .saturating_add(successor_capacity.saturating_mul(std::mem::size_of::<StateKey>())),
-        |bytes, successor| bytes.saturating_add(successor.as_bytes().len().saturating_mul(2)),
+) -> u64 {
+    length_amount(
+        successors.iter().fold(
+            key.as_bytes()
+                .len()
+                .saturating_mul(2)
+                .saturating_add(successor_capacity.saturating_mul(std::mem::size_of::<StateKey>())),
+            |bytes, successor| bytes.saturating_add(successor.as_bytes().len()),
+        ),
     )
 }
 
 fn cache_successor_keys(
-    cache: &mut ByteCache<StateKey, Vec<StateKey>>,
+    cache: &mut BoundedCache<StateKey, Vec<StateKey>>,
     key: StateKey,
     successors: Vec<StateKey>,
 ) {
-    let charge = successor_keys_cache_bytes(&key, &successors, successors.capacity());
-    cache.insert(key, successors, charge);
+    let payload = successor_keys_cache_bytes(&key, &successors, successors.capacity());
+    cache.insert(key, successors, payload);
 }
 
 #[cfg(test)]
@@ -1808,84 +1753,92 @@ mod prefetch_window_tests {
 
 #[cfg(test)]
 mod cache_budget_tests {
-    use super::{cache_product_key, cache_successor_keys, ByteCache, PropertyKey, StateKey};
+    use super::{
+        cache_product_key, cache_successor_keys, product_key_cache_bytes,
+        successor_keys_cache_bytes, BoundedCache, ProductIdentity, PropertyKey, StateKey,
+    };
+    use fsl_foundation::cache::cache_owner;
+    use ix_trace_rs::trace;
+    use std::sync::Arc;
 
+    /// Each key cache reserves its production estimate on the run's cache
+    /// owner, evicts the oldest entry when full, skips what cannot fit and
+    /// releases its bytes when dropped.
     #[test]
-    fn byte_cache_evicts_and_releases_charged_bytes() {
-        let mut cache = ByteCache::new(10);
-        assert!(cache.insert("first", 1, 6));
-        assert!(cache.insert("second", 2, 6));
-        assert_eq!(cache.used_bytes(), 6);
-        assert_eq!(cache.get(&"first"), None);
-        assert_eq!(cache.get(&"second"), Some(&2));
-
-        assert_eq!(cache.remove(&"second"), Some(2));
-        assert_eq!(cache.used_bytes(), 0);
-        assert!(!cache.insert("oversized", 3, 11));
-        assert_eq!(cache.used_bytes(), 0);
-    }
-
-    #[test]
-    fn key_caches_evict_at_their_production_byte_estimates() {
-        let first_key = (
+    #[trace("TC-3312", "FR-255-AC-75")]
+    fn key_caches_reserve_on_the_cache_owner_and_evict_or_skip() {
+        let first_key: ProductIdentity = (
             StateKey::from_canonical_bytes(b"model-a".to_vec()),
             PropertyKey::After(0),
             256,
         );
         let first_value = b"[model,property]";
-        let mut product_cache = ByteCache::new(10_000);
+        let product_entry = BoundedCache::<ProductIdentity, Arc<[u8]>>::entry_bytes(
+            product_key_cache_bytes(&first_key, first_value.len()),
+        );
+        let owner = cache_owner(product_entry);
+        let mut product_cache = BoundedCache::new(owner.clone());
         cache_product_key(&mut product_cache, first_key.clone(), first_value);
-        let charged = product_cache.used_bytes();
-        assert!(charged > first_value.len());
-        assert!(product_cache.used_bytes() <= product_cache.limit);
+        assert_eq!(owner.live(), product_entry);
 
-        let mut capped_product_cache = ByteCache::new(charged - 1);
+        let capped = cache_owner(product_entry - 1);
+        let mut capped_product_cache = BoundedCache::new(capped.clone());
         cache_product_key(&mut capped_product_cache, first_key.clone(), first_value);
-        assert_eq!(capped_product_cache.used_bytes(), 0);
+        assert!(capped_product_cache.is_empty());
+        assert_eq!(capped.live(), 0);
 
-        let second_key = (
+        let second_key: ProductIdentity = (
             StateKey::from_canonical_bytes(b"model-b".to_vec()),
             PropertyKey::After(0),
             256,
         );
-        let mut product_cache = ByteCache::new(charged);
-        cache_product_key(&mut product_cache, first_key.clone(), first_value);
         cache_product_key(&mut product_cache, second_key.clone(), first_value);
-        assert!(product_cache.get(&first_key).is_none());
         assert!(product_cache
-            .get(&second_key)
+            .get(&first_key, None)
+            .expect("polled")
+            .is_none());
+        assert!(product_cache
+            .get(&second_key, None)
+            .expect("polled")
             .is_some_and(|value| value.as_ref() == first_value));
-        assert!(product_cache.used_bytes() <= charged);
+        assert!(owner.live() <= owner.bound());
+        drop(product_cache);
+        assert_eq!(owner.live(), 0);
 
         let root = StateKey::from_canonical_bytes(b"root".to_vec());
         let successors = vec![
             StateKey::from_canonical_bytes(b"successor-1".to_vec()),
             StateKey::from_canonical_bytes(b"successor-2".to_vec()),
         ];
-        let mut successor_cache = ByteCache::new(10_000);
+        let successor_entry = BoundedCache::<StateKey, Vec<StateKey>>::entry_bytes(
+            successor_keys_cache_bytes(&root, &successors, successors.capacity()),
+        );
+        let owner = cache_owner(successor_entry);
+        let mut successor_cache = BoundedCache::new(owner.clone());
         cache_successor_keys(&mut successor_cache, root.clone(), successors.clone());
-        let charged = successor_cache.used_bytes();
-        assert!(charged > successors.iter().map(|key| key.as_bytes().len()).sum());
+        assert_eq!(owner.live(), successor_entry);
 
-        let mut capped_successor_cache = ByteCache::new(charged - 1);
+        let capped = cache_owner(successor_entry - 1);
+        let mut capped_successor_cache = BoundedCache::new(capped.clone());
         cache_successor_keys(
             &mut capped_successor_cache,
             root.clone(),
             successors.clone(),
         );
-        assert_eq!(capped_successor_cache.used_bytes(), 0);
+        assert!(capped_successor_cache.is_empty());
 
         let replacement = StateKey::from_canonical_bytes(b"rrot".to_vec());
-        let mut successor_cache = ByteCache::new(charged);
-        cache_successor_keys(&mut successor_cache, root.clone(), successors.clone());
         cache_successor_keys(
             &mut successor_cache,
             replacement.clone(),
             successors.clone(),
         );
-        assert!(successor_cache.get(&root).is_none());
-        assert_eq!(successor_cache.get(&replacement), Some(&successors));
-        assert!(successor_cache.used_bytes() <= charged);
+        assert!(successor_cache.get(&root, None).expect("polled").is_none());
+        assert_eq!(
+            successor_cache.get(&replacement, None).expect("polled"),
+            Some(&successors)
+        );
+        assert!(owner.live() <= owner.bound());
     }
 }
 
@@ -1957,7 +1910,9 @@ struct LassoSystem<'r, S: LiveSubject> {
     anchor_reads: Option<BTreeSet<AnchorName>>,
     automaton: RefCell<PropertyAutomaton>,
     start: StateId,
-    readings: RefCell<BTreeMap<(StateKey, bool, bool), Reading>>,
+    /// Each position's reading, an optional cache on the run's cache owner
+    /// (`storage.cache_bytes`).
+    readings: RefCell<BoundedCache<(StateKey, bool, bool), Reading>>,
     /// One worker batch of raw expansions, consumed by model-state identity.
     prefetched: PrefetchedExpansions<S::State, Tr<S>>,
     /// Exact raw expansions by model key, shared by all bindings and monitor
@@ -1968,7 +1923,7 @@ struct LassoSystem<'r, S: LiveSubject> {
     /// pass. The exact bytes remain the FR-101 identity.
     product_keys: ProductKeyCache,
     /// Exact successor keys reused within this product pass.
-    successor_keys: RefCell<ByteCache<StateKey, Vec<StateKey>>>,
+    successor_keys: RefCell<BoundedCache<StateKey, Vec<StateKey>>>,
     /// Where the clause fixes its captures (FR-337).
     captured: CaptureSite,
     initial: Vec<LState<S::State>>,
@@ -2037,7 +1992,15 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
             Property::Undefined { .. } => PropertyKey::Undefined,
         };
         let key = (state.model_key.clone(), property, identity.input_bytes);
-        let cached_key = self.product_keys.borrow().get(&key).cloned();
+        // A product key hit is one step of a product expansion, which polls
+        // cancellation itself.
+        let cached_key = self
+            .product_keys
+            .borrow()
+            .get(&key, None)
+            .ok()
+            .flatten()
+            .cloned();
         if let Some(cached_key) = cached_key {
             return copy_product_key(&cached_key);
         }
@@ -2155,7 +2118,14 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
                 self.retain_expansion(model_key, expansion)?
             }
         };
-        let successor_keys = self.successor_keys.borrow().get(&state.model_key).cloned();
+        // `self.poll()` above polled this lookup, hit or miss.
+        let successor_keys = self
+            .successor_keys
+            .borrow()
+            .get(&state.model_key, None)
+            .ok()
+            .flatten()
+            .cloned();
         Ok(ExpansionReuse {
             expansion,
             successor_keys,
@@ -2304,6 +2274,7 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
     }
 
     #[implements("FR-126-AC-35")]
+    #[implements("FR-255-AC-75")]
     fn reading_at_with_key(
         &self,
         state: &S::State,
@@ -2320,8 +2291,15 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
             initial && self.captured == CaptureSite::Origin,
             counted,
         );
-        if let Some(known) = self.readings.borrow().get(&key) {
-            return Ok((key.0.clone(), known.clone()));
+        let known = self
+            .readings
+            .borrow()
+            .get(&key, Some(self.cancel))
+            .map(|known| known.cloned());
+        match known {
+            Ok(Some(known)) => return Ok((key.0.clone(), known)),
+            Ok(None) => {}
+            Err(source) => return Err(self.record(Halt::Cancelled(source))),
         }
         let state = self.system.atom_state(state);
         let state = state.as_ref();
@@ -2414,9 +2392,11 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
             }
         }
         let reading = reading.unwrap_or(Reading::Defined(letter));
+        // The state key is held by the cache's lookup and order maps.
+        let payload = length_amount(key.0.as_bytes().len().saturating_mul(2));
         self.readings
             .borrow_mut()
-            .insert(key.clone(), reading.clone());
+            .insert(key.clone(), reading.clone(), payload);
         Ok((key.0, reading))
     }
 
@@ -4005,12 +3985,12 @@ impl<'r, S: LiveSubject> Run<'r, S> {
             anchor_reads,
             automaton: RefCell::new(automaton),
             start,
-            readings: RefCell::new(BTreeMap::new()),
+            readings: RefCell::new(BoundedCache::new(self.system.cache_owner().clone())),
             prefetched: RefCell::new(BTreeMap::new()),
             expansions: Rc::clone(&self.expansions),
             retained: self.retained,
-            product_keys: RefCell::new(ByteCache::new(LASSO_CACHE_BYTES_PER_MAP)),
-            successor_keys: RefCell::new(ByteCache::new(LASSO_CACHE_BYTES_PER_MAP)),
+            product_keys: RefCell::new(BoundedCache::new(self.system.cache_owner().clone())),
+            successor_keys: RefCell::new(BoundedCache::new(self.system.cache_owner().clone())),
             captured: self.clause.capture_site(),
             initial: Vec::new(),
             dead: RefCell::new(Vec::new()),

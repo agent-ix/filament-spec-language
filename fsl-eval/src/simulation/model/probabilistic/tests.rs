@@ -277,8 +277,11 @@ fn diagnostic_conversion_discards_optional_verdict_key_storage_on_both_routes() 
         assert!(system.optional_source_key(&state).is_some(), "{route}");
         {
             let keys = system.transition_keys.lock().expect("cache lock");
-            assert!(!keys.entries.is_empty(), "{route}: warmed native cache");
-            assert!(keys.retained.is_some(), "{route}: original local meter");
+            assert!(!keys.is_empty(), "{route}: warmed native cache");
+            assert!(
+                system.cache_owner().live() > 0,
+                "{route}: cache bytes reserved"
+            );
         }
         let mut limits = system.meter_limits();
         limits.result_units = 0;
@@ -286,11 +289,7 @@ fn diagnostic_conversion_discards_optional_verdict_key_storage_on_both_routes() 
         let system = system.for_diagnostics(&grant, ExpansionLimits { max_candidates: 0 });
         {
             let keys = system.transition_keys.lock().expect("cache lock");
-            assert!(
-                keys.entries.is_empty(),
-                "{route}: old entries were released"
-            );
-            assert!(keys.retained.is_none(), "{route}: old meter was released");
+            assert!(keys.is_empty(), "{route}: old entries were released");
         }
         assert!(
             system.optional_source_key(&state).is_none(),
@@ -308,11 +307,7 @@ fn diagnostic_conversion_discards_optional_verdict_key_storage_on_both_routes() 
         assert!(!std::sync::Arc::ptr_eq(&first, &again), "{route}");
         assert!(!std::sync::Arc::ptr_eq(&first, &key), "{route}");
         let keys = system.transition_keys.lock().expect("cache lock");
-        assert!(
-            keys.entries.is_empty(),
-            "{route}: no unfunded memo retention"
-        );
-        assert!(keys.retained.is_none(), "{route}: no replica local meter");
+        assert!(keys.is_empty(), "{route}: no unfunded memo retention");
         assert_eq!(
             grant.usage(),
             before,
@@ -1934,7 +1929,7 @@ fn walk_and_transition_memos_reuse_shared_canonical_results() {
     let world = World::new(&world::link());
     let system = world.system();
     let state = initial(&system);
-    let memo = super::super::WalkMemo::new();
+    let memo = super::super::WalkMemo::new(system.cache_owner().clone());
     let first = memo.successors(&system, &state).expect("expands");
     let repeated = memo.successors(&system, &state.clone()).expect("memo hit");
     assert!(
@@ -1996,7 +1991,7 @@ fn a_zero_work_model_walk_has_the_same_no_successor_trace_with_a_memo() {
         "filament.simulation.sampler/v1",
     )
     .expect("the pinned sampler");
-    let memo = WalkMemo::new();
+    let memo = WalkMemo::new(system.cache_owner().clone());
     let draw = |memo| {
         sample_model_walk(
             &system,
@@ -2043,14 +2038,16 @@ fn a_zero_work_model_walk_has_the_same_no_successor_trace_with_a_memo() {
 }
 
 #[trace("FR-101-AC-1")]
+#[trace("TC-3312", "FR-255-AC-75")]
 #[test]
 fn a_full_transition_memo_recomputes_the_same_identity_without_refusing() {
     let world = World::new(&world::link());
     let ample = world.system();
     let generated = ample.successors(&initial(&ample)).expect("expands");
     let (transition, _) = generated.successors.first().expect("a real transition");
-    let mut system = world.system();
-    system.meter.result_units = 0;
+    let system = world
+        .system()
+        .with_cache_owner(fsl_foundation::cache::cache_owner(0));
     let first = system
         .shared_transition_key(transition)
         .expect("uncached identity");
@@ -2074,8 +2071,8 @@ fn a_full_transition_memo_recomputes_the_same_identity_without_refusing() {
         .transition_keys
         .lock()
         .expect("cache lock")
-        .entries
         .is_empty());
+    assert_eq!(system.cache_owner().live(), 0);
 }
 
 #[cfg(feature = "test-support")]

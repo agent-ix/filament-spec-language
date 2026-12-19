@@ -18,9 +18,7 @@ use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::model::state_graph::PredicateRole;
-use filament_exact::{
-    length_amount, Cancel, Charge, ChargePoint, Meter, ObjectReference, ScalarLimits,
-};
+use filament_exact::{length_amount, Cancel, CancelCause, ObjectReference, StorageBudget};
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::selection::DefinitionRef;
 use fsl_eval::simulation::model::{
@@ -31,14 +29,15 @@ use fsl_eval::simulation::{
     NotSimulated, ObservedSample, ObserverDecision, SampleExpansion, SampleObservation,
     SampleProvenance, StateKey, StopReason,
 };
+use fsl_foundation::cache::BoundedCache;
 use fsl_replay_base::limits::model_check_limits::ModelCheckLimits;
 use fsl_replay_base::model_check::counterexample::ModelStep;
 use fsl_replay_base::model_check::state_graph::{GraphWitness, ModelPath, WitnessSource};
 use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 
 use super::{
-    budget_is_ceiling, cancelled, expansion_stop, fault, sampler, step_ceiling, stopped,
-    trace_index, trace_indices_fit, Budgets, Halt, InstanceView,
+    budget_is_ceiling, cancelled, cancelled_by, expansion_stop, fault, sampler, step_ceiling,
+    stopped, trace_index, trace_indices_fit, Budgets, Halt, InstanceView,
 };
 use crate::model_check::check::BOUND_POSITIONS;
 use crate::model_check::refusal::ModelCheckRefusal;
@@ -53,66 +52,60 @@ type Target<'a> = (
     Option<&'a ObjectReference>,
 );
 
-/// Stable truth readings only. Target indices identify the fixed claim,
-/// role and binding in this phase; positions and witness paths are never
-/// retained. Storage admission precedes each retained key allocation, and
-/// a full memo simply leaves subsequent readings to the evaluator.
+/// Stable truth readings only, an optional cache on the run's cache owner
+/// (`storage.cache_bytes`). Target indices identify the fixed claim, role and
+/// binding in this phase; positions and witness paths are never retained.
+/// Each entry reserves its bytes before insertion; a reading that does not
+/// fit evicts older ones or is not kept, and is evaluated again when read.
 struct TruthMemo {
-    values: BTreeMap<StateKey, BTreeMap<usize, bool>>,
-    storage: Meter,
+    values: BoundedCache<StateKey, (BTreeMap<usize, bool>, u64)>,
 }
 
 impl TruthMemo {
-    fn new(limits: ScalarLimits, cancel: &Cancel) -> Self {
+    fn new(owner: StorageBudget) -> Self {
         Self {
-            values: BTreeMap::new(),
-            storage: Meter::new(limits).with_cancel(cancel.clone()),
+            values: BoundedCache::new(owner),
         }
     }
 
+    /// The remembered truth of `target` at `key`. A hit polls `cancel`
+    /// before it is used (R10).
+    #[implements("FR-166-AC-4", "FR-255-AC-75")]
     fn get(
         &self,
         key: &StateKey,
         target: usize,
-    ) -> Result<Option<bool>, filament_exact::Incomplete> {
-        let truth = self
+        cancel: &Cancel,
+    ) -> Result<Option<bool>, CancelCause> {
+        Ok(self
             .values
-            .get(key)
-            .and_then(|values| values.get(&target))
-            .copied();
-        if truth.is_some() {
-            let mut meter = Meter::new(*self.storage.limits());
-            if let Some(cancel) = self.storage.cancel() {
-                meter = meter.with_cancel(cancel.clone());
-            }
-            meter.charge(Charge::new(ChargePoint::GraphEdge))?;
-        }
-        Ok(truth)
+            .get(key, Some(cancel))?
+            .and_then(|(truths, _)| truths.get(&target))
+            .copied())
     }
 
+    #[implements("FR-255-AC-75")]
     fn retain(&mut self, key: &StateKey, target: usize, reading: &PredicateReading) {
         let truth = match reading {
             PredicateReading::True => true,
             PredicateReading::False => false,
             PredicateReading::Undefined { .. } | PredicateReading::Refused(_) => return,
         };
-        let retained = length_amount(key.as_bytes().len())
-            .saturating_add(length_amount(std::mem::size_of::<(StateKey, usize, bool)>()))
-            .saturating_add(128);
-        if self
-            .storage
-            .charge(Charge::new(ChargePoint::GraphResultRetain).results(retained))
-            .is_ok()
-        {
-            if let Some(values) = self.values.get_mut(key) {
-                values.insert(target, truth);
-            } else {
-                self.values
-                    .insert(key.clone(), BTreeMap::from([(target, truth)]));
-            }
-        }
+        let (mut truths, held) = self.values.remove(key).unwrap_or_else(|| {
+            let key_bytes = length_amount(key.as_bytes().len());
+            (BTreeMap::new(), key_bytes.saturating_mul(2))
+        });
+        let payload = if truths.insert(target, truth).is_some() {
+            held
+        } else {
+            held.saturating_add(length_amount(TRUTH_SLOT_BYTES))
+        };
+        self.values.insert(key.clone(), (truths, payload), payload);
     }
 }
+
+/// One target's slot in a state's truth map, counted as a full map node.
+const TRUTH_SLOT_BYTES: usize = std::mem::size_of::<(usize, bool)>() * 16 + 256;
 
 /// What phase 0 found: per `possible` instance, each initial state's sampled
 /// witness, and the count of its walks `max_walk_steps` stopped.
@@ -256,7 +249,7 @@ impl Phase<'_, '_> {
             ));
         }
         let sampler = sampler()?;
-        let mut truths = TruthMemo::new(self.budgets.meter, self.cancel);
+        let mut truths = TruthMemo::new(self.system.cache_owner().clone());
         let mut targets: Vec<Target<'_>> = Vec::with_capacity(instances.len());
         for view in instances {
             let Some((_, Some(target))) = view
@@ -392,20 +385,10 @@ impl Phase<'_, '_> {
                 let mut known = Vec::with_capacity(open.len());
                 let mut missing = Vec::new();
                 for index in &open {
-                    let reading = match truths.get(key, target_indices[*index]) {
+                    let reading = match truths.get(key, target_indices[*index], self.cancel) {
                         Ok(reading) => reading,
-                        Err(incomplete) => {
-                            halt = Some(Ok(cancelled(self.cancel).unwrap_or_else(|| {
-                                stopped(
-                                    ModelCheckLimit::EvaluationMeter {
-                                        counter: incomplete.limit_kind,
-                                    },
-                                    fsl_replay_base::model_check::limits::meter_bound(
-                                        &self.budgets.meter,
-                                        incomplete.limit_kind,
-                                    ),
-                                )
-                            })));
+                        Err(cause) => {
+                            halt = Some(Ok(cancelled_by(cause)));
                             return ObserverDecision::Stop;
                         }
                     };
@@ -510,7 +493,6 @@ impl Phase<'_, '_> {
 
 #[cfg(test)]
 mod tests {
-    use filament_exact::{CancelCause, LimitKind};
     use filament_exact::{NodeKey, ValueType};
     use filament_semantic_value::catalog::CatalogCode;
     use filament_semantic_value::declaration::TypeEnvironment;
@@ -525,22 +507,6 @@ mod tests {
     use serde::Serialize;
 
     use super::*;
-
-    fn limits() -> ScalarLimits {
-        ScalarLimits {
-            integer_bits: u64::MAX,
-            decimal_digits: u64::MAX,
-            scale_expansion: u64::MAX,
-            text_input_bytes: u64::MAX,
-            text_scalars: u64::MAX,
-            normalized_scalars: u64::MAX,
-            unit_edges: u64::MAX,
-            value_occurrences: u64::MAX,
-            work_units: u64::MAX,
-            result_units: u64::MAX,
-            projection_bytes: u64::MAX,
-        }
-    }
 
     #[derive(Serialize)]
     struct Graph(Vec<Vec<(usize, usize)>>);
@@ -847,31 +813,34 @@ mod tests {
     #[trace("FR-166-AC-1")]
     #[test]
     fn truth_memo_separates_states_and_target_instances() {
-        let mut memo = TruthMemo::new(limits(), &Cancel::new());
+        let owner = fsl_foundation::cache::default_cache_owner();
+        let mut memo = TruthMemo::new(owner.clone());
+        let cancel = Cancel::new();
         let zero = StateKey::from_canonical_bytes(b"0".to_vec());
         let one = StateKey::from_canonical_bytes(b"1".to_vec());
         memo.retain(&zero, 0, &PredicateReading::False);
         memo.retain(&zero, 1, &PredicateReading::True);
         memo.retain(&one, 0, &PredicateReading::True);
-        let retained_bytes = memo.storage.consumed(LimitKind::ResultUnits);
-        assert!(
-            retained_bytes > 0,
-            "truth cache retains admitted owner bytes"
-        );
+        let retained_bytes = owner.live();
+        assert!(retained_bytes > 0, "truth cache reserves owner bytes");
         eprintln!(
-            "QSL4938 storage-measure route=fsl-engine-explicit owner=TruthMemo result_units_retained_bytes={retained_bytes} retained_entries=3 location=fsl-engine-explicit/src/model_check/state_graph/sample.rs::truth_memo_separates_states_and_target_instances"
+            "QSL4938 storage-measure route=fsl-engine-explicit owner=TruthMemo cache_live_bytes={retained_bytes} retained_entries=3 location=fsl-engine-explicit/src/model_check/state_graph/sample.rs::truth_memo_separates_states_and_target_instances"
         );
-        assert_eq!(memo.get(&zero, 0), Ok(Some(false)));
-        assert_eq!(memo.get(&zero, 1), Ok(Some(true)));
-        assert_eq!(memo.get(&one, 0), Ok(Some(true)));
-        assert_eq!(memo.get(&one, 1), Ok(None));
+        assert_eq!(memo.get(&zero, 0, &cancel), Ok(Some(false)));
+        assert_eq!(memo.get(&zero, 1, &cancel), Ok(Some(true)));
+        assert_eq!(memo.get(&one, 0, &cancel), Ok(Some(true)));
+        assert_eq!(memo.get(&one, 1, &cancel), Ok(None));
+        drop(memo);
+        assert_eq!(owner.live(), 0, "dropping the memo releases its bytes");
     }
 
     /// An unreadable result is evaluated again, never reused as truth.
     #[trace("FR-166-AC-1", "FR-166-AC-5")]
     #[test]
     fn truth_memo_does_not_retain_unreadable_results() {
-        let mut memo = TruthMemo::new(limits(), &Cancel::new());
+        let owner = fsl_foundation::cache::default_cache_owner();
+        let mut memo = TruthMemo::new(owner.clone());
+        let cancel = Cancel::new();
         let key = StateKey::from_canonical_bytes(b"0".to_vec());
         memo.retain(
             &key,
@@ -891,62 +860,62 @@ mod tests {
                 location: None,
             },
         );
-        assert_eq!(memo.get(&key, 0), Ok(None));
-        assert_eq!(memo.get(&key, 1), Ok(None));
+        assert_eq!(memo.get(&key, 0, &cancel), Ok(None));
+        assert_eq!(memo.get(&key, 1, &cancel), Ok(None));
         assert!(memo.values.is_empty());
-        assert_eq!(memo.storage.consumed(LimitKind::ResultUnits), 0);
+        assert_eq!(owner.live(), 0);
     }
 
-    /// Retention denial leaves no allocated cache entry and permits fallback.
+    /// Over its cap the memo evicts the oldest reading or skips, leaving the
+    /// reading to the evaluator; a zero bound is the memo off.
     #[trace("FR-166-AC-1", "FR-166-AC-4")]
+    #[trace("TC-3312", "FR-255-AC-75")]
     #[test]
-    fn truth_memo_admits_storage_before_retaining_keys() {
-        let mut memo = TruthMemo::new(
-            ScalarLimits {
-                result_units: 0,
-                projection_bytes: 0,
-                ..limits()
-            },
-            &Cancel::new(),
-        );
-        let key = StateKey::from_canonical_bytes(b"0".to_vec());
-        memo.retain(&key, 0, &PredicateReading::False);
-        assert_eq!(memo.get(&key, 0), Ok(None));
+    fn truth_memo_reserves_before_retaining_and_evicts_or_skips_over_its_cap() {
+        let cancel = Cancel::new();
+        let zero = StateKey::from_canonical_bytes(b"0".to_vec());
+        let one = StateKey::from_canonical_bytes(b"1".to_vec());
+
+        let off = fsl_foundation::cache::cache_owner(0);
+        let mut memo = TruthMemo::new(off.clone());
+        memo.retain(&zero, 0, &PredicateReading::False);
+        assert_eq!(memo.get(&zero, 0, &cancel), Ok(None));
         assert!(memo.values.is_empty());
-        assert_eq!(memo.storage.consumed(LimitKind::ResultUnits), 0);
+        assert_eq!(off.live(), 0);
+
+        let entry = BoundedCache::<StateKey, (BTreeMap<usize, bool>, u64)>::entry_bytes(
+            length_amount(2).saturating_add(length_amount(TRUTH_SLOT_BYTES)),
+        );
+        let single = fsl_foundation::cache::cache_owner(entry);
+        let mut memo = TruthMemo::new(single.clone());
+        memo.retain(&zero, 0, &PredicateReading::False);
+        memo.retain(&one, 0, &PredicateReading::True);
+        assert_eq!(
+            memo.get(&zero, 0, &cancel),
+            Ok(None),
+            "the older reading went"
+        );
+        assert_eq!(memo.get(&one, 0, &cancel), Ok(Some(true)));
+        assert!(single.live() <= single.bound());
     }
 
-    /// Cache hits continue to poll cancellation and admit work.
+    /// Cache hits poll cancellation and never expose a reading after it.
     #[trace("FR-166-AC-4")]
+    #[trace("TC-3312", "FR-255-AC-75")]
     #[test]
-    fn truth_memo_hits_admit_work_and_observe_cancellation() {
+    fn truth_memo_hits_observe_cancellation() {
         let cancel = Cancel::new();
-        let mut memo = TruthMemo::new(limits(), &cancel);
+        let mut memo = TruthMemo::new(fsl_foundation::cache::default_cache_owner());
         let key = StateKey::from_canonical_bytes(b"0".to_vec());
         memo.retain(&key, 0, &PredicateReading::False);
-        assert_eq!(memo.get(&key, 0), Ok(Some(false)));
+        assert_eq!(memo.get(&key, 0, &cancel), Ok(Some(false)));
         cancel.cancel(CancelCause::Requested);
-        assert_eq!(
-            memo.get(&key, 0).expect_err("cancelled hit").limit_kind,
-            LimitKind::WorkUnits
-        );
-
-        let mut blocked = TruthMemo::new(
-            ScalarLimits {
-                work_units: 0,
-                ..limits()
-            },
-            &Cancel::new(),
-        );
-        blocked
-            .values
-            .insert(key.clone(), BTreeMap::from([(0, false)]));
-        assert_eq!(
-            blocked
-                .get(&key, 0)
-                .expect_err("hit work admission")
-                .limit_kind,
-            LimitKind::WorkUnits
-        );
+        assert_eq!(memo.get(&key, 0, &cancel), Err(CancelCause::Requested));
+        assert!(matches!(
+            cancelled_by(CancelCause::Requested).cause,
+            fsl_replay_base::result::terminal_data::IncompleteCause::Cancelled {
+                source: CancelCause::Requested
+            }
+        ));
     }
 }

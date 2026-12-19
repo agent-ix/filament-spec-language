@@ -418,11 +418,15 @@ pub fn replay_task_product_trace<T: Spelling + Clone + 'static>(
 #[cfg(test)]
 mod tests {
     use super::{timed_release_model, TaskProductTraceReplayRefusal as Refused};
-    use crate::certificate::resources::{CheckerResourceRefusal as Stop, CheckerResources, Scope};
+    use crate::certificate::resources::{
+        checker_storage, CheckerResourceRefusal as Stop, CheckerResources, Scope,
+    };
     use filament_exact::{
-        Cancel, CancelCause, Charge, ChargePoint, Integer, LimitKind, Meter, ScalarLimits,
+        Bounds, Cancel, CancelCause, Charge, ChargePoint, Integer, LimitKind, Meter, ScalarLimits,
+        ValueLimits,
     };
     use filament_semantic_value::identity_limits::IdentityLimits;
+    use fsl_foundation::exec::Exec;
     use ix_trace_rs::trace;
 
     #[trace("FR-237-AC-16", "FR-249-AC-18")]
@@ -449,10 +453,25 @@ mod tests {
             meter
                 .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(3_u64)))
                 .expect("caller prefix");
+            let bounds = Bounds::new(
+                ValueLimits {
+                    integer_bits: 4096,
+                    decimal_digits: 1000,
+                    scale_expansion: 1000,
+                    text_input_bytes: 1000,
+                    text_scalars: 1000,
+                    normalized_scalars: 1000,
+                    unit_edges: 100,
+                    value_occurrences: 1000,
+                },
+                cancel.clone(),
+            );
+            let exec = Exec::route_root(&bounds, checker_storage(1 << 20));
             let mut resources = CheckerResources {
                 accounting: &mut meter,
                 identity: IdentityLimits::default(),
                 cancel: &cancel,
+                exec: &exec,
             };
             let scope = Scope::borrow(&mut resources).unwrap();
             let declarations = [("N", "other"), ("M", "own"), ("O", "third")]
