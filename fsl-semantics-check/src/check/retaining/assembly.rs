@@ -12,7 +12,7 @@ use super::records::{RecordedProtocols, RecordedStage};
 use super::{graph_parts, Budget, CheckRun};
 use crate::check::model_spelling::ModelSpellings;
 use filament_checked::model::temporal::CheckedTemporalClauseNode;
-use filament_exact::{InvalidNodeKey, NodeKey};
+use filament_exact::{NodeKey, SemanticStop, Stop};
 use fsl_foundation::source::provenance::RawSourceRef;
 use ix_trace_rs::implements;
 
@@ -138,13 +138,21 @@ pub(in crate::check) fn assemble(
         &task_sets,
         &environment.package_name,
         &mut records.requirements,
+        &budget.contract_exec,
     )?;
     let verification_plan_domain_keys = verification_plan_domain_keys(
         &unit,
         &environment.package_name,
         scope.model_spellings(),
         &tables.model_objects,
-    );
+        &budget.contract_exec,
+    )
+    .map_err(|stop| {
+        vec![super::super::stage_exec::stop_refusal(
+            &Location::root(Origin::Expression),
+            &stop,
+        )]
+    })?;
     let source_clock_members = source_clock_members(&environment.models);
     let (checked_task_sets, task_set_facts) = task_sets.publish();
     let mut refinements = Vec::with_capacity(protocols.refinements.len());
@@ -169,7 +177,20 @@ pub(in crate::check) fn assemble(
         .into_iter()
         .map(protocol_clause::ProtocolDraft::publish)
         .unzip();
-    let (probabilistic, probabilistic_facts) = records.probabilistic_model.publish();
+    let contract_exact = super::super::exact_ops::Exact::new(
+        budget.contract_exec.bounds(),
+        budget.contract_exec.storage(),
+    );
+    let at_root = |stop: Stop| {
+        vec![super::super::stage_exec::stop_refusal(
+            &Location::root(Origin::Expression),
+            &stop,
+        )]
+    };
+    let (probabilistic, probabilistic_facts) = records
+        .probabilistic_model
+        .publish(contract_exact)
+        .map_err(at_root)?;
     let assurance_profile_selected = unit.profile_selections.iter().any(|profile| {
         profile::AssuranceProfile::from_identity(&profile.selection.identity).is_some()
     });
@@ -262,7 +283,7 @@ pub(in crate::check) fn assemble(
                 .iter()
                 .map(ModelTimeSource::checked_ref)
                 .collect(),
-            time_units: claims.time_units.publish(),
+            time_units: claims.time_units.publish(contract_exact).map_err(at_root)?,
             model_packages: tables
                 .model_names
                 .by_alias(|names| names.package().to_owned()),
@@ -401,12 +422,13 @@ pub(in crate::check) fn assemble(
     if let Some(authoring) = authoring {
         authoring.settle(&graph);
     }
-    Ok(retain_emission_keys(graph))
+    Ok(retain_emission_keys(graph, &budget.contract_exec))
 }
 
 /// Retain correspondence and declared timed-root keys after graph-wide checks.
 #[implements("FR-093-CON-2")]
-fn retain_emission_keys(mut graph: SourceCheckedGraph) -> SourceCheckedGraph {
+fn retain_emission_keys(mut graph: SourceCheckedGraph, exec: &StageExec) -> SourceCheckedGraph {
+    let (bounds, storage) = (exec.bounds(), exec.storage());
     // Keep formation failures on the checked owner too: emission reports
     // them at the node's position, after its preceding checks and charges.
     graph.model_correspondence_keys = graph
@@ -414,15 +436,22 @@ fn retain_emission_keys(mut graph: SourceCheckedGraph) -> SourceCheckedGraph {
         .model_selections()
         .iter()
         .map(|selection| {
-            crate::value::node_path::model_correspondence_path(&selection.identity).and_then(
-                |path| crate::value::node_path::node_key(graph.checked.package_name(), path, 0),
-            )
+            crate::value::node_path::model_correspondence_path(&selection.identity, bounds)
+                .and_then(|path| {
+                    crate::value::node_path::node_key(
+                        graph.checked.package_name(),
+                        path,
+                        0,
+                        bounds,
+                        storage,
+                    )
+                })
         })
         .collect();
     graph.time_source_root_keys = graph
         .time_sources
         .iter()
-        .map(|source| timed_root_key(&graph, source))
+        .map(|source| timed_root_key(&graph, source, exec))
         .collect();
     graph
 }
@@ -448,13 +477,15 @@ fn bind_plan_time_sources(
 fn timed_root_key(
     graph: &SourceCheckedGraph,
     source: &ModelTimeSource,
-) -> Option<Result<NodeKey, InvalidNodeKey>> {
+    exec: &StageExec,
+) -> Option<Result<NodeKey, Stop>> {
     use crate::value::identity::Owner;
     use crate::value::node_path::{declared_path, node_key, timed_root_name, timed_root_path};
 
+    let (bounds, storage) = (exec.bounds(), exec.storage());
     let model = graph.semantic_graph().node(source.model_node.clone())?;
     let path = match model.owner()? {
-        Owner::Model(owner) => timed_root_path(owner.identity()),
+        Owner::Model(owner) => timed_root_path(owner.identity(), bounds),
         Owner::Source(owner) => (|| {
             let (authority, identity) = graph
                 .mapped_original_source()
@@ -465,13 +496,14 @@ fn timed_root_key(
                 .map_or((owner.authority(), owner.identity()), |original| {
                     (original.authority(), original.identity())
                 });
-            let authority = fsl_foundation::identifier_mangling::try_module_name(authority)?;
-            let [identity, timed] = timed_root_name(identity)?;
-            declared_path([authority, identity, timed])
+            let authority = fsl_foundation::identifier_mangling::try_module_name(authority)
+                .map_err(|refused| Stop::Semantic(SemanticStop::NodeKey(refused)))?;
+            let [identity, timed] = timed_root_name(identity, bounds)?;
+            declared_path([authority.as_str(), identity.as_str(), timed.as_str()], bounds)
         })(),
         Owner::ModelRoot(_) => return None,
     };
-    Some(path.and_then(|path| node_key(graph.checked.package_name(), path, 0)))
+    Some(path.and_then(|path| node_key(graph.checked.package_name(), path, 0, bounds, storage)))
 }
 
 /// The checked function of each draft lowering gave an identity, in
@@ -705,9 +737,19 @@ fn record_schedule_claims(
         filament_semantic_value::provenance::OccurrenceKey,
         claims::RequirementRecord,
     >,
+    exec: &StageExec,
 ) -> Result<(), Vec<SemanticCheckRefusal>> {
+    let (bounds, storage) = (exec.bounds(), exec.storage());
+    let stopped = |stop: Stop| {
+        vec![super::super::stage_exec::stop_refusal(
+            &root(Origin::Expression),
+            &stop,
+        )]
+    };
     for claim in task_sets.claims() {
-        let Some(occurrence) = task_set::schedule_claim_occurrence(claim) else {
+        let Some(occurrence) =
+            task_set::schedule_claim_occurrence(claim, bounds, storage).map_err(stopped)?
+        else {
             continue;
         };
         let unkeyable = || {
@@ -718,7 +760,11 @@ fn record_schedule_claims(
                 ))),
             }]
         };
-        let boolean = builtin_boolean_type_key(package_name).map_err(|_| unkeyable())?;
+        let boolean =
+            builtin_boolean_type_key(package_name, bounds, storage).map_err(|stop| match stop {
+                Stop::Semantic(SemanticStop::NodeKey(_)) => unkeyable(),
+                stop => stopped(stop),
+            })?;
         let mut claim_requirements = task_set::schedule_claim_requirements(claim);
         if matches!(
             claim.claim(),
@@ -748,40 +794,49 @@ fn verification_plan_domain_keys(
     package_name: &str,
     spellings: &ModelSpellings,
     model_objects: &ModelTypeTable,
-) -> Vec<Vec<Option<filament_checked::key::DeclarationKey>>> {
-    unit.verification_plans
-        .iter()
-        .map(|plan| {
-            // FR-480-AC-21: a domain `N::T` is the `T` of the package the
-            // plan's own unit binds `N` to.
-            let owner = unit.source_owners.get(&plan.name.name);
-            plan.steps
-                .iter()
-                .map(|step| {
-                    let (alias, object) = step
-                        .domain
-                        .name
-                        .split_once("::")
-                        .unwrap_or(("", step.domain.name.as_str()));
-                    let object = Identifier::new(object.to_owned()).ok()?;
-                    let package = spellings.package_identity(owner, alias);
-                    model_objects
-                        .read(alias, package)
-                        .and_then(|objects| objects.get(&object))
-                        .cloned()
-                        .or_else(|| {
-                            unit.unit_alias_names
-                                .iter()
-                                .any(|name| name == &step.domain.name)
-                                .then(|| filament_checked::key::DeclarationKey {
-                                    package: package_name.to_owned(),
-                                    node: step.domain.name.clone(),
-                                })
-                        })
-                })
-                .collect()
-        })
-        .collect()
+    exec: &StageExec,
+) -> Result<Vec<Vec<Option<filament_checked::key::DeclarationKey>>>, Stop> {
+    let mut plans = Vec::with_capacity(unit.verification_plans.len());
+    for plan in &unit.verification_plans {
+        // FR-480-AC-21: a domain `N::T` is the `T` of the package the
+        // plan's own unit binds `N` to.
+        let owner = unit.source_owners.get(&plan.name.name);
+        let mut steps = Vec::with_capacity(plan.steps.len());
+        for step in &plan.steps {
+            let (alias, object) = step
+                .domain
+                .name
+                .split_once("::")
+                .unwrap_or(("", step.domain.name.as_str()));
+            let object =
+                match Identifier::construct(object.to_owned(), exec.bounds(), exec.storage()) {
+                    Ok(object) => object,
+                    Err(Stop::Semantic(SemanticStop::InvalidIdentifier)) => {
+                        steps.push(None);
+                        continue;
+                    }
+                    Err(stop) => return Err(stop),
+                };
+            let package = spellings.package_identity(owner, alias);
+            steps.push(
+                model_objects
+                    .read(alias, package)
+                    .and_then(|objects| objects.get(&object))
+                    .cloned()
+                    .or_else(|| {
+                        unit.unit_alias_names
+                            .iter()
+                            .any(|name| name == &step.domain.name)
+                            .then(|| filament_checked::key::DeclarationKey {
+                                package: package_name.to_owned(),
+                                node: step.domain.name.clone(),
+                            })
+                    }),
+            );
+        }
+        plans.push(steps);
+    }
+    Ok(plans)
 }
 
 /// The checks that run over the built graph, which also bind what they derive

@@ -1260,7 +1260,7 @@ pub struct SourceCheckedGraph {
     model_roots: Vec<filament_exact::NodeKey>,
     /// Correspondence keys assigned by checking, in model-root order.
     /// Formation refusals remain deferred until the writer reaches the node.
-    model_correspondence_keys: Vec<Result<filament_exact::NodeKey, filament_exact::InvalidNodeKey>>,
+    model_correspondence_keys: Vec<Result<filament_exact::NodeKey, filament_exact::Stop>>,
     /// The selected model declaration location that owns each `model_root`.
     model_root_locations: Vec<Location>,
     /// FR-110: the header-selectable layers the unit's header profiles
@@ -1285,7 +1285,7 @@ pub struct SourceCheckedGraph {
     /// Final declared timed-root keys, in time-source order. A missing checked
     /// model owner leaves the key absent.
     time_source_root_keys:
-        Vec<Option<Result<filament_exact::NodeKey, filament_exact::InvalidNodeKey>>>,
+        Vec<Option<Result<filament_exact::NodeKey, filament_exact::Stop>>>,
     /// FR-230/FR-251: exact checked time-unit scales used for timed clauses.
     time_units: time_units::TimeUnits,
     /// The FSL facts of each state clause, by its identity and claim.
@@ -3363,7 +3363,7 @@ impl SourceCheckedGraph {
     pub fn time_source_root_key(
         &self,
         index: usize,
-    ) -> Option<Result<&filament_exact::NodeKey, &filament_exact::InvalidNodeKey>> {
+    ) -> Option<Result<&filament_exact::NodeKey, &filament_exact::Stop>> {
         self.time_source_root_keys
             .get(index)?
             .as_ref()
@@ -3624,7 +3624,7 @@ impl SourceCheckedGraph {
     pub fn model_correspondence_key(
         &self,
         index: usize,
-    ) -> Option<Result<&filament_exact::NodeKey, &filament_exact::InvalidNodeKey>> {
+    ) -> Option<Result<&filament_exact::NodeKey, &filament_exact::Stop>> {
         self.model_correspondence_keys
             .get(index)
             .map(Result::as_ref)
