@@ -15,7 +15,7 @@ use super::refusal::{CheckingLimitKind, CheckingStage, StageLimitCause};
 use super::{CheckCause, Scope, SemanticCheckRefusal};
 
 /// A checked terminal condition for a hybrid plan.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum HybridPlanGoal {
     /// The scheduled path ends in this declared mode.
     FinalMode {
