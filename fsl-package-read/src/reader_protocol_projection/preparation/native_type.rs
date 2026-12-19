@@ -71,6 +71,34 @@ pub(crate) trait NativeTypeProvision {
     fn copy_node(&self, value: &NodeKey) -> Result<NodeKey, TypeError>;
     fn growth(&self, length: usize, capacity: usize, width: usize) -> Result<usize, TypeError>;
     fn parse_integer(&self, text: &str) -> Result<Option<filament_exact::Integer>, TypeError>;
+    /// Run a kernel construction under the invocation's bounds and storage
+    /// owner. A stop is this provision's first failure.
+    fn exact(
+        &self,
+        construct: &mut dyn FnMut(
+            &filament_exact::Bounds,
+            &filament_exact::StorageBudget,
+        ) -> Result<(), filament_exact::Stop>,
+    ) -> Result<(), TypeError>;
+}
+
+/// `construct`'s value, built under `native`'s bounds and storage owner.
+pub(crate) fn exact_with<T>(
+    native: &dyn NativeTypeProvision,
+    construct: impl FnOnce(
+        &filament_exact::Bounds,
+        &filament_exact::StorageBudget,
+    ) -> Result<T, filament_exact::Stop>,
+) -> Result<T, TypeError> {
+    let mut construct = Some(construct);
+    let mut built = None;
+    native.exact(&mut |bounds, storage| {
+        if let Some(construct) = construct.take() {
+            built = Some(construct(bounds, storage)?);
+        }
+        Ok(())
+    })?;
+    built.ok_or(TypeError::Preparation)
 }
 
 /// Only a loan of the original invocation and its first typed failure.
@@ -415,6 +443,15 @@ impl NativeTypeProvision for NativeTypePreparation<'_> {
                 Err(stop) => Err(stop.into()),
             }
         })
+    }
+    fn exact(
+        &self,
+        construct: &mut dyn FnMut(
+            &filament_exact::Bounds,
+            &filament_exact::StorageBudget,
+        ) -> Result<(), filament_exact::Stop>,
+    ) -> Result<(), TypeError> {
+        self.apply(|input| Ok(construct(input.bounds(), input.storage_owner())?))
     }
     #[implements("FR-940-AC-67", "FR-940-AC-77")]
     fn work(&self, units: usize) -> Result<(), TypeError> {

@@ -1468,6 +1468,12 @@ impl From<InternalFault> for BuildError {
     }
 }
 
+impl From<filament_exact::Stop> for BuildError {
+    fn from(stop: filament_exact::Stop) -> Self {
+        Self::Stopped(stop)
+    }
+}
+
 impl From<AdmissionStopped> for BuildError {
     #[implements("FR-752-AC-26")]
     fn from(AdmissionStopped: AdmissionStopped) -> Self {
@@ -1978,6 +1984,7 @@ impl<'wire> WireIndex<'wire> {
         )
         .with_native_lookup(self.native)
         .with_projection_rows(self.projection_rows.as_deref())
+        .with_exact(self.bounds, self.storage)
     }
 
     pub(crate) fn projection_rows(&self) -> Option<&[ProjectionRow<'wire>]> {
@@ -3680,6 +3687,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
         )
         .with_native_lookup(self.index.native)
         .with_projection_rows(self.index.projection_rows.as_deref())
+        .with_exact(self.index.bounds, self.index.storage)
     }
 
     #[implements("FR-226-AC-13")]
@@ -4068,12 +4076,14 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
             return Ok(None);
         };
         let key = self.key(id)?;
-        let role = self.copy_text(only.role.as_wire())?;
+        let origin = crate::exact::origin(
+            only.role.as_wire(),
+            only.ordinal,
+            self.index.bounds,
+            self.index.storage,
+        )?;
         Ok(Some(
-            filament_semantic_value::provenance::OccurrenceKey::new(
-                key,
-                filament_exact::Origin::new(filament_exact::Role::new(role), only.ordinal),
-            ),
+            filament_semantic_value::provenance::OccurrenceKey::new(key, origin),
         ))
     }
 
@@ -4507,7 +4517,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                 self.admit_type_copy(&value_type)?;
                 (
                     NodeKind::Map {
-                        map_type: (**map_type).clone(),
+                        map_type: map_type.checked_copy(self.index.bounds, self.index.storage)?,
                         entries,
                     },
                     children,
@@ -5889,18 +5899,26 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                         CheckedNodeKind::ScalarType(ScalarTypeForm::Rational),
                     )
                 }) {
+                    if denominator.is_zero() {
+                        return Err(unsupported());
+                    }
+                    let (bounds, storage) = (self.index.bounds, self.index.storage);
                     let value =
-                        filament_exact::Rational::new(numerator.clone(), denominator.clone())
-                            .map_err(|_| unsupported())?;
+                        filament_exact::Rational::from_parts(numerator, denominator, bounds, storage)?;
                     let point = |value: &filament_exact::Integer| {
-                        filament_exact::IntegerInterval::new(value.clone(), value.clone())
-                            .map_err(|_| unsupported())
+                        filament_exact::IntegerInterval::construct(
+                            value.checked_copy(bounds, storage)?,
+                            value.checked_copy(bounds, storage)?,
+                            bounds,
+                            storage,
+                        )
                     };
-                    let domain = filament_exact::RationalDomain::new(
+                    let domain = filament_exact::RationalDomain::construct(
                         point(value.numerator())?,
                         point(value.denominator())?,
-                    )
-                    .map_err(|_| unsupported())?;
+                        bounds,
+                        storage,
+                    )?;
                     return self.push(ReaderProjectedNode::leaf(
                         NodeKind::Literal(CheckedLiteral(Value::Rational(value))),
                         ValueType::Rational(domain),
@@ -5959,6 +5977,9 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
 pub enum TypeError {
     /// The paid entry returns its unchanged side-slot error.
     Preparation,
+    /// The walk's bounds, cancellation or storage owner stopped the read on
+    /// a route with no provision to retain the stop.
+    Stopped(filament_exact::Stop),
     Unsupported,
     Fault(InternalFault),
 }
@@ -5986,6 +6007,8 @@ pub(crate) struct TypeReader<'a> {
     pub(crate) native_preparation: Option<&'a dyn preparation::native_type::NativeTypeProvision>,
     native_lookup: Option<&'a dyn native_index::NativeLookup>,
     projection_rows: Option<&'a [ProjectionRow<'a>]>,
+    /// The walk's bounds and storage owner, where no provision lends them.
+    exact: Option<(&'a filament_exact::Bounds, &'a filament_exact::StorageBudget)>,
 }
 
 impl<'projection> TypeReader<'projection> {
@@ -6015,6 +6038,7 @@ impl<'projection> TypeReader<'projection> {
             native_preparation,
             native_lookup: None,
             projection_rows: None,
+            exact: None,
         }
     }
 
@@ -6032,6 +6056,39 @@ impl<'projection> TypeReader<'projection> {
     ) -> Self {
         self.projection_rows = rows;
         self
+    }
+
+    /// Build kernel values under `bounds` and `storage` where no provision
+    /// lends its own.
+    pub(crate) fn with_exact(
+        mut self,
+        bounds: &'projection filament_exact::Bounds,
+        storage: &'projection filament_exact::StorageBudget,
+    ) -> Self {
+        self.exact = Some((bounds, storage));
+        self
+    }
+
+    /// `construct`'s value under the bounds and storage owner of this
+    /// reader's provision; a stop is the provision's first failure.
+    fn exact<T>(
+        &self,
+        construct: impl FnOnce(
+            &filament_exact::Bounds,
+            &filament_exact::StorageBudget,
+        ) -> Result<T, filament_exact::Stop>,
+    ) -> Result<T, TypeError> {
+        if let Some(native) = self.native_preparation {
+            return preparation::native_type::exact_with(native, construct);
+        }
+        if let Some(caller) = self.preparation {
+            return construct(caller.bounds(), caller.storage_budget())
+                .map_err(|stop| TypeError::from(caller.stop(stop)));
+        }
+        match self.exact {
+            Some((bounds, storage)) => construct(bounds, storage).map_err(TypeError::Stopped),
+            None => Err(fault("reader-type-reader-has-bounds").into()),
+        }
     }
 
     /// A direct state-clause receiver whose admitted reference names a process.
@@ -6168,6 +6225,9 @@ impl<'projection> TypeReader<'projection> {
                 if let Some(caller) = self.preparation {
                     caller.overflow();
                 }
+            },
+            |lower, upper| {
+                self.exact(|bounds, storage| crate::exact::interval(lower, upper, bounds, storage))
             },
         )
     }
@@ -6805,7 +6865,7 @@ fn declared_unit_from_selection(
     if let Some(filament_contract_model::SelectedExactIdentity::DeclaredUnit(unit)) = selected {
         return copy(unit);
     }
-    own_key().map(filament_exact::UnitId::declared)
+    own_key().map(filament_exact::UnitId::Declared)
 }
 
 /// One `Option` or collection layer a type node wraps around its leaf type.
@@ -7221,9 +7281,7 @@ fn literal_member<'a>(
 
 fn integer_member(body: &CheckedTerm, wanted: &str) -> Option<filament_exact::Integer> {
     match literal_member(body, wanted)? {
-        filament_contract_model::CheckedLiteralValue::Integer(value) => {
-            value.to_string().parse().ok()
-        }
+        filament_contract_model::CheckedLiteralValue::Integer(value) => Some(value),
         _ => None,
     }
 }
@@ -7232,9 +7290,14 @@ fn integer_interval(
     body: &CheckedTerm,
     lower: &str,
     upper: &str,
-) -> Option<filament_exact::IntegerInterval> {
-    filament_exact::IntegerInterval::new(integer_member(body, lower)?, integer_member(body, upper)?)
-        .ok()
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<Option<filament_exact::IntegerInterval>, TypeError> {
+    let (Some(lower), Some(upper)) = (integer_member(body, lower), integer_member(body, upper))
+    else {
+        return Ok(None);
+    };
+    crate::exact::interval(lower, upper, bounds, storage).map_err(TypeError::Stopped)
 }
 
 fn integer_interval_using(
@@ -7242,6 +7305,10 @@ fn integer_interval_using(
     upper: filament_exact::Integer,
     work: impl Fn(usize) -> Result<(), TypeError>,
     overflow: impl FnOnce(),
+    construct: impl FnOnce(
+        filament_exact::Integer,
+        filament_exact::Integer,
+    ) -> Result<Option<filament_exact::IntegerInterval>, TypeError>,
 ) -> Result<Option<filament_exact::IntegerInterval>, TypeError> {
     work(1)?;
     // Integer::Ord reads the canonical native limbs without allocating.
@@ -7255,7 +7322,7 @@ fn integer_interval_using(
         return Err(TypeError::Preparation);
     };
     work(units)?;
-    Ok(filament_exact::IntegerInterval::new(lower, upper).ok())
+    construct(lower, upper)
 }
 
 pub(crate) fn hybrid_range_type_native(
@@ -7292,13 +7359,25 @@ pub(crate) fn hybrid_range_type_native(
             upper,
             |units| native.work(units),
             || native.overflow(),
+            |lower, upper| {
+                preparation::native_type::exact_with(native, |bounds, storage| {
+                    crate::exact::interval(lower, upper, bounds, storage)
+                })
+            },
         )
     };
     if rational {
-        rational_range_type_using(&mut |lower, upper| {
-            native.work(1)?;
-            interval(lower, upper)
-        })
+        rational_range_type_using(
+            &mut |lower, upper| {
+                native.work(1)?;
+                interval(lower, upper)
+            },
+            |numerator, denominator| {
+                preparation::native_type::exact_with(native, |bounds, storage| {
+                    crate::exact::rational_domain(numerator, denominator, bounds, storage)
+                })
+            },
+        )
     } else {
         integer_range_type_using(interval("min", "max"))
     }
@@ -7307,33 +7386,58 @@ pub(crate) fn hybrid_range_type_native(
 /// four bounds exact integers.
 #[ix_trace_rs::string_edge]
 #[implements("FR-226-AC-13")]
-pub fn rational_range_type(node: &CheckedSemanticNodeV2) -> Result<ValueType, TypeError> {
-    rational_range_type_using(&mut |lower, upper| Ok(integer_interval(&node.body, lower, upper)))
+pub fn rational_range_type(
+    node: &CheckedSemanticNodeV2,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<ValueType, TypeError> {
+    rational_range_type_using(
+        &mut |lower, upper| integer_interval(&node.body, lower, upper, bounds, storage),
+        |numerator, denominator| {
+            crate::exact::rational_domain(numerator, denominator, bounds, storage)
+                .map_err(TypeError::Stopped)
+        },
+    )
 }
 
 fn rational_range_type_with_reader(
     index: &TypeReader<'_>,
     node: &CheckedSemanticNodeV2,
 ) -> Result<ValueType, TypeError> {
-    rational_range_type_using(&mut |lower, upper| index.integer_interval(&node.body, lower, upper))
+    rational_range_type_using(
+        &mut |lower, upper| index.integer_interval(&node.body, lower, upper),
+        |numerator, denominator| {
+            index.exact(|bounds, storage| {
+                crate::exact::rational_domain(numerator, denominator, bounds, storage)
+            })
+        },
+    )
 }
 
 fn rational_range_type_using(
     interval: &mut impl FnMut(&str, &str) -> Result<Option<filament_exact::IntegerInterval>, TypeError>,
+    domain: impl FnOnce(
+        filament_exact::IntegerInterval,
+        filament_exact::IntegerInterval,
+    ) -> Result<Option<filament_exact::RationalDomain>, TypeError>,
 ) -> Result<ValueType, TypeError> {
     let numerator = interval("numerator_min", "numerator_max")?.ok_or(TypeError::Unsupported)?;
     let denominator =
         interval("denominator_min", "denominator_max")?.ok_or(TypeError::Unsupported)?;
-    filament_exact::RationalDomain::new(numerator, denominator)
+    domain(numerator, denominator)?
         .map(ValueType::Rational)
-        .map_err(|_| TypeError::Unsupported)
+        .ok_or(TypeError::Unsupported)
 }
 
 /// The `Int[min, max]` an `integer_range` node holds.
 #[ix_trace_rs::string_edge]
 #[implements("FR-226-AC-13")]
-pub(crate) fn integer_range_type(node: &CheckedSemanticNodeV2) -> Result<ValueType, TypeError> {
-    integer_range_type_using(Ok(integer_interval(&node.body, "min", "max")))
+pub(crate) fn integer_range_type(
+    node: &CheckedSemanticNodeV2,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<ValueType, TypeError> {
+    integer_range_type_using(integer_interval(&node.body, "min", "max", bounds, storage))
 }
 
 fn integer_range_type_with_reader(

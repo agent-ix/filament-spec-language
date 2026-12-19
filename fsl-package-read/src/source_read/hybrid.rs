@@ -24,7 +24,7 @@ use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 
 use crate::reader_protocol_projection::preparation::native_type::{
-    NativeTypePreparation, NativeTypeProvision,
+    exact_with, NativeTypePreparation, NativeTypeProvision,
 };
 use crate::reader_protocol_projection::{
     hybrid_range_type_native, integer_range_type, rational_range_type,
@@ -113,6 +113,9 @@ pub enum HybridReadError {
     /// A selected read's preparation owner recorded the original failure.
     #[doc(hidden)]
     Preparation,
+    /// The caller's bounds, cancellation or storage owner stopped the read.
+    /// The stop is no judgement of the package.
+    Stopped(filament_exact::Stop),
     /// A selected package term calls a function.
     Callable {
         /// The admitted expression node of the call.
@@ -170,6 +173,7 @@ fn type_refusal(error: crate::reader_protocol_projection::TypeError) -> HybridRe
         }
         crate::reader_protocol_projection::TypeError::Unsupported => HybridReadError::Fault(SHAPE),
         crate::reader_protocol_projection::TypeError::Fault(fault) => HybridReadError::Fault(fault),
+        crate::reader_protocol_projection::TypeError::Stopped(stop) => HybridReadError::Stopped(stop),
     }
 }
 
@@ -351,6 +355,9 @@ impl Reader<'_, '_> {
         if let Some(native) = self.native {
             self.native_result(native.storage(1 + name.len(), name.len()))?;
             self.native_result(native.permit(name.len()))?;
+            return shape(self.native_result(exact_with(native, |bounds, storage| {
+                crate::exact::identifier(name, bounds, storage)
+            }))?);
         }
         shape(Identifier::new(name).ok())
     }

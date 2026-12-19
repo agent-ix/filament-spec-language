@@ -570,6 +570,12 @@ impl NativeTypeProvision for LookupPreparation<'_, '_, '_> {
     fn work(&self, units: usize) -> Result<(), TypeError> {
         self.types().work(units)
     }
+    fn exact(
+        &self,
+        construct: &mut dyn FnMut(&Bounds, &StorageBudget) -> Result<(), filament_exact::Stop>,
+    ) -> Result<(), TypeError> {
+        self.types().exact(construct)
+    }
     #[implements("FR-940-AC-67", "FR-940-AC-39")]
     fn storage(&self, units: usize, bytes: usize) -> Result<(), TypeError> {
         self.types().storage(units, bytes)
