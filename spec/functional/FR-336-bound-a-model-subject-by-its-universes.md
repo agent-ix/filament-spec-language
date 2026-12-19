@@ -103,8 +103,9 @@ impl SubjectIdentity {
   initial states SHALL NOT change the identity. A universe's key list is
   part of the identity with its order, so two subjects that differ only in
   that order have different identities (FSpec FR-475-AC-3, FR-169). The
-  expansion limits, the evaluation meter, the observation and normalization
-  limits and the snapshot provision decide whether a run finishes, not what a
+  expansion limits, caller value, storage, search and deadline bounds, the
+  observation and normalization limits and the snapshot provision decide
+  whether a run finishes, not what a
   finished run holds, so they are no part of it.
 - The identity projection's type SHALL be `SubjectIdentity`, defined in the
   `fsl-replay` facade crate at `fsl_replay::SubjectIdentity`, so that the

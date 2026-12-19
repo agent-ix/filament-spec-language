@@ -32,7 +32,7 @@ and the sampler is the `filament.simulation.sampler/v1`
    `reset()` (frame `modifies value`, post `self.value = 0`) and explore.
 2. `increment` and `Small`, no `pre` or `post` clause: explore. Then add
    `CanInc`, set the engine candidate-visit bound to zero: explore and read
-   the `ExpansionStop`. Then `increment`
+   the common search-limit record. Then `increment`
    with no clause and `max_candidates` 2: explore and read the
    `ExpansionStop`.
 3. `ModelSystem::new` with, in turn: an initial snapshot whose
@@ -47,9 +47,10 @@ and the sampler is the `filament.simulation.sampler/v1`
    every method call.
 5. Step 1's first package: `sample_model` with seed `424242`, trace `0` and
    `max_steps` 4; replay `ModelTrace.trace`; remove the `Small` finding from
-   the recorded trace and replay it. Then the same package with budget 0:
-   `sample_model`, replay the trace against that system, and replay it
-   against the default-budget system. Repeat step 1 and this step.
+   the recorded trace and replay it. Then the same package with the engine
+   candidate-visit bound set to zero: `sample_model`, replay the trace against
+   that system, and replay it against the default-bound system. Repeat step 1
+   and this step.
 6. The `test/orders` dispatch fixture (object type `A`, population `pop`, a
    query operation `ready(): Boolean` whose effective precondition is
    `false`, `guard` false), initial state `t1`, universe `[t1]`. Expand `t1`
@@ -71,15 +72,11 @@ Tag the tests `#[trace("TC-472", "FR-120-AC-n")]`.
   2, findings: [InvariantViolated { Small, c1, {handler, <increment>} }] }]`.
   With `reset`: `Exhaustive`, 3 states, 5 transitions, one of them
   `v2 → v0`, and the same one `findings` entry.
-- Step 2: first, `Exhaustive` with 3 states, and `findings` has one entry
-  per state, `InvariantUndetermined { Small, c1, <anchor>, <Incomplete,
-  resource_exhausted/insufficient-next-charge> }`, where `s0`'s anchor is
-  `{initialization, start}` and `v1`'s and `v2`'s is `{handler,
-  <increment>}`. Second, `Outcome::Stopped` with cause `resource_exhausted`/
-  `insufficient-next-charge`, frontier `[<s0's state key>]`, category
-  incomplete, its `ExpansionStop` naming the configured search-limit setting
-  and position. Third, `Stopped` with the same cause, its `ExpansionStop`
-  naming `MaxCandidates` and no counter (FR-120-AC-21).
+- Step 2: first, `Exhaustive` with 3 states and completed invariant
+  evaluations. Second, `Outcome::Stopped` with the common search-limit record,
+  frontier `[<s0's state key>]`, category incomplete and the configured
+  setting and position. Third, `Stopped` with the common stop record naming
+  `expansion.max_candidates` (FR-120-AC-21).
 - Step 3: `wrong_snapshot`/`wrong-observation`; `wrong_snapshot`/
   `wrong-anchor`; `invalid_runtime_input`/`wrong-value-kind` with field
   `anchor`;
@@ -95,11 +92,11 @@ Tag the tests `#[trace("TC-472", "FR-120-AC-n")]`.
   preimage>,"parameter":"n"}`); no `initial`, `key` or `successors` call.
 - Step 5: the trace ends `NoSuccessors` at `v2`; its `findings` has
   `Small`'s finding at step 2; it replays; the edited trace refuses
-  `ReplayError::FindingMismatch` at step 2. With budget 0 the trace ends
-  `StopReason::Stopped(resource_exhausted/insufficient-next-charge)` at
-  step 0 and replays against its own system; against the default-budget
-  system it refuses `ReplayError::Stopped { step: 0, recorded:
-  Some(resource_exhausted/insufficient-next-charge), replayed: None }`. The
+  `ReplayError::FindingMismatch` at step 2. With candidate-visit bound 0 the
+  trace ends with `StopReason::Stopped` carrying the common search-limit
+  record at step 0 and replays against its own system; against the default-
+  bound system it refuses `ReplayError::Stopped` because the recorded and
+  recomputed stop records differ. The
   repeated runs give equal `Exploration`s and equal `ModelTrace`s.
 - Step 6: `Low` alone: no `ready` successor, and `t1` has
   `ContractUndetermined { <ready>, none, Low, FamilyResult::Undefined
@@ -108,5 +105,5 @@ Tag the tests `#[trace("TC-472", "FR-120-AC-n")]`.
   `ContractUndetermined { <ready>, Some(<t1's state key>), LowPost,
   FamilyResult::Undefined precondition-false }`.
 - Step 7: D10's results, reason `absent-key` and then
-  `precondition-false`, with the charges FR-120-AC-20 names; the split
-  variants give the same results and charges in every order and placement.
+  `precondition-false`; the split variants give the same results in every
+  order and placement.

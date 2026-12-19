@@ -112,7 +112,8 @@ the FR-070 envelope: `StateClauseCounterexample`, which implements
   the identity of every document admission read, for a
   `PreCall` observation its self object and parameter values, the
   evaluated value when there is one, the post-state range violations when
-  there are any, and the evaluation charges.
+  there are any, and the common `StopRecord` when a caller bound stops
+  evaluation.
 - A result that reproduces (`false`) carries the FSpec FR-351 record FR-268
   re-derives exactly when the clause's settlement basis is decisive
   (FR-265), and no record otherwise. A result that settles `inconclusive`
@@ -192,7 +193,8 @@ the FR-070 envelope: `StateClauseCounterexample`, which implements
   - If the post snapshot holds no range violation and the evaluation completes no value (a `refused`, `incomplete` or
     `undefined` S6a outcome, or a family result), then the executor SHALL
     settle `inconclusive` with cause `NoValue` (FR-072). An exhausted
-    evaluation meter is an `incomplete` outcome and settles this way.
+    caller value/storage bound is an `incomplete` outcome carrying FR-277's
+    common `StopRecord` and settles this way.
   - If the post snapshot holds no range violation and the evaluation ends in an
     outcome FR-100 handles as an internal
     failure (the kernel `Refusal::CheckedInvariant`, or

@@ -37,5 +37,6 @@ step counts, internal work, storage layout, or implementation details.
   count and route position for the same bounded search.
 - Step 4: unsupported execution is explicit and identifies the backend and
   unsupported construct; no backend claims a completed result.
-- No assertion compares work charges, charge points, charge logs, diagnostic
-  step counts, or deadline/cancellation stops across backends.
+- No assertion compares diagnostic steps or deadline/cancellation stops
+  across backends; parity covers completed semantics and deterministic
+  value/search-limit outcomes.

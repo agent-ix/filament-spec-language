@@ -34,12 +34,11 @@ Scope: FR-255-AC-12, FR-255-AC-13.
    default to 10000000 and accepts a positive configured value; for the three
    method bounds, check that their V-6 stops name the member and its value
    (FR-209, FR-225) and that the settings operation raises each by its row's
-   setting; collect every setting name of the setting, engine and
-   accounting tables.
+   setting; collect every setting name of the settings and engine tables.
 2. For each engine limit enum, map every variant that names a member of
    the engine's limits types through its limit-name and setting-name
-   functions; skip the variants outside those types (evaluation meter,
-   `Time`, `ClauseMeter`, cancellation). Give the settings operation
+   functions; skip the variants outside those types (`Time`, `ClauseMeter`,
+   cancellation). Give the settings operation
    `model_check.max_states=0` and `model_check.witness_samples=0`.
 3. Run FR-126-AC-8's `max_states` 2 model check; raise it with the
    settings operation operand `model_check.max_states=3`.

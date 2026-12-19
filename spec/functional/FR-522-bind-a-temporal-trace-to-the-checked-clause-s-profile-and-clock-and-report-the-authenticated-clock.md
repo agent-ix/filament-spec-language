@@ -105,7 +105,7 @@ carrying `mismatched_dimension` and the asserted and expected values.
 `mismatched_dimension` is one of `Profile`, `Clock`, `ClockParameters`, `Epoch`,
 `SamplePeriod`, `ClockUnit`, `SequenceAuthority`, `TimestampUnit`. The refusal
 holds no outcome, no truth and no `authenticated`. `evaluate_temporal_evidence`
-reports it as `Err(CallFailure::Admission)` with an empty charge log (FR-516).
+reports it as `Err(CallFailure::Admission)` with no result (FR-516).
 
 The `result_identity` of every outcome follows the identity rule below.
 
@@ -133,7 +133,8 @@ The `result_identity` of every outcome follows the identity rule below.
   selects no clock configuration, FR-515), the evaluator SHALL refuse a
   `TraceBinding` with `Clock`.
 - The evaluator SHALL perform the comparison before it visits any position.
-- The evaluator SHALL perform the comparison before it charges the meter.
+- The evaluator SHALL perform the comparison before it begins temporal evaluation
+  or consumes any caller-owned stage limit.
 - The evaluator SHALL perform the comparison before it checks any stamp order or
   completeness (FR-501).
 - The evaluator SHALL NOT substitute, widen, default or nearest-match a profile,
@@ -154,8 +155,8 @@ The `result_identity` of every outcome follows the identity rule below.
   inputs (watermark, completeness, scope closure, surrounding-execution closure,
   lower boundary), the retained-instance entries of the request's
   `EvidenceLedger` for the obligation (FR-524), the progress-ledger entry for the
-  binding (FR-502), the work ceilings of FR-523, the meter's work-unit ceiling
-  and, for an evidence result, each of these members of the evidence request
+  binding (FR-502), the caller-owned stage limits of FR-523 and, for an evidence
+  result, each of these members of the evidence request
   as its own member and not as part of the trace: the trigger identity, the
   relation of FR-526, the `deliveries` in order (each identity, receipt, anchor,
   payload, guard and capture facts), the `origins` in order (each identity, payload
@@ -190,14 +191,14 @@ The `result_identity` of every outcome follows the identity rule below.
 | FR-522-AC-7 | A request that asserts a profile and a clock name that both differ from the row is refused with `Profile`. | Test (TC-1317) |
 | FR-522-AC-8 | A request that asserts a clock name and a parameter that both differ from the row is refused with `Clock`. | Test (TC-1317) |
 | FR-522-AC-9 | A request that agrees on profile, clock name and parameters is evaluated, and its report's `authenticated` holds the package identity, the declaration, the definition identity and revision, the clock name and the `ClockConfiguration` equal to the values the test reads from the lock and the `temporal_bindings` row. | Test (TC-1317) |
-| FR-522-AC-10 | A refused binding leaves the meter's charge log empty. | Test (TC-1317) |
+| FR-522-AC-10 | A refused binding returns no result and consumes no temporal stage usage. | Test (TC-1317) |
 | FR-522-AC-11 | A `Timestamped` request with a wrong clock name and a trace holding no positions is refused with `Clock`, not with the empty-trace refusal of FR-501. | Test (TC-1317) |
 | FR-522-AC-12 | A clause whose declaration has no `temporal_bindings` row, evaluated with a `TraceBinding`, is refused with `Clock`, and no other clock configuration is substituted. | Test (TC-1317) |
-| FR-522-AC-13 | `evaluate_temporal_evidence` reports the refusal of AC-1 to AC-6 as `Err(CallFailure::Admission)` carrying the same `mismatched_dimension`, with an empty charge log and no result. | Test (TC-1317) |
+| FR-522-AC-13 | `evaluate_temporal_evidence` reports the refusal of AC-1 to AC-6 as `Err(CallFailure::Admission)` carrying the same `mismatched_dimension`, with no result and no temporal stage usage. | Test (TC-1317) |
 | FR-522-AC-14 | The `Finite`, `Lasso` and `Model` traces carry no `TraceBinding`, and their reports hold no `authenticated`. | Test (TC-1317) |
 | FR-522-AC-15 | Evaluating one request of each of **R**'s three clauses twice gives one `result_identity` per request. | Test (TC-1317) |
 | FR-522-AC-16 | The `result_identity` values of **R**'s three clauses' requests are pairwise distinct. | Test (TC-1317) |
-| FR-522-AC-17 | For **R**'s fixed-sample clause, changing exactly one member of the identity list gives a `result_identity` distinct from AC-15's; TC-1317 varies each member of the list alone: the `epoch`, `period` and `unit` of the clock row, the profile, the clock name, the cover, one stamp, one valuation, one order key, the watermark, `through`, the scope closure, the surrounding-execution closure, the lower boundary, one retained-instance entry, one progress-ledger entry, each of the thirteen ceilings of FR-523 and the meter's work-unit ceiling; and, for an evidence request, the trigger identity, the relation, one delivery (its identity, receipt, anchor, payload, guard or one capture fact), the order of two deliveries, one origin (its identity, payload or one capture fact), the `anchor`, one `evicted` record and each member of the `correspondence`. | Test (TC-1317) |
+| FR-522-AC-17 | For **R**'s fixed-sample clause, changing exactly one member of the identity list gives a `result_identity` distinct from AC-15's; TC-1317 varies each member of the list alone: the `epoch`, `period` and `unit` of the clock row, the profile, the clock name, the cover, one stamp, one valuation, one order key, the watermark, `through`, the scope closure, the surrounding-execution closure, the lower boundary, one retained-instance entry, one progress-ledger entry and each caller-owned stage limit of FR-523; and, for an evidence request, the trigger identity, the relation, one delivery (its identity, receipt, anchor, payload, guard or one capture fact), the order of two deliveries, one origin (its identity, payload or one capture fact), the `anchor`, one `evicted` record and each member of the `correspondence`. | Test (TC-1317) |
 | FR-522-AC-18 | After AC-17's changed request is evaluated, the first request's result is neither reused nor rewritten: its bytes equal those it returned before. | Test (TC-1317) |
 | FR-522-AC-19 | For an event-position `Progressed` request, changing alone the `sequence_authority` of the row, the watermark or the scope closure gives a distinct `result_identity`. | Test (TC-1317) |
 | FR-522-AC-20 | The `result_identity` of the in-process package equals the `result_identity` of the package read back with the reader. | Test (TC-1317) |

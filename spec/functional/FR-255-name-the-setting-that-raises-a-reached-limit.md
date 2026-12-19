@@ -718,44 +718,34 @@ projection is bounded by its owner's byte limit.
 
 ## Behavior
 
-1. **The outcome names the setting.** When a stage or operation refuses a charge because
-   it would exceed a configured limit, FSL SHALL return that stage's limit
-   outcome carrying the limit kind, the configured bound, the count the
-   refused charge would have reached, the setting name of that limit, and
-   the locus FR-096 defines for the producer. For a stage limit the outcome
-   is `LimitExceeded`. The type that carries the limit decides the code, not
-   the stage that reads it (ADR-014 section 1, ADR-013 T-4):
+1. **One stop record.** When an operation reaches a configured bound or its
+   deadline, FSL SHALL return FR-286's common stop record with cause, setting,
+   bound, needed amount/count, source location when available, call stack,
+   route position and optional build-specific diagnostic steps. A reached
+   bound stops before the denied growth or visit. `needed` is the exact amount
+   when known, an at-least amount when only a lower bound is known, and
+   unrepresentable when checked arithmetic overflows. The owner of a bound
+   determines its cause; the stage that reads it does not change its meaning
+   (ADR-014 section 1, ADR-013 T-4):
 
-   | Carrying type | Code | Settings |
+| Bound owner | Stop cause | Settings |
    | --- | --- | --- |
-   | `OutputAdmissionLimits.storage_bytes` for output preparation and retention | `stage_limit_exceeded`/`storage-limit-exceeded` | `storage.single_projection_bytes` |
-   | `OutputAdmissionLimits.output_bytes` for native authoring output materialization | `stage_limit_exceeded`/`output-bytes-exceeded` | `emit.output_bytes` |
-   | `ModelNormalizationLimitsV1`, `PopulationAdmissionLimitsV1` (caller budgets) | `resource_exhausted`/`insufficient-next-charge` for a denied charge, a walk ceiling (`model.ancestor_steps`, `model.family_steps`, `admission.ancestor_steps`) being a denied one-edge charge (FR-082-AC-3, FR-083, FSpec FR-150-AC-11), wherever the ceiling is read, observation admission's re-run walks included | `model.*`, `admission.*` |
-   | the format, intake and library resolution budgets | `resource_exhausted`/`input-bytes-exceeded`, `resource_exhausted`/`intake-limit-exceeded`, `resource_exhausted`/`insufficient-next-charge` | `format.output_bytes`, `intake.input_bytes`, `library.*` |
-   | a stage's or reader's own limits type | `stage_limit_exceeded` | `s1.*`, `s3.*`, `environment.*`, `i2.*`, `replay.input_bytes`, `observation.*`, `dependency.*`, `identity.input_bytes`, `inspect.max_view_entries`, `render.output_bytes`, `emit.output_bytes`, `monitor.preparation_work_units`, `monitor.preparation_storage` |
-   | the supplied-value limits type (pre-call phase counts) | no catalog code: the phase-marked pre-call limit record of FR-277 (replay: `inconclusive`/`NoValue`) | FR-277's `supplied.admission_events` and `supplied.conversion_events`, which are not setting-table rows |
-   | exploration limits | no catalog code: exploration returns `Outcome::Bounded` (FR-101) | `explore.*` |
-   | `TemporalEvidenceLimits` and the progress ledger capacity (FR-523, FR-502) | no catalog code: the call returns `Incomplete(LimitReached{limit, value, setting})` with `limit` one of `node count`, `work budget`, `input bytes` or `tick count` (the kind of `temporal_evidence.history_span`) and the call's stop scope as FR-523 states | `temporal_evidence.*`, `progress.covered_positions` |
-   | an engine's limits type | no catalog code: the engine stops and the item settles `incomplete`, `LimitReached{limit, value, setting}` (FR-127 V-7, FSpec FR-461 Behavior 5) | the engine table's names |
-   | the export limits (FR-1015) | no catalog code: the export stops with `status` `incomplete` naming the setting, no package and no target file, category incomplete (FSpec FR-817) | `export.output_bytes`, `export.nodes`, `export.work_units` |
-   | the export evidence limits (FR-1022) | no catalog code: the evidence run stops `incomplete`, exit 22, `limit-reached{limit, value, setting}`, never a verdict; the tool process group is killed | `export_evidence.max_wall_time`, `export_evidence.max_memory`, `export_evidence.max_output`, `export_evidence.max_artifact` |
-   | `PrepareLimits`, an execution backend's prepare limits (FR-294) | `stage_limit_exceeded`, carried as `PrepareFailure::Limit` and, from `execute`, as `CallFailure::Limit(PrepareLimitReached)` | `prepare.translation_nodes`, `prepare.code_bytes` |
+| Output owner storage/output bounds | `storage-limit-exceeded` or `output-bytes-exceeded` | `storage.single_projection_bytes`, `emit.output_bytes` |
+| Model normalization and population admission bounds | `record-count-exceeded`, `edge-count-exceeded`, or `candidate-count-exceeded` | `model.*`, `admission.*` |
+| Format, intake and library resolution bounds | `output-bytes-exceeded`, `intake-limit-exceeded`, or the named library count cause | `format.output_bytes`, `intake.input_bytes`, `library.*` |
+| A stage or reader's own limits type | the typed stage limit cause | `s1.*`, `s3.*`, `environment.*`, `i2.*`, `replay.input_bytes`, `observation.*`, `dependency.*`, `identity.input_bytes`, `inspect.max_view_entries`, `render.output_bytes`, `emit.output_bytes`, `monitor.preparation_work_units`, `monitor.preparation_storage` |
+| Supplied-value admission/conversion bounds | the common stop record, projected as `inconclusive`/`NoValue` for replay (FR-277) | `supplied.admission_events`, `supplied.conversion_events` |
+| Exploration bounds | `search-limit-exceeded`; exploration returns `Outcome::Bounded` (FR-101) | `explore.*` |
+| Temporal evidence and progress-ledger bounds | the common stop record with the stop scope and stage-local count (FR-523) | `temporal_evidence.*`, `progress.covered_positions` |
+| Engine limits | the typed engine stop; the item settles `incomplete` (FR-127 V-7, FSpec FR-461 Behavior 5) | each engine's named limits |
+| Export and evidence limits | the common stop record; export writes no package/file and evidence is never a verdict | `export.*`, `export_evidence.*` |
+| Execution-backend preparation limits | the common stop carried through `PrepareFailure` and `execute` | `prepare.translation_nodes`, `prepare.code_bytes` |
 
-   Each `stage_limit_exceeded` outcome carries `kind`, `bound`, `actual` and
-   `setting`. So does `resource_exhausted`/`intake-limit-exceeded`, wherever
-   intake runs (replay `select`, the compile path and observation admission),
-   because it is a size ceiling. A denied charge, `resource_exhausted`/
-   `insufficient-next-charge`, carries `setting`, `limit` (FSpec FR-272's
-   canonical name for the effective limit), `actual` (for a cumulative counter
-   the prior usage plus the denied amount; for a high-water counter, which keeps
-   the largest size admitted (`model.declaration_records`,
-   `model.derivation_facts`, `model.effective_declarations`,
-   `model.dispatch_candidates`, `admission.population_members`), the size the
-   refused step reaches, which is its `next_charge`), `stage`, `limit_kind`,
-   `consumed` and `next_charge`, wherever the bound is read: the compile path, replay
-   `select`, observation admission's re-run walks and the S6a family
-   refusals. A `model.*` or `admission.*` walk ceiling counts one edge visit;
-   a stop names its setting, bound and needed count.
+   Each stop record carries `cause`, `setting`, `bound` and `needed`, plus
+   location, call stack and route position when available. No stop exposes
+   extra usage or denied-charge members. A `model.*` or `admission.*`
+   walk ceiling counts its own edge visits; a stop names its setting, bound
+   and needed count.
 2. **One mapping per limits type.** Each stage's limits type SHALL map each
    of its fields to its setting name in one place, and every producer of a
    `LimitExceeded` for that stage SHALL take the setting from that mapping.
@@ -937,7 +927,7 @@ projection is bounded by its owner's byte limit.
 | FR-255-AC-43 | An EN-1 hyper item over a lockstep clause, run with `analysis.retained_bytes=1`, stops before it stores its first product state with `LimitReached{limit: retained_bytes, value: 1, setting: analysis.retained_bytes}` and stores none; two runs give equal outcomes, and with no setting the item settles as it does at the published default. | Test |
 | FR-255-AC-44 | An EN-1 state-graph item over a model subject with an enabled step, run with `analysis.retained_bytes=1`, stops before it stores the first successor its expansion returns, with `LimitReached{limit: retained_bytes, value: 1, setting: analysis.retained_bytes}`, and its graph holds only the initial states; with no setting it settles as it does at the published default. | Test |
 | FR-255-AC-45 | At the published defaults, each of these crash-size inputs ends typed, never in a crash, an unbounded run or an untyped failure, and the limit one short of it refuses naming the setting, the bound and the count: a package of 1,000 declared types admits under `model.declaration_records`, and with `model.declaration_records` one record short of its records the model intake refuses naming `model.declaration_records` and the record that passes the bound; a 1,000-link `redefines` chain links under `model.family_steps`, and with `model.family_steps` 999 the dispatch walk stops `Incomplete` naming `model.family_steps`; a snapshot sequence of 100,000 elements is refused `stage_limit_exceeded` naming `observation.input_bytes`, with that raised naming `observation.values` with bound 100000 and count 100001, and with both raised refused `cardinality_out_of_bound` by the declared collection maximum. Nesting 1,000 deep (FR-106-AC-16, FR-256-AC-1) and flat chains of 10,000 are bounded by their own criteria. | Test |
-| FR-255-AC-46 | A package of 1,011 declaration records run with `model.declaration_records` 1,010 refuses a denied charge with `actual` 1011 and `next_charge` 1011, not 2021; a 1,000-link chain normalized with `model.derivation_facts` 1,504,501 refuses with `actual` 1504502; a cumulative counter reports its prior usage plus the denied amount (usage 8 and amount 3 give 11). | Test |
+| FR-255-AC-46 | A package of 1,011 declaration records run with `model.declaration_records` 1,010 stops before retaining the over-limit record with setting `model.declaration_records`, bound 1,010 and needed count 1,011; a 1,000-link chain normalized with `model.derivation_facts` 1,504,501 stops before retaining the over-limit fact with setting `model.derivation_facts`, bound 1,504,501 and needed count 1,504,502. Each stop uses only the common bounded-execution record. | Test |
 | FR-255-AC-47 | A protocol system whose replay retained bytes are bounded to 1 (`bound_replay_retained`), checked directly by `check_protocol_initial`, stops at its first closure path with `LimitReached{limit: retained_bytes, value: 1, setting: analysis.retained_bytes}` and stores none; a protocol system nobody bounded takes `model_check.max_transitions` 100000000 and `analysis.retained_bytes` 4294967296 for its replay, and the value-check `evaluate` and `replay` of one assignment take `max_cases` 1048576; a value evaluation that passes its case budget returns `CaseLimit`, which the backend-agreement recheck refuses as `resource_exhausted` naming `value_check.max_cases`. The `analysis.retained_bytes` allowance of one refinement item is one allowance for its check and for the replay of its counterexample (`RefinementReplayRequest::retained` supplies the item's allowance to `replay_refinement_trace`, not a fresh one): bounded one byte under what the two retain together, the check holds and the replay's closure stops at that bound. The assumption-witness replay charges its roots and each closure path it queues, by the formula of the step check's closure paths, and counts every successor an expansion yields against `max_transitions`; with a non-empty internal initial closure, an allowance of the root's bytes stops it at the first successor with `LimitReached{limit: retained_bytes, value: <that allowance>}`. | Test |
 | FR-255-AC-48 | `make limit-literals` runs `arch-lint limit-literals --fsl .` and exits nonzero, listing the file, kind and counts, when a production file holds more findings of a kind than its row of `tools/arch-lint/limit-literals.allow` allows, or fewer; it exits zero over the workspace at the allowlist. The failure prints each failing key's sites as `path:line: kind` and says to bound the site with the budget or to name an exception with a reason and ticket for review; it does not invite adding a row. Every row's reason names a ticket, and a baseline row (`baseline N at QSL-3573`) raised above N fails unless its reason names a ticket other than QSL-3573. | Test |
 | FR-255-AC-49 | `analyze`'s caller limits, and `monitor`'s beside routed items, accept the eleven `model_check.*` settings, `hybrid.max_solver_steps`, `hybrid.max_solver_time`, `certificate_check.max_certificate_edges`, `certificate_check.max_certificate_bytes`, `certificate_check.max_working_bytes` and the six `smt_encoding.*` settings, and list `expansion.max_candidates` among the accepted settings. Each accepted bound reaches the item that reads it: a `temporal-satisfaction` item over a model runs under a caller's `model_check.max_states` 1 and stops naming that limit and setting; a positive caller's `model_check.spill_memory_ceiling_bytes` reaches EN-1 and, when the ceiling prevents progress after spilling, stops as `limit_reached` with the exact byte bound; a hybrid item silent on `hybrid.limits` carries the caller's bounds, and a caller's `hybrid.*` bound of 0 or above 9007199254740991 refuses `invalid-request` naming the setting, with no bound changed to fit; a temporal item carries the caller's `smt_encoding.*` bounds as its encoding limits; a conformance check, the replay of its counterexample and that counterexample's subject use the caller's `model_check.max_live_instances`; a certificate checker runs under the caller's edge and byte bounds, and a probability item's document under its byte and working-byte bounds. An item that states the same bound itself is refused `invalid-request` naming the item and the setting before any item runs, over a source program and over a package selection alike; an item over a timed model that states `temporal.limits.max_states` states `zone_check.max_symbolic_states` and does not conflict with a caller's `model_check.max_states`. | Test (TC-721, TC-3245) |

@@ -22,9 +22,10 @@ Scope: FR-149-AC-1 to FR-149-AC-11, FR-144-AC-7.
 ## Test Procedure
 
 Fixtures: ADR-020 §8's `CasRefinesCounter` with and without its `ensure`
-row, and its lost-update model; the light ring fixture `RingIsQueue`
-(FR-139's) built unmetered, for a meter sweep of its mapping rows; `HeavyEnq`
-(FR-141-AC-9); a model whose concrete contract costs more than B;
+row, and its lost-update model; `RingIsQueue` with a mapping value that
+exceeds `value.integer_bits`; `HeavyEnq` (FR-141-AC-9); a nonempty certificate
+checked under `storage.checker_bytes=0`; and a hidden-field
+candidate search that reaches `max_candidates`;
 `CasRefinesCounter` without its `ensure` row with `peek` and `begin` of the
 second thread never enabled, for a terminal chain; a concrete model with the
 precondition `peek_defined(self.value)`, FR-149-AC-7's `Kernel`-checked
@@ -38,11 +39,8 @@ whose state constraint has a refused family, for an unnamed expansion stop.
    certificate twice.
 5. Settle `CasRefinesCounter` without and with its `ensure` row, and with
    step 2's first tampered certificate.
-6. Check the unmetered `RingIsQueue` certificate under a meter that runs out in
-   the initial states' mapping rows, then under a larger one that runs out in a
-   step's mapping row; check the concrete-contract model's certificate under B;
-   build a `HeavyEnq` certificate under a larger meter, then check it under B
-   (FR-149-AC-5).
+6. Check certificates that reach each of FR-149-AC-5's value-size, checker
+   storage and candidate-search limits.
 7. Check the terminal-state fixture's certificate, with and without its stutter
    edge (FR-149-AC-6).
 8. Check the malformed certificates and the refused-contract position of
@@ -66,10 +64,12 @@ Tag the tests `#[trace("TC-556", "<AC id>")]`.
   each FR-338's `CertificateRejection` with a `SimulationStep` locus.
 - Step 3: rule `StepFails` with verdict `AbstractStepRejected{transition:
   inc(c), cause: Postcondition}`.
-- Step 4: `Stopped(LimitReached{MaxTransitions, 1})`; equal results.
+- Step 4: `Stopped(LimitReached{max_transitions, 1,
+  model_check.max_transitions})`; equal results.
 - Step 5: `proved`, `Certified`; `proved`, `Uncertified`; `inconclusive`,
   `CertificateRejected`.
-- Step 6: `Stopped(LimitReached{EvaluationMeter, B})` for each of the four, never `Rejected`.
+- Step 6: `Stopped` with the originating common `LimitReached` record for
+  each value, storage and candidate-search bound, never `Rejected`.
 - Step 7: `Accepted`; rule `SuccessorsDiffer`.
 - Step 8: rule `Malformed` at the positions AC-7 names, three times; rule `BadState`.
 - Step 9: the locus of FR-149-AC-8; `null` verdict for `PostDiffers`; each kind's members.

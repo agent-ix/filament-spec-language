@@ -175,8 +175,8 @@ item's `claim` and the request's limits; no caller builds a
   `<<<assertion|model_check|clause|>>>`); for every other item kind, the
   members its replay requirement gives (FR-098 for a function or application
   claim, FR-193 for a sampled witness, FR-202 for an EN-5 witness);
-- `state_environment` empty, `accounting_limits` the request's
-  `limits.accounting`, and no stage limits.
+- `state_environment` empty, `evaluation_bounds` the request's caller bounds,
+  and no stage limits.
 
 After the binding is admitted and before any item runs, `analyze` checks that
 the provision holds an entry for every source label the package names. A

@@ -43,8 +43,8 @@ subtype that itself resolved cleanly.
 A `DispatchLinkOutcome`: a linked dispatch table mapping each concrete
 conforming subtype to its unique undominated candidate, or an ambiguity
 result naming every subtype whose resolution failed and the competing
-candidates for each, or a typed incomplete result naming the exhausted charge
-point.
+candidates for each, or a typed stop carrying the common record for the
+stage-local edge or candidate count that was exceeded.
 
 ## Behavior
 
@@ -88,23 +88,23 @@ over its concrete descendants.
 
 ### Family enumeration is bounded
 
-The model checker SHALL charge each distinct `redefines` edge once, however many
-walks follow it, in the
-redefinition-family walk and in the effective-precondition walk up each linked
-candidate's `redefines` chain, against the caller's `family_steps` work limit
-in `ModelNormalizationLimitsV1`, before following the edge. `family_steps` is
-a count of distinct edges over all those walks together, never a chain depth, so a family
-of any depth links once the limit fits the edges its walks follow. Each walk
-runs over an explicit stack, not native recursion. The limit has a published
-default of 16777216 edges (NFR-012), the order of the S3 work default
-(NFR-011), and no ceiling: the caller raises or lowers it, and the value is
-used as given. If a charge is denied, the model checker SHALL
-stop with the `Incomplete` outcome naming `family_steps`, its configured
-value and the count the denied charge would have reached (ADR-030 D-1), and
-SHALL NOT report a linked table or an ambiguity result for that family. The
-denied charge refuses `resource_exhausted`/`insufficient-next-charge`
-carrying `setting`, `limit` (the effective limit), `actual`, `stage`, `accounting_contract`, `limit_kind`, `consumed`, `next_charge` and `charge_point`; its `charge_point` is `model.family-edge`. The
-catalog has no `family-steps` cause.
+The model checker SHALL count each distinct `redefines` edge once, however many
+walks follow it, in the redefinition-family walk and in the effective-
+precondition walk up each linked candidate's `redefines` chain, against the
+caller's `model.family_steps` stage-local edge bound before following the
+edge. `family_steps` is a count of distinct edges over all those walks
+together, never a chain depth, so a family of any depth links once the limit
+fits the edges its walks follow. Each walk runs over an explicit stack, not
+native recursion. The limit has a published
+default of 16777216 edges (NFR-012), and no ceiling: the caller raises or
+lowers it, and the value is used as given. If the next edge would exceed the
+bound, the model checker SHALL stop with the common stop naming
+`model.family_steps`, its configured bound and the attempted edge count
+(ADR-030 D-1), and SHALL NOT report a linked table or an ambiguity result for
+that family. The number of distinct effective dispatch candidates is bounded
+independently by `model.dispatch_candidates`; exceeding it produces the same
+typed stage stop with that setting, bound and attempted candidate count before
+the over-limit candidate is retained.
 
 ## Acceptance Criteria
 
@@ -113,9 +113,9 @@ catalog has no `family-steps` cause.
 | FR-083-AC-1 | Given a redefinition family with two branches applicable to one concrete subtype where one branch's owner is a proper descendant of the other's, the linked table selects the descendant's redefinition for that subtype; permuting the family members' declaration order does not change the selection. | Test (TC-222) |
 | FR-083-AC-2 | Given a concrete subtype with no applicable family member, linking reports a no-applicable-candidate failure for it; given a concrete subtype with two undominated candidates, linking reports a multiple-undominated-candidates failure naming both candidates and the dominance relation among the family. | Test (TC-223) |
 | FR-083-AC-3 | Given a family where one subtype is ambiguous and a second subtype in the same family would resolve cleanly on its own, the outcome carries no dispatch table at all — not even an entry for the second, cleanly-resolving subtype. | Test (TC-224) |
-| FR-083-AC-4 | Given a redefinition family whose walks follow `n` `redefines` edges in total, and whose walk past edge `n − 1` would find a second undominated candidate, linking with `family_steps` at `n − 1` stops `Incomplete` naming `family_steps`, bound `n − 1` and count `n`, and reports neither a linked table nor an ambiguity result; with `family_steps` at `n` it links and reports the ambiguity. A 10,000-long `redefines` chain links on a thread with a 512 KiB stack with `family_steps`, `derivation_facts` and `effective_declarations` raised to fit it. | Test (TC-225) |
-| FR-083-AC-5 | A 1,000-long `redefines` chain (1,001 types, each declaring one query operation that redefines its parent's, only the deepest type concrete) normalizes and links at every published default, with 502,502 effective declarations and 1,504,502 derivation facts. It completes with `model.derivation_facts` at 1504502 and refuses with it at 1504501. | Test |
-| FR-083-AC-6 | A 2,000-long chain of that shape at the published defaults refuses `resource_exhausted`/`insufficient-next-charge` naming `model.derivation_facts` with limit 1600000, before the over-limit entry is built. | Test |
+| FR-083-AC-4 | Given a redefinition family whose walks follow `n` `redefines` edges in total, and whose walk past edge `n − 1` would find a second undominated candidate, linking with `model.family_steps` at `n − 1` stops with the common record naming that setting, bound `n − 1` and attempted count `n`, and reports neither a linked table nor an ambiguity result; with `model.family_steps` at `n` it links and reports the ambiguity. A 10,000-long `redefines` chain links on a thread with a 512 KiB stack with `model.family_steps`, `model.derivation_facts` and `model.effective_declarations` raised to fit it. | Test (TC-225) |
+| FR-083-AC-5 | A 1,000-long `redefines` chain (1,001 types, each declaring one query operation that redefines its parent's, only the deepest type concrete) normalizes and links at every published default, with 502,502 effective declarations and 1,504,502 derivation facts. It completes with `model.derivation_facts` at 1504502 and stops at 1504501 with the common record naming the setting, bound and attempted fact count. | Test |
+| FR-083-AC-6 | A 2,000-long chain of that shape at the published defaults stops with the common record naming `model.derivation_facts`, bound 1600000 and the first attempted fact count above the bound, before the over-limit entry is built. | Test |
 
 The effective view of a linear redefinition chain grows with the square of its
 length. Linking the 10,000-long chain of AC-4 is a required capability;

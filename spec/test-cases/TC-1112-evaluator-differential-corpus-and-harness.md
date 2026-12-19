@@ -45,5 +45,6 @@ of completed semantics and deterministic value/search-limit outcomes.
   from parity.
 - Step 5: generation is byte-reproducible for the same seed and count; the
   incorrect result is reported and all other admitted cases still run.
-- Records and comparison contain no charge log, charge point, consumed
-  counter totals, work-unit count or diagnostic step count.
+- Records compare completed semantic outcomes and deterministic value/search
+  limit results; diagnostic steps and deadline/cancellation stops are outside
+  backend parity.

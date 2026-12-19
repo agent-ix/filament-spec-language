@@ -70,8 +70,9 @@ established, the model checker SHALL report a distinct unknown-closure
 outcome, carrying no binding. This outcome SHALL be a different result type
 from a genuine admission refusal (a real defect such as a foreign type, an
 abstract-instance member, or a conflicting identity) and from a resource
-incomplete outcome (an admission-limit charge denied). None of the three
-SHALL be reported as, or converted into, either of the others.
+incomplete outcome (a configured member or ancestor-edge bound exceeded).
+None of the three SHALL be reported as, or converted into, either of the
+others.
 
 ### The model selection's own generalization-graph closure is decided at admission
 
@@ -109,13 +110,14 @@ exactly once, keyed by its reference identity, in canonical reference-key
 order, independent of the input member order.
 
 Admission establishes graph-level closure, not coverage for a queried `T`.
-Before its first query charge, each `allInstances<T>` query checks whether
-`T` conforms to any declared member type using the admitted model index. The
-index's existing conformance operation provides the reflexive and bounded
-generalization check; this coverage check adds no charge point. Member
-walking uses the existing `population.visit` charge. This ordering and charge
-allocation follow the FSpec `allInstances<T>` value-accounting mechanism in
-[`filament-specification/proposals/filament-v1/definitions/value-accounting.md`](https://github.com/agent-ix/filament-specification/blob/main/proposals/filament-v1/definitions/value-accounting.md): coverage is determined before the first query charge without a new charge row, while member walking remains charged at `population.visit`.
+Each `allInstances<T>` query first checks whether `T` conforms to any declared
+member type using the admitted model index. This coverage check uses the
+bounded conformance relation and completes before member enumeration.
+Admission retains no more than the configured `admission.population_members`
+bound, so a query enumerates a finite, already-bounded set of member records.
+Result construction remains subject to its value and storage-owner limits.
+Coverage, admission and result construction are separately bounded; none
+consumes a shared budget.
 
 ### lookup distinguishes a genuine absence from a genuine refusal or incompleteness
 
@@ -127,9 +129,9 @@ clause above excludes an unresolved generalization-graph closure from ever
 reaching a `lookup` call — no admitted `PopulationBinding` can carry one —
 `lookup` itself SHALL NOT report an unknown-closure outcome at all; it
 reports only a genuine absence, a genuine refusal (a foreign-universe key,
-a type mismatch or an unresolvable identity) or a resource-exhaustion
-incompleteness, and SHALL NOT default any of these to the declared absence
-mode.
+a type mismatch or an unresolvable identity) or a typed incomplete result
+when a configured member or ancestor-edge bound is exceeded, and SHALL NOT
+default any of these to the declared absence mode.
 
 ### Typed results and their refusals
 

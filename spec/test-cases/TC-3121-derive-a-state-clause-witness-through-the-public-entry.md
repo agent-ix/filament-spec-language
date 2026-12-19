@@ -40,7 +40,7 @@ Scope: FR-269-AC-6 to FR-269-AC-10.
 5. Call the entry on: `AtLeastParent` over `high`; the `MatchesParent`
    envelope whose clause node names `AllBelow`'s node; FR-268-AC-3's
    undefined-domain and refused-domain `AllBelow` variants; `MatchesParent`
-   with the accounting limits one unit below the clause evaluation's need.
+   with a caller value or storage bound below the clause evaluation's need.
    Call each a second time.
 6. Call the entry on FR-122-AC-7's `VersionAdvances` invocations 0 to -1
    (result `true`) and 1000 to 1001 on `root` (result `false`). In-crate,
@@ -48,8 +48,8 @@ Scope: FR-269-AC-6 to FR-269-AC-10.
    and with a range violation.
 7. Replay the no-record `MatchesParent` envelope on the `Witness` arm and on
    the `Input` arm, the no-record changed-version `VersionAdvances`
-   envelope, and the no-record `MatchesParent` envelope with the evaluation
-   meter one unit below the separation check's need. Call the separation
+   envelope, and the no-record `MatchesParent` envelope with a caller bound
+   below the separation check's need. Call the separation
    settlement with outcome `Separation { Element, Unmet }`, `given` absent
    and FR-265-AC-11's record as `derived`.
 8. Failing cases: replay FR-268-AC-2's no-record `AllBelow` envelope and the
@@ -72,7 +72,7 @@ Tag step 9 with `#[trace("TC-3121", "FR-269-AC-10")]`.
 | 5 | stale clause node | `Replay(ClauseIdentity)`, `stale_dependency`/`content-mismatch` |
 | 5 | undefined domain | `Undefined` naming the domain expression, `undefined_expression` |
 | 5 | refused domain | `Refused` with the refusal record's code and cause |
-| 5 | meter one unit short | `Exhausted`, `resource_exhausted`/`insufficient-next-charge` |
+| 5 | caller value or storage bound reached | `NoValue` with the common stop record |
 | 5 | second calls | the same refusal |
 | 6 | 0 to -1, clause `false` | `RangeViolation` naming `child`, `versionNumber`, `[0, 1000]`, -1; `invalid_runtime_input`/`invalid-value`, `/family_payload/observation`; no record |
 | 6 | 1000 to 1001, clause `true` | `RangeViolation` naming `root`, `[0, 1000]`, 1001, never `NotRefuted` |
@@ -80,7 +80,7 @@ Tag step 9 with `#[trace("TC-3121", "FR-269-AC-10")]`.
 | 7 | no-record `MatchesParent`, `Witness` arm | `reproduced-with-evaluated-witness` holding FR-265-AC-11's record, never `inconclusive` |
 | 7 | no-record `MatchesParent`, `Input` arm | `reproduced-without-witness` |
 | 7 | no-record `VersionAdvances` | `reproduced-with-evaluated-witness` holding FR-266-AC-2's record |
-| 7 | separation meter one unit short | `inconclusive`, `NoValue` |
+| 7 | caller bound reached during separation | `inconclusive`, `NoValue` with the common stop record |
 | 7 | failed separation, `given` absent | `Witness { given: absent, derived: FR-265-AC-11's record, failure: Separation { Element, Unmet } }` |
 | 8 | no-record `AllBelow` (failing case) | `inconclusive`, `Witness { given: absent, derived: <index-1 record>, failure: Mismatch }` |
 | 8 | operands `[600, 1]` (failing case) | `inconclusive`, `Witness { given: <operands [600, 1]>, derived: FR-265-AC-11's record, failure: Mismatch }` |

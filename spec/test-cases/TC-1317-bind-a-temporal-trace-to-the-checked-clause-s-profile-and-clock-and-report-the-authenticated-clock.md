@@ -27,10 +27,10 @@ Verify FR-522-AC-1 to FR-522-AC-26 and FR-330-AC-11. **R** is the recipe package
 | 7 | 7 | wrong profile and wrong clock name | `Profile` |
 | 8 | 8 | wrong clock name and wrong parameter | `Clock` |
 | 9 | 9 | a request equal to the row | evaluated; `authenticated` holds package identity, declaration, definition identity and revision, clock name and `ClockConfiguration` equal to the lock and row |
-| 10 | 10 | a refused binding | empty charge log |
+| 10 | 10 | a refused binding | no result and no temporal stage usage |
 | 11 | 11 | a `Timestamped` request with a wrong clock name and no positions | `Clock`, not the empty-trace refusal |
 | 12 | 12 | a clause with no `temporal_bindings` row, request with a `TraceBinding` | `Clock`; no substituted configuration |
-| 13 | 13 | rows 1 to 6 through `evaluate_temporal_evidence` | `Err(CallFailure::Admission)` with the same dimension, empty charge log, no result |
+| 13 | 13 | rows 1 to 6 through `evaluate_temporal_evidence` | `Err(CallFailure::Admission)` with the same dimension, no result and no temporal stage usage |
 | 14 | 14 | `Finite`, `Lasso` and `Model` traces | no `TraceBinding`; reports hold no `authenticated` |
 | 15 | 15 | each of **R**'s three requests evaluated twice | one identity per request |
 | 16 | 16 | **R**'s three requests | pairwise distinct identities |
@@ -38,7 +38,7 @@ Verify FR-522-AC-1 to FR-522-AC-26 and FR-330-AC-11. **R** is the recipe package
 | 18 | 17b | varied alone: profile, clock name, cover | each distinct |
 | 19 | 17c | varied alone: one stamp, one valuation, one order key | each distinct |
 | 20 | 17d | varied alone: watermark, `through`, scope closure, surrounding-execution closure, lower boundary | each distinct |
-| 21 | 17e | varied alone: one retained-instance entry; one progress-ledger entry; each of the thirteen ceilings of FR-523; the meter's work-unit ceiling | each distinct |
+| 21 | 17e | varied alone: one retained-instance entry; one progress-ledger entry; each caller-owned stage limit of FR-523 | each distinct |
 | 22 | 18 | row 17's changed request, then row 15's request again | the first result's bytes equal those returned before |
 | 23 | 19 | event-position `Progressed`: `sequence_authority`, `W`, scope varied alone | distinct identities |
 | 24 | 20 | in-process package vs read-back package | equal `result_identity` |

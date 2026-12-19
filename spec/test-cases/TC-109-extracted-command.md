@@ -26,9 +26,9 @@ FR-031-AC-4, FR-031-AC-6 to FR-031-AC-10 and FR-267-AC-17.
 2. Extract with a clause id the document does not hold; with an extraction
    Quire reports unavailable; then run a body taken from an `ix:formal` fence.
 3. Extract with an original byte limit one below the document's size and a
-   line limit one below its line count; run healthy-parent with `work_units`
-   0, and compile it under `SpineLimits` whose checking limit is one below
-   the body's checking work; repeat each with default limits.
+   line limit one below its line count; compile the body under `SpineLimits`
+   whose discrete `s3.work_units` visit bound is one below its checker-visit
+   count, then repeat with a sufficient visit bound.
 4. Read step 1's healthy report's source and extraction record.
 5. Through the binary, with every model file the request names absent:
    `extraction` with `package`; `extraction` with no `clauses` binding and

@@ -160,10 +160,10 @@ the access class depends on sharing.
   ordering rule, below).
 - EN-1's instantiation of an attempt at the initial state, of its enabled
   applications and of its potential transition identities, is an FR-120
-  expansion under the subject's `max_candidates` and evaluation meter. If it
-  stops on either budget, the item SHALL settle FR-126's expansion stop,
-  `Stopped{cause: ResourceExhausted, limit: Some({MaxCandidates |
-  EvaluationMeter { counter }, value})}`, before any state is explored.
+  expansion under the subject's `max_candidates` bound. If that bound stops
+  the expansion, the item SHALL settle FR-126's expansion stop,
+  `Stopped{cause: ResourceExhausted, limit: Some({MaxCandidates, value})}`,
+  before any state is explored.
 
 ### Admitted orderings
 

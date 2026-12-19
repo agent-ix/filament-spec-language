@@ -37,6 +37,9 @@ reruns, and the run completes.
 
 ## Inputs
 
+The caller's `ModelCheckLimits` and FR-276 `Cancel` handle, which carries the
+finite R5 deadline or an explicit cancellation.
+
 ```rust
 pub struct ModelCheckLimits {
     // FR-126's members, plus:
@@ -86,8 +89,11 @@ pub enum ModelCheckLimit {
 - A stopped record for `max_witness_set` or `max_relation_tuples` SHALL carry
   the count reached, one past the budget's value, since the run stops at the first member or tuple that would pass it
   and counts that one.
-- A stopped record for every other limit (`max_states`, `max_transitions`,
-  `max_automaton_states` and the evaluation meter) SHALL carry no count.
+- A stopped record for every other discrete limit (`max_states`,
+  `max_transitions`, `max_automaton_states`) and the model checker's
+  `spill_memory_ceiling_bytes` SHALL carry no count. A finite caller deadline
+  or explicit cancellation uses its direct typed stop cause and carries no
+  count.
 - For hyper items, `max_states` SHALL count product states,
   `max_transitions` joint steps or moves, and `max_automaton_states`
   automaton states, as FR-176 and FR-178 state.
@@ -96,6 +102,9 @@ pub enum ModelCheckLimit {
   published default applied, whatever the verdict (FR-182).
 - A stopped record SHALL name the limit, its value and the request setting
   that raises it, and SHALL carry no counterexample.
+- The engine and independent checker SHALL poll the caller's finite deadline
+  through FR-276's `Cancel` handle. A deadline stop SHALL preserve
+  `Cancelled{source: Deadline}` and settle V-7 without a counterexample.
 - `max_depth` SHALL stay a method parameter that settles V-5, never V-7.
 
 ## Acceptance Criteria
@@ -107,7 +116,7 @@ pub enum ModelCheckLimit {
 | FR-184-AC-3 | FR-179-AC-1's `Det` with `max_relation_tuples` 63 stops `Stopped(ResourceExhausted, MaxRelationTuples)` with value 63 and count 64; with 64 it completes `Holds`. | Test (TC-609) |
 | FR-184-AC-4 | FR-179-AC-1's engine run with `max_relation_tuples` 64 evaluates its 64 tuples and the resulting certificate's independent check under the same setting evaluates its own 64 tuples and accepts. Rechecking it starts from zero and accepts again. Checking that certificate under 63 stops with value 63 and count 64 before the 64th body evaluation and identifies the complete labelled tuple 64 as the first unpaid tuple; the record names `model_check.max_relation_tuples`, retains the existing limit-cause shape and carries no counterexample. | Test |
 
-| FR-184-AC-5 | A hyper run stopped by `max_states`, `max_transitions`, `max_automaton_states` or the evaluation meter reports that limit, carries no count and no counterexample, and retains the configured/default values and provenance for `max_witness_set` and `max_relation_tuples` in its terminal record. `max_depth` remains the method parameter for V-5: exceeding it does not produce V-7 `Stopped(ResourceExhausted, ...)`. | Test (TC-609) |
+| FR-184-AC-5 | A hyper run stopped by `max_states`, `max_transitions`, `max_automaton_states` or `spill_memory_ceiling_bytes` reports that limit, carries no count and no counterexample, and retains the configured/default values and provenance for `max_witness_set` and `max_relation_tuples` in its terminal record. A run stopped by the finite caller deadline preserves `Cancelled{source: Deadline}` and has no counterexample. `max_depth` remains the method parameter for V-5: exceeding it does not produce V-7 `Stopped(ResourceExhausted, ...)`. | Test (TC-609) |
 ## Dependencies
 
 - ADR-023 §4 HC-10; ADR-014 B-5 as amended by ADR-018; ADR-018 IV-6.

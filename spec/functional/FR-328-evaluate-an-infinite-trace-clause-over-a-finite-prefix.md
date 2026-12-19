@@ -52,8 +52,8 @@ observation never reads as a guarantee it does not give.
 
 - A `CheckedTemporalClause` under the infinite-trace profile (FR-326,
   FR-123).
-- A finite `TemporalTrace` with no loop (FR-327), the `over` binding, and a
-  `Meter`.
+- A finite `TemporalTrace` with no loop (FR-327), the `over` binding, and the
+  configured value and storage bounds for the evaluation.
 
 ## Outputs
 
@@ -61,8 +61,9 @@ observation never reads as a guarantee it does not give.
 - `Completed(false)` (violation) with the `TemporalPosition` of the
   activation that the bad prefix falsifies; `Undefined` (violation) as
   FR-327 states; or `Pending` (category pending); or
-  `MissingFairnessPremise{constraint}` (O-16 unsupported); or `Incomplete`
-  with its charge point.
+  `MissingFairnessPremise{constraint}` (O-16 unsupported); or a typed
+  `Incomplete` result naming the value or storage limit, configured bound,
+  required amount and source location.
 
 ## Behavior
 
@@ -109,7 +110,8 @@ observation never reads as a guarantee it does not give.
   position-counted prefix: the monitor settles an `eventually` instance
   `true` at its witness and leaves an `always` `Pending`, never decided
   `true` by the absence of a counterexample.
-- The evaluator SHALL charge and exhaust work as FR-327 states.
+- The evaluator SHALL stop at a configured value or storage bound as FR-327
+  states. A bound stop is `Incomplete`, never `Pending` or a truth value.
 
 ## Acceptance Criteria
 

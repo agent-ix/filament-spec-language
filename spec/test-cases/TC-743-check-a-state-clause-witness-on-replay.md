@@ -36,8 +36,8 @@ provision.
    domain expression evaluates `undefined` on `high`, whose body evaluates
    `undefined` for `mid`, and whose domain is refused (it calls `z`, whose body is a `count` into
    `Int[0, 0]` of a one-element collection, in a package checked under
-   `CheckMode::Kernel`; FR-268-AC-3); then over `AllBelow` with the
-   evaluation meter one unit below step 2's need.
+   `CheckMode::Kernel`; FR-268-AC-3); then over `AllBelow` with the caller
+   value bound below step 2's need.
 4. TC-517 step 1's `VersionAdvances` and `ParentOrder` envelopes; an
    `AllBelow` envelope whose reader bound is smaller than its encoded
    record, by a long member name, a long text deciding element or a long
@@ -54,7 +54,8 @@ Tag the tests `#[trace("TC-743", "FR-268-AC-n")]`.
   record (or its absence) and the re-derived `mid` record.
 - Step 3: pass; then failures at steps 1, 3, 3, 3 and 4; then failures at
   step 2 (`UndefinedEvaluation`), step 4 (`UndefinedEvaluation`) and step 2
-  (the refusal record); then `inconclusive` with `NoValue`.
+  (the refusal record); then `inconclusive` with `NoValue` and the common
+  `StopRecord`.
 - Step 4: FR-266-AC-2's comparison record on each envelope and its
   `Witness`-arm result, and FR-122-AC-1's
   settlements; a decode refusal under FR-070-AC-7; equal results.

@@ -64,8 +64,9 @@ refused.
 - `max_depth` and `max_history` shall have no default, and a search that
   completes its method up to the horizon without a counterexample is
   `inconclusive` (FR-573). `max_states`,
-  `max_transitions` and the evaluation meter are run limits with published
-  defaults outside the key (PA-14; ADR-018 V-7).
+  `max_transitions`, the finite default deadline, and caller value/storage
+  bounds are run limits outside the key (PA-14; ADR-018 V-7). A caller-bound
+  stop is returned with the common stop record; it does not change the key.
 - One key shall yield one result. Collections shall be ordered by checked
   node id or an explicit canonical order, and no hash order, randomness,
   clock or scheduler shall reach the result. The analyzer identity is
@@ -83,7 +84,7 @@ refused.
 | FR-572-AC-3 | The result carries every key member as a typed value, and the key holds no digest: no member is a digest of the artifact or of another member. A realizability key with the role-knowledge or environment premise `None` is present and unequal to one with that premise `Some` of the empty set; neither is refused. | Test (TC-1412) |
 | FR-572-AC-4 | For each key member in turn, building a key without it, and reading a stored result with it removed, are each refused `invalid_runtime_input`/`missing-member` naming that member, and no member takes a default. An optional-valued premise set to `None` is not an absent member. | Test (TC-1412) |
 | FR-572-AC-5 | Two runs of one analyzer identity and version on one realizability key and one assessed-subject root return the same result, and two runs on one projection key and one assessed-subject root return the same result, byte for byte on the result's serialized form (implements FR-175-AC-6; PA-15). | Test (TC-1412) |
-| FR-572-AC-6 | A run stopped by `max_states`, `max_transitions` or the evaluation meter leaves the key unchanged between runs with different values of those limits, and the stopped run carries no artifact (PA-14). A request with the assessed-subject root changed alone yields an equal key. | Test (TC-1412) |
+| FR-572-AC-6 | A run stopped by `max_states`, `max_transitions`, the finite default deadline, or a caller value/storage bound leaves the key unchanged between runs with different values of those limits, and the stopped run carries no artifact and reports its limit or common stop record (PA-14). A request with the assessed-subject root changed alone yields an equal key. | Test (TC-1412) |
 
 ## Dependencies
 

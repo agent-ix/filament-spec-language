@@ -100,7 +100,7 @@ pub struct MappingUndetermined {
 
 pub enum EvalFailure {
     Refused(RefusalRecord),           // the evaluator refused the row
-    Incomplete(IncompleteCause),      // the meter ran out, or the budget admits no charge
+    Incomplete(StopRecord),           // a caller value/storage bound stopped row evaluation
     OutOfType,                        // a history update's value leaves its declared type
     UnmappedType(DeclarationKey),     // no object row names this concrete most-specific type
 }
@@ -128,8 +128,9 @@ step row, or a history update.
 - Each visible field SHALL be the value of its row's expression, evaluated
   through the one clause evaluator (ADR-016 FE-3, FR-107) as a value-typed
   body over `s`'s synthesized observation (ADR-016 ID-10) with `self` bound
-  to the concrete object, history fields read from `h`, and a fresh meter
-  per evaluation.
+  to the concrete object, history fields read from `h`, and the caller's
+  value/storage bounds applied to evaluation. A bound stop carries FR-277's
+  common `StopRecord`.
 - A concrete reference value of top-level type `Reference<T_C>` SHALL map to
   the abstract reference with the same key. A whole-population
   reference row (`Set<Reference<T_C>>`, FR-139) SHALL map element by
@@ -244,7 +245,7 @@ step row, or a history update.
 | FR-140-AC-2 | Over `RingIsQueue` (FR-139's fixture) at `head = 1`, `size = 2`, `s0.value = 0`, `s1.value = 1`, the mapped state holds one `Queue` with key `r` and `items = [1, 0]`, and no object for `s0` or `s1`. | Test (TC-545) |
 | FR-140-AC-3 | `RingIsQueue` with the `items` row's `only` condition changed to `s.ring = self` returns `MappingFailure::Undefined` naming the `items` row, object `r` and the evaluator's undefined cause, at every state with `size >= 1`. | Test (TC-545) |
 | FR-140-AC-4 | Over `RegisterHistory` (FR-138's fixture), the concrete state `value = 1` with `last = 0` maps to `value = 1`, `prev = 0`. With the `prev` row removed, the same state maps to `visible` with `value = 1` and `hidden = [(r, prev)]`. | Test (TC-545) |
-| FR-140-AC-5 | `RingIsQueue` (FR-139's fixture) at `head = 1`, `size = 2`, evaluated with a per-evaluation meter budget of zero: the `items` row evaluates `Incomplete`, and `map_state` returns `MappingFailure::Undetermined(MappingUndetermined)` naming the `items` row and object `r`, with no partial state. | Test (TC-555) |
+| FR-140-AC-5 | `RingIsQueue` (FR-139's fixture) at `head = 1`, `size = 2`, evaluated with `value.integer_bits=0`: the `items` row stops with the common `StopRecord`, and `map_state` returns `MappingFailure::Undetermined(MappingUndetermined)` naming the `items` row and object `r`, with no partial state. | Test (TC-555) |
 | FR-140-AC-6 | Over a variant of `RingIsQueue` whose concrete `Ring` also has `next: Reference<Ring>` and whose abstract `Queue` has `next: Reference<Queue>` with the row `next = self.next`, and whose rings population also admits a subtype `SubRing` of `Ring` that no object row names: with ring `a` (type `Ring`) holding `next` = `q`, and `q` of type `SubRing`, `map_state` returns `MappingFailure::Undetermined` naming the `next` row and object `a`, with cause `EvalFailure::UnmappedType(SubRing)`. With `q` of type `Ring` it maps `a.next` to the `Queue` reference with key `q`. | Test (TC-1086) |
 | FR-140-AC-7 | Over `CasRefinesCounter` with the concrete package also declaring a subtype `SubCounter` of `Counter` that `counters` admits and no object row names, a state whose object `c` has type `SubCounter` returns `MappingFailure::Undetermined` naming `MappingRowRef::Object` for `SubCounter` and the object `c`, with cause `EvalFailure::UnmappedType(SubCounter)`, and no mapped state that omits `c`. | Test (TC-1086) |
 | FR-140-AC-8 | With the two systems of AC-1, `map_state` reads the rows through the concrete system and builds the result in the abstract one, so the mapped state's key is the abstract system's key function's. With the two systems swapped, or with a system over a third model, it returns `MappingFailure::WrongSystem` with `invalid_runtime_input`/`wrong-role-mapping` and reads no row. | Test (TC-1086) |

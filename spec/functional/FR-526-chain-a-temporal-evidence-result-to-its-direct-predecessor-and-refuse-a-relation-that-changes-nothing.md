@@ -93,8 +93,8 @@ with one occurrence, that occurrence) and `source_map` (the
 `correspondence` echoed byte for byte (FR-516) is the observation reference, and
 its `authority_revision` is the revision reference.
 
-Each refusal below is `Err(CallFailure::Admission)` with an empty charge log, no
-result and the `cause` named in the criterion. A lineage stop is an `Incomplete`
+Each refusal below is `Err(CallFailure::Admission)` with no result or ledger
+mutation and the `cause` named in the criterion. A lineage stop is an `Incomplete`
 result (FR-516: `Ok`, `activation = Unavailable`, `incomplete` naming `lineage`,
 no truth), not an error (FR-523).
 
@@ -229,7 +229,7 @@ no truth), not an error (FR-523).
 - Only the evaluator SHALL issue this carrier. It SHALL expose no public
   constructor, deserialization construction, mutable borrow or consuming escape
   of its original data. Reading the result or predecessor SHALL neither evaluate
-  again nor charge work. A cloned read snapshot is ordinary caller data and
+  again nor increase stage usage. A cloned read snapshot is ordinary caller data and
   SHALL NOT substitute for the issued carrier.
 - `result_identity` and `matches_result_identity` bind input members only;
   neither authenticates caller-authored truth, support, settlement or ledger.
@@ -239,9 +239,9 @@ no truth), not an error (FR-523).
 
 ### Lineage limit
 
-- The chain is bounded by FR-523's `lineage` counter, charged before any instance
-  is created or any position is scanned.
-- When the counter refuses the charge, the evaluator SHALL return the
+- The chain is bounded by the caller-owned FR-523 `lineage` stage limit, checked
+  before any instance is created or any position is scanned.
+- When that limit denies the next lineage step, the evaluator SHALL return the
   `Incomplete` of FR-523 with `LimitReached { limit, value, setting }` naming
   `lineage`, `value` the ceiling as given and `setting` `temporal_evidence.lineage`.
 - That result SHALL carry the attempted `lineage` (the predecessor entry's lineage
@@ -250,13 +250,11 @@ no truth), not an error (FR-523).
   and the `LimitReached` names `lineage` as above.
 - The stopped result's `ledger` SHALL equal the request's, with no entry for the
   stopped call.
-- The caller's `Meter` SHALL keep every charge earlier calls made: a lineage stop
-  never resets or lowers it (FR-523 "Stop scope").
-- No other predecessor limit applies. The retired native route charged work and
-  storage for copying and comparing retained predecessor bytes. A spine ledger
-  entry holds no result bytes and no chain (above), and admission compares a fixed
-  set of identity members whose request bytes FR-523's `request_bytes` and
-  `member_bytes` already bound, so the spine has no such resource to bound.
+- A lineage stop leaves the request ledger and all earlier result values
+  unchanged (FR-523 "Stop scope").
+- No other predecessor limit applies. The ledger holds no result bytes and no
+  recursive chain (above); admission compares a fixed set of identity members
+  whose request bytes FR-523's `request_bytes` and `member_bytes` already bound.
 
 ## Acceptance Criteria
 
@@ -267,7 +265,7 @@ no truth), not an error (FR-523).
 | FR-526-AC-3 | After the AC-2 call, `r1` is byte-equal to its value before the call and the returned ledger holds the new entry as the latest. | Test (TC-1321) |
 | FR-526-AC-4 | An `Invalidating(r1)` request under the conditions of AC-2 returns relation `Invalidating` and the same `lineage`. | Test (TC-1321) |
 | FR-526-AC-5 | The truth, settlement and support of the AC-4 result equal those of a `Superseding(r1)` request with the same inputs. | Test (TC-1321) |
-| FR-526-AC-6 | A `Superseding(r1)` request and an `Invalidating(r1)` request with `r1`'s `input_identity` each return `Err(CallFailure::Admission)` with cause `unchanged-input` and an empty charge log. | Test (TC-1321) |
+| FR-526-AC-6 | A `Superseding(r1)` request and an `Invalidating(r1)` request with `r1`'s `input_identity` each return `Err(CallFailure::Admission)` with cause `unchanged-input`, no result and no ledger mutation. | Test (TC-1321) |
 | FR-526-AC-7 | A `Superseding` request without a `ledger` returns `Err(CallFailure::Admission)` with cause `no-ledger`. | Test (TC-1321) |
 | FR-526-AC-8 | With a ledger holding `r1` and `r2` (`r2` superseding `r1`), a `Superseding(r1)` request returns `Err(CallFailure::Admission)` with cause `predecessor-not-latest`, because the entry holds `r1` in its `superseded` list; a `Superseding` request naming an identity that is neither the entry's `result_identity` nor in its `superseded` list returns cause `predecessor-unknown`; and a `Superseding(r2)` request is accepted. | Test (TC-1321) |
 | FR-526-AC-9 | A request for another clause of the same package naming `r1`, and a request for the same clause in another package naming `r1`, each return `Err(CallFailure::Admission)` with cause `predecessor-unknown`. | Test (TC-1321) |
@@ -277,7 +275,7 @@ no truth), not an error (FR-523).
 | FR-526-AC-13 | The evaluator computes `lineage` from the predecessor entry's lineage with checked `u64` arithmetic (`u64::checked_add` in the lineage counter, which has no wrapping or saturating form), so an entry at `u64::MAX` (unreachable by calls) cannot yield a smaller lineage. | Inspection (`checked_add` in the lineage counter) |
 | FR-526-AC-14 | A chain of three corrections `r1`, `r2`, `r3` returns `lineage` 1, 2, 3, each naming its direct predecessor, with `r1` and `r2` unchanged after `r3`. | Test (TC-1321) |
 | FR-526-AC-15 | An `Original` request over a ledger that holds an entry for its key returns `lineage` 0 and replaces that entry. | Test (TC-1321) |
-| FR-526-AC-16 | The same request, relation and ledger evaluated twice give equal results and equal ledgers, charge log included. | Test (TC-1321) |
+| FR-526-AC-16 | The same request, relation and ledger evaluated twice give equal results and equal ledgers, including all reported stage usage. | Test (TC-1321) |
 | FR-526-AC-17 | A compile-fail test that constructs an `EvidenceLedger` entry outside the evaluator fails to compile. | Test (TC-1321) |
 | FR-526-AC-18 | An empty trigger identity is refused at construction of `SemanticTriggerIdentity`. | Test (TC-1321) |
 | FR-526-AC-19 | A non-empty trigger identity is echoed byte for byte by every result of a three-correction chain. | Test (TC-1321) |
@@ -289,9 +287,9 @@ no truth), not an error (FR-523).
 | FR-526-AC-25 | Over the twins of AC-21, with `r3` the result for occurrence 3, a `Superseding(r3)` request selecting occurrence 7 with `r3`'s ledger and changed inputs returns `Err(CallFailure::Admission)` with cause `predecessor-unknown`, and `r3` and its ledger are unchanged. | Test (TC-1321) |
 | FR-526-AC-26 | A `Superseding(r1)` request carrying a clone of `r1`'s returned ledger, and one carrying that ledger moved out of `r1`, each return a result equal to the request carrying the ledger itself; a compile-fail test that sets an entry's `result_identity`, `input_identity`, correspondence or lineage outside the evaluator fails to compile. | Test (TC-1321) |
 | FR-526-AC-27 | A `Superseding(r1)` request with changed inputs completes with the `lineage` ceiling 1, and with the ceiling 0 returns an `Ok` `Incomplete` result with `LimitReached` naming `lineage`, `value` 0 and setting `temporal_evidence.lineage`, result `lineage` 1, relation `Superseding` naming `r1.result_identity`, `activation = Unavailable`, no truth, `usage.instances` 0 and `usage.positions` 0, and a `ledger` equal (`==`) to the request's. | Test (TC-1321) |
-| FR-526-AC-28 | A `Meter` charged `U` work units by one call and then passed to AC-27's stopped call reports, after the stop, `U` plus the units of the stopped call's charge log, never less than `U`; a third call on the same meter continues from that total. | Test (TC-1321) |
-| FR-526-AC-29 | Over the clause of AC-1, a request that is AC-1's with one extra `valuations` entry keyed by an atom index the formula does not have (such as 99) at position 1 returns `Err(CallFailure::Admission)` with cause `valuation-atom-unknown`, catalog code `invalid_runtime_input`/`invalid-value` at member `valuations` and fields `atom` (that index) and `position` `1`, and an empty charge log; the same key alone at position 0 names `position` `0`; the same key in an `instance_valuations` map names member `instance_valuations`; and AC-1's request without the key is evaluated, so a stray atom key never yields a result whose `input_identity` differs from the request without it (FR-516 `valuation-atom-unknown`). | Test (TC-1321) |
-| FR-526-AC-30 | A real checked-package temporal evaluation returns an evaluator-issued immutable full-result carrier. Repeated immutable result and predecessor borrows retain the original truth, support, settlement, checked subject and ledger without further meter charges. A changed-input correction names the original carrier's identity, changes actual truth, support, settlement and latest ledger, advances lineage, and leaves the original unchanged, including after mutation of a cloned read snapshot. Compile-fail tests reject constructing the carrier, mutating its original result and substituting a mutated snapshot for an issued carrier. | Test (TC-1321) |
+| FR-526-AC-28 | A call stopped by the `lineage` limit leaves the request ledger unchanged, and a later call with a sufficient caller-owned limit can complete the same correction without changing earlier result values. | Test (TC-1321) |
+| FR-526-AC-29 | Over the clause of AC-1, a request that is AC-1's with one extra `valuations` entry keyed by an atom index the formula does not have (such as 99) at position 1 returns `Err(CallFailure::Admission)` with cause `valuation-atom-unknown`, catalog code `invalid_runtime_input`/`invalid-value` at member `valuations` and fields `atom` (that index) and `position` `1`, and no result; the same key alone at position 0 names `position` `0`; the same key in an `instance_valuations` map names member `instance_valuations`; and AC-1's request without the key is evaluated, so a stray atom key never yields a result whose `input_identity` differs from the request without it (FR-516 `valuation-atom-unknown`). | Test (TC-1321) |
+| FR-526-AC-30 | A real checked-package temporal evaluation returns an evaluator-issued immutable full-result carrier. Repeated immutable result and predecessor borrows retain the original truth, support, settlement, checked subject and ledger without changing stage usage or limit values. A changed-input correction names the original carrier's identity, changes actual truth, support, settlement and latest ledger, advances lineage, and leaves the original unchanged, including after mutation of a cloned read snapshot. Compile-fail tests reject constructing the carrier, mutating its original result and substituting a mutated snapshot for an issued carrier. | Test (TC-1321) |
 | FR-526-AC-31 | Over FR-501-AC-29's request, the `Original` result `r1` lists the stamp-3 observation as late and the ledger holds `r1` as latest; a `Superseding(r1)` request with the same trace, arrival watermarks and cutoff and `admit_late` naming that observation's identity completes with lineage 1, reads the observation, records it in `admitted_late` with an empty `late` list, and leaves `r1` byte-equal to its earlier value; re-sending `r1`'s own request as `Superseding(r1)` refuses `unchanged-input`. | Test (TC-1548) |
 
 ## Dependencies

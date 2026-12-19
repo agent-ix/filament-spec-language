@@ -308,8 +308,9 @@ FR-243 basis, O-16 category and method.
        `MaxCertificateBytes` and `MaxCertificateEdges` bound a certificate
        check, `MaxWalkSteps`, `WitnessSamples` and the `Statistical` limits
        bound sampling runs, `MaxCandidates` bounds expansion, and
-       `SolverSteps` is FR-250's hybrid solver budget. `EvaluationMeter` bounds `μ_U` while the query is
-       encoded, and its stop is the `match-conjunct` encoding refusal. A
+       `SolverSteps` is FR-250's hybrid solver budget. Query encoding is
+       bounded by FR-315's encoding limits; an encoding limit stop is the
+       `too-large` encoding refusal, never a solver limit stop. A
        `LimitStopped` naming a limit that does not bound the SMT run SHALL
        write no record and refuse `HyperSettleRefusal::LimitNotApplicable`.
        FR-315's encoding limits (`SmtMaxConstants` to `SmtMaxScriptBytes`)

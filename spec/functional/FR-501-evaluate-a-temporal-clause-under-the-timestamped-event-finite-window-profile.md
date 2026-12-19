@@ -108,7 +108,7 @@ that the answer depends on it says indeterminate and names the fact.
   **arrival watermark**, the progress watermark at which it was admitted
   ("Late-data cutoff"). Their request-file spelling is the run request's
   timestamped trace member (FR-641).
-- A kernel `Meter` (ADR-014 B-2).
+- The configured temporal stage visit, value and storage bounds.
 
 A trace with no positions SHALL be refused `invalid_runtime_input`/
 `invalid-value` at stage `admit`, as FR-327 refuses it.
@@ -133,7 +133,8 @@ An evaluation outcome:
   atom at the position; both are empty otherwise, and FR-504's `Indeterminate`
   carries the same members;
 - `Undefined` and `InsufficientData` as FR-327 states them;
-- `Incomplete` with its charge point (work), as FR-327 states it; and
+- `Incomplete` naming the stage-local limit, setting, bound, required amount and
+  diagnostic location, as FR-327 states it; and
 - a refusal (below) in place of any of them.
 
 ### Result report
@@ -161,7 +162,7 @@ as separate fields that no one field determines:
   another;
 - the **result identity**: a content identity over the checked clause identity,
   the profile, the clock unit and cover, every stamp, valuation and order key,
-  the progress inputs and the meter ceilings. Equal inputs SHALL give one
+  the progress inputs and configured stage-local bounds. Equal inputs SHALL give one
   identity, and a change of the profile, unit, cover, any one of those inputs or a
   ceiling SHALL give a distinct identity, with the earlier result neither reused
   nor rewritten (FR-043-AC-13).
@@ -416,15 +417,16 @@ result carries the `late` list:
   cutoff is selected (`[]` when no observation is late), and writes no `late`
   member otherwise.
 
-### Work
+### Stage-local visits
 
-- The evaluator SHALL charge `temporal.visit` (FR-327 "Work") once per visit of
-  a temporal node at a position, and once for each position it scans to
-  determine eligibility. It visits every eligible position and takes no
-  short-circuit, so the charge count depends on the trace and not on the
-  valuations. A denied charge returns `Incomplete` with that charge
-  point and no truth value, and an activation already settled on complete exact
-  support keeps its verdict.
+- The evaluator SHALL count `temporal_evidence.evaluation_steps` once per visit of a
+  temporal node at a position, and once for each position it scans to determine
+  eligibility. It visits every eligible position and takes no short-circuit,
+  so the visit count depends on the trace and not on the valuations. A denied
+  visit returns typed `Incomplete` naming `temporal_evidence.evaluation_steps`, its
+  setting, bound, required amount and the denied visit's diagnostic location,
+  with no truth value; an activation already settled on complete exact support
+  keeps its verdict.
 
 ### Entry through the spine
 
@@ -469,11 +471,11 @@ as its own ticket, referenced from QSL-1493; it is not part of this repository.
 | FR-501-AC-9 | With the trace input's cover `Counter { uncertainty: 0 }`, a request `holds(req)` at tick 0 and `holds(req) implies eventually[0,3000] holds(ack)`, `W` and completeness through 3001: `ack` first at tick 2998 gives `Completed(true)`, at tick 3000 gives `Indeterminate { reason: StraddlesBound }`, and at tick 3001 gives `Completed(false)`; under `Exact` cover the three give true, true and false. The ack ticks 2997, 2998 and 3003 with uncertainty 1 (`W` and completeness through 3003) give FSpec `tick-cover-vectors.json` `TCV-06` to `TCV-08`; `TCV-02`, `TCV-05` and `TCV-09` to `TCV-15` are checked by calling the comparison functions `within_bound` and `definitely_before` directly, because the bounds 0, 1 and -1 and the `definitely_before` pairs are not clause intervals. | Test (TC-1295) |
 | FR-501-AC-10 | `eventually[0,2] holds(p)` `on each` over positions stamped 0 and 10 with `p` false at both, `W` 10, `Complete { through: 10 }`: the activation at position 0 is definitely false and the one at 10 is `Pending`, so the outcome is `Completed(false)` at position 0. With `p` true at stamp 0 the outcome is `Pending { where: 1, deadline: 12 }`, not `Completed(true)`. | Test (TC-1295) |
 | FR-501-AC-11 | From source, a unit selecting the finite-window profile with a clause `eventually[0,5] holds(c.level > 0)`, run through `run_clause` over `TraceInput::Timestamped` reports `success` (exit 0) for AC-1's closed-complete true case, `violation` (exit 10, position 0) for a closed-complete false case, `pending` (the exit of FR-285's pending supplied-trace clause row) for AC-3's `Pending` case and `indeterminate` (exit 11, cause `MissingValuation`) for AC-4's first case; a multi-item run holding that item and a `violation` exits 10, and one holding it and a `success` exits 11; it reports no `unsupported_profile` and no `ProfileNotEvaluated`, and the same clause over `TraceInput::Finite` reports stage `admit`, `invalid_runtime_input`/`invalid-value`. | Test (TC-1295) |
-| FR-501-AC-12 | Over AC-1's trace, `eventually[0,5] holds(p)` `on origin` makes 7 charges at `temporal.visit`: the `eventually` node at position 0, the `holds` atom at each of the 3 eligible positions, and one scan charge for each of the 3 positions. With a meter of 6 it returns `Incomplete` at the `temporal.visit` charge point and no truth value; with a meter of 7 it returns its verdict and charges 7. A sibling activation settled before the denied charge keeps its verdict. Running any request of AC-1 to AC-11 twice gives equal outcomes. | Test (TC-1295) |
+| FR-501-AC-12 | Over AC-1's trace, `eventually[0,5] holds(p)` `on origin` makes 7 stage-local visits: the `eventually` node at position 0, the `holds` atom at each of the 3 eligible positions, and one scan for each of the 3 positions. With `temporal_evidence.evaluation_steps` bound to 6 it returns typed `Incomplete` naming that limit and the denied visit's location, with no truth; with bound 7 it returns its verdict and usage 7. A sibling activation settled before the denied visit keeps its verdict. Running any request of AC-1 to AC-11 twice gives equal outcomes. | Test (TC-1295) |
 | FR-501-AC-13 | With the trace input's cover `Counter { uncertainty: 1 }` and AC-9's clause and request at tick 0, `Complete { through: 3002 }`: `W` 3001 and no `ack` gives `Pending { deadline: 3002 }`, and `W` 3002 gives `Completed(false)`. With `Exact` cover `W` 3000 and `Complete { through: 3000 }` already gives `Completed(false)`. | Test (TC-1295) |
 | FR-501-AC-14 | Over AC-1's trace with `p` true at 0 and 5, false at 2, and `W` 5, `Complete { through: 5 }`: `always[0,5] holds(p)` reports basis `closed-scope` with scope `Closed` and `decisive-counterexample` with scope `Open`, and the verdict `Completed(false)` in both; its decision support is exactly {(position 1, p)}. `eventually[0,5] holds(p)` over stamps 0, 2, 5 with `p` false, false, true reports basis `closed-scope`, verdict `Completed(true)`, support {(position 2, p)}. A `Pending` result reports basis `unsettled` and an `Indeterminate` result reports basis `unavailable` with no truth. | Test (TC-1295) |
 | FR-501-AC-15 | The report keeps scope closure, surrounding-execution closure, assessment-execution disposition and input completeness as four fields: changing the scope from `Closed` to `Open` changes the basis and the scope field and no other field or the verdict; changing the surrounding execution changes only its field; an `Incomplete` (work) outcome reports assessment `Failed` where a verdict reports `Completed`; changing completeness from `Complete { through: 5 }` to `Incomplete` changes the verdict class exactly as AC-5 states and no closure field. | Test (TC-1295) |
-| FR-501-AC-16 | Evaluating AC-1's request twice gives one result identity; changing the stamp unit, the cover, any one stamp, valuation, order key, `W`, `through`, the lower-boundary kind or a meter ceiling, each alone, gives a distinct identity, and the earlier result is neither reused nor rewritten. | Test (TC-1295) |
+| FR-501-AC-16 | Evaluating AC-1's request twice gives one result identity; changing the stamp unit, the cover, any one stamp, valuation, order key, `W`, `through`, the lower-boundary kind or a configured visit bound, each alone, gives a distinct identity, and the earlier result is neither reused nor rewritten. | Test (TC-1295) |
 | FR-501-AC-17 | `Complete { through: 9 }` with `W` 5 for `eventually[0,5] holds(p)` over stamps 0, 2, 5 with `p` false, false, false is `Completed(false)` (the activation is established at 5); with `W` 3 it is `Pending { deadline: 5 }`. A trace with no positions is refused at stage `admit`, `invalid_runtime_input`/`invalid-value`, before any position is visited; AC-7's equal-stamp refusal is at stage `evaluate`. | Test (TC-1295) |
 | FR-501-AC-18 | Over AC-1's request, listing the observations in the order of stamps 5, 0, 2 gives the outcome, the decision support and the `result_identity` that listing 0, 2, 5 gives. | Test (TC-1295) |
 | FR-501-AC-19 | Over AC-1's request listed as stamps 5, 0, 2 with `p` true at 0 and 5 and false at 2, the outcome is `Completed(false)` at position 0 and the decision support is {(position 1, p)}: positions are indices in canonical order, not in the listed order. | Test (TC-1295) |

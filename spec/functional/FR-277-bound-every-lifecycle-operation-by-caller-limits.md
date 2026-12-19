@@ -130,8 +130,8 @@ counts; helper traversal events SHALL NOT redefine converted nodes.
   member of the shared replay request (FSpec FR-323), not in `stage_limits`:
   that closed member carries only recompile stage settings under FSpec
   FR-460/461. FSL SHALL NOT add a private member to the shared request. It
-  SHALL NOT derive any of them from the evaluation allowance, multiply that
-  allowance, reset helper spend between arguments, or bypass a phase.
+  SHALL NOT derive any of them from another stage's count bound, multiply a
+  bound, reset helper counts between arguments, or bypass a phase.
 - `supplied.numeric_magnitude_bits` (B) is the caller-owned finite magnitude
   bound for Integer and Rational supplied-value admission, the finite operand
   bound that FR-277-AC-6 requires. Its envelope semantics are FSpec FR-323's
@@ -139,40 +139,41 @@ counts; helper traversal events SHALL NOT redefine converted nodes.
   unchanged. An omitted B in the caller API resolves to the published default
   4096, so an omitted and a stated 4096 are the same request; a different
   stated B is a different request. A malformed, above-u64, null or
-  `stage_limits` B is a typed input refusal before consumption. A bit length
-  above B stops on the charged logical event with the catalogued `limit` cause
-  for `supplied.numeric_magnitude_bits`, charging that event first and
-  consuming no evaluation work; zero has bit length one. The value-in-domain
+  `stage_limits` B is a typed input refusal before admission. A bit length
+  above B stops before retaining or evaluating the value, with cause
+  `value-limit-exceeded`, setting `supplied.numeric_magnitude_bits`, bound B
+  and exact needed bit length; zero has bit length one. The value-in-domain
   operands (3 for Integer, 6 for Rational) are covered; covering type-link
   operands is a norm that no implementation is yet qualified to meet.
 - Every helper event SHALL have exactly one initiating-phase budget owner.
   FSL conversion invoking FSV membership SHALL pass its conversion budget;
   direct or final checked-call admission SHALL pass its admission budget.
-  A physical operation is charged once to that initiating phase, not both.
+  A physical operation is counted once in that initiating phase, not both.
   Descriptor inspection, runtime type resolution and materialization
   initiated by conversion SHALL use the conversion budget.
   A bounded reusable FSV helper for these tasks SHALL receive that explicit
-  owner budget; it SHALL NOT also spend admission work for the same event.
+  owner bound; it SHALL NOT also count the same event in admission.
 - Admission SHALL preserve the reviewed released FSV trust boundary for
   already admitted nested Option/Composite/Collection values. A runtime
   occurrence visit is counted only when that membership contract actually
   inspects the occurrence; semantic `occ` counting remains a separate
   complete occurrence count. No universal descendant revalidation is
-  introduced by a work counter. FR-321's explicit union payload admission
+  introduced by a visit bound. FR-321's explicit union payload admission
   rules still require their reviewed union baseline.
 - Each event SHALL be checked before its work. A denied event SHALL remain
   unspent. Limits of zero SHALL be enforced as zero, and checked counter
   overflow SHALL deny the event without wrapping or performing its work.
 - FSL SHALL pass the original caller Cancel to every phase and helper,
   including later arguments. It SHALL NOT replace it with a fresh token,
-  reinterpret cancellation as limit exhaustion, or reset cumulative spend.
-- Public pre-call failure SHALL be a typed FSL phase outcome, identifying
+  reinterpret cancellation as limit exhaustion, or reset cumulative phase
+  counts.
+- Public pre-call failure SHALL retain its typed FSL phase, identifying
   `admission` or `conversion` and the parameter position where known, with
-  distinct causes for invalid input, limit, cancellation, measured storage
-  failure and capacity failure. A limit SHALL carry its typed counter/event,
-  setting, configured ceiling, successful spend, denied next amount and
-  checked attempted count (or explicit counter overflow), plus available
-  locus. Cancellation SHALL retain its original cause. Storage/capacity
+  distinct outcomes for invalid input, limit, cancellation, measured storage
+  failure and capacity failure. A limit SHALL carry the common stop record
+  with cause, setting, bound, needed amount/count and available location and
+  route position. Count overflow makes `needed` unrepresentable. Cancellation
+  SHALL retain its original cause. Storage/capacity
   SHALL retain the failed operation and its available measured quantities;
   unavailable measurements SHALL NOT be invented. Reservation SHALL be
   fallible and precede mutation; no partial admitted value is success.
@@ -180,14 +181,14 @@ counts; helper traversal events SHALL NOT redefine converted nodes.
   or an evaluator step; it remains a typed pre-call phase outcome.
   Invalid kind/domain input SHALL retain `WrongValueKind` and its existing
   refusal boundary. Replay SHALL project a pre-call limit as
-  `inconclusive`/`NoValue` with phase-marked FSL `Incomplete`, preserving the
-  full limit payload; other failures SHALL retain their distinct typed
-  phase cause. Every pre-call failure SHALL report zero evaluation spend,
-  no evaluated call and no fabricated semantic charge.
+  `inconclusive`/`NoValue` with the common stop record identifying the
+  supplied-value phase; other failures SHALL retain their distinct typed
+  phase cause. A pre-call failure SHALL identify that no call was evaluated
+  and produce no semantic value outcome.
 - FSL's union-specific membership integration SHALL require a reviewed FSV
   declaration/member/type-comparison contract supporting unions. Released
-  bool-only `TypeEnvironment::admits` and private declaration work budgets
-  SHALL NOT substitute for that public contract. No union descriptor or
+bool-only `TypeEnvironment::admits` and private declaration counts that
+duplicate evaluator fuel SHALL NOT substitute for that public contract. No union descriptor or
   private API signature is prescribed here.
 
 ### Supplied-value count ownership
@@ -210,12 +211,10 @@ FSV's trusted admitted nested-value boundary governs membership only; it
 SHALL NOT suppress a node/entry inspection that NFR-009 requires
 at their own public boundaries.
 
-The supplied helper limits are execution-resource bounds (ADR-014 B-2)
-because their carrying type is a supplied-value limits type, not a
-compiler/reader stage-limits type. ADR-014 B-2 names this type, and its
-outcome projection rule is the phase/event record below: pre-call
-exhaustion has a phase and an event, not a semantic evaluator charge
-point. Supplied A/H SHALL NOT be stored in replay `stage_limits` or
+The supplied helper limits are caller-owned supplied-value bounds
+(ADR-014 B-2), not compiler/reader stage limits. The common stop's route
+position identifies the supplied phase and the location identifies the
+denied helper event. Supplied A/H SHALL NOT be stored in replay `stage_limits` or
 reclassified as B-3 (ADR-014 section 1). The retained per-argument node/occurrence
 bounds remain their existing B-2 `ScalarLimits` fields.
 
@@ -234,31 +233,26 @@ by it.
 ### Projection into existing FSL carriers
 
 This is an explicit amendment to the FSL pre-call carrier contract, not a
-new kernel cause. FR-090's `CallFailure` seam SHALL retain its existing
+new evaluator cause. FR-090's `CallFailure` seam SHALL retain its existing
 `Input`, `Fault` and FR-276 `Cancelled` arms and gain a typed supplied-phase
 failure arm for helper limits and storage/capacity failures. Invalid input
 SHALL remain `Input(InputRefusal)` with the original kind/parameter or
 reference refusal; cancellation SHALL remain `Cancelled(CancelCause)`
-(`Requested` or `Deadline`), category incomplete, never a limit. Phase
-context and successful helper counts SHALL accompany these existing causes
-as FSL diagnostic context without changing their catalog fields.
+(`Requested` or `Deadline`), category incomplete, never a limit. A helper
+limit is carried as the shared `StopRecord` through the existing typed limit
+outcome; successful helper counts are not public fields.
 
-The FSL pre-call limit record SHALL preserve the numerical meanings of
-existing `Incomplete`: `limit_kind`, `limit` (configured ceiling),
-`consumed` (successful spend) and `next_charge` (denied amount).
-`counter` SHALL be the checked attempted count, with typed overflow rather
-than a wrapped count; `field` SHALL name the caller field. It SHALL add
-typed `phase`, `parameter` when known, and `event` for the actual next
-helper/node/occurrence step. It SHALL contain no `charge_point`. An
-evaluation limit SHALL keep its existing kernel record and actual
-`charge_point`. FSL's limit projection SHALL distinguish these two origins;
-it SHALL NOT fill a mandatory kernel charge point with FunctionCall or
-create a kernel `Outcome::Incomplete` for work that never evaluated.
+Every helper or evaluation bound SHALL use FR-286's common stop record with
+cause, setting, bound, needed amount/count, location, call stack, route
+position and optional build-specific diagnostic steps. The record has no
+usage or per-event accounting fields.
+Attempted-count arithmetic SHALL be checked; overflow is reported as
+unrepresentable `needed`, never wrapped. The route position and location
+identify the operation phase and denied helper/node/occurrence.
 
 FR-098's existing no-call settlement SHALL retain FR-072's arm, category
-incomplete, `inconclusive`, `NoValue`, absent value/witness and zero replay
-charges, carrying the FSL pre-call limit record instead of a fabricated
-kernel limit. Wrong-kind input SHALL remain the existing typed replay
+incomplete, `inconclusive`, `NoValue` and absent value/witness, carrying the
+common stop record for the supplied-value bound. Wrong-kind input SHALL remain the existing typed replay
 admission refusal, not a settled evaluator refusal. Cancellation SHALL
 return the existing cancelled operation failure with its original cause
 and no partial replay result (FR-276). Measured storage and capacity
@@ -266,13 +260,10 @@ failures SHALL carry their original shared typed cause in the supplied-phase
 failure arm, not a limit or an InternalFault.
 
 FR-096's `RefusalRecord` code/category/locus/catalog-field rule and FR-072's
-shared result-envelope authority SHALL remain in force. An FSL phase limit
-is not a kernel refusal record. The public wire projection of the
-discriminated limit origin requires the reviewed shared result contract;
-until that contract supports phase/event and the numerical fields above,
-consumer projection qualification SHALL remain blocked; FSL SHALL NOT
-serialize a fake charge point, drop phase information, manufacture an
-unavailable-mapping runtime error or privately extend FSpec's envelope.
+shared result-envelope authority SHALL remain in force. A bound stop is not a
+refusal record. FSL SHALL use the shared stop wire and SHALL NOT privately
+extend FSpec's envelope or replace a bound stop with an input or internal
+error.
 
 ### Logical events and bounded subordinate work
 
@@ -377,7 +368,7 @@ implemented through IR-719 and the typed FSV/FSL mapping is approved.
 No successful bounded-admission claim, default bypass or invocation of an
 unqualified substitute discharges this prerequisite. Actual observed
 storage/capacity failure or cancellation SHALL retain its original typed
-cause, with no partial admitted value or evaluation consumption.
+cause, with no partial admitted value or evaluated call result.
 Once the owning reviewed capability is enabled, Decimal positive replay
 and its original invalid-domain controls remain mandatory under FR-098
 AC-10 and TC-906; Decimal is not removed or made an optional feature.
@@ -456,17 +447,17 @@ retain its original typed cause rather than becoming helper-unavailable.
 
 | ID | Criteria | Verification |
 | --- | --- | --- |
-| FR-277-AC-1 | For each field of the limits types of all twelve operations (`parse`, `format`, `select`, `check`, `check_fences`, `package`, `execute`, `analyze`, `monitor`, `replay`, `inspect` and `render`), running the operation over its TC-755 step 6 input with that field set to one below the counter the input reaches names that field: `LimitExceeded` with the field's limit kind, configured value and limits-field name, except that `format.output_bytes` returns FR-003's typed `resource_exhausted` diagnostic and each model-normalization field of `select`'s limits refuses `resource_exhausted`/`insufficient-next-charge` with the denied-charge fields of FR-255 Behavior 1, and `intake.input_bytes` refuses `resource_exhausted`/`intake-limit-exceeded` with `kind`, `bound`, `actual` and `setting`; for `execute`, the outcome `Incomplete` naming that counter; for `analyze`, each open item `incomplete` with that limit as its cause. Setting the field to the counter reached succeeds. The supplied-value limits type is covered by AC-4 and AC-5. | Test (TC-758, TC-931) |
+| FR-277-AC-1 | For each field of the limits types of all twelve operations (`parse`, `format`, `select`, `check`, `check_fences`, `package`, `execute`, `analyze`, `monitor`, `replay`, `inspect` and `render`), running the operation over its TC-755 step 6 input with that field one below the needed size/count returns FR-286's common stop record naming the cause, setting, bound and needed amount, except that `format.output_bytes` returns FR-003's typed size diagnostic and `intake.input_bytes` uses `resource_exhausted`/`intake-limit-exceeded` with the same stop fields. `execute` returns `Incomplete` with the record; `analyze` settles each open item `incomplete` with that stop as its cause. At the exact needed bound, the operation succeeds. The supplied-value limits type is covered by AC-4 and AC-5. | Test (TC-758, TC-931) |
 | FR-277-AC-2 | On a thread with the platform's default stack, a source whose body is a 100,000-term sum checks successfully when the caller raises `s3.nodes` to fit it, and with `s3.nodes` one below its node count refuses with `LimitExceeded` naming `s3.nodes`; no outcome names a depth. | Test (TC-758) |
-| FR-277-AC-3 | `execute` stops at its configured value, storage, live-frame or search bound with the shared stop record carrying cause, setting, bound, needed size or count, location, call stack and route position. It does not expose a work counter or charge point. | Test (TC-758) |
-| FR-277-AC-4 | TC-830 and TC-906 distinguish admission/conversion limits, invalid input, caller cancellation, measured storage failure and capacity failure through the typed phase outcome above. Limits preserve the setting, configured ceiling, successful spend and denied event/amount without spending the denied step; all pre-call failures have zero evaluation consumption and no FunctionCall projection. Zero ceilings and checked overflow cannot admit a value. | Test (TC-830, TC-906) |
+| FR-277-AC-3 | `execute` stops at its configured value, storage, live-frame or search bound with the shared stop record carrying cause, setting, bound, needed size or count, location, call stack and route position. The result carries no evaluator usage total. | Test (TC-758) |
+| FR-277-AC-4 | TC-830 and TC-906 distinguish admission/conversion limits, invalid input, caller cancellation, measured storage failure and capacity failure through the typed phase outcome above. A limit uses the common stop record with setting, bound and needed event count; it performs no denied step. A pre-call stop has no call result. Zero ceilings and checked overflow cannot admit a value. | Test (TC-830, TC-906) |
 | FR-277-AC-5 | Across multiple arguments and nested helpers, TC-906 retains the same original Cancel and cumulative admission/conversion budgets. No helper event is debited twice or seeded into converted-node counts; cancellation at a later argument remains cancellation, and a failed reservation precedes mutation with no partial success. | Test (TC-830, TC-906) |
 | FR-277-AC-6 | For each claimed supported supplied-family path, qualification identifies every required indivisible helper and its authoritative operation, actual finite bounds for all operands/inputs, finite work and peak temporary-storage proof, original-Cancel response boundary, actual fallible failure route where storage is required and reviewed typed consumer mapping. Omitting any premise blocks implementation qualification, not a fabricated runtime result. Decimal's tiny [0,100], 1@0, scale-2 allocation falsifier remains blocked until reviewed IR-718/implemented IR-719 capability and typed integration satisfy these premises; once enabled, FR-098 AC-10's positive Decimal replay remains mandatory. TC-906 steps 8-9 inspect this prerequisite and its missing-premise negative control. | Analysis (TC-906) |
 | FR-277-AC-7 | Supplied-value admission enforces the finite `supplied.numeric_magnitude_bits` value bound; a value that fits the bound is admitted and one that exceeds it stops with exact needed bits and operand location. Helper traversal uses discrete admission and conversion event counts owned by their respective phases, independent of evaluation. | Test (TC-906) |
 | FR-277-AC-8 | On the 1,000-nested-`not` TC-3242 source, `check`/lower succeeds with `s3.nodes` at the entered node count; one below returns `LimitExceeded` with kind node count, bound one below the count, that count as the refused count, and setting `s3.nodes`. No outcome names a depth (FR-277-AC-1/2). | Test (TC-3242) |
 | FR-277-AC-9 | On TC-3242's left-associated sum of exactly 10,000 integer terms, `check`/lower succeeds when the caller raises `s3.nodes` to the entered-node count; one below returns `LimitExceeded` naming `s3.nodes`, with the configured bound and refused count. | Test (TC-3242) |
-| FR-277-AC-10 | Checking/lowering TC-3242's fixture of exactly 1,000 real enum type declarations, each with two variants, admits `model.declaration_records=1000`. Each type adds one declaration-record charge; its nested variants do not add charges, as FR-506-AC-1 specifies. All 1,000 types and their 2,000 variants are retained. At bound 999 it returns the model intake result `resource_exhausted`/`insufficient-next-charge`, naming `model.declaration_records`, bound 999 and denied count 1000, before S3. A separate `s3.nodes` stop uses `LimitExceeded{s3.nodes}` and does not use the model result. | Test (TC-3242) |
-| FR-277-AC-11 | Checking/lowering both TC-3242 link fixtures admits the 1,000-edge `extends` chain at `model.ancestor_steps=1000` and the 1,000-edge operation `redefines` chain across 1,001 types at `model.derivation_facts=1504502`; one below each bound returns that model counter's `resource_exhausted`/`insufficient-next-charge` refusal. A separate S3 node stop returns `LimitExceeded{s3.nodes}` (FR-083-AC-5). These check/lower outcomes are independent of FR-869-AC-8's compile-only `emit.output_bytes` refusal for the redefinition package. | Test (TC-3242) |
+| FR-277-AC-10 | Checking/lowering TC-3242's fixture of exactly 1,000 real enum type declarations, each with two variants, admits `model.declaration_records=1000`. All 1,000 types and their 2,000 variants are retained. At bound 999 it returns the model intake stop with setting `model.declaration_records`, bound 999 and needed count 1000, before S3. A separate `s3.nodes` stop uses the common stop record and does not use the model setting. | Test (TC-3242) |
+| FR-277-AC-11 | Checking/lowering both TC-3242 link fixtures admits the 1,000-edge `extends` chain at `model.ancestor_steps=1000` and the 1,000-edge operation `redefines` chain across 1,001 types at `model.derivation_facts=1504502`; one below each bound returns the common stop naming its setting, bound and needed count. A separate S3 node stop returns the same common record with setting `s3.nodes` (FR-083-AC-5). These check/lower outcomes are independent of FR-869-AC-8's compile-only `emit.output_bytes` refusal for the redefinition package. | Test (TC-3242) |
 | FR-277-AC-12 | For TC-3242's `Sequence<Integer>[0, 100000]` collection, default `model.sequence_maximum=10000` refuses model intake before S3 with `resource_exhausted`/`intake-limit-exceeded`, `kind=node-count-exceeded`, `bound=10000`, `actual=100000` and `setting=model.sequence_maximum` (FR-506-AC-2/7; FR-255 Behavior 1). With that setting raised to 100000, `check`/lower succeeds at its counted `s3.nodes`; one below returns `LimitExceeded{s3.nodes}` with the configured bound, refused count and setting. | Test (TC-3242) |
 | FR-277-AC-13 | Reference-aware task-product and zone-certificate wire construction and restoration, including a zone with no edges and a task product with no subtractions, use one original caller work/storage budget and Cancel for scalar operations and nested members. Fresh exact measured work/storage budgets succeed; work one short or storage one short denies before the next operation and returns no partial carrier. Two nested scalar groups that fit separately still deny when their combined spend exceeds the shared budget. Pre-cancellation and cancellation triggered by a later work/storage callback preserve the original cause and full member pointer. Checked dimension/size overflow and a denied scalar reservation cannot allocate or return partial success. Sufficient resources retain canonical bytes, native round trips and existing malformed-member pointers/order. | Test |
 | FR-277-AC-14 | For each standalone reference-aware transition, task template, task-product certificate and zone certificate writer, let N be the canonical UTF-8 byte length of its complete expected carrier. At the caller scope byte bound N the writer returns that carrier; at N−1 it returns the existing typed `identity.input_bytes` refusal carrying the configured bound and attempted count, with no carrier. Controls include scalar-only certificates, escaped/non-ASCII metadata, supplied identity and nested task-product/template/transition members whose individual encodings fit but whose complete carrier exceeds the bound. Nested builders share one outer-root byte check without resetting its allowance or separately charging nested roots; reusing the scope for another top-level carrier reapplies the same byte ceiling and preserves cumulative actual work/storage. | Test |

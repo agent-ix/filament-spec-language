@@ -47,8 +47,10 @@ from the retained checked package's native claim-and-subject record and
 open their own concrete and abstract systems. The checked owner and its
 admitted dependency closure determine the abstract declaration; a caller's
 opened system or mapping evaluator SHALL NOT determine either subject's
-meaning (FR-1051). These entries SHALL retain the original replay ceilings
-and, when supplied, the original item's cumulative retained-byte allowance.
+meaning (FR-1051). These entries SHALL retain the original replay search
+limits and, when supplied, the original item's storage-owner limits. Each
+retained replay value reserves its owner's bytes before growth and releases
+them when dropped.
 This checked-package path does not replace the byte-provision arm's
 recompilation and identity checks.
 
@@ -97,7 +99,9 @@ count.
   again. Requested or deadline cancellation returns the existing typed
   `ReplayRefusal::Cancelled` and no mapped trace, reproduced witness or partial
   result. A stop returned by the handoff carries the cause of the original
-  handle and the first denial of the original budgets. Existing non-cancellation refusals keep their
+  handle and the first value, storage or search stop under the original
+  request, preserving FR-126's stop shape and the common `StopRecord` where
+  applicable. Existing non-cancellation refusals keep their
   order.
 
 - The executor SHALL recompile and check the concrete package by FR-098's
@@ -173,8 +177,10 @@ count.
   RC-2, ADR-018 UE-5); any other result SHALL settle `inconclusive`,
   `ReplayParity`.
 - A `MappingUndetermined` or `UndecidedSuccessor` during replay SHALL
-  settle `inconclusive`, `ReplayParity`. A `StepVerdict::Stopped` during
-  replay SHALL settle V-7 with that limit and its value, never `ReplayParity`.
+  settle `inconclusive`, `ReplayParity`. A reached value or storage bound
+  during replay SHALL settle V-7 with the common `StopRecord`; a reached
+  search bound SHALL preserve FR-126's `ReachedLimit`. Neither becomes
+  `ReplayParity`.
 - An internal fault SHALL refuse with an `InternalFault`. Replay SHALL read
   no path, environment variable, clock or search location, and SHALL give
   the same result for the same request and envelope.
@@ -188,7 +194,7 @@ count.
 | FR-145-AC-3 | The lost-update counterexample with its recorded failure changed to position 3 settles `inconclusive`, `ReplayParity`; the divergence lasso with its recorded failure changed to `AbstractUnfair` settles `inconclusive`, `ReplayParity`; the divergence lasso replayed against the `CasRefinesCounter` envelope's fairness, carrying that refinement's node identity and `F_C`, refuses as unfair, since `beginA` is enabled and never taken at `(0, 0, f, 0, f)`. | Test (TC-550) |
 | FR-145-AC-4 | Refusals settle no result: a lasso over `RegisterHistory` with `ensure fair weak Spec::Register::write`, stem `write(r, 1)` and loop `write(r, 1)`, whose loop returns to its entry concrete state (`value` 1) with `last` 0 at entry and 1 at its end (`invalid_runtime_input`/`invalid-value`). Replaying one envelope twice gives equal results. | Test (TC-550) |
 | FR-145-AC-5 | FR-142-AC-8's counterexample replays to `reproduced-with-evaluated-witness`; the same payload with its cause changed to `precondition-false` settles `inconclusive`, `ReplayParity`. | Test (TC-554) |
-| FR-145-AC-6 | Replaying a hand-built payload (a recorded `AbstractStepRejected` over `HeavyEnq`'s `put(1)` step, since `HeavyEnq` under B produces no counterexample) under the meter B settles V-7: execution `resource-incomplete`, `Incomplete(LimitReached{EvaluationMeter, B, setting})`, never `inconclusive`/`ReplayParity`. | Test (TC-550) |
+| FR-145-AC-6 | Replaying a hand-built payload (a recorded `AbstractStepRejected` over `HeavyEnq`'s `put(1)` step) with `value.integer_bits=8` reaches the same value bound in the abstract operation and settles V-7 with the common `StopRecord` naming `value.integer_bits` and bound 8: execution `resource-incomplete`, never `inconclusive`/`ReplayParity`. | Test (TC-550) |
 | FR-145-AC-7 | FR-148's strengthened-assumption paired lasso reproduces `ProtocolAssumptionNotEstablished{reason: strengthened}` only when both paths close in the paired product, every specification assumption holds and the named implementation assumption fails; replay keeps the item inconclusive. A `relation-undetermined` result with no violating paired lasso reproduces only when the exact identities, finite paired prefixes and `ContractUndetermined` fairness-predicate locus agree. A changed identity, path, reason or locus settles `inconclusive`, `ReplayParity`. | Test (TC-553) |
 | FR-145-AC-8 | A replayed `Undefined` result reproduces only when its recorded position, row, locus and cause all equal the evaluator's first matching undefined result; changing any one of those fields settles `inconclusive` with `ReplayParity`. | Test |
 | FR-145-AC-9 | Ordinary, timed and free-delay refinement requests borrow the original caller Cancel. Pre-cancellation and cancellation during replay or endpoint components preserve Requested/Deadline as the typed replay refusal with no mapped evidence; automatic readmission uses the invocation handle. The corresponding uncancelled honest and forged witnesses retain their previous results. | Test |
