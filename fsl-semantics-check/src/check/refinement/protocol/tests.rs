@@ -145,7 +145,12 @@ fn abstract_model() -> SelectedModel {
         records,
     );
     let NormalizeOutcome::Completed(view) =
-        normalize(&package, ModelNormalizationLimits::UNLIMITED)
+        normalize(
+            &package,
+            ModelNormalizationLimits::UNLIMITED,
+            crate::check::test_exact::bounds(),
+            crate::check::test_exact::storage(),
+        )
     else {
         panic!("the abstract fixture normalizes");
     };
@@ -232,6 +237,8 @@ fn check_over(
         unit,
         models,
         Vec::new(),
+        crate::check::test_exact::bounds(),
+        crate::check::test_exact::storage(),
     )
     .unwrap_or_else(|refusal| panic!("{text}: the assembler refuses: {refusal:?}"))
     .with_unwritten_refinements()
@@ -1291,7 +1298,12 @@ fn account_model(
         },
         declared,
     );
-    let NormalizeOutcome::Completed(view) = normalize(&domain, ModelNormalizationLimits::UNLIMITED)
+    let NormalizeOutcome::Completed(view) = normalize(
+        &domain,
+        ModelNormalizationLimits::UNLIMITED,
+        crate::check::test_exact::bounds(),
+        crate::check::test_exact::storage(),
+    )
     else {
         panic!("the account model normalizes");
     };
@@ -2549,6 +2561,8 @@ fn check_written(text: &str) -> Result<SourceCheckedGraph, Vec<SemanticCheckRefu
         unit,
         vec![concrete_model(), abstract_model()],
         Vec::new(),
+        crate::check::test_exact::bounds(),
+        crate::check::test_exact::storage(),
     )
     .unwrap_or_else(|refusal| panic!("{text}: the assembler refuses: {refusal:?}"))
     .with_unwritten_refinements()

@@ -481,19 +481,24 @@ mod tests {
 
     use super::*;
 
-    /// The provenance of the history `Text` literal written `spelling`.
-    fn provenance(spelling: &str, text_type: TextType) -> TextProvenance {
+    /// The spelling the provenance of the history `Text` literal written
+    /// `spelling` keeps.
+    fn provenance(spelling: &str, text_type: TextType) -> String {
         let literal = StringLiteral::from_spelling(spelling).expect("a quoted text");
         let value = Checker::literal(
             &HistoryLiteralForm::Text(literal),
             &ValueType::Text(text_type),
             None,
+            crate::check::test_exact::exact(),
         )
         .expect("the literal is a value of its Text type");
         let Value::Text(text) = value else {
             panic!("a Text value, not {value:?}");
         };
-        text.payload().provenance().clone()
+        let TextProvenance::SourceLiteral(kept) = text.payload().provenance() else {
+            panic!("a source literal keeps its spelling");
+        };
+        kept.to_string()
     }
 
     /// FR-310-AC-4, FSpec TC-186 T06b: a history row's `Text` initial keeps
@@ -506,8 +511,8 @@ mod tests {
             let text_type = TextType::new(0, 8, profile).expect("a Text type");
             let raw = provenance("\"\u{e9}\"", text_type);
             let escaped = provenance("\"\\u00e9\"", text_type);
-            assert_eq!(raw, TextProvenance::SourceLiteral("\"\u{e9}\"".into()));
-            assert_eq!(escaped, TextProvenance::SourceLiteral("\"\\u00e9\"".into()));
+            assert_eq!(raw, "\"\u{e9}\"");
+            assert_eq!(escaped, "\"\\u00e9\"");
             assert_ne!(raw, escaped);
             assert_eq!(raw, provenance("\"\u{e9}\"", text_type));
         }
@@ -519,7 +524,7 @@ mod stack_safe_history_tests {
     use super::*;
     use crate::small_stack::on_small_stack;
     use filament_exact::Integer;
-    use fsl_forms::BuiltinType;
+    use fsl_forms::{BuiltinType, IntegerLiteral};
     use ix_trace_rs::trace;
 
     /// The old recursive `bounded`.
@@ -551,12 +556,15 @@ mod stack_safe_history_tests {
         }
     }
 
-    /// The old recursive `Checker::literal`.
+    /// The old recursive `Checker::literal`, over the same kernel
+    /// constructors.
     fn literal_recursive(
         literal: &HistoryLiteralForm,
         declared: &ValueType,
         written: Option<&TypeForm>,
-    ) -> Result<Value, RefinementCause> {
+    ) -> Result<Value, LiteralRefused> {
+        let exact = crate::check::test_exact::exact();
+        let (bounds, storage) = (exact.bounds(), exact.storage());
         match (literal, declared) {
             (HistoryLiteralForm::Exact(number), ValueType::Decimal(_))
                 if number.kind == ExactNumberKind::Decimal =>
@@ -566,7 +574,13 @@ mod stack_safe_history_tests {
                     .to_u64()
                     .and_then(|scale| u32::try_from(scale).ok())
                     .ok_or_else(mismatch)?;
-                Ok(Value::Decimal(Decimal::new(number.first.clone(), scale)))
+                let coefficient = number.first.to_integer(bounds, storage)?;
+                Ok(Value::Decimal(Decimal::from_coefficient(
+                    coefficient,
+                    scale,
+                    bounds,
+                    storage,
+                )?))
             }
             (HistoryLiteralForm::EnumMember(name), ValueType::Enum(shape)) => {
                 let (case, owner) = name.segments.split_last().ok_or_else(mismatch)?;
@@ -574,36 +588,46 @@ mod stack_safe_history_tests {
                     .and_then(enum_name)
                     .and_then(|written| written.segments.last());
                 if owner.last() != named {
-                    return Err(mismatch());
+                    return Err(mismatch().into());
                 }
                 let variant = shape
                     .variants()
                     .find(|variant| variant.case() == case)
                     .ok_or_else(mismatch)?;
-                let rank = shape.rank(variant).ok_or_else(mismatch)?;
-                Ok(Value::Enum(EnumMember::new(variant.clone(), rank)))
+                let rank = shape
+                    .checked_rank(variant, bounds, storage)?
+                    .ok_or_else(mismatch)?;
+                Ok(Value::Enum(EnumMember::construct(
+                    variant.clone(),
+                    rank,
+                    bounds,
+                    storage,
+                )?))
             }
             (HistoryLiteralForm::Integer(integer), ValueType::Int(_)) => {
-                Ok(Value::Integer(integer.clone()))
+                Ok(Value::Integer(integer.to_integer(bounds, storage)?))
             }
             (HistoryLiteralForm::Boolean(value), ValueType::Boolean) => Ok(Value::Boolean(*value)),
             (HistoryLiteralForm::None, ValueType::Option(payload)) => {
-                Ok(OptionValue::none((**payload).clone()))
+                let payload_type = payload.payload().checked_copy(bounds, storage)?;
+                completed(OptionValue::construct(payload_type, None, bounds, storage))
+                    .map_err(literal_stop)
             }
             (HistoryLiteralForm::Text(text), ValueType::Text(text_type)) => {
-                let payload = TextPayload::from_source_literal(text.text(), text.spelling());
-                let exec = crate::check::stage_exec::StageExec::roomy();
-                match admit_text(&payload, text_type, exec.bounds(), exec.storage()) {
-                    filament_exact::Outcome::Completed(text) => Ok(Value::Text(text)),
-                    _ => Err(mismatch()),
-                }
+                let payload =
+                    TextPayload::construct(text.text(), Some(text.spelling()), bounds, storage)?;
+                completed(admit_text(&payload, text_type, bounds, storage))
+                    .map(Value::Text)
+                    .map_err(literal_stop)
             }
             (HistoryLiteralForm::Exact(number), ValueType::Rational(_))
                 if number.kind == ExactNumberKind::Rational =>
             {
-                Rational::new(number.first.clone(), number.second.clone())
+                let numerator = number.first.to_integer(bounds, storage)?;
+                let denominator = number.second.to_integer(bounds, storage)?;
+                Rational::from_parts(&numerator, &denominator, bounds, storage)
                     .map(Value::Rational)
-                    .map_err(|_| mismatch())
+                    .map_err(literal_stop)
             }
             (literal, ValueType::Option(payload)) => {
                 let inner = literal_recursive(
@@ -611,21 +635,29 @@ mod stack_safe_history_tests {
                     payload,
                     written.and_then(|written| written.arguments.first()),
                 )?;
-                OptionValue::present((**payload).clone(), inner).map_err(|_| mismatch())
+                let payload_type = payload.checked_copy(bounds, storage)?;
+                completed(OptionValue::construct(
+                    payload_type,
+                    Some(inner),
+                    bounds,
+                    storage,
+                ))
+                .map_err(literal_stop)
             }
-            _ => Err(mismatch()),
+            _ => Err(mismatch().into()),
         }
     }
 
     fn int() -> ValueType {
         ValueType::Int(
-            filament_exact::IntegerInterval::new(Integer::from(0_i64), Integer::from(9_i64))
+            crate::check::test_exact::exact()
+                .interval(Integer::from(0_i64), Integer::from(9_i64))
                 .expect("ordered bounds"),
         )
     }
 
     fn options(leaf: ValueType, layers: usize) -> ValueType {
-        (0..layers).fold(leaf, |inner, _| ValueType::option(inner))
+        (0..layers).fold(leaf, |inner, _| crate::check::test_exact::option_of(inner))
     }
 
     #[trace("TC-902", "FR-356-AC-11")]
@@ -640,7 +672,7 @@ mod stack_safe_history_tests {
             ValueType::Uuid,
         ] {
             for layers in 0..8 {
-                let declared = options(leaf.clone(), layers);
+                let declared = options(crate::check::test_exact::copied(&leaf), layers);
                 assert_eq!(
                     history_value_type_is_bounded(&declared),
                     bounded_recursive(&declared),
@@ -670,15 +702,18 @@ mod stack_safe_history_tests {
     fn stack_safe_history_literal_matches_recursive() {
         let literals = [
             HistoryLiteralForm::Boolean(true),
-            HistoryLiteralForm::Integer(Integer::from(5_i64)),
+            HistoryLiteralForm::Integer(IntegerLiteral::parse("5").expect("an integer literal")),
             HistoryLiteralForm::None,
         ];
         let (mut accepted, mut refused) = (0, 0);
         for literal in &literals {
             for leaf in [ValueType::Boolean, int(), ValueType::String] {
                 for layers in 0..8 {
-                    let declared = options(leaf.clone(), layers);
-                    let new = format!("{:?}", Checker::literal(literal, &declared, None));
+                    let declared = options(crate::check::test_exact::copied(&leaf), layers);
+                    let new = format!(
+                        "{:?}",
+                        Checker::literal(literal, &declared, None, crate::check::test_exact::exact())
+                    );
                     let old = format!("{:?}", literal_recursive(literal, &declared, None));
                     assert_eq!(new, old, "{literal:?} {declared:?}");
                     if new.starts_with("Ok") {
@@ -706,26 +741,35 @@ mod stack_safe_history_tests {
     /// and rational literals, text, and enum members with the `written` form
     /// handed down one `Option` layer at a time, matched and mismatched.
     fn exact_text_and_enum_literals_match_recursive() -> (usize, usize) {
+        use crate::check::test_exact::{bounds, exact, node_key_of, storage};
         use filament_exact::{
-            DecimalType, EnumShape, IntegerInterval, NodeKey, PathSegment, RationalDomain,
-            RoundingMode, TextProfile, TextType, VariantId,
+            DecimalType, EnumShape, PathSegment, RationalDomain, RoundingMode, TextProfile,
+            TextType, VariantId,
         };
         use fsl_forms::{ExactNumberForm, StringLiteral};
 
         let interval = |low: i64, high: i64| {
-            IntegerInterval::new(Integer::from(low), Integer::from(high)).expect("ordered")
+            exact()
+                .interval(Integer::from(low), Integer::from(high))
+                .expect("ordered")
         };
-        let declaration =
-            NodeKey::new("p", vec![PathSegment::Text("Colour".to_owned())], 0).expect("a node key");
-        let shape = EnumShape::new(
+        let declaration = node_key_of("p", vec![PathSegment::Text("Colour".to_owned())], 0)
+            .expect("a node key");
+        let shape = EnumShape::construct(
             false,
-            ["Red", "Green"].map(|case| VariantId::new(declaration.clone(), case).expect("a case")),
-        );
-        let exact = |kind, first: i64, second: i64| {
+            ["Red", "Green"].map(|case| {
+                VariantId::construct(declaration.clone(), case.to_owned(), bounds(), storage())
+                    .expect("a case")
+            }).into(),
+            bounds(),
+            storage(),
+        )
+        .expect("an enum shape");
+        let number = |kind, first: i64, second: i64| {
             HistoryLiteralForm::Exact(ExactNumberForm {
                 kind,
-                first: Integer::from(first),
-                second: Integer::from(second),
+                first: IntegerLiteral::parse(&first.to_string()).expect("an integer literal"),
+                second: IntegerLiteral::parse(&second.to_string()).expect("an integer literal"),
                 span: SPAN,
             })
         };
@@ -734,11 +778,11 @@ mod stack_safe_history_tests {
         };
         let member = |name: &str| HistoryLiteralForm::EnumMember(NameForm::new(name, SPAN));
         let literals = [
-            exact(ExactNumberKind::Decimal, 5, 2),
-            exact(ExactNumberKind::Decimal, 5, i64::MAX),
-            exact(ExactNumberKind::Decimal, 5, -1),
-            exact(ExactNumberKind::Rational, 1, 2),
-            exact(ExactNumberKind::Rational, 1, 0),
+            number(ExactNumberKind::Decimal, 5, 2),
+            number(ExactNumberKind::Decimal, 5, i64::MAX),
+            number(ExactNumberKind::Decimal, 5, -1),
+            number(ExactNumberKind::Rational, 1, 2),
+            number(ExactNumberKind::Rational, 1, 0),
             text("\"abc\""),
             text("\"far too long a text\""),
             member("Colour::Red"),
@@ -751,17 +795,21 @@ mod stack_safe_history_tests {
         ];
         let declared_leaves = [
             ValueType::Decimal(
-                DecimalType::new(
+                DecimalType::from_bounds(
                     Integer::from(0_i64),
                     Integer::from(999_i64),
                     0,
                     3,
                     RoundingMode::default(),
+                    bounds(),
+                    storage(),
                 )
+                .expect("within the fixture limits")
                 .expect("a decimal type"),
             ),
             ValueType::Rational(
-                RationalDomain::new(interval(0, 9), interval(1, 4)).expect("a rational domain"),
+                RationalDomain::construct(interval(0, 9), interval(1, 4), bounds(), storage())
+                    .expect("a rational domain"),
             ),
             ValueType::Text(TextType::new(0, 8, TextProfile::UnicodeScalars).expect("a text type")),
             ValueType::Enum(shape),
@@ -772,7 +820,7 @@ mod stack_safe_history_tests {
         for literal in &literals {
             for leaf in &declared_leaves {
                 for layers in 0..4 {
-                    let declared = options(leaf.clone(), layers);
+                    let declared = options(crate::check::test_exact::copied(&leaf), layers);
                     for name in writtens {
                         // The form has as many layers as the type, one
                         // fewer, or none, so the hand-down runs out too.
@@ -780,7 +828,12 @@ mod stack_safe_history_tests {
                             let written = written_form(name, written_layers);
                             let new = format!(
                                 "{:?}",
-                                Checker::literal(literal, &declared, written.as_ref())
+                                Checker::literal(
+                                    literal,
+                                    &declared,
+                                    written.as_ref(),
+                                    exact(),
+                                )
                             );
                             let old = format!(
                                 "{:?}",
@@ -808,9 +861,25 @@ mod stack_safe_history_tests {
     fn stack_safe_history_literal_deep() {
         on_small_stack(|| {
             let declared = options(ValueType::Boolean, 20_000);
-            let value = Checker::literal(&HistoryLiteralForm::Boolean(true), &declared, None)
+            let value = Checker::literal(
+                &HistoryLiteralForm::Boolean(true),
+                &declared,
+                None,
+                crate::check::test_exact::exact(),
+            )
                 .expect("the literal is a value of the deep option");
-            let nodes = value.fold(|_, kids: &[usize]| 1 + kids.iter().sum::<usize>());
+            let mut nodes = 0;
+            let mut cursor = &value;
+            loop {
+                nodes += 1;
+                let Value::Option(option) = cursor else {
+                    break;
+                };
+                let Some(inner) = option.payload() else {
+                    break;
+                };
+                cursor = inner;
+            }
             assert_eq!(nodes, 20_001);
         });
     }
