@@ -413,6 +413,11 @@ pub trait PreparedEntries {
     /// each with its cause.
     fn unsupported(&self) -> &[(EntrySelection, UnsupportedEntry)];
 
+    /// Whether the prepared artifact retains this checked expression root.
+    fn supports_expression_root(&self, _root: &NodeKey) -> bool {
+        false
+    }
+
     /// Call the function `entry` with the contract of
     /// [`CheckedPackageEvaluation::call_supplied`] under the caller's existing
     /// supplied-value `run`, metered by the request's original `meter`
@@ -1063,16 +1068,7 @@ pub fn execute(
             },
             meter,
             cancel,
-        }),
-        ExecuteSelection::Clause { clause, input } => {
-            prepared.evaluate(
-                clause,
-                input,
-                &CallLimits { session: limits.session },
-                meter,
-                cancel,
-            )
-        }
+        ),
         ExecuteSelection::Expression {
             expression,
             arguments,

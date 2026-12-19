@@ -260,6 +260,11 @@ fn settle_model_item_inner(
         _ => None,
     };
     let mut preflight_report = None;
+    let call_limits = fsl_eval::execution::CallLimits {
+        session: fsl_eval::execution::resolved_session_limits(
+            request.subject.simulation.limits.evaluation_live_occurrences,
+        ),
+    };
     let checked = if let Some(execution) = execution {
         let requirements = crate::model_check::model_check_evaluation_requirement(&request);
         match requirements {
@@ -278,7 +283,7 @@ fn settle_model_item_inner(
                 let requirements = [requirement];
                 match crate::model_check::check_model_retaining_system_with_execution(
                     request,
-                    execution.context(cancel),
+                    execution.context(cancel, &call_limits),
                     &requirements,
                     stutter_closure,
                     &retained,

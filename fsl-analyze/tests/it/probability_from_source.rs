@@ -2338,6 +2338,8 @@ fn native_probability_reward_admission_preserves_accounting_stop() {
                 max_witnesses: 0,
                 symmetry: Vec::new(),
                 timed_sampling: fsl_replay::statistical::TimedSampling::default(),
+                audit_samples: Default::default(),
+                execution: None,
             },
             &Cancel::new(),
         );
@@ -2456,6 +2458,8 @@ fn native_probability_reward_admission_cancellation_keeps_its_cause() {
                     max_witnesses: 0,
                     symmetry: Vec::new(),
                     timed_sampling: fsl_replay::statistical::TimedSampling::default(),
+                    audit_samples: Default::default(),
+                    execution: None,
                 },
             )
         };
@@ -3066,6 +3070,8 @@ fn an_item_notes_each_witness_its_verdict_omits() {
             max_witnesses: 2,
             symmetry: Vec::new(),
             timed_sampling: fsl_replay::statistical::TimedSampling::default(),
+            audit_samples: Default::default(),
+            execution: None,
         },
         &Cancel::new(),
     )
@@ -3961,6 +3967,8 @@ fn on_each_statistical_cancellation_keeps_its_cause() {
         max_witnesses: 0,
         symmetry: Vec::new(),
         timed_sampling: fsl_replay::statistical::TimedSampling::default(),
+        audit_samples: Default::default(),
+        execution: None,
     };
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
@@ -4014,6 +4022,8 @@ fn on_each_statistical_evidence_builds_no_product() {
             max_witnesses: 0,
             symmetry: Vec::new(),
             timed_sampling: fsl_replay::statistical::TimedSampling::default(),
+            audit_samples: Default::default(),
+            execution: None,
         },
     );
     reset_product_construction_counts();

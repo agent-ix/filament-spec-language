@@ -247,6 +247,8 @@ pub(super) fn sampled(world: &World, claim: &str) -> Answer {
             max_witnesses: 1,
             symmetry: Vec::new(),
             timed_sampling: TimedSampling::default(),
+            audit_samples: Default::default(),
+            execution: None,
         },
         &Cancel::new(),
     );

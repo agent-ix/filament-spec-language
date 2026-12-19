@@ -2618,7 +2618,8 @@ mod tests {
                             engine,
                             Some(&claim),
                             None,
-                            &mut output_owner
+                            &mut output_owner,
+                            None,
                         ),
                         Ok(super::super::EngineReport::Refused(
                             super::super::Refusal::RequiresBound

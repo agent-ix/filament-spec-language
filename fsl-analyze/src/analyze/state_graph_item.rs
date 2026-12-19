@@ -256,6 +256,9 @@ fn run_with_accounting(
         deadlock_freedom: false,
         max_depth: form.max_depth,
         limits: model_limits,
+        session_limits: fsl_eval::execution::resolved_session_limits(
+            read.limits.subject.evaluation_live_occurrences,
+        ),
         workers: 1,
         seed: form.seed,
         retained: Some(&retained),
@@ -284,6 +287,9 @@ fn run_with_accounting(
     let clocks = request.temporal_clock_selections.clone();
     let limits = request.limits;
     let state_constraint = request.reductions.constraint.is_some();
+    let call_limits = fsl_eval::execution::CallLimits {
+        session: request.session_limits,
+    };
     let (run, system) = if let Some(execution) = execution {
         let requirement = match crate::model_check::state_graph_evaluation_requirement(&request) {
             Ok(requirement) => requirement,
@@ -296,7 +302,7 @@ fn run_with_accounting(
         let planned = match crate::model_check::check_state_graph_with_execution(
             request,
             owner,
-            execution.context(cancel),
+            execution.context(cancel, &call_limits),
             &requirements,
             Some(accounting),
         ) {

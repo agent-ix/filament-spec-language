@@ -844,6 +844,8 @@ fn service_request<'w>(
         max_witnesses: 3,
         symmetry: Vec::new(),
         timed_sampling: fsl_replay::statistical::TimedSampling::default(),
+        audit_samples: Default::default(),
+        execution: None,
     }
 }
 

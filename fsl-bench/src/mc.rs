@@ -302,10 +302,7 @@ fn run_state_graph_subject(
     );
     let run = check_state_graph(
         StateGraphRequest {
-            session_limits: fsl_eval::execution::SessionLimits {
-                live_occurrences: 1_048_576,
-                held: 0,
-            },
+            session_limits: fsl_eval::execution::resolved_session_limits(1_048_576),
             subject,
             temporal_clock_selections: Vec::new(),
             items: vec![StateGraphItem::new(claim)],

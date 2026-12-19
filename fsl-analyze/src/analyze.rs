@@ -748,8 +748,6 @@ pub struct ExecutionOptions<'a> {
     pub backends: fsl_eval::execution::SuppliedBackends<'a>,
     /// Compile bounds applied during backend preparation.
     pub prepare_limits: fsl_eval::execution::PrepareLimits,
-    /// The session bound applied to each selected evaluator invocation.
-    pub call_limits: fsl_eval::execution::CallLimits,
     pub(crate) provenance: std::sync::Arc<
         std::sync::Mutex<std::collections::BTreeMap<RequestIndex, ExecutionProvenance>>,
     >,
@@ -765,13 +763,11 @@ impl<'a> ExecutionOptions<'a> {
         >,
         backends: fsl_eval::execution::SuppliedBackends<'a>,
         prepare_limits: fsl_eval::execution::PrepareLimits,
-        call_limits: fsl_eval::execution::CallLimits,
     ) -> Self {
         Self {
             plans,
             backends,
             prepare_limits,
-            call_limits,
             provenance: std::sync::Arc::default(),
         }
     }
@@ -780,6 +776,7 @@ impl<'a> ExecutionOptions<'a> {
     pub(crate) fn context<'b>(
         &'b self,
         cancel: &'b filament_exact::Cancel,
+        call_limits: &'b fsl_eval::execution::CallLimits,
     ) -> fsl_engine_kernel::execution_plan::PlanExecutionContext<
         'b,
         filament_eval::ExecutionBackendChoice,
@@ -788,7 +785,7 @@ impl<'a> ExecutionOptions<'a> {
             request: self.plans,
             backends: &self.backends,
             prepare_limits: &self.prepare_limits,
-            call_limits: &self.call_limits,
+            call_limits,
             cancel,
         }
     }

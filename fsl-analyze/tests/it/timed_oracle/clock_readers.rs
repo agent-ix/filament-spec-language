@@ -395,6 +395,8 @@ pub(super) fn settle<'c>(
             max_witnesses: 1,
             symmetry: Vec::new(),
             timed_sampling: TimedSampling::default(),
+            audit_samples: Default::default(),
+            execution: None,
         },
         &Cancel::new(),
     )
