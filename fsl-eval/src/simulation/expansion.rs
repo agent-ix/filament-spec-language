@@ -3,7 +3,7 @@
 //! records from it (FR-101).
 
 use crate::simulation::key::StateKey;
-use filament_exact::LimitKind;
+use filament_exact::{LimitKind, StorageClass};
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::catalog::Category;
 use fsl_foundation::diagnostic::category_of;
@@ -67,8 +67,10 @@ impl ExpansionStop {
 /// `resource_exhausted`/`insufficient-next-charge` ran out of.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum ExpansionLimit {
-    /// A clause evaluation exhausted the evaluation meter.
-    EvaluationMeter(LimitKind),
+    /// A clause evaluation was refused by a value limit.
+    ValueLimit(LimitKind),
+    /// A clause evaluation exhausted a live storage bound.
+    Storage(StorageClass),
     /// The expansion reached `max_candidates`.
     MaxCandidates,
 }
@@ -78,9 +80,21 @@ impl ExpansionLimit {
     #[must_use]
     pub fn limit_name(self) -> &'static str {
         match self {
-            Self::EvaluationMeter(kind) => kind.as_str(),
+            Self::ValueLimit(kind) => kind.as_str(),
+            Self::Storage(class) => storage_limit_name(class),
             Self::MaxCandidates => "max_candidates",
         }
+    }
+}
+
+/// The `storage.*` setting a stop at the live byte bound of `class` names.
+const fn storage_limit_name(class: StorageClass) -> &'static str {
+    match class {
+        StorageClass::Workspace => "storage.workspace_bytes",
+        StorageClass::Builder => "storage.builder_bytes",
+        StorageClass::Pending => "storage.pending_bytes",
+        StorageClass::Retained => "storage.retained_bytes",
+        StorageClass::Cache => "storage.cache_bytes",
     }
 }
 

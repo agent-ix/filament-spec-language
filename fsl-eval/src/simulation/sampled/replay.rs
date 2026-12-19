@@ -14,12 +14,13 @@
 //! FSL FR-1051).
 
 use filament_checked::model::task::Workload;
-use filament_exact::{Cancel, Identifier, Integer, Rational, Value};
+use filament_exact::{Identifier, Integer, Rational, Value};
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::selection::DefinitionRef;
 use ix_trace_rs::implements;
 
 use super::{Draw, DrawValue, SampleStop, SampledPosition, SampledStep, StepAt};
+use crate::context::EvalContext;
 use crate::simulation::choice::{weighted_choice_counted, ChoicePoint, WeightsRefusal};
 use crate::simulation::key::StateKey;
 use crate::simulation::model::probabilistic::{order_key, same_value, same_values, sorted_by_key};
@@ -458,9 +459,10 @@ fn outside_support(system: &ModelSystem<'_>, steps: &[SampledStep]) -> Option<(u
 pub(crate) fn enabled_actions(
     system: &ModelSystem<'_>,
     state: &ModelSimState,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Vec<Action>, SampleStop> {
     system
-        .enabled_actions(state)?
+        .enabled_actions(state, ctx)?
         .map_err(|undecided| match undecided.undefined {
             Some(contract) => SampleStop::UndefinedContract(contract),
             None => SampleStop::UndecidedSuccessor,
@@ -475,10 +477,11 @@ fn replay_step(
     state: &ModelSimState,
     at: StepAt,
     recorded: &SampledStep,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ModelSimState, Departs> {
     let step = at.step;
     let key = system.canonical_state_key(state).map_err(|_| broken())?;
-    let actions = enabled_actions(system, state)?;
+    let actions = enabled_actions(system, state, ctx)?;
     let differs = || Departs::Parity(SampledDisagreement::Step { step });
     if actions.is_empty() {
         // A terminal state takes the stutter step (ADR-018 SM-4).
@@ -536,7 +539,7 @@ pub fn replay_record(
     sampler: &DefinitionRef,
     seed: u64,
     record: SampledRecord<'_>,
-    cancel: &Cancel,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<SampledReplay, SampledReplayRefusal> {
     if !is_pinned_sampler(sampler) {
         return Err(SampleStop::GeneratorMismatch {
@@ -556,7 +559,7 @@ pub fn replay_record(
     let mut state = start.clone();
     let mut positions = vec![position(start.clone())?];
     for (step, recorded) in (0_u64..).zip(record.steps) {
-        if let Some(cause) = cancel.cause() {
+        if let Some(cause) = ctx.bounds().cancel().cause() {
             return Err(SampleStop::Cancelled(cause).into());
         }
         let at = StepAt {
@@ -564,7 +567,7 @@ pub fn replay_record(
             trace: record.trace,
             step,
         };
-        state = match replay_step(system, workload, &state, at, recorded) {
+        state = match replay_step(system, workload, &state, at, recorded, &mut *ctx) {
             Ok(post) => {
                 positions.push(position(post.clone())?);
                 post
@@ -591,7 +594,7 @@ pub fn replay_record(
 
 #[cfg(test)]
 mod tests {
-    use filament_exact::{Cancel, Integer, Rational, Value};
+    use filament_exact::{Integer, Rational, Value};
     use filament_semantic_value::selection::DefinitionRef;
     use ix_trace_rs::trace;
 
@@ -622,16 +625,18 @@ mod tests {
     fn sample_with(world: &World, seed: u64) -> SampledBehaviour {
         let system = world.system();
         let start = initial(&system);
-        sample_probabilistic(
-            &system,
-            world.workload("Steady"),
-            &start,
-            &sampler(),
-            seed,
-            12,
-            11,
-            &Cancel::new(),
-        )
+        crate::simulation::test_route::with_ctx(|ctx| {
+            sample_probabilistic(
+                &system,
+                world.workload("Steady"),
+                &start,
+                &sampler(),
+                seed,
+                12,
+                11,
+                ctx,
+            )
+        })
         .expect("Service samples")
     }
 
@@ -643,19 +648,21 @@ mod tests {
     ) -> Result<SampledReplay, SampledReplayRefusal> {
         let system = world.system();
         let start = initial(&system);
-        replay_record(
-            &system,
-            world.workload("Steady"),
-            &start,
-            &sampler(),
-            seed,
-            SampledRecord {
-                trace: 12,
-                steps,
-                path_probability,
-            },
-            &Cancel::new(),
-        )
+        crate::simulation::test_route::with_ctx(|ctx| {
+            replay_record(
+                &system,
+                world.workload("Steady"),
+                &start,
+                &sampler(),
+                seed,
+                SampledRecord {
+                    trace: 12,
+                    steps,
+                    path_probability,
+                },
+                ctx,
+            )
+        })
     }
 
     /// FR-193 "Replay" over ADR-024 §7.2's `Service`: a recorded behaviour

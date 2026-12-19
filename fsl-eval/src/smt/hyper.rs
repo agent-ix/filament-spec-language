@@ -22,10 +22,11 @@ use filament_checked::model::observation::Observation;
 use filament_checked::model::temporal::{
     CheckedFormula, FormulaNode, FormulaNodeId, UnaryTemporal,
 };
-use filament_exact::{Integer, Meter};
+use filament_exact::Integer;
 use filament_semantic_value::location::ExpressionOwner as Origin;
 use filament_semantic_value::model_transition::ModelTransition;
 
+use crate::context::EvalContext;
 use crate::hyper::{CheckedStepMatch, MatchReading, ParameterBinding, StepLabel, StepMatch};
 use crate::model_subject::ModelSubject;
 use crate::simulation::model::{ModelSystem, SymbolicSubject};
@@ -44,7 +45,7 @@ const FAULT: fn(&'static str) -> SmtEncodingRefusal = SmtEncodingRefusal::fault;
 
 /// What the script of one hyper query is encoded from: the request of
 /// `encode_hyper_query` after its identity checks, and the query kind.
-pub struct HyperScriptRequest<'r, 'a> {
+pub struct HyperScriptRequest<'r, 'a, 'b> {
     /// The checked hyper clause, HP-2.
     pub clause: &'r CheckedHyperClause,
     /// One subject per alias, in `clause.aliases()` order, over one checked
@@ -53,8 +54,8 @@ pub struct HyperScriptRequest<'r, 'a> {
     /// One `(parameter, key)` pair per object parameter, in parameter order,
     /// each key an instance of its parameter.
     pub instance: &'r [(String, String)],
-    /// The budget `μ_U` is evaluated against.
-    pub meter: &'r mut Meter,
+    /// The execution context `μ_U` is evaluated under.
+    pub ctx: &'r mut EvalContext<'b>,
     /// The encoding limits.
     pub encoding: SmtEncodingLimits,
     /// The query kind.
@@ -85,13 +86,13 @@ struct Joint {
 /// [`SmtEncodingRefusal`], with the code of FR-315's table, naming the
 /// construct and its locus; no script is written.
 pub fn encode_hyper_script(
-    request: HyperScriptRequest<'_, '_>,
+    request: HyperScriptRequest<'_, '_, '_>,
 ) -> Result<Vec<u8>, SmtEncodingRefusal> {
     let HyperScriptRequest {
         clause,
         subjects,
         instance,
-        meter,
+        ctx,
         encoding,
         kind,
     } = request;
@@ -327,7 +328,7 @@ pub fn encode_hyper_script(
                     }
                 })
                 .collect();
-            matcher.universal(&bindings, &labels, meter)
+            matcher.universal(&bindings, &labels, ctx)
         };
         match reading {
             Ok(MatchReading::Holds) => kept.push(Joint {
@@ -350,7 +351,7 @@ pub fn encode_hyper_script(
             }) => return Err(SmtEncodingRefusal::Allocation { requested }),
             Ok(MatchReading::Refused { conjunct, .. }) => return Err(refused(conjunct, &digits)),
             Ok(MatchReading::Fault(internal)) => return Err(SmtEncodingRefusal::Fault(internal)),
-            Err(incomplete) => return Err(refused(incomplete.conjunct, &digits)),
+            Err(stopped) => return Err(refused(stopped.conjunct, &digits)),
         }
         // The first variable varies slowest.
         let mut position = variables;

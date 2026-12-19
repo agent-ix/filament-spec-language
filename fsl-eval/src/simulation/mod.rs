@@ -38,6 +38,8 @@ mod sampled;
 #[cfg(test)]
 pub(crate) use sampled::world as test_world;
 mod subject;
+#[cfg(test)]
+pub(crate) mod test_route;
 mod trace;
 
 pub use choice::{weighted_choice, ChoicePoint, TotalAboveDrawRange, Weights, WeightsRefusal};

@@ -1,66 +1,177 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Native policy histories retained under the original scalar session.
+//! Native policy histories retained under the route's execution context.
+//!
+//! Each operation admits its own growth and exact arithmetic against the
+//! context's bounds and builder storage; none creates a context.
+
+use std::cmp::Ordering;
 
 use filament_exact::{
-    Cancel, Charge, ChargePoint, Integer, IntegerDecimalBudget, LimitKind, Meter, Rational,
-    Reservation, ReservationDenied,
+    divide, evaluate_integer_arithmetic, evaluate_rational_arithmetic, order_numbers,
+    DivisionMember, DivisionProfile, Integer, IntegerArithmetic, IntegerDomain, OrderedOperands,
+    OrderingOperator, Outcome, Rational, RationalArithmetic,
 };
 use fsl_eval_kernel::policy_budget::Budget;
 
 use ix_trace_rs::implements;
 
 use super::PolicyStateError;
-use crate::simulation::model::{ModelKeyBudget, ModelKeyError, ModelSimState, ModelSystem};
+use crate::context::EvalContext;
+use crate::simulation::model::{ModelKeyError, ModelSimState, ModelSystem};
+use crate::value::stop::{admit_occurrences, into_stop};
 
-/// Grow policy or expression-frame storage on the original scalar session.
-/// The shared primitive retains actual accounting, cancellation and physical
-/// allocation errors for each independent plan owner.
+/// The policy ledger over the context's bounds and builder storage.
+fn ledger<'c>(ctx: &'c EvalContext<'_>) -> Budget<'c, PolicyStateError> {
+    Budget::new(ctx.bounds(), ctx.builder())
+}
+
+/// The completed value of a kernel operation, or its stop as the policy error.
+fn complete<T>(outcome: Outcome<T>) -> Result<T, PolicyStateError> {
+    into_stop(outcome).map_err(PolicyStateError::from)
+}
+
+fn rational_operation(
+    ctx: &EvalContext<'_>,
+    operation: RationalArithmetic<'_>,
+) -> Result<Rational, PolicyStateError> {
+    complete(evaluate_rational_arithmetic(
+        operation,
+        None,
+        ctx.bounds(),
+        ctx.builder(),
+    ))
+}
+
+fn integer_operation(
+    ctx: &EvalContext<'_>,
+    operation: IntegerArithmetic<'_>,
+) -> Result<Integer, PolicyStateError> {
+    complete(evaluate_integer_arithmetic(
+        operation,
+        None,
+        ctx.bounds(),
+        ctx.builder(),
+    ))
+}
+
+fn holds(
+    ctx: &EvalContext<'_>,
+    operator: OrderingOperator,
+    left: &Rational,
+    right: &Rational,
+) -> Result<bool, PolicyStateError> {
+    complete(order_numbers(
+        operator,
+        OrderedOperands::Rationals(left, right),
+        ctx.bounds(),
+        ctx.builder(),
+    ))
+}
+
+/// The order of two exact rationals, through the kernel's bounded comparison.
+fn rational_order(
+    ctx: &EvalContext<'_>,
+    left: &Rational,
+    right: &Rational,
+) -> Result<Ordering, PolicyStateError> {
+    if holds(ctx, OrderingOperator::Less, left, right)? {
+        Ok(Ordering::Less)
+    } else if holds(ctx, OrderingOperator::Greater, left, right)? {
+        Ok(Ordering::Greater)
+    } else {
+        Ok(Ordering::Equal)
+    }
+}
+
+/// The rational `numerator / denominator`, reduced.
+fn rational_of(
+    ctx: &EvalContext<'_>,
+    numerator: &Integer,
+    denominator: &Integer,
+) -> Result<Rational, PolicyStateError> {
+    if denominator.is_zero() {
+        return Err(PolicyStateError::Invalid);
+    }
+    Ok(Rational::from_parts(
+        numerator,
+        denominator,
+        ctx.bounds(),
+        ctx.builder(),
+    )?)
+}
+
+fn rational_zero(ctx: &EvalContext<'_>) -> Result<Rational, PolicyStateError> {
+    rational_of(ctx, &Integer::zero(), &Integer::one())
+}
+
+fn floor_member(
+    ctx: &EvalContext<'_>,
+    member: DivisionMember,
+    dividend: &Integer,
+    divisor: &Integer,
+) -> Result<Integer, PolicyStateError> {
+    complete(divide(
+        DivisionProfile::Floor,
+        member,
+        dividend,
+        divisor,
+        &IntegerDomain::Mathematical,
+        ctx.bounds(),
+        ctx.builder(),
+    ))
+}
+
+/// The greatest common divisor of two non-negative integers, by Euclid's
+/// algorithm over the kernel's bounded division.
+fn gcd(
+    ctx: &EvalContext<'_>,
+    left: &Integer,
+    right: &Integer,
+) -> Result<Integer, PolicyStateError> {
+    let mut larger = left.checked_copy(ctx.bounds(), ctx.builder())?;
+    let mut smaller = right.checked_copy(ctx.bounds(), ctx.builder())?;
+    while !smaller.is_zero() {
+        let remainder = floor_member(ctx, DivisionMember::Remainder, &larger, &smaller)?;
+        larger = smaller;
+        smaller = remainder;
+    }
+    Ok(larger)
+}
+
+/// Run a native model operation over the context's bounds and builder storage.
+fn native<T>(
+    ctx: &EvalContext<'_>,
+    operation: impl FnOnce(
+        &filament_exact::Bounds,
+        &filament_exact::StorageBudget,
+    ) -> Result<T, ModelKeyError>,
+) -> Result<T, PolicyStateError> {
+    operation(ctx.bounds(), ctx.builder()).map_err(PolicyStateError::NativeKey)
+}
+
+/// Grow policy or expression-frame storage under the context's builder owner.
 ///
 /// # Errors
-/// The original caller stop or native allocation failure.
+/// The kernel stop or native allocation failure.
 #[implements("FR-1011-AC-2", "FR-1012-AC-19")]
 pub fn grow_policy_storage<T>(
     values: &mut Vec<T>,
     extra: usize,
-    meter: &mut Meter,
+    ctx: &EvalContext<'_>,
 ) -> Result<(), PolicyStateError> {
-    Budget::new(meter).growth(values, extra)
+    ledger(ctx).growth(values, extra)
 }
 
-/// Copy an actual timed delay under the original plan session.
+/// Copy an actual timed delay under the plan's execution context.
 ///
 /// # Errors
-/// The original accounting, cancellation or native copy refusal.
+/// The kernel stop or native copy refusal.
 #[implements("FR-1012-AC-20", "FR-1012-AC-19")]
 pub fn copy_policy_delay(
-    system: &ModelSystem<'_>,
     delay: &Rational,
-    meter: &mut Meter,
+    ctx: &EvalContext<'_>,
 ) -> Result<Rational, PolicyStateError> {
-    let cancel = cancellation(system, meter);
-    let budget = Budget::new(meter);
-    native(&budget, |admission| {
-        system.clone_rational_with_budget(delay, system.identity_limits(), admission, &cancel)
-    })
-}
-
-/// Apply existing Exact numeric work and storage events to the current
-/// policy's scalar allowance, preserving the first native refusal.
-///
-/// # Errors
-/// The exact numeric allocation, capacity or original scalar stop.
-#[implements("FR-1012-AC-19", "FSpec-FR-808-AC-2")]
-pub fn policy_number<T>(
-    system: &ModelSystem<'_>,
-    calculate: impl FnOnce(&mut dyn FnMut(
-        filament_exact::ValueFundingRequest,
-    ) -> Result<(), PolicyStateError>) -> Result<T, filament_exact::ValueFundingError<PolicyStateError>>,
-) -> Result<T, PolicyStateError> {
-    let mut meter = system.evaluation_meter();
-    let cancel = cancellation(system, &meter);
-    let budget = Budget::new(&mut meter);
-    calculate(&mut |event| stamp_funding(&budget, &cancel, event))
-        .map_err(stamp_native_failure)
+    Ok(delay.checked_copy(ctx.bounds(), ctx.builder())?)
 }
 
 /// Keep a scheduled action only if the finite positive draw support is whole.
@@ -68,30 +179,30 @@ pub fn policy_number<T>(
 /// must make the action unavailable, even if other draws completed.
 ///
 /// # Errors
-/// The original allocation, work, numeric or cancellation refusal.
+/// The kernel stop, allocation, numeric or cancellation refusal.
 #[implements("FSpec-FR-809-AC-1", "FSpec-FR-809-AC-2")]
 pub fn retain_complete_plan_actions(
-    system: &ModelSystem<'_>,
+    ctx: &EvalContext<'_>,
     mut actions: Vec<crate::simulation::model::Action>,
 ) -> Result<Vec<crate::simulation::model::Action>, PolicyStateError> {
-    let one = Rational::from_integer(Integer::one());
+    let one = rational_of(ctx, &Integer::one(), &Integer::one())?;
     let mut retained = 0;
     for index in 0..actions.len() {
         let action = &mut actions[index];
-        fund_plan_matrix(system, |admission, _| {
-            admission.work(u64::try_from(action.draws.len()).unwrap_or(u64::MAX))
-        })??;
+        admit_occurrences(ctx.bounds(), u64::try_from(action.draws.len())?)?;
         action.draws.retain(|draw| !draw.probability.is_zero());
-        let whole = policy_number(system, |mut fund| {
-            let mut total = Rational::from_integer(Integer::zero());
-            for draw in &action.draws {
-                if draw.successors.is_empty() {
-                    return Ok(false);
-                }
-                total = total.add_with_funding(&draw.probability, &mut fund)?;
+        let mut whole = true;
+        let mut total = rational_zero(ctx)?;
+        for draw in &action.draws {
+            if draw.successors.is_empty() {
+                whole = false;
+                break;
             }
-            total.same_with_funding(&one, &mut fund)
-        })?;
+            total = rational_operation(ctx, RationalArithmetic::Add(&total, &draw.probability))?;
+        }
+        if whole {
+            whole = rational_order(ctx, &total, &one)?.is_eq();
+        }
         if whole {
             actions.swap(index, retained);
             retained += 1;
@@ -104,191 +215,115 @@ pub fn retain_complete_plan_actions(
 /// Copy an exact integer factor into its rational representation.
 ///
 /// # Errors
-/// The original scalar or native copy stop.
+/// The kernel stop or native copy stop.
 #[implements("FR-1012-AC-19", "FSpec-FR-808-AC-2")]
 pub fn copy_policy_integer(
-    system: &ModelSystem<'_>,
+    ctx: &EvalContext<'_>,
     value: &Integer,
 ) -> Result<Rational, PolicyStateError> {
-    let copied = fund_plan_matrix(system, |admission, _| {
-        admission.integer(value)?;
-        value.add_reserved(&Integer::zero(), admission)
-    })?;
-    copied.map(Rational::from_integer).map_err(|original| match original {
-        filament_exact::IntegerReserveError::Denied => PolicyStateError::Invalid,
-        filament_exact::IntegerReserveError::Allocation { requested } => {
-            PolicyStateError::NativeCopy(filament_exact::IdentityCopyError::Allocation {
-                requested,
-            })
-        }
-    })
+    rational_of(ctx, value, &Integer::one())
 }
 
 /// Read an integral matrix coordinate in the caller's physical time unit.
 ///
 /// # Errors
-/// The original scalar work or storage refusal.
+/// The kernel value-limit or storage stop, or a zero scale.
 #[implements("FR-1012-AC-19", "FSpec-FR-808-AC-2")]
 pub fn plan_clock_ratio(
-    system: &ModelSystem<'_>,
+    ctx: &EvalContext<'_>,
     coordinate: &Integer,
     scale: &Integer,
 ) -> Result<Rational, PolicyStateError> {
-    use filament_exact::{IntegerReserveError, RationalReserveError};
-    let result = fund_plan_matrix(system, |admission, _| {
-        let unwind = |ReservationDenied| IntegerReserveError::Denied;
-        admission.integer(coordinate).map_err(unwind)?;
-        admission.integer(scale).map_err(unwind)?;
-        Rational::new_reserved(coordinate, scale, admission)
-    })?;
-    result.map_err(|failure| match failure {
-        RationalReserveError::Reserve(IntegerReserveError::Allocation { requested }) => {
-            PolicyStateError::NativeCopy(filament_exact::IdentityCopyError::Allocation { requested })
-        }
-        RationalReserveError::Reserve(IntegerReserveError::Denied)
-        | RationalReserveError::ZeroDenominator(_) => PolicyStateError::Invalid,
-    })
+    rational_of(ctx, coordinate, scale)
 }
 
-/// Subtract exact time magnitudes on the original plan evaluation session.
+/// Subtract exact time magnitudes under the plan's execution context.
 ///
 /// # Errors
-/// Original accounting, cancellation or native numeric storage failure.
+/// The kernel value-limit, cancellation or storage stop.
 #[implements("FR-1012-AC-19", "FSpec-FR-808-AC-1")]
 pub(crate) fn subtract_policy_times(
-    system: &ModelSystem<'_>,
+    ctx: &EvalContext<'_>,
     left: &Rational,
     right: &Rational,
 ) -> Result<Rational, PolicyStateError> {
-    let mut meter = system.evaluation_meter();
-    let cancel = cancellation(system, &meter);
-    let budget = Budget::new(&mut meter);
-    left.sub_with_funding(right, &mut |event| stamp_funding(&budget, &cancel, event))
-        .map_err(stamp_native_failure)
-}
-
-/// Lend the original plan session to a producer or checker timestamp matrix.
-/// The loan acquires the ledger only for each primitive admission.
-///
-/// # Errors
-/// The original native denial is retained before the matrix's unwind result.
-pub fn fund_plan_matrix<T, E>(
-    system: &ModelSystem<'_>,
-    apply: impl FnOnce(&mut dyn ModelKeyBudget, &Cancel) -> Result<T, E>,
-) -> Result<Result<T, E>, PolicyStateError> {
-    let stopped = std::cell::RefCell::new(None);
-    let mut admission = SystemAdmission::new(system, &stopped)?;
-    let cancel = {
-        let meter = system.evaluation_meter();
-        cancellation(system, &meter)
-    };
-    let result = apply(&mut admission, &cancel);
-    if let Some(original) = stopped.take() {
-        return Err(original);
-    }
-    Ok(result)
+    rational_operation(ctx, RationalArithmetic::Subtract(left, right))
 }
 
 /// The exact integral coordinate of a rational comparison in the original
 /// model/policy scale. Idle timestamps retain a common physical cut index.
 ///
 /// # Errors
-/// Original scalar admission or a comparison missing from the admitted scale.
+/// The kernel stop or a comparison missing from the admitted scale.
 pub fn plan_clock_bound(
-    system: &ModelSystem<'_>,
+    ctx: &EvalContext<'_>,
     scale: &Integer,
     cut: usize,
     position: usize,
     start: usize,
     bound: &Rational,
 ) -> Result<(usize, usize, Integer), PolicyStateError> {
-    let value = fund_plan_matrix(system, |admission, cancel| {
-        let value = scaled_clock_integer(admission, cancel, scale, bound)?;
-        if position <= cut && start <= cut {
-            return Ok::<_, PolicyStateError>(value);
-        }
-        let time = Integer::from(position.saturating_sub(cut) as u64);
-        let origin = Integer::from(start.saturating_sub(cut) as u64);
-        let difference = time.sub_reserved(&origin, admission)
-            .map_err(integer_operation_error)?;
-        let adjustment = difference.mul_reserved(scale, admission)
-            .map_err(integer_operation_error)?;
-        let value = value.sub_reserved(&adjustment, admission)
-            .map_err(integer_operation_error)?;
-        admission.integer(&value)?;
-        Ok(value)
-    })??;
+    let value = scaled_clock_integer(ctx, scale, bound)?;
+    if position <= cut && start <= cut {
+        return Ok((position.min(cut), start.min(cut), value));
+    }
+    let time = Integer::from(position.saturating_sub(cut) as u64);
+    let origin = Integer::from(start.saturating_sub(cut) as u64);
+    let difference = integer_operation(ctx, IntegerArithmetic::Subtract(&time, &origin))?;
+    let adjustment = integer_operation(ctx, IntegerArithmetic::Multiply(&difference, scale))?;
+    let value = integer_operation(ctx, IntegerArithmetic::Subtract(&value, &adjustment))?;
     Ok((position.min(cut), start.min(cut), value))
 }
 
 fn scaled_clock_integer(
-    admission: &mut dyn ModelKeyBudget,
-    cancel: &Cancel,
+    ctx: &EvalContext<'_>,
     scale: &Integer,
     bound: &Rational,
 ) -> Result<Integer, PolicyStateError> {
-    cancel.poll();
-    if let Some(cause) = cancel.tripped() {
-        return Err(PolicyStateError::Cancelled(cause));
-    }
-    let Some(denominator) = filament_exact::NonZeroInteger::try_from(bound.denominator()).ok()
-    else {
+    ctx.bounds().poll()?;
+    if bound.denominator().is_zero() {
         return Err(PolicyStateError::Invalid);
-    };
-    admission.integer(scale)?;
-    admission.integer(bound.numerator())?;
-    admission.integer(bound.denominator())?;
-    let (factor, remainder) = scale.div_mod_floor_reserved(denominator, admission)
-        .map_err(integer_operation_error)?;
+    }
+    let remainder = floor_member(ctx, DivisionMember::Remainder, scale, bound.denominator())?;
     if !remainder.is_zero() {
         return Err(PolicyStateError::Invalid);
     }
-    let value = bound.numerator().mul_reserved(&factor, admission)
-        .map_err(integer_operation_error)?;
-    admission.integer(&value)?;
-    Ok(value)
+    let factor = floor_member(ctx, DivisionMember::Quotient, scale, bound.denominator())?;
+    integer_operation(ctx, IntegerArithmetic::Multiply(bound.numerator(), &factor))
 }
 
-/// Read the original tick operation and exact period on the plan session.
+/// Read the original tick operation and exact period under the plan's context.
 /// Dense-time and non-tick operations retain their native zero increment.
 ///
 /// # Errors
-/// Original scalar/native accounting, cancellation or allocation failure.
+/// The kernel stop, cancellation or native allocation failure.
 #[implements("FR-1011-AC-2", "FR-1012-AC-19", "FSpec-FR-808-AC-1")]
 pub fn policy_tick_duration(
     timed: &crate::simulation::model::TimedSystem<'_, '_>,
     operation: &str,
-    meter: &mut Meter,
+    ctx: &EvalContext<'_>,
 ) -> Result<Rational, PolicyStateError> {
-    let cancel = cancellation(timed.system(), meter);
-    let budget = Budget::new(meter);
-    native(&budget, |admission| {
-        timed.tick_of_with_budget(
-            operation,
-            timed.system().identity_limits(),
-            admission,
-            &cancel,
-        )
+    native(ctx, |bounds, storage| {
+        timed.tick_of_with_budget(operation, timed.system().identity_limits(), bounds, storage)
     })
 }
 
 /// Retain the original discrete history without copying shared populations.
 ///
 /// # Errors
-/// Original session accounting, cancellation or native copy refusal.
+/// The kernel stop, cancellation or native copy refusal.
 #[implements("FR-1011-AC-2", "FR-1012-AC-19")]
 pub fn copy_policy_trace(
     system: &ModelSystem<'_>,
     states: &[ModelSimState],
-    meter: &mut Meter,
+    ctx: &EvalContext<'_>,
 ) -> Result<Vec<ModelSimState>, PolicyStateError> {
-    let cancel = cancellation(system, meter);
-    let budget = Budget::new(meter);
+    let budget = ledger(ctx);
     let mut copied = Vec::new();
     budget.growth(&mut copied, states.len())?;
     for state in states {
-        copied.push(native(&budget, |admission| {
-            system.clone_state_with_budget(state, system.identity_limits(), admission, &cancel)
+        copied.push(native(ctx, |bounds, storage| {
+            system.clone_state_with_budget(state, system.identity_limits(), bounds, storage)
         })?);
     }
     Ok(copied)
@@ -297,19 +332,17 @@ pub fn copy_policy_trace(
 /// Copy one original state for a history append, without a temporary vector.
 ///
 /// # Errors
-/// Original session accounting, cancellation or native copy refusal.
+/// The kernel stop, cancellation or native copy refusal.
 #[implements("FR-1011-AC-2", "FR-1012-AC-19")]
 pub fn append_policy_state(
     system: &ModelSystem<'_>,
     states: &mut Vec<ModelSimState>,
     state: &ModelSimState,
-    meter: &mut Meter,
+    ctx: &EvalContext<'_>,
 ) -> Result<(), PolicyStateError> {
-    let cancel = cancellation(system, meter);
-    let budget = Budget::new(meter);
-    budget.growth(states, 1)?;
-    let state = native(&budget, |admission| {
-        system.clone_state_with_budget(state, system.identity_limits(), admission, &cancel)
+    ledger(ctx).growth(states, 1)?;
+    let state = native(ctx, |bounds, storage| {
+        system.clone_state_with_budget(state, system.identity_limits(), bounds, storage)
     })?;
     states.push(state);
     Ok(())
@@ -323,7 +356,7 @@ pub type PolicyTraceIndex = Vec<((usize, Vec<Vec<u8>>, Vec<Rational>), usize)>;
 /// are admitted before publishing a new history id. Existing ids remain stable.
 ///
 /// # Errors
-/// Original session accounting, cancellation, allocation or native key refusal.
+/// The kernel stop, cancellation, allocation or native key refusal.
 #[implements("FR-1011-AC-2", "FR-1012-AC-19")]
 #[implements("FR-259-AC-6", "FR-259-AC-7")]
 pub fn retain_policy_trace(
@@ -333,18 +366,17 @@ pub fn retain_policy_trace(
     stamps: Vec<Rational>,
     traces: &mut Vec<Vec<ModelSimState>>,
     index: &mut PolicyTraceIndex,
-    meter: &mut Meter,
+    ctx: &EvalContext<'_>,
 ) -> Result<Vec<u8>, PolicyStateError> {
     if !stamps.is_empty() && stamps.len() != prefix.len() {
         return Err(PolicyStateError::Invalid);
     }
-    let cancel = cancellation(system, meter);
-    let budget = Budget::new(meter);
+    let budget = ledger(ctx);
     let mut keys = Vec::new();
     budget.growth(&mut keys, prefix.len())?;
     for state in &prefix {
-        keys.push(native(&budget, |admission| {
-            system.state_key_bytes_with_budget(state, system.identity_limits(), admission, &cancel)
+        keys.push(native(ctx, |bounds, storage| {
+            system.state_key_bytes_with_budget(state, system.identity_limits(), bounds, storage)
         })?);
     }
     let mut lower = 0;
@@ -354,14 +386,14 @@ pub fn retain_policy_trace(
         let ((stored_policy, stored_keys, stored_stamps), id) = &index[middle];
         budget.work(1)?;
         let mut order = stored_policy.cmp(&policy);
-        if order == std::cmp::Ordering::Equal {
+        if order == Ordering::Equal {
             for (stored, key) in stored_keys.iter().zip(&keys) {
                 order = budget.compare_bytes(stored, key)?;
-                if order != std::cmp::Ordering::Equal {
+                if order != Ordering::Equal {
                     break;
                 }
             }
-            if order == std::cmp::Ordering::Equal {
+            if order == Ordering::Equal {
                 budget.work(1)?;
                 order = stored_keys.len().cmp(&keys.len());
             }
@@ -369,8 +401,7 @@ pub fn retain_policy_trace(
         if order.is_eq() && !(stored_stamps.is_empty() && stamps.is_empty()) {
             for (left, right) in stored_stamps.iter().zip(&stamps) {
                 budget.work(1)?;
-                order = left.compare_with_funding(right, &mut |event| stamp_funding(&budget, &cancel, event))
-                    .map_err(stamp_native_failure)?;
+                order = rational_order(ctx, left, right)?;
                 if !order.is_eq() {
                     break;
                 }
@@ -381,9 +412,9 @@ pub fn retain_policy_trace(
             }
         }
         match order {
-            std::cmp::Ordering::Equal => return monitor_bytes(*id, &budget),
-            std::cmp::Ordering::Less => lower = middle + 1,
-            std::cmp::Ordering::Greater => upper = middle,
+            Ordering::Equal => return monitor_bytes(*id, &budget),
+            Ordering::Less => lower = middle + 1,
+            Ordering::Greater => upper = middle,
         }
     }
     let id = traces.len();
@@ -406,134 +437,20 @@ fn monitor_bytes(
     Ok(bytes)
 }
 
-/// Reuse an active native or scalar signal. With no active request signal,
-/// the native copy API receives an inert token; no existing token is replaced.
-fn cancellation(system: &ModelSystem<'_>, meter: &Meter) -> Cancel {
-    system
-        .plan_cancel_handle()
-        .or_else(|| meter.cancel().cloned())
-        .unwrap_or_default()
-}
-
-#[implements("FR-1011-AC-2", "FR-1012-AC-19")]
-fn native<T>(
-    budget: &Budget<'_, PolicyStateError>,
-    operation: impl FnOnce(&mut Admission<'_, '_>) -> Result<T, ModelKeyError>,
-) -> Result<T, PolicyStateError> {
-    let result = operation(&mut Admission(budget));
-    match budget.take_stopped() {
-        Some(original) => Err(original),
-        None => result.map_err(PolicyStateError::NativeKey),
-    }
-}
-
-/// This adapter lends the existing policy budget to original model operations;
-/// the budget retains their first original failure across a native unwind.
-struct Admission<'b, 'm>(&'b Budget<'m, PolicyStateError>);
-
-impl Admission<'_, '_> {
-    fn original(&self, failure: PolicyStateError) -> ReservationDenied {
-        self.0.bridge(failure);
-        ReservationDenied
-    }
-}
-
-impl Reservation for Admission<'_, '_> {
-    #[implements("FR-1011-AC-2", "FR-1012-AC-19")]
-    fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
-        self.0
-            .reserve(bytes)
-            .map_err(|failure| self.original(failure))
-    }
-}
-
-impl IntegerDecimalBudget for Admission<'_, '_> {
-    #[implements("FR-1011-AC-2", "FR-1012-AC-19")]
-    fn work(&mut self, units: u64) -> Result<(), ReservationDenied> {
-        self.0
-            .pay(Charge::new(ChargePoint::ModelCandidate).work(Integer::from(units)))
-            .map_err(|failure| self.original(failure))
-    }
-}
-
-impl ModelKeyBudget for Admission<'_, '_> {
-    #[implements("FR-1011-AC-2", "FR-1012-AC-19")]
-    fn integer(&mut self, value: &Integer) -> Result<(), ReservationDenied> {
-        self.0
-            .pay(
-                Charge::new(ChargePoint::ModelCandidate)
-                    .size(LimitKind::IntegerBits, value.magnitude_bits()),
-            )
-            .map_err(|failure| self.original(failure))
-    }
-
-    #[implements("FR-1011-AC-2", "FR-1012-AC-19")]
-    fn owned_storage(&mut self, units: u128) -> Result<(), ModelKeyError> {
-        self.reserve(usize::try_from(units)?).map_err(ModelKeyError::from)
-    }
-}
-
-#[implements("FR-1011-AC-2", "FR-1012-AC-19")]
-fn stamp_funding(
-    budget: &Budget<'_, PolicyStateError>,
-    cancel: &Cancel,
-    request: filament_exact::ValueFundingRequest,
-) -> Result<(), PolicyStateError> {
-    cancel.poll();
-    if let Some(cause) = cancel.tripped() {
-        return Err(PolicyStateError::Cancelled(cause));
-    }
-    fsl_foundation::budget::admit_value_funding_request_using(
-        request,
-        &mut |units| {
-            budget.pay(Charge::new(ChargePoint::ModelCandidate).work(Integer::from(units)))
-        },
-        &mut |_initialized| Ok(()),
-        &mut |bytes| budget.reserve(bytes),
-        &mut || PolicyStateError::Invalid,
-    )
-}
-
-#[implements("FR-1011-AC-2", "FR-1012-AC-19")]
-fn stamp_native_failure(
-    original: filament_exact::ValueFundingError<PolicyStateError>,
-) -> PolicyStateError {
-    match original {
-        filament_exact::ValueFundingError::Policy(original) => original,
-        filament_exact::ValueFundingError::Allocation { requested } => {
-            PolicyStateError::NativeCopy(filament_exact::IdentityCopyError::Allocation {
-                requested,
-            })
-        }
-        filament_exact::ValueFundingError::Capacity { requested } => {
-            PolicyStateError::NativeCopy(filament_exact::IdentityCopyError::Capacity { requested })
-        }
-    }
-}
-
-/// Append actual prepared elapsed time through the original numeric owner.
+/// Append an exact timestamp under the plan's execution context.
 ///
 /// # Errors
-/// Original accounting/cancellation or native capacity/allocation failure.
-#[implements("FR-1011-AC-2", "FR-1012-AC-19")]
-/// Append an exact timestamp under the original evaluation allowance.
-///
-/// # Errors
-/// The original scalar, storage or cancellation failure.
+/// The kernel stop, cancellation or storage failure.
 pub fn append_policy_stamp(
-    system: &ModelSystem<'_>,
     stamps: &mut Vec<Rational>,
     elapsed: &Rational,
-    meter: &mut Meter,
+    ctx: &EvalContext<'_>,
 ) -> Result<(), PolicyStateError> {
-    let cancel = cancellation(system, meter);
-    let budget = Budget::new(meter);
-    budget.growth(stamps, 1)?;
-    let zero = Rational::from_integer(Integer::zero());
-    let previous = stamps.last().unwrap_or(&zero);
-    let next = previous
-        .add_with_funding(elapsed, &mut |event| stamp_funding(&budget, &cancel, event))
-        .map_err(stamp_native_failure)?;
+    ledger(ctx).growth(stamps, 1)?;
+    let next = match stamps.last() {
+        Some(previous) => rational_operation(ctx, RationalArithmetic::Add(previous, elapsed))?,
+        None => rational_operation(ctx, RationalArithmetic::Add(&rational_zero(ctx)?, elapsed))?,
+    };
     stamps.push(next);
     Ok(())
 }
@@ -541,35 +458,32 @@ pub fn append_policy_stamp(
 /// Reconstruct actual dense stamps after a plan region has fixed its path.
 ///
 /// # Errors
-/// Original accounting or native storage refusal.
+/// The kernel stop or native storage refusal.
 #[implements("FR-1012-AC-19", "FSpec-FR-808-AC-2")]
 pub fn plan_stamps<'a>(
-    system: &ModelSystem<'_>,
+    ctx: &EvalContext<'_>,
     delays: impl IntoIterator<Item = &'a Rational>,
 ) -> Result<Vec<Rational>, PolicyStateError> {
-    let mut meter = system.evaluation_meter();
-    let zero = Rational::from_integer(Integer::zero());
+    let zero = rational_zero(ctx)?;
     let mut stamps = Vec::new();
-    append_policy_stamp(system, &mut stamps, &zero, &mut meter)?;
+    append_policy_stamp(&mut stamps, &zero, ctx)?;
     for delay in delays {
-        append_policy_stamp(system, &mut stamps, delay, &mut meter)?;
+        append_policy_stamp(&mut stamps, delay, ctx)?;
     }
     Ok(stamps)
 }
 
-/// Copy the actual timestamps of a retained history using the original allowance.
+/// Copy the actual timestamps of a retained history under the plan's context.
 ///
 /// # Errors
-/// The original session failure or an unknown history identity.
+/// The kernel stop or an unknown history identity.
 pub fn copy_policy_stamps(
-    system: &ModelSystem<'_>,
     policy: usize,
     monitor: &[u8],
     index: &PolicyTraceIndex,
-    meter: &mut Meter,
+    ctx: &EvalContext<'_>,
 ) -> Result<Vec<Rational>, PolicyStateError> {
-    let cancel = cancellation(system, meter);
-    let budget = Budget::new(meter);
+    let budget = ledger(ctx);
     budget.work(monitor.len())?;
     let bytes = <[u8; 8]>::try_from(monitor).map_err(|_| PolicyStateError::Invalid)?;
     let id = usize::try_from(u64::from_le_bytes(bytes))?;
@@ -584,114 +498,93 @@ pub fn copy_policy_stamps(
         let mut copied = Vec::new();
         budget.growth(&mut copied, stamps.len())?;
         for stamp in stamps {
-            copied.push(native(&budget, |admission| {
-                system.clone_rational_with_budget(stamp, system.identity_limits(), admission, &cancel)
-            })?);
+            copied.push(copy_policy_delay(stamp, ctx)?);
         }
         return Ok(copied);
     }
     Err(PolicyStateError::Invalid)
 }
 
-/// Build an exact timed prefix or tick-stutter word funded by the original plan.
+/// Build an exact timed prefix or tick-stutter word under the plan's context.
 ///
 /// # Errors
-/// Trace validation or an original scalar, storage or cancellation failure.
+/// Trace validation or a kernel stop.
 pub fn policy_tick_trace(
-    system: &ModelSystem<'_>,
     stamps: &[Rational],
     tail_period: Option<Rational>,
-    meter: &mut Meter,
-) -> Result<Result<crate::temporal::TimedTrace, crate::temporal::TemporalRefusal>, PolicyStateError> {
-    let cancel = cancellation(system, meter);
-    let budget = Budget::new(meter);
+    ctx: &EvalContext<'_>,
+) -> Result<Result<crate::temporal::TimedTrace, crate::temporal::TemporalRefusal>, PolicyStateError>
+{
+    let budget = ledger(ctx);
     let mut owned = Vec::new();
     budget.growth(&mut owned, stamps.len())?;
     for stamp in stamps {
-        owned.push(native(&budget, |admission| {
-            system.clone_rational_with_budget(stamp, system.identity_limits(), admission, &cancel)
-        })?);
+        owned.push(copy_policy_delay(stamp, ctx)?);
     }
-    let mut before = |event| stamp_funding(&budget, &cancel, event);
     let result = match tail_period {
         Some(period) => {
             let start = u64::try_from(stamps.len().saturating_sub(1))?;
-            crate::temporal::TimedTrace::lasso_with_funding(owned, start, period, &mut before)
+            crate::temporal::TimedTrace::lasso(owned, start, period, ctx.bounds(), ctx.builder())
         }
-        None => crate::temporal::TimedTrace::new_with_funding(owned, &mut before),
+        None => crate::temporal::TimedTrace::new(owned, ctx.bounds(), ctx.builder()),
     };
-    result.map_err(stamp_native_failure)
+    Ok(result?)
 }
 
-/// Read the original final state's idle admission under the original allowance.
+/// Read the original final state's idle admission under the plan's context.
 ///
 /// # Errors
-/// Original native predicate or session funding failure.
+/// Original native predicate or kernel stop.
 pub fn policy_plan_quiescence(
     timed: &crate::simulation::model::TimedSystem<'_, '_>,
     state: &ModelSimState,
+    ctx: &EvalContext<'_>,
 ) -> Result<Result<bool, crate::simulation::model::TimedStop>, PolicyStateError> {
-    let stopped = std::cell::RefCell::new(None);
-    let mut admission = SystemAdmission::new(timed.system(), &stopped)?;
-    let cancel = {
-        let meter = timed.system().evaluation_meter();
-        cancellation(timed.system(), &meter)
-    };
-    let result = timed.is_quiescent_with_budget(state, timed.system().identity_limits(), &mut admission, &cancel);
-    if let Some(original) = stopped.borrow_mut().take() {
-        return Err(original);
-    }
-    result.map_err(PolicyStateError::NativeKey)
+    native(ctx, |bounds, storage| {
+        timed.is_quiescent_with_budget(state, timed.system().identity_limits(), bounds, storage)
+    })
 }
 
-/// Compare complete native state identities on the original plan session.
+/// Compare complete native state identities under the plan's context.
 ///
 /// # Errors
-/// Original identity, accounting, allocation or cancellation condition.
+/// Original identity, kernel stop, allocation or cancellation condition.
 #[implements("FR-1012-AC-19")]
 #[implements("FR-259-AC-6", "FR-259-AC-7")]
 pub fn policy_states_equal(
     system: &ModelSystem<'_>,
     left: &ModelSimState,
     right: &ModelSimState,
-    meter: &mut Meter,
+    ctx: &EvalContext<'_>,
 ) -> Result<bool, PolicyStateError> {
-    let cancel = cancellation(system, meter);
-    let budget = Budget::new(meter);
-    let left = native(&budget, |admission| {
-        system.state_key_bytes_with_budget(left, system.identity_limits(), admission, &cancel)
+    let left = native(ctx, |bounds, storage| {
+        system.state_key_bytes_with_budget(left, system.identity_limits(), bounds, storage)
     })?;
-    let right = native(&budget, |admission| {
-        system.state_key_bytes_with_budget(right, system.identity_limits(), admission, &cancel)
+    let right = native(ctx, |bounds, storage| {
+        system.state_key_bytes_with_budget(right, system.identity_limits(), bounds, storage)
     })?;
-    budget
+    ledger(ctx)
         .compare_bytes(&left, &right)
         .map(|order| order.is_eq())
 }
 
-/// Original native timed initial states, with their first admission stop.
+/// Original native timed initial states, with their first expansion stop.
 ///
 /// # Errors
-/// Local funding failure remains separate from native initial construction.
+/// A kernel stop remains separate from native initial construction.
 #[implements("FR-1012-AC-19")]
 pub fn policy_timed_initial(
     timed: &crate::simulation::model::TimedSystem<'_, '_>,
+    ctx: &EvalContext<'_>,
 ) -> Result<
     Result<Vec<crate::simulation::model::TimedState>, crate::simulation::ExpansionStop>,
     PolicyStateError,
 > {
-    let stopped = std::cell::RefCell::new(None);
-    let mut admission = SystemAdmission::new(timed.system(), &stopped)?;
-    let cancel = {
-        let meter = timed.system().evaluation_meter();
-        cancellation(timed.system(), &meter)
-    };
-    let result =
-        timed.initial_with_budget(timed.system().identity_limits(), &mut admission, &cancel);
-    if let Some(original) = stopped.borrow_mut().take() {
-        return Err(original);
-    }
-    match result {
+    match timed.initial_with_budget(
+        timed.system().identity_limits(),
+        ctx.bounds(),
+        ctx.builder(),
+    ) {
         Ok(states) => Ok(Ok(states)),
         Err(crate::simulation::model::ModelKeyExpansionError::Key(original)) => {
             Err(PolicyStateError::NativeKey(original))
@@ -702,101 +595,24 @@ pub fn policy_timed_initial(
     }
 }
 
-/// A short loan of the existing model session, not a meter or allowance.
-/// Native predicates independently borrow that same session between primitive
-/// key admissions. Reuse Admission's mapping; typed-input preparation keeps
-/// its separate original admission context and first-stop custody.
-struct SystemAdmission<'s, 'a> {
-    system: &'s ModelSystem<'a>,
-    stopped: &'s std::cell::RefCell<Option<PolicyStateError>>,
-}
-impl<'s, 'a> SystemAdmission<'s, 'a> {
-    #[implements("FR-1012-AC-19")]
-    fn new(
-        system: &'s ModelSystem<'a>,
-        stopped: &'s std::cell::RefCell<Option<PolicyStateError>>,
-    ) -> Result<Self, PolicyStateError> {
-        if !system.shares_evaluation_meter() {
-            return Err(PolicyStateError::Invalid);
-        }
-        Ok(Self { system, stopped })
-    }
-    #[implements("FR-1012-AC-19")]
-    fn with_original<T, E>(
-        &mut self,
-        operation: impl FnOnce(&mut Admission<'_, '_>) -> Result<T, E>,
-    ) -> Result<T, E> {
-        let mut meter = self.system.evaluation_meter();
-        let budget = Budget::new(&mut meter);
-        let result = operation(&mut Admission(&budget));
-        if let Some(original) = budget.take_stopped() {
-            self.stopped.borrow_mut().get_or_insert(original);
-        }
-        result
-    }
-}
-impl Reservation for SystemAdmission<'_, '_> {
-    #[implements("FR-1012-AC-19")]
-    fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
-        if self.stopped.borrow().is_some() {
-            return Err(ReservationDenied);
-        }
-        self.with_original(|original| original.reserve(bytes))
-    }
-
-    #[implements("FR-1012-AC-19")]
-    fn mechanical_work(&mut self, units: u64) -> Result<(), ReservationDenied> {
-        IntegerDecimalBudget::work(self, units)
-    }
-}
-impl IntegerDecimalBudget for SystemAdmission<'_, '_> {
-    #[implements("FR-1012-AC-19")]
-    fn work(&mut self, units: u64) -> Result<(), ReservationDenied> {
-        if self.stopped.borrow().is_some() {
-            return Err(ReservationDenied);
-        }
-        self.with_original(|original| original.work(units))
-    }
-}
-impl ModelKeyBudget for SystemAdmission<'_, '_> {
-    #[implements("FR-1012-AC-19")]
-    fn integer(&mut self, value: &Integer) -> Result<(), ReservationDenied> {
-        if self.stopped.borrow().is_some() {
-            return Err(ReservationDenied);
-        }
-        self.with_original(|original| original.integer(value))
-    }
-    #[implements("FR-1012-AC-19")]
-    fn owned_storage(&mut self, units: u128) -> Result<(), ModelKeyError> {
-        if self.stopped.borrow().is_some() {
-            return Err(ModelKeyError::Denied);
-        }
-        self.with_original(|original| original.owned_storage(units))
-    }
-}
-
 /// The common exact denominator of native clocks and independent goal cuts.
 ///
 /// # Errors
-/// Original work, storage or scalar admission failure.
+/// The kernel value-limit, storage or cancellation stop.
 #[implements("FR-1012-AC-19", "FSpec-FR-808-AC-2")]
 pub fn plan_clock_scale<'goal>(
     timed: &crate::simulation::model::TimedSystem<'_, '_>,
     extra: impl IntoIterator<Item = &'goal Rational>,
+    ctx: &EvalContext<'_>,
 ) -> Result<Integer, PolicyStateError> {
-    let system = timed.system();
     let mut scale = Integer::one();
     let mut include = |bound: &Rational| -> Result<(), PolicyStateError> {
-        scale = include_clock_denominator(system, &scale, bound.denominator())?;
+        scale = include_clock_denominator(ctx, &scale, bound.denominator())?;
         Ok(())
     };
     let mut parts = Vec::new();
     for guard in timed.model().guards() {
-        grow_policy_storage(
-            &mut parts,
-            guard.parts().len(),
-            &mut system.evaluation_meter(),
-        )?;
+        grow_policy_storage(&mut parts, guard.parts().len(), ctx)?;
         parts.extend(guard.parts());
     }
     while let Some(part) = parts.pop() {
@@ -804,11 +620,7 @@ pub fn plan_clock_scale<'goal>(
             include(constraint.bound())?;
         }
         for family in part.families() {
-            grow_policy_storage(
-                &mut parts,
-                family.parts().len(),
-                &mut system.evaluation_meter(),
-            )?;
+            grow_policy_storage(&mut parts, family.parts().len(), ctx)?;
             parts.extend(family.parts());
         }
     }
@@ -827,41 +639,17 @@ pub fn plan_clock_scale<'goal>(
     }
     Ok(scale)
 }
-fn integer_operation_error(original: filament_exact::IntegerReserveError) -> PolicyStateError {
-    match original {
-        filament_exact::IntegerReserveError::Denied => PolicyStateError::Invalid,
-        filament_exact::IntegerReserveError::Allocation { requested } => {
-            PolicyStateError::NativeCopy(filament_exact::IdentityCopyError::Allocation {
-                requested,
-            })
-        }
-    }
-}
 
 fn include_clock_denominator(
-    system: &ModelSystem<'_>,
+    ctx: &EvalContext<'_>,
     scale: &Integer,
     denominator: &Integer,
 ) -> Result<Integer, PolicyStateError> {
-    fund_plan_matrix(system, |admission, cancel| {
-        cancel.poll();
-        if let Some(cause) = cancel.tripped() {
-            return Err(PolicyStateError::Cancelled(cause));
-        }
-        admission.integer(scale)?;
-        admission.integer(denominator)?;
-        let gcd = scale
-            .gcd_reserved(denominator, admission)
-            .map_err(integer_operation_error)?;
-        let divisor = filament_exact::NonZeroInteger::try_from(&gcd)
-            .map_err(|_| PolicyStateError::Invalid)?;
-        let reduced = scale
-            .exact_div_reserved(divisor, admission)
-            .map_err(integer_operation_error)?;
-        let common = reduced
-            .mul_reserved(denominator, admission)
-            .map_err(integer_operation_error)?;
-        admission.integer(&common)?;
-        Ok(common)
-    })?
+    ctx.bounds().poll()?;
+    let divisor = gcd(ctx, scale, denominator)?;
+    if divisor.is_zero() {
+        return Err(PolicyStateError::Invalid);
+    }
+    let reduced = floor_member(ctx, DivisionMember::Quotient, scale, &divisor)?;
+    integer_operation(ctx, IntegerArithmetic::Multiply(&reduced, denominator))
 }
