@@ -13,7 +13,7 @@ default = []
 test-heavy = []
 # Mirrors the integration allocator target that suppresses conflicting allocator tests.
 allocation-counter-tests = []
-test-support = ["fsl-forms/test-support"]
+test-support = ["fsl-forms/test-support", "fsl-semantics-value/test-support"]
 
 [dependencies]
 ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.3" }

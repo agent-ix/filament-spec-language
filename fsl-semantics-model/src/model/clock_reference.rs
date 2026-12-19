@@ -116,23 +116,6 @@ pub fn is_declared_owner_scope(
     Ok(false)
 }
 
-/// The same owner-scope check with every comparison polling the caller's
-/// cancellation, used by the check crate's clock-scope regression.
-///
-/// # Errors
-/// The kernel stop of the caller's bounds or storage.
-#[cfg(feature = "test-support")]
-pub fn is_declared_owner_scope_with_budget(
-    scope: &identity::DeclarationScope,
-    owner: &ObjectReference,
-    declarations: &normalization::ClockDeclarationTable,
-    types: &TypeEnvironment,
-    bounds: &Bounds,
-    storage: &StorageBudget,
-) -> Result<bool, identity::IdentityError> {
-    membership::Check::new(bounds, storage).owner_scope(scope, owner, declarations, types)
-}
-
 /// Checked declaration context retained for the trusted same-run Rust-state
 /// seam. This is not admission authority for externally supplied references.
 #[derive(Clone, Debug, Default)]
