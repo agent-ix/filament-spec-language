@@ -250,7 +250,8 @@ impl fmt::Debug for RequirementMap {
 mod tests {
     use std::collections::BTreeMap;
 
-    use filament_exact::{NodeKey, Origin, PathSegment, Role};
+    use crate::check::test_exact::{bounds, exact, node_key_of, origin, storage};
+    use filament_exact::{NodeKey, PathSegment};
 
     use super::*;
     use crate::family::{ClaimExtent, Requirements};
@@ -258,28 +259,36 @@ mod tests {
     use filament_exact::ValueType;
     use ix_trace_rs::trace;
 
+    fn map_of(
+        records: impl IntoIterator<Item = (OccurrenceKey, RequirementRecord)>,
+    ) -> RequirementMap {
+        RequirementMap::from_records(records, bounds(), storage()).expect("the records rank")
+    }
+
     fn record(fill: u64) -> RequirementRecord {
         record_for(Capability::ValueValidity, fill)
     }
 
     fn record_for(kind: Capability, fill: u64) -> RequirementRecord {
-        let node = NodeKey::new("p", vec![PathSegment::Text(format!("t{fill}"))], fill).unwrap();
+        let node = node_key_of("p", vec![PathSegment::Text(format!("t{fill}"))], fill).unwrap();
         RequirementRecord::unguarded(
             Requirements::new(kind, ClaimExtent::Bounded),
             ValueType::Boolean,
             node,
             Default::default(),
+            exact(),
         )
+        .expect("the record retains its bound")
     }
 
     /// Keys over two origins and a nested chain, so node order, origin
     /// order and deep nesting all decide some pair.
     fn keys() -> Vec<OccurrenceKey> {
-        let mut chain = vec![NodeKey::new("p", vec![PathSegment::Text("x".into())], 0).unwrap()];
+        let mut chain = vec![node_key_of("p", vec![PathSegment::Text("x".into())], 0).unwrap()];
         for _ in 0..200 {
             let inner = chain.last().cloned().unwrap();
             chain.push(
-                NodeKey::new(
+                node_key_of(
                     "p",
                     vec![PathSegment::Text("add".into()), PathSegment::Node(inner)],
                     0,
@@ -291,10 +300,10 @@ mod tests {
         for (at, node) in chain.into_iter().enumerate().rev() {
             keys.push(OccurrenceKey::new(
                 node.clone(),
-                Origin::new(Role::new("expression"), 0),
+                origin("expression", 0),
             ));
             if at % 3 == 0 {
-                keys.push(OccurrenceKey::new(node, Origin::new(Role::new("claim"), 1)));
+                keys.push(OccurrenceKey::new(node, origin("claim", 1)));
             }
         }
         keys
@@ -310,7 +319,7 @@ mod tests {
             .map(|(key, fill)| (key, record(fill)))
             .collect();
         let expected: BTreeMap<_, _> = records.iter().cloned().collect();
-        let map: RequirementMap = records.into_iter().collect();
+        let map = map_of(records);
         assert_eq!(map.len(), expected.len());
         assert!(map.iter().eq(expected.iter()));
         assert!(map.keys().eq(expected.keys()));
@@ -333,14 +342,18 @@ mod tests {
             .map(|(key, fill)| (key, record(fill)))
             .collect();
         let (first, second) = all.split_at(all.len() / 2);
-        let map: RequirementMap = first.iter().cloned().collect();
+        let map = map_of(first.iter().cloned());
         let map = map
-            .extended(second.iter().cloned())
+            .extended(second.iter().cloned(), exact())
+            .expect("ranking completes")
             .unwrap_or_else(|_| panic!("distinct keys extend"));
-        let expected: RequirementMap = all.iter().cloned().collect();
+        let expected = map_of(all.iter().cloned());
         assert_eq!(map, expected);
         let present: HashMap<_, _> = [all[0].clone()].into_iter().collect();
-        let refused = map.extended(present).expect_err("a present key refuses");
+        let refused = map
+            .extended(present, exact())
+            .expect("ranking completes")
+            .expect_err("a present key refuses");
         assert_eq!(refused, expected, "a refused extension adds nothing");
     }
 
@@ -352,12 +365,10 @@ mod tests {
         let key = keys().remove(0);
         let temporal = record_for(Capability::TemporalSatisfaction, 1);
         let operation = record_for(Capability::OperationContract, 2);
-        let map: RequirementMap = [
+        let map = map_of([
             (key.clone(), temporal.clone()),
             (key.clone(), operation.clone()),
-        ]
-        .into_iter()
-        .collect();
+        ]);
         assert_eq!(map.len(), 2);
         assert_eq!(map.get(&key), None, "an unqualified lookup is ambiguous");
         assert_eq!(
