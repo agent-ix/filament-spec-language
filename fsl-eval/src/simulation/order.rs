@@ -86,8 +86,8 @@ type ExpandResult<T, S, F> = Result<Expanded<T, S, F>, EncodingRefusal>;
 /// order of their transition identity; successors with equal transition
 /// identities are ordered by ascending post-state key bytes (FR-101-AC-1).
 /// Equal transition and post-state keys denote one successor and are
-/// coalesced; equal keys whose transitions disagree stop the expansion as a
-/// broken invariant.
+/// coalesced; equal keys whose transitions or payloads disagree stop the
+/// expansion as a broken invariant.
 ///
 /// # Errors
 ///
@@ -129,7 +129,9 @@ pub(crate) fn expand<S: TransitionSystem>(
     for (bytes, item) in items {
         if let Some((last_bytes, last)) = distinct.last() {
             if *last_bytes == bytes && last.key == item.key {
-                if last.transition == item.transition {
+                if last.transition == item.transition
+                    && system.same_successor_payload(&last.state, &item.state)
+                {
                     continue;
                 }
                 return Ok(Expanded::Stopped(ExpansionStop {

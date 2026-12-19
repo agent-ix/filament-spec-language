@@ -1462,6 +1462,46 @@ fn refutation_of(
     }
 }
 
+/// FR-249-AC-9: the search's coincident-miss choice replays through the
+/// independent task replay, which orders misses the same way.
+#[trace("FR-249-AC-9")]
+#[test]
+fn a_coincident_miss_refutation_replays_independently() {
+    let document = document(&[], &[("go", &["phase"])]);
+    let body = format!(
+        "{DENSE}\
+         pre GoReady using v on M::Call::go {{ self.phase = 0 }}\n\
+         post GoFired using v on M::Call::go {{ self.phase = 1 }}\n\
+         taskset Once {{ task alpha sporadic 10 ms deadline 1.5 ms bcet 3 ms wcet 3 ms priority 1 lo; \
+                         task beta sporadic 10 ms deadline 1.5 ms bcet 3 ms wcet 3 ms priority 2 lo; }}\n\
+         release Once.beta on M::Call::go;\n\
+         release Once.alpha on M::Call::go;\n\
+         schedulable OnceClaim on Once under fixed_priority;\n"
+    );
+    let world = world(&document, crate::zone_search::TIMED, &body);
+    let model = world.system();
+    let timed = TimedSystem::new(&model, "M").expect("dense timed model");
+    let product = TaskProductSystem::new(timed, "OnceClaim").expect("checked task product");
+    let counterexample = refutation_of(&product);
+    let (subject, claim) = replay_inputs(&world);
+    let replay_cancel = filament_exact::Cancel::new();
+    let mut replay_accounting = filament_exact::Meter::new(world.request().limits.meter)
+        .with_cancel(replay_cancel.clone());
+    let mut replay_resources = fsl_replay::TaskReplayResources {
+        accounting: &mut replay_accounting,
+        identity: world.system().identity_limits(),
+        cancel: &replay_cancel,
+    };
+    let replayed = fsl_replay::replay_task_product_trace(
+        &subject,
+        &claim,
+        fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
+        &counterexample,
+        &mut replay_resources,
+    );
+    assert!(replayed.is_ok(), "independent replay refused: {replayed:?}");
+}
+
 fn refusal_pointer(
     world: &crate::timed_world::World,
     counterexample: &TemporalCounterexample<TaskProductTransition>,

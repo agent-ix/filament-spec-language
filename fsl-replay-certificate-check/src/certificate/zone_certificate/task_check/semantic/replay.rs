@@ -546,16 +546,27 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
             }));
         }
         if !frame.miss {
+            // Coincident misses are ordered by (task name, occurrence), the
+            // same order the search uses, never by release order.
+            let mut first: Option<(usize, &str, u64)> = None;
             for (index, job) in frame.live.iter().enumerate() {
                 self.charge(1)?;
                 if self.cmp(&frame.elapsed, &job.deadline)?.is_ge()
                     && self.cmp(&job.service, &job.demand)?.is_lt()
                 {
-                    return Ok(Some(Scheduled {
-                        index,
-                        action: TaskTransitionAction::DeadlineMiss,
-                    }));
+                    let name = self.task(job.task_index)?.name();
+                    if first.is_none_or(|(_, kept, occurrence)| {
+                        (name, job.occurrence) < (kept, occurrence)
+                    }) {
+                        first = Some((index, name, job.occurrence));
+                    }
                 }
+            }
+            if let Some((index, _, _)) = first {
+                return Ok(Some(Scheduled {
+                    index,
+                    action: TaskTransitionAction::DeadlineMiss,
+                }));
             }
         }
         if let Some(index) = frame.processor {

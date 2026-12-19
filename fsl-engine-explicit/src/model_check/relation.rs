@@ -62,6 +62,10 @@ impl TransitionSystem for RelationSystem<'_, '_> {
 
     type InitialError = ExpansionStop;
 
+    fn same_successor_payload(&self, left: &ModelSimState, right: &ModelSimState) -> bool {
+        self.system.same_successor_payload(left, right)
+    }
+
     fn initial_iter(&self) -> impl Iterator<Item = Result<Self::State, Self::InitialError>> + '_ {
         self.system.generated_initial()
     }
