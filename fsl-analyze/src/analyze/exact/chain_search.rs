@@ -83,7 +83,7 @@ enum Stop {
     Cancelled(CancelCause),
 }
 
-/// The meter of the whole search, bounded by the run's `max_iterations`
+/// The step counter of the whole search, bounded by the run's `max_iterations`
 /// (`exact_prob.max_iterations`) and shared by every refinement, with the
 /// cancellation polled at every charge. Exploration charges one unit per delay
 /// tried and, for each state the grid gains, the width of the equation row that
@@ -384,7 +384,7 @@ fn almost_sure(grid: &Grid, work: &mut SearchWork<'_>) -> Result<Vec<bool>, Stop
         let mut reach: Vec<bool> = grid.goal.clone();
         loop {
             // Both loops are monotone over the grid's states, which the
-            // exploration metered; each sweep only reads the cancellation.
+            // exploration counted; each sweep only reads the cancellation.
             work.charge(0)?;
             let mut changed = false;
             for state in 0..count {
@@ -447,7 +447,7 @@ fn proper_policy(
 
 /// The expected elapsed time of `policy` from every state of `inside`, by
 /// exact elimination; `None` when the policy is improper, and the stop of
-/// `work` when the elimination exceeds its meter or is cancelled.
+/// `work` when the elimination exceeds its iteration limit or is cancelled.
 fn evaluate(
     grid: &Grid,
     inside: &[bool],
@@ -760,7 +760,7 @@ pub(super) struct Refutation<'r, 's, 'a> {
     pub(super) route: TimedProbabilityRoute,
     pub(super) limits: &'r crate::exact_probabilistic::ExactProbLimits,
     pub(super) document_limits: ProbabilityDocumentLimits,
-    pub(super) work: &'r WorkScope,
+    pub(super) exec: &'r Exec<'r>,
     pub(super) cancel: &'r Cancel,
     pub(super) subject: SubjectLimits<'r>,
     /// Whether the value route has already failed the bound, so that a stop of
@@ -859,8 +859,7 @@ pub(super) fn refute(request: &Refutation<'_, '_, '_>) -> Option<EngineReport> {
         request.identity,
         &bytes,
         request.document_limits,
-        request.cancel,
-        Some(request.work),
+        request.exec,
     );
     Some(match checked {
         Ok(reproduced) => {
@@ -938,11 +937,11 @@ mod tests {
         assert_eq!(values[0], Some(integer(4)));
     }
 
-    /// The same loop under a meter of one unit: the elimination needs two
+    /// The same loop under an iteration limit of one unit: the elimination needs two
     /// unknown-row charges, so the solve stops naming `max_iterations`.
     #[trace("FR-922-AC-6")]
     #[test]
-    fn an_elimination_over_its_meter_stops_naming_the_iteration_limit() {
+    fn an_elimination_over_its_iteration_limit_stops_naming_the_iteration_limit() {
         let loop_move = Move {
             delay: integer(2),
             action: "attempt".to_owned(),
@@ -964,7 +963,7 @@ mod tests {
             cancel: &cancel,
         };
         let stop = evaluate(&grid, &[true, true], &[Some(0), None], &mut work)
-            .expect_err("over the meter");
+            .expect_err("over the iteration limit");
         assert!(matches!(
             stop,
             Stop::Limit(ModelCheckLimit::ExactProbMaxIterations, 1)

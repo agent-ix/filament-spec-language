@@ -12,6 +12,7 @@ use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{
     CheckedHyperLetters, ExpansionLimits, ModelSimulationRequest, ModelSystem,
 };
+use fsl_foundation::exec::Exec;
 use fsl_foundation::RequestIndex;
 use fsl_replay::outcome::accounting::{AccountingError, AccountingSettlement, ItemAccounting};
 use fsl_replay::{
@@ -82,6 +83,8 @@ pub(super) fn hyper_item<'a>(
             manifest::BACKEND_ID,
             move |cancel: &Cancel, _engine, _claim, _diagnostic, output_admission| {
                 let mut accounting = ItemAccounting::new(index, AccountingSettlement::Result);
+                let root = limits.route_root(cancel);
+                let exec = root.exec();
                 let report = (|| {
                     let evaluator_clause = clause;
                     let simulation = ModelSimulationRequest {
@@ -96,7 +99,6 @@ pub(super) fn hyper_item<'a>(
                             expansion: ExpansionLimits {
                                 max_candidates: form.max_candidates,
                             },
-                            meter: limits.subject.meter,
                             emit: limits.subject.emit,
                         },
                     };
@@ -160,6 +162,7 @@ pub(super) fn hyper_item<'a>(
                                 form: &form,
                                 limits,
                                 cancel,
+                                exec: &exec,
                                 provision,
                                 binding: &binding,
                                 accounting: &mut accounting,
@@ -167,7 +170,7 @@ pub(super) fn hyper_item<'a>(
                             output_admission,
                         );
                     }
-                    let retained = limits.engines.item_budget(limits.subject.meter, cancel);
+                    let retained = limits.engines.item_budget(cancel);
                     search_parameters(
                         &mut accounting,
                         &simulation,
@@ -194,11 +197,11 @@ pub(super) fn hyper_item<'a>(
                             matcher: &matcher,
                             limits: form.limits,
                             max_depth: form.max_depth,
-                            meter: limits.subject.meter,
                             reductions: form.reductions.clone(),
                             retained: Some(&retained),
                         },
                         cancel,
+                        &exec,
                         &used_reductions,
                         &mut accounting,
                     ) {
@@ -230,7 +233,6 @@ pub(super) fn hyper_item<'a>(
                             claim: replay_claim.clone(),
                             position_limit: crate::plan::MODEL_BASED_POSITIONS,
                         },
-                        meter: limits.subject.meter,
                     };
                     let selected_instance = match &outcome {
                         fsl_replay::HyperOutcome::Violated { counterexample, .. } => {
@@ -246,12 +248,12 @@ pub(super) fn hyper_item<'a>(
                             replay: HyperReplayRequest {
                                 subject: certificate.subject,
                                 instance: selected_instance,
-                                meter: limits.subject.meter,
                                 max_witness_set: form.limits.max_witness_set,
                                 identity: form.limits.identity,
                                 max_states: u64::try_from(form.limits.limits.max_states)
                                     .unwrap_or(u64::MAX),
                                 cancel,
+                                exec: &exec,
                             },
                         },
                         output_admission,
@@ -322,6 +324,7 @@ struct SingleControl<'a, 'capture> {
     form: &'a TemporalItem,
     limits: AnalyzeLimits,
     cancel: &'a Cancel,
+    exec: &'a Exec<'a>,
     provision: &'a super::SourceProvision,
     binding: &'a SubjectBinding<'a>,
     accounting: &'capture mut AccountingCapture,
@@ -350,6 +353,7 @@ fn single(
         form,
         limits,
         cancel,
+        exec,
         provision,
         binding,
         accounting,
@@ -375,10 +379,10 @@ fn single(
             limits: budgets,
             max_depth: form.max_depth,
             seed: form.seed,
-            meter: limits.subject.meter,
         },
         output_owner,
         cancel,
+        exec,
         Some(accounting),
     ) {
         Ok(run) => run,
@@ -400,7 +404,6 @@ fn single(
             },
             position_limit: crate::plan::MODEL_BASED_POSITIONS,
         },
-        meter: limits.subject.meter,
     };
     let max_depth = match form.max_depth.map(u64::try_from).transpose() {
         Ok(depth) => depth,
@@ -712,7 +715,6 @@ fn run_relation(
             expansion: ExpansionLimits {
                 max_candidates: form.max_candidates,
             },
-            meter: limits.subject.meter,
             emit: limits.subject.emit,
         },
     };
@@ -725,6 +727,8 @@ fn run_relation(
         })
         .collect();
     let mut accounting = ItemAccounting::new(index, AccountingSettlement::Result);
+    let root = limits.route_root(cancel);
+    let exec = root.exec();
     search_parameters(&mut accounting, &simulation, None);
     let report = (|| {
         // FR-125-AC-4, FR-126: a subject with no initial state is
@@ -752,9 +756,9 @@ fn run_relation(
                         .collect(),
                     limits: form.limits,
                     max_depth: form.max_depth,
-                    meter: limits.subject.meter,
                 },
                 cancel,
+                &exec,
                 Some(&mut accounting),
             ) {
                 Ok(outcome) => outcome,
@@ -885,7 +889,6 @@ fn run_relation(
                 claim: relation.occurrence().clone(),
                 position_limit: crate::plan::MODEL_BASED_POSITIONS,
             },
-            meter: limits.subject.meter,
         };
         let settled = fsl_replay::settle_model_relation_check(
             outcome,
@@ -895,11 +898,11 @@ fn run_relation(
                 replay: HyperReplayRequest {
                     subject: certificate.subject,
                     instance: Vec::new(),
-                    meter: limits.subject.meter,
                     max_witness_set: form.limits.max_witness_set,
                     identity: form.limits.identity,
                     max_states: u64::try_from(form.limits.limits.max_states).unwrap_or(u64::MAX),
                     cancel,
+                    exec: &exec,
                 },
             },
             output_admission,
@@ -1120,7 +1123,6 @@ impl ReplayEnvelope<'_, '_> {
             occurrence,
             node,
             Vec::<ProfileSelection>::new(),
-            self.limits.subject.meter,
             Vec::new(),
             fsl_foundation::BackendId::new(manifest::BACKEND_ID),
             document,
@@ -1138,7 +1140,7 @@ impl ReplayEnvelope<'_, '_> {
             obligation_identity: obligation,
             backend: manifest::BACKEND_ID.to_owned(),
             state_environment: fsl_replay::StateEnvironment::new(Vec::new()),
-            accounting_limits: self.limits.subject.meter,
+            accounting_limits: self.limits.value,
             stage_limits: self.limits.replay_stage_limits(),
             supplied_limits: None,
             object_environment: None,

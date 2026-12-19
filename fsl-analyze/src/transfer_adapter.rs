@@ -460,11 +460,11 @@ pub fn transfer_analysis_limits(limits: &fsl_replay::CallerLimits) -> AnalyzeLim
         subject: fsl_replay::SubjectRunLimits {
             observation: limits.observation,
             normalization: limits.spine.model,
-            meter: limits.accounting.0,
             emit: limits.spine.package.emit().with_read(limits.spine.imports),
             expansion: published.subject.expansion,
         },
         read: limits.spine.imports,
+        value: limits.accounting.0,
         ..published
     }
 }

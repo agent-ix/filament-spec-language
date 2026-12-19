@@ -14,6 +14,7 @@ use filament_exact::{Cancel, ObjectReference, Rational};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem, PredicateReading, Unsteppable};
 use fsl_eval::simulation::TransitionSystem;
+use fsl_foundation::exec::Exec;
 use fsl_replay::{
     ExactProbBuildIssue, ExactProbabilityGraphError, ProbabilityDocumentError,
     ProbabilityDocumentLimit, ProbabilityKeyAdmission,
@@ -54,9 +55,9 @@ impl From<ProbabilityDocumentError> for Built {
     }
 }
 
-/// The meter and working storage one admission spends.
+/// The execution context and working storage one admission spends.
 pub(super) struct Scope<'a> {
-    pub(super) meter: &'a mut filament_exact::Meter,
+    pub(super) exec: &'a Exec<'a>,
     pub(super) storage: &'a mut u64,
 }
 
@@ -108,20 +109,31 @@ pub(super) struct Question<'a> {
     pub(super) expand: Option<&'a BTreeSet<Vec<u8>>>,
 }
 
-/// One visited graph member, charged to the item's work.
-pub(super) fn tick(
+/// The document refusal for a kernel `stop`: the caller's cancellation cause
+/// where it tripped, else the stop's record. A semantic stop is a malformed
+/// operation, and a physical stop its encoding refusal; none is a verdict.
+pub(super) fn kernel_stop(
+    exec: &Exec<'_>,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
-) -> Result<(), ProbabilityDocumentError> {
-    poll(cancel)?;
-    meter
-        .charge(filament_exact::Charge::new(
-            filament_exact::ChargePoint::CollectionMemberTest,
-        ))
-        .map_err(|incomplete| match cancel.tripped() {
-            Some(cause) => ProbabilityDocumentError::Cancelled(cause),
-            None => ProbabilityDocumentError::Accounting(Box::new(incomplete)),
-        })
+    stop: filament_exact::Stop,
+) -> ProbabilityDocumentError {
+    if let Some(cause) = cancel.tripped() {
+        return ProbabilityDocumentError::Cancelled(cause);
+    }
+    match exec.stop_record(stop) {
+        Ok(record) => ProbabilityDocumentError::Stopped(record),
+        Err(fsl_foundation::stop_record::NotAStop(stop)) => match stop {
+            filament_exact::Stop::Physical(filament_exact::PhysicalStop::Allocation {
+                requested_bytes,
+            }) => ProbabilityDocumentError::KeyEncoding(
+                fsl_foundation::diagnostic::EncodingRefusal::Allocation {
+                    requested: requested_bytes,
+                },
+            ),
+            filament_exact::Stop::Physical(_) => ProbabilityDocumentError::KeySizeOverflow,
+            _ => ProbabilityDocumentError::Malformed,
+        },
+    }
 }
 
 /// Charge `bytes` of working storage against `bound`.
@@ -153,8 +165,7 @@ pub(super) fn distributions(
     storage_bytes: u64,
     cancel: &Cancel,
 ) -> Result<Vec<Vec<(Rational, ModelSimState)>>, ProbabilityDocumentError> {
-    let mut admission =
-        ProbabilityKeyAdmission::new(scope.meter, scope.storage, storage_bytes, cancel);
+    let mut admission = ProbabilityKeyAdmission::new(scope.exec, scope.storage, storage_bytes);
     if let Some(workload) = workload {
         let workload = super::claim_subject::evaluator_workload(system, workload)
             .ok_or(ProbabilityDocumentError::Unsupported)?;

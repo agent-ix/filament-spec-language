@@ -16,8 +16,8 @@ use ix_trace_rs::implements;
 use serde_json::Value;
 
 use super::recording::{
-    published_accounting, ProtocolSession, RecordingAssessment, RecordingObligation,
-    RecordingRefusal, SessionEvent, SessionLimit, SessionOpen, SessionRecord,
+    ProtocolSession, RecordingAssessment, RecordingObligation, RecordingRefusal, SessionEvent,
+    SessionLimit, SessionOpen, SessionRecord,
 };
 
 /// The bounds a stream is held to.
@@ -27,8 +27,6 @@ pub struct ProtocolMonitorLimits {
     pub retained_positions: u64,
     /// `observation.input_bytes`: the most bytes one observation record has.
     pub observation_input_bytes: u64,
-    /// The accounting limits a requirement clause's meter observes.
-    pub accounting: filament_exact::ScalarLimits,
 }
 
 impl Default for ProtocolMonitorLimits {
@@ -36,7 +34,6 @@ impl Default for ProtocolMonitorLimits {
         Self {
             retained_positions: 1 << 20,
             observation_input_bytes: 1_048_576,
-            accounting: published_accounting(),
         }
     }
 }
@@ -132,7 +129,6 @@ impl<'s, 'a> ProtocolMonitor<'s, 'a> {
                 execution_instance: open.execution_instance,
                 workflow_bindings: None,
                 compensation_limits: RecordingCompensationLimits::default(),
-                accounting: open.limits.accounting,
                 retained_positions: open.limits.retained_positions,
                 observation_input_bytes: open.limits.observation_input_bytes,
             },

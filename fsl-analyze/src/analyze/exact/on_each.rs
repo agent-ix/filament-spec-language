@@ -21,8 +21,13 @@ use std::num::NonZeroUsize;
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use filament_canonical::{Encode, Reservation, ReservationDenied, Sink, Writer};
+use filament_checked::model::probabilistic::Bound;
+use filament_checked::model::probabilistic::CheckedPredicate;
+use filament_checked::model::probabilistic::ProbForm;
+use filament_checked::model::probabilistic::ReachTarget;
+use filament_checked::model::task::Workload;
 use filament_checked::model::temporal::TemporalProfile;
-use filament_exact::{Cancel, Meter, ObjectReference, Rational, RationalArithmetic, WorkScope};
+use filament_exact::{Cancel, ObjectReference, Rational, RationalArithmetic};
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_engine_kernel::instance_records::InstanceFold;
 use fsl_eval::model_subject::ModelInstance;
@@ -31,6 +36,7 @@ use fsl_eval::simulation::model::{
     WeightedStep,
 };
 use fsl_eval::simulation::TransitionSystem;
+use fsl_foundation::exec::Exec;
 use fsl_package::ObligationIdentity;
 use fsl_replay::{
     Combined, ExactProbBuildIssue, ExactProbabilityGraphError, ExactProbabilityValue,
@@ -39,11 +45,6 @@ use fsl_replay::{
     ProbabilityDocumentLimits, ProbabilityProductKey, ProbabilityWitnessPath,
     ProbabilityWitnessStep, ProductAction,
 };
-use filament_checked::model::probabilistic::Bound;
-use filament_checked::model::probabilistic::CheckedPredicate;
-use filament_checked::model::probabilistic::ProbForm;
-use filament_checked::model::probabilistic::ReachTarget;
-use filament_checked::model::task::Workload;
 use ix_trace_rs::implements;
 
 use super::model_graph::poll;
@@ -212,10 +213,7 @@ impl Instances {
         };
         let overs = match &claim.over() {
             None => vec![None],
-            Some(over) => references(system, over.1)?
-                .into_iter()
-                .map(Some)
-                .collect(),
+            Some(over) => references(system, over.1)?.into_iter().map(Some).collect(),
         };
         Ok(Self {
             initials: system.try_initial()?,
@@ -458,10 +456,10 @@ fn roots(
     Ok(found)
 }
 
-/// Exact arithmetic charged to the item's work and held to the scalar
-/// ceiling.
+/// Exact arithmetic run under the item's execution bounds and held to the
+/// scalar ceiling.
 struct Arith<'a> {
-    meter: &'a mut Meter,
+    exec: &'a Exec<'a>,
     cancel: &'a Cancel,
     limits: ProbabilityDocumentLimits,
 }
@@ -472,17 +470,19 @@ impl Arith<'_> {
         operation: RationalArithmetic<'_>,
     ) -> Result<Rational, ProbabilityDocumentError> {
         poll(self.cancel)?;
-        let value = match filament_exact::evaluate_rational_arithmetic(operation, None, self.meter)
-        {
+        let value = match filament_exact::evaluate_rational_arithmetic(
+            operation,
+            None,
+            self.exec.bounds(),
+            self.exec.storage().budget(),
+        ) {
             filament_exact::Outcome::Completed(value) => value,
-            filament_exact::Outcome::Incomplete(incomplete) => {
-                return Err(match self.cancel.tripped() {
-                    Some(cause) => ProbabilityDocumentError::Cancelled(cause),
-                    None => ProbabilityDocumentError::Accounting(Box::new(incomplete)),
-                });
-            }
-            filament_exact::Outcome::Undefined(_) | filament_exact::Outcome::Refused(_) => {
-                return Err(ProbabilityDocumentError::Malformed);
+            filament_exact::Outcome::Stopped(stop) => {
+                return Err(super::model_graph::kernel_stop(
+                    self.exec,
+                    self.cancel,
+                    stop,
+                ));
             }
         };
         let bits = value
@@ -667,7 +667,7 @@ pub fn on_each_outcome(
     limits: ProbabilityDocumentLimits,
     max_paths: u64,
     cancel: &Cancel,
-    work: &WorkScope,
+    exec: &Exec<'_>,
 ) -> Result<OnEach, ProbabilityDocumentError> {
     poll(cancel)?;
     // No initial state, then no instance, settle before the profile is
@@ -680,9 +680,8 @@ pub fn on_each_outcome(
     let instances = Instances::of(system, claim)?;
     let subject = admit(system, claim)?;
     let found = roots(system, &subject, &instances, limits, cancel)?;
-    let mut meter = work.meter().with_cancel(cancel.clone());
     let mut arith = Arith {
-        meter: &mut meter,
+        exec,
         cancel,
         limits,
     };

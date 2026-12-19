@@ -26,8 +26,7 @@ pub(super) fn refute(
         return None;
     }
     let (_, _, start) = single_initial(&product.initial)?;
-    let mut cx =
-        proof_document::Cx::new(request.document_limits, request.cancel, Some(request.work));
+    let mut cx = proof_document::Cx::new(request.document_limits, request.cancel, request.exec);
     if let Err(error) = cx.charge(
         product
             .states
@@ -201,7 +200,7 @@ pub(super) fn refute(
     let policy = scheduler
         .iter()
         .map(|(key, choice)| {
-            fsl_replay::write_scheduler_choice(choice, request.document_limits, request.cancel)
+            fsl_replay::write_scheduler_choice(choice, request.document_limits, request.exec)
                 .map(|bytes| (key.clone(), bytes))
         })
         .collect::<Result<Vec<_>, _>>();
@@ -249,11 +248,10 @@ pub(super) fn refute(
             policy: true,
         },
         request.document_limits,
-        request.cancel,
-        Some(request.work),
+        request.exec,
     )
     .and_then(|bytes| {
-        fsl_replay::subsystem_from_bytes(&bytes, request.document_limits, request.cancel)
+        fsl_replay::subsystem_from_bytes(&bytes, request.document_limits, request.exec)
     });
     let subsystem = match subsystem {
         Ok(subsystem) => subsystem,
@@ -285,13 +283,10 @@ pub(super) fn refute(
     if let Some(tamper) = tamper {
         tamper(&mut witness);
     }
-    let checked = request.checker.replay_witness_with_work_scope(
-        request.identity,
-        &witness,
-        request.limits,
-        request.cancel,
-        Some(request.work),
-    );
+    let checked =
+        request
+            .checker
+            .replay_witness(request.identity, &witness, request.limits, request.exec);
     Some(finish_replay(
         checked,
         request.claim,

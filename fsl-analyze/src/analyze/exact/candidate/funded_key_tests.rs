@@ -5,9 +5,8 @@ use super::{NativeProbabilityAdmission, NativeProbabilityOperations};
 use crate::exact_probabilistic::route::{
     FundedProbability, ProbabilityFunding, ProbabilityOperations,
 };
-use filament_exact::{
-    Cancel, CancelCause, Charge, ChargePoint, Integer, IntegerDecimalBudget, LimitKind, WorkScope,
-};
+use crate::test_context::TestRoot;
+use filament_exact::{Cancel, CancelCause};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::ModelKeyError;
 use fsl_replay::{
@@ -47,12 +46,11 @@ fn native_operation_copies_preserve_the_existing_owner() {
     for laws in ["", PULSE, BOTH] {
         let world = world(laws);
         let system = world.system();
-        let work = WorkScope::new(system.meter_limits());
-        let mut meter = work.meter();
-        let mut storage = 13;
         let cancel = Cancel::new();
-        let mut admission =
-            NativeProbabilityOperations.admission(&mut meter, &mut storage, 1 << 20, &cancel);
+        let root = TestRoot::with_cancel(&cancel);
+        let exec = root.exec();
+        let mut storage = 13;
+        let mut admission = NativeProbabilityOperations.admission(&exec, &mut storage, 1 << 20);
         let canonical = system
             .operations_with_budget(IdentityLimits::default(), &mut admission, &cancel)
             .unwrap();
@@ -73,60 +71,44 @@ fn native_operation_copies_preserve_the_existing_owner() {
         }
         drop(admission);
         assert!(storage > 13);
-        assert!(work.consumed_work() > 0);
     }
 }
 
 #[trace("FR-204-AC-45")]
 #[test]
-fn native_admission_keeps_spent_work_storage_and_deadline() {
-    for case in 0..3 {
+fn native_admission_keeps_spent_storage_and_deadline() {
+    for case in 0..2 {
         let world = world(BOTH);
         let system = world.system();
-        let mut scalar = system.meter_limits();
-        if case == 0 {
-            scalar.work_units = 5;
-        }
-        let work = WorkScope::new(scalar);
-        if case == 0 {
-            work.meter()
-                .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(5_u64)))
-                .unwrap();
-        }
         let cancel = Cancel::new();
-        if case == 2 {
+        if case == 1 {
             cancel.cancel(CancelCause::Deadline);
         }
-        let mut meter = work.meter();
+        let root = TestRoot::with_cancel(&cancel);
+        let exec = root.exec();
         let mut storage = 19;
-        let bound = if case == 1 { 19 } else { 1 << 20 };
+        let bound = if case == 0 { 19 } else { 1 << 20 };
         let mut admission = NativeProbabilityAdmission::new(
-            fsl_replay::ProbabilityKeyAdmission::new(&mut meter, &mut storage, bound, &cancel),
+            fsl_replay::ProbabilityKeyAdmission::new(&exec, &mut storage, bound),
         );
-        assert!(std::ptr::eq(admission.cancel(), &cancel));
+        assert!(std::ptr::eq(admission.cancel(), exec.bounds().cancel()));
         let error = system
             .operations_with_budget(IdentityLimits::default(), &mut admission, &cancel)
             .unwrap_err();
         match (case, admission.refusal(error)) {
-            (0, ProbabilityDocumentError::Accounting(error)) => {
-                assert_eq!(error.limit_kind, LimitKind::WorkUnits);
-            }
             (
-                1,
+                0,
                 ProbabilityDocumentError::Limit {
                     limit: ProbabilityDocumentLimit::StorageBytes,
                     bound: 19,
                     ..
                 },
             ) => {}
-            (2, ProbabilityDocumentError::Cancelled(CancelCause::Deadline)) => {}
+            (1, ProbabilityDocumentError::Cancelled(CancelCause::Deadline)) => {}
             _ => panic!("native copying retains the original interrupted phase"),
         }
         drop(admission);
         assert_eq!(storage, 19);
-        if case == 0 {
-            assert_eq!(work.consumed_work(), 5);
-        }
     }
 }
 
@@ -134,14 +116,13 @@ fn native_admission_keeps_spent_work_storage_and_deadline() {
 #[test]
 fn native_admission_retains_the_first_denial_until_consumed() {
     let cancel = Cancel::new();
-    let work = WorkScope::new(fsl_replay::AccountingLimits::default().0);
-    let mut meter = work.meter();
+    let root = TestRoot::with_cancel(&cancel);
+    let exec = root.exec();
     let mut storage = 19;
-    let mut admission =
-        NativeProbabilityOperations.admission(&mut meter, &mut storage, 19, &cancel);
+    let mut admission = NativeProbabilityOperations.admission(&exec, &mut storage, 19);
     assert!(admission.reserve_storage(1).is_err());
     cancel.cancel(CancelCause::Deadline);
-    assert!(admission.work(1).is_err());
+    assert!(admission.reserve_storage(1).is_err());
     assert!(matches!(
         admission.refusal(ModelKeyError::Denied),
         ProbabilityDocumentError::Limit {
@@ -168,9 +149,9 @@ fn native_controls() -> Vec<GeneralLongRunControl> {
         "<= rational(1, 4)",
     );
     let cancel = Cancel::new();
-    let work = WorkScope::new(crate::timed_world::METER);
-    let system =
-        ModelSystem::new_probability_worker(world.request(), work.clone(), &cancel).unwrap();
+    let root = TestRoot::with_cancel(&cancel);
+    let exec = root.exec();
+    let system = ModelSystem::new_probability_worker(world.request(), &exec, &cancel).unwrap();
     let timed = TimedSystem::new(&system, "M").unwrap();
     let claim = crate::test_claims::claim_ref(world.package.checker_record(), "Upper");
     let reference = world.reference("c");
@@ -182,16 +163,10 @@ fn native_controls() -> Vec<GeneralLongRunControl> {
         .unwrap();
     let limits = ProbabilityDocumentLimits::for_exact(
         &crate::exact_probabilistic::ExactProbLimits::default(),
-        system.meter_limits(),
     );
-    let mut meter = work.meter();
     let mut storage = 23;
-    let mut admission = NativeProbabilityOperations.admission(
-        &mut meter,
-        &mut storage,
-        limits.storage_bytes,
-        &cancel,
-    );
+    let mut admission =
+        NativeProbabilityOperations.admission(&exec, &mut storage, limits.storage_bytes);
     let grid = kernel::derive_grid(
         &timed,
         claim,
@@ -256,13 +231,12 @@ fn genuine_native_fire_copy_stops_at_late_tie_without_refunding_given_prefix() {
                 if old == ready && rows == given)
         })
         .expect("a genuine Given counterpart with the same complete prefix");
-    let work = WorkScope::new(crate::timed_world::METER);
     let cancel = Cancel::new();
-    let mut meter = work.meter();
+    let root = TestRoot::with_cancel(&cancel);
+    let exec = root.exec();
     let mut storage = 31;
     {
-        let mut admission =
-            NativeProbabilityOperations.admission(&mut meter, &mut storage, 1 << 30, &cancel);
+        let mut admission = NativeProbabilityOperations.admission(&exec, &mut storage, 1 << 30);
         let copied = admission
             .clone_general_control(original_given, IdentityLimits::default())
             .map_err(|error| admission.refusal(error))
@@ -271,8 +245,7 @@ fn genuine_native_fire_copy_stops_at_late_tie_without_refunding_given_prefix() {
     }
     let given_spent = storage;
     let mut storage = 31;
-    let mut admission =
-        NativeProbabilityOperations.admission(&mut meter, &mut storage, given_spent, &cancel);
+    let mut admission = NativeProbabilityOperations.admission(&exec, &mut storage, given_spent);
     let result = admission
         .clone_general_control(fire, IdentityLimits::default())
         .map_err(|error| admission.refusal(error));
@@ -340,12 +313,10 @@ fn native_source_constructor_preserves_original_first_reservation_and_prefix() {
 
     // Scoped clock selectors add eight inline bytes to TimedSystem. The
     // digital builder's 16-byte alignment increases the reservation by 16.
-    for (bound, retained, spent) in [(1857, 1857, 8), (1856, 17, 4)] {
-        let work = WorkScope::new(system.meter_limits());
-        work.meter()
-            .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(3_u64)))
-            .expect("the original earlier phase spent three work units");
+    for (bound, retained) in [(1857, 1857), (1856, 17)] {
         let cancel = Cancel::new();
+        let root = TestRoot::with_cancel(&cancel);
+        let exec = root.exec();
         let mut storage = 17;
         reset_product_construction_counts();
         super::native_reservation_observer::begin();
@@ -353,7 +324,7 @@ fn native_source_constructor_preserves_original_first_reservation_and_prefix() {
             &system,
             claim,
             &limits,
-            &work,
+            &exec,
             &mut storage,
             bound,
             &cancel,
@@ -361,16 +332,12 @@ fn native_source_constructor_preserves_original_first_reservation_and_prefix() {
         );
         let request = super::native_reservation_observer::take()
             .expect("the genuine native view received the constructor reservation");
-        eprintln!(
-            "native first reservation={request}, bound={bound}, retained={storage}, work={}",
-            work.consumed_work()
-        );
+        eprintln!("native first reservation={request}, bound={bound}, retained={storage}");
         assert_eq!(
             request, 1840,
             "the complete first allocation includes the scoped clock selectors"
         );
         assert_eq!(storage, retained);
-        assert_eq!(work.consumed_work(), spent);
         let refusal = result
             .err()
             .expect("the next unpaid phase retains its refusal");

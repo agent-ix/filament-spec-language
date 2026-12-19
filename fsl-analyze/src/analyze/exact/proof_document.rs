@@ -24,9 +24,10 @@ use filament_checked::model::probabilistic::ProbScheduler;
 use filament_checked::model::probabilistic::ReachTarget;
 use filament_checked::model::task::Workload;
 use filament_checked::model::temporal::TemporalProfile;
-use filament_exact::{Cancel, Meter, ObjectReference, Rational, WorkScope};
+use filament_exact::{Cancel, ObjectReference, Rational};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem, PredicateReading};
+use fsl_foundation::exec::Exec;
 use fsl_package::ObligationIdentity;
 use fsl_replay::{
     assemble_probability_proof_document, ExactProbBuildIssue, ExactProbabilityCertificate,
@@ -38,52 +39,49 @@ use fsl_replay::{
 };
 use ix_trace_rs::implements;
 
-use super::model_graph::{self, charge, poll, tick, Graph, Question, Reading, Scope};
+use super::model_graph::{self, charge, kernel_stop, poll, Graph, Question, Reading, Scope};
 use super::proof_mdp;
 use super::reward_admission::{self, Profile};
 
 /// The largest rank a document may carry (2^53 - 1).
 pub(super) const MAX_RANK: u64 = 9_007_199_254_740_991;
 
-/// One document attempt's ceilings and the meter and storage every attempt
-/// of one document spends.
+/// One document attempt's ceilings and the execution context and storage
+/// every attempt of one document spends.
 pub(super) struct Cx<'a> {
     pub(super) limits: ProbabilityDocumentLimits,
     pub(super) cancel: &'a Cancel,
     pub(super) identity: IdentityLimits,
-    pub(super) meter: Meter,
+    pub(super) exec: &'a Exec<'a>,
     pub(super) storage: u64,
 }
 
 impl<'a> Cx<'a> {
-    /// Charge the item's `work` where given, else the certificate's own
-    /// accounting (FR-203-AC-29).
+    /// Spend the item's execution context (FR-203-AC-29).
     #[implements("FR-203-AC-29")]
     pub(super) fn new(
         limits: ProbabilityDocumentLimits,
         cancel: &'a Cancel,
-        work: Option<&WorkScope>,
+        exec: &'a Exec<'a>,
     ) -> Self {
         Self {
             limits,
             cancel,
             identity: IdentityLimits::default(),
-            meter: work
-                .map_or_else(|| Meter::new(limits.accounting), WorkScope::meter)
-                .with_cancel(cancel.clone()),
+            exec,
             storage: 0,
         }
     }
 
     pub(super) fn scope(&mut self) -> Scope<'_> {
         Scope {
-            meter: &mut self.meter,
+            exec: self.exec,
             storage: &mut self.storage,
         }
     }
 
     pub(super) fn tick(&mut self) -> Result<(), ProbabilityDocumentError> {
-        tick(self.cancel, &mut self.meter)
+        poll(self.cancel)
     }
 
     pub(super) fn charge(&mut self, bytes: usize) -> Result<(), ProbabilityDocumentError> {
@@ -111,12 +109,12 @@ impl Base {
 test_support_public!(pub(super),
 /// The producer's exact proof document of `claim` for `certificate`'s
 /// values: the first eligible profile in FR-201's order, every attempt
-/// charged to one meter and storage ledger.
+/// charged to one storage ledger.
 ///
 /// # Errors
 /// `Unsupported` outside every profile; `MalformedMember("values")` for
 /// values the cyclic MDP equations do not hold for; the exhausted ceiling;
-/// the key owner's, accounting or expansion refusal; an undefined or
+/// the key owner's, stop or expansion refusal; an undefined or
 /// refused predicate; or the cancellation cause.
 #[implements("FR-203-AC-29")]
 fn probability_proof_document(
@@ -126,9 +124,9 @@ fn probability_proof_document(
     certificate: &ExactProbabilityCertificate,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    work: Option<&WorkScope>,
+    exec: &Exec<'_>,
 ) -> Result<ProbabilityProofDocument, ProbabilityDocumentError> {
-    let mut cx = Cx::new(limits, cancel, work);
+    let mut cx = Cx::new(limits, cancel, exec);
     probability_proof_document_with_infinite_values(system, claim, item, certificate, &[], &mut cx)
 }
 );
@@ -170,7 +168,7 @@ fn cyclic_mdp_proof_document(
     certificate: &ExactProbabilityCertificate,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    work: Option<&WorkScope>,
+    exec: &Exec<'_>,
 ) -> Result<ProbabilityProofDocument, ProbabilityDocumentError> {
     poll(cancel)?;
     if !matches!(
@@ -182,7 +180,7 @@ fn cyclic_mdp_proof_document(
     ) {
         return Err(ProbabilityDocumentError::Unsupported);
     }
-    let mut cx = Cx::new(limits, cancel, work);
+    let mut cx = Cx::new(limits, cancel, exec);
     proof_mdp::construct(system, claim, item, certificate, &[], &mut cx, false).map(|document| {
         Base {
             document,
@@ -279,7 +277,7 @@ pub(super) fn records(
         claim,
         cx.limits,
         cx.cancel,
-        &mut cx.meter,
+        cx.exec,
         &mut cx.storage,
     )
 }
@@ -353,15 +351,14 @@ pub(super) fn arithmetic(
     cx: &mut Cx<'_>,
 ) -> Result<Rational, ProbabilityDocumentError> {
     poll(cx.cancel)?;
-    match filament_exact::evaluate_rational_arithmetic(operation, None, &mut cx.meter) {
+    match filament_exact::evaluate_rational_arithmetic(
+        operation,
+        None,
+        cx.exec.bounds(),
+        cx.exec.storage().budget(),
+    ) {
         filament_exact::Outcome::Completed(value) => Ok(value),
-        filament_exact::Outcome::Incomplete(incomplete) => match cx.cancel.tripped() {
-            Some(cause) => Err(ProbabilityDocumentError::Cancelled(cause)),
-            None => Err(ProbabilityDocumentError::Accounting(Box::new(incomplete))),
-        },
-        filament_exact::Outcome::Undefined(_) | filament_exact::Outcome::Refused(_) => {
-            Err(ProbabilityDocumentError::Malformed)
-        }
+        filament_exact::Outcome::Stopped(stop) => Err(kernel_stop(cx.exec, cx.cancel, stop)),
     }
 }
 
@@ -389,12 +386,8 @@ impl Reading for Keys<'_, '_> {
         binding: Option<&ObjectReference>,
     ) -> Result<Vec<u8>, ProbabilityDocumentError> {
         poll(self.cancel)?;
-        let mut admission = ProbabilityKeyAdmission::new(
-            scope.meter,
-            scope.storage,
-            self.limits.storage_bytes,
-            self.cancel,
-        );
+        let mut admission =
+            ProbabilityKeyAdmission::new(scope.exec, scope.storage, self.limits.storage_bytes);
         let key = (|| {
             let raw = self.system.state_key_bytes_with_budget(
                 state,
@@ -443,7 +436,7 @@ impl Reading for Keys<'_, '_> {
             )?;
             capture.insert(key.to_vec(), state.clone());
         }
-        tick(self.cancel, scope.meter)
+        poll(self.cancel)
     }
 }
 
@@ -1511,10 +1504,10 @@ pub(super) fn bounded_proof_document(
     certificate: &ExactProbabilityCertificate,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    work: Option<&WorkScope>,
+    exec: &Exec<'_>,
 ) -> Result<ProbabilityProofDocument, ProbabilityDocumentError> {
     use crate::exact_probabilistic::{FormulaState, MonitorState, MonitorVerdict};
-    let mut cx = Cx::new(limits, cancel, work);
+    let mut cx = Cx::new(limits, cancel, exec);
     let ProbForm::Probability { bound, .. } = &claim.form() else {
         return Err(ProbabilityDocumentError::Unsupported);
     };
@@ -1575,11 +1568,131 @@ pub(super) fn bounded_proof_document(
     ))
 }
 
+/// Hand-written graphs and passes at a storage limit, shared by the document
+/// producers' tests.
+#[cfg(test)]
+pub(super) mod pass_fixtures {
+    use super::*;
+    use crate::analyze::exact::model_graph::{Edge, Node};
+    use crate::test_context::TestRoot;
+
+    fn edge(target: &str) -> Edge {
+        Edge {
+            target: target.as_bytes().to_vec(),
+            probability: rational(1),
+        }
+    }
+
+    /// A graph from `(label, terminal, successors)` rows; the first row is
+    /// initial and a row's successors form its one choice.
+    pub(in crate::analyze::exact) fn graph(rows: &[(&str, Option<bool>, &[&str])]) -> Graph {
+        Graph {
+            initials: vec![rows[0].0.as_bytes().to_vec()],
+            states: rows
+                .iter()
+                .map(|(label, terminal, successors)| {
+                    let choice: Vec<Edge> = successors.iter().map(|target| edge(target)).collect();
+                    (
+                        label.as_bytes().to_vec(),
+                        Node {
+                            terminal: *terminal,
+                            choices: if choice.is_empty() {
+                                Vec::new()
+                            } else {
+                                vec![choice]
+                            },
+                        },
+                    )
+                })
+                .collect(),
+        }
+    }
+
+    fn limits(storage_bytes: u64) -> ProbabilityDocumentLimits {
+        ProbabilityDocumentLimits {
+            bytes: 1_000_000,
+            storage_bytes,
+            states: 16,
+            edges: 16,
+            scalar_bits: 128,
+        }
+    }
+
+    pub(in crate::analyze::exact) type Pass<'p> =
+        dyn Fn(&mut Cx<'_>) -> Result<(), ProbabilityDocumentError> + 'p;
+
+    /// Run `pass` with `storage` bytes of working storage.
+    pub(in crate::analyze::exact) fn run(
+        storage: u64,
+        pass: &Pass<'_>,
+    ) -> Result<(), ProbabilityDocumentError> {
+        let cancel = Cancel::new();
+        let root = TestRoot::with_cancel(&cancel);
+        let exec = root.exec();
+        pass(&mut Cx::new(limits(storage), &cancel, &exec))
+    }
+
+    /// The pass completes on exactly `bytes` and stops one below.
+    pub(in crate::analyze::exact) fn storage_limit(bytes: usize, pass: &Pass<'_>) {
+        let bytes = u64::try_from(bytes).expect("a small byte count");
+        run(bytes, pass).unwrap_or_else(|failure| panic!("{bytes} bytes: {failure:?}"));
+        let short = run(bytes - 1, pass);
+        assert!(
+            matches!(
+                short,
+                Err(ProbabilityDocumentError::Limit {
+                    limit: ProbabilityDocumentLimit::StorageBytes,
+                    bound,
+                    ..
+                }) if bound == bytes - 1
+            ),
+            "{} bytes: {short:?}",
+            bytes - 1
+        );
+    }
+
+    /// A set of keys the zero states are compared with.
+    pub(in crate::analyze::exact) fn keys(labels: &[&str]) -> BTreeSet<Vec<u8>> {
+        labels
+            .iter()
+            .map(|label| label.as_bytes().to_vec())
+            .collect()
+    }
+
+    /// A one-byte-per-letter map of labels to `values`.
+    pub(in crate::analyze::exact) fn labelled<T>(
+        rows: impl IntoIterator<Item = (&'static str, T)>,
+    ) -> BTreeMap<Vec<u8>, T> {
+        rows.into_iter()
+            .map(|(label, value)| (label.as_bytes().to_vec(), value))
+            .collect()
+    }
+}
+
 #[cfg(test)]
 mod charge_tests {
+    use super::pass_fixtures::{graph, keys, labelled, run, storage_limit};
     use super::*;
-    use crate::analyze::exact::charge_tests::{graph, keys, labelled, storage_limit, work_limit};
+    use crate::test_context::TestRoot;
     use ix_trace_rs::trace;
+
+    /// `stop_at_targets` over `a -> {b, c}`, `b` a target that returns to
+    /// `a`: all three states stay and `b`'s edge is removed.
+    #[trace("FR-203-AC-38")]
+    #[test]
+    fn the_stop_pass_keeps_every_state() {
+        run(u64::MAX, &|cx| {
+            let mut found = graph(&[
+                ("a", None, &["b", "c"]),
+                ("b", Some(true), &["a"]),
+                ("c", Some(false), &[]),
+            ]);
+            stop_at_targets(&mut found, cx)?;
+            assert_eq!(found.states.len(), 3);
+            Ok(())
+        })
+        .expect("the pass completes");
+    }
 
     /// `a -> {b, c}`: `b` decided true, `c` an explicit failure.
     fn classify_pass(
@@ -1605,14 +1718,6 @@ mod charge_tests {
         Ok(failures)
     }
 
-    /// Three queue entries taken up and the two edges of the undecided `a`
-    /// followed.
-    #[trace("FR-203-AC-38")]
-    #[test]
-    fn classification_charges_each_entry_and_followed_edge() {
-        work_limit(3 + 2, &|cx| classify_pass(cx, true).map(drop));
-    }
-
     /// A retained failure is one key byte and one `Vec` inline; a caller
     /// that keeps no failures pays nothing.
     #[trace("FR-203-AC-39")]
@@ -1623,6 +1728,8 @@ mod charge_tests {
             Ok(())
         });
         let cancel = Cancel::new();
+        let root = TestRoot::with_cancel(&cancel);
+        let exec = root.exec();
         let mut cx = Cx::new(
             ProbabilityDocumentLimits {
                 bytes: 1_000,
@@ -1630,27 +1737,27 @@ mod charge_tests {
                 states: 16,
                 edges: 16,
                 scalar_bits: 128,
-                accounting: fsl_replay::AccountingLimits::default().0,
             },
             &cancel,
-            None,
+            &exec,
         );
         assert!(classify_pass(&mut cx, false)
             .expect("the actual classification completes")
             .is_empty());
     }
 
-    /// The certificate walk over the same shape with `c` in the union: three
-    /// queue entries and the two edges of `a`.
+    /// The certificate walk over the same shape with `c` in the union keeps
+    /// all three states.
     #[trace("FR-203-AC-38")]
     #[test]
-    fn the_certificate_walk_charges_each_entry_and_followed_edge() {
-        work_limit(3 + 2, &|cx| {
+    fn the_certificate_walk_keeps_every_state() {
+        run(u64::MAX, &|cx| {
             let mut found = graph(&[("a", None, &["b", "c"]), ("b", None, &[]), ("c", None, &[])]);
             certificate_walk(&mut found, &keys(&["c"]), cx)?;
             assert_eq!(found.states.len(), 3);
             Ok(())
-        });
+        })
+        .expect("the walk completes");
     }
 
     fn row(label: &str) -> ExactProbabilityValue {
@@ -1669,10 +1776,8 @@ mod charge_tests {
     }
 
     /// The targets, failure, rows and ranking one assembly pass retains over
-    /// `a -> {b, c}`: the rows `a`, `b` (2 units), the three graph states
-    /// (3), the failure `c` (1) and the ranks of `a` and `b` (2), 8 units;
-    /// every key is one byte, so the storage is two rows, the target `b`,
-    /// the failure `c` and two ranking entries.
+    /// `a -> {b, c}`: every key is one byte, so the storage is two rows, the
+    /// target `b`, the failure `c` and two ranking entries.
     fn members_pass(cx: &mut Cx<'_>) -> Result<(), ProbabilityDocumentError> {
         let rows = [row("a"), row("b")];
         let retained = charged_members(
@@ -1689,12 +1794,6 @@ mod charge_tests {
         Ok(())
     }
 
-    #[trace("FR-203-AC-38")]
-    #[test]
-    fn assembly_charges_each_row_state_failure_and_rank() {
-        work_limit(2 + 3 + 1 + 2, &members_pass);
-    }
-
     #[trace("FR-203-AC-39")]
     #[test]
     fn assembly_charges_each_retained_row_and_key_copy() {
@@ -1705,20 +1804,14 @@ mod charge_tests {
         storage_limit(rows + targets + failures + ranking, &members_pass);
     }
 
-    /// Two bounded states, `x` accepted and `y` not: two units, and the
-    /// ranking entry of each plus the target copy of `x`.
+    /// Two bounded states, `x` accepted and `y` not: the ranking entry of
+    /// each plus the target copy of `x`.
     fn bounded_pass(cx: &mut Cx<'_>) -> Result<(), ProbabilityDocumentError> {
         let (mut targets, mut ranking) = (Vec::new(), Vec::new());
         retain_bounded_state(cx, key(b"x"), 0, true, &mut targets, &mut ranking)?;
         retain_bounded_state(cx, key(b"y"), 3, false, &mut targets, &mut ranking)?;
         assert_eq!((targets.len(), ranking.len()), (1, 2));
         Ok(())
-    }
-
-    #[trace("FR-203-AC-38")]
-    #[test]
-    fn the_bounded_document_charges_each_product_state() {
-        work_limit(2, &bounded_pass);
     }
 
     #[trace("FR-203-AC-39")]
@@ -1729,41 +1822,20 @@ mod charge_tests {
         storage_limit(2 * entry + target, &bounded_pass);
     }
 
-    /// The end-component split ticks once per state kept, once per action read
-    /// and once per unit of the shared SCC kernel (6 per node and 3 per edge),
-    /// and refuses one below. `0 <-> 1` is one component: 2 + 2 + (12 + 6);
-    /// adding the self-loop `2` splits it into `{0, 1}` and `{2}`:
-    /// 3 + 3 + (18 + 9), then 2 + 2 + (12 + 6) and 1 + 1 + (6 + 3).
+    /// A cancel during the document's decomposition returns the installed
+    /// cause, never a result. `0 -> 1 -> 2 -> 0`, `2 -> 3`.
     #[trace("FR-203-AC-41")]
     #[test]
-    fn the_end_component_split_charges_the_kernel_steps() {
-        let pass = |actions: Vec<Vec<Vec<usize>>>| {
-            move |cx: &mut Cx<'_>| {
-                let universe = (0..actions.len()).collect();
-                maximal_end_components(&actions, universe, &mut |_| true, cx).map(drop)
-            }
-        };
-        work_limit(22, &pass(vec![vec![vec![1]], vec![vec![0]]]));
-        work_limit(66, &pass(vec![vec![vec![1]], vec![vec![0]], vec![vec![2]]]));
-    }
-
-    /// A cancel after any phase of the document's decomposition, or inside the
-    /// reverse build, returns the installed cause with exactly the units paid
-    /// before it. `0 -> 1 -> 2 -> 0`, `2 -> 3`: `V = 4`, `E = 4`.
-    #[trace("FR-203-AC-41")]
-    #[test]
-    fn the_document_decomposition_stops_at_each_cancelled_unit() {
-        use filament_exact::{CancelCause, LimitKind};
+    fn the_document_decomposition_stops_on_cancel() {
+        use filament_exact::CancelCause;
         use std::sync::atomic::{AtomicU64, Ordering};
         use std::sync::{Arc, OnceLock};
 
         let adjacent =
             BTreeMap::from([(0, vec![1]), (1, vec![2]), (2, vec![0, 3]), (3, Vec::new())]);
-        let (nodes, edges) = (4_u64, 4_u64);
-        let total = 6 * nodes + 3 * edges;
         // One decomposition under a handle that cancels with `cause` at its
-        // `at`th poll: the result, the units consumed and the polls made.
-        let run = |at: u64, cause: CancelCause| {
+        // `at`th poll: the result and the polls made.
+        let decompose = |at: u64, cause: CancelCause| {
             let slot = Arc::new(OnceLock::<Cancel>::new());
             let weak = Arc::downgrade(&slot);
             let polls = Arc::new(AtomicU64::new(0));
@@ -1778,6 +1850,8 @@ mod charge_tests {
                 }
             });
             slot.set(cancel.clone()).expect("initialize once");
+            let root = TestRoot::with_cancel(&cancel);
+            let exec = root.exec();
             let mut cx = Cx::new(
                 ProbabilityDocumentLimits {
                     bytes: 1_000,
@@ -1785,44 +1859,29 @@ mod charge_tests {
                     states: 16,
                     edges: 16,
                     scalar_bits: 128,
-                    accounting: fsl_replay::AccountingLimits::default().0,
                 },
                 &cancel,
-                None,
+                &exec,
             );
             let result = strongly_connected(&adjacent, &mut cx);
-            (
-                result,
-                cx.meter.consumed(LimitKind::WorkUnits),
-                polls.load(Ordering::Relaxed),
-            )
+            (result, polls.load(Ordering::Relaxed))
         };
-        let (complete, consumed, polls) = run(u64::MAX, CancelCause::Requested);
+        let (complete, polls) = decompose(u64::MAX, CancelCause::Requested);
         assert_eq!(
             complete.expect("an uncancelled walk completes"),
             vec![BTreeSet::from([0, 1, 2]), BTreeSet::from([3])]
         );
-        assert_eq!(consumed, total);
-        assert_eq!(polls % total, 0, "every unit polls alike");
-        let per_unit = polls / total;
+        assert!(polls > 1, "the walk polls between its steps");
         for cause in [CancelCause::Requested, CancelCause::Deadline] {
-            for paid in [
-                0,
-                2 * nodes + edges,
-                2 * nodes + edges + 3,
-                3 * nodes + 2 * edges,
-                5 * nodes + 3 * edges,
-                total - 1,
-            ] {
-                let (result, consumed, _) = run(paid * per_unit, cause);
+            for at in [0, polls / 2] {
+                let (result, _) = decompose(at, cause);
                 assert!(
                     matches!(
                         result,
                         Err(ProbabilityDocumentError::Cancelled(found)) if found == cause
                     ),
-                    "{paid}"
+                    "{at}"
                 );
-                assert_eq!(consumed, paid);
             }
         }
     }

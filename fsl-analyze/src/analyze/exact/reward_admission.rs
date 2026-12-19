@@ -2,7 +2,7 @@
 //! The producer's own expected-reward subject admission (FR-1051 P-5): the
 //! eligible acyclic, cyclic-DTMC or cyclic-MDP reward profile, the claim's
 //! declared reward and unit, and every reached draw's cost, under the
-//! certificate's ceilings and the item's work. It computes no value. The
+//! certificate's ceilings and the item's execution context. It computes no value. The
 //! checker admits the same subject with its own code; neither calls the
 //! other.
 //!
@@ -22,6 +22,7 @@ use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::{Cancel, Identifier, ObjectReference, Rational, Value, ValueType};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
+use fsl_foundation::exec::Exec;
 use fsl_replay::{
     ExactProbBuildIssue, ExactProbabilityGraphError, ProbabilityDocumentError,
     ProbabilityDocumentLimit, ProbabilityDocumentLimits, ProbabilityKeyAdmission,
@@ -29,7 +30,7 @@ use fsl_replay::{
 
 use ix_trace_rs::implements;
 
-use super::model_graph::{self, charge, poll, tick, Built, Graph, Question, Reading, Scope};
+use super::model_graph::{self, charge, poll, Built, Graph, Question, Reading, Scope};
 
 /// The largest rank a document may carry (2^53 - 1).
 const MAX_RANK: u64 = 9_007_199_254_740_991;
@@ -46,7 +47,7 @@ test_support_public!(pub(super),
 ///
 /// # Errors
 /// `Unsupported` outside every reward profile; the exhausted ceiling; the
-/// key owner's, accounting or expansion refusal; an undefined or refused
+/// key owner's, stop or expansion refusal; an undefined or refused
 /// predicate; or the cancellation cause.
 #[implements("FR-201-AC-45")]
 fn admit_expected_reward_subject(
@@ -54,12 +55,14 @@ fn admit_expected_reward_subject(
     claim: fsl_replay::ClaimRef<'_>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<(), ProbabilityDocumentError> {
     admit_expected_reward_subject_with_identity(
         system,
         claim,
         limits,
         cancel,
+        exec,
         IdentityLimits::default(),
     )
 }
@@ -76,16 +79,16 @@ fn admit_expected_reward_subject_with_identity(
     claim: fsl_replay::ClaimRef<'_>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
+    exec: &Exec<'_>,
     identity: IdentityLimits,
 ) -> Result<(), ProbabilityDocumentError> {
     poll(cancel)?;
     let ProbForm::ExpectedReward { reward, until, .. } = &claim.form() else {
         return Err(ProbabilityDocumentError::Unsupported);
     };
-    let mut meter = filament_exact::Meter::new(limits.accounting).with_cancel(cancel.clone());
     let mut storage = 0_u64;
     let mut scope = Scope {
-        meter: &mut meter,
+        exec,
         storage: &mut storage,
     };
     let subject = Subject {
@@ -548,12 +551,8 @@ impl Reading for Costs<'_, '_> {
         binding: Option<&ObjectReference>,
     ) -> Result<Vec<u8>, ProbabilityDocumentError> {
         poll(self.cancel)?;
-        let mut admission = ProbabilityKeyAdmission::new(
-            scope.meter,
-            scope.storage,
-            self.limits.storage_bytes,
-            self.cancel,
-        );
+        let mut admission =
+            ProbabilityKeyAdmission::new(scope.exec, scope.storage, self.limits.storage_bytes);
         let key = (|| {
             let raw = self.system.state_key_bytes_with_budget(
                 state,
@@ -621,12 +620,8 @@ impl Costs<'_, '_> {
             let workload = super::claim_subject::evaluator_workload(self.system, workload)
                 .ok_or(ProbabilityDocumentError::Unsupported)?;
             let steps = {
-                let mut admission = ProbabilityKeyAdmission::new(
-                    scope.meter,
-                    scope.storage,
-                    limits.storage_bytes,
-                    cancel,
-                );
+                let mut admission =
+                    ProbabilityKeyAdmission::new(scope.exec, scope.storage, limits.storage_bytes);
                 self.system
                     .weighted_steps_with_budget(
                         state,
@@ -663,12 +658,8 @@ impl Costs<'_, '_> {
             return Ok(vec![costs]);
         }
         let actions = {
-            let mut admission = ProbabilityKeyAdmission::new(
-                scope.meter,
-                scope.storage,
-                limits.storage_bytes,
-                cancel,
-            );
+            let mut admission =
+                ProbabilityKeyAdmission::new(scope.exec, scope.storage, limits.storage_bytes);
             self.system
                 .actions_with_budget(state, self.identity, &mut admission, cancel)
                 .map_err(|error| admission.expansion_refusal(error))?
@@ -727,21 +718,6 @@ impl Costs<'_, '_> {
         let Some((_, value)) = rewards.iter().find(|(name, _)| name == self.name) else {
             return Ok(Rational::from_integer(filament_exact::Integer::from(0_i64)));
         };
-        if let Value::Integer(integer) = value {
-            scope
-                .meter
-                .charge(
-                    filament_exact::Charge::new(filament_exact::ChargePoint::GraphResultRetain)
-                        .size(
-                            filament_exact::LimitKind::IntegerBits,
-                            integer.magnitude_bits(),
-                        ),
-                )
-                .map_err(|error| match cancel.tripped() {
-                    Some(cause) => ProbabilityDocumentError::Cancelled(cause),
-                    None => ProbabilityDocumentError::Accounting(Box::new(error)),
-                })?;
-        }
         let (numerator, denominator) = match value {
             Value::Integer(integer) => (integer.magnitude_bits(), 1),
             Value::Quantity(quantity) => (
@@ -812,7 +788,7 @@ pub(super) fn progress_ranks(
     let mut pending = VecDeque::new();
     for (key, node) in &graph.states {
         poll(cancel)?;
-        tick(cancel, scope.meter)?;
+        poll(cancel)?;
         charge(
             scope.storage,
             limits.storage_bytes,
@@ -827,7 +803,7 @@ pub(super) fn progress_ranks(
             pending.push_back(key.as_slice());
         }
         for edge in node.choices.iter().flatten() {
-            tick(cancel, scope.meter)?;
+            poll(cancel)?;
             if edge.probability > Rational::from_integer(filament_exact::Integer::from(0_i64)) {
                 charge(
                     scope.storage,
@@ -844,7 +820,7 @@ pub(super) fn progress_ranks(
     }
     let mut seen = BTreeSet::new();
     while let Some(key) = pending.pop_front() {
-        tick(cancel, scope.meter)?;
+        poll(cancel)?;
         let next = ranks
             .get(key)
             .copied()
@@ -853,7 +829,7 @@ pub(super) fn progress_ranks(
             .filter(|rank| *rank <= MAX_RANK)
             .ok_or_else(rank_limit)?;
         for previous in reverse.get(key).into_iter().flatten() {
-            tick(cancel, scope.meter)?;
+            poll(cancel)?;
             if graph
                 .states
                 .get(*previous)

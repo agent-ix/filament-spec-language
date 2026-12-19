@@ -10,6 +10,7 @@ use fsl_engine_plan::plan_source::{PlanOperations, PlanPrefix};
 use fsl_eval::simulation::model::{
     Action, Draw, ModelSimState, ModelSystem, ScheduledIdentity, SharedClauseOutcome,
 };
+use fsl_foundation::exec::Exec;
 use fsl_replay::plan_certificate::{
     CheckedPlanReader, PlanRules, PlanStep, PlanView, RetainedPlanSemanticIncomplete, RuleStop,
 };
@@ -292,9 +293,9 @@ impl<'a, T: fsl_eval::value::PlanTerms<'a>> PlanOperations<CheckedPlanReader<'a,
         ordinal: Option<u64>,
         receiver: &ObjectReference,
         arguments: &[Value],
-        system: &ModelSystem<'_>,
+        exec: &Exec<'_>,
     ) -> Result<Self::Step, Self::Stop> {
-        PlanStep::from_native(invocation, ordinal, receiver, arguments, system)
+        PlanStep::from_native(invocation, ordinal, receiver, arguments, exec)
     }
     #[implements("FSpec-FR-809-AC-1", "FSpec-FR-809-AC-2")]
     fn retain_action_step(
@@ -302,8 +303,9 @@ impl<'a, T: fsl_eval::value::PlanTerms<'a>> PlanOperations<CheckedPlanReader<'a,
         action: &Action,
         draw: &Draw,
         system: &ModelSystem<'_>,
+        exec: &Exec<'_>,
     ) -> Result<Self::Step, Self::Stop> {
-        PlanStep::from_action(action, draw, system)
+        PlanStep::from_action(action, draw, system, exec)
     }
     fn invocation<'s>(&self, step: &'s Self::Step) -> &'s ModelTransition {
         step.invocation()
@@ -322,9 +324,6 @@ impl<'a, T: fsl_eval::value::PlanTerms<'a>> PlanOperations<CheckedPlanReader<'a,
     }
     fn certificate_step(&self, step: Self::Step) -> CertificateStep {
         step.into_certificate_step()
-    }
-    fn accounting_stop(&self, counter: &'static str, value: u64) -> Self::Stop {
-        RuleStop::Accounting { counter, value }
     }
     fn retained_rule_stop(&self, source: Self::Retained) -> Self::Stop {
         RuleStop::RetainedFamilyIncomplete(source)
@@ -349,12 +348,8 @@ pub(crate) fn stop_cause(
     stop: RuleStop,
 ) -> PlanStopCause<RuleStop, RetainedPlanSemanticIncomplete> {
     match stop {
-        RuleStop::NativePolicy(fsl_eval::automaton::PolicyStateError::Accounting(original)) => {
-            PlanStopCause::MeterIncomplete(original)
-        }
-        RuleStop::NativePolicy(fsl_eval::automaton::PolicyStateError::Cancelled(original)) => {
-            PlanStopCause::Cancelled(original)
-        }
+        RuleStop::NativePolicy(fsl_eval::automaton::PolicyStateError::Stopped(record))
+        | RuleStop::Stopped(record) => record_cause(&record),
         RuleStop::NativePolicy(fsl_eval::automaton::PolicyStateError::Automaton(
             fsl_eval::automaton::AutomatonError::StateLimit { limit },
         )) => {
@@ -377,9 +372,6 @@ pub(crate) fn stop_cause(
                 setting: limit.setting().to_owned(),
             }
         }
-        RuleStop::NativeTimed(fsl_eval::simulation::model::TimedStop::PredicateAccounting(
-            original,
-        )) => PlanStopCause::MeterIncomplete(original),
         RuleStop::NativeTimed(fsl_eval::simulation::model::TimedStop::PredicateReadingRefused(original))
             if matches!(&*original, fsl_eval::simulation::model::ClauseOutcome::FamilyIncomplete(_)) =>
         {
@@ -418,11 +410,6 @@ pub(crate) fn stop_cause(
         RuleStop::NativeConstruction(stop) => {
             PlanStopCause::NativeFailure(Box::new(PlanSearchError::Expansion(Box::new(*stop))))
         }
-        RuleStop::Accounting { counter, value } => PlanStopCause::LimitReached {
-            limit: counter,
-            value,
-            setting: format!("accounting.{counter}"),
-        },
         RuleStop::IdentityLimit { value } => PlanStopCause::LimitReached {
             limit: "input_bytes",
             value,
@@ -437,7 +424,24 @@ pub(crate) fn stop_cause(
         RuleStop::RetainedFamilyIncomplete(source) => {
             PlanStopCause::RetainedFamilySemanticIncomplete(source)
         }
-        RuleStop::MeterIncomplete(incomplete) => PlanStopCause::MeterIncomplete(incomplete),
+    }
+}
+
+/// The `incomplete` cause of a stop record: an interruption keeps its
+/// observed cause, every bound stop names the setting that raises it.
+fn record_cause(
+    record: &fsl_foundation::stop_record::StopRecord,
+) -> PlanStopCause<RuleStop, RetainedPlanSemanticIncomplete> {
+    use fsl_foundation::stop_record::StopCause;
+
+    match record.cause {
+        StopCause::Cancelled => PlanStopCause::Cancelled(filament_exact::CancelCause::Requested),
+        StopCause::Deadline => PlanStopCause::Cancelled(filament_exact::CancelCause::Deadline),
+        cause => PlanStopCause::LimitReached {
+            limit: cause.as_str(),
+            value: record.bound.unwrap_or(0),
+            setting: record.setting.unwrap_or(cause.as_str()).to_owned(),
+        },
     }
 }
 
@@ -452,12 +456,9 @@ pub(crate) fn checker_stop_cause(
         Stop::NativeFailure(failure) => PlanStopCause::NativeFailure(Box::new(match *failure {
             Failure::PackageInput(original) => PlanSearchError::PackageInput(original),
             Failure::PackagePolicy(original) => PlanSearchError::PackagePolicy(original),
-            Failure::NativePolicy(fsl_eval::automaton::PolicyStateError::Accounting(original)) => {
-                return PlanStopCause::MeterIncomplete(original);
+            Failure::NativePolicy(fsl_eval::automaton::PolicyStateError::Stopped(record)) => {
+                return record_cause(&record);
             }
-            Failure::NativeTimed(fsl_eval::simulation::model::TimedStop::PredicateAccounting(
-                original,
-            )) => return PlanStopCause::MeterIncomplete(original),
             Failure::Temporal(refusal) => {
                 PlanSearchError::RuleStopped(Box::new(RuleStop::Temporal(refusal)))
             }
@@ -528,60 +529,30 @@ mod tests {
 
     #[test]
     #[trace("FR-1011-AC-2", "FR-1012-AC-19")]
-    fn native_policy_denials_keep_original_meter_payload_on_both_stop_routes() {
-        use filament_exact::{Charge, ChargePoint, Integer, LimitKind, Meter, ScalarLimits};
+    fn a_cancelled_context_stops_the_rule_as_cancelled_on_both_routes() {
+        use crate::test_context::TestRoot;
         use fsl_eval::automaton::PolicyStateError;
         use fsl_replay::{PlanCertificateCheckFailure, PlanCertificateCheckStop};
 
-        for checker in [false, true] {
-            for kind in [LimitKind::WorkUnits, LimitKind::ResultUnits] {
-                let mut meter = Meter::new(ScalarLimits {
-                    work_units: 5,
-                    result_units: 7,
-                    ..crate::test_support::scalar_limits()
-                });
-                meter
-                    .charge(
-                        Charge::new(ChargePoint::ModelCandidate)
-                            .work(Integer::from(2_u64))
-                            .results(3),
-                    )
-                    .expect("the original prefix is admitted");
-                let (charge, bound, consumed, next) = match kind {
-                    LimitKind::WorkUnits => (
-                        Charge::new(ChargePoint::GraphEdge).work(Integer::from(4_u64)),
-                        5,
-                        2,
-                        4_u64,
-                    ),
-                    LimitKind::ResultUnits => {
-                        (Charge::new(ChargePoint::GraphEdge).results(5), 7, 3, 5_u64)
-                    }
-                    _ => unreachable!("only the two cumulative counters are listed"),
-                };
-                let original = meter.charge(charge).expect_err("the next charge is unpaid");
-                let stopped = if checker {
-                    super::checker_stop_cause(PlanCertificateCheckStop::NativeFailure(Box::new(
-                        PlanCertificateCheckFailure::NativePolicy(PolicyStateError::Accounting(
-                            original,
-                        )),
-                    )))
-                } else {
-                    super::stop_cause(super::RuleStop::NativePolicy(PolicyStateError::Accounting(
-                        original,
-                    )))
-                };
-                let super::PlanStopCause::MeterIncomplete(actual) = stopped else {
-                    panic!(
-                        "the original meter denial stays incomplete on both routes: {stopped:?}"
-                    );
-                };
-                assert_eq!(actual.limit_kind, kind);
-                assert_eq!(actual.limit, bound);
-                assert_eq!(actual.consumed, consumed);
-                assert_eq!(actual.next_charge, Integer::from(next));
-                assert_eq!(actual.charge_point, ChargePoint::GraphEdge);
-            }
+        let cancel = filament_exact::Cancel::new();
+        cancel.cancel(filament_exact::CancelCause::Requested);
+        let root = TestRoot::with_cancel(&cancel);
+        let exec = root.exec();
+        let record = exec.poll().expect_err("the cancelled context stops");
+        let search = super::stop_cause(super::RuleStop::NativePolicy(PolicyStateError::Stopped(
+            record.clone(),
+        )));
+        let checker = super::checker_stop_cause(PlanCertificateCheckStop::NativeFailure(Box::new(
+            PlanCertificateCheckFailure::NativePolicy(PolicyStateError::Stopped(record)),
+        )));
+        for stopped in [search, checker] {
+            assert!(
+                matches!(
+                    stopped,
+                    super::PlanStopCause::Cancelled(filament_exact::CancelCause::Requested)
+                ),
+                "a cancel stop is never a verdict: {stopped:?}"
+            );
         }
     }
 

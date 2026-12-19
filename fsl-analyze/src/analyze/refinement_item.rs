@@ -93,7 +93,6 @@ pub(super) fn refinement_item<'a>(
             expansion: ExpansionLimits {
                 max_candidates: form.max_candidates,
             },
-            meter: limits.subject.meter,
             emit: limits.subject.emit,
         },
     };
@@ -171,7 +170,9 @@ fn run(
         binding,
     } = target;
     let search = limits.effective_model_check_search();
-    let retained = limits.engines.item_budget(limits.subject.meter, cancel);
+    let retained = limits.engines.item_budget(cancel);
+    let root = limits.route_root(cancel);
+    let exec = root.exec();
     let mut accounting = ItemAccounting::new(index, AccountingSettlement::Result);
     super::accounting::update(&mut accounting, |core| {
         core.set_limit("max_candidates", concrete.limits.expansion.max_candidates)?;
@@ -234,6 +235,7 @@ fn run(
                 retained: Some(&retained),
             },
             cancel,
+            &exec,
             &mut accounting,
         );
         let outcome = match checked {
@@ -259,6 +261,7 @@ fn run(
             .clone_from(&binding.universe_selectors);
         let replay_request = RefinementReplayRequest {
             cancel,
+            exec: &exec,
             subject: SimulationCertificateRequest {
                 concrete: checked,
                 refinement: fsl_replay::RefinementRead::name(refinement).to_owned(),
@@ -585,7 +588,6 @@ impl<'a> PackageRefinementSubject<'a> {
                         expansion: ExpansionLimits {
                             max_candidates: self.form.max_candidates,
                         },
-                        meter: self.limits.subject.meter,
                         emit: self.limits.subject.emit,
                     },
                 };

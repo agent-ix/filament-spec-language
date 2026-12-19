@@ -62,7 +62,7 @@ pub(super) fn formula_state_key(
 }
 
 /// [`model_state_key`] under the identity byte policy and the caller's
-/// cumulative work and storage budget.
+/// cumulative storage budget.
 ///
 /// # Errors
 /// The caller's denial, cancellation, or the identity byte or allocator
@@ -79,7 +79,7 @@ pub(super) fn model_state_key_with_budget(
 }
 
 /// [`formula_state_key`] under the identity byte policy and the caller's
-/// cumulative work and storage budget.
+/// cumulative storage budget.
 ///
 /// # Errors
 /// As [`model_state_key_with_budget`], and for noncanonical monitor bytes.
@@ -404,15 +404,13 @@ fn budgeted_encode(
     })
 }
 
-/// Charge `bytes`'s work, parse them, and require their canonical encoding.
+/// Parse `bytes` under the caller's budget and require their canonical encoding.
 fn budgeted_parse(
     bytes: &[u8],
-    work: u64,
     what: &'static str,
     identity: IdentityLimits,
     budget: &mut dyn ModelKeyBudget,
 ) -> Result<Document, ModelKeyError> {
-    budget.work(work).map_err(|_| ModelKeyError::Denied)?;
     let document =
         filament_canonical::read_with_reservation(bytes, identity.input_bytes, &mut Charge(budget))
             .map_err(|error| match error {
@@ -442,12 +440,8 @@ fn budgeted_key(
     if let Some(cause) = cancelled(cancel) {
         return Err(ModelKeyError::Cancelled(cause));
     }
-    let work = u64::try_from(model_bytes.len())
-        .map_err(|_| ModelKeyError::SizeOverflow)?
-        .saturating_add(1);
     let model = budgeted_parse(
         model_bytes,
-        work,
         "canonical raw model identity",
         identity,
         budget,
@@ -455,7 +449,6 @@ fn budgeted_key(
     let monitor = match monitor {
         Some(monitor) => Some(budgeted_parse(
             monitor.as_bytes(),
-            u64::try_from(monitor.as_bytes().len()).unwrap_or(u64::MAX),
             "canonical formula monitor identity",
             identity,
             budget,
@@ -525,13 +518,8 @@ mod tests {
 
     /// An unlimited caller budget.
     struct Open;
-    impl filament_exact::Reservation for Open {
-        fn reserve(&mut self, _: usize) -> Result<(), filament_exact::ReservationDenied> {
-            Ok(())
-        }
-    }
-    impl filament_exact::IntegerDecimalBudget for Open {
-        fn work(&mut self, _: u64) -> Result<(), filament_exact::ReservationDenied> {
+    impl filament_canonical::Reservation for Open {
+        fn reserve(&mut self, _: usize) -> Result<(), filament_canonical::ReservationDenied> {
             Ok(())
         }
     }
@@ -539,29 +527,24 @@ mod tests {
         fn integer(
             &mut self,
             _: &filament_exact::Integer,
-        ) -> Result<(), filament_exact::ReservationDenied> {
+        ) -> Result<(), filament_canonical::ReservationDenied> {
             Ok(())
         }
     }
 
-    /// A budget that denies all work.
+    /// A budget that denies every reservation.
     struct Closed;
-    impl filament_exact::Reservation for Closed {
-        fn reserve(&mut self, _: usize) -> Result<(), filament_exact::ReservationDenied> {
-            Err(filament_exact::ReservationDenied)
-        }
-    }
-    impl filament_exact::IntegerDecimalBudget for Closed {
-        fn work(&mut self, _: u64) -> Result<(), filament_exact::ReservationDenied> {
-            Err(filament_exact::ReservationDenied)
+    impl filament_canonical::Reservation for Closed {
+        fn reserve(&mut self, _: usize) -> Result<(), filament_canonical::ReservationDenied> {
+            Err(filament_canonical::ReservationDenied)
         }
     }
     impl ModelKeyBudget for Closed {
         fn integer(
             &mut self,
             _: &filament_exact::Integer,
-        ) -> Result<(), filament_exact::ReservationDenied> {
-            Err(filament_exact::ReservationDenied)
+        ) -> Result<(), filament_canonical::ReservationDenied> {
+            Err(filament_canonical::ReservationDenied)
         }
     }
 

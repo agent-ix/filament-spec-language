@@ -847,12 +847,8 @@ fn fair_zero_states(
             .ok_or(ProbabilityDocumentError::ObjectiveMismatch)?;
         let (limits, cancel, identity) = (cx.limits, cx.cancel, cx.identity);
         let actions = {
-            let mut admission = ProbabilityKeyAdmission::new(
-                &mut cx.meter,
-                &mut cx.storage,
-                limits.storage_bytes,
-                cancel,
-            );
+            let mut admission =
+                ProbabilityKeyAdmission::new(cx.exec, &mut cx.storage, limits.storage_bytes);
             match system.actions_with_budget(state, identity, &mut admission, cancel) {
                 Ok(Ok(actions)) => actions,
                 Ok(Err(_)) => return Err(ProbabilityDocumentError::Unsupported),
@@ -877,10 +873,9 @@ fn fair_zero_states(
                 }
                 for (_, successor) in draw.successors {
                     let mut admission = ProbabilityKeyAdmission::new(
-                        &mut cx.meter,
+                        cx.exec,
                         &mut cx.storage,
                         limits.storage_bytes,
-                        cancel,
                     );
                     let label = (|| {
                         let raw = system.state_key_bytes_with_budget(
@@ -1043,8 +1038,8 @@ fn fair_zero_components(
 
 #[cfg(test)]
 mod charge_tests {
+    use super::super::proof_document::pass_fixtures::{graph, keys, labelled, storage_limit};
     use super::*;
-    use crate::analyze::exact::charge_tests::{graph, keys, labelled, storage_limit, work_limit};
     use ix_trace_rs::trace;
 
     /// Assembly over targets `a` and non-target `bb`.
@@ -1059,10 +1054,9 @@ mod charge_tests {
 
     /// Two graph states, two value rows and two ranks; one target entry of
     /// one key byte, and rows and ranks of one and two key bytes.
-    #[trace("FR-203-AC-38", "FR-203-AC-39")]
+    #[trace("FR-203-AC-39")]
     #[test]
-    fn assembly_charges_each_state_row_and_rank() {
-        work_limit(2 + 2 + 2, &assemble);
+    fn assembly_charges_each_row_and_rank() {
         let target = std::mem::size_of::<ProbabilityProductKey>() + 1;
         let rows = 2 * std::mem::size_of::<ExactProbabilityValue>() + 1 + 2;
         let ranks = 2 * std::mem::size_of::<(ProbabilityProductKey, u64)>() + 1 + 2;
@@ -1084,19 +1078,13 @@ mod charge_tests {
         Ok(())
     }
 
-    /// Two states read into the action graph; the shared component analysis
-    /// takes 2 refinement and 2 adjacency units. The shared two-pass SCC
-    /// kernel takes 2 roots + 4 first-pass stack steps, 2 reverse-build
-    /// sources + 2 edges, 2 reverse roots + 2 second-pass stack steps +
-    /// 2 predecessor reads and 2 placements. One candidate and two
-    /// obligations over two states follow.
-    #[trace("FR-203-AC-38", "FR-203-AC-41")]
+    /// Two states in a cycle under two weak obligations no action takes are
+    /// both zero states.
+    #[trace("FR-203-AC-41")]
     #[test]
-    fn fair_zero_states_charge_reads_candidates_and_obligation_pairs() {
-        work_limit(
-            2 + (2 + 2 + (2 + 4 + 2 + 2 + 2 + 2 + 2 + 2)) + 1 + 2 * 2,
-            &cycle,
-        );
+    fn fair_zero_states_of_a_cycle_are_every_state() {
+        super::super::proof_document::pass_fixtures::run(u64::MAX, &cycle)
+            .expect("the pass completes");
     }
 
     /// Two zero-state key copies of one byte each.

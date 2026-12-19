@@ -3,10 +3,11 @@
 //! native plan search and return its typed result.
 
 use filament_checked::model::temporal::CheckedTemporalClauseNode;
-use filament_exact::{IeeeWidth, Integer, Rational, ScalarLimits, ValueType};
+use filament_exact::{IeeeWidth, Integer, Rational, ValueType};
 use fsl_eval::simulation::model::ModelSimulationRequest;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::TransitionSystem;
+use fsl_foundation::exec::Exec;
 use fsl_foundation::ident::PopulationName;
 use fsl_package::CheckedPackage;
 use fsl_replay::plan_certificate::{PlanStep, RetainedPlanSemanticIncomplete, RuleStop};
@@ -260,12 +261,12 @@ fn select_plan_policies_with<'a>(
     synthesis: &CheckedSynthesis,
     lengths: PlanLengths,
     names: &[String],
-    mut meter: Option<&mut filament_exact::Meter>,
+    exec: Option<&Exec<'_>>,
 ) -> Result<Vec<&'a CheckedTemporalClauseNode>, PlanExecutionError> {
     let mut policies = Vec::new();
-    if let Some(meter) = meter.as_deref_mut().filter(|_| !names.is_empty()) {
-        source_policy_work(meter)?;
-        fsl_eval::automaton::grow_policy_storage(&mut policies, names.len(), meter)
+    if let Some(exec) = exec.filter(|_| !names.is_empty()) {
+        poll_policy_selection(exec)?;
+        fsl_eval::automaton::grow_policy_storage(&mut policies, names.len(), exec)
             .map_err(policy_selection_stop)?;
     }
     for (position, name) in names.iter().enumerate() {
@@ -278,8 +279,8 @@ fn select_plan_policies_with<'a>(
         };
         let mut selected = None;
         for node in package.checked().temporal_clauses() {
-            if let Some(meter) = meter.as_deref_mut() {
-                source_policy_work(meter)?;
+            if let Some(exec) = exec {
+                poll_policy_selection(exec)?;
             }
             if node.clause().name() == name {
                 selected = Some(node);
@@ -326,15 +327,9 @@ fn select_plan_policies_with<'a>(
 }
 
 #[implements("FR-1011-AC-2", "FR-1051-AC-4")]
-fn source_policy_work(meter: &mut filament_exact::Meter) -> Result<(), PlanExecutionError> {
-    use filament_exact::{Charge, ChargePoint, Integer};
-    use fsl_eval::automaton::PolicyStateError;
-
-    let charge = Charge::new(ChargePoint::ModelCandidate).work(Integer::one());
-    meter.charge(charge).map_err(|original| {
-        let stop = meter.cancel().and_then(filament_exact::Cancel::tripped)
-            .map_or(PolicyStateError::Accounting(original), PolicyStateError::Cancelled);
-        policy_selection_stop(stop)
+fn poll_policy_selection(exec: &Exec<'_>) -> Result<(), PlanExecutionError> {
+    exec.poll().map_err(|record| {
+        policy_selection_stop(fsl_eval::automaton::PolicyStateError::Stopped(record))
     })
 }
 
@@ -510,12 +505,12 @@ struct PlanAdapterInput<'a> {
     policies: Vec<&'a CheckedTemporalClauseNode>,
     /// The plan length range.
     lengths: PlanLengths,
-    /// Evaluation meter limits for source expressions.
-    scalar_limits: ScalarLimits,
     /// Plan search limits from the request.
     search_limits: PlanSearchLimits,
     /// Cancellation and deadline signal for this run.
     cancel: &'a filament_exact::Cancel,
+    /// The execution context the source expressions evaluate under.
+    exec: &'a Exec<'a>,
     /// Test-only search fault injection.
     fault: Option<&'a plan_search::PlanFault>,
 }
@@ -538,12 +533,19 @@ fn search_plan<'a>(
         system,
         policies,
         lengths,
-        scalar_limits,
         search_limits,
         cancel,
+        exec,
         fault,
     } = input;
-    let mut rules = CheckedPlanReader::with_shared_meter(package, synthesis, system, policies, scalar_limits)?;
+    let mut rules = CheckedPlanReader::new(
+        package,
+        synthesis,
+        system,
+        policies,
+        exec,
+        search_limits.get(plan_search::PlanLimit::MaxCheckWork),
+    )?;
     let result = search_with_reader(
         system,
         &mut rules,
@@ -583,12 +585,12 @@ pub struct PlanExecutionInput<'a> {
     policies: &'a [String],
     /// The finite range of candidate plan lengths.
     lengths: PlanLengths,
-    /// Evaluation meter limits for source expressions.
-    scalar_limits: ScalarLimits,
     /// Search limits supplied by the caller.
     search_limits: PlanSearchLimits,
     /// Cancellation signal for this run.
     cancel: &'a filament_exact::Cancel,
+    /// The execution context the source expressions evaluate under.
+    exec: &'a Exec<'a>,
     /// Test-only search fault injection.
     fault: Option<&'a plan_search::PlanFault>,
 }
@@ -602,9 +604,9 @@ impl<'a> PlanExecutionInput<'a> {
         model: ModelSimulationRequest<'a>,
         policies: &'a [String],
         lengths: PlanLengths,
-        scalar_limits: ScalarLimits,
         search_limits: PlanSearchLimits,
         cancel: &'a filament_exact::Cancel,
+        exec: &'a Exec<'a>,
         fault: Option<&'a plan_search::PlanFault>,
     ) -> Self {
         Self {
@@ -613,9 +615,9 @@ impl<'a> PlanExecutionInput<'a> {
             model,
             policies,
             lengths,
-            scalar_limits,
             search_limits,
             cancel,
+            exec,
             fault,
         }
     }
@@ -698,9 +700,9 @@ pub fn execute_plan_with<T, E>(
         model,
         policies: policy_names,
         lengths,
-        scalar_limits,
         search_limits,
         cancel,
+        exec,
         fault,
     } = input;
     let subject = fsl_replay::checked_subject(&model, Vec::new()).ok_or_else(|| {
@@ -708,19 +710,17 @@ pub fn execute_plan_with<T, E>(
     })?;
     let system =
         admit_plan_model(package, synthesis, model).map_err(PlanRenderFailure::analysis)?;
-    system.share_evaluation_meter(scalar_limits);
     system.cancel_plan_with(cancel);
     let (policies, reader_policies) = (|| {
         let policies = select_plan_policies_with(
-            package, synthesis, lengths, policy_names, Some(&mut system.evaluation_meter()),
+            package, synthesis, lengths, policy_names, Some(exec),
         )?;
         check_plan_policy_populations(&system, &policies)?;
         let mut reader_policies = Vec::new();
-        let mut meter = system.evaluation_meter();
-        fsl_eval::automaton::grow_policy_storage(&mut reader_policies, policies.len(), &mut meter)
+        fsl_eval::automaton::grow_policy_storage(&mut reader_policies, policies.len(), exec)
             .map_err(policy_selection_stop)?;
         for &node in &policies {
-            source_policy_work(&mut meter)?;
+            poll_policy_selection(exec)?;
             reader_policies.push(node);
         }
         Ok((policies, reader_policies))
@@ -739,9 +739,9 @@ pub fn execute_plan_with<T, E>(
             system: &system,
             policies: reader_policies,
             lengths,
-            scalar_limits,
             search_limits,
             cancel,
+            exec,
             fault,
         },
         &mut checker,
@@ -763,6 +763,7 @@ pub fn execute_package_plan_with<'a, T, E>(
     ledger: &fsl_eval::simulation::model::plan_ledger::PlanLedger,
     policy_names: &[String],
     request: plan_search::PlanSearchRequest<'_>,
+    exec: &'a Exec<'a>,
     render: impl for<'reader> FnOnce(
         &ModelSystem<'reader>,
         &CheckedPlanReader<'reader, &'reader fsl_package::BareSynthesis>,
@@ -816,15 +817,12 @@ pub fn execute_package_plan_with<'a, T, E>(
     let mut selected = Vec::new();
     let mut clauses = Vec::new();
     let mut policies = Vec::new();
-    {
-        let mut meter = system.evaluation_meter();
-        fsl_eval::automaton::grow_policy_storage(&mut selected, policy_names.len(), &mut meter)
-            .map_err(state_stop)?;
-        fsl_eval::automaton::grow_policy_storage(&mut clauses, policy_names.len(), &mut meter)
-            .map_err(state_stop)?;
-        fsl_eval::automaton::grow_policy_storage(&mut policies, policy_names.len(), &mut meter)
-            .map_err(state_stop)?;
-    }
+    fsl_eval::automaton::grow_policy_storage(&mut selected, policy_names.len(), exec)
+        .map_err(state_stop)?;
+    fsl_eval::automaton::grow_policy_storage(&mut clauses, policy_names.len(), exec)
+        .map_err(state_stop)?;
+    fsl_eval::automaton::grow_policy_storage(&mut policies, policy_names.len(), exec)
+        .map_err(state_stop)?;
     for (position, name) in policy_names.iter().enumerate() {
         let mut matches = package.temporal_clause_names().into_iter().flatten()
             .filter(|row| row.name.as_ref() == name);
@@ -863,9 +861,7 @@ pub fn execute_package_plan_with<'a, T, E>(
                 reason: format!("policy `{name}` has no independent plan consumer"),
             }));
         }
-        let parameter = owner.plan_policy_parameter(
-            &row.declaration, &mut system.evaluation_meter(),
-        ).map_err(pending)?;
+        let parameter = owner.plan_policy_parameter(&row.declaration, exec).map_err(pending)?;
         selected.push((&row.declaration, claim));
         clauses.push((clause, parameter));
     }
@@ -879,7 +875,10 @@ pub fn execute_package_plan_with<'a, T, E>(
     policies.extend(selected.iter().zip(&clauses).map(|((_, claim), (clause, parameter))| {
         ClauseSource::Package { clause, key: claim.node(), use_claim: Some(claim), parameter: Some(parameter) }
     }));
-    let mut rules = CheckedPlanReader::in_package(owner, projected, name, plan, &system, policies, time)
+    let check_work = request.limits.get(plan_search::PlanLimit::MaxCheckWork);
+    let mut rules = CheckedPlanReader::in_package(
+        owner, projected, name, plan, &system, policies, time, exec, check_work,
+    )
         .map_err(|original| PlanRenderFailure::analysis(PlanAdapterError::Source(original)))?;
     let mut checker = plan_search::CheckedPackagePlanCertificateChecker::new(
         subject,

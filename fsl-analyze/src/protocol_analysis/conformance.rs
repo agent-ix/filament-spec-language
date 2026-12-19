@@ -481,7 +481,6 @@ fn recording_result(
             execution_instance: selected_execution_instance,
             workflow_bindings: selected_workflow_bindings,
             cancel,
-            accounting: super::recording::published_accounting(),
         };
         let assessment = match super::recording::assess_selected_recording(
             package,
@@ -798,7 +797,6 @@ fn recording_result_native_in<'a, M: fsl_eval::simulation::protocol::MemoryModel
         assessed_root,
         incremental,
         super::manifest::BACKEND_ID,
-        super::recording::published_accounting(),
     ) {
         Ok(request) => request,
         Err(refusal) => {
@@ -2013,7 +2011,6 @@ pub(crate) fn package_global_behavior_item<'a>(
                         normalization: limits.subject.normalization,
                         observation: limits.subject.observation,
                         expansion: fsl_eval::simulation::model::ExpansionLimits { max_candidates },
-                        meter: limits.subject.meter,
                         emit: limits.subject.emit,
                     },
                 };
@@ -2565,7 +2562,6 @@ fn package_subject<'a>(
                     normalization: limits.subject.normalization,
                     observation: limits.subject.observation,
                     expansion: fsl_eval::simulation::model::ExpansionLimits { max_candidates },
-                    meter: limits.subject.meter,
                     emit: limits.subject.emit,
                 },
             },
@@ -3460,7 +3456,6 @@ fn replay_counterexample_in(
                         execution_instance: selected_execution_instance,
                         workflow_bindings: selected_workflow_bindings,
                         cancel,
-                        accounting: super::recording::published_accounting(),
                     },
                     deciding_node,
                     cancel,

@@ -9,11 +9,11 @@ use filament_checked::model::probabilistic::ProbForm;
 use filament_checked::model::probabilistic::Weighting;
 use filament_checked::model::task::Workload;
 use filament_checked::model::temporal::TemporalProfile;
-use filament_exact::{Cancel, Meter};
+use filament_exact::Cancel;
 use fsl_eval::simulation::model::ModelSystem;
+use fsl_foundation::exec::Exec;
 use fsl_replay::{
-    ClaimBinding, ProbabilityDocumentError, ProbabilityDocumentLimits, ProbabilityKeyAdmission,
-    ProbabilityRewardObjective,
+    ClaimBinding, ProbabilityDocumentError, ProbabilityDocumentLimits, ProbabilityRewardObjective,
 };
 use ix_trace_rs::implements;
 
@@ -51,7 +51,7 @@ fn long_run_subject<'a>(
     claim: fsl_replay::ClaimRef<'_>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut Meter,
+    exec: &Exec<'_>,
     storage: &mut u64,
 ) -> Result<LongRunSubject<'a>, ProbabilityDocumentError> {
     use fsl_eval::simulation::model::{TimedSubjectRefusal, TimedSystem};
@@ -77,18 +77,13 @@ fn long_run_subject<'a>(
     let fairness = if claim.fairness().is_empty() {
         Vec::new()
     } else {
-        super::fairness_records::fair_records(system, claim, limits, cancel, meter, storage)?
+        super::fairness_records::fair_records(system, claim, limits, cancel, exec, storage)?
     };
     let weight = match weight {
         // Delay weighting reads a timed subject, which the guard above refused.
         Some(Weighting::Delay) => return Err(ProbabilityDocumentError::Unsupported),
         Some(Weighting::Reward(name)) => {
             super::model_graph::poll(cancel)?;
-            let mut admission =
-                ProbabilityKeyAdmission::new(meter, storage, limits.storage_bytes, cancel);
-            filament_exact::IntegerDecimalBudget::work(&mut admission, 1).map_err(|_| {
-                admission.refusal(fsl_eval::simulation::model::ModelKeyError::Denied)
-            })?;
             Some(super::reward_admission::reward_objective(
                 system, claim, name, limits, cancel, storage,
             )?)

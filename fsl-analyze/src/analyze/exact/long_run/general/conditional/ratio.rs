@@ -24,7 +24,7 @@ fn denominator(
     let mut committed = filled_mask(count, false, candidate)?;
     let mut targets = Vec::new();
     for (at, original) in part.original.iter().copied().enumerate() {
-        tick(candidate)?;
+        candidate.poll()?;
         let active = part.source.active(state(&part.source.product, original)?);
         if active || !part.can_activate[original] {
             terminal[at] = Some(Rational::from_integer(filament_exact::Integer::from(
@@ -50,7 +50,7 @@ fn denominator(
         &terminal,
         UnboundedObjective::Min,
         crate::exact_probabilistic::ExactProbabilityControls { limits, cancel },
-        &mut candidate.meter,
+        candidate.exec,
         &mut candidate.retained,
         candidate::NativeProbabilityOperations,
     );
@@ -77,7 +77,7 @@ fn denominator(
     let mut values = Vec::with_capacity(count);
     let mut ranking = Vec::with_capacity(count);
     for at in part.post.ids() {
-        tick(candidate)?;
+        candidate.poll()?;
         let ExtRational::Finite(value) = &solved.values[at.index()] else {
             return Err(ProbabilityDocumentError::Malformed.into());
         };
@@ -95,9 +95,9 @@ fn denominator(
         ));
         values.push(row);
     }
-    sort(&mut targets, |key| key, &mut candidate.meter, cancel)?;
-    sort(&mut values, |row| &row.state, &mut candidate.meter, cancel)?;
-    sort(&mut ranking, |(key, _)| key, &mut candidate.meter, cancel)?;
+    sort(&mut targets, |key| key, cancel)?;
+    sort(&mut values, |row| &row.state, cancel)?;
+    sort(&mut ranking, |(key, _)| key, cancel)?;
     Ok(ProbabilityCertificateDocument {
         cyclic_dtmc: true,
         identity,
@@ -229,18 +229,17 @@ pub(super) fn prepare(
             let quotient = match filament_exact::evaluate_rational_arithmetic(
                 operation,
                 None,
-                &mut candidate.meter,
+                candidate.exec.bounds(),
+                candidate.exec.storage().budget(),
             ) {
                 filament_exact::Outcome::Completed(value) => value,
-                filament_exact::Outcome::Incomplete(error) => {
-                    return Err(match cancel.tripped() {
-                        Some(cause) => ProbabilityDocumentError::Cancelled(cause),
-                        None => ProbabilityDocumentError::Accounting(Box::new(error)),
-                    }
+                filament_exact::Outcome::Stopped(stop) => {
+                    return Err(crate::analyze::exact::model_graph::kernel_stop(
+                        candidate.exec,
+                        cancel,
+                        stop,
+                    )
                     .into());
-                }
-                filament_exact::Outcome::Undefined(_) | filament_exact::Outcome::Refused(_) => {
-                    return Err(ProbabilityDocumentError::Malformed.into())
                 }
             };
             if quotient.max_part_bits() > limits.max_rational_bits {
@@ -266,7 +265,7 @@ pub(super) fn prepare(
         claim,
         document_limits,
         cancel,
-        &mut candidate.meter,
+        candidate.exec,
         &mut candidate.retained,
     )?;
     let subject = || document::Subject {
@@ -301,25 +300,14 @@ pub(super) fn prepare(
             )?);
         }
     }
-    sort(
-        &mut outer.certificate.predicate_states,
-        |key| key,
-        &mut candidate.meter,
-        cancel,
-    )?;
-    sort(
-        &mut outer.certificate.values,
-        |row| &row.state,
-        &mut candidate.meter,
-        cancel,
-    )?;
+    sort(&mut outer.certificate.predicate_states, |key| key, cancel)?;
+    sort(&mut outer.certificate.values, |row| &row.state, cancel)?;
     if parts.iter().all(|part| part.roots.is_empty()) {
         outer.conditional = Some(ProbabilityConditional::Vacuous);
         return Ok((parts, outer));
     }
     let mut borrowed = scalar_buffer(parts.len(), candidate)?;
     for part in &parts {
-        scalar_work(1, candidate)?;
         borrowed.push((
             &part.post,
             part.solution.as_ref().expect("solved original source"),
@@ -344,34 +332,19 @@ pub(super) fn prepare(
         },
     )?;
     let mut denominator = denominator_document.ok_or(ProbabilityDocumentError::Malformed)?;
-    sort(
-        &mut denominator.targets,
-        |key| key,
-        &mut candidate.meter,
-        cancel,
-    )?;
-    sort(
-        &mut denominator.values,
-        |row| &row.state,
-        &mut candidate.meter,
-        cancel,
-    )?;
-    sort(
-        &mut denominator.ranking,
-        |(key, _)| key,
-        &mut candidate.meter,
-        cancel,
-    )?;
+    sort(&mut denominator.targets, |key| key, cancel)?;
+    sort(&mut denominator.values, |row| &row.state, cancel)?;
+    sort(&mut denominator.ranking, |(key, _)| key, cancel)?;
     outer.conditional = Some(ProbabilityConditional::Ratio {
         numerator: write_general_long_run_probability_certificate(
             &numerator,
             document_limits,
-            cancel,
+            candidate.exec,
         )?,
         denominator: fsl_replay::write_general_activation_probability_certificate(
             &denominator,
             document_limits,
-            cancel,
+            candidate.exec,
         )?,
     });
     Ok((parts, outer))

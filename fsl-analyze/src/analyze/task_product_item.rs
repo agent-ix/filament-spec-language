@@ -34,6 +34,7 @@ use filament_checked::model::capability::DeclarationFamily;
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::budget::{Budget, BudgetStop, OutputAdmission, OutputAdmissionFailure};
+use fsl_foundation::exec::Exec;
 use fsl_foundation::task_transition::TaskProductTransition;
 use fsl_foundation::RequestIndex;
 use fsl_foundation::Setting;
@@ -252,7 +253,7 @@ fn shared_stop_bytes() -> usize {
 pub struct TaskProductReport {
     pub(crate) native_refutation: Option<fsl_replay::TerminalRecord>,
     pub(crate) readmission_entered: bool,
-    pub(crate) readmission_stop: Option<Box<filament_exact::Incomplete>>,
+    pub(crate) readmission_stop: Option<Box<fsl_foundation::stop_record::StopRecord>>,
     /// The symbolic proof attempt, made if the concrete search did not refute
     /// and was not cancelled.
     pub proof: Option<TaskProof>,
@@ -372,6 +373,8 @@ pub(super) fn prepared_item_selected<'a>(
         crate::zone_check::manifest::BACKEND_ID,
         move |cancel, _engine, _claim, _diagnostic, output_admission| {
             let mut accounting = ItemAccounting::new(index, AccountingSettlement::Result);
+            let root = limits.route_root(cancel);
+            let exec = root.exec();
             let report = (|| {
                 let simulation = simulation.clone();
                 let Some(replay_subject) = fsl_replay::checked_subject(&simulation, Vec::new())
@@ -452,6 +455,7 @@ pub(super) fn prepared_item_selected<'a>(
                         },
                         bounds,
                         cancel,
+                        &exec,
                         &mut accounting,
                     ),
                 };
@@ -490,12 +494,9 @@ pub(super) fn prepared_item_selected<'a>(
                     }
                     crate::zone_check::TaskProductSearchOutcome::Stopped { .. } => None,
                 };
-                let mut replay_accounting = filament_exact::Meter::new(replay_subject.limits.meter)
-                    .with_cancel(cancel.clone());
                 let mut replay_resources = fsl_replay::TaskReplayResources {
-                    accounting: &mut replay_accounting,
+                    exec: &exec,
                     identity: product.source().system().identity_limits(),
-                    cancel,
                 };
                 let mut report = match readmitted_report(
                     index,
@@ -784,13 +785,27 @@ const DEFAULT_MAX_WORK: u64 = 100_000;
 )]
 fn readmission_result<T>(
     result: Result<Option<T>, Refusal>,
-) -> Result<(Option<T>, Option<Box<filament_exact::Incomplete>>), Refusal> {
+) -> Result<
+    (
+        Option<T>,
+        Option<Box<fsl_foundation::stop_record::StopRecord>>,
+    ),
+    Refusal,
+> {
+    use fsl_foundation::stop_record::StopCause;
     match result {
         Ok(value) => Ok((value, None)),
         Err(Refusal::TaskReplay(error)) => match *error {
             fsl_replay::outcome::TaskProductTraceReplayRefusal::Resources(
-                fsl_replay::TaskReplayResourceRefusal::Accounting(stop),
-            ) => Ok((None, Some(stop))),
+                fsl_replay::TaskReplayResourceRefusal::Stopped(stop),
+            ) => match stop.cause {
+                // An interruption is an incomplete item, never a bound stop
+                // with readmission evidence.
+                StopCause::Deadline | StopCause::Cancelled => {
+                    Err(Refusal::Incomplete(crate::analyze::stop_cause(&stop)))
+                }
+                _ => Ok((None, Some(stop))),
+            },
             other => Err(Refusal::TaskReplay(Box::new(other))),
         },
         Err(other) => Err(other),
@@ -1034,7 +1049,8 @@ fn stopped(stop: &BudgetStop) -> Option<fsl_replay::IncompleteCause> {
         BudgetStop::Cancelled(source) => {
             Some(fsl_replay::IncompleteCause::Cancelled { source: *source })
         }
-        BudgetStop::Accounting(_) | BudgetStop::NotHeld(_) => None,
+        BudgetStop::Kernel(_) => Some(fsl_replay::IncompleteCause::ResourceExhausted),
+        BudgetStop::NotHeld(_) => None,
     }
 }
 
@@ -1059,6 +1075,7 @@ fn prove<'a>(
     selected: TaskProofClaim<'_>,
     bounds: super::EngineBounds,
     cancel: &filament_exact::Cancel,
+    exec: &Exec<'_>,
     accounting: &mut Result<ItemAccounting, AccountingError>,
 ) -> TaskProof {
     use crate::zone_check::{SymbolicStop, TaskCertificateRefusal};
@@ -1081,7 +1098,7 @@ fn prove<'a>(
             product.source().max_clocks().get(),
         )
     });
-    let budget = Budget::from_settings(&bounds, simulation.limits.meter, cancel);
+    let budget = Budget::from_settings(&bounds, cancel);
     let automaton = fsl_eval::simulation::model::TaskAutomaton::new(product);
     let source = match crate::zone_check::no_release_task_product_certificate(
         product,
@@ -1191,7 +1208,7 @@ fn prove<'a>(
         Ok(certificate) => certificate,
         Err(_) => return fault(),
     };
-    let verdict = fsl_replay::check_zone_certificate(certificate, claim, &read, limits, cancel);
+    let verdict = fsl_replay::check_zone_certificate(certificate, claim, &read, limits, exec);
     TaskProof {
         verdict: match verdict {
             Ok(verdict) => ProofVerdict::Checked(verdict),

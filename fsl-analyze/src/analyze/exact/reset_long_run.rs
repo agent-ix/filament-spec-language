@@ -29,6 +29,7 @@ use document::document;
 pub(super) fn run(
     request: ProductRequest<'_>,
     cancel: &Cancel,
+    exec: &Exec<'_>,
     tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
     accounting: &mut accounting::Capture,
@@ -41,10 +42,8 @@ pub(super) fn run(
         return broken();
     };
     let simulation = request.subject.simulation.clone();
-    let work = WorkScope::new(simulation.limits.meter);
     let subject = SubjectLimits {
         expansion: simulation.limits.expansion,
-        meter: &simulation.limits.meter,
     };
     let limits = request.limits;
     if claim.activation().is_each()
@@ -55,14 +54,14 @@ pub(super) fn run(
         return outside_stage(
             request,
             cancel,
+            exec,
             tamper,
             tamper_witness,
-            work,
             subject,
             accounting,
         );
     }
-    let system = match admit_in_scope(simulation.clone(), work.clone(), cancel) {
+    let system = match admit_in_scope(simulation.clone(), exec, cancel) {
         Ok(system) => system,
         Err(error) => return build_refusal(error, subject),
     };
@@ -76,11 +75,10 @@ pub(super) fn run(
         states: limits.model.limits.max_states,
         edges: limits.model.limits.max_transitions,
         scalar_bits: limits.max_rational_bits,
-        accounting: simulation.limits.meter,
     };
     let mut candidate = CandidateBudget::new(
         accounting::candidate(accounting, document_limits),
-        &work,
+        exec,
         cancel,
     );
     let source = match kernel::source(
@@ -89,27 +87,20 @@ pub(super) fn run(
         claim.subject(),
         accounting::timed_model(accounting, &limits),
         cancel,
-        &mut candidate.meter,
+        candidate.exec,
         candidate::NativeProbabilityOperations,
     ) {
         Ok(source) => source,
         Err(BuildError::UndefinedReplay) => {
-            return super::long_run::run_in_scope(
-                request,
-                cancel,
-                tamper,
-                tamper_witness,
-                work.clone(),
-                accounting,
-            )
+            return super::long_run::run(request, cancel, exec, tamper, tamper_witness, accounting)
         }
         Err(BuildError::OutsideStage) => {
             return outside_stage(
                 request,
                 cancel,
+                exec,
                 tamper,
                 tamper_witness,
-                work.clone(),
                 subject,
                 accounting,
             )
@@ -186,12 +177,12 @@ pub(super) fn run(
                     Some(PredicateReading::Undefined { .. }) => {
                         // Existing undefined-path production/replay owns the
                         // canonical concrete path, never a numerical verdict.
-                        return super::long_run::run_in_scope(
+                        return super::long_run::run(
                             request,
                             cancel,
+                            exec,
                             tamper,
                             tamper_witness,
-                            work.clone(),
                             accounting,
                         );
                     }
@@ -200,9 +191,6 @@ pub(super) fn run(
                 Err(error) => return build_refusal(ProductRefusal::Expansion(error), subject),
             }
         }
-        // Key encoding and source expansion have separate caller meters on
-        // the same shared work scope, never independent work allowances.
-        let mut expansion_meter = work.meter().with_cancel(cancel.clone());
         let expanded = kernel::expand(
             &source,
             &held,
@@ -220,7 +208,7 @@ pub(super) fn run(
             },
             &limits,
             cancel,
-            &mut expansion_meter,
+            exec,
         );
         let expanded = match expanded {
             Ok(expanded) => expanded,
@@ -238,7 +226,7 @@ pub(super) fn run(
             objective,
             accounting::solver(accounting, &limits),
             cancel,
-            &mut candidate.meter,
+            candidate.exec,
         ) {
             Ok(solution) => solution,
             Err(error) => return unbounded_failure(error, &limits, subject),
@@ -282,7 +270,7 @@ pub(super) fn run(
     };
     if let Some((part, initial, state)) = failing {
         let subsystem =
-            match fsl_replay::subsystem_from_reset_long_run(&document, document_limits, cancel) {
+            match fsl_replay::subsystem_from_reset_long_run(&document, document_limits, exec) {
                 Ok(subsystem) => subsystem,
                 Err(error) => return document_failure(error, subject),
             };
@@ -311,12 +299,11 @@ pub(super) fn run(
             tamper(&mut witness);
         }
         return finish_replay(
-            checker.replay_witness_with_work_scope(
+            checker.replay_witness(
                 &item,
                 &witness,
                 accounting::replay(accounting, &limits),
-                cancel,
-                Some(&work),
+                exec,
             ),
             claim,
             &system,
@@ -339,7 +326,7 @@ pub(super) fn run(
     let bytes = match fsl_replay::write_reset_long_run_probability_certificate(
         &document,
         accounting::document(accounting, document_limits),
-        cancel,
+        exec,
     ) {
         Ok(bytes) => bytes,
         Err(error) => return document_failure(error, subject),
@@ -348,14 +335,13 @@ pub(super) fn run(
         Some(probabilistic) => probabilistic.claims(),
         None => return broken(),
     };
-    let checked = checker.check_document_as_with_work_scope(
+    let checked = checker.check_document_as(
         claims,
         &item,
         &bytes,
         fsl_replay::CertificateRole::Claim,
         accounting::document(accounting, document_limits),
-        cancel,
-        &work,
+        exec,
     );
     checked_report(checked, certificate, None, None, subject)
 }
@@ -406,9 +392,9 @@ pub(super) fn bindings(
 pub(super) fn outside_stage(
     request: ProductRequest<'_>,
     cancel: &Cancel,
+    exec: &Exec<'_>,
     tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
-    work: WorkScope,
     subject: SubjectLimits<'_>,
     accounting: &mut accounting::Capture,
 ) -> EngineReport {
@@ -428,12 +414,12 @@ pub(super) fn outside_stage(
                 )
         });
     if native_origin {
-        return super::long_run::run_delay_general_in_scope(
+        return super::long_run::run_delay_general(
             request,
             cancel,
+            exec,
             tamper,
             tamper_witness,
-            work,
             accounting,
         );
     }
@@ -448,7 +434,7 @@ pub(super) fn outside_stage(
     };
     match crate::exact_probabilistic::build_retaining_monitor_in_scope(
         accounting::product(accounting, probe),
-        work.clone(),
+        exec,
         cancel,
         candidate::NativeProbabilityOperations,
     ) {
@@ -459,9 +445,9 @@ pub(super) fn outside_stage(
             monitor,
             &limits,
             cancel,
-            subject,
+            exec,
+            tamper,
             tamper_witness,
-            &work,
             accounting,
         ),
         Ok((ProbBuild::Partial { .. }, _)) => max_states_limit(&limits, subject),
@@ -476,12 +462,12 @@ pub(super) fn outside_stage(
             | ProductRefusal::NotStochastic { .. }
             | ProductRefusal::ZeroWeightWindow { .. }
             | ProductRefusal::WorkloadFreeDelays(_),
-        ) => super::long_run::run_delay_general_in_scope(
+        ) => super::long_run::run_delay_general(
             request,
             cancel,
+            exec,
             tamper,
             tamper_witness,
-            work,
             accounting,
         ),
         Err(error) => build_refusal(error, subject),

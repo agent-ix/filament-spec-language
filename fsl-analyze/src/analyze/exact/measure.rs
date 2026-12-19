@@ -29,18 +29,16 @@ use ix_trace_rs::implements;
 pub(super) fn run(
     request: ProductRequest<'_>,
     cancel: &Cancel,
+    exec: &Exec<'_>,
     tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
     accounting: &mut accounting::Capture,
 ) -> EngineReport {
     let claim = request.claim;
     let simulation = request.subject.simulation.clone();
-    let work = filament_exact::WorkScope::new(simulation.limits.meter);
     let limits = request.limits;
-    let scalar = simulation.limits.meter;
     let subject = SubjectLimits {
         expansion: simulation.limits.expansion,
-        meter: &scalar,
     };
     let admitted = ModelSystem::new_with_cancel(simulation.clone(), cancel);
     if let Some(cause) = cancel.tripped() {
@@ -79,7 +77,7 @@ pub(super) fn run(
         };
         match build_retaining_monitor_in_scope(
             accounting::timed_product(accounting, timed_request),
-            work.clone(),
+            exec,
             cancel,
             candidate::NativeProbabilityOperations,
         ) {
@@ -93,7 +91,7 @@ pub(super) fn run(
                     cancel,
                     subject,
                     tamper_witness,
-                    &work,
+                    exec,
                     accounting,
                 );
             }
@@ -103,8 +101,7 @@ pub(super) fn run(
     } else {
         None
     };
-    let document_limits = ProbabilityDocumentLimits::for_exact(&limits, scalar);
-    let mut meter = work.meter().with_cancel(cancel.clone());
+    let document_limits = ProbabilityDocumentLimits::for_exact(&limits);
     let mut storage = 0;
     let Some(kind) = measure_payoff_kind(claim) else {
         return not_yet(NOT_YET);
@@ -115,7 +112,7 @@ pub(super) fn run(
         kind,
         document_limits,
         cancel,
-        &mut meter,
+        exec,
         &mut storage,
     ) {
         Ok(selected) => (
@@ -129,7 +126,7 @@ pub(super) fn run(
         Some(built) => Ok(built),
         None => build_retaining_monitor_in_scope(
             accounting::product(accounting, request),
-            work.clone(),
+            exec,
             cancel,
             candidate::NativeProbabilityOperations,
         ),
@@ -164,7 +161,7 @@ pub(super) fn run(
                 cancel,
                 subject,
                 tamper_witness,
-                &work,
+                exec,
                 accounting,
             );
         }
@@ -206,21 +203,20 @@ pub(super) fn run(
                 &item,
                 accounting::document(accounting, document_limits),
                 cancel,
-                &work,
+                exec,
             )?;
             let bytes = write_measure_probability_certificate(
                 &document,
                 accounting::document(accounting, document_limits),
-                cancel,
+                exec,
             )?;
-            checker.check_document_as_with_work_scope(
+            checker.check_document_as(
                 claims,
                 &item,
                 &bytes,
                 fsl_replay::CertificateRole::Claim,
                 accounting::document(accounting, document_limits),
-                cancel,
-                &work,
+                exec,
             )
         })();
         return checked_report_in(checked, empty, binding, None, subject, &system, cancel);
@@ -235,7 +231,7 @@ pub(super) fn run(
                 .as_ref()
                 .ok_or(ProbabilityDocumentError::Malformed)?;
             payoff
-                .terminal(control, sums, &mut meter)
+                .terminal(control, sums, exec)
                 .map_err(ProbabilityDocumentError::from)
         })
         .collect::<Result<Vec<_>, _>>()
@@ -266,7 +262,7 @@ pub(super) fn run(
         &lower_terminal,
         objective,
         accounting::rational_bits(accounting, limits.max_rational_bits),
-        &mut meter,
+        exec,
         &mut storage,
         document_limits.storage_bytes,
     );
@@ -377,10 +373,9 @@ pub(super) fn run(
             .as_ref()
             .map(|pending| {
                 let mut admission = fsl_replay::ProbabilityKeyAdmission::new(
-                    &mut meter,
+                    exec,
                     &mut storage,
                     document_limits.storage_bytes,
-                    cancel,
                 );
                 system
                     .pending_key_bytes_with_budget(
@@ -406,7 +401,7 @@ pub(super) fn run(
             reward.as_ref(),
             document_limits,
             cancel,
-            &mut meter,
+            exec,
             &mut storage,
         ) {
             Ok(key) => key,
@@ -465,7 +460,7 @@ pub(super) fn run(
             optimization,
             binding: binding.as_ref(),
             subject,
-            work: &work,
+            exec,
             accounting,
         });
     }
@@ -485,7 +480,7 @@ pub(super) fn run(
                 kind,
                 accounting::document(accounting, document_limits),
                 cancel,
-                &work,
+                exec,
             )?;
             let (document, members) = super::bound_members::measure_side(
                 &document,
@@ -496,16 +491,15 @@ pub(super) fn run(
                 fsl_replay::SubsystemBoundKind::Lower,
                 members,
                 accounting::document(accounting, document_limits),
-                cancel,
+                exec,
             )?;
-            checker.check_document_as_with_work_scope(
+            checker.check_document_as(
                 claims,
                 &item,
                 &bytes,
                 fsl_replay::CertificateRole::Claim,
                 accounting::document(accounting, document_limits),
-                cancel,
-                &work,
+                exec,
             )
         })();
         let check = match checked {
@@ -580,7 +574,7 @@ pub(super) fn run(
             kind,
             accounting::document(accounting, document_limits),
             cancel,
-            &work,
+            exec,
         )?;
         let document = if kind == MeasurePayoffKind::Satisfied {
             let activated = measure_objective(
@@ -589,7 +583,7 @@ pub(super) fn run(
                 MeasurePayoffKind::Activated,
                 document_limits,
                 cancel,
-                &mut meter,
+                exec,
                 &mut storage,
             )?
             .payoff;
@@ -604,7 +598,7 @@ pub(super) fn run(
                                 .accumulator
                                 .as_ref()
                                 .ok_or(ProbabilityDocumentError::Malformed)?,
-                            &mut meter,
+                            exec,
                         )
                         .map_err(ProbabilityDocumentError::from)
                 })
@@ -614,7 +608,7 @@ pub(super) fn run(
                 &terminal,
                 objective,
                 accounting::rational_bits(accounting, limits.max_rational_bits),
-                &mut meter,
+                exec,
                 &mut storage,
                 document_limits.storage_bytes,
             )
@@ -632,7 +626,7 @@ pub(super) fn run(
                 MeasurePayoffKind::Activated,
                 accounting::document(accounting, document_limits),
                 cancel,
-                &work,
+                exec,
             )?;
             conditional_measure_probability_certificate(numerator, denominator)?
         } else {
@@ -641,16 +635,15 @@ pub(super) fn run(
         let bytes = write_measure_probability_certificate(
             &document,
             accounting::document(accounting, document_limits),
-            cancel,
+            exec,
         )?;
-        checker.check_document_as_with_work_scope(
+        checker.check_document_as(
             claims,
             &item,
             &bytes,
             fsl_replay::CertificateRole::Claim,
             accounting::document(accounting, document_limits),
-            cancel,
-            &work,
+            exec,
         )
     })();
     let failed_bound = matches!(&checked, Ok(ExactProbabilityCertificateCheck::Rejected(rejection)) if rejection.rule == ProbabilityCertificateRule::ThresholdMissed || matches!(&claim.form(),ProbForm::Quantile { threshold:Bound::AtLeast(_),.. }) && values.get(initial.index()).is_some_and(Rational::is_zero));
@@ -669,7 +662,7 @@ pub(super) fn run(
                 cancel,
                 subject,
                 tamper_witness,
-                &work,
+                exec,
                 accounting,
             );
         }
@@ -686,9 +679,8 @@ pub(super) fn run(
                 cancel,
                 subject,
                 tamper: tamper_witness,
-                meter,
                 storage,
-                work: &work,
+                exec,
             },
             accounting,
         );
@@ -759,7 +751,7 @@ struct FinishMeasureInterval<'a, 'model> {
     optimization: ProbabilityObjective,
     binding: Option<&'a fsl_replay::ClaimBinding>,
     subject: SubjectLimits<'model>,
-    work: &'a filament_exact::WorkScope,
+    exec: &'a Exec<'a>,
     accounting: &'a mut accounting::Capture,
 }
 
@@ -784,10 +776,10 @@ fn finish_measure_interval(request: FinishMeasureInterval<'_, '_>) -> EngineRepo
         optimization,
         binding,
         subject,
-        work,
+        exec,
         accounting,
     } = request;
-    let interval_limits = ProbabilityDocumentLimits::for_interval(exact_limits, limits.accounting);
+    let interval_limits = ProbabilityDocumentLimits::for_interval(exact_limits);
     let certificate = |ends: Vec<Dyadic>| {
         let mut values = product
             .states
@@ -825,7 +817,7 @@ fn finish_measure_interval(request: FinishMeasureInterval<'_, '_>) -> EngineRepo
             kind,
             accounting::document(accounting, interval_limits),
             cancel,
-            work,
+            exec,
         )?;
         let (document, members) = super::bound_members::measure_side(&document, side);
         let bytes = fsl_replay::write_value_bounds_measure_certificate(
@@ -833,16 +825,15 @@ fn finish_measure_interval(request: FinishMeasureInterval<'_, '_>) -> EngineRepo
             side,
             members,
             accounting::document(accounting, interval_limits),
-            cancel,
+            exec,
         )?;
-        checker.check_document_as_with_work_scope(
+        checker.check_document_as(
             claims,
             item,
             &bytes,
             interval_role(side, bound),
             accounting::document(accounting, interval_limits),
-            cancel,
-            work,
+            exec,
         )
     };
     let checked = (
@@ -903,9 +894,8 @@ struct RefutationContext<'a> {
     cancel: &'a Cancel,
     subject: SubjectLimits<'a>,
     tamper: Option<&'a dyn Fn(&mut ProbabilisticCounterexample)>,
-    meter: filament_exact::Meter,
     storage: u64,
-    work: &'a filament_exact::WorkScope,
+    exec: &'a Exec<'a>,
 }
 
 #[implements("FR-621-AC-37")]
@@ -925,14 +915,13 @@ fn refute(
         cancel,
         subject,
         tamper,
-        mut meter,
         mut storage,
-        work,
+        exec,
     } = context;
     use crate::exact_probabilistic::{
         produce_quantile_witness, produce_witness, WitnessError, WitnessScope, WitnessWork,
     };
-    let document_limits = ProbabilityDocumentLimits::for_exact(limits, system.meter_limits());
+    let document_limits = ProbabilityDocumentLimits::for_exact(limits);
     let kind = if matches!(claim.form(), ProbForm::Quantile { .. }) {
         MeasurePayoffKind::Satisfied
     } else {
@@ -944,7 +933,7 @@ fn refute(
         kind,
         document_limits,
         cancel,
-        &mut meter,
+        exec,
         &mut storage,
     ) {
         Ok(selected) => selected.payoff,
@@ -961,7 +950,7 @@ fn refute(
                         .accumulator
                         .as_ref()
                         .ok_or(ProbabilityDocumentError::Malformed)?,
-                    &mut meter,
+                    exec,
                 )
                 .map_err(ProbabilityDocumentError::from)
         })
@@ -978,7 +967,7 @@ fn refute(
     let mut control = |work: WitnessWork<'_>| {
         witness_payload_bytes(work, system, |target| {
             for state in &product.states {
-                witness_charge(&mut meter, &mut storage, 0, limits, cancel)?;
+                witness_charge(&mut storage, 0, limits, cancel)?;
                 if state == target && state.pending.is_none() {
                     let key = state
                         .certificate_state
@@ -989,7 +978,7 @@ fn refute(
             }
             Err(Box::new(ExactProbBuildIssue::BrokenInvariant))
         })
-        .and_then(|bytes| witness_charge(&mut meter, &mut storage, bytes, limits, cancel))
+        .and_then(|bytes| witness_charge(&mut storage, bytes, limits, cancel))
         .map_err(|failure| {
             issue = Some(failure);
             WitnessError::InvalidState
@@ -1090,9 +1079,8 @@ fn refute(
         cancel,
         subject,
         tamper,
-        producer_meter: meter,
         producer_storage: storage,
-        work,
+        exec,
         accounting,
     })
 }
@@ -1102,7 +1090,7 @@ fn induction_failure(error: QualifiedFhError, cancel: &Cancel) -> ProbabilityDoc
         return ProbabilityDocumentError::Cancelled(cause);
     }
     match error {
-        QualifiedFhError::Accounting(error) => ProbabilityDocumentError::Accounting(error),
+        QualifiedFhError::Stopped(record) => ProbabilityDocumentError::Stopped(record),
         QualifiedFhError::Storage { bound, actual } => ProbabilityDocumentError::Limit {
             limit: fsl_replay::ProbabilityDocumentLimit::StorageBytes,
             bound,
@@ -1142,14 +1130,14 @@ fn refute_mean(
     cancel: &Cancel,
     subject: SubjectLimits<'_>,
     tamper: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
-    work: &filament_exact::WorkScope,
+    exec: &Exec<'_>,
     accounting: &mut accounting::Capture,
 ) -> EngineReport {
     let item = match crate::engine_kernel::claim_identity::claim_identity(claim) {
         Ok(item) => item,
         Err(_) => return broken(),
     };
-    let document_limits = ProbabilityDocumentLimits::for_exact(limits, system.meter_limits());
+    let document_limits = ProbabilityDocumentLimits::for_exact(limits);
     let document = match measure_document(
         system,
         claim,
@@ -1159,7 +1147,7 @@ fn refute_mean(
         MeasurePayoffKind::Fraction,
         accounting::document(accounting, document_limits),
         cancel,
-        work,
+        exec,
     ) {
         Ok(document) => document,
         Err(error) => return document_failure_at_claim(error, subject, claim),
@@ -1167,7 +1155,7 @@ fn refute_mean(
     let subsystem = match fsl_replay::subsystem_from_measure_document(
         &document,
         accounting::document(accounting, document_limits),
-        cancel,
+        exec,
     ) {
         Ok(subsystem) => subsystem,
         Err(error) => return document_failure_at_claim(error, subject, claim),
@@ -1238,12 +1226,11 @@ fn refute_mean(
     if let Some(tamper) = tamper {
         tamper(&mut witness);
     }
-    match checker.replay_witness_with_work_scope(
+    match checker.replay_witness(
         &item,
         &witness,
         accounting::replay(accounting, limits),
-        cancel,
-        Some(work),
+        exec,
     ) {
         Ok(ProbabilityWitnessReplay::Reproduced(token)) => {
             let mut spelled = Vec::new();

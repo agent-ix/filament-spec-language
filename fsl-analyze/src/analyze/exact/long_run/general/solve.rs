@@ -42,7 +42,7 @@ pub(super) fn original(
         }
     }
     let accepting = source
-        .accepting_components(&mut candidate.meter, cancel)
+        .accepting_components(candidate.exec, cancel)
         .map_err(|error| match error {
             crate::exact_probabilistic::FairProductError::Product(error) => {
                 Failure::Numerical(error)
@@ -72,7 +72,7 @@ pub(super) fn original(
     }
     let mut domain = Graph::new(&source.product)?
         .almost_sure_reach_with_work(&target, &mut || {
-            crate::exact_probabilistic::charge_refinement_work(&mut candidate.meter, cancel)
+            crate::exact_probabilistic::charge_refinement_work(candidate.exec, cancel)
         })?;
     if domain.iter().any(|covered| !*covered) {
         for covered in &mut domain {
@@ -97,7 +97,7 @@ pub(super) fn original(
         }
         if Graph::new(&source.product)?
             .almost_sure_reach_with_work(&target, &mut || {
-                crate::exact_probabilistic::charge_refinement_work(&mut candidate.meter, cancel)
+                crate::exact_probabilistic::charge_refinement_work(candidate.exec, cancel)
             })?
             .iter()
             .any(|covered| !*covered)
@@ -125,6 +125,6 @@ pub(super) fn original(
         objective,
         accounting::solver(accounting, limits),
         cancel,
-        &mut candidate.meter,
+        candidate.exec,
     )?)
 }

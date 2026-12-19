@@ -137,7 +137,6 @@ fn simulation<'a>(
             normalization: limits.subject.normalization,
             observation: limits.subject.observation,
             expansion: ExpansionLimits { max_candidates },
-            meter: limits.subject.meter,
             emit: limits.subject.emit,
         },
     }
@@ -168,7 +167,6 @@ pub(crate) fn subject_of<'a>(
             normalization: limits.subject.normalization,
             observation: limits.subject.observation,
             expansion: ExpansionLimits { max_candidates },
-            meter: limits.subject.meter,
             emit: limits.subject.emit,
         },
     )
@@ -190,7 +188,6 @@ fn selection_bound(_limits: &AnalyzeLimits) -> u64 {
 /// enumeration cannot establish either presence or absence of an obligation.
 #[implements("FR-220-AC-16", "FR-224-AC-7", "FR-224-AC-8", "FR-224-AC-9")]
 fn race_candidate(
-    model: &ModelSystem<'_>,
     max_candidates: u64,
     scan: Result<WeakAccesses, ProtocolRefusal>,
 ) -> Result<bool, SelectionStop> {
@@ -199,9 +196,6 @@ fn race_candidate(
         Err(ProtocolRefusal::InitialStop(stop)) => {
             let bound = stop.limit.map(|limit| match limit {
                 ExpansionLimit::MaxCandidates => max_candidates,
-                ExpansionLimit::EvaluationMeter(kind) => {
-                    crate::plan_search::accounting_limit(model, kind)
-                }
             });
             Err((stop, bound))
         }
@@ -249,7 +243,7 @@ pub(super) fn has_non_atomic_access(
         &protocol.capacities,
         ClassificationMode::Potential,
     );
-    race_candidate(&model, bound, scan)
+    race_candidate(bound, scan)
 }
 
 /// Use the admitted binding and its resolved memory without constructing a
@@ -286,7 +280,7 @@ pub(super) fn package_race_candidate<'a>(
         ClassificationMode::Potential,
         &capacities,
     );
-    Some(race_candidate(&model, bound, candidates))
+    Some(race_candidate(bound, candidates))
 }
 
 /// The `temporal-satisfaction` item that decides the claim at `claim` over
@@ -549,6 +543,7 @@ pub(super) fn protocol_clause_item<'a>(
                         },
                         certificate,
                         engines: limits.engines,
+                        value: limits.value,
                         replay,
                     },
                     super::items::ProtocolSettlementInputs {

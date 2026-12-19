@@ -30,6 +30,7 @@ use fsl_eval::simulation::model::{
     PendingClauseForm, TimedSubjectRefusal, TimedSystem, TimedVacuity,
 };
 use fsl_foundation::budget::OutputAdmission;
+use fsl_foundation::exec::Exec;
 use fsl_foundation::RequestIndex;
 use fsl_replay::outcome::accounting::{AccountingError, AccountingSettlement, ItemAccounting};
 use fsl_replay::{
@@ -190,7 +191,6 @@ impl<'a> Run<'_, 'a> {
                 expansion: ExpansionLimits {
                     max_candidates: self.form.max_candidates,
                 },
-                meter: self.limits.subject.meter,
                 emit: self.limits.subject.emit,
             },
         }
@@ -204,7 +204,9 @@ fn run(
     cancel: &Cancel,
 ) -> Result<EngineReport, AnalyzeRefusal> {
     let mut accounting = ItemAccounting::new(read.index, AccountingSettlement::Result);
-    let report = run_with_accounting(read, owner, cancel, &mut accounting)?;
+    let root = read.limits.route_root(cancel);
+    let exec = root.exec();
+    let report = run_with_accounting(read, owner, cancel, &exec, &mut accounting)?;
     if let EngineReport::Refused(Refusal::Incomplete(cause)) = &report {
         accounting::update(&mut accounting, |record| {
             accounting::incomplete_stop(record, cause)
@@ -220,10 +222,11 @@ fn run_with_accounting(
     read: &Run<'_, '_>,
     owner: &mut OutputAdmission,
     cancel: &Cancel,
+    exec: &Exec<'_>,
     accounting: &mut Result<ItemAccounting, AccountingError>,
 ) -> Result<EngineReport, AnalyzeRefusal> {
     if read.digital {
-        return Ok(run_digital(read, cancel, accounting, owner));
+        return Ok(run_digital(read, cancel, exec, accounting, owner));
     }
     if read.timed {
         return Ok(run_timed(read, cancel, accounting, owner));
@@ -236,10 +239,7 @@ fn run_with_accounting(
     if let Some(samples) = form.witness_samples {
         model_limits.witness_samples = samples;
     }
-    let retained = read
-        .limits
-        .engines
-        .item_budget(read.limits.subject.meter, cancel);
+    let retained = read.limits.engines.item_budget(cancel);
     let search = read.limits.effective_model_check_search();
     let request = StateGraphRequest {
         fingerprint: search.fingerprint,
@@ -286,6 +286,7 @@ fn run_with_accounting(
             request,
             owner,
             cancel,
+            exec,
             Some(accounting),
         )
         .map_err(StateGraphPipelineRefusal::Engine)?;
@@ -471,6 +472,7 @@ fn run_with_accounting(
 fn run_digital(
     read: &Run<'_, '_>,
     cancel: &Cancel,
+    exec: &Exec<'_>,
     accounting: &mut Result<ItemAccounting, AccountingError>,
     output_owner: &mut OutputAdmission,
 ) -> EngineReport {
@@ -520,6 +522,7 @@ fn run_digital(
         read.limits.replay_stage_limits_with_zone_certificate(false),
         &mut prepare_replay,
         cancel,
+        exec,
         output_owner,
         accounting,
     );

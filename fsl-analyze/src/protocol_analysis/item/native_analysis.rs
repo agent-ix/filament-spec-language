@@ -82,15 +82,10 @@ fn accounting(
         });
     }
     if let Some(reached) = reached {
-        if !matches!(
-            reached.limit,
-            fsl_replay::ModelCheckLimit::EvaluationMeter { .. }
-        ) {
-            crate::analyze::accounting::update(&mut accounting, |record| {
-                record.set_limit(reached.limit.as_str(), reached.value)?;
-                record.mark_reached(reached.limit.as_str())
-            });
-        }
+        crate::analyze::accounting::update(&mut accounting, |record| {
+            record.set_limit(reached.limit.as_str(), reached.value)?;
+            record.mark_reached(reached.limit.as_str())
+        });
     }
     accounting
 }
@@ -316,20 +311,6 @@ mod tests {
             assert_eq!(held.configured_limit(limit.as_str()), Some(value));
             assert_eq!(held.reached().unwrap(), [limit.as_str()]);
         }
-        let meter = RunLimit {
-            limit: fsl_replay::ModelCheckLimit::EvaluationMeter {
-                counter: filament_exact::LimitKind::WorkUnits,
-            },
-            value: 31,
-        };
-        let held = accounting(RequestIndex::new(3), (Some(budget), Some(meter))).unwrap();
-        assert_eq!(held.configured_limit("max_states"), Some(17));
-        assert_eq!(held.configured_limit("max_transitions"), Some(23));
-        assert!(
-            held.reached().is_none(),
-            "evaluation meter remains in its own accounting domain"
-        );
-
         let earlier = accounting(
             RequestIndex::new(3),
             (

@@ -7,26 +7,27 @@
 //! code; neither calls the other. The records are the wire octets the
 //! certificate carries: the producer keeps no record type of its own.
 //!
-//! The derivation charges the item's work per constraint and per
-//! declaration-key, identity and encoding step, and its storage per retained
-//! record. It does no round-based analysis.
+//! The derivation polls cancellation per constraint and per declaration-key,
+//! identity and encoding step, and charges its storage per retained record.
+//! It does no round-based analysis.
 
-use filament_checked::model::temporal::FormulaNode;
-use filament_checked::model::temporal::UnaryTemporal;
 use filament_canonical::{Encode, Sink, Writer};
+use filament_checked::model::probabilistic::Event;
+use filament_checked::model::probabilistic::ProbForm;
+use filament_checked::model::probabilistic::ProbScheduler;
+use filament_checked::model::probabilistic::ReachTarget;
+use filament_checked::model::temporal::FormulaNode;
 use filament_checked::model::temporal::TemporalProfile;
-use filament_exact::{Cancel, Identifier, Meter, NodeKey, NodePathIter};
+use filament_checked::model::temporal::UnaryTemporal;
+use filament_exact::{Cancel, Identifier, NodeKey, NodePathIter};
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 use fsl_eval::simulation::model::{ModelKeyError, ModelSystem};
+use fsl_foundation::exec::Exec;
 use fsl_foundation::node_wire::{project_node_key, NodeIdentitySink};
 use fsl_replay::{
     FairnessRecord, ProbabilityDocumentError, ProbabilityDocumentLimit, ProbabilityDocumentLimits,
     ProbabilityKeyAdmission,
 };
-use filament_checked::model::probabilistic::Event;
-use filament_checked::model::probabilistic::ProbForm;
-use filament_checked::model::probabilistic::ProbScheduler;
-use filament_checked::model::probabilistic::ReachTarget;
 use ix_trace_rs::implements;
 
 use super::model_graph::poll;
@@ -103,10 +104,10 @@ pub fn fairness_records(
     claim: fsl_replay::ClaimRef<'_>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut Meter,
+    exec: &Exec<'_>,
     storage: &mut u64,
 ) -> Result<Vec<Vec<u8>>, ProbabilityDocumentError> {
-    Ok(rows(system, claim, limits, cancel, meter, storage)?
+    Ok(rows(system, claim, limits, cancel, exec, storage)?
         .into_iter()
         .map(|(octets, _)| octets)
         .collect())
@@ -118,7 +119,7 @@ pub fn fairness_records(
 ///
 /// # Errors
 /// `Unsupported` for an operation with no declaring model type; the key
-/// owner's storage or work refusal; the byte ceiling; or the cancellation
+/// owner's storage or stop refusal; the byte ceiling; or the cancellation
 /// cause.
 #[implements("FR-201-AC-48")]
 pub(super) fn fair_records(
@@ -126,50 +127,40 @@ pub(super) fn fair_records(
     claim: fsl_replay::ClaimRef<'_>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut Meter,
+    exec: &Exec<'_>,
     storage: &mut u64,
 ) -> Result<Vec<FairnessRecord>, ProbabilityDocumentError> {
-    Ok(rows(system, claim, limits, cancel, meter, storage)?
+    Ok(rows(system, claim, limits, cancel, exec, storage)?
         .into_iter()
         .map(|(_, record)| record)
         .collect())
 }
 
 /// Each distinct record of the claim's fairness set with its canonical
-/// octets, ascending by those octets. The work and storage charged are the
-/// derivation's: per constraint, per declaration-key, identity and encoding
-/// step, per row comparison, and the retained rows' and records' storage.
+/// octets, ascending by those octets. The derivation polls cancellation per
+/// constraint, declaration-key, identity and encoding step and per row
+/// comparison, and charges the retained rows' and records' storage.
 fn rows(
     system: &ModelSystem<'_>,
     claim: fsl_replay::ClaimRef<'_>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut Meter,
+    exec: &Exec<'_>,
     storage: &mut u64,
 ) -> Result<Vec<(Vec<u8>, FairnessRecord)>, ProbabilityDocumentError> {
     let mut cx = Charges {
         limits,
         cancel,
-        meter,
+        exec,
         storage,
     };
     let mut rows: Vec<(Vec<u8>, FairnessRecord)> = Vec::new();
     for constraint in claim.fairness() {
-        cx.work(1)?;
-        poll(cancel)?;
+        cx.poll()?;
         let operation = constraint.operation();
         let key = system
-            .declaration_key_with_work(&operation.declaring_type(), &mut |work| cx.work(work))?
+            .declaration_key_with_work(&operation.declaring_type(), &mut |_| cx.poll())?
             .ok_or(ProbabilityDocumentError::Unsupported)?;
-        cx.work(
-            u64::try_from(
-                key.package
-                    .len()
-                    .saturating_add(key.node.len())
-                    .saturating_add(operation.name().len()),
-            )
-            .unwrap_or(u64::MAX),
-        )?;
         let identity = fsl_semantics::model::key::ModelNodeIdentity::new(
             &key.package,
             "model",
@@ -184,7 +175,6 @@ fn rows(
                 .map_err(|_| ProbabilityDocumentError::MalformedMember("objective"))?,
         )?;
         cx.reserve(operation.name().len())?;
-        poll(cancel)?;
         let name = Identifier::new(operation.name())
             .map_err(|_| ProbabilityDocumentError::MalformedMember("objective"))?;
         let octets = RecordOctets {
@@ -194,16 +184,12 @@ fn rows(
             name: name.as_str(),
         };
         project_node_key(octets.declaration, &mut cx)?;
-        cx.work(u64::try_from(octets.name.len()).unwrap_or(u64::MAX))?;
+        cx.poll()?;
         let bytes = cx.encoded(&octets)?;
         cx.grow(&mut rows)?;
         let mut at = rows.len();
         while at > 0 {
-            cx.work(
-                u64::try_from(bytes.len().min(rows[at - 1].0.len()))
-                    .unwrap_or(u64::MAX)
-                    .saturating_add(1),
-            )?;
+            cx.poll()?;
             if rows[at - 1].0 <= bytes {
                 break;
             }
@@ -230,8 +216,8 @@ fn rows(
 test_support_public!(pub(super),
 /// Write the expected-elapsed `document` of the fair timed `claim` with the
 /// producer's own fairness records in its objective (FR-198, FR-201 "fairness
-/// records"). The records are derived here, under a fresh meter on the
-/// certificate's accounting, and only encoded by the shared codec.
+/// records"). The records are derived here, under the caller's execution
+/// context, and only encoded by the shared codec.
 ///
 /// # Errors
 /// `ObjectiveMismatch` for a document that is not an expected-elapsed one
@@ -244,6 +230,7 @@ fn write_timed_fair_document(
     document: &fsl_replay::ProbabilityCertificateDocument,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<Vec<u8>, ProbabilityDocumentError> {
     if !matches!(
         document.timed.as_ref().map(|timed| timed.form),
@@ -253,9 +240,8 @@ fn write_timed_fair_document(
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     }
     admit_fair_profile(claim)?;
-    let mut meter = Meter::new(limits.accounting).with_cancel(cancel.clone());
     let mut storage = 0;
-    let records = fair_records(system, claim, limits, cancel, &mut meter, &mut storage)?;
+    let records = fair_records(system, claim, limits, cancel, exec, &mut storage)?;
     fsl_replay::write_fair_probability_certificate(document, &records, limits, cancel)
 }
 );
@@ -298,34 +284,27 @@ impl Encode for RecordOctets<'_> {
     }
 }
 
-/// The item's work and storage, admitted by the key owner's budget.
+/// The item's storage, admitted by the key owner's budget under the route's
+/// execution context.
 struct Charges<'a> {
     limits: ProbabilityDocumentLimits,
     cancel: &'a Cancel,
-    meter: &'a mut Meter,
+    exec: &'a Exec<'a>,
     storage: &'a mut u64,
 }
 
 impl Charges<'_> {
     fn admission(&mut self) -> ProbabilityKeyAdmission<'_> {
-        ProbabilityKeyAdmission::new(
-            self.meter,
-            self.storage,
-            self.limits.storage_bytes,
-            self.cancel,
-        )
+        ProbabilityKeyAdmission::new(self.exec, self.storage, self.limits.storage_bytes)
     }
 
-    fn work(&mut self, amount: u64) -> Result<(), ProbabilityDocumentError> {
-        poll(self.cancel)?;
-        let mut admission = self.admission();
-        filament_exact::IntegerDecimalBudget::work(&mut admission, amount)
-            .map_err(|_| admission.refusal(ModelKeyError::Denied))
+    fn poll(&mut self) -> Result<(), ProbabilityDocumentError> {
+        poll(self.cancel)
     }
 
     fn reserve(&mut self, bytes: usize) -> Result<(), ProbabilityDocumentError> {
         let mut admission = self.admission();
-        filament_exact::Reservation::reserve(&mut admission, bytes)
+        filament_canonical::Reservation::reserve(&mut admission, bytes)
             .map_err(|_| admission.refusal(ModelKeyError::Denied))
     }
 
@@ -356,7 +335,7 @@ impl Charges<'_> {
     }
 
     /// `value`'s canonical octets, each staged or written byte charged as
-    /// work and storage.
+    /// storage.
     fn encoded(&mut self, value: &impl Encode) -> Result<Vec<u8>, ProbabilityDocumentError> {
         let bytes = self.limits.bytes;
         let mut admission = self.admission();
@@ -366,13 +345,7 @@ impl Charges<'_> {
                 &mut self,
                 bytes: usize,
             ) -> Result<(), filament_canonical::ReservationDenied> {
-                filament_exact::IntegerDecimalBudget::work(
-                    self.0,
-                    u64::try_from(bytes).unwrap_or(u64::MAX),
-                )
-                .map_err(|_| filament_canonical::ReservationDenied)?;
-                filament_exact::Reservation::reserve(self.0, bytes)
-                    .map_err(|_| filament_canonical::ReservationDenied)
+                filament_canonical::Reservation::reserve(self.0, bytes)
             }
         }
         super::keys::encode_charged(value, bytes, &mut Charged(&mut admission)).map_err(|error| {
@@ -394,7 +367,7 @@ impl Charges<'_> {
 impl NodeIdentitySink for Charges<'_> {
     type Error = ProbabilityDocumentError;
     fn visit(&mut self) -> Result<(), Self::Error> {
-        self.work(1)
+        self.poll()
     }
     fn begin_object(&mut self) -> Result<(), Self::Error> {
         Ok(())
@@ -405,8 +378,8 @@ impl NodeIdentitySink for Charges<'_> {
     fn ordinal(&mut self, _: u64) -> Result<(), Self::Error> {
         Ok(())
     }
-    fn text(&mut self, text: &str) -> Result<(), Self::Error> {
-        self.work(u64::try_from(text.len()).unwrap_or(u64::MAX))
+    fn text(&mut self, _: &str) -> Result<(), Self::Error> {
+        self.poll()
     }
     fn begin_array(&mut self) -> Result<(), Self::Error> {
         Ok(())

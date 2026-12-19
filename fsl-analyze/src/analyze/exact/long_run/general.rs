@@ -35,8 +35,8 @@ struct Part {
 }
 
 /// Bridge the existing candidate owners after its temporary admission borrow
-/// has ended. The WorkScope clone is the same paid prefix, and retained storage
-/// remains the candidate's original counter.
+/// has ended. The candidate's execution context is the same, and retained
+/// storage remains the candidate's original counter.
 #[allow(
     clippy::too_many_arguments,
     reason = "Pass existing source and caller owners without a second budget context."
@@ -53,14 +53,13 @@ fn refine_source_locks(
     candidate: &mut CandidateBudget<'_>,
     cancel: &Cancel,
 ) -> Result<bool, kernel::SourceError> {
-    let work = candidate.work_scope().clone();
     source.mark_ready_source_locks(
         timed,
         claim,
         grid,
         needed,
         limits,
-        &work,
+        candidate.exec,
         &mut candidate.retained,
         storage_bound,
         cancel,
@@ -93,12 +92,11 @@ fn complete_source_locks(
     {
         let mut admission = candidate.admission();
         kernel::reserve_source_capacity(&mut admission, &mut observed, count)?;
-        kernel::source_collection_work(&mut admission, Some(count))?;
     }
     observed.resize(count, false);
     for component in accepting {
         for state in component {
-            crate::exact_probabilistic::charge_refinement_work(&mut candidate.meter, cancel)?;
+            crate::exact_probabilistic::charge_refinement_work(candidate.exec, cancel)?;
             *observed
                 .get_mut(*state)
                 .ok_or(ProbabilityDocumentError::Malformed)? = true;
@@ -111,7 +109,7 @@ fn complete_source_locks(
         &mut candidate.admission(),
     )?;
     for reached in &mut needed {
-        crate::exact_probabilistic::charge_refinement_work(&mut candidate.meter, cancel)?;
+        crate::exact_probabilistic::charge_refinement_work(candidate.exec, cancel)?;
         *reached = !*reached;
     }
     refine_source_locks(
@@ -140,23 +138,16 @@ fn complete_source_locks(
 )]
 #[implements("FR-204-AC-49")]
 #[implements("FR-940-AC-39")]
-pub(in crate::analyze::exact) fn run_in_scope(
+pub(in crate::analyze::exact) fn run(
     request: ProductRequest<'_>,
     cancel: &Cancel,
+    exec: &Exec<'_>,
     tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
-    work: WorkScope,
     accounting: &mut accounting::Capture,
 ) -> EngineReport {
     if request.claim.activation().is_each() {
-        return conditional::run_in_scope(
-            request,
-            cancel,
-            tamper,
-            tamper_witness,
-            work,
-            accounting,
-        );
+        return conditional::run(request, cancel, exec, tamper, tamper_witness, accounting);
     }
     let claim = request.claim;
     let ProbForm::LongRunFraction {
@@ -170,7 +161,6 @@ pub(in crate::analyze::exact) fn run_in_scope(
     let simulation = request.subject.simulation.clone();
     let subject = SubjectLimits {
         expansion: simulation.limits.expansion,
-        meter: &simulation.limits.meter,
     };
     let unavailable = || {
         settled(
@@ -190,7 +180,7 @@ pub(in crate::analyze::exact) fn run_in_scope(
     {
         return unavailable();
     }
-    let system = match admit_in_scope(simulation.clone(), work.clone(), cancel) {
+    let system = match admit_in_scope(simulation.clone(), exec, cancel) {
         Ok(system) => system,
         Err(error) => return build_refusal(error, subject),
     };
@@ -205,10 +195,10 @@ pub(in crate::analyze::exact) fn run_in_scope(
         return unavailable();
     }
     let limits = request.limits;
-    let document_limits = ProbabilityDocumentLimits::for_exact(&limits, simulation.limits.meter);
+    let document_limits = ProbabilityDocumentLimits::for_exact(&limits);
     let mut candidate = CandidateBudget::new(
         accounting::candidate(accounting, document_limits),
-        &work,
+        exec,
         cancel,
     );
     let grid = match kernel::derive_grid(&timed, claim, &limits, cancel, &mut candidate.admission())
@@ -255,14 +245,7 @@ pub(in crate::analyze::exact) fn run_in_scope(
                 ) || matches!(&error, SourceError::Kernel(error)
                         if matches!(error.as_ref(), BuildError::UndefinedReplay)) =>
             {
-                return super::run_in_scope(
-                    request,
-                    cancel,
-                    tamper,
-                    tamper_witness,
-                    work.clone(),
-                    accounting,
-                );
+                return super::run(request, cancel, exec, tamper, tamper_witness, accounting);
             }
             Err(kernel::SourceError::Document(error)) => return document_failure(error, subject),
             Err(kernel::SourceError::Product(error)) => return build_refusal(*error, subject),
@@ -336,7 +319,7 @@ pub(in crate::analyze::exact) fn run_in_scope(
         claim,
         document_limits,
         cancel,
-        &mut candidate.meter,
+        candidate.exec,
         &mut candidate.retained,
     ) {
         Ok(fairness) => fairness,
@@ -382,7 +365,7 @@ pub(in crate::analyze::exact) fn run_in_scope(
         let bytes = match write_general_long_run_probability_certificate(
             &document,
             accounting::document(accounting, document_limits),
-            cancel,
+            exec,
         ) {
             Ok(bytes) => bytes,
             Err(error) => return document_failure(error, subject),
@@ -390,7 +373,7 @@ pub(in crate::analyze::exact) fn run_in_scope(
         let subsystem = match subsystem_from_bytes(
             &bytes,
             accounting::document(accounting, document_limits),
-            cancel,
+            exec,
         ) {
             Ok(subsystem) => subsystem,
             Err(error) => return document_failure(error, subject),
@@ -418,12 +401,11 @@ pub(in crate::analyze::exact) fn run_in_scope(
         if let Some(tamper) = tamper_witness {
             tamper(&mut witness);
         }
-        let replayed = checker.replay_witness_with_work_scope(
+        let replayed = checker.replay_witness(
             &identity,
             &witness,
             accounting::replay(accounting, &limits),
-            cancel,
-            Some(&work),
+            exec,
         );
         return finish_replay(
             replayed,
@@ -448,7 +430,7 @@ pub(in crate::analyze::exact) fn run_in_scope(
     let bytes = match write_general_long_run_probability_certificate(
         &document,
         accounting::document(accounting, document_limits),
-        cancel,
+        exec,
     ) {
         Ok(bytes) => bytes,
         Err(error) => return document_failure(error, subject),
@@ -457,14 +439,13 @@ pub(in crate::analyze::exact) fn run_in_scope(
         Some(probabilistic) => probabilistic.claims(),
         None => return broken(),
     };
-    let checked = checker.check_document_as_with_work_scope(
+    let checked = checker.check_document_as(
         claims,
         &identity,
         &bytes,
         fsl_replay::CertificateRole::Claim,
         accounting::document(accounting, document_limits),
-        cancel,
-        &work,
+        exec,
     );
     checked_report(checked, certificate, None, None, subject)
 }

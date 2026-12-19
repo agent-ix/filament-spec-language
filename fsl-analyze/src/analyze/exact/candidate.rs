@@ -4,6 +4,7 @@
 use super::*;
 use crate::exact_probabilistic::route::ProbabilityFunding;
 use crate::exact_probabilistic::{action_steps, policy_action, ProbStateId};
+use fsl_foundation::exec::Exec;
 use fsl_replay::{NativeGeneralLongRunControl, NativeRegionKey, ProbabilityKeyAdmission};
 use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -30,35 +31,23 @@ impl crate::exact_probabilistic::route::ProbabilityOperations for NativeProbabil
     #[implements("FR-204-AC-45")]
     fn admission<'a>(
         &self,
-        meter: &'a mut filament_exact::Meter,
+        exec: &'a Exec<'a>,
         storage: &'a mut u64,
         storage_bound: u64,
-        cancel: &'a Cancel,
     ) -> Self::Admission<'a> {
-        NativeProbabilityAdmission::new(ProbabilityKeyAdmission::new(
-            meter,
-            storage,
-            storage_bound,
-            cancel,
-        ))
+        NativeProbabilityAdmission::new(ProbabilityKeyAdmission::new(exec, storage, storage_bound))
     }
 }
 
 /// Native operations on an existing probability admission. This adapter owns
-/// neither a replacement meter nor a replacement cumulative storage count.
+/// neither a replacement execution context nor a replacement cumulative
+/// storage count.
 pub(super) struct NativeProbabilityAdmission<'a>(ProbabilityKeyAdmission<'a>);
 
 impl<'a> NativeProbabilityAdmission<'a> {
     #[implements("FR-204-AC-45")]
     pub(super) fn new(admission: ProbabilityKeyAdmission<'a>) -> Self {
         Self(admission)
-    }
-}
-
-impl filament_exact::Reservation for NativeProbabilityAdmission<'_> {
-    #[implements("FR-204-AC-45")]
-    fn reserve(&mut self, bytes: usize) -> Result<(), filament_exact::ReservationDenied> {
-        filament_exact::Reservation::reserve(&mut self.0, bytes)
     }
 }
 
@@ -69,25 +58,18 @@ impl filament_canonical::Reservation for NativeProbabilityAdmission<'_> {
     }
 }
 
-impl filament_exact::IntegerDecimalBudget for NativeProbabilityAdmission<'_> {
-    #[implements("FR-204-AC-45")]
-    fn work(&mut self, units: u64) -> Result<(), filament_exact::ReservationDenied> {
-        filament_exact::IntegerDecimalBudget::work(&mut self.0, units)
-    }
-}
-
 impl fsl_eval::simulation::model::ModelKeyBudget for NativeProbabilityAdmission<'_> {
     fn permit_key_allocation(
         &mut self,
         requested: usize,
-    ) -> Result<(), filament_exact::ReservationDenied> {
+    ) -> Result<(), filament_canonical::ReservationDenied> {
         fsl_eval::simulation::model::ModelKeyBudget::permit_key_allocation(&mut self.0, requested)
     }
 
     fn initialize_key_storage(
         &mut self,
         initialized_bytes: usize,
-    ) -> Result<(), filament_exact::ReservationDenied> {
+    ) -> Result<(), filament_canonical::ReservationDenied> {
         fsl_eval::simulation::model::ModelKeyBudget::initialize_key_storage(
             &mut self.0,
             initialized_bytes,
@@ -105,7 +87,7 @@ impl fsl_eval::simulation::model::ModelKeyBudget for NativeProbabilityAdmission<
     fn integer(
         &mut self,
         value: &filament_exact::Integer,
-    ) -> Result<(), filament_exact::ReservationDenied> {
+    ) -> Result<(), filament_canonical::ReservationDenied> {
         fsl_eval::simulation::model::ModelKeyBudget::integer(&mut self.0, value)
     }
 
@@ -119,8 +101,8 @@ impl fsl_eval::simulation::model::ModelKeyBudget for NativeProbabilityAdmission<
 
 impl fsl_eval::simulation::model::ModelRestoreBudget for NativeProbabilityAdmission<'_> {
     #[implements("FR-204-AC-45")]
-    fn meter(&mut self) -> &mut filament_exact::Meter {
-        fsl_eval::simulation::model::ModelRestoreBudget::meter(&mut self.0)
+    fn exec(&self) -> &Exec<'_> {
+        fsl_eval::simulation::model::ModelRestoreBudget::exec(&self.0)
     }
 }
 
@@ -133,12 +115,12 @@ impl<'a> crate::exact_probabilistic::route::ProbabilityFunding<'a>
     }
 
     #[implements("FR-204-AC-45")]
-    fn check_storage(&mut self, bytes: u64) -> Result<(), filament_exact::ReservationDenied> {
+    fn check_storage(&mut self, bytes: u64) -> Result<(), filament_canonical::ReservationDenied> {
         self.0.check_storage(bytes)
     }
 
     #[implements("FR-204-AC-45")]
-    fn reserve_storage(&mut self, bytes: u64) -> Result<(), filament_exact::ReservationDenied> {
+    fn reserve_storage(&mut self, bytes: u64) -> Result<(), filament_canonical::ReservationDenied> {
         #[cfg(test)]
         native_reservation_observer::record(bytes);
         self.0.reserve_storage(bytes)
@@ -304,44 +286,38 @@ pub(super) fn rational_bytes(value: &Rational) -> usize {
 }
 
 pub(super) struct CandidateBudget<'a> {
-    pub(super) meter: filament_exact::Meter,
+    pub(super) exec: &'a Exec<'a>,
     pub(super) retained: u64,
     storage_bound: u64,
     pub(super) identity: filament_semantic_value::identity_limits::IdentityLimits,
     pub(super) cancel: &'a Cancel,
-    work: &'a WorkScope,
 }
 impl<'a> CandidateBudget<'a> {
     #[implements("FR-203-AC-29")]
     pub(super) fn new(
         limits: ProbabilityDocumentLimits,
-        work: &'a WorkScope,
+        exec: &'a Exec<'a>,
         cancel: &'a Cancel,
     ) -> Self {
         Self {
-            meter: work.meter().with_cancel(cancel.clone()),
+            exec,
             retained: 0,
             storage_bound: limits.storage_bytes,
             identity: filament_semantic_value::identity_limits::IdentityLimits::default(),
             cancel,
-            work,
         }
-    }
-    pub(super) fn work_scope(&self) -> &WorkScope {
-        self.work
     }
     #[implements("FR-203-AC-29", "FR-204-AC-45")]
     pub(super) fn admission(&mut self) -> NativeProbabilityAdmission<'_> {
         NativeProbabilityAdmission::new(ProbabilityKeyAdmission::new(
-            &mut self.meter,
+            self.exec,
             &mut self.retained,
             self.storage_bound,
-            self.cancel,
         ))
     }
     pub(super) fn reserve(&mut self, bytes: usize) -> Result<(), ProbabilityDocumentError> {
         let mut admission = self.admission();
-        filament_exact::Reservation::reserve(&mut admission, bytes)
+        filament_canonical::Reservation::reserve(&mut admission, bytes)
             .map_err(|_| admission.refusal(fsl_eval::simulation::model::ModelKeyError::Denied))
     }
     pub(super) fn key(
@@ -363,19 +339,14 @@ impl<'a> CandidateBudget<'a> {
             std::mem::size_of::<ExactProbabilityValue>()
                 .saturating_add(row.state.as_bytes().len())
                 .saturating_add(rational_bytes(&row.value)),
-        )?;
-        let mut admission = self.admission();
-        filament_exact::IntegerDecimalBudget::work(
-            &mut admission,
-            u64::try_from(
-                row.state
-                    .as_bytes()
-                    .len()
-                    .saturating_add(rational_bytes(&row.value)),
-            )
-            .unwrap_or(u64::MAX),
         )
-        .map_err(|_| admission.refusal(fsl_eval::simulation::model::ModelKeyError::Denied))
+    }
+    /// Poll the route's cancellation and deadline between discrete steps.
+    pub(super) fn poll(&self) -> Result<(), ProbabilityDocumentError> {
+        if let Some(cause) = self.cancel.tripped() {
+            return Err(ProbabilityDocumentError::Cancelled(cause));
+        }
+        self.exec.poll().map_err(ProbabilityDocumentError::Stopped)
     }
 }
 
@@ -450,12 +421,7 @@ pub(super) fn values(
             }
         }
     }
-    sort(
-        &mut rows,
-        |row| &row.state,
-        &mut budget.meter,
-        budget.cancel,
-    )?;
+    sort(&mut rows, |row| &row.state, budget.cancel)?;
     let mut unique = Vec::with_capacity(rows.len());
     for row in rows {
         if let Some(previous) = unique.last() {
@@ -523,7 +489,7 @@ pub(super) fn positive_infinity_values(
             }
         }
     }
-    sort(&mut keys, |key| key, &mut budget.meter, budget.cancel)?;
+    sort(&mut keys, |key| key, budget.cancel)?;
     keys.dedup();
     Ok(keys)
 }
@@ -556,16 +522,15 @@ pub(super) fn values_for_reference(
 pub(super) fn sort<T>(
     rows: &mut [T],
     key: impl Fn(&T) -> &ProbabilityProductKey,
-    meter: &mut filament_exact::Meter,
     cancel: &Cancel,
 ) -> Result<(), ProbabilityDocumentError> {
     let len = rows.len();
     for root in (0..len / 2).rev() {
-        sift_down(rows, root, len, &key, meter, cancel)?;
+        sift_down(rows, root, len, &key, cancel)?;
     }
     for end in (1..len).rev() {
         rows.swap(0, end);
-        sift_down(rows, 0, end, &key, meter, cancel)?;
+        sift_down(rows, 0, end, &key, cancel)?;
     }
     Ok(())
 }
@@ -576,7 +541,6 @@ fn sift_down<T>(
     mut root: usize,
     end: usize,
     key: &impl Fn(&T) -> &ProbabilityProductKey,
-    meter: &mut filament_exact::Meter,
     cancel: &Cancel,
 ) -> Result<(), ProbabilityDocumentError> {
     loop {
@@ -586,13 +550,13 @@ fn sift_down<T>(
         }
         let right = left.saturating_add(1);
         let child = if right < end
-            && compare_rows(rows, left, right, key, meter, cancel)? == std::cmp::Ordering::Less
+            && compare_rows(rows, left, right, key, cancel)? == std::cmp::Ordering::Less
         {
             right
         } else {
             left
         };
-        if compare_rows(rows, root, child, key, meter, cancel)? != std::cmp::Ordering::Less {
+        if compare_rows(rows, root, child, key, cancel)? != std::cmp::Ordering::Less {
             return Ok(());
         }
         rows.swap(root, child);
@@ -606,40 +570,14 @@ fn compare_rows<T>(
     left: usize,
     right: usize,
     key: &impl Fn(&T) -> &ProbabilityProductKey,
-    meter: &mut filament_exact::Meter,
     cancel: &Cancel,
 ) -> Result<std::cmp::Ordering, ProbabilityDocumentError> {
     if let Some(cause) = cancel.tripped() {
         return Err(ProbabilityDocumentError::Cancelled(cause));
     }
-    let left_key = key(&rows[left]);
-    let right_key = key(&rows[right]);
-    let left_bytes = left_key.as_bytes();
-    let right_bytes = right_key.as_bytes();
-    let mut compared = 0_usize;
-    let mut ordering = None;
-    for (left, right) in left_bytes.iter().zip(right_bytes) {
-        compared = compared.saturating_add(1);
-        match left.cmp(right) {
-            std::cmp::Ordering::Equal => {}
-            different => {
-                ordering = Some(different);
-                break;
-            }
-        }
-    }
-    let ordering = ordering.unwrap_or_else(|| left_bytes.len().cmp(&right_bytes.len()));
-    meter
-        .charge(
-            filament_exact::Charge::new(filament_exact::ChargePoint::GraphEdge).work(
-                filament_exact::Integer::from(u64::try_from(compared).unwrap_or(u64::MAX)),
-            ),
-        )
-        .map_err(|error| match cancel.tripped() {
-            Some(cause) => ProbabilityDocumentError::Cancelled(cause),
-            None => ProbabilityDocumentError::Accounting(Box::new(error)),
-        })?;
-    Ok(ordering)
+    Ok(key(&rows[left])
+        .as_bytes()
+        .cmp(key(&rows[right]).as_bytes()))
 }
 
 #[implements("FR-920-AC-8", "FR-920-AC-11")]
@@ -675,12 +613,14 @@ pub(super) fn ranks_where(
     let mut rank: Vec<Option<u64>> = vec![None; count];
     let mut queue = VecDeque::new();
     queue.try_reserve_exact(count).map_err(|_| {
-        ProbabilityDocumentError::KeyEncoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
-            requested: count.saturating_mul(std::mem::size_of::<usize>()),
-        })
+        ProbabilityDocumentError::KeyEncoding(
+            fsl_foundation::diagnostic::EncodingRefusal::Allocation {
+                requested: count.saturating_mul(std::mem::size_of::<usize>()),
+            },
+        )
     })?;
     for state in product.ids() {
-        tick(candidate)?;
+        candidate.poll()?;
         if !included(state) {
             continue;
         }
@@ -699,7 +639,7 @@ pub(super) fn ranks_where(
         for step in
             action_steps(product, state, &choice).ok_or(ProbabilityDocumentError::Malformed)?
         {
-            tick(candidate)?;
+            candidate.poll()?;
             if step.probability > Rational::from_integer(filament_exact::Integer::from(0_u64))
                 && included(step.to)
             {
@@ -714,7 +654,9 @@ pub(super) fn ranks_where(
                         .try_reserve_exact(capacity - targets.len())
                         .map_err(|_| {
                             ProbabilityDocumentError::KeyEncoding(
-                                fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
+                                fsl_foundation::diagnostic::EncodingRefusal::Allocation {
+                                    requested,
+                                },
                             )
                         })?;
                 }
@@ -723,13 +665,13 @@ pub(super) fn ranks_where(
         }
     }
     while let Some(next) = queue.pop_front() {
-        tick(candidate)?;
+        candidate.poll()?;
         let following = rank[next]
             .ok_or(ProbabilityDocumentError::Malformed)?
             .checked_add(1)
             .ok_or(ProbabilityDocumentError::Malformed)?;
         for previous in &reverse[next] {
-            tick(candidate)?;
+            candidate.poll()?;
             if rank[*previous].is_none() {
                 rank[*previous] = Some(following);
                 queue.push_back(*previous);
@@ -737,19 +679,12 @@ pub(super) fn ranks_where(
         }
     }
     for state in product.ids() {
-        tick(candidate)?;
+        candidate.poll()?;
         if included(state) && rank[state.index()].is_none() {
             return Err(ProbabilityDocumentError::Malformed);
         }
     }
     Ok(rank)
-}
-
-#[implements("FR-203-AC-29", "FR-204-AC-45")]
-fn tick(candidate: &mut CandidateBudget<'_>) -> Result<(), ProbabilityDocumentError> {
-    let mut admission = candidate.admission();
-    filament_exact::IntegerDecimalBudget::work(&mut admission, 1)
-        .map_err(|_| admission.refusal(fsl_eval::simulation::model::ModelKeyError::Denied))
 }
 
 #[implements("FR-203-AC-29", "FR-204-AC-45")]
@@ -762,14 +697,13 @@ pub(super) fn build_product(
     let claim = cx.claim;
     let limits = cx.limits;
     let cancel = cx.cancel;
-    let work = &cx.work;
+    let exec = cx.exec;
     let simulation = &cx.simulation;
     let subject = cx.subject();
     let built = if let Some(budget) = candidate_budget {
         use crate::exact_probabilistic::{
             build_retaining_monitor_with_budget_in_scope, BudgetedProductError,
         };
-        record_work_checkpoint(ExactWorkPhase::ProofOnlyBuild, work, false);
         let identity = budget.identity;
         let mut admission = budget.admission();
         let proof_bounds = std::mem::take(&mut request.subject.proof_bounds);
@@ -777,7 +711,7 @@ pub(super) fn build_product(
             accounting::product(accounting, request),
             identity,
             &mut admission,
-            work.clone(),
+            exec,
             cancel,
             candidate::NativeProbabilityOperations,
         ) {
@@ -793,7 +727,6 @@ pub(super) fn build_product(
                 ));
             }
             Err(BudgetedProductError::Undefined(_)) => {
-                record_work_checkpoint(ExactWorkPhase::ProofOnlyBuild, work, true);
                 // The proof-only budgeted builder does not retain a failing path.
                 // Re-explore only that case under the same finite state, edge,
                 // expansion and evaluation limits; keys are bounded by the
@@ -806,17 +739,11 @@ pub(super) fn build_product(
                     claim,
                     limits,
                 };
-                record_work_checkpoint(ExactWorkPhase::UndefinedReexploration, work, false);
                 let result = build_retaining_monitor_in_scope(
                     accounting::product(accounting, undefined_request),
-                    work.clone(),
+                    exec,
                     cancel,
                     candidate::NativeProbabilityOperations,
-                );
-                record_work_checkpoint(
-                    ExactWorkPhase::UndefinedReexploration,
-                    work,
-                    result.is_ok(),
                 );
                 match result {
                     Ok(built) => built,
@@ -827,7 +754,7 @@ pub(super) fn build_product(
     } else {
         match build_retaining_monitor_in_scope(
             accounting::product(accounting, request),
-            work.clone(),
+            exec,
             cancel,
             candidate::NativeProbabilityOperations,
         ) {

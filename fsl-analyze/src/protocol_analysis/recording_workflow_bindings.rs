@@ -73,7 +73,6 @@ pub fn recording_assessment_native<'a, M: fsl_eval::simulation::protocol::Memory
             execution_instance: selected_execution_instance,
             workflow_bindings: selected_workflow_bindings,
             cancel,
-            accounting: super::recording::published_accounting(),
         },
         None,
         NativeSubject {
@@ -146,7 +145,6 @@ pub fn recording_assessment_native_prefixes<
             execution_instance: selected_execution_instance,
             workflow_bindings: selected_workflow_bindings,
             cancel,
-            accounting: super::recording::published_accounting(),
         },
         NativeSubject {
             system,

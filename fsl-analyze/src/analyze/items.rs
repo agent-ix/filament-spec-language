@@ -19,10 +19,8 @@ use fsl_package::CheckedPackage;
 use fsl_replay::settle::{settle_statistical, settle_statistical_refusal};
 use fsl_replay::statistical::{StatisticalOutcome, SubjectLimits};
 use fsl_replay::{
-    settle_hyper_form, CertificateCheckLimits, CertificateRequest, DeclineCode,
-    ProofRefusalCause, ReplayRefusal,
-    SubjectRefusal, TerminalValue, UnavailabilityCause,
-    ZoneCertificateRequest,
+    settle_hyper_form, CertificateCheckLimits, CertificateRequest, DeclineCode, ProofRefusalCause,
+    ReplayRefusal, SubjectRefusal, TerminalValue, UnavailabilityCause, ZoneCertificateRequest,
 };
 use fsl_replay::{
     ClauseRootRefusal, ItemRefusal, ModelCheckItem, ModelCheckLimits, ProtocolCertificateRequest,
@@ -130,6 +128,8 @@ pub struct ModelItem<'a> {
     /// The caller's engine settings: the run stores its states within their
     /// `analysis.retained_bytes` (FR-255).
     pub engines: EngineBounds,
+    /// The value limits the run's execution context is built under.
+    pub value: filament_exact::ValueLimits,
 }
 
 /// The `temporal-satisfaction` item that runs `item` on EN-1 and settles it
@@ -239,8 +239,11 @@ fn settle_model_item_inner(
         certificate,
         replay,
         engines,
+        value,
     } = item;
-    let retained = engines.item_budget(request.subject.simulation.limits.meter, cancel);
+    let retained = engines.item_budget(cancel);
+    let root = super::RouteRoot::new(value, cancel);
+    let exec = root.exec();
     let limits = request.limits;
     let constraint = request
         .reductions
@@ -263,6 +266,7 @@ fn settle_model_item_inner(
         check_model_retaining_system_with_accounting(
             request,
             cancel,
+            &exec,
             stutter_closure,
             &retained,
             &mut accounting,
@@ -272,6 +276,7 @@ fn settle_model_item_inner(
         check_model_with_stutter_closure_with_accounting(
             request,
             cancel,
+            &exec,
             stutter_closure,
             &retained,
             &mut accounting,
@@ -287,6 +292,7 @@ fn settle_model_item_inner(
                     certificate: &certificate,
                     limits: &limits,
                     cancel,
+                    exec: &exec,
                     replay,
                 };
                 let record = if stutter_closure {
@@ -370,6 +376,8 @@ pub struct ProtocolItem<'a> {
     pub replay: Result<fsl_replay::TraceReplayData<'a>, ReplayRefusal>,
     /// The caller's engine settings, as [`ModelItem::engines`].
     pub engines: EngineBounds,
+    /// The value limits the run's execution context is built under.
+    pub value: filament_exact::ValueLimits,
 }
 
 /// The `temporal-satisfaction` item that runs `item` on EN-1 over its
@@ -469,7 +477,9 @@ pub(super) fn settle_protocol_item(
         }
         Ok(())
     });
-    let (request, retained, finish) = protocol_settlement_parts(item, cancel, true);
+    let root = super::RouteRoot::new(item.value, cancel);
+    let exec = root.exec();
+    let (request, retained, finish) = protocol_settlement_parts(item, cancel, &exec, true);
     let mut finalizer = ProtocolSettlement {
         finish: Some(finish),
         owner,
@@ -479,6 +489,7 @@ pub(super) fn settle_protocol_item(
         constraint,
         reductions,
         cancel,
+        &exec,
         &retained,
         &mut finalizer,
         Some(&mut accounting),
@@ -582,6 +593,7 @@ pub(crate) fn protocol_refusal(refusal: ModelCheckRefusal) -> Refusal {
 fn protocol_settlement_parts<'a, 'scope>(
     item: ProtocolItem<'a>,
     cancel: &'scope Cancel,
+    exec: &'scope fsl_foundation::exec::Exec<'scope>,
     legacy_diagnostics: bool,
 ) -> (
     ProtocolCheckRequest<'a>,
@@ -603,8 +615,9 @@ where
         certificate,
         replay,
         engines,
+        value: _,
     } = item;
-    let retained = engines.item_budget(request.subject.model.simulation.limits.meter, cancel);
+    let retained = engines.item_budget(cancel);
     let limits = request.limits;
     let protocol = request.subject.protocol.clone();
     let input = &request.subject.model.simulation.input;
@@ -638,6 +651,7 @@ where
                     certificate: &certificate,
                     limits: &limits,
                     cancel,
+                    exec,
                     replay,
                 };
                 let record = if legacy_diagnostics {
@@ -801,7 +815,9 @@ where
             .constraint_node(name)
     });
     let session = fsl_eval::simulation::model::native_protocol_session_policy();
-    let (request, retained, finish) = protocol_settlement_parts(item, cancel, false);
+    let root = super::RouteRoot::new(item.value, cancel);
+    let exec = root.exec();
+    let (request, retained, finish) = protocol_settlement_parts(item, cancel, &exec, false);
     let (index, kind, engine, claim) = context;
     let mut accounting = fsl_replay::outcome::accounting::ItemAccounting::new(
         index,
@@ -837,6 +853,7 @@ where
         constraint,
         reductions,
         cancel,
+        &exec,
         &retained,
         &mut finalizer,
         Some(&mut accounting),
@@ -1093,7 +1110,6 @@ pub fn statistical_item<'a>(
         move |cancel| {
             let simulation = &request.subject.simulation;
             let expansion = simulation.limits.expansion;
-            let meter = simulation.limits.meter;
             let sampling_limits = request.limits;
             let sampling_method = request.method;
             match check_statistical_with_references(request, cancel) {
@@ -1103,13 +1119,7 @@ pub fn statistical_item<'a>(
                         StatisticalOutcome::Stopped { provenance, .. }
                         | StatisticalOutcome::Unsupported { provenance, .. } => provenance.clone(),
                     };
-                    let settled = settle_statistical(
-                        outcome,
-                        SubjectLimits {
-                            expansion,
-                            meter: &meter,
-                        },
-                    );
+                    let settled = settle_statistical(outcome, SubjectLimits { expansion });
                     let settlement = if settled.is_ok() {
                         fsl_replay::outcome::accounting::AccountingSettlement::Result
                     } else {
@@ -1164,13 +1174,7 @@ pub fn statistical_item<'a>(
                 }
                 Err(StatisticalOutputRefusal::Statistical(
                     fsl_replay::statistical::StatisticalRefusal::OnEach(read),
-                )) => super::exact::statistical_on_each(
-                    *read,
-                    SubjectLimits {
-                        expansion,
-                        meter: &meter,
-                    },
-                ),
+                )) => super::exact::statistical_on_each(*read, SubjectLimits { expansion }),
                 Err(StatisticalOutputRefusal::Statistical(refusal)) => statistical_refusal(refusal),
                 Err(StatisticalOutputRefusal::Reference(refusal)) => {
                     EngineReport::Refused(Refusal::ReferenceOutput(Box::new(refusal)))
@@ -2556,8 +2560,10 @@ fn refinement_owner_refusal(refusal: &fsl_replay::ProtocolSystemsRefusal) -> Ref
     };
     match refusal {
         ProtocolSystemsRefusal::Package(package) => match package.as_ref() {
-            PendingPackageForm::InvalidBinding => Refusal::Failed(
-                CatalogCode::new("invalid_model_binding", "malformed-declaration")),
+            PendingPackageForm::InvalidBinding => Refusal::Failed(CatalogCode::new(
+                "invalid_model_binding",
+                "malformed-declaration",
+            )),
             PendingPackageForm::ImportedUse(failure) => Refusal::Failed(failure.catalog_code()),
             PendingPackageForm::Preparation(failure) => preparation_refusal(failure),
             PendingPackageForm::Task(failure) => match failure.as_ref() {

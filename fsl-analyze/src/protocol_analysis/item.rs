@@ -65,17 +65,8 @@ fn finite_replay_report_fault(
         }))
     };
     match error {
-        ReplayFault::Accounting(stop) => reached(
-            ModelCheckLimit::EvaluationMeter {
-                counter: stop.limit_kind,
-            },
-            stop.limit,
-        ),
         ReplayFault::ExpansionLimit { limit, bound } => reached(
             match limit {
-                ExpansionLimit::EvaluationMeter(counter) => {
-                    ModelCheckLimit::EvaluationMeter { counter }
-                }
                 ExpansionLimit::MaxCandidates => ModelCheckLimit::MaxCandidates,
             },
             bound,
@@ -469,9 +460,8 @@ mod tests {
 
     #[trace("FR-255-AC-63")]
     #[test]
-    fn a_supplied_trace_replay_runs_under_the_callers_five_subject_limits() {
+    fn a_supplied_trace_replay_runs_under_the_callers_four_subject_limits() {
         let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
-        limits.subject.meter.work_units = 7;
         limits.subject.observation.document_bytes = 11;
         limits.subject.normalization.declaration_records = 13;
         limits.subject.expansion = ExpansionLimits { max_candidates: 17 };
@@ -479,7 +469,6 @@ mod tests {
 
         let selected = finite_replay_limits(limits).subject;
 
-        assert_eq!(selected.meter.work_units, 7);
         assert_eq!(selected.observation.document_bytes, 11);
         assert_eq!(selected.normalization.declaration_records, 13);
         assert_eq!(selected.expansion.max_candidates, 17);

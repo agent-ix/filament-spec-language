@@ -8,7 +8,7 @@
 
 use std::num::NonZeroU64;
 
-use filament_exact::{length_amount, Cancel, Charge, ChargePoint, Incomplete, Meter};
+use filament_exact::Cancel;
 use filament_semantic_value::catalog::{CatalogCode, Category};
 use filament_semantic_value::selection::DefinitionRef;
 use fsl_eval::simulation::model::{
@@ -18,6 +18,8 @@ use fsl_eval::simulation::{
     Coverage, EnumerationBounds, EnumerationEnd, ExpansionLimit, NotSimulated, StateKey,
     StopReason, BOUND_POSITIONS,
 };
+use fsl_foundation::exec::Exec;
+use fsl_foundation::stop_record::{StopCause, StopRecord};
 use fsl_foundation::{RequestIndex, Setting};
 use fsl_semantics::model::observation::AdmissionFailure;
 use ix_trace_rs::implements;
@@ -165,7 +167,6 @@ impl From<fsl_replay::ReferenceCodecError> for SimulationFault {
 fn ending(
     end: &EnumerationEnd,
     settings: &SimulationSelection,
-    system: &ModelSystem<'_>,
     limits: &AnalyzeLimits,
 ) -> (Category, Option<Value>) {
     // FSpec FR-181 "Simulation bounds and their published defaults": each
@@ -202,18 +203,13 @@ fn ending(
                 "setting": "identity.input_bytes", "value": settings.max_state_key_bytes()}),
             ),
         ),
-        EnumerationEnd::Meter(incomplete) => (Category::Incomplete, Some(meter_cause(incomplete))),
+        EnumerationEnd::Meter(record) => (Category::Incomplete, Some(stop_cause_value(record))),
         EnumerationEnd::Cancelled => (
             Category::Incomplete,
             Some(json!({"kind": "cancelled", "code": "cancelled"})),
         ),
-        EnumerationEnd::Stopped(_, limit)
-            if expansion_stop_cause(*limit, system, limits).is_some() =>
-        {
-            (
-                Category::Incomplete,
-                expansion_stop_cause(*limit, system, limits),
-            )
+        EnumerationEnd::Stopped(_, limit) if expansion_stop_cause(*limit, limits).is_some() => {
+            (Category::Incomplete, expansion_stop_cause(*limit, limits))
         }
         EnumerationEnd::Stopped(cause, _) => (
             stopped_category(cause),
@@ -232,20 +228,11 @@ fn stopped_category(cause: &CatalogCode) -> Category {
 /// The FR-634 cause of an expansion stopped at `limit`: the `limit-reached`
 /// naming the budget it ran out of, its setting and its value. `None` for a
 /// stop that names no budget.
-fn expansion_stop_cause(
-    limit: Option<ExpansionLimit>,
-    system: &ModelSystem<'_>,
-    limits: &AnalyzeLimits,
-) -> Option<Value> {
+fn expansion_stop_cause(limit: Option<ExpansionLimit>, limits: &AnalyzeLimits) -> Option<Value> {
     match limit? {
         ExpansionLimit::MaxCandidates => {
             Some(json!({"kind": "limit-reached", "limit": "max_candidates",
             "setting": "expansion.max_candidates", "value": limits.subject.expansion.max_candidates}))
-        }
-        ExpansionLimit::EvaluationMeter(kind) => {
-            Some(json!({"kind": "limit-reached", "limit": kind.as_str(),
-            "setting": format!("accounting.{}", kind.as_str()),
-            "value": crate::plan_search::accounting_limit(system, kind)}))
         }
     }
 }
@@ -295,6 +282,8 @@ pub(crate) fn simulate(
     if let Some(bound) = limits.engines.get(Setting::SimulationMaxSteps) {
         effective.max_steps = NonZeroU64::new(bound);
     }
+    let root = limits.route_root(cancel);
+    let exec = root.exec();
     let settings = &effective;
     match super::reference_output::with_system_context(&system, cancel, |scope| {
         write_simulation(
@@ -303,6 +292,7 @@ pub(crate) fn simulate(
             limits,
             item.index,
             cancel,
+            &exec,
             Some(scope),
             output_owner,
         )
@@ -314,6 +304,7 @@ pub(crate) fn simulate(
             limits,
             item.index,
             cancel,
+            &exec,
             None,
             output_owner,
         ),
@@ -328,6 +319,7 @@ fn write_simulation(
     limits: &AnalyzeLimits,
     index: fsl_foundation::RequestIndex,
     cancel: &Cancel,
+    exec: &Exec<'_>,
     mut scope: Option<&mut fsl_replay::ReferenceScope<'_, '_, '_, '_>>,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<(Value, Category), SimulationFault> {
@@ -341,6 +333,7 @@ fn write_simulation(
             settings,
             limits,
             cancel,
+            exec,
             &mut document,
             scope.as_deref_mut(),
             output_owner,
@@ -350,6 +343,7 @@ fn write_simulation(
             settings,
             limits,
             cancel,
+            exec,
             &mut document,
             scope.as_deref_mut(),
             output_owner,
@@ -379,18 +373,22 @@ fn not_simulated(refused: &NotSimulated) -> (Category, Value) {
     }
 }
 
-/// The FR-109 `limit-reached` cause of a refused charge, naming the
-/// counter, its limit and the charge point.
-fn meter_cause(incomplete: &Incomplete) -> Value {
-    json!({"kind": "limit-reached", "limit": incomplete.limit_kind.as_str(),
-        "value": incomplete.limit, "charge_point": incomplete.charge_point.as_str()})
+/// The FR-634 cause of a run stopped by its execution context: a cancel or
+/// deadline is `cancelled`, every bound is a `limit-reached` naming its
+/// setting and value.
+fn stop_cause_value(record: &StopRecord) -> Value {
+    match record.cause {
+        StopCause::Cancelled | StopCause::Deadline => {
+            json!({"kind": "cancelled", "code": "cancelled"})
+        }
+        _ => json!({"kind": "limit-reached", "limit": record.setting,
+            "setting": record.setting, "value": record.bound}),
+    }
 }
 
-/// The bound on what one item writes: every emitted trace step is charged
-/// to the item's FR-109 meter before the trace is built, and the written
-/// traces' bytes are held under the request's `emit.output_bytes`.
-struct Emission<'m> {
-    meter: &'m mut Meter,
+/// The bound on what one item writes: the written traces' bytes are held
+/// under the request's `emit.output_bytes`.
+struct Emission {
     written: u64,
     limit: u64,
 }
@@ -401,14 +399,7 @@ enum EmissionAccountFailure {
     Encoding,
 }
 
-impl Emission<'_> {
-    /// Admit a trace of `positions` states before it is built.
-    fn admit(&mut self, positions: usize) -> Result<(), Value> {
-        self.meter
-            .charge(Charge::new(ChargePoint::GraphResultRetain).results(length_amount(positions)))
-            .map_err(|incomplete| meter_cause(&incomplete))
-    }
-
+impl Emission {
     /// Account for the built trace `trace`; refuse it when the item's
     /// written bytes would pass `emit.output_bytes`.
     fn account(
@@ -454,6 +445,7 @@ fn enumerate(
     settings: &SimulationSelection,
     limits: &AnalyzeLimits,
     cancel: &Cancel,
+    exec: &Exec<'_>,
     document: &mut Map<String, Value>,
     mut scope: Option<&mut fsl_replay::ReferenceScope<'_, '_, '_, '_>>,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
@@ -463,10 +455,7 @@ fn enumerate(
         max_steps: settings.max_steps(),
         max_state_key_bytes: settings.max_state_key_bytes(),
     };
-    let mut meter = Meter::new(limits.subject.meter);
-    let run = match enumerate_model(system, BOUND_POSITIONS, bounds, &mut meter, || {
-        cancel.poll()
-    }) {
+    let run = match enumerate_model(system, BOUND_POSITIONS, bounds, exec, || cancel.poll()) {
         Ok(run) => run,
         Err(refused) => {
             if let Some(requested) = refused.allocation_requested() {
@@ -495,7 +484,6 @@ fn enumerate(
         }
     };
     let mut emission = Emission {
-        meter: &mut meter,
         written: 0,
         limit: fsl_package_base::internal::emit_limit_values(&limits.subject.emit).0,
     };
@@ -505,10 +493,6 @@ fn enumerate(
     let mut cut = None;
     for leaf in run.leaves() {
         let depth = run.states.get(leaf).map_or(0, |state| state.depth);
-        if let Err(cause) = emission.admit(depth.saturating_add(1)) {
-            cut = Some(cause);
-            break;
-        }
         let (positions, transitions) = run.path(leaf);
         let states = positions
             .iter()
@@ -561,7 +545,7 @@ fn enumerate(
         // A cut list of traces leaves the run incomplete whatever else
         // stopped it.
         Some(cause) => (Category::Incomplete, Some(cause)),
-        None => ending(&run.end, settings, system, limits),
+        None => ending(&run.end, settings, limits),
     };
     if let Some(cause) = cause {
         document.insert("cause".to_owned(), cause);
@@ -651,7 +635,7 @@ fn clause_cause(
         ClauseOutcome::FamilyRefused(code) | ClauseOutcome::Stopped(code) => {
             json!({"code": code.code(), "kind": code.cause()})
         }
-        ClauseOutcome::Incomplete(incomplete) => meter_cause(incomplete),
+        ClauseOutcome::Incomplete(record) => stop_cause_value(record),
         ClauseOutcome::FamilyIncomplete(cause) => {
             use fsl_foundation::semantic_incomplete::IncompleteFields;
             let projected;
@@ -724,6 +708,7 @@ fn sample(
     settings: &SimulationSelection,
     limits: &AnalyzeLimits,
     cancel: &Cancel,
+    exec: &Exec<'_>,
     document: &mut Map<String, Value>,
     mut scope: Option<&mut fsl_replay::ReferenceScope<'_, '_, '_, '_>>,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
@@ -737,8 +722,7 @@ fn sample(
         samples: settings.samples(),
         max_steps: settings.max_steps(),
     };
-    let mut meter = Meter::new(limits.subject.meter);
-    let draw = match sample_model_runs(system, BOUND_POSITIONS, &sampler, runs, &mut meter, || {
+    let draw = match sample_model_runs(system, BOUND_POSITIONS, &sampler, runs, exec, || {
         cancel.poll()
     }) {
         Ok(draw) => draw,
@@ -761,19 +745,14 @@ fn sample(
         }
     };
     let mut emission = Emission {
-        meter: &mut meter,
         written: 0,
         limit: fsl_package_base::internal::emit_limit_values(&limits.subject.emit).0,
     };
     let limit = settings.max_state_key_bytes();
     let mut oversized = false;
-    let mut cut = draw.stopped.as_ref().map(meter_cause);
+    let mut cut = draw.stopped.as_ref().map(|record| stop_cause_value(record));
     let mut written = Vec::new();
     for (index, trace) in draw.traces.iter().enumerate() {
-        if let Err(cause) = emission.admit(trace.steps.len().saturating_add(1)) {
-            cut = Some(cause);
-            break;
-        }
         let mut states = Vec::new();
         let mut steps = Vec::new();
         let mut keep = |key: &StateKey| -> Result<bool, SimulationFault> {
@@ -831,7 +810,7 @@ fn sample(
                 .as_ref()
                 .is_some_and(|provenance| matches!(provenance.stopped, StopReason::Stopped(_)));
             (trace.steps.len() < max_steps && ended_stopped)
-                .then(|| expansion_stop_cause(*limit, system, limits))
+                .then(|| expansion_stop_cause(*limit, limits))
                 .flatten()
         });
     let (category, cause) = if let Some(cause) = cut {
@@ -878,7 +857,7 @@ fn sample(
 
 #[cfg(test)]
 mod tests {
-    use filament_exact::{Meter, ScalarLimits};
+
     use ix_trace_rs::trace;
     use serde_json::json;
 
@@ -914,41 +893,14 @@ mod tests {
         assert_eq!(cause["code"], "unsupported_construct");
     }
 
-    fn limits(result_units: u64) -> ScalarLimits {
-        ScalarLimits {
-            integer_bits: u64::MAX,
-            decimal_digits: u64::MAX,
-            scale_expansion: u64::MAX,
-            text_input_bytes: u64::MAX,
-            text_scalars: u64::MAX,
-            normalized_scalars: u64::MAX,
-            unit_edges: u64::MAX,
-            value_occurrences: u64::MAX,
-            work_units: u64::MAX,
-            result_units,
-            projection_bytes: u64::MAX,
-        }
-    }
-
-    /// FR-109: a trace is charged by its length before it is built,
-    /// so a run whose leaves times depth pass `result_units` stops naming
-    /// the counter, and the written traces' bytes stop at
-    /// `emit.output_bytes`.
+    /// The written traces' bytes stop at `emit.output_bytes`.
     #[trace("TC-1594")]
     #[test]
-    fn traces_stop_at_the_result_and_emit_limits() {
-        let mut meter = Meter::new(limits(5));
+    fn traces_stop_at_the_emit_limit() {
         let mut emission = Emission {
-            meter: &mut meter,
             written: 0,
             limit: 40,
         };
-        assert!(emission.admit(3).is_ok());
-        let cause = emission.admit(3).expect_err("3 + 3 positions pass 5");
-        assert_eq!(cause["kind"], "limit-reached");
-        assert_eq!(cause["limit"], "result_units");
-        assert_eq!(cause["value"], 5);
-
         let trace = json!({"states": [1, 2, 3], "steps": [4, 5]});
         let mut owner = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {

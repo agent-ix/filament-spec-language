@@ -1383,7 +1383,7 @@ fn with_package_settlement<R>(
         }
         let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: limits.subject.meter.work_units,
+                work_units: fsl_replay::spine::DEFAULT_WORK_UNITS,
                 output_bytes: fsl_package_base::internal::emit_limit_values(&limits.subject.emit).0,
             },
         );
@@ -4569,8 +4569,7 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                     result_bound,
                     record,
                 } = *value;
-                let target =
-                    target.with_limits(fsl_replay::AccountingLimits(self.limits.subject.meter));
+                let target = target.with_limits(fsl_replay::AccountingLimits(self.limits.value));
                 let backend = negotiated.disposition.target().filter(|backend| {
                     self.engines
                         .get(backend.id())

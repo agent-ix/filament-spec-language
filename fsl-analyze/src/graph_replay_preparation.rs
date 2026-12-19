@@ -138,7 +138,6 @@ pub(crate) fn prepare_graph_replay_data<'a>(
         occurrence,
         node,
         Vec::<ProfileSelection>::new(),
-        request.limits.meter,
         Vec::new(),
         fsl_foundation::BackendId::new(fsl_route::tie::EN1),
         document,

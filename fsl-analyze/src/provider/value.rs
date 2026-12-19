@@ -116,7 +116,7 @@ fn replay_induction(
             ValueOutcome::Stopped(Stop::Cancelled(cause))
         }
         Ok((Err(BudgetStop::Limit(limit)), _, _)) => ValueOutcome::Stopped(Stop::Limit(limit)),
-        Ok((Err(BudgetStop::Accounting(cause)), _, _)) => ValueOutcome::Stopped(Stop::Meter(cause)),
+        Ok((Err(BudgetStop::Kernel(stop)), _, _)) => ValueOutcome::Stopped(Stop::Kernel(stop)),
         Ok((Err(BudgetStop::NotHeld(_)), _, _)) => {
             return EngineReport::Refused(Refusal::Failed(
                 InternalFault::new("external-provider", "induction-replay-held-budget")

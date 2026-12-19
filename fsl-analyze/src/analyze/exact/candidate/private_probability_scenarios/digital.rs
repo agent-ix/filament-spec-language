@@ -663,16 +663,6 @@ fn source_constructor_preserves_consumed_storage_before_graph_allocation() {
     );
 }
 
-#[trace("FR-204-AC-45", "FR-877-AC-10")]
-#[test]
-fn source_constructor_cannot_reset_spent_original_work() {
-    let world = source_graph_world();
-    run(
-        "source_constructor_cannot_reset_spent_original_work",
-        &[(&world, "Q", false)],
-    );
-}
-
 #[trace("FR-204-AC-45")]
 #[test]
 fn source_constructor_retains_the_original_scalar_refusal_before_undecided_conversion() {
@@ -777,24 +767,6 @@ fn a_fresh_native_source_lock_still_offers_its_idle_summary_without_pending_due(
 fn admitted_scc_and_backwards_preserve_exact_components_and_positive_paths() {
     run(
         "admitted_scc_and_backwards_preserve_exact_components_and_positive_paths",
-        &[],
-    );
-}
-
-#[trace("FR-204-AC-45")]
-#[test]
-fn restricted_walk_keeps_its_polls_charges_and_refusal_points() {
-    run(
-        "restricted_walk_keeps_its_polls_charges_and_refusal_points",
-        &[],
-    );
-}
-
-#[trace("FR-204-AC-45")]
-#[test]
-fn admitted_large_reverse_component_sorts_within_original_work_ceiling() {
-    run(
-        "admitted_large_reverse_component_sorts_within_original_work_ceiling",
         &[],
     );
 }

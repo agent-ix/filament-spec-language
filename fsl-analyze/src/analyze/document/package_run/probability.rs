@@ -235,6 +235,7 @@ pub(super) fn item<'a>(
                     limits: exact,
                 },
                 cancel,
+                limits.value,
             )
         },
     )

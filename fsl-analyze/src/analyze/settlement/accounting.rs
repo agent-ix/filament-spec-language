@@ -311,12 +311,7 @@ pub(crate) fn model_metadata<T: fsl_eval::simulation::SubjectTransition, D>(
 ) -> Result<(), AccountingError> {
     accounting.set_method(method, model.depth())?;
     if let Some(reached) = model.limit_reached() {
-        if !matches!(
-            reached.limit,
-            fsl_replay::ModelCheckLimit::EvaluationMeter { .. }
-        ) {
-            accounting.mark_reached(reached.limit.as_str())?;
-        }
+        accounting.mark_reached(reached.limit.as_str())?;
     }
     if let Some(memory) = model.memory_bound() {
         accounting.set_limit(memory.bound.member.as_str(), memory.bound.value)?;

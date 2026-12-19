@@ -9,17 +9,18 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use filament_exact::{Cancel, WorkScope};
+use filament_checked::model::probabilistic::ProbForm;
+use filament_checked::model::probabilistic::ProbScheduler;
+use filament_checked::model::probabilistic::ReachTarget;
+use filament_exact::Cancel;
 use fsl_eval::simulation::model::ModelSystem;
+use fsl_foundation::exec::Exec;
 use fsl_package::ObligationIdentity;
 use fsl_replay::{
     ExactProbabilityCertificate, ExactProbabilityGraphError, ExactProbabilityValue,
     ProbabilityCertificateDocument, ProbabilityDocumentError, ProbabilityDocumentLimit,
     ProbabilityDocumentLimits, ProbabilityProofDocument, ProofProfile,
 };
-use filament_checked::model::probabilistic::ProbForm;
-use filament_checked::model::probabilistic::ProbScheduler;
-use filament_checked::model::probabilistic::ReachTarget;
 use ix_trace_rs::implements;
 
 use super::model_graph::{poll, Graph};
@@ -63,10 +64,10 @@ fn partial_lower_proof_document(
     certificate: &ExactProbabilityCertificate,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    work: Option<&WorkScope>,
+    exec: &Exec<'_>,
 ) -> Result<ProbabilityProofDocument, ProbabilityDocumentError> {
-    // Both attempts share one meter and storage ledger.
-    let mut cx = Cx::new(limits, cancel, work);
+    // Both attempts share one execution context and storage ledger.
+    let mut cx = Cx::new(limits, cancel, exec);
     let exhausted = match proof_base(system, claim, item, certificate, &[], &mut cx) {
         Err(
             error @ ProbabilityDocumentError::Limit {

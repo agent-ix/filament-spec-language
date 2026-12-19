@@ -331,7 +331,7 @@ pub fn execute_plan(
     };
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: limits.subject.meter.work_units,
+            work_units: fsl_replay::spine::DEFAULT_WORK_UNITS,
             output_bytes: fsl_package_base::internal::emit_limit_values(&limits.subject.emit).0,
         },
     );
@@ -707,7 +707,6 @@ fn model_based_test(
         },
         subject,
         expansion: limits.subject.expansion,
-        accounting: limits.subject.meter,
         normalization: limits.subject.normalization,
         observation: limits.subject.observation,
         emit: limits.subject.emit,

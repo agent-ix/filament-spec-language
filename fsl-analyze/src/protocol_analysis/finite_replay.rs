@@ -41,7 +41,7 @@ pub(crate) fn admit_trace(
     binding: &SubjectBinding<'_>,
     reference: Option<&fsl_semantics::model::observation::DocumentRef>,
 ) -> Result<FundedTrace, TraceReadError> {
-    let item = limits.engines.item_budget(limits.subject.meter, cancel);
+    let item = limits.engines.item_budget(cancel);
     let ledger = PlanLedger::for_finite_replay(&item);
     let bytes = reference
         .and_then(|reference| binding.snapshots.get(reference))

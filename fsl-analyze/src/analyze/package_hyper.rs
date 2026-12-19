@@ -15,6 +15,7 @@ use fsl_eval::simulation::model::{
     CheckedHyperLetters, ExpansionLimits, ModelCheckInput, ModelSimulationRequest, ModelSystem,
     PackageModelInput,
 };
+use fsl_foundation::exec::Exec;
 use fsl_foundation::RequestIndex;
 use fsl_replay::outcome::accounting::{AccountingSettlement, ItemAccounting};
 use fsl_route::Mode;
@@ -93,6 +94,8 @@ impl<'a> PackageHyperSubject<'a> {
         output_admission: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<EngineReport, super::AnalyzeRefusal> {
         let mut accounting = ItemAccounting::new(index, AccountingSettlement::Result);
+        let root = self.limits.route_root(cancel);
+        let exec = root.exec();
         let report = (|| {
             let form = &self.form;
             let limits = self.limits;
@@ -108,7 +111,6 @@ impl<'a> PackageHyperSubject<'a> {
                     expansion: ExpansionLimits {
                         max_candidates: form.max_candidates,
                     },
-                    meter: limits.subject.meter,
                     emit: limits.subject.emit,
                 },
             };
@@ -134,7 +136,6 @@ impl<'a> PackageHyperSubject<'a> {
                     claim: occurrence.clone(),
                     position_limit: crate::plan::MODEL_BASED_POSITIONS,
                 },
-                meter: limits.subject.meter,
             };
             let source_clause = &self.source_clause;
             let evaluator_clause = self.source_clause.clone();
@@ -184,6 +185,7 @@ impl<'a> PackageHyperSubject<'a> {
                     form,
                     limits,
                     cancel,
+                    &exec,
                     &mut accounting,
                     output_admission,
                 );
@@ -200,7 +202,7 @@ impl<'a> PackageHyperSubject<'a> {
                 Err(_) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
             };
             let matcher = CheckedStepMatch::for_evaluator(self.input.evaluator, &evaluator_clause);
-            let retained = limits.engines.item_budget(limits.subject.meter, cancel);
+            let retained = limits.engines.item_budget(cancel);
             search_parameters(
                 &mut accounting,
                 &simulation,
@@ -225,11 +227,11 @@ impl<'a> PackageHyperSubject<'a> {
                     matcher: &matcher,
                     limits: form.limits,
                     max_depth: form.max_depth,
-                    meter: limits.subject.meter,
                     reductions: form.reductions.clone(),
                     retained: Some(&retained),
                 },
                 cancel,
+                &exec,
                 &used_reductions,
                 &mut accounting,
             ) {
@@ -250,12 +252,12 @@ impl<'a> PackageHyperSubject<'a> {
                     replay: fsl_replay::HyperReplayRequest {
                         subject: certificate.subject,
                         instance: selected_instance,
-                        meter: limits.subject.meter,
                         max_witness_set: form.limits.max_witness_set,
                         identity: form.limits.identity,
                         max_states: u64::try_from(form.limits.limits.max_states)
                             .unwrap_or(u64::MAX),
                         cancel,
+                        exec: &exec,
                     },
                 },
                 output_admission,
@@ -325,6 +327,7 @@ impl<'a> PackageHyperSubject<'a> {
         form: &TemporalItem,
         limits: AnalyzeLimits,
         cancel: &Cancel,
+        exec: &Exec<'_>,
         accounting: &mut AccountingCapture,
         output_owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<EngineReport, super::AnalyzeRefusal> {
@@ -367,10 +370,10 @@ impl<'a> PackageHyperSubject<'a> {
                 limits: budgets,
                 max_depth: form.max_depth,
                 seed: form.seed,
-                meter: limits.subject.meter,
             },
             output_owner,
             cancel,
+            exec,
             Some(accounting),
         ) {
             Ok(run) => run,
@@ -449,7 +452,10 @@ impl<'a> PackageHyperSubject<'a> {
             } else {
                 None
             };
-            let refuted = matches!(settled.record.value().native_value(), TerminalValue::Refuted);
+            let refuted = matches!(
+                settled.record.value().native_value(),
+                TerminalValue::Refuted
+            );
             let proved = matches!(
                 settled.record.value().native_value(),
                 TerminalValue::Proved { .. }

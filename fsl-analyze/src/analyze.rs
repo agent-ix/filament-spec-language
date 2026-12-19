@@ -79,7 +79,7 @@ pub use request::{
 
 use filament_checked::model::capability::Capability;
 use filament_checked::model::capability::DeclarationFamily;
-use filament_exact::{Cancel, ObjectReference, ScalarLimits};
+use filament_exact::{Bounds, Cancel, ObjectReference, ValueLimits};
 use filament_semantic_value::catalog::{CatalogCode, Category};
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -87,6 +87,7 @@ use fsl_eval::simulation::model::{ExpansionLimits, SubjectRunLimits};
 use fsl_eval::simulation::protocol::ProtocolTransition;
 use fsl_foundation::budget::{Budget, DiagnosticGrant};
 use fsl_foundation::diagnostic::exit_category_of;
+use fsl_foundation::exec::Exec;
 use fsl_foundation::{BackendId, RequestIndex, Setting};
 use fsl_package::CheckedPackage;
 use fsl_replay::planner::InterfaceMismatchWire;
@@ -134,10 +135,9 @@ pub use exact::{
     admit_cyclic_eventual_subject_with_identity, admit_expected_reward_subject,
     admit_expected_reward_subject_with_identity, admit_fair_profile,
     exact_probabilistic_item_chain_tampered, exact_probabilistic_item_tampered,
-    exact_probabilistic_item_witness_tampered, exact_work_checkpoints, fairness_records,
-    long_run_document, long_run_subject, proof_members, reset_exact_work_checkpoints,
-    settle_exact_engine_report, weighted_long_run_document, write_timed_fair_document,
-    ExactWorkCheckpoint, ExactWorkPhase, LongRunSubject,
+    exact_probabilistic_item_witness_tampered, fairness_records, long_run_document,
+    long_run_subject, proof_members, settle_exact_engine_report, weighted_long_run_document,
+    write_timed_fair_document, LongRunSubject,
 };
 #[cfg(feature = "test-support")]
 pub use exact::{claim_binding, monitor_context};
@@ -1587,13 +1587,36 @@ impl EngineBounds {
     /// else its published default, polling `cancel`. The retained exploration
     /// state of the item draws on it (`analysis.retained_bytes`).
     #[must_use]
-    pub fn item_budget(&self, accounting: ScalarLimits, cancel: &Cancel) -> Budget {
-        Budget::from_settings(self, accounting, cancel)
+    pub fn item_budget(&self, cancel: &Cancel) -> Budget {
+        Budget::from_settings(self, cancel)
     }
 }
 
-/// The caller's shared accounting, observation, normalization and deadline
-/// limits for one analyze request (FR-277, FR-281).
+/// The owned value bounds of one route, which carry the request's cancel
+/// handle.
+///
+/// A route root holds one and borrows its [`Exec`] from it; nested work takes
+/// that borrow and never builds a context of its own.
+pub(crate) struct RouteRoot {
+    bounds: Bounds,
+}
+
+impl RouteRoot {
+    /// The bounds of a route running under `value` limits and `cancel`.
+    pub(crate) fn new(value: ValueLimits, cancel: &Cancel) -> Self {
+        Self {
+            bounds: fsl_replay_spine::route::route_bounds(value, cancel),
+        }
+    }
+
+    /// The context nested work borrows.
+    pub(crate) fn exec(&self) -> Exec<'_> {
+        fsl_replay_spine::route::route_exec(&self.bounds)
+    }
+}
+
+/// The caller's shared value, observation, normalization and
+/// deadline limits for one analyze request (FR-277, FR-281).
 ///
 /// The deadline must be stated explicitly; there is no implicit default.
 /// ```compile_fail,E0277
@@ -1614,12 +1637,14 @@ pub struct AnalyzeLimits {
     /// Explicit request-wide diagnostic policy, separate from semantic budgets.
     /// Absence supplies no diagnostic allowance and establishes no completion.
     pub diagnostics: Option<fsl_foundation::budget::DiagnosticGrant>,
-    /// The model-subject limits: the scalar evaluation budget (`meter`), the
-    /// snapshot observation and model normalization budgets, the work of each
-    /// model expansion (`expansion.max_candidates`) and the ceiling on the
-    /// canonical bytes of each package emission the analysis makes
-    /// (`emit.output_bytes`, FR-264 Behavior 5).
+    /// The model-subject limits: the snapshot observation and model
+    /// normalization budgets, the work of each model expansion
+    /// (`expansion.max_candidates`) and the ceiling on the canonical bytes of
+    /// each package emission the analysis makes (`emit.output_bytes`,
+    /// FR-264 Behavior 5).
     pub subject: SubjectRunLimits,
+    /// The eight value limits every route of the request evaluates under.
+    pub value: ValueLimits,
     /// The state exploration and trace length of a `model_based_test` plan
     /// step; an `analyze` item's own `simulation` member keeps its settings.
     pub simulation: SimulationLimits,
@@ -1654,6 +1679,13 @@ pub struct ModelCheckSearchOptions {
 }
 
 impl AnalyzeLimits {
+    /// The execution context of one route of this request. The request's
+    /// cancel handle, armed by the frontend's deadline, is the context's
+    /// cancel handle, so every poll and kernel operation observes it.
+    pub(crate) fn route_root(&self, cancel: &Cancel) -> RouteRoot {
+        RouteRoot::new(self.value, cancel)
+    }
+
     /// Search options shared by request identity and EN-1 execution.
     /// An explicit caller ceiling overrides the typed search option.
     #[must_use]
@@ -1717,8 +1749,8 @@ impl AnalyzeLimits {
             #[cfg(feature = "test-support")]
             protocol_selection_bound: None,
             diagnostics: None,
+            value: fsl_replay::spine::default_value_limits(),
             subject: SubjectRunLimits {
-                meter: fsl_replay::spine::default_accounting(fsl_replay::spine::DEFAULT_WORK_UNITS),
                 observation: ObservationLimits::default(),
                 normalization: ModelNormalizationLimits::default(),
                 expansion: ExpansionLimits {
@@ -2021,7 +2053,7 @@ impl std::fmt::Debug for DocumentGraphs {
 #[derive(Debug)]
 pub struct ItemDetail {
     readmission_entered: bool,
-    readmission_stop: Option<Box<filament_exact::Incomplete>>,
+    readmission_stop: Option<Box<fsl_foundation::stop_record::StopRecord>>,
     /// The actual refinement replay, retained independently of the verdict label.
     pub refinement_replay: Option<fsl_replay::RetainedRefinementTraceSettlement>,
     /// The item's request index.
@@ -6738,6 +6770,20 @@ fn protocol_retention_refusal(error: NativeModelRetention<ProtocolTransition>) -
     }
 }
 
+/// The incomplete cause of a stopped context: a deadline is `TimedOut`, a
+/// cancel is `Cancelled`, and every bound stop is `ResourceExhausted`. None of
+/// them is a verdict.
+pub(crate) fn stop_cause(record: &fsl_foundation::stop_record::StopRecord) -> IncompleteCause {
+    use fsl_foundation::stop_record::StopCause;
+    match record.cause {
+        StopCause::Deadline => IncompleteCause::TimedOut,
+        StopCause::Cancelled => IncompleteCause::Cancelled {
+            source: filament_exact::CancelCause::Requested,
+        },
+        _ => IncompleteCause::ResourceExhausted,
+    }
+}
+
 /// FR-941 "Formula claims": the terminal record the deciding required
 /// clause's reading `evaluation` settles when it refutes nothing. A reading
 /// that refutes carries its counterexample and settles through EN-1's record.
@@ -6775,17 +6821,9 @@ fn claim_terminal(
                 constraint: constraint.clone(),
             },
         ),
-        Ok(Outcome::Incomplete(incomplete)) => TerminalRecord::incomplete(
-            index,
-            backend,
-            IncompleteCause::LimitReached {
-                limit: ModelCheckLimit::EvaluationMeter {
-                    counter: incomplete.limit_kind,
-                },
-                value: incomplete.limit,
-                required: None,
-            },
-        ),
+        Ok(Outcome::Incomplete(stop)) => {
+            TerminalRecord::incomplete(index, backend, stop_cause(stop))
+        }
         Ok(Outcome::WindowLimitReached(reached)) => TerminalRecord::incomplete(
             index,
             backend,
@@ -7791,7 +7829,7 @@ mod proof_value_tests {
                 .unwrap()
                 .as_ptr();
             let mut admitted = OutputAdmission::new(OutputAdmissionLimits {
-                work_units: declared.subject.meter.work_units,
+                work_units: fsl_replay::spine::DEFAULT_WORK_UNITS,
                 output_bytes: declared.subject.emit.output_bytes,
             });
             let (retained, value) = original
@@ -7926,7 +7964,7 @@ mod proof_value_tests {
         let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
         let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: limits.subject.meter.work_units,
+                work_units: fsl_replay::spine::DEFAULT_WORK_UNITS,
                 output_bytes: limits.subject.emit.output_bytes,
             },
         );
@@ -7950,7 +7988,7 @@ mod proof_value_tests {
         let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
         let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: limits.subject.meter.work_units,
+                work_units: fsl_replay::spine::DEFAULT_WORK_UNITS,
                 output_bytes: limits.subject.emit.output_bytes,
             },
         );
@@ -8003,7 +8041,7 @@ mod proof_value_tests {
         let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
         let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: limits.subject.meter.work_units,
+                work_units: fsl_replay::spine::DEFAULT_WORK_UNITS,
                 output_bytes: limits.subject.emit.output_bytes,
             },
         );
@@ -8065,7 +8103,7 @@ mod proof_value_tests {
         let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
         let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: limits.subject.meter.work_units,
+                work_units: fsl_replay::spine::DEFAULT_WORK_UNITS,
                 output_bytes: limits.subject.emit.output_bytes,
             },
         );

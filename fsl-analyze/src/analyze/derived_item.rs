@@ -12,12 +12,13 @@
 use std::collections::BTreeSet;
 
 use filament_checked::model::temporal::FormulaNodeId;
-use filament_exact::{Identifier, Meter};
+use filament_exact::Identifier;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters, ModelSubject};
 use fsl_eval::simulation::model::{ExpansionLimits, ModelSimState, ModelSimulationRequest};
 use fsl_eval::temporal::AtomReading;
+use fsl_foundation::exec::Exec;
 use fsl_foundation::RequestIndex;
 use fsl_replay::{CertificateRequest, ModelCheckItem, QualifiedName};
 use fsl_route::request::ItemKind;
@@ -59,7 +60,7 @@ impl ModelLetters for NoLetters {
         _atom: FormulaNodeId,
         _instance: &ModelInstance,
         _state: &ModelSimState,
-        _meter: &mut Meter,
+        _exec: &Exec<'_>,
     ) -> Result<AtomReading, AtomStop> {
         Err(Self::fault())
     }
@@ -68,7 +69,7 @@ impl ModelLetters for NoLetters {
         &self,
         _instance: &ModelInstance,
         _state: &ModelSimState,
-        _meter: &mut Meter,
+        _exec: &Exec<'_>,
     ) -> Result<AtomReading, AtomStop> {
         Err(Self::fault())
     }
@@ -132,7 +133,6 @@ pub fn deadlock_model_item<'a>(
             expansion: ExpansionLimits {
                 max_candidates: form.max_candidates,
             },
-            meter: limits.subject.meter,
             emit: limits.subject.emit,
         },
     };
@@ -189,6 +189,7 @@ pub fn deadlock_model_item<'a>(
         stutter_closure: false,
         certificate,
         engines: limits.engines,
+        value: limits.value,
         replay,
     })
 }
@@ -312,6 +313,7 @@ impl<'a> PackageDeadlockSubject<'a> {
             stutter_closure: false,
             certificate,
             engines: self.limits.engines,
+            value: self.limits.value,
             replay: super::clause_item::trace_replay_data(
                 fsl_replay::TraceReplayRoute::Package {
                     bytes: self.package_bytes,
@@ -363,7 +365,6 @@ impl<'a> PackageDeadlockSubject<'a> {
                 expansion: ExpansionLimits {
                     max_candidates: self.form.max_candidates,
                 },
-                meter: self.limits.subject.meter,
                 emit: self.limits.subject.emit,
             },
         }

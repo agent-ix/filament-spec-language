@@ -88,8 +88,8 @@ mod shared_world;
 #[path = "../tests/support/schedule_source.rs"]
 pub(crate) mod schedule_source;
 
-#[cfg(test)]
-pub(crate) mod test_support;
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_context;
 
 #[cfg(test)]
 #[path = "../../tests/support/ring_queue.rs"]
@@ -208,6 +208,3 @@ pub(crate) mod zone_search;
 #[cfg(test)]
 #[path = "../tests/it/zone_orbits.rs"]
 mod zone_orbits;
-
-#[cfg(test)]
-use fsl_replay::spine::default_accounting as units_default_accounting;

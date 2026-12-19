@@ -843,7 +843,7 @@ pub(crate) fn with_analyze_bound<'a, R>(
     let execute = Box::new(|| {
         let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: limits.subject.meter.work_units,
+                work_units: fsl_replay::spine::DEFAULT_WORK_UNITS,
                 output_bytes: fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT,
             },
         );
@@ -1664,7 +1664,7 @@ fn work<'a>(
                 item.request_index,
                 &item.claim,
                 form,
-                limits.subject.meter.work_units,
+                *limits,
                 limits.deadline,
                 engines.options().provider_limits,
                 engines.manifest_wire(),
@@ -1686,7 +1686,7 @@ fn work<'a>(
         {
             match probability_work(analysis, binding, &item.claim, form, limits) {
                 Some(ProbabilityWork::Exact(request)) => {
-                    super::exact_probabilistic_item(item.request_index, request)
+                    super::exact_probabilistic_item(item.request_index, request, limits.value)
                 }
                 Some(ProbabilityWork::Statistical(request)) => {
                     super::statistical_item(item.request_index, request)
@@ -1709,7 +1709,7 @@ fn work<'a>(
                     .find_map(|name| select(name.as_str()).ok())
                     .ok_or(fsl_replay::value_check::ValueCheckSelection::NoForm),
             }
-            .map(|target| target.with_limits(fsl_replay::AccountingLimits(limits.subject.meter)));
+            .map(|target| target.with_limits(fsl_replay::AccountingLimits(limits.value)));
             if let Some(backend) = negotiated.disposition.target().filter(|backend| {
                 engines
                     .get(backend.id())
@@ -2375,10 +2375,8 @@ mod tests {
         named
             .engines
             .set(fsl_foundation::Setting::ExpansionMaxCandidates, 7);
-        named.subject.meter.work_units = 11;
         let supplied = super::probability_simulation(&analysis.model, &binding, &named);
         assert_eq!(supplied.limits.expansion.max_candidates, 7);
-        assert_eq!(supplied.limits.meter.work_units, 11);
         let claim = analysis
             .package
             .checked()
@@ -2434,7 +2432,6 @@ mod tests {
                 _ => panic!("the adapter must construct the requested evidence kind"),
             };
             assert_eq!(simulation.limits.expansion.max_candidates, 1_000_000);
-            assert_eq!(simulation.limits.meter, limits.subject.meter);
         }
     }
 
@@ -2514,7 +2511,7 @@ mod tests {
             super::super::AnalyzeLimits::published(super::super::DeadlineSupply::Unbounded);
         let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: limits.subject.meter.work_units,
+                work_units: fsl_replay::spine::DEFAULT_WORK_UNITS,
                 output_bytes: limits.subject.emit.output_bytes,
             },
         );

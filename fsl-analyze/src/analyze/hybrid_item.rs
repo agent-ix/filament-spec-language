@@ -9,16 +9,15 @@
 
 use filament_checked::model::capability::Capability;
 use filament_checked::model::capability::DeclarationFamily;
-use filament_exact::LimitKind;
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_foundation::RequestIndex;
+use fsl_foundation::{RequestIndex, Setting};
 use fsl_package::{CheckedPackage, EmitLimits};
 use fsl_package_base::wire_id::WireGraph;
 use fsl_replay::{
     hybrid_locus_wire, Certification, ExactGap, HybridCounterexample, HybridCounterexampleKind,
-    HybridInput, HybridReplayMeter, HybridReplayRefusal, HybridSettlement, HybridSolveRequest,
-    HybridVerdict, IncompleteCause, ModelCheckLimit, TerminalValue, UnsupportedConstruct,
+    HybridInput, HybridReplayRefusal, HybridSettlement, HybridSolveRequest, HybridVerdict,
+    HybridVisits, IncompleteCause, TerminalValue, UnsupportedConstruct,
 };
 use fsl_route::Mode;
 use fsl_semantics::check::CheckedHybridModel;
@@ -78,7 +77,7 @@ pub(super) fn hybrid_item<'a>(
     request_index: RequestIndex,
     claim: &'a OccurrenceKey,
     form: &'a HybridItem,
-    work_units: u64,
+    limits: super::AnalyzeLimits,
     deadline: DeadlineSupply,
     provider_limits: crate::provider::ProviderLimits,
     manifest: Vec<Value>,
@@ -96,7 +95,7 @@ pub(super) fn hybrid_item<'a>(
         request_index,
         claim,
         form,
-        work_units,
+        limits,
         deadline,
         provider_limits,
         manifest,
@@ -123,7 +122,7 @@ pub(super) fn package_item<'a>(
     native_budget: &'a std::sync::Mutex<filament_contract_model::NativeJoinBudget>,
     request_index: RequestIndex,
     form: &'a HybridItem,
-    work_units: u64,
+    limits: super::AnalyzeLimits,
     deadline: DeadlineSupply,
     provider_limits: crate::provider::ProviderLimits,
     manifest: Vec<Value>,
@@ -133,7 +132,7 @@ pub(super) fn package_item<'a>(
         request_index,
         selected.occurrence(),
         form,
-        work_units,
+        limits,
         deadline,
         provider_limits,
         manifest,
@@ -158,7 +157,7 @@ fn run_item<'a>(
     request_index: RequestIndex,
     claim: &'a OccurrenceKey,
     form: &'a HybridItem,
-    work_units: u64,
+    limits: super::AnalyzeLimits,
     deadline: DeadlineSupply,
     provider_limits: crate::provider::ProviderLimits,
     manifest: Vec<Value>,
@@ -334,7 +333,16 @@ fn run_item<'a>(
                         )));
                     }
                 };
-                let mut meter = HybridReplayMeter::new(work_units).with_cancel(cancel);
+                let root = limits.route_root(cancel);
+                let exec = root.exec();
+                let visits = HybridVisits::new(
+                    &exec,
+                    limits
+                        .engines
+                        .get(Setting::HybridMaxSolverSteps)
+                        .or_else(|| Setting::HybridMaxSolverSteps.default_bound())
+                        .unwrap_or(u64::MAX),
+                );
                 use fsl_replay::settle::hybrid::{
                     HybridTerminalRefusal as R, HybridTerminalSubject,
                 };
@@ -352,7 +360,7 @@ fn run_item<'a>(
                     answer.verdict,
                     certificate.as_ref(),
                     party,
-                    &mut meter,
+                    &visits,
                     output_admission,
                 );
                 match settled {
@@ -389,7 +397,7 @@ fn run_item<'a>(
                         })))
                     }
                     Err(refusal) => match refusal {
-                        R::Native(refusal) => fault_of(refusal, work_units),
+                        R::Native(refusal) => fault_of(refusal),
                         R::Unsupported(construct) => {
                             Ok(unsupported_construct(&locate, model, &construct))
                         }
@@ -419,11 +427,8 @@ fn run_item<'a>(
 /// fault, `invalid_result`/`invalid-value`. A claim whose model is missing, a
 /// call whose function cannot be expanded and an ill-kinded term are checked
 /// package faults, `failed`, `runtime_invariant`/`established-invariant-broken`
-/// naming the invariant. An exhausted `work_units` meter is `incomplete`.
-fn fault_of(
-    refusal: HybridReplayRefusal,
-    work_units: u64,
-) -> Result<EngineReport, super::AnalyzeRefusal> {
+/// naming the invariant. A stop of the replay context is `incomplete`.
+fn fault_of(refusal: HybridReplayRefusal) -> Result<EngineReport, super::AnalyzeRefusal> {
     let invariant = |name: &str, extra: Vec<(&str, Value)>| {
         let mut detail = Map::new();
         detail.insert("invariant".to_owned(), name.into());
@@ -436,8 +441,8 @@ fn fault_of(
         ))
     };
     Ok(match refusal {
-        HybridReplayRefusal::Cancelled(source) => {
-            EngineReport::Refused(Refusal::Incomplete(IncompleteCause::Cancelled { source }))
+        HybridReplayRefusal::Stopped(record) => {
+            EngineReport::Refused(Refusal::Incomplete(super::stop_cause(&record)))
         }
         HybridReplayRefusal::CertificateRetention { rejection, failure } => {
             return Err(super::AnalyzeRefusal::HybridCertificateRetention { rejection, failure });
@@ -466,15 +471,6 @@ fn fault_of(
                 vec![("gap", format!("{other}").into())],
             ),
         },
-        HybridReplayRefusal::ResourceExhausted { .. } => {
-            EngineReport::Refused(Refusal::Incomplete(IncompleteCause::LimitReached {
-                limit: ModelCheckLimit::EvaluationMeter {
-                    counter: LimitKind::WorkUnits,
-                },
-                value: work_units,
-                required: None,
-            }))
-        }
     })
 }
 
@@ -641,10 +637,10 @@ mod tests {
             at: "/certificate/steps/3".to_owned(),
         };
         let pointer = rejection.at.as_ptr();
-        let refusal = match fault_of(
-            HybridReplayRefusal::CertificateRetention { rejection, failure },
-            123,
-        ) {
+        let refusal = match fault_of(HybridReplayRefusal::CertificateRetention {
+            rejection,
+            failure,
+        }) {
             Err(refusal) => refusal,
             Ok(_) => panic!("output admission cannot become an engine fault or a VM work limit"),
         };
@@ -682,7 +678,7 @@ mod tests {
     /// `established-invariant-broken` naming `hybrid-claim-model`,
     /// `hybrid-call-expansion` and `hybrid-term-kind`; a trace that breaks
     /// FSpec FR-193 is `invalid_result`/`invalid-value` at its pointer; an
-    /// exhausted meter is `incomplete`, `LimitReached` on `work_units`.
+    /// stopped replay is `incomplete`.
     #[trace("TC-3037", "FR-750-AC-12")]
     #[test]
     fn each_replay_refusal_settles_by_its_row() {
@@ -705,43 +701,49 @@ mod tests {
         ] {
             let context = format!("{refusal:?}");
             let (code, detail) = failed(
-                fault_of(refusal, 10).expect("the ordinary refusal keeps its original settlement"),
+                fault_of(refusal).expect("the ordinary refusal keeps its original settlement"),
             );
             assert_eq!(code, broken, "{context}");
             assert_eq!(detail["invariant"], invariant, "{context}");
         }
         let (code, detail) = failed(
-            fault_of(
-                HybridReplayRefusal::Trace(TraceRefusal {
-                    pointer: "/loop".parse().expect("a pointer"),
-                    fault: TraceFault::LoopNotBeforeLast,
-                }),
-                10,
-            )
+            fault_of(HybridReplayRefusal::Trace(TraceRefusal {
+                pointer: "/loop".parse().expect("a pointer"),
+                fault: TraceFault::LoopNotBeforeLast,
+            }))
             .expect("the ordinary refusal keeps its original settlement"),
         );
         assert_eq!(code, CatalogCode::new("invalid_result", "invalid-value"));
         assert_eq!(detail["pointer"], "/loop");
-        let exhausted = fault_of(
-            HybridReplayRefusal::ResourceExhausted {
-                counter: LimitKind::WorkUnits,
-            },
-            10,
-        )
-        .expect("the ordinary refusal keeps its original settlement");
-        assert!(
-            matches!(
-                exhausted,
-                EngineReport::Refused(Refusal::Incomplete(IncompleteCause::LimitReached {
-                    limit: ModelCheckLimit::EvaluationMeter {
-                        counter: LimitKind::WorkUnits,
-                    },
-                    value: 10,
-                    required: None,
-                }))
-            ),
-            "work_units is the limit"
-        );
+        use fsl_foundation::stop_record::{StopCause, StopRecord};
+        for cause in [
+            StopCause::Deadline,
+            StopCause::Cancelled,
+            StopCause::SearchLimit,
+        ] {
+            let record = StopRecord {
+                cause,
+                setting: None,
+                bound: None,
+                needed: None,
+                location: None,
+                call_stack: Vec::new(),
+                position: None,
+                steps: None,
+            };
+            let stopped = fault_of(HybridReplayRefusal::Stopped(Box::new(record)))
+                .expect("a stop keeps its original settlement");
+            let EngineReport::Refused(Refusal::Incomplete(found)) = stopped else {
+                panic!("a stopped replay is incomplete, never a verdict");
+            };
+            match cause {
+                StopCause::Deadline => assert!(matches!(found, IncompleteCause::TimedOut)),
+                StopCause::Cancelled => {
+                    assert!(matches!(found, IncompleteCause::Cancelled { .. }));
+                }
+                _ => assert!(matches!(found, IncompleteCause::ResourceExhausted)),
+            }
+        }
     }
 
     /// FR-146-AC-8: certificate retention admission keeps the original output limit and counters.
@@ -753,17 +755,14 @@ mod tests {
             at: "/certificate/steps/0".to_owned(),
         };
         let original_locus = rejection.at.as_ptr();
-        let report = fault_of(
-            HybridReplayRefusal::CertificateRetention {
-                rejection,
-                failure: fsl_foundation::budget::OutputAdmissionFailure::OutputBytes {
-                    limit: 50,
-                    consumed: 48,
-                    requested: 8,
-                },
+        let report = fault_of(HybridReplayRefusal::CertificateRetention {
+            rejection,
+            failure: fsl_foundation::budget::OutputAdmissionFailure::OutputBytes {
+                limit: 50,
+                consumed: 48,
+                requested: 8,
             },
-            9,
-        );
+        });
         let error = match report {
             Err(error) => error,
             Ok(_) => panic!("configured retention denial keeps its original typed source"),

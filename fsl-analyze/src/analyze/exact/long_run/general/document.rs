@@ -43,12 +43,6 @@ pub(super) fn value_row(
             .saturating_add(key.as_bytes().len())
             .saturating_add(rational_bytes(value)),
     )?;
-    let mut admission = candidate.admission();
-    filament_exact::IntegerDecimalBudget::work(
-        &mut admission,
-        u64::try_from(key.as_bytes().len()).unwrap_or(u64::MAX),
-    )
-    .map_err(|_| admission.refusal(fsl_eval::simulation::model::ModelKeyError::Denied))?;
     Ok(ExactProbabilityValue {
         state: key.clone(),
         value: value.clone(),
@@ -130,12 +124,7 @@ pub(super) fn document(
             for (state, value) in &pair.bias {
                 bias.push(value_row(product, *state, value, candidate)?);
             }
-            sort(
-                &mut bias,
-                |row| &row.state,
-                &mut candidate.meter,
-                candidate.cancel,
-            )?;
+            sort(&mut bias, |row| &row.state, candidate.cancel)?;
             let anchor = bias
                 .first()
                 .ok_or(ProbabilityDocumentError::Malformed)?
@@ -162,12 +151,7 @@ pub(super) fn document(
                     )?),
                 });
             }
-            sort(
-                &mut core,
-                |row| &row.state,
-                &mut candidate.meter,
-                candidate.cancel,
-            )?;
+            sort(&mut core, |row| &row.state, candidate.cancel)?;
             components.push(LongRunProbabilityComponent {
                 zero_weight: None,
                 value: component.rho.clone(),
@@ -208,36 +192,11 @@ pub(super) fn document(
             });
         }
     }
-    sort(
-        &mut values,
-        |row| &row.state,
-        &mut candidate.meter,
-        candidate.cancel,
-    )?;
-    sort(
-        &mut predicate_states,
-        |row| row,
-        &mut candidate.meter,
-        candidate.cancel,
-    )?;
-    sort(
-        &mut ranking,
-        |row| &row.0,
-        &mut candidate.meter,
-        candidate.cancel,
-    )?;
-    sort(
-        &mut policy,
-        |row| &row.state,
-        &mut candidate.meter,
-        candidate.cancel,
-    )?;
-    sort(
-        &mut components,
-        |row| &row.bias[0].state,
-        &mut candidate.meter,
-        candidate.cancel,
-    )?;
+    sort(&mut values, |row| &row.state, candidate.cancel)?;
+    sort(&mut predicate_states, |row| row, candidate.cancel)?;
+    sort(&mut ranking, |row| &row.0, candidate.cancel)?;
+    sort(&mut policy, |row| &row.state, candidate.cancel)?;
+    sort(&mut components, |row| &row.bias[0].state, candidate.cancel)?;
     Ok(GeneralLongRunDocument {
         certificate: LongRunProbabilityDocument {
             identity,

@@ -191,7 +191,7 @@ pub fn run(
                 output_admission: std::cell::RefCell::new(
                     fsl_foundation::budget::OutputAdmission::new(
                         fsl_foundation::budget::OutputAdmissionLimits {
-                            work_units: limits.subject.meter.work_units,
+                            work_units: fsl_replay::spine::DEFAULT_WORK_UNITS,
                             output_bytes: fsl_package_base::internal::emit_limit_values(
                                 &limits.subject.emit,
                             )
@@ -262,7 +262,7 @@ pub fn run(
                 output_admission: std::cell::RefCell::new(
                     fsl_foundation::budget::OutputAdmission::new(
                         fsl_foundation::budget::OutputAdmissionLimits {
-                            work_units: limits.subject.meter.work_units,
+                            work_units: fsl_replay::spine::DEFAULT_WORK_UNITS,
                             output_bytes: fsl_package_base::internal::emit_limit_values(
                                 &limits.subject.emit,
                             )

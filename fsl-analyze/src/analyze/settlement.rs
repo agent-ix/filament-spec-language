@@ -8,8 +8,8 @@ use crate::extent_failure::{classify_extent_failure, ExtentFailureDisposition};
 use crate::value_check::{ValueCounterexample, ValueOutcome, ValueReport};
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_eval::simulation::NotSimulated;
-use fsl_replay::settle::zone_check::ZoneSettleRefusal;
 use fsl_replay::settle::settle_value_outcome;
+use fsl_replay::settle::zone_check::ZoneSettleRefusal;
 use fsl_replay::statistical::SubjectLimits;
 use fsl_replay::{
     settle_exact_prob_build_issue, ExactProbBuildIssue, ExactProbBuildRecord, NotStochasticState,
@@ -159,7 +159,6 @@ pub(crate) fn value(
 mod tests {
     use super::*;
     use crate::value_check::{ValueOutcome, ValueReport};
-    use filament_exact::ScalarLimits;
     use filament_semantic_value::catalog::CatalogCode;
     use fsl_eval::simulation::model::ExpansionLimits;
     use fsl_replay::{IncompleteCause, ModelCheckLimit, TerminalValue, UnavailabilityCause};
@@ -198,22 +197,8 @@ mod tests {
     #[trace("TC-1166", "FR-203-AC-7")]
     #[test]
     fn product_stops_settle_exact_limits_and_expansion_limits() {
-        let meter = ScalarLimits {
-            integer_bits: 64,
-            decimal_digits: 64,
-            scale_expansion: 64,
-            text_input_bytes: 64,
-            text_scalars: 64,
-            normalized_scalars: 64,
-            unit_edges: 64,
-            value_occurrences: 64,
-            work_units: 4_096,
-            result_units: 64,
-            projection_bytes: 64,
-        };
         let subject = SubjectLimits {
             expansion: ExpansionLimits { max_candidates: 2 },
-            meter: &meter,
         };
         let product_limit = settle_product_refusal(
             ProductRefusal::Stopped(ProductStop::Limit {
@@ -254,22 +239,8 @@ mod tests {
     #[trace("TC-638", "FR-203-AC-2")]
     #[test]
     fn product_extent_limit_settles_as_resource_exhausted() {
-        let meter = ScalarLimits {
-            integer_bits: 64,
-            decimal_digits: 64,
-            scale_expansion: 64,
-            text_input_bytes: 64,
-            text_scalars: 64,
-            normalized_scalars: 64,
-            unit_edges: 64,
-            value_occurrences: 64,
-            work_units: 4_096,
-            result_units: 64,
-            projection_bytes: 64,
-        };
         let subject = SubjectLimits {
             expansion: ExpansionLimits { max_candidates: 2 },
-            meter: &meter,
         };
         let record = settle_product_refusal(
             ProductRefusal::NotSimulated(NotSimulated::Extent(
@@ -295,22 +266,8 @@ mod tests {
     #[trace("TC-639", "FR-204-AC-2", "FR-204-AC-4")]
     #[test]
     fn digital_product_refusals_settle_as_typed_unsupported_causes() {
-        let meter = ScalarLimits {
-            integer_bits: 64,
-            decimal_digits: 64,
-            scale_expansion: 64,
-            text_input_bytes: 64,
-            text_scalars: 64,
-            normalized_scalars: 64,
-            unit_edges: 64,
-            value_occurrences: 64,
-            work_units: 4_096,
-            result_units: 64,
-            projection_bytes: 64,
-        };
         let subject = SubjectLimits {
             expansion: ExpansionLimits { max_candidates: 2 },
-            meter: &meter,
         };
         let cases = [
             (
@@ -359,22 +316,8 @@ mod tests {
     #[trace("FR-203-AC-16")]
     #[test]
     fn zero_delay_cycle_settles_with_its_product_state_identities() {
-        let meter = ScalarLimits {
-            integer_bits: 64,
-            decimal_digits: 64,
-            scale_expansion: 64,
-            text_input_bytes: 64,
-            text_scalars: 64,
-            normalized_scalars: 64,
-            unit_edges: 64,
-            value_occurrences: 64,
-            work_units: 4_096,
-            result_units: 64,
-            projection_bytes: 64,
-        };
         let subject = SubjectLimits {
             expansion: ExpansionLimits { max_candidates: 2 },
-            meter: &meter,
         };
         let first = crate::exact_probabilistic::ProbKey {
             binding: None,

@@ -344,6 +344,7 @@ impl<'a> ClauseSubject<'a> {
                                 .unwrap_or_default(),
                         },
                         engines: subject.limits.engines,
+                        value: subject.limits.value,
                         replay: subject.settlement_replay_data(None),
                     },
                     output_owner,
@@ -404,7 +405,6 @@ impl<'a> ClauseSubject<'a> {
                 expansion: ExpansionLimits {
                     max_candidates: self.run.max_candidates,
                 },
-                meter: self.limits.subject.meter,
                 emit: self.limits.subject.emit,
             },
         }
@@ -687,7 +687,7 @@ pub(crate) fn trace_replay_data<'a>(
                 shape.members
             },
             profile_selections: Some(Vec::new()),
-            run_limits: Some(limits.subject.meter),
+            run_limits: Some(limits.value),
             declared_domains: Some(Vec::new()),
             backend: Some(backend.to_owned()),
             trace_position: Some(None),
@@ -1112,7 +1112,7 @@ pub(crate) fn request_and_envelope<T: Clone + fsl_eval::simulation::SubjectTrans
         obligation_identity: ObligationIdentity::new(shape.node.clone(), None, 0),
         backend: backend.to_owned(),
         state_environment: StateEnvironment::new(Vec::new()),
-        accounting_limits: limits.subject.meter,
+        accounting_limits: limits.value,
         stage_limits: limits.replay_stage_limits(),
         supplied_limits: None,
         object_environment: None,
@@ -1173,7 +1173,7 @@ pub(crate) fn request_and_envelope_model_subject<
         obligation_identity: identity.clone(),
         backend: backend.to_owned(),
         state_environment: StateEnvironment::new(Vec::new()),
-        accounting_limits: limits.subject.meter,
+        accounting_limits: limits.value,
         stage_limits: limits.replay_stage_limits(),
         supplied_limits: None,
         object_environment: None,
@@ -1188,7 +1188,7 @@ pub(crate) fn request_and_envelope_model_subject<
             clause_node: Some(occurrence.node().clone()),
             replay_target: ReplayTargetMembers::default(),
             profile_selections: Some(Vec::new()),
-            run_limits: Some(limits.subject.meter),
+            run_limits: Some(limits.value),
             declared_domains: Some(Vec::new()),
             backend: Some(backend.to_owned()),
             trace_position: Some(None),
@@ -1219,7 +1219,7 @@ fn replay_envelope<T: Clone + fsl_eval::simulation::SubjectTransition>(
             clause_node: Some(shape.node.clone()),
             replay_target: shape.members.clone(),
             profile_selections: Some(Vec::new()),
-            run_limits: Some(limits.subject.meter),
+            run_limits: Some(limits.value),
             declared_domains: Some(Vec::new()),
             backend: Some(backend.to_owned()),
             trace_position: Some(None),
@@ -1632,6 +1632,7 @@ impl<'a> PackageClauseSubject<'a> {
                                 .unwrap_or_default(),
                         },
                         engines: subject.limits.engines,
+                        value: subject.limits.value,
                         replay: subject.settlement_replay_data(None),
                     },
                     output_owner,
@@ -1678,7 +1679,6 @@ impl<'a> PackageClauseSubject<'a> {
                 expansion: ExpansionLimits {
                     max_candidates: self.run.max_candidates,
                 },
-                meter: self.limits.subject.meter,
                 emit: self.limits.subject.emit,
             },
         }
@@ -2151,6 +2151,7 @@ impl<'a> PackageProtocolWork<'a> {
                         request,
                         certificate,
                         engines: self.limits.engines,
+                        value: self.limits.value,
                         replay,
                     },
                     super::items::ProtocolSettlementInputs {
@@ -2182,7 +2183,6 @@ impl<'a> PackageProtocolWork<'a> {
                 expansion: ExpansionLimits {
                     max_candidates: self.form.max_candidates,
                 },
-                meter: self.limits.subject.meter,
                 emit: self.limits.subject.emit,
             },
         }
@@ -2542,7 +2542,7 @@ protocol Flow using p over (input: M::Widget) on origin {
         let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
         let mut replay_owner = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: limits.subject.meter.work_units,
+                work_units: fsl_replay::spine::DEFAULT_WORK_UNITS,
                 output_bytes: fsl_package_base::internal::emit_limit_values(&limits.subject.emit).0,
             },
         );
