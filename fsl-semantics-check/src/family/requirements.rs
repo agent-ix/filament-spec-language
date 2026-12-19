@@ -711,7 +711,6 @@ mod tests {
         let bounds = bounds();
         let storage = StorageBudget::new(StorageClass::Workspace, 1 << 20);
         let actual = classify_unbounded_populations_with(&populations, &bounds, &storage).unwrap();
-        assert_eq!(storage.live(), 0, "every reservation is released");
         assert_eq!(actual, expected);
         let ClaimExtent::Unbounded(domains) = actual else {
             panic!("population roots require a bound");
@@ -747,6 +746,9 @@ mod tests {
             })
             .collect();
         assert_eq!(listed, expected_domains);
+        drop(listed);
+        drop(domains);
+        assert_eq!(storage.live(), 0, "every reservation is released with its result");
         let tiny = StorageBudget::new(StorageClass::Workspace, 0);
         let error = classify_unbounded_populations_with(&populations, &bounds, &tiny).unwrap_err();
         assert!(
