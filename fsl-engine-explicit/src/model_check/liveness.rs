@@ -1910,7 +1910,9 @@ struct LassoSystem<'r, S: LiveSubject> {
     anchor_reads: Option<BTreeSet<AnchorName>>,
     automaton: RefCell<PropertyAutomaton>,
     start: StateId,
-    readings: RefCell<BTreeMap<(StateKey, bool, bool), Reading>>,
+    /// Each position's reading, an optional cache on the run's cache owner
+    /// (`storage.cache_bytes`).
+    readings: RefCell<BoundedCache<(StateKey, bool, bool), Reading>>,
     /// One worker batch of raw expansions, consumed by model-state identity.
     prefetched: PrefetchedExpansions<S::State, Tr<S>>,
     /// Exact raw expansions by model key, shared by all bindings and monitor
@@ -2272,6 +2274,7 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
     }
 
     #[implements("FR-126-AC-35")]
+    #[implements("FR-255-AC-75")]
     fn reading_at_with_key(
         &self,
         state: &S::State,
@@ -2288,8 +2291,15 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
             initial && self.captured == CaptureSite::Origin,
             counted,
         );
-        if let Some(known) = self.readings.borrow().get(&key) {
-            return Ok((key.0.clone(), known.clone()));
+        let known = self
+            .readings
+            .borrow()
+            .get(&key, Some(self.cancel))
+            .map(|known| known.cloned());
+        match known {
+            Ok(Some(known)) => return Ok((key.0.clone(), known)),
+            Ok(None) => {}
+            Err(source) => return Err(self.record(Halt::Cancelled(source))),
         }
         let state = self.system.atom_state(state);
         let state = state.as_ref();
@@ -2382,9 +2392,11 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
             }
         }
         let reading = reading.unwrap_or(Reading::Defined(letter));
+        // The state key is held by the cache's lookup and order maps.
+        let payload = length_amount(key.0.as_bytes().len().saturating_mul(2));
         self.readings
             .borrow_mut()
-            .insert(key.clone(), reading.clone());
+            .insert(key.clone(), reading.clone(), payload);
         Ok((key.0, reading))
     }
 
@@ -3973,7 +3985,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
             anchor_reads,
             automaton: RefCell::new(automaton),
             start,
-            readings: RefCell::new(BTreeMap::new()),
+            readings: RefCell::new(BoundedCache::new(self.system.cache_owner().clone())),
             prefetched: RefCell::new(BTreeMap::new()),
             expansions: Rc::clone(&self.expansions),
             retained: self.retained,

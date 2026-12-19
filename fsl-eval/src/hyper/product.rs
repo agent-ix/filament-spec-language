@@ -32,7 +32,6 @@
 //! `TransitionSystem` stop carries a catalog code only.
 
 use std::cell::{Cell, Ref, RefCell};
-use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use filament_canonical::{Encode, Sink, Writer};
@@ -58,6 +57,7 @@ use crate::simulation::{
     ConstraintValue, Expansion, ExpansionStop, OfferedReductions, Permutation,
     StateKey, SymmetryGroup, TransitionSystem,
 };
+use fsl_foundation::cache::BoundedCache;
 use fsl_foundation::diagnostic::EncodingRefusal;
 use crate::temporal::UndefinedCause;
 
@@ -741,8 +741,9 @@ pub struct HyperProduct<'r, 's> {
     start: StateId,
     initial: Vec<HyperState>,
     /// [`HyperState::has_unknown_successors`] of each joint model state a
-    /// state with no run was created at.
-    no_run_contracts: RefCell<BTreeMap<Vec<StateKey>, bool>>,
+    /// state with no run was created at, an optional cache on the run's cache
+    /// owner (`storage.cache_bytes`).
+    no_run_contracts: RefCell<BoundedCache<Vec<StateKey>, bool>>,
     /// The body itself is translated, so a state with no run decides whether
     /// a part is closed and its contracts are read.
     reads_no_run: bool,
@@ -805,19 +806,21 @@ impl<'r, 's> HyperProduct<'r, 's> {
         };
         let start = automaton.initial()?;
         let symmetric = automaton.is_symmetric();
+        let joint = Joint::new(
+            inputs.systems,
+            inputs.instance,
+            Seams {
+                letters: inputs.letters,
+                universal: inputs.matcher,
+                existential: None,
+            },
+            automaton.atoms().to_vec(),
+            inputs.meter,
+            inputs.cancel,
+        );
+        let no_run_contracts = RefCell::new(BoundedCache::new(joint.cache_owner()));
         Ok(Self {
-            joint: Joint::new(
-                inputs.systems,
-                inputs.instance,
-                Seams {
-                    letters: inputs.letters,
-                    universal: inputs.matcher,
-                    existential: None,
-                },
-                automaton.atoms().to_vec(),
-                inputs.meter,
-                inputs.cancel,
-            ),
+            joint,
             automaton: RefCell::new(automaton),
             copy_swap: inputs
                 .copy_swap
@@ -829,7 +832,7 @@ impl<'r, 's> HyperProduct<'r, 's> {
             boundary: Cell::new(0),
             start,
             initial: Vec::new(),
-            no_run_contracts: RefCell::new(BTreeMap::new()),
+            no_run_contracts,
             reads_no_run,
         })
     }
@@ -947,10 +950,20 @@ impl<'r, 's> HyperProduct<'r, 's> {
 
     /// Whether a contract conjunction of some component of `components` has no
     /// value or is refused, read once for each joint model state.
+    #[implements("FR-255-AC-75")]
     fn unknown_successors(&self, components: &[ModelSimState]) -> Result<bool, ExpansionStop> {
         let keys = self.joint.state_keys(components)?;
-        if let Some(known) = self.no_run_contracts.borrow().get(&keys) {
-            return Ok(*known);
+        let known = self
+            .no_run_contracts
+            .borrow()
+            .get(&keys, None)
+            .ok()
+            .flatten()
+            .copied();
+        if let Some(known) = known {
+            // A hit polls as each component read of a miss does.
+            self.joint.poll()?;
+            return Ok(known);
         }
         let mut unknown = false;
         for (component, model) in components.iter().enumerate() {
@@ -964,7 +977,10 @@ impl<'r, 's> HyperProduct<'r, 's> {
                     HyperFinding::Contract { component, finding }.leaves_successors_unknown()
                 });
         }
-        self.no_run_contracts.borrow_mut().insert(keys, unknown);
+        let payload = super::joint::state_keys_bytes(&keys);
+        self.no_run_contracts
+            .borrow_mut()
+            .insert(keys, unknown, payload);
         Ok(unknown)
     }
 
