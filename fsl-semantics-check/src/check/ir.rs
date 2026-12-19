@@ -315,7 +315,7 @@ impl EqualityProducerData {
 }
 
 /// The linked dispatch decision retained for one checked call occurrence.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct DispatchProducerDecision {
     /// The exact checked operation selector used by this call.
     pub operation: filament_checked::model::dispatch::DispatchOperation,
@@ -325,6 +325,26 @@ pub struct DispatchProducerDecision {
     pub declaring_node: NodeKey,
     /// The static receiver context's model node.
     pub context_node: NodeKey,
+}
+
+impl DispatchProducerDecision {
+    /// This decision copied under `bounds` and `storage`.
+    ///
+    /// # Errors
+    ///
+    /// The [`filament_exact::Stop`] of a copy.
+    pub(crate) fn checked_copy(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, filament_exact::Stop> {
+        Ok(Self {
+            operation: self.operation.checked_copy(bounds, storage)?,
+            table: self.table.clone(),
+            declaring_node: self.declaring_node.clone(),
+            context_node: self.context_node.clone(),
+        })
+    }
 }
 
 /// The inclusive range of an integer: its lower and upper bound.
