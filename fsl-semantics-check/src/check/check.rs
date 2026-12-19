@@ -1284,15 +1284,15 @@ fn unit_ids_by_name(
 /// the same name (the compiling unit's own unit of that name takes the name).
 pub(crate) fn model_unit_ids(
     model: &crate::check::AdmittedModel,
-) -> BTreeMap<String, filament_exact::UnitId> {
-    model
-        .units
-        .iter()
-        .filter_map(|unit| {
-            let key = crate::check::assemble::package_unit_key(model, unit)?;
-            Some((unit.name.clone(), filament_exact::UnitId::Declared(key)))
-        })
-        .collect()
+    exact: super::exact_ops::Exact<'_>,
+) -> Result<BTreeMap<String, filament_exact::UnitId>, filament_exact::Stop> {
+    let mut units = BTreeMap::new();
+    for unit in &model.units {
+        if let Some(key) = crate::check::assemble::package_unit_key(model, unit, exact)? {
+            units.insert(unit.name.clone(), filament_exact::UnitId::Declared(key));
+        }
+    }
+    Ok(units)
 }
 
 /// The units a type of `model` resolves its `unit` against: `declared`, the
@@ -1301,12 +1301,13 @@ pub(crate) fn model_unit_ids(
 pub(crate) fn package_unit_ids(
     declared: &BTreeMap<String, filament_exact::UnitId>,
     model: &crate::check::AdmittedModel,
-) -> BTreeMap<String, filament_exact::UnitId> {
+    exact: super::exact_ops::Exact<'_>,
+) -> Result<BTreeMap<String, filament_exact::UnitId>, filament_exact::Stop> {
     let mut units = declared.clone();
-    for (name, id) in model_unit_ids(model) {
+    for (name, id) in model_unit_ids(model, exact)? {
         units.entry(name).or_insert(id);
     }
-    units
+    Ok(units)
 }
 
 /// The units `graph` declares by their declared name (FSpec FR-142
@@ -5624,25 +5625,13 @@ impl<'a> Typer<'a> {
             ValueType::CarriedQuantity(_) => return Err(mismatch(location)),
             _ => return Err(mismatch(&location.child(0))),
         };
-        let probe = filament_exact::Quantity::new(Rational::from_integer(Integer::one()), unit);
-        let Some(base) = self.units.resolve(&probe) else {
-            return Err(mismatch(&location.child(0)));
-        };
         // An affine base is the only type-time refusal of a power.
-        let exec = super::stage_exec::StageExec::admitting_nothing();
-        let (_, result) = evaluate_quantity_unit(
-            QuantityOperation::Power(base, &exponent),
-            exec.canonical_limits(),
-            exec.bounds(),
-            exec.storage(),
-        )
-        .map_err(|refusal| match refusal {
-            QuantityRefusal::IllTyped(_) => ineligible(location),
-            QuantityRefusal::Identity(refusal) => SemanticCheckRefusal {
-                location: location.clone(),
-                cause: Box::new(CheckCause::Identity(refusal)),
-            },
-        })?;
+        let result =
+            self.probe_quantity_unit(&unit, Some(&exponent), &location.child(0), location)?;
+        let unit = self
+            .units
+            .form(result, self.exec.bounds(), self.exec.storage())
+            .map_err(|stop| super::stage_exec::stop_refusal(location, &stop))?;
         let base = self.push(operand);
         let exponent = self.push(node(
             NodeKind::Literal(CheckedLiteral(Value::Integer(exponent))),
@@ -5651,9 +5640,47 @@ impl<'a> Typer<'a> {
         ));
         Ok(node(
             NodeKind::QuantityPower(base, exponent),
-            ValueType::Quantity(self.units.form(result)),
+            ValueType::Quantity(unit),
             location,
         ))
+    }
+
+    /// The unit `-q` (no `exponent`) or `q ^ exponent` yields for a quantity
+    /// `q` of `unit`, typed against a probe quantity of magnitude one under
+    /// the pass's bounds (FSpec FR-142): an affine unit is ineligible, a unit
+    /// the pass does not hold is a mismatch at `missing`.
+    fn probe_quantity_unit(
+        &self,
+        unit: &filament_exact::UnitId,
+        exponent: Option<&Integer>,
+        missing: &Location,
+        location: &Location,
+    ) -> Result<IdentifiedUnit, SemanticCheckRefusal> {
+        let (bounds, storage) = (self.exec.bounds(), self.exec.storage());
+        let stopped = |stop| super::stage_exec::stop_refusal(location, &stop);
+        let one = Integer::one();
+        let one = Rational::from_parts(&one, &one, bounds, storage).map_err(stopped)?;
+        let probe = filament_exact::Quantity::new(one, unit.clone());
+        let Some(base) = self.units.resolve(&probe) else {
+            return Err(mismatch(missing));
+        };
+        let operation = match exponent {
+            Some(exponent) => QuantityOperation::Power(base, exponent),
+            None => QuantityOperation::Negate(base),
+        };
+        let evaluation =
+            evaluate_quantity_unit(operation, self.exec.canonical_limits(), bounds, storage)
+                .map_err(|refusal| match refusal {
+                    QuantityRefusal::IllTyped(_) => ineligible(location),
+                    QuantityRefusal::Identity(refusal) => SemanticCheckRefusal {
+                        location: location.clone(),
+                        cause: Box::new(CheckCause::Identity(refusal)),
+                    },
+                })?;
+        match evaluation {
+            filament_exact::Outcome::Completed((_, unit)) => Ok(unit),
+            filament_exact::Outcome::Stopped(stop) => Err(stopped(stop)),
+        }
     }
 
     /// Unary `-` over its typed operand: integers, rationals, decimals and
@@ -5670,28 +5697,44 @@ impl<'a> Typer<'a> {
             }
             ValueType::Rational(domain) => {
                 let domain = match hint {
-                    Some(ValueType::Rational(expected)) => expected.clone(),
+                    Some(ValueType::Rational(expected)) => expected
+                        .checked_copy(self.bounds(), self.storage())
+                        .map_err(|stop| self.stopped(location, &stop))?,
                     _ => domain.negated(),
                 };
+                let negated = domain
+                    .checked_copy(self.bounds(), self.storage())
+                    .map_err(|stop| self.stopped(location, &stop))?;
                 (
-                    NodeKind::RationalNegate(self.push(operand), domain.clone()),
+                    NodeKind::RationalNegate(self.push(operand), negated),
                     ValueType::Rational(domain),
                 )
             }
             ValueType::Decimal(source) => {
+                let (bounds, storage) = (self.bounds(), self.storage());
+                let stopped = |stop| self.stopped(location, &stop);
                 let target = match hint {
-                    Some(ValueType::Decimal(expected)) => expected.clone(),
-                    _ => DecimalType::new(
-                        source.upper().neg(),
-                        source.lower().neg(),
-                        u64::from(source.min_scale()),
-                        u64::from(source.max_scale()),
-                        source.rounding(),
-                    )
-                    .map_err(|refusal| SemanticCheckRefusal::from_ill_typed(location, refusal))?,
+                    Some(ValueType::Decimal(expected)) => {
+                        expected.checked_copy(bounds, storage).map_err(stopped)?
+                    }
+                    _ => {
+                        let exact = super::exact_ops::Exact::new(bounds, storage);
+                        DecimalType::from_bounds(
+                            exact.neg(source.upper()).map_err(stopped)?,
+                            exact.neg(source.lower()).map_err(stopped)?,
+                            u64::from(source.min_scale()),
+                            u64::from(source.max_scale()),
+                            source.rounding(),
+                            bounds,
+                            storage,
+                        )
+                        .map_err(stopped)?
+                        .map_err(|refusal| SemanticCheckRefusal::from_ill_typed(location, refusal))?
+                    }
                 };
+                let negated = target.checked_copy(bounds, storage).map_err(stopped)?;
                 (
-                    NodeKind::DecimalNegate(self.push(operand), target.clone()),
+                    NodeKind::DecimalNegate(self.push(operand), negated),
                     ValueType::Decimal(target),
                 )
             }
@@ -5710,27 +5753,7 @@ impl<'a> Typer<'a> {
             // one, as a power does.
             ValueType::Quantity(unit) => {
                 let unit = unit.clone();
-                let probe = filament_exact::Quantity::new(
-                    Rational::from_integer(Integer::one()),
-                    unit.clone(),
-                );
-                let Some(base) = self.units.resolve(&probe) else {
-                    return Err(mismatch(location));
-                };
-                let exec = super::stage_exec::StageExec::admitting_nothing();
-                let (_, _) = evaluate_quantity_unit(
-                    QuantityOperation::Negate(base),
-                    exec.canonical_limits(),
-                    exec.bounds(),
-                    exec.storage(),
-                )
-                .map_err(|refusal| match refusal {
-                    QuantityRefusal::IllTyped(_) => ineligible(location),
-                    QuantityRefusal::Identity(refusal) => SemanticCheckRefusal {
-                        location: location.clone(),
-                        cause: Box::new(CheckCause::Identity(refusal)),
-                    },
-                })?;
+                self.probe_quantity_unit(&unit, None, location, location)?;
                 (
                     NodeKind::QuantityNegate(self.push(operand)),
                     ValueType::Quantity(unit),
