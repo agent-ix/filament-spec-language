@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Actual FSL cause-owner hook parity, before native VM integration.
 
-use filament_semantic_value::catalog::projection::catalog_fields_with_funding;
+use core::convert::Infallible;
+
+use crate::test_support::context;
+use filament_semantic_value::catalog::projection::{catalog_fields, ProjectionError};
 use ix_trace_rs::trace;
 
 use super::*;
@@ -33,12 +36,12 @@ fn original_fixed_field_causes_keep_ordinary_fields_through_controlled_owner() {
             field: "x".to_owned(),
         }),
     ];
+    let (bounds, storage) = context();
     for cause in causes {
         let expected = cause.catalog_fields();
-        let fields =
-            catalog_fields_with_funding(&*cause, &mut |_| Ok::<_, core::convert::Infallible>(()))
-                .expect("original native storage")
-                .expect("actual FSL cause opted in");
+        let fields = catalog_fields(&*cause, &bounds, &storage, &mut |_| Ok::<_, Infallible>(()))
+            .expect("original native storage")
+            .expect("actual FSL cause opted in");
         assert_eq!(fields.is_some(), expected.is_some());
         assert_eq!(
             fields
@@ -59,18 +62,19 @@ fn actual_cause_hook_preserves_every_original_native_request_denial_prefix() {
         required: "pre",
         supplied: "post",
     };
-    let mut events = Vec::new();
-    catalog_fields_with_funding(&cause, &mut |request| {
-        events.push(request);
-        Ok::<_, core::convert::Infallible>(())
+    let (bounds, storage) = context();
+    let mut events: Vec<usize> = Vec::new();
+    catalog_fields(&cause, &bounds, &storage, &mut |bytes| {
+        events.push(bytes);
+        Ok::<_, Infallible>(())
     })
     .unwrap()
     .unwrap();
     assert!(!events.is_empty());
     for denied in 0..events.len() {
         let mut observed = Vec::new();
-        let error = catalog_fields_with_funding(&cause, &mut |request| {
-            observed.push(request);
+        let error = catalog_fields(&cause, &bounds, &storage, &mut |bytes| {
+            observed.push(bytes);
             if observed.len() == denied + 1 {
                 Err(denied)
             } else {
@@ -78,9 +82,7 @@ fn actual_cause_hook_preserves_every_original_native_request_denial_prefix() {
             }
         })
         .expect_err("the original caller denial stops this hook");
-        assert!(
-            matches!(error, filament_exact::ValueFundingError::Policy(index) if index == denied)
-        );
+        assert!(matches!(error, ProjectionError::Caller(index) if index == denied));
         assert_eq!(observed, events[..=denied]);
     }
 }
@@ -110,16 +112,18 @@ fn original_model_query_fixed_payloads_use_native_owner_and_never_parse_detail()
             actual: 8,
         },
     ];
+    let (bounds, storage) = context();
     for cause in causes {
         let original = ModelQueryRefusal {
             cause,
             detail: "not a parsed payload or fallback".to_owned(),
         };
         let expected = original.catalog_fields();
-        let native =
-            catalog_fields_with_funding(&original, &mut |_| Ok::<_, core::convert::Infallible>(()))
-                .unwrap()
-                .unwrap();
+        let native = catalog_fields(&original, &bounds, &storage, &mut |_| {
+            Ok::<_, Infallible>(())
+        })
+        .unwrap()
+        .unwrap();
         assert_eq!(native.is_some(), expected.is_some());
         assert_eq!(
             native

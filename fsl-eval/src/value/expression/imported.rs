@@ -3,10 +3,11 @@
 
 use std::borrow::Borrow;
 
+use crate::context::EvalContext;
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::operation_clause::CheckedOperationClause;
 use filament_eval::Evaluation;
-use filament_exact::{EffectiveId, Meter, Value};
+use filament_exact::{EffectiveId, Value};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::location::OperationClauseKind;
 use fsl_package_base::CheckedPackage;
@@ -64,11 +65,11 @@ impl OperationClause<'_> {
     pub(crate) fn evaluate<O: Borrow<Observation>>(
         self,
         observations: &OperationContractObservations<O>,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, InternalFault> {
         let (clause, world, clocks) = match self {
             Self::Source(package, clause) => {
-                return super::evaluate_operation_contract(package, clause, observations, meter);
+                return super::evaluate_operation_contract(package, clause, observations, ctx);
             }
             Self::Package {
                 clause,
@@ -92,14 +93,8 @@ impl OperationClause<'_> {
                 })
                 .collect()
         });
-        let machine = Machine::with_world(
-            World::Bytes(world),
-            current,
-            pre,
-            reads.as_ref(),
-            meter,
-            &[],
-        );
+        let machine =
+            Machine::with_world(World::Bytes(world), current, pre, reads.as_ref(), ctx, &[]);
         let machine = match clocks {
             Some(table) => machine.with_clock_declarations(table.clone()),
             None => machine,

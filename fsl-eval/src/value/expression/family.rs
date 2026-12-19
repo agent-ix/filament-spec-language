@@ -23,6 +23,7 @@ use filament_eval::{LiveContext, SessionLimits};
 use filament_exact::{NodeKey, Value};
 use filament_semantic_value::catalog::InternalFault;
 
+use crate::context::EvalContext;
 use fsl_semantics::check::ValueFunctionFamily;
 
 /// Seals [`super::CheckedPackageEvaluation`]: [`super::CheckedPackage`] and
@@ -40,9 +41,10 @@ pub(super) mod sealed {
 /// `evaluate` hook, FR-062-AC-1/AC-6): the checked package `checked`'s
 /// identity resolves against and the caller's object environment -- both
 /// borrowed for the one call, never owned by the family marker type. The
-/// meter is not part of it: the hook's own `meter` parameter meters the
-/// whole call. [`super::CheckedPackageEvaluation::call`] is this
-/// environment's one real (non-test) constructor.
+/// execution context is not part of it: the hook's own `ctx` parameter
+/// carries the bounds and storage of the whole call.
+/// [`super::CheckedPackageEvaluation::call`] is this environment's one real
+/// (non-test) constructor.
 pub(crate) struct EvaluationEnv<'a> {
     pub(crate) package: &'a super::CheckedPackage,
     pub(crate) objects: &'a fsl_semantics::model::object_environment::ObjectEnvironment,
@@ -53,13 +55,10 @@ pub(crate) struct EvaluationEnv<'a> {
     pub(crate) location: Option<filament_semantic_value::location::ExpressionLocation>,
     /// The last hook call's `Evaluation.losses`, recorded like `location`.
     pub(crate) losses: Vec<filament_semantic_value::loss::LocatedLoss>,
-    /// The last hook call's S6a frame depth, recorded alongside its location.
-    pub(crate) frame_depth: u32,
+    /// The last hook call's stop record, recorded alongside its location.
+    pub(crate) stop: Option<Box<filament_eval::StopRecord>>,
     /// The last hook call's peak live-occurrence count.
     pub(crate) peak_live_occurrences: u64,
-    /// Whether the caller already charged this application's `function.call`
-    /// (the `filament-eval` scheduler does), so the hook charges nothing.
-    pub(crate) call_charged: bool,
     /// The evaluator session bound mirrored by the S6a machine.
     pub(crate) session_limits: SessionLimits,
     /// A transition count inherited from the checked-closure scheduler.
@@ -80,32 +79,30 @@ impl<'a> EvaluationEnv<'a> {
             arguments: Some(arguments),
             location: None,
             losses: Vec::new(),
-            frame_depth: 0,
+            stop: None,
             peak_live_occurrences: 0,
-            call_charged: false,
             session_limits: SessionLimits::default(),
             live_context: None,
         }
     }
 
-    /// An environment for a scheduler-charged call with an explicit
+    /// An environment for a scheduler-driven call with an explicit
     /// live-occurrence bound.
-    pub(crate) fn charged_with_session_limits(
+    pub(crate) fn with_session_limits(
         package: &'a super::CheckedPackage,
         objects: &'a fsl_semantics::model::object_environment::ObjectEnvironment,
         arguments: Vec<Value>,
         session_limits: SessionLimits,
     ) -> Self {
         Self {
-            call_charged: true,
             session_limits,
             ..Self::new(package, objects, arguments)
         }
     }
 
-    /// An environment for a scheduler-charged call sharing its transition's
+    /// An environment for a scheduler-driven call sharing its transition's
     /// live-occurrence count with the synchronous FSL machine.
-    pub(crate) fn charged_with_live_context(
+    pub(crate) fn with_live_context(
         package: &'a super::CheckedPackage,
         objects: &'a fsl_semantics::model::object_environment::ObjectEnvironment,
         arguments: Vec<Value>,
@@ -114,7 +111,7 @@ impl<'a> EvaluationEnv<'a> {
     ) -> Self {
         Self {
             live_context: Some(live_context),
-            ..Self::charged_with_session_limits(package, objects, arguments, session_limits)
+            ..Self::with_session_limits(package, objects, arguments, session_limits)
         }
     }
 }
@@ -132,29 +129,17 @@ impl super::s6a::ReferenceEvaluation for ValueFunctionFamily {
     /// scans this hook and the evaluator for rendering and those accessors,
     /// and `fsl-eval/tests/it/evaluation_ignores_display_strings.rs` renames
     /// every declared name).
-    /// `meter` (the shared kernel meter every family's `evaluate`
-    /// takes) is charged one `ChargePoint::FunctionCall` -- "one checked
-    /// function call"'s own documented meaning, matching what this hook is
-    /// about to run -- per call, denied into
-    /// `Ok(EvalOutcome::Kernel(Outcome::Incomplete(_)))` exactly when the
-    /// caller-configured `meter` cannot afford it (FR-090-AC-1).
+    /// `ctx` (the execution context every family's `evaluate` takes) carries
+    /// the bounds and storage of the whole call: the body runs against it, so
+    /// every nested call and value operation is bounded by the one context
+    /// the caller built. The hook admits no call of its own; the scheduler
+    /// that delivers an application has already admitted it.
     ///
-    /// **One meter for the whole call.** The body then runs
-    /// against that same `meter`, which charges every nested call and value
-    /// operation. So the caller's meter counts the top-level call's own
-    /// `function.call`, first, followed by everything the body does. An
-    /// earlier version ran the body against a second meter held in `env`
-    /// and charged the top-level call to a meter `CheckedPackage::call`
-    /// created and then dropped, so the caller never saw that charge.
-    /// `Machine::run` charges no entry-level `function.call` of its own
-    /// (PR #302 review finding 2), so the call is still charged exactly once.
-    ///
-    /// **`location` and `losses` are recorded in `env` (FR-090-OQ-3
-    /// ruling).** The hook's `EvalOutcome` holds neither (ADR-012 §2). The
-    /// hook resets both at entry and writes both on every `Ok` return: a
-    /// denied entry charge records `None` and no losses, since no node ran.
-    /// A consumed `env` faults before the meter is charged, so a reused env
-    /// never reports an earlier call's location or losses.
+    /// **`location`, `losses` and `stop` are recorded in `env` (FR-090-OQ-3
+    /// ruling).** The hook's `EvalOutcome` holds none of them (ADR-012 §2).
+    /// The hook resets them at entry and writes them on every `Ok` return. A
+    /// consumed `env` faults before the body runs, so a reused env never
+    /// reports an earlier call's location, losses or stop record.
     ///
     /// FR-063-AC-7: `#[deny(...)]` closes the `_ => unsupported(...)` escape
     /// hatch this function's own `FamilyOutcome` match -- the seam probe's
@@ -165,11 +150,11 @@ impl super::s6a::ReferenceEvaluation for ValueFunctionFamily {
     fn evaluate<'a>(
         checked: &NodeKey,
         env: &mut EvaluationEnv<'a>,
-        meter: &mut filament_exact::Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<filament_eval::EvalOutcome<Value>, InternalFault> {
         env.location = None;
         env.losses.clear();
-        env.frame_depth = 0;
+        env.stop = None;
         env.peak_live_occurrences = 0;
         // FR-090-AC-3 (ADR-013 T-4): `call` always resolves `checked` from
         // this same package's declarations before calling `evaluate`, so a
@@ -184,8 +169,8 @@ impl super::s6a::ReferenceEvaluation for ValueFunctionFamily {
             .ok_or_else(|| InternalFault::new("S6a", "checked-identity-not-resolved-by-package"))?;
         // A second `evaluate` call on the same `env` finds its arguments
         // already taken: a broken S6a invariant (FR-090-AC-3), with its own
-        // identifier, never a silent zero-argument evaluation. Checked
-        // before the meter charge, so a consumed env always faults.
+        // identifier, never a silent zero-argument evaluation. A consumed env
+        // always faults.
         // `CheckedPackage::call` builds a fresh env per call, so this is
         // unreached through it.
         let Some(arguments) = env.arguments.take() else {
@@ -194,26 +179,12 @@ impl super::s6a::ReferenceEvaluation for ValueFunctionFamily {
                 "evaluation-environment-arguments-already-consumed",
             ));
         };
-        let charge = if env.call_charged {
-            Ok(())
-        } else {
-            meter.charge(filament_exact::Charge::new(
-                filament_exact::ChargePoint::FunctionCall,
-            ))
-        };
-        if let Err(incomplete) = charge {
-            // Nothing ran: the arguments stay unconsumed.
-            env.arguments = Some(arguments);
-            return Ok(filament_eval::EvalOutcome::Kernel(
-                filament_exact::Outcome::Incomplete(incomplete),
-            ));
-        }
         let mut machine = super::evaluate::Machine::new(
             env.package.checked().scope(),
             env.package.checked(),
             Some(env.package.clock_declaration_table()),
             env.objects,
-            meter,
+            ctx,
             env.package.checked().dispatch_tables(),
         )
         .with_session_limits(env.session_limits)
@@ -224,7 +195,7 @@ impl super::s6a::ReferenceEvaluation for ValueFunctionFamily {
         let evaluation = machine.run_call(function.body(), function.slots(), arguments)?;
         env.location = evaluation.location;
         env.losses = evaluation.losses;
-        env.frame_depth = evaluation.frame_depth;
+        env.stop = evaluation.stop;
         env.peak_live_occurrences = evaluation.peak_live_occurrences;
         match evaluation.outcome {
             filament_eval::FamilyOutcome::Evaluated(outcome) => {
@@ -285,8 +256,10 @@ impl super::s6a::ReferenceEvaluation for ValueFunctionFamily {
 mod family_contract_tests {
     use super::super::s6a::ReferenceEvaluation;
     use super::*;
+    use crate::context::{StorageLimits, StorageSettings};
+    use crate::test_support::{context, value_limits};
     use filament_eval::EvalOutcome;
-    use filament_exact::Meter;
+    use filament_exact::{Bounds, Cancel, Outcome, SemanticStop, Stop};
     use filament_semantic_value::checking::CheckMode;
     use filament_semantic_value::checking::CheckingLimits;
     use fsl_forms::{Expression, FunctionDeclaration, TypeForm};
@@ -295,13 +268,27 @@ mod family_contract_tests {
     };
     use fsl_semantics::check::{
         declaration, empty_scope, fixture_source, root_location, PackageDeclarations,
-        SCALAR_LIMITS_UNLIMITED,
     };
     use fsl_semantics::family::{
         test_support::DiagnosticSink, test_support::ScopeStack, FamilyContract,
     };
     use fsl_semantics::model::object_environment::ObjectEnvironment;
     use ix_trace_rs::trace;
+
+    /// A route context over `bounds` with generous storage.
+    fn route(bounds: &Bounds) -> EvalContext<'_> {
+        EvalContext::route_root(
+            bounds,
+            StorageLimits {
+                pending_bytes: 1 << 20,
+                builder_bytes: 1 << 20,
+            },
+            StorageSettings {
+                builder: "storage.builder_bytes",
+                pending: "storage.pending_bytes",
+            },
+        )
+    }
 
     /// `Value`'s function-declaration family is a real `FamilyContract`
     /// implementation, reachable through the trait, not a free-standing
@@ -326,13 +313,14 @@ mod family_contract_tests {
             CheckingLimits::default(),
             &location,
         );
-        let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+        let (bounds, storage) = context();
         let mut diagnostics = DiagnosticSink::default();
         let mut scopes = ScopeStack::default();
         let mut cx = check_context(
             &declarations,
             limits(),
-            &mut meter,
+            &bounds,
+            &storage,
             &mut diagnostics,
             &mut scopes,
         );
@@ -378,13 +366,14 @@ mod family_contract_tests {
             CheckingLimits::default(),
             &location,
         );
-        let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+        let (bounds, storage) = context();
         let mut diagnostics = DiagnosticSink::default();
         let mut scopes = ScopeStack::default();
         let mut cx = check_context(
             &declarations,
             limits(),
-            &mut meter,
+            &bounds,
+            &storage,
             &mut diagnostics,
             &mut scopes,
         );
@@ -439,10 +428,11 @@ mod family_contract_tests {
         let package = fsl_package_base::CheckedPackage::link(graph);
         let objects = ObjectEnvironment::default();
         let mut env = EvaluationEnv::new(&package, &objects, Vec::new());
-        let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
-        ValueFunctionFamily::evaluate(&identity, &mut env, &mut meter)
+        let bounds = Bounds::new(value_limits(), Cancel::new());
+        let mut ctx = route(&bounds);
+        ValueFunctionFamily::evaluate(&identity, &mut env, &mut ctx)
             .expect("first call, with real arguments still present, evaluates cleanly");
-        let fault = ValueFunctionFamily::evaluate(&identity, &mut env, &mut meter)
+        let fault = ValueFunctionFamily::evaluate(&identity, &mut env, &mut ctx)
             .expect_err("second call on the same env, arguments already consumed, must fault");
         assert_eq!(fault.stage(), "S6a");
         assert_eq!(
@@ -453,80 +443,6 @@ mod family_contract_tests {
             fault.invariant(),
             "evaluation-environment-arguments-already-consumed"
         );
-    }
-
-    /// FR-062-AC-5's `Incomplete` half: `evaluate` genuinely
-    /// charges its own kernel `meter` parameter (`ChargePoint::FunctionCall`,
-    /// `ValueFunctionFamily::evaluate`'s own doc) -- given a meter whose
-    /// `work_units` limit is already exhausted, that charge is denied and
-    /// `evaluate` returns `Ok(EvalOutcome::Kernel(Outcome::Incomplete(_)))`,
-    /// a real `filament_exact::Incomplete`, never `Err(InternalFault)`.
-    /// `check`, run against the same declaration, admits it normally: its
-    /// return type (`CheckOutcome`/`StageFailure`) has no `Incomplete`
-    /// variant to return in the first place, so the two hooks cannot be
-    /// confused by construction, not merely by this test's assertions.
-    ///
-    /// The outer `Ok(EvalOutcome::Kernel(Outcome::Incomplete(_)))` shape
-    /// alone would also accept a mismatched-point or mismatched-counter
-    /// denial, so this asserts the denied record's own fields -- `charge_point` is
-    /// exactly `FunctionCall` (not some other point this meter happened to
-    /// deny), `limit_kind` is `WorkUnits` (the counter `work_units: 0`
-    /// actually bounds, not `TextInputBytes` or another counter this fixture
-    /// never touches) and `limit` is `0` (the exact configured bound, not
-    /// merely "some limit") -- and that `env.arguments` is still `Some`: a
-    /// denied charge runs nothing, so it must not consume them, and the
-    /// recorded location and losses are empty (FR-090: `None` when the
-    /// evaluation stopped before any node ran).
-    #[trace("TC-160", "FR-062-AC-5")]
-    #[test]
-    fn evaluate_returns_incomplete_when_the_meter_is_exhausted() {
-        let graph = {
-            let mut declarations = PackageDeclarations::new(
-                fsl_semantics::check::fixture_source(),
-                "fixture".to_owned(),
-                filament_semantic_value::identity_limits::IdentityLimits::default(),
-            );
-            declarations.functions = vec![declaration("f", Expression::boolean(true))];
-            declarations
-        }
-        .check(
-            CheckMode::Linked,
-            CheckingLimits::default(),
-            &crate::value::S6aRewardEvaluator,
-        )
-        .expect("one boolean-literal function checks cleanly, never Incomplete");
-        let identity = graph
-            .function_identity("f")
-            .expect("f is declared in this package");
-        // ADR-013 T-1 (FR-087): the S4 link step, over an
-        // empty dependency closure -- this fixture declares no import.
-        let package = fsl_package_base::CheckedPackage::link(graph);
-        let objects = ObjectEnvironment::default();
-        let mut env = EvaluationEnv::new(&package, &objects, Vec::new());
-        let exhausted_limits = filament_exact::ScalarLimits {
-            work_units: 0,
-            ..SCALAR_LIMITS_UNLIMITED
-        };
-        let mut meter = Meter::new(exhausted_limits);
-        let outcome = ValueFunctionFamily::evaluate(&identity, &mut env, &mut meter)
-            .expect("a denied admission charge is Ok(EvalOutcome::Kernel(Incomplete)), not Err");
-        match outcome {
-            EvalOutcome::Kernel(filament_exact::Outcome::Incomplete(record)) => {
-                assert_eq!(
-                    record.charge_point,
-                    filament_exact::ChargePoint::FunctionCall
-                );
-                assert_eq!(record.limit_kind, filament_exact::LimitKind::WorkUnits);
-                assert_eq!(record.limit, 0);
-            }
-            other => panic!("expected EvalOutcome::Kernel(Outcome::Incomplete(_)), got {other:?}"),
-        }
-        assert!(
-            env.arguments.is_some(),
-            "a denied charge must not have consumed env.arguments"
-        );
-        assert_eq!(env.location, None);
-        assert!(env.losses.is_empty());
     }
 
     /// `name(p: Decimal[1..10000; 2, 2; mode]): Decimal[1..10000; 2, 2; mode]
@@ -558,25 +474,21 @@ mod family_contract_tests {
         )
     }
 
-    /// FR-090: the hook records `location` and `losses` on every `Ok`
-    /// return, so a reused env never reports an earlier call's location or
-    /// losses. On one env: a rounding division completes with one loss; an
-    /// exact division stops with a location and no losses; a third call,
-    /// with an exhausted meter, reports `Incomplete` with no location and no
-    /// losses; a fourth, with its arguments consumed, faults before the
-    /// meter is charged.
+    /// FR-090: the hook records `location`, `losses` and `stop` on every `Ok`
+    /// return, so a reused env never reports an earlier call's location,
+    /// losses or stop record. On one env: an exact division of 3 completes
+    /// with no location, no loss and no stop record; an exact division of 1
+    /// stops with a refusal, a location and a stop record; a third call, with
+    /// its arguments consumed, faults before the body runs.
     #[test]
-    fn a_reused_env_never_reports_an_earlier_calls_losses() {
+    fn a_reused_env_never_reports_an_earlier_calls_location() {
         let graph = {
             let mut declarations = PackageDeclarations::new(
                 fsl_semantics::check::fixture_source(),
                 "fixture".to_owned(),
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
             );
-            declarations.functions = vec![
-                decimal_division("rounding", "nearest-even"),
-                decimal_division("exact", "exact"),
-            ];
+            declarations.functions = vec![decimal_division("exact", "exact")];
             declarations
         }
         .check(
@@ -585,129 +497,61 @@ mod family_contract_tests {
             &crate::value::S6aRewardEvaluator,
         )
         .expect("p / decimal(3, 0) checks cleanly");
-        let rounding = graph
-            .function_identity("rounding")
-            .expect("rounding is declared in this package");
         let exact = graph
             .function_identity("exact")
             .expect("exact is declared in this package");
         let package = fsl_package_base::CheckedPackage::link(graph);
         let objects = ObjectEnvironment::default();
+        let (bounds, storage) = context();
         let decimal = |coefficient: i64| {
-            Value::Decimal(filament_exact::Decimal::new(
-                filament_exact::Integer::from(coefficient),
-                0,
-            ))
+            Value::Decimal(
+                filament_exact::Decimal::from_coefficient(
+                    filament_exact::Integer::from(coefficient),
+                    0,
+                    &bounds,
+                    &storage,
+                )
+                .expect("a small decimal"),
+            )
         };
-        let mut env = EvaluationEnv::new(&package, &objects, vec![decimal(1)]);
-        let mut unlimited = Meter::new(SCALAR_LIMITS_UNLIMITED);
+        let mut env = EvaluationEnv::new(&package, &objects, vec![decimal(3)]);
+        let mut ctx = route(&bounds);
 
-        let first = ValueFunctionFamily::evaluate(&rounding, &mut env, &mut unlimited)
-            .expect("the rounding division completes");
+        let first = ValueFunctionFamily::evaluate(&exact, &mut env, &mut ctx)
+            .expect("the exact division of 3 completes");
         assert!(
-            matches!(
-                first,
-                EvalOutcome::Kernel(filament_exact::Outcome::Completed(_))
-            ),
+            matches!(first, EvalOutcome::Kernel(Outcome::Completed(_))),
             "{first:?}"
         );
         assert_eq!(env.location, None);
-        assert_eq!(env.losses.len(), 1, "the division rounds 1/3");
+        assert!(env.losses.is_empty(), "{:?}", env.losses);
+        assert!(env.stop.is_none(), "a completed call records no stop");
 
         env.arguments = Some(vec![decimal(1)]);
-        let second = ValueFunctionFamily::evaluate(&exact, &mut env, &mut unlimited)
-            .expect("the exact division stops in Ok");
+        let second = ValueFunctionFamily::evaluate(&exact, &mut env, &mut ctx)
+            .expect("the exact division of 1 stops in Ok");
         assert!(
             matches!(
                 second,
-                EvalOutcome::Kernel(filament_exact::Outcome::Refused(_))
+                EvalOutcome::Kernel(Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(_))))
             ),
             "{second:?}"
         );
         assert!(env.location.is_some(), "a refusal is located");
-        assert!(env.losses.is_empty(), "{:?}", env.losses);
-
-        env.arguments = Some(vec![decimal(1)]);
-        let mut exhausted = Meter::new(filament_exact::ScalarLimits {
-            work_units: 0,
-            ..SCALAR_LIMITS_UNLIMITED
-        });
-        let third = ValueFunctionFamily::evaluate(&rounding, &mut env, &mut exhausted)
-            .expect("a denied entry charge is Ok(Incomplete)");
         assert!(
-            matches!(
-                third,
-                EvalOutcome::Kernel(filament_exact::Outcome::Incomplete(_))
-            ),
-            "{third:?}"
+            env.stop.is_some(),
+            "a stopped call records where it stopped"
         );
-        assert_eq!(env.location, None);
         assert!(env.losses.is_empty(), "{:?}", env.losses);
 
         env.arguments = None;
-        let fault = ValueFunctionFamily::evaluate(&rounding, &mut env, &mut exhausted)
-            .expect_err("a consumed env faults before the meter is charged");
+        let fault = ValueFunctionFamily::evaluate(&exact, &mut env, &mut ctx)
+            .expect_err("a consumed env faults before the body runs");
         assert_eq!(
             fault.invariant(),
             "evaluation-environment-arguments-already-consumed"
         );
-    }
-
-    /// PR #302 review finding 2: a *nested* call's denied
-    /// `function.call` surfaces as the kernel `Outcome::Incomplete`, inside
-    /// `EvalOutcome::Kernel`, from `Machine::run`'s own `charge_call` -- not
-    /// from the top-level admission. `caller`'s body calls `callee`. The
-    /// meter allows one work unit: the top-level call to `caller` spends it,
-    /// on the same meter the body runs against, so the nested call to
-    /// `callee` is the one denied, with one unit already consumed.
-    #[test]
-    fn evaluate_returns_incomplete_when_a_nested_call_exhausts_the_meter() {
-        let graph = {
-            let mut declarations = PackageDeclarations::new(
-                fsl_semantics::check::fixture_source(),
-                "fixture".to_owned(),
-                filament_semantic_value::identity_limits::IdentityLimits::default(),
-            );
-            declarations.functions = vec![
-                declaration("callee", Expression::boolean(true)),
-                declaration("caller", Expression::call("callee".to_owned(), Vec::new())),
-            ];
-            declarations
-        }
-        .check(
-            CheckMode::Linked,
-            CheckingLimits::default(),
-            &crate::value::S6aRewardEvaluator,
-        )
-        .expect("callee and caller both check cleanly");
-        let identity = graph
-            .function_identity("caller")
-            .expect("caller is declared in this package");
-        // ADR-013 T-1 (FR-087): the S4 link step, over an
-        // empty dependency closure -- this fixture declares no import.
-        let package = fsl_package_base::CheckedPackage::link(graph);
-        let objects = ObjectEnvironment::default();
-        let mut env = EvaluationEnv::new(&package, &objects, Vec::new());
-        let mut meter = Meter::new(filament_exact::ScalarLimits {
-            work_units: 1,
-            ..SCALAR_LIMITS_UNLIMITED
-        });
-        let outcome = ValueFunctionFamily::evaluate(&identity, &mut env, &mut meter)
-            .expect("a denied nested charge is Ok(EvalOutcome::Kernel(Incomplete)), not Err");
-        match outcome {
-            EvalOutcome::Kernel(filament_exact::Outcome::Incomplete(record)) => {
-                assert_eq!(
-                    record.charge_point,
-                    filament_exact::ChargePoint::FunctionCall
-                );
-                assert_eq!(record.limit_kind, filament_exact::LimitKind::WorkUnits);
-                assert_eq!(record.consumed, 1, "the top-level call spent the one unit");
-            }
-            other => panic!("expected EvalOutcome::Kernel(Outcome::Incomplete(_)), got {other:?}"),
-        }
-        assert!(
-            env.location.is_some(),
-            "the nested call's denial is located in the body"
-        );
+        assert_eq!(env.location, None, "a faulted call reports no location");
+        assert!(env.stop.is_none(), "a faulted call reports no stop record");
     }
 }

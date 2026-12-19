@@ -106,7 +106,7 @@ pub(super) type AdmittedSupply =
 
 /// FR-390 supply admission, in the order it states: duplicates, unknown and
 /// missing binders, then each value's membership and reference provenance.
-/// It charges nothing.
+/// It takes no dispatch.
 #[implements("FR-390-AC-23")]
 pub(super) fn admit_slot_supply(
     host: &dyn SlotHost,
@@ -184,10 +184,6 @@ fn admit_slot_supply_with(
     let mut frame = vec![None; frame_len];
     let mut reference_origins = vec![super::evaluate::ReferenceOrigins::default(); frame_len];
     let mut unavailable = std::collections::BTreeMap::new();
-    let binder_slots = sources
-        .iter()
-        .map(|(index, _, binder)| (*index, binder.clone()))
-        .collect::<std::collections::BTreeMap<_, _>>();
     for (index, source, key) in sources {
         let Some((_, supplied)) = supply
             .binders
@@ -599,6 +595,5 @@ fn admit_slot_supply_with(
         frame,
         reference_origins,
         unavailable,
-        binder_slots,
     })
 }

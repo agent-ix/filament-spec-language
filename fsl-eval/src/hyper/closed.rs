@@ -10,18 +10,18 @@
 //! stutter-extended and no execution is read as a lasso.
 
 use std::collections::BTreeSet;
-use std::sync::{Arc, Weak};
 
 use filament_checked::model::hyper::CheckedHyperClause;
 use filament_checked::model::temporal::{
     CheckedFormula, CheckedInterval, FormulaNode, FormulaNodeId,
 };
-use filament_exact::{Cancel, CancelCause, Meter, ScalarLimits};
+use filament_exact::{Cancel, Stop};
 use filament_semantic_value::bound::TemporalUpper;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::model_transition::ModelTransition;
 use ix_trace_rs::implements;
 
+use crate::context::EvalContext;
 use crate::hyper::seam::{
     HyperLetters, MatchPart, MatchReading, ParameterBinding, StepLabel, StepMatch,
 };
@@ -327,8 +327,8 @@ pub fn closed_executions(
 /// # Errors
 ///
 /// [`ClosedStop::Executions`] when the search expands more than `limit`
-/// states (each is charged as the walk charges an execution), and the walk's
-/// own stops for a state it cannot expand or encode or a cancelled run.
+/// states, and the walk's own stops for a state it cannot expand or encode or a
+/// cancelled run.
 fn shortest_undefined_impl(
     system: &ModelSystem<'_>,
     depth: usize,
@@ -511,18 +511,17 @@ pub enum ClosedVerdict {
     /// A `match` conjunct or an atom of the body has no value on the tuple
     /// (ADR-023 HV-8).
     Undefined(Box<ClosedUndefined>),
-    /// The evaluation meter ran out.
-    Incomplete {
+    /// The kernel stopped the reading: a value limit, a storage limit or a
+    /// cancellation, carried unchanged.
+    Stopped {
         /// The joint position where the reading stopped; `0` when the body's
         /// evaluator reports none, so the stop ranks first and never gives way
         /// to a refutation at a later position (FR-177 "Ranking findings").
         position: u64,
-        /// The counter that ran out.
-        limit: filament_exact::LimitKind,
-        /// Original caller cancellation seen by this body's meter, if any.
-        cancelled: Option<CancelCause>,
+        /// The kernel stop.
+        stop: Stop,
     },
-    /// A semantic family result was incomplete independently of the meter.
+    /// A semantic family result was incomplete independently of a kernel stop.
     FamilyIncomplete(Box<crate::semantic_incomplete::SemanticIncomplete>),
     /// The same original incomplete family cause retained by its request owner.
     FamilyIncompleteShared(std::sync::Arc<crate::semantic_incomplete::SemanticIncomplete>),
@@ -540,10 +539,6 @@ pub struct ClosedInputs<'a> {
     pub letters: &'a dyn HyperLetters,
     /// The seam to the clause's `match` block.
     pub matcher: &'a dyn StepMatch,
-    /// The evaluation budget of each atom, conjunct and body.
-    pub meter: ScalarLimits,
-    /// The run's cancellation handle.
-    pub cancel: &'a Cancel,
 }
 
 fn closed_fault(invariant: &'static str) -> ClosedVerdict {
@@ -566,7 +561,7 @@ impl TupleLetters for ClosedStates<'_> {
         atom: FormulaNodeId,
         joint: TemporalPosition,
         components: &[ComponentPosition],
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<AtomReading, LetterStop> {
         let mut states: Vec<&ModelSimState> = Vec::with_capacity(components.len());
         for (component, read) in components.iter().enumerate() {
@@ -579,7 +574,7 @@ impl TupleLetters for ClosedStates<'_> {
                 })?;
             states.push(state);
         }
-        let reading = self.letters.atom(atom, self.instance, &states, meter)?;
+        let reading = self.letters.atom(atom, self.instance, &states, ctx)?;
         match &reading {
             // The temporal evaluator tracks insufficient data separately
             // from an atom that evaluates with no value.
@@ -622,6 +617,7 @@ pub fn match_closed_step(
     executions: &[&ClosedExecution],
     joint: usize,
     part: MatchPart,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<MatchReading, ClosedVerdict> {
     let Some(step) = joint.checked_sub(1) else {
         return Err(closed_fault("an-entering-closed-step-is-one-based"));
@@ -647,14 +643,9 @@ pub fn match_closed_step(
             None => StepLabel::Ended,
         });
     }
-    let mut meter = Meter::new(inputs.meter).with_cancel(inputs.cancel.clone());
     let reading = match part {
-        MatchPart::Existential => inputs
-            .matcher
-            .existential(inputs.instance, &labels, &mut meter),
-        MatchPart::Universal => inputs
-            .matcher
-            .universal(inputs.instance, &labels, &mut meter),
+        MatchPart::Existential => inputs.matcher.existential(inputs.instance, &labels, ctx),
+        MatchPart::Universal => inputs.matcher.universal(inputs.instance, &labels, ctx),
     };
     match reading {
         Ok(MatchReading::Refused {
@@ -676,6 +667,7 @@ pub fn match_closed_step(
 pub fn judge_closed_tuple(
     inputs: &ClosedInputs<'_>,
     executions: &[&ClosedExecution],
+    ctx: &mut EvalContext<'_>,
 ) -> ClosedVerdict {
     let clause = inputs.clause;
     // An `align skip` clause is read over the visible positions (ADR-023 PA-2).
@@ -725,7 +717,7 @@ pub fn judge_closed_tuple(
             } else {
                 MatchPart::Universal
             };
-            match match_closed_step(inputs, executions, joint, part) {
+            match match_closed_step(inputs, executions, joint, part, ctx) {
                 Ok(MatchReading::Holds) => {}
                 Ok(MatchReading::Fails) => {
                     return if existential {
@@ -753,16 +745,16 @@ pub fn judge_closed_tuple(
                     let stop = ClosedVerdict::MatchUndetermined {
                         position: u64::try_from(joint).unwrap_or(u64::MAX),
                     };
-                    return earlier_body_atom(inputs, executions, joint, stop);
+                    return earlier_body_atom(inputs, executions, joint, stop, ctx);
                 }
                 Err(verdict @ ClosedVerdict::MatchUndetermined { .. }) => {
-                    return earlier_body_atom(inputs, executions, joint, verdict);
+                    return earlier_body_atom(inputs, executions, joint, verdict, ctx);
                 }
                 Err(verdict) => return verdict,
             }
         }
     }
-    let body = judge_closed_body(inputs, executions);
+    let body = judge_closed_body(inputs, executions, ctx);
     match undefined_match {
         None => body,
         Some(found) => match body {
@@ -771,7 +763,7 @@ pub fn judge_closed_tuple(
             }
             // A body stop that ranks before the `match` conjunct's position
             // is the finding: it leaves the tuple undecided (FR-177).
-            stop @ ClosedVerdict::Incomplete { position, .. } if position < found.position => stop,
+            stop @ ClosedVerdict::Stopped { position, .. } if position < found.position => stop,
             _ => ClosedVerdict::Undefined(found),
         },
     }
@@ -786,8 +778,9 @@ fn earlier_body_atom(
     executions: &[&ClosedExecution],
     joint: usize,
     stop: ClosedVerdict,
+    ctx: &mut EvalContext<'_>,
 ) -> ClosedVerdict {
-    match judge_closed_body(inputs, executions) {
+    match judge_closed_body(inputs, executions, ctx) {
         ClosedVerdict::Undefined(atom)
             if atom.position < u64::try_from(joint).unwrap_or(u64::MAX) =>
         {
@@ -801,7 +794,11 @@ fn earlier_body_atom(
 /// executions as given: an undefined atom is the first in position and then
 /// clause-node order.
 #[implements("FR-173-AC-7", "FR-255-AC-1")]
-fn judge_closed_body(inputs: &ClosedInputs<'_>, executions: &[&ClosedExecution]) -> ClosedVerdict {
+fn judge_closed_body(
+    inputs: &ClosedInputs<'_>,
+    executions: &[&ClosedExecution],
+    ctx: &mut EvalContext<'_>,
+) -> ClosedVerdict {
     let clause = inputs.clause;
     let evaluator_clause = clause;
     let lens: Vec<u64> = executions
@@ -815,9 +812,7 @@ fn judge_closed_body(inputs: &ClosedInputs<'_>, executions: &[&ClosedExecution])
         executions,
         first_undefined: None,
     };
-    let cancel = body_cancellation(inputs.cancel);
-    let mut meter = Meter::new(inputs.meter).with_cancel((*cancel).clone());
-    match evaluate_closed_tuple(evaluator_clause, &lens, &mut letters, &mut meter) {
+    match evaluate_closed_tuple(evaluator_clause, &lens, &mut letters, ctx) {
         Ok(TemporalOutcome::Holds) => ClosedVerdict::Holds,
         Ok(TemporalOutcome::Violated { at }) => ClosedVerdict::Violated { at: at.index() },
         Ok(TemporalOutcome::Undefined(found)) => {
@@ -840,11 +835,7 @@ fn judge_closed_body(inputs: &ClosedInputs<'_>, executions: &[&ClosedExecution])
                 cause: found.cause,
             }))
         }
-        Ok(TemporalOutcome::Incomplete(incomplete)) => ClosedVerdict::Incomplete {
-            position: 0,
-            limit: incomplete.limit_kind,
-            cancelled: cancel.tripped(),
-        },
+        Ok(TemporalOutcome::Stopped(stop)) => ClosedVerdict::Stopped { position: 0, stop },
         Ok(TemporalOutcome::FamilyIncomplete(cause)) => ClosedVerdict::FamilyIncomplete(cause),
         Ok(TemporalOutcome::FamilyIncompleteShared(cause)) => {
             ClosedVerdict::FamilyIncompleteShared(cause)
@@ -860,24 +851,6 @@ fn judge_closed_body(inputs: &ClosedInputs<'_>, executions: &[&ClosedExecution])
         }
         Err(_) => closed_fault("the-evaluator-reads-the-closed-tuple"),
     }
-}
-
-/// Forward the caller's cancellation and remember only a denial observed
-/// by this body's meter. A poll elsewhere on the original shared handle
-/// cannot turn the body's already returned limit into cancellation.
-#[implements("FR-255-AC-1")]
-fn body_cancellation(caller: &Cancel) -> Arc<Cancel> {
-    let caller = caller.clone();
-    Arc::new_cyclic(|local: &Weak<Cancel>| {
-        let local = local.clone();
-        Cancel::observing(move || {
-            if caller.poll() {
-                if let (Some(cause), Some(local)) = (caller.tripped(), local.upgrade()) {
-                    local.cancel(cause);
-                }
-            }
-        })
-    })
 }
 
 /// The index tuples of lists of `lens` members, in lexicographic order, the
@@ -971,6 +944,7 @@ pub fn search_partner(
     universal: &[&ClosedExecution],
     existentials: &[&[ClosedExecution]],
     limit: u64,
+    ctx: &mut EvalContext<'_>,
 ) -> PartnerSearch {
     let lens: Vec<usize> = existentials.iter().map(|list| list.len()).collect();
     let count = lens
@@ -991,9 +965,9 @@ pub fn search_partner(
     // least joint position, the first in list order on a tie.
     let mut undecided: Option<ClosedVerdict> = None;
     for picked in Tuples::over(lens) {
-        if inputs.cancel.poll() {
+        if ctx.bounds().poll().is_err() {
             return match undecided {
-                Some(stopped @ ClosedVerdict::Incomplete { .. }) => PartnerSearch::Stopped(stopped),
+                Some(stopped @ ClosedVerdict::Stopped { .. }) => PartnerSearch::Stopped(stopped),
                 _ => PartnerSearch::Cancelled,
             };
         }
@@ -1004,7 +978,7 @@ pub fn search_partner(
                 None => return PartnerSearch::Stopped(closed_fault("an-index-is-in-its-list")),
             }
         }
-        let verdict = judge_closed_tuple(inputs, &tuple);
+        let verdict = judge_closed_tuple(inputs, &tuple, ctx);
         match verdict {
             ClosedVerdict::Holds => witnessed = true,
             ClosedVerdict::UniversalUnmatched => return PartnerSearch::UniversalUnmatched,
@@ -1022,7 +996,7 @@ pub fn search_partner(
                 return PartnerSearch::Stopped(fault)
             }
             stopped @ (ClosedVerdict::MatchUndetermined { .. }
-            | ClosedVerdict::Incomplete { .. }
+            | ClosedVerdict::Stopped { .. }
             | ClosedVerdict::FamilyIncomplete(_)
             | ClosedVerdict::FamilyIncompleteShared(_)) => {
                 let at = stop_position(&stopped);
@@ -1056,8 +1030,9 @@ pub fn search_partner(
 #[implements("FR-177-AC-14")]
 fn stop_position(verdict: &ClosedVerdict) -> u64 {
     match verdict {
-        ClosedVerdict::MatchUndetermined { position }
-        | ClosedVerdict::Incomplete { position, .. } => *position,
+        ClosedVerdict::MatchUndetermined { position } | ClosedVerdict::Stopped { position, .. } => {
+            *position
+        }
         ClosedVerdict::FamilyIncomplete(_) | ClosedVerdict::FamilyIncompleteShared(_) => 0,
         _ => 0,
     }

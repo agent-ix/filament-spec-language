@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Typed inverse of the model owner's canonical state identity.
 
-use super::{ModelKeyBudget, ModelKeyError, ModelKeyPurpose, ModelSimState, ModelSystem};
+use super::key_budget::KeyAdmission;
+use super::{ModelKeyError, ModelKeyPurpose, ModelSimState, ModelSystem};
+use crate::context::EvalContext;
 use filament_canonical::{Node, NodeRef};
 use filament_checked::key::DeclarationKey;
 use filament_exact::{
-    ClockPlaceReference, CollectionType, FieldValue, Integer, IntegerDecimalBudget, MapType, Meter,
-    NodeKey, Outcome, Presence, Rational, Reservation, ReservationDenied, UnionMember, UnionValue,
-    Value, ValueType,
+    ClockPlaceReference, CollectionType, FieldValue, Integer, MapType, NodeKey, Outcome, Presence,
+    Rational, Stop, UnionMember, UnionValue, Value, ValueType,
 };
 use filament_semantic_value::declaration::CompositeShape;
 use filament_semantic_value::identity_limits::IdentityLimits;
@@ -18,61 +19,37 @@ use std::collections::{BTreeMap, BTreeSet};
 
 mod clock_size;
 
-struct ReconstructionBudget {
-    meter: Meter,
+/// Adapts the route's context to the source-free probabilistic key writer
+/// interface: integers render under its bounds and builder storage.
+pub struct ProbabilisticKeyBudgetAdapter<'a> {
+    ctx: &'a EvalContext<'a>,
 }
 
-impl Reservation for ReconstructionBudget {
-    fn reserve(&mut self, _bytes: usize) -> Result<(), ReservationDenied> {
-        Ok(())
+impl<'a> ProbabilisticKeyBudgetAdapter<'a> {
+    /// Wrap the context the surrounding key writer runs under.
+    pub fn new(ctx: &'a EvalContext<'a>) -> Self {
+        Self { ctx }
     }
 }
 
-impl IntegerDecimalBudget for ReconstructionBudget {
-    fn work(&mut self, _units: u64) -> Result<(), ReservationDenied> {
-        Ok(())
-    }
+fn denied() -> filament_canonical::Error {
+    filament_canonical::Error::ReservationDenied { requested: 0 }
 }
 
-impl ModelKeyBudget for ReconstructionBudget {
-    fn integer(&mut self, _value: &Integer) -> Result<(), ReservationDenied> {
-        Ok(())
-    }
-}
-
-impl ModelRestoreBudget for ReconstructionBudget {
-    fn meter(&mut self) -> &mut Meter {
-        &mut self.meter
-    }
-}
-
-/// Adapts the model's caller-owned key budget to the source-free probabilistic
-/// key writer interface.
-pub struct ProbabilisticKeyBudgetAdapter<'a, 'budget> {
-    budget: &'a std::cell::RefCell<&'budget mut dyn ModelKeyBudget>,
-}
-
-impl<'a, 'budget> ProbabilisticKeyBudgetAdapter<'a, 'budget> {
-    /// Wrap the same caller budget used by the surrounding key writer.
-    pub fn new(budget: &'a std::cell::RefCell<&'budget mut dyn ModelKeyBudget>) -> Self {
-        Self { budget }
-    }
-}
-
-impl fsl_eval_kernel::probabilistic::ProbabilisticKeyBudget
-    for ProbabilisticKeyBudgetAdapter<'_, '_>
-{
+impl fsl_eval_kernel::probabilistic::ProbabilisticKeyBudget for ProbabilisticKeyBudgetAdapter<'_> {
     #[implements("FR-196-AC-6", "FR-196-AC-9")]
     fn integer_text(
         &mut self,
         value: &Integer,
         max_bytes: u64,
     ) -> Result<String, filament_canonical::Error> {
-        let mut budget = self.budget.borrow_mut();
-        budget
-            .integer(value)
-            .map_err(|_| filament_canonical::Error::ReservationDenied { requested: 0 })?;
-        fsl_foundation::scalar_wire::integer_text(value, max_bytes, Some(&mut **budget))
+        fsl_foundation::scalar_wire::integer_text(
+            value,
+            max_bytes,
+            self.ctx.bounds(),
+            self.ctx.builder(),
+        )
+        .map_err(|_| denied())
     }
 
     #[implements("FR-196-AC-6", "FR-196-AC-9")]
@@ -85,15 +62,19 @@ impl fsl_eval_kernel::probabilistic::ProbabilisticKeyBudget
     }
 }
 
-/// Adapts the model's restoration budget to the source-free fraction decoder.
+/// Adapts the route's context to the source-free fraction decoder.
 pub struct ProbabilisticRestoreBudgetAdapter<'a> {
-    budget: &'a mut dyn ModelRestoreBudget,
+    ctx: &'a EvalContext<'a>,
+    held: Vec<filament_exact::StorageLease>,
 }
 
 impl<'a> ProbabilisticRestoreBudgetAdapter<'a> {
-    /// Wrap the caller's existing key budget and exact arithmetic meter.
-    pub fn new(budget: &'a mut dyn ModelRestoreBudget) -> Self {
-        Self { budget }
+    /// Wrap the context the restoration runs under.
+    pub fn new(ctx: &'a EvalContext<'a>) -> Self {
+        Self {
+            ctx,
+            held: Vec::new(),
+        }
     }
 }
 
@@ -106,10 +87,13 @@ impl fsl_eval_kernel::probabilistic::ProbabilisticKeyBudget
         value: &Integer,
         max_bytes: u64,
     ) -> Result<String, filament_canonical::Error> {
-        self.budget
-            .integer(value)
-            .map_err(|_| filament_canonical::Error::ReservationDenied { requested: 0 })?;
-        fsl_foundation::scalar_wire::integer_text(value, max_bytes, Some(&mut *self.budget))
+        fsl_foundation::scalar_wire::integer_text(
+            value,
+            max_bytes,
+            self.ctx.bounds(),
+            self.ctx.builder(),
+        )
+        .map_err(|_| denied())
     }
 
     #[implements("FR-196-AC-6", "FR-196-AC-9")]
@@ -127,9 +111,11 @@ impl fsl_eval_kernel::probabilistic::ProbabilisticRestoreBudget
 {
     fn work(
         &mut self,
-        units: u64,
+        _units: u64,
     ) -> Result<(), fsl_eval_kernel::probabilistic::ProbabilisticRestoreBudgetError> {
-        IntegerDecimalBudget::work(&mut *self.budget, units)
+        self.ctx
+            .bounds()
+            .poll()
             .map_err(|_| fsl_eval_kernel::probabilistic::ProbabilisticRestoreBudgetError::Denied)
     }
 
@@ -137,28 +123,24 @@ impl fsl_eval_kernel::probabilistic::ProbabilisticRestoreBudget
         &mut self,
         bytes: usize,
     ) -> Result<(), fsl_eval_kernel::probabilistic::ProbabilisticRestoreBudgetError> {
-        Reservation::reserve(&mut *self.budget, bytes)
-            .map_err(|_| fsl_eval_kernel::probabilistic::ProbabilisticRestoreBudgetError::Denied)
+        let bytes = u64::try_from(bytes).map_err(|_| {
+            fsl_eval_kernel::probabilistic::ProbabilisticRestoreBudgetError::SizeOverflow
+        })?;
+        let lease =
+            self.ctx.builder().reserve(bytes).map_err(|_| {
+                fsl_eval_kernel::probabilistic::ProbabilisticRestoreBudgetError::Denied
+            })?;
+        self.held.push(lease);
+        Ok(())
     }
 
-    fn integer(
-        &mut self,
-        value: &Integer,
-    ) -> Result<(), fsl_eval_kernel::probabilistic::ProbabilisticRestoreBudgetError> {
-        self.budget
-            .integer(value)
-            .map_err(|_| fsl_eval_kernel::probabilistic::ProbabilisticRestoreBudgetError::Denied)
+    fn bounds(&self) -> &filament_exact::Bounds {
+        self.ctx.bounds()
     }
 
-    fn meter(&mut self) -> &mut Meter {
-        self.budget.meter()
+    fn storage(&self) -> &filament_exact::StorageBudget {
+        self.ctx.builder()
     }
-}
-
-/// Key construction and scalar admission share the actual caller's accounting scope.
-pub trait ModelRestoreBudget: ModelKeyBudget {
-    /// The caller's existing meter; restoration never creates a fresh budget.
-    fn meter(&mut self) -> &mut Meter;
 }
 
 /// Restoration preserves malformed input, actual caller stops and key refusals.
@@ -170,9 +152,6 @@ pub enum ModelRestoreError {
     /// A key operation stopped under caller admission.
     #[error(transparent)]
     Key(#[from] ModelKeyError),
-    /// A scalar value admission exhausted the actual caller meter.
-    #[error("model restoration scalar admission stopped: {0:?}")]
-    Accounting(Box<filament_exact::Incomplete>),
 }
 
 impl From<fsl_eval_kernel::probabilistic::ProbabilisticRestoreError> for ModelRestoreError {
@@ -180,9 +159,9 @@ impl From<fsl_eval_kernel::probabilistic::ProbabilisticRestoreError> for ModelRe
         use fsl_eval_kernel::probabilistic::ProbabilisticRestoreError as KernelError;
         match error {
             KernelError::Malformed(reason) => Self::Malformed(reason),
-            KernelError::Denied => ModelKeyError::Denied.into(),
+            KernelError::Denied => ModelKeyError::Unsupported("probabilistic key admission").into(),
             KernelError::SizeOverflow => ModelKeyError::SizeOverflow.into(),
-            KernelError::Accounting(error) => Self::Accounting(error),
+            KernelError::Stopped(stop) => stopped(*stop),
         }
     }
 }
@@ -190,10 +169,14 @@ impl From<fsl_eval_kernel::probabilistic::ProbabilisticRestoreError> for ModelRe
 fn read_error(error: filament_canonical::ReadError, identity: IdentityLimits) -> ModelRestoreError {
     match error {
         filament_canonical::ReadError::Allocation { requested } => {
-            ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested })
-                .into()
+            ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
+                requested,
+            })
+            .into()
         }
-        filament_canonical::ReadError::ReservationDenied { .. } => ModelKeyError::Denied.into(),
+        filament_canonical::ReadError::ReservationDenied { .. } => {
+            ModelKeyError::Unsupported("canonical read reservation").into()
+        }
         filament_canonical::ReadError::Limit(limit) => {
             ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Limit(
                 fsl_foundation::diagnostic::LimitExceeded::new(
@@ -243,24 +226,29 @@ fn tagged(node: NodeRef<'_>, expected: &str) -> Result<(), ModelRestoreError> {
         Err(bad())
     }
 }
-fn completed<T>(
-    outcome: Outcome<T>,
-    cancel: &filament_exact::Cancel,
-) -> Result<T, ModelRestoreError> {
+fn completed<T>(outcome: Outcome<T>) -> Result<T, ModelRestoreError> {
     match outcome {
         Outcome::Completed(value) => Ok(value),
-        Outcome::Incomplete(error) => match cancel.tripped() {
-            Some(cause) => Err(ModelKeyError::Cancelled(cause).into()),
-            None => Err(ModelRestoreError::Accounting(Box::new(error))),
-        },
-        Outcome::Undefined(_) | Outcome::Refused(_) => Err(bad()),
+        Outcome::Stopped(stop) => Err(stopped(stop)),
+    }
+}
+fn stopped(stop: Stop) -> ModelRestoreError {
+    match stop {
+        Stop::Semantic(_) => bad(),
+        Stop::Physical(filament_exact::PhysicalStop::Allocation { requested_bytes }) => {
+            ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
+                requested: requested_bytes,
+            })
+            .into()
+        }
+        stop => ModelKeyError::Stopped(stop).into(),
     }
 }
 struct Restore<'s, 'm, 'b> {
     system: &'s ModelSystem<'m>,
     identity: IdentityLimits,
-    budget: &'b mut dyn ModelRestoreBudget,
-    cancel: &'b filament_exact::Cancel,
+    ctx: &'b EvalContext<'b>,
+    admission: KeyAdmission<'b>,
     source_bytes: usize,
     value_nodes: usize,
 }
@@ -275,11 +263,14 @@ impl Restore<'_, '_, '_> {
     ) -> Result<Value, ModelRestoreError> {
         let system = self.system;
         for selected in &system.clock_size_places {
-            self.tick(1)?;
-            let [_, filament_checked::model::timed::ClockPlaceStep::Slot(shape)] = selected.field.path() else {
+            self.tick()?;
+            let [_, filament_checked::model::timed::ClockPlaceStep::Slot(shape)] =
+                selected.field.path()
+            else {
                 continue;
             };
-            if shape.is_map() && field.key == *selected.field.field()
+            if shape.is_map()
+                && field.key == *selected.field.field()
                 && system.model.type_identity(owner).is_some_and(|owner| {
                     system.types.conforms(owner, selected.field.owner().clone())
                 })
@@ -291,7 +282,7 @@ impl Restore<'_, '_, '_> {
             return Ok(value);
         }
         for (ty, count, min, max) in &system.clock_counts {
-            self.tick(1)?;
+            self.tick()?;
             if ty != owner || field.key != count.key {
                 continue;
             }
@@ -306,7 +297,7 @@ impl Restore<'_, '_, '_> {
             };
             let mut inner = None;
             for rows in &system.nested_counts {
-                self.tick(1)?;
+                self.tick()?;
                 if &rows.owner == owner && rows.field == field.key {
                     inner = Some(rows.inner);
                     break;
@@ -328,13 +319,15 @@ impl Restore<'_, '_, '_> {
                 };
                 self.push(&mut values, value)?;
             }
-            return completed(
-                filament_exact::form(sequence, values, self.budget.meter()),
-                self.cancel,
-            );
+            return completed(filament_exact::form(
+                sequence,
+                values,
+                self.ctx.bounds(),
+                self.ctx.builder(),
+            ));
         }
         for (ty, bit) in &system.clock_bits {
-            self.tick(1)?;
+            self.tick()?;
             if ty == owner && bit.key == field.key {
                 return self.clock_bit(raw);
             }
@@ -359,7 +352,7 @@ impl Restore<'_, '_, '_> {
     #[implements("FR-230-AC-78")]
     fn clock_length(&mut self, clocks: &[NodeRef<'_>]) -> Result<Value, ModelRestoreError> {
         for clock in clocks {
-            self.tick(1)?;
+            self.tick()?;
             tagged(*clock, "tuple")?;
             if text(member(*clock, "name")?)? != "Clock"
                 || !self.array(member(*clock, "components")?)?.is_empty()
@@ -369,28 +362,17 @@ impl Restore<'_, '_, '_> {
         }
         let length =
             Integer::from(u64::try_from(clocks.len()).map_err(|_| ModelKeyError::SizeOverflow)?);
-        self.budget
-            .integer(&length)
-            .map_err(|_| ModelKeyError::Denied)?;
+        let length = length
+            .checked_copy(self.ctx.bounds(), self.ctx.builder())
+            .map_err(stopped)?;
         Ok(Value::Integer(length))
     }
 
-    fn tick(&mut self, units: usize) -> Result<(), ModelRestoreError> {
-        self.cancel.poll();
-        if let Some(cause) = self.cancel.tripped() {
-            return Err(ModelKeyError::Cancelled(cause).into());
-        }
-        self.budget
-            .work(u64::try_from(units).map_err(|_| ModelKeyError::SizeOverflow)?)
-            .map_err(|_| ModelKeyError::Denied)?;
-        Ok(())
+    fn tick(&mut self) -> Result<(), ModelRestoreError> {
+        Ok(self.admission.poll()?)
     }
     fn retain(&mut self, bytes: usize) -> Result<(), ModelRestoreError> {
-        self.tick(1)?;
-        self.budget
-            .reserve(bytes)
-            .map_err(|_| ModelKeyError::Denied)?;
-        Ok(())
+        Ok(self.admission.reserve(bytes)?)
     }
     fn push<T>(&mut self, values: &mut Vec<T>, value: T) -> Result<(), ModelRestoreError> {
         if values.len() == values.capacity() {
@@ -402,9 +384,11 @@ impl Restore<'_, '_, '_> {
             values
                 .try_reserve_exact(target - values.len())
                 .map_err(|_| {
-                    ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
-                        requested: bytes,
-                    })
+                    ModelKeyError::Encoding(
+                        fsl_foundation::diagnostic::EncodingRefusal::Allocation {
+                            requested: bytes,
+                        },
+                    )
                 })?;
         }
         values.push(value);
@@ -420,7 +404,7 @@ impl Restore<'_, '_, '_> {
                 .checked_mul(size_of::<NodeRef<'_>>())
                 .ok_or(ModelKeyError::SizeOverflow)?,
         )?;
-        self.tick(items.len())?;
+        self.tick()?;
         Ok(items.collect())
     }
     fn map<'a>(
@@ -442,27 +426,25 @@ impl Restore<'_, '_, '_> {
         let spelling = text(node)?;
         let n = spelling.len();
         self.retain(n.checked_mul(4).ok_or(ModelKeyError::SizeOverflow)?)?;
-        self.tick(n.checked_mul(n).ok_or(ModelKeyError::SizeOverflow)?)?;
+        self.tick()?;
         let value: Integer = spelling.parse().map_err(|_| bad())?;
-        self.budget
-            .integer(&value)
-            .map_err(|_| ModelKeyError::Denied)?;
-        Ok(value)
+        value
+            .checked_copy(self.ctx.bounds(), self.ctx.builder())
+            .map_err(stopped)
     }
     fn rational(&mut self, node: NodeRef<'_>) -> Result<Rational, ModelRestoreError> {
-        let numerator = Rational::from_integer(self.integer(member(node, "numerator")?)?);
-        let denominator = Rational::from_integer(self.integer(member(node, "denominator")?)?);
-        completed(
-            filament_exact::evaluate_rational_arithmetic(
-                filament_exact::RationalArithmetic::Divide(&numerator, &denominator),
-                None,
-                self.budget.meter(),
-            ),
-            self.cancel,
+        let numerator = self.integer(member(node, "numerator")?)?;
+        let denominator = self.integer(member(node, "denominator")?)?;
+        Rational::from_parts(
+            &numerator,
+            &denominator,
+            self.ctx.bounds(),
+            self.ctx.builder(),
         )
+        .map_err(stopped)
     }
     fn canonical(&mut self, node: NodeRef<'_>) -> Result<Vec<u8>, ModelRestoreError> {
-        super::encode::bounded::node_bytes(node, self.identity, self.budget, self.cancel)
+        super::encode::bounded::node_bytes(node, self.identity, self.ctx)
             .map_err(ModelRestoreError::Key)
     }
     fn reference(
@@ -479,7 +461,7 @@ impl Restore<'_, '_, '_> {
     ) -> Result<ClockPlaceReference, ModelRestoreError> {
         tagged(node, "clock_reference")?;
         let place_id = text(member(node, "place_id")?)?;
-        self.tick(place_id.len())?;
+        self.tick()?;
         self.retain(
             place_id
                 .len()
@@ -505,33 +487,29 @@ impl Restore<'_, '_, '_> {
     }
     fn declaration(&mut self, node: NodeRef<'_>) -> Result<DeclarationKey, ModelRestoreError> {
         let spelling = text(node)?;
-        self.tick(spelling.len())?;
+        self.tick()?;
         self.retain(
             spelling
                 .len()
                 .checked_mul(4)
                 .ok_or(ModelKeyError::SizeOverflow)?,
         )?;
-        let document = super::encode::bounded::with_reservation(
-            self.identity,
-            self.budget,
-            self.cancel,
-            |reservation| {
+        let document =
+            super::encode::bounded::with_reservation(self.identity, self.ctx, |reservation| {
                 filament_canonical::read_with_reservation(
                     spelling.as_bytes(),
                     self.identity.input_bytes,
                     reservation,
                 )
-            },
-        )?
-        .map_err(|error| read_error(error, self.identity))?;
+            })?
+            .map_err(|error| read_error(error, self.identity))?;
         Ok(DeclarationKey {
             package: text(member(document.root(), "package")?)?.to_owned(),
             node: text(member(document.root(), "node")?)?.to_owned(),
         })
     }
     fn leaf(&mut self, value: Value, expected: &ValueType) -> Result<Value, ModelRestoreError> {
-        self.tick(1)?;
+        self.tick()?;
         let admitted = match (&value, expected) {
             (Value::Reference(reference), ValueType::Reference(expected)) => self
                 .system
@@ -573,7 +551,7 @@ impl Restore<'_, '_, '_> {
                 .value_nodes
                 .checked_add(1)
                 .ok_or(ModelKeyError::SizeOverflow)?;
-            self.tick(1)?;
+            self.tick()?;
             self.retain(size_of::<Task<'_, '_>>().saturating_add(size_of::<FieldValue>()))?;
             match task {
                 Task::Finish(finish) => {
@@ -605,18 +583,25 @@ impl Restore<'_, '_, '_> {
                             ty.clone(),
                             present(slots)?.into_iter().next(),
                         ),
-                        Finish::Collection(ty, _) => completed(
-                            filament_exact::form(ty, present(slots)?, self.budget.meter()),
-                            self.cancel,
-                        )?,
+                        Finish::Collection(ty, _) => completed(filament_exact::form(
+                            ty,
+                            present(slots)?,
+                            self.ctx.bounds(),
+                            self.ctx.builder(),
+                        ))?,
                         Finish::Map(ty, _) => {
                             let mut items = present(slots)?.into_iter();
                             let mut entries = Vec::new();
                             while let Some(key) = items.next() {
                                 self.push(&mut entries, (key, items.next().ok_or_else(bad)?))?;
                             }
-                            filament_exact::from_admitted_map(ty.clone(), entries)
-                                .map_err(|_| bad())?
+                            filament_exact::from_admitted_map(
+                                ty.clone(),
+                                entries,
+                                self.ctx.bounds(),
+                                self.ctx.builder(),
+                            )
+                            .map_err(stopped)?
                         }
                         Finish::Composite(key, _) => {
                             filament_exact::from_admitted_slots(key, slots.into_boxed_slice())
@@ -649,7 +634,7 @@ impl Restore<'_, '_, '_> {
                                     .checked_mul(4)
                                     .ok_or(ModelKeyError::SizeOverflow)?,
                             )?;
-                            self.tick(value.len())?;
+                            self.tick()?;
                         }
                     }
 
@@ -706,17 +691,15 @@ impl Restore<'_, '_, '_> {
                             Value::String(text(member(node, "value")?)?.to_owned())
                         }
                         ValueType::Text(declared) if tag == "text" => {
-                            Value::Text(completed(
-                                filament_exact::admit_text(
-                                    &filament_exact::TextPayload::from_utf8(
-                                        text(member(node, "value")?)?.as_bytes(),
-                                    )
-                                    .map_err(|_| bad())?,
-                                    declared,
-                                    self.budget.meter(),
-                                ),
-                                self.cancel,
-                            )?)
+                            Value::Text(completed(filament_exact::admit_text(
+                                &filament_exact::TextPayload::from_utf8(
+                                    text(member(node, "value")?)?.as_bytes(),
+                                )
+                                .map_err(|_| bad())?,
+                                declared,
+                                self.ctx.bounds(),
+                                self.ctx.builder(),
+                            ))?)
                         }
                         ValueType::Bytes if tag == "bytes" => {
                             let encoded = text(member(node, "value")?)?;
@@ -866,7 +849,7 @@ impl Restore<'_, '_, '_> {
                                         Task::Finish(Finish::Composite(own.key(), fields.len())),
                                     )?;
                                     for field in fields.iter().rev() {
-                                        self.tick(rows.len())?;
+                                        self.tick()?;
                                         let row = rows
                                             .iter()
                                             .find(|row| {
@@ -942,7 +925,7 @@ impl Restore<'_, '_, '_> {
         let system = self.system;
         let mut field_index = BTreeMap::new();
         for (owner, fields) in &system.fields {
-            self.tick(fields.len())?;
+            self.tick()?;
             self.retain(
                 fields
                     .len()
@@ -950,36 +933,20 @@ impl Restore<'_, '_, '_> {
                     .ok_or(ModelKeyError::SizeOverflow)?,
             )?;
             for field in fields.iter() {
-                self.tick(
-                    field
-                        .name
-                        .len()
-                        .saturating_add(owner.package.len())
-                        .saturating_add(owner.node.len())
-                        .saturating_mul(
-                            field_index.len().checked_ilog2().unwrap_or(0) as usize + 1,
-                        ),
-                )?;
+                self.tick()?;
                 field_index.insert((owner, field.name.as_str()), field);
             }
         }
         let mut universe_index = BTreeSet::new();
         for (population, keys) in &system.universes {
-            self.tick(keys.len())?;
+            self.tick()?;
             self.retain(
                 keys.len()
                     .checked_mul(4 * size_of::<(&DeclarationKey, &str)>())
                     .ok_or(ModelKeyError::SizeOverflow)?,
             )?;
             for key in keys {
-                self.tick(
-                    key.len()
-                        .saturating_add(population.package.len())
-                        .saturating_add(population.node.len())
-                        .saturating_mul(
-                            universe_index.len().checked_ilog2().unwrap_or(0) as usize + 1,
-                        ),
-                )?;
+                self.tick()?;
                 universe_index.insert((population, key.as_str()));
             }
         }
@@ -1052,7 +1019,7 @@ impl Restore<'_, '_, '_> {
                 continue;
             }
             let population = self.declaration(member(key, "value")?)?;
-            self.tick(system.populations.len())?;
+            self.tick()?;
             let declared = system
                 .populations
                 .iter()
@@ -1076,7 +1043,7 @@ impl Restore<'_, '_, '_> {
                 if reference != expected_reference || system.model.is_abstract(&object_type) {
                     return Err(bad());
                 }
-                self.tick(declared.member_types.len())?;
+                self.tick()?;
                 if !declared.member_types.iter().any(|member| {
                     system.model.type_identity(member).is_some_and(|expected| {
                         system
@@ -1086,17 +1053,7 @@ impl Restore<'_, '_, '_> {
                 }) {
                     return Err(bad());
                 }
-                self.tick(
-                    reference
-                        .object()
-                        .as_str()
-                        .len()
-                        .saturating_add(population.package.len())
-                        .saturating_add(population.node.len())
-                        .saturating_mul(
-                            universe_index.len().checked_ilog2().unwrap_or(0) as usize + 1,
-                        ),
-                )?;
+                self.tick()?;
                 if system.universes.contains_key(&population)
                     && !universe_index.contains(&(&population, reference.object().as_str()))
                 {
@@ -1117,14 +1074,7 @@ impl Restore<'_, '_, '_> {
                 let mut names = BTreeSet::new();
                 for row in rows {
                     let name = text(member(row, "name")?)?;
-                    self.tick(
-                        name.len()
-                            .saturating_add(object_type.package.len())
-                            .saturating_add(object_type.node.len())
-                            .saturating_mul(
-                                field_index.len().checked_ilog2().unwrap_or(0) as usize + 1,
-                            ),
-                    )?;
+                    self.tick()?;
                     if !names.insert(name) {
                         return Err(bad());
                     }
@@ -1185,56 +1135,19 @@ impl Restore<'_, '_, '_> {
         // The existing owner remains authoritative. Pre-admit its atomic clone,
         // checked-slot, reference-closure and extent-validation interval; cancellation
         // is polled on both sides, never replaced by a fabricated observation.
-        let (declarations, declaration_bytes) = system
-            .model
-            .observation_work_size(|units| self.tick(units))?;
+        let (_, declaration_bytes) = system.model.observation_work_size(|_| self.tick())?;
         let units = self
             .source_bytes
             .checked_add(declaration_bytes)
             .ok_or(ModelKeyError::SizeOverflow)?;
-        self.tick(state.populations.len().saturating_add(state.extents.len()))?;
-        let objects = state
-            .populations
-            .values()
-            .try_fold(0usize, |n, rows| n.checked_add(rows.len()))
-            .ok_or(ModelKeyError::SizeOverflow)?;
-        let extent_rows = state
-            .extents
-            .iter()
-            .try_fold(0usize, |n, extent| {
-                n.checked_add(extent.instances.len())
-                    .and_then(|n| n.checked_add(1))
-            })
-            .ok_or(ModelKeyError::SizeOverflow)?;
-        let rows = self
-            .value_nodes
-            .checked_add(objects)
-            .and_then(|n| n.checked_add(extent_rows))
-            .and_then(|n| n.checked_add(field_index.len()))
-            .and_then(|n| n.checked_add(universe_index.len()))
-            .and_then(|n| n.checked_add(declarations))
-            .and_then(|n| n.checked_add(1))
-            .ok_or(ModelKeyError::SizeOverflow)?;
-        let work = units
-            .checked_mul(
-                self.value_nodes
-                    .checked_add(rows.ilog2() as usize)
-                    .and_then(|n| n.checked_add(1))
-                    .ok_or(ModelKeyError::SizeOverflow)?,
-            )
-            .and_then(|n| {
-                rows.checked_mul(rows)
-                    .and_then(|pairs| n.checked_add(pairs))
-            })
-            .ok_or(ModelKeyError::SizeOverflow)?;
-        self.tick(work)?;
+        self.tick()?;
         self.retain(
             units
                 .checked_mul(size_of::<Value>().max(size_of::<FieldValue>()))
                 .ok_or(ModelKeyError::SizeOverflow)?,
         )?;
         let observation = system.model.observation(&state, super::state_document());
-        self.tick(0)?;
+        self.tick()?;
         observation.map_err(|_| bad())?;
         Ok(state)
     }
@@ -1247,35 +1160,25 @@ impl ModelSystem<'_> {
         &self,
         value: &serde_json::Value,
         expected: &ValueType,
-        cancel: &filament_exact::Cancel,
+        ctx: &EvalContext<'_>,
     ) -> Result<Value, ModelRestoreError> {
-        cancel.poll();
-        if let Some(cause) = cancel.tripped() {
-            return Err(ModelKeyError::Cancelled(cause).into());
-        }
+        let admission = KeyAdmission::new(ctx);
+        admission.poll()?;
         let identity = super::identity_limits();
         let bytes = filament_canonical::to_vec(
             value,
             filament_canonical::Limits::new(identity.input_bytes),
         )
         .map_err(|_| bad())?;
-        let mut budget = ReconstructionBudget {
-            meter: Meter::new(self.meter_limits()).with_cancel(cancel.clone()),
-        };
-        let document = super::encode::bounded::with_reservation(
-            identity,
-            &mut budget,
-            cancel,
-            |reservation| {
-                filament_canonical::read_with_reservation(&bytes, identity.input_bytes, reservation)
-            },
-        )?
+        let document = super::encode::bounded::with_reservation(identity, ctx, |reservation| {
+            filament_canonical::read_with_reservation(&bytes, identity.input_bytes, reservation)
+        })?
         .map_err(|error| read_error(error, identity))?;
         let mut restore = Restore {
             system: self,
             identity,
-            budget: &mut budget,
-            cancel,
+            ctx,
+            admission,
             source_bytes: bytes.len(),
             value_nodes: 0,
         };
@@ -1284,23 +1187,15 @@ impl ModelSystem<'_> {
 
     /// Restore state retained by an in-process graph without invoking its
     /// transition or evaluation callbacks a second time. The values it
-    /// rebuilds are metered under the limits each reading of this system
-    /// starts from.
+    /// rebuilds are bounded by the caller's context.
     #[implements("FR-126-AC-32")]
     pub fn restore_state_key_for_reconstruction(
         &self,
         bytes: &[u8],
         identity: IdentityLimits,
+        ctx: &EvalContext<'_>,
     ) -> Result<ModelSimState, ModelRestoreError> {
-        let mut budget = ReconstructionBudget {
-            meter: Meter::new(self.meter_limits()),
-        };
-        self.restore_state_key_with_budget(
-            bytes,
-            identity,
-            &mut budget,
-            &filament_exact::Cancel::new(),
-        )
+        self.restore_state_key(bytes, identity, ctx)
     }
 
     /// Restore a typed state from this owner's canonical key, with explicit
@@ -1309,42 +1204,31 @@ impl ModelSystem<'_> {
     /// # Errors
     /// Malformed/foreign state content or the caller's original bounded stop.
     #[implements("FR-120-AC-42")]
-    pub fn restore_state_key_with_budget(
+    pub fn restore_state_key(
         &self,
         bytes: &[u8],
         identity: IdentityLimits,
-        budget: &mut dyn ModelRestoreBudget,
-        cancel: &filament_exact::Cancel,
+        ctx: &EvalContext<'_>,
     ) -> Result<ModelSimState, ModelRestoreError> {
-        cancel.poll();
-        if let Some(cause) = cancel.tripped() {
-            return Err(ModelKeyError::Cancelled(cause).into());
-        }
-        budget
-            .work(u64::try_from(bytes.len()).map_err(|_| ModelKeyError::SizeOverflow)?)
-            .map_err(|_| ModelKeyError::Denied)?;
-        let document =
-            super::encode::bounded::with_reservation(identity, budget, cancel, |reservation| {
-                filament_canonical::read_with_reservation(bytes, identity.input_bytes, reservation)
-            })?
-            .map_err(|error| read_error(error, identity))?;
+        let admission = KeyAdmission::new(ctx);
+        admission.poll()?;
+        let document = super::encode::bounded::with_reservation(identity, ctx, |reservation| {
+            filament_canonical::read_with_reservation(bytes, identity.input_bytes, reservation)
+        })?
+        .map_err(|error| read_error(error, identity))?;
         let mut restore = Restore {
             system: self,
             identity,
-            budget,
-            cancel,
+            ctx,
+            admission,
             source_bytes: bytes.len(),
             value_nodes: 0,
         };
         let state = restore.state(document.root())?;
         let state = ModelSimState::restored(state);
-        let actual = self.state_key_bytes_with_purpose(
-            &state,
-            identity,
-            ModelKeyPurpose::Temporary(restore.budget),
-            cancel,
-        )?;
-        restore.tick(bytes.len())?;
+        let actual =
+            self.state_key_bytes_with_purpose(&state, identity, ModelKeyPurpose::Temporary, ctx)?;
+        restore.tick()?;
         if actual != bytes {
             return Err(bad());
         }
@@ -1374,21 +1258,23 @@ mod purpose_tests {
     #[test]
     fn native_restore_reader_allocation_preserves_requested_before_late_cancel() {
         let cancel = filament_exact::Cancel::new();
-        let mut budget = ReconstructionBudget {
-            meter: Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED),
-        };
-        budget
-            .meter
-            .charge(
-                filament_exact::Charge::new(filament_exact::ChargePoint::GraphEdge)
-                    .work(Integer::from(7_u64)),
-            )
-            .expect("original meter prefix");
+        let bounds =
+            filament_exact::Bounds::new(crate::test_support::value_limits(), cancel.clone());
+        let ctx = EvalContext::route_root(
+            &bounds,
+            filament_eval::StorageLimits {
+                pending_bytes: 1 << 20,
+                builder_bytes: 1 << 20,
+            },
+            crate::context::StorageSettings {
+                builder: "storage.builder_bytes",
+                pending: "storage.pending_bytes",
+            },
+        );
         let mut failed_request = None;
         let result = super::super::encode::bounded::with_reservation(
             IdentityLimits::default(),
-            &mut budget,
-            &cancel,
+            &ctx,
             |reservation| {
                 let native = filament_canonical::read_with_reservation(
                     b"[]",
@@ -1413,10 +1299,6 @@ mod purpose_tests {
             ModelRestoreError::Key(ModelKeyError::Encoding(
                 fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
             ))
-        );
-        assert_eq!(
-            budget.meter.consumed(filament_exact::LimitKind::WorkUnits),
-            7
         );
     }
 }
@@ -1445,52 +1327,34 @@ mod identity_resource_tests {
 #[cfg(test)]
 mod scalar_stop_tests {
     use super::*;
-    use filament_exact::{Cancel, CancelCause, Integer, Rational, RationalArithmetic};
-    use std::sync::{Arc, OnceLock};
+    use filament_exact::{Bounds, Cancel, CancelCause, Integer, StorageBudget, StorageClass};
 
     #[test]
-    fn rational_scalar_restoration_preserves_cancel_and_budget_stops() {
-        let numerator = Rational::from_integer(Integer::from(1_i64));
-        let denominator = Rational::from_integer(Integer::from(2_i64));
-        let cancel_handle = Arc::new(OnceLock::<Cancel>::new());
-        let observer_handle = Arc::clone(&cancel_handle);
-        let cancel = Cancel::observing(move || {
-            observer_handle
-                .get()
-                .expect("the observed cancellation handle is initialized")
-                .cancel(CancelCause::Requested);
-        });
-        cancel_handle
-            .set(cancel.clone())
-            .expect("the observed cancellation handle initializes once");
-        let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED)
-            .with_cancel(cancel.clone());
-        let outcome = filament_exact::evaluate_rational_arithmetic(
-            RationalArithmetic::Divide(&numerator, &denominator),
-            None,
-            &mut meter,
-        );
-        assert!(matches!(&outcome, Outcome::Incomplete(_)));
+    fn rational_scalar_restoration_preserves_cancel_and_bound_stops() {
+        let numerator = Integer::from(1_i64);
+        let denominator = Integer::from(2_i64);
+        let storage = StorageBudget::new(StorageClass::Builder, 1 << 20);
+
+        let cancel = Cancel::new();
+        cancel.cancel(CancelCause::Requested);
+        let bounds = Bounds::new(crate::test_support::value_limits(), cancel);
+        let stop = Rational::from_parts(&numerator, &denominator, &bounds, &storage)
+            .expect_err("a cancelled handle stops the division");
         assert!(matches!(
-            completed(outcome, &cancel),
-            Err(ModelRestoreError::Key(ModelKeyError::Cancelled(
-                CancelCause::Requested
-            )))
+            stopped(stop),
+            ModelRestoreError::Key(ModelKeyError::Stopped(Stop::Cancelled {
+                cause: CancelCause::Requested
+            }))
         ));
 
-        let mut limits = fsl_semantics::check::SCALAR_LIMITS_UNLIMITED;
+        let mut limits = crate::test_support::value_limits();
         limits.integer_bits = 0;
-        let budget_cancel = Cancel::new();
-        let mut meter = Meter::new(limits).with_cancel(budget_cancel.clone());
-        let outcome = filament_exact::evaluate_rational_arithmetic(
-            RationalArithmetic::Divide(&numerator, &denominator),
-            None,
-            &mut meter,
-        );
-        assert!(matches!(&outcome, Outcome::Incomplete(_)));
+        let bounds = Bounds::new(limits, Cancel::new());
+        let stop = Rational::from_parts(&numerator, &denominator, &bounds, &storage)
+            .expect_err("the integer bound stops the division");
         assert!(matches!(
-            completed(outcome, &budget_cancel),
-            Err(ModelRestoreError::Accounting(_))
+            stopped(stop),
+            ModelRestoreError::Key(ModelKeyError::Stopped(Stop::ValueLimit { .. }))
         ));
     }
 }

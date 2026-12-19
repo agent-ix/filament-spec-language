@@ -51,7 +51,7 @@ pub(super) fn note(node: &CheckedNode<'_>, frame: &[Option<Value>]) {
     });
 }
 
-impl Walk<'_, '_, '_> {
+impl Walk<'_, '_, '_, '_> {
     /// The recursive body [`Walk::occurrences`] replaced.
     pub(super) fn occurrences_recursive(
         &mut self,

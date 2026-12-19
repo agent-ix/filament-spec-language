@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Shared, finite scalar limits for evaluator unit tests.
+//! Shared, finite value limits for evaluator unit tests.
 
-use filament_exact::ScalarLimits;
+use filament_exact::{Bounds, Cancel, StorageBudget, StorageClass, ValueLimits};
 
-pub(crate) const fn scalar_limits() -> ScalarLimits {
-    ScalarLimits {
+pub(crate) const fn value_limits() -> ValueLimits {
+    ValueLimits {
         integer_bits: 65_536,
         decimal_digits: 65_536,
         scale_expansion: 65_536,
@@ -13,10 +13,16 @@ pub(crate) const fn scalar_limits() -> ScalarLimits {
         normalized_scalars: 18_874_368,
         unit_edges: 65_536,
         value_occurrences: 1_000_000,
-        work_units: 10_000_000,
-        result_units: 10_000_000,
-        projection_bytes: 67_108_864,
     }
+}
+
+/// Generous value limits and a one-mebibyte builder owner, never cancelled,
+/// for fixtures that construct kernel values outside a route.
+pub(crate) fn context() -> (Bounds, StorageBudget) {
+    (
+        Bounds::new(value_limits(), Cancel::new()),
+        StorageBudget::new(StorageClass::Builder, 1 << 20),
+    )
 }
 
 /// Count physical allocation/reallocation requests through the installed failure allocator.

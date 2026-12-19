@@ -38,9 +38,10 @@ use super::domain::{Domain, Odometer};
 use super::encode::{canonical_json, value_enc, values_equal, Typing};
 use super::frames::{identity_bytes, text_of};
 use super::input::PackageRewards;
-use super::walk::{exhausted, expand_enabled, stop};
+use super::walk::{expand_enabled, stop, stopped};
 use super::{refused, ClauseOutcome, ModelSimState, ModelSystem, BROKEN};
-use crate::simulation::expansion::{ExpansionLimit, ExpansionStop};
+use crate::context::EvalContext;
+use crate::simulation::expansion::ExpansionStop;
 use crate::simulation::StateKey;
 use crate::value::ProjectedReward;
 
@@ -566,29 +567,18 @@ impl ModelSystem<'_> {
     /// caller. Arc-backed value graphs remain shared as in ordinary Clone.
     ///
     /// # Errors
-    /// The caller's original storage, work, integer or cancellation denial.
+    /// The caller's original storage, value-limit or cancellation stop.
     #[implements("FR-196-AC-28", "FR-204-AC-45")]
     pub fn clone_scheduled_identity_with_budget(
         &self,
         scheduled: &ScheduledIdentity,
         identity: filament_semantic_value::identity_limits::IdentityLimits,
-        budget: &mut dyn super::ModelKeyBudget,
-        cancel: &filament_exact::Cancel,
+        ctx: &EvalContext<'_>,
     ) -> Result<ScheduledIdentity, super::ModelKeyError> {
         use super::key_budget::KeyPolicy;
-        let scope = super::key_budget::KeyScope {
-            identity,
-            budget: std::cell::RefCell::new(budget),
-            cancel,
-            refused: std::cell::RefCell::new(None),
-        };
+        let scope = super::key_budget::KeyScope::new(identity, ctx);
         let result = (|| {
-            scope.work(
-                u64::try_from(scheduled.operation.len())
-                    .unwrap_or(u64::MAX)
-                    .saturating_add(u64::try_from(scheduled.arguments.len()).unwrap_or(u64::MAX))
-                    .saturating_add(1),
-            )?;
+            scope.poll()?;
             let bytes = scheduled
                 .arguments
                 .len()
@@ -721,22 +711,16 @@ impl ModelSystem<'_> {
         actual: &ModelTransition,
         random: &[Value],
         identity: filament_semantic_value::identity_limits::IdentityLimits,
-        budget: &mut dyn super::ModelKeyBudget,
-        cancel: &filament_exact::Cancel,
+        ctx: &EvalContext<'_>,
     ) -> Result<Vec<u8>, super::ModelKeyError> {
         use super::key_budget::KeyPolicy;
         use super::ModelKeyError;
         let supports = {
-            let scope = super::key_budget::KeyScope {
-                identity,
-                budget: std::cell::RefCell::new(&mut *budget),
-                cancel,
-                refused: std::cell::RefCell::new(None),
-            };
+            let scope = super::key_budget::KeyScope::new(identity, ctx);
             let result = (|| {
                 let mut selected = None;
                 for application in self.applications.values().flatten() {
-                    scope.work(1)?;
+                    scope.poll()?;
                     if scope
                         .compare(application.text.as_bytes(), actual.operation().as_bytes())?
                         .is_eq()
@@ -750,7 +734,7 @@ impl ModelSystem<'_> {
                 })?;
                 let mut supports = &[][..];
                 for ((declaring, name), values) in &self.probabilistic.random {
-                    scope.work(1)?;
+                    scope.poll()?;
                     if Self::operation_declaration_order(
                         declaring,
                         name,
@@ -772,7 +756,7 @@ impl ModelSystem<'_> {
                 // These are DATA argument positions. Native timed invocation
                 // documents append Clock selectors after the data prefix.
                 for support in supports {
-                    scope.work(1)?;
+                    scope.poll()?;
                     if support.position >= application.declaration.parameters().len() {
                         return Err(scope.fail(ModelKeyError::Unsupported(
                             "original random data parameter position",
@@ -789,8 +773,7 @@ impl ModelSystem<'_> {
             random,
             self.typing(),
             identity,
-            budget,
-            cancel,
+            ctx,
         )
     }
 
@@ -822,42 +805,36 @@ impl ModelSystem<'_> {
     }
 
     /// The reward `reward` evaluated on `arguments`.
-    fn reward_value_with_cancel(
+    fn reward_value(
         &self,
         reward: DeclaredReward<'_>,
         arguments: Vec<Value>,
-        cancel: Option<&filament_exact::Cancel>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Value, ExpansionStop> {
-        self.reward_read_with_cancel(reward, arguments, cancel)
+        self.reward_read(reward, arguments, ctx)
             .map_err(|failure| match failure {
                 super::ProbabilityAdmissionFailure::NativeConstruction(stop) => stop,
-                super::ProbabilityAdmissionFailure::Evaluation(incomplete) => {
-                    exhausted(ExpansionLimit::EvaluationMeter(incomplete.limit_kind))
-                }
+                super::ProbabilityAdmissionFailure::Evaluation(stop) => stopped(stop),
                 super::ProbabilityAdmissionFailure::Admission(_) => stop(BROKEN),
             })
     }
 
-    fn reward_read_with_cancel(
+    fn reward_read(
         &self,
         reward: DeclaredReward<'_>,
         arguments: Vec<Value>,
-        cancel: Option<&filament_exact::Cancel>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Value, super::ProbabilityAdmissionFailure> {
-        let mut meter = self.evaluation_meter();
-        if let Some(cancel) = cancel {
-            meter = meter.with_cancel(cancel.clone());
-        }
         let evaluation = match reward {
-            DeclaredReward::Source(reward) => self
-                .evaluator()
-                .evaluate_reward(reward, arguments, &mut meter),
+            DeclaredReward::Source(reward) => {
+                self.evaluator().evaluate_reward(reward, arguments, ctx)
+            }
             DeclaredReward::Read {
                 projected, index, ..
             } => projected
                 .reward(index)
                 .ok_or(InternalFault::new("FR-187", "reward-is-projected"))
-                .and_then(|reward| reward.evaluate(projected.world(), arguments, &mut meter)),
+                .and_then(|reward| reward.evaluate(projected.world(), arguments, ctx)),
         }
         .map_err(|_| super::fault("reward-evaluation"))?;
         if let filament_eval::FamilyOutcome::Evaluated(Outcome::Completed(value)) =
@@ -871,8 +848,8 @@ impl ModelSystem<'_> {
                     ExpansionStop::allocation(requested),
                 ))
             }
-            ClauseEvaluationVerdict::Undecided(ClauseOutcome::Incomplete(incomplete)) => {
-                Err(super::ProbabilityAdmissionFailure::Evaluation(incomplete))
+            ClauseEvaluationVerdict::Undecided(ClauseOutcome::KernelStopped(stop)) => {
+                Err(super::ProbabilityAdmissionFailure::Evaluation(stop))
             }
             _ => Err(super::fault("reward-evaluation").into()),
         }
@@ -886,7 +863,7 @@ impl ModelSystem<'_> {
         declaring: EffectiveId,
         name: &str,
         arguments: &[(String, Value)],
-        cancel: Option<&filament_exact::Cancel>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Vec<(Identifier, Value)>, ExpansionStop> {
         self.probabilistic
             .names
@@ -898,10 +875,10 @@ impl ModelSystem<'_> {
                         && reward.name() == reward_name.as_str()
                 });
                 let value = match declared {
-                    Some(reward) => self.reward_value_with_cancel(
+                    Some(reward) => self.reward_value(
                         reward,
                         arguments.iter().map(|(_, value)| value.clone()).collect(),
-                        cancel,
+                        &mut *ctx,
                     )?,
                     None => zero.clone(),
                 };
@@ -947,11 +924,8 @@ impl ModelSystem<'_> {
     /// or of an object type (a reward reads no state, so no object), leaves
     /// its reward unchecked. The vectors count against the expansion's
     /// candidate bound.
-    pub(super) fn check_rewards_with_cancel(
-        &self,
-        cancel: Option<&filament_exact::Cancel>,
-    ) -> Result<(), AdmissionFailure> {
-        self.check_rewards_metered(cancel)
+    pub(super) fn check_rewards(&self, ctx: &mut EvalContext<'_>) -> Result<(), AdmissionFailure> {
+        self.check_rewards_stopping(ctx)
             .map_err(|failure| match failure {
                 super::ProbabilityAdmissionFailure::NativeConstruction(stop) => {
                     match stop.allocation_record() {
@@ -960,22 +934,17 @@ impl ModelSystem<'_> {
                     }
                 }
                 super::ProbabilityAdmissionFailure::Admission(failure) => failure,
-                super::ProbabilityAdmissionFailure::Evaluation(_) => {
-                    AdmissionFailure::Incomplete(Box::new(super::record(
-                        Code::ResourceExhausted,
-                        "insufficient-next-charge",
-                        &[("limit", "evaluation_meter".to_owned())],
-                    )))
+                super::ProbabilityAdmissionFailure::Evaluation(stop) => {
+                    stop_admission_failure(&stop)
                 }
             })
     }
 
-    /// Check the same rewards while preserving the owner's original scalar
-    /// stop for the probability constructor's existing engine settlement.
-    /// Check the rewards while retaining an owner's original scalar stop.
-    pub(super) fn check_rewards_metered(
+    /// Check the rewards while retaining the kernel stop that interrupted an
+    /// evaluation, for the probability constructor's engine settlement.
+    pub(super) fn check_rewards_stopping(
         &self,
-        cancel: Option<&filament_exact::Cancel>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<(), super::ProbabilityAdmissionFailure> {
         let mut budget = 0u64;
         for reward in self.declared_rewards() {
@@ -1021,7 +990,7 @@ impl ModelSystem<'_> {
                     .ok_or_else(|| super::fault("reward-domain"))?;
                 // A reward that does not complete on a vector refuses
                 // admission: its sign there is unknown.
-                let value = self.reward_read_with_cancel(reward, arguments.clone(), cancel)?;
+                let value = self.reward_read(reward, arguments.clone(), &mut *ctx)?;
                 if is_negative(&value) {
                     let rendered = reward
                         .parameters()
@@ -1068,28 +1037,15 @@ impl ModelSystem<'_> {
     /// # Errors
     ///
     /// The [`ExpansionStop`] FR-120's expansion stops with;
-    /// `resource_exhausted`/`insufficient-next-charge` when a reward
-    /// evaluation exhausts the meter.
+    /// The stop of a reward evaluation or of the expansion, with a
+    /// cancellation keeping the cause the context observed.
     #[implements("FR-187-AC-1", "FR-187-AC-2")]
     pub fn actions(
         &self,
         state: &ModelSimState,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Result<Vec<Action>, UndecidedSuccessor>, ExpansionStop> {
-        self.actions_impl(state, None, None)
-    }
-
-    /// [`Self::actions`] with the caller's cancellation shared by each
-    /// qualified reward-expression meter. The supplied token retains its
-    /// cancellation cause when evaluation stops.
-    ///
-    /// # Errors
-    /// The same expansion/evaluation stops as [`Self::actions`].
-    pub fn actions_with_cancel(
-        &self,
-        state: &ModelSimState,
-        cancel: &filament_exact::Cancel,
-    ) -> Result<Result<Vec<Action>, UndecidedSuccessor>, ExpansionStop> {
-        self.actions_impl(state, Some(cancel), None)
+        self.actions_impl(state, None, ctx)
     }
 
     /// Actions with cumulative admission for internal raw model-state keys.
@@ -1100,16 +1056,10 @@ impl ModelSystem<'_> {
         &self,
         state: &ModelSimState,
         identity: filament_semantic_value::identity_limits::IdentityLimits,
-        budget: &mut dyn super::ModelKeyBudget,
-        cancel: &filament_exact::Cancel,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Result<Vec<Action>, UndecidedSuccessor>, super::ModelKeyExpansionError> {
-        let scope = super::key_budget::KeyScope {
-            identity,
-            budget: std::cell::RefCell::new(budget),
-            cancel,
-            refused: std::cell::RefCell::new(None),
-        };
-        scope.finish(self.actions_impl(state, Some(cancel), Some(&scope)))
+        let scope = super::key_budget::KeyScope::new(identity, ctx);
+        scope.finish(self.actions_impl(state, Some(&scope), ctx))
     }
 
     /// The same complete action construction with its original model findings
@@ -1126,27 +1076,21 @@ impl ModelSystem<'_> {
         &self,
         state: &ModelSimState,
         identity: filament_semantic_value::identity_limits::IdentityLimits,
-        budget: &mut dyn super::ModelKeyBudget,
-        cancel: &filament_exact::Cancel,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<(Option<Vec<Action>>, Vec<super::ModelFinding>), super::ModelKeyExpansionError>
     {
-        let scope = super::key_budget::KeyScope {
-            identity,
-            budget: std::cell::RefCell::new(budget),
-            cancel,
-            refused: std::cell::RefCell::new(None),
-        };
+        let scope = super::key_budget::KeyScope::new(identity, ctx);
         let result = super::walk::expand_enabled_with_context(
             self,
             state,
             None,
             None,
             None,
-            Some(cancel),
             Some(&scope),
+            &mut *ctx,
         )
         .and_then(|expansion| {
-            self.actions_and_findings_from_expansion(state, Some(cancel), Some(&scope), expansion)
+            self.actions_and_findings_from_expansion(state, Some(&scope), expansion, ctx)
         });
         scope.finish(result)
     }
@@ -1154,11 +1098,11 @@ impl ModelSystem<'_> {
     fn actions_impl(
         &self,
         state: &ModelSimState,
-        cancel: Option<&filament_exact::Cancel>,
         key_policy: Option<&dyn super::key_budget::KeyPolicy>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Result<Vec<Action>, UndecidedSuccessor>, ExpansionStop> {
         Ok(self
-            .enabled_actions_impl(state, cancel, key_policy, SuccessorOrdering::Canonical)?
+            .enabled_actions_impl(state, key_policy, SuccessorOrdering::Canonical, ctx)?
             .map(|mut actions| {
                 actions
                     .retain(|action| action.draws.iter().any(|draw| !draw.successors.is_empty()));
@@ -1172,8 +1116,8 @@ impl ModelSystem<'_> {
         state: &'s ModelSimState,
         post_presence: super::walk::PostPresence<'s>,
         clock_selectors: &'s super::domain::ClockSelectorMaxima,
-        cancel: &filament_exact::Cancel,
         key_policy: Option<&'s dyn super::key_budget::KeyPolicy>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Result<Vec<Action>, UndecidedSuccessor>, ExpansionStop> {
         let expansion = super::walk::expand_enabled_with_context(
             self,
@@ -1181,16 +1125,16 @@ impl ModelSystem<'_> {
             Some(post_presence),
             Some(clock_selectors),
             None,
-            Some(cancel),
             key_policy,
+            &mut *ctx,
         )?;
         Ok(self
             .actions_from_expansion(
                 state,
-                Some(cancel),
                 key_policy,
                 SuccessorOrdering::Canonical,
                 expansion,
+                ctx,
             )?
             .map(|mut actions| {
                 actions
@@ -1205,8 +1149,8 @@ impl ModelSystem<'_> {
         state: &'s ModelSimState,
         post_presence: super::walk::PostPresence<'s>,
         clock_selectors: &'s super::domain::ClockSelectorMaxima,
-        cancel: &filament_exact::Cancel,
         key_policy: Option<&'s dyn super::key_budget::KeyPolicy>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<(Option<Vec<Action>>, Vec<super::ModelFinding>), ExpansionStop> {
         let expansion = super::walk::expand_enabled_with_context(
             self,
@@ -1214,19 +1158,19 @@ impl ModelSystem<'_> {
             Some(post_presence),
             Some(clock_selectors),
             None,
-            Some(cancel),
             key_policy,
+            &mut *ctx,
         )?;
-        self.actions_and_findings_from_expansion(state, Some(cancel), key_policy, expansion)
+        self.actions_and_findings_from_expansion(state, key_policy, expansion, ctx)
     }
 
     #[implements("FR-204-AC-44", "FR-204-AC-45")]
     fn actions_and_findings_from_expansion(
         &self,
         state: &ModelSimState,
-        cancel: Option<&filament_exact::Cancel>,
         key_policy: Option<&dyn super::key_budget::KeyPolicy>,
         (mut expansion, enabled): (super::ModelExpansion, Vec<super::frames::EnabledVector>),
+        ctx: &mut EvalContext<'_>,
     ) -> Result<(Option<Vec<Action>>, Vec<super::ModelFinding>), ExpansionStop> {
         let findings = std::mem::take(&mut expansion.findings);
         // Do not perform even the undecided result's state-key conversion
@@ -1238,11 +1182,11 @@ impl ModelSystem<'_> {
         let actions = self
             .actions_from_expansion_findings(
                 state,
-                cancel,
                 key_policy,
                 SuccessorOrdering::Canonical,
                 (expansion, enabled),
                 &findings,
+                ctx,
             )?
             .ok()
             .map(|mut actions| {
@@ -1259,33 +1203,33 @@ impl ModelSystem<'_> {
     pub(crate) fn enabled_actions(
         &self,
         state: &ModelSimState,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Result<Vec<Action>, UndecidedSuccessor>, ExpansionStop> {
-        self.enabled_actions_impl(state, None, None, SuccessorOrdering::Canonical)
+        self.enabled_actions_impl(state, None, SuccessorOrdering::Canonical, ctx)
     }
 
     #[implements("FR-187-AC-3", "FR-187-AC-7", "FR-187-AC-8", "FSpec-FR-406-AC-2")]
     fn enabled_actions_impl(
         &self,
         state: &ModelSimState,
-        cancel: Option<&filament_exact::Cancel>,
         key_policy: Option<&dyn super::key_budget::KeyPolicy>,
         successor_ordering: SuccessorOrdering,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Result<Vec<Action>, UndecidedSuccessor>, ExpansionStop> {
         // The ordinary model entry has no authenticated timed frame context.
         // TimedSystem supplies that context through actions_with_timed_context.
-        let (expansion, enabled) = match (cancel, key_policy) {
-            (Some(cancel), Some(policy)) => {
-                super::walk::expand_enabled_with_key_policy(self, state, cancel, policy)?
+        let (expansion, enabled) = match key_policy {
+            Some(policy) => {
+                super::walk::expand_enabled_with_key_policy(self, state, policy, &mut *ctx)?
             }
-            (Some(cancel), None) => super::walk::expand_enabled_with_cancel(self, state, cancel)?,
-            (None, _) => expand_enabled(self, state, None)?,
+            None => expand_enabled(self, state, None, &mut *ctx)?,
         };
         self.actions_from_expansion(
             state,
-            cancel,
             key_policy,
             successor_ordering,
             (expansion, enabled),
+            ctx,
         )
     }
 
@@ -1293,19 +1237,19 @@ impl ModelSystem<'_> {
     fn actions_from_expansion(
         &self,
         state: &ModelSimState,
-        cancel: Option<&filament_exact::Cancel>,
         key_policy: Option<&dyn super::key_budget::KeyPolicy>,
         successor_ordering: SuccessorOrdering,
         (mut expansion, enabled): (super::ModelExpansion, Vec<super::frames::EnabledVector>),
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Result<Vec<Action>, UndecidedSuccessor>, ExpansionStop> {
         let findings = std::mem::take(&mut expansion.findings);
         self.actions_from_expansion_findings(
             state,
-            cancel,
             key_policy,
             successor_ordering,
             (expansion, enabled),
             &findings,
+            ctx,
         )
     }
 
@@ -1313,17 +1257,13 @@ impl ModelSystem<'_> {
     fn actions_from_expansion_findings(
         &self,
         state: &ModelSimState,
-        cancel: Option<&filament_exact::Cancel>,
         key_policy: Option<&dyn super::key_budget::KeyPolicy>,
         successor_ordering: SuccessorOrdering,
         (expansion, enabled): (super::ModelExpansion, Vec<super::frames::EnabledVector>),
         findings: &[super::ModelFinding],
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Result<Vec<Action>, UndecidedSuccessor>, ExpansionStop> {
-        if cancel.is_some_and(|cancel| cancel.tripped().is_some()) {
-            return Err(exhausted(ExpansionLimit::EvaluationMeter(
-                filament_exact::LimitKind::WorkUnits,
-            )));
-        }
+        ctx.bounds().poll().map_err(stopped)?;
         if let Some(classified) = super::guard_stop(findings) {
             // A model expansion records no protocol finding.
             let undefined = match classified {
@@ -1413,7 +1353,12 @@ impl ModelSystem<'_> {
                     .into_iter()
                     .map(|(_, successor)| successor)
                     .collect(),
-                rewards: self.rewards_of(vector.declaring, &vector.name, &vector.args, cancel)?,
+                rewards: self.rewards_of(
+                    vector.declaring,
+                    &vector.name,
+                    &vector.args,
+                    &mut *ctx,
+                )?,
             };
             match groups.iter_mut().find(|(key, _)| *key == order) {
                 Some((_, action)) => action.draws.push(draw),
@@ -1474,22 +1419,9 @@ impl ModelSystem<'_> {
         &self,
         state: &ModelSimState,
         workload: &Workload,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Result<Vec<WeightedStep>, Unsteppable>, ExpansionStop> {
-        self.weighted_steps_impl(state, workload, None, None)
-    }
-
-    /// [`Self::weighted_steps`] with cancellable qualified reward-expression
-    /// meters, preserving the supplied token's cancellation cause.
-    ///
-    /// # Errors
-    /// The same expansion/evaluation stops as [`Self::weighted_steps`].
-    pub fn weighted_steps_with_cancel(
-        &self,
-        state: &ModelSimState,
-        workload: &Workload,
-        cancel: &filament_exact::Cancel,
-    ) -> Result<Result<Vec<WeightedStep>, Unsteppable>, ExpansionStop> {
-        self.weighted_steps_impl(state, workload, Some(cancel), None)
+        self.weighted_steps_impl(state, workload, None, ctx)
     }
 
     /// Weighted steps with cumulative admission for internal raw state keys.
@@ -1501,16 +1433,10 @@ impl ModelSystem<'_> {
         state: &ModelSimState,
         workload: &Workload,
         identity: filament_semantic_value::identity_limits::IdentityLimits,
-        budget: &mut dyn super::ModelKeyBudget,
-        cancel: &filament_exact::Cancel,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Result<Vec<WeightedStep>, Unsteppable>, super::ModelKeyExpansionError> {
-        let scope = super::key_budget::KeyScope {
-            identity,
-            budget: std::cell::RefCell::new(budget),
-            cancel,
-            refused: std::cell::RefCell::new(None),
-        };
-        scope.finish(self.weighted_steps_impl(state, workload, Some(cancel), Some(&scope)))
+        let scope = super::key_budget::KeyScope::new(identity, ctx);
+        scope.finish(self.weighted_steps_impl(state, workload, Some(&scope), ctx))
     }
 
     #[implements("FR-187-AC-3", "FSpec-FR-406-AC-2")]
@@ -1518,16 +1444,16 @@ impl ModelSystem<'_> {
         &self,
         state: &ModelSimState,
         workload: &Workload,
-        cancel: Option<&filament_exact::Cancel>,
         key_policy: Option<&dyn super::key_budget::KeyPolicy>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Result<Vec<WeightedStep>, Unsteppable>, ExpansionStop> {
         // A Markov refusal needs only its first two canonical post-state keys;
         // sorting every successor first can consume the caller's key budget.
         let actions = match self.enabled_actions_impl(
             state,
-            cancel,
             key_policy,
             SuccessorOrdering::Unordered,
+            &mut *ctx,
         )? {
             Ok(actions) => actions,
             Err(undecided) => return Ok(Err(Unsteppable::UndecidedSuccessor(undecided))),
@@ -1557,7 +1483,7 @@ impl ModelSystem<'_> {
                     };
                     let post_state_examples = match post_state_examples {
                         Some(keys) => keys,
-                        None => self.not_markov_post_keys_impl(draw, cancel, key_policy)?,
+                        None => self.not_markov_post_keys_impl(draw, key_policy, ctx)?,
                     };
                     let cause = NotMarkov {
                         state: key,
@@ -1569,7 +1495,7 @@ impl ModelSystem<'_> {
                         post_state_examples,
                     };
                     if let Some(policy) = key_policy {
-                        policy.work(1)?;
+                        policy.poll()?;
                         policy.admit(size_of::<NotMarkov>())?;
                     }
                     return Ok(Err(Unsteppable::NotMarkov(Box::new(cause))));
@@ -1635,36 +1561,38 @@ impl ModelSystem<'_> {
 
     /// Capture the first two post-state keys in canonical order with a linear
     /// scan, without ordering every successor.
-    pub(crate) fn not_markov_post_keys(&self, draw: &Draw) -> Result<Vec<StateKey>, ExpansionStop> {
-        self.not_markov_post_keys_impl(draw, None, None)
+    pub(crate) fn not_markov_post_keys(
+        &self,
+        draw: &Draw,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Vec<StateKey>, ExpansionStop> {
+        self.not_markov_post_keys_impl(draw, None, ctx)
     }
 
     #[implements("FR-187-AC-3", "FSpec-FR-406-AC-2")]
     fn not_markov_post_keys_impl(
         &self,
         draw: &Draw,
-        cancel: Option<&filament_exact::Cancel>,
         key_policy: Option<&dyn super::key_budget::KeyPolicy>,
+        ctx: &EvalContext<'_>,
     ) -> Result<Vec<StateKey>, ExpansionStop> {
         let mut keys = Vec::new();
         super::key_budget::reserve(key_policy, &mut keys, draw.successors.len().min(2))?;
         let mut examples = [None, None];
         for (_, post) in &draw.successors {
-            if cancel.is_some_and(filament_exact::Cancel::poll) {
-                return Err(exhausted(ExpansionLimit::EvaluationMeter(
-                    filament_exact::LimitKind::WorkUnits,
-                )));
-            }
+            ctx.bounds().poll().map_err(stopped)?;
             let key = match key_policy {
                 Some(policy) => policy.key(self, post.state())?,
                 None => self.canonical_state_key(post).map_err(|_| stop(BROKEN))?,
             };
-            refusal_keys::keep_first_two_in_order(&mut examples, key, |left, right| {
-                match key_policy {
+            refusal_keys::keep_first_two_in_order(
+                &mut examples,
+                key,
+                |left, right| match key_policy {
                     Some(policy) => policy.compare(left.as_bytes(), right.as_bytes()),
                     None => Ok(left.cmp(right)),
-                }
-            })?;
+                },
+            )?;
         }
         keys.extend(examples.into_iter().flatten());
         Ok(keys)
@@ -1687,6 +1615,31 @@ impl ModelSystem<'_> {
             .map(|(_, weight)| weight.clone())
             .ok_or_else(|| stop(BROKEN))
     }
+}
+
+/// The admission failure of a kernel stop that interrupted a reward
+/// evaluation: a cancellation or deadline keeps its own cause, and any other
+/// bound names the value or storage limit it reached.
+fn stop_admission_failure(stop: &filament_exact::Stop) -> AdmissionFailure {
+    use filament_exact::{CancelCause, PhysicalStop, Stop};
+    let record = match stop {
+        Stop::Cancelled {
+            cause: CancelCause::Deadline,
+        } => super::record(Code::Cancelled, "deadline", &[]),
+        Stop::Cancelled { .. } => super::record(Code::Cancelled, "cancelled", &[]),
+        Stop::ValueLimit { limit, .. } => super::record(
+            Code::ResourceExhausted,
+            "insufficient-next-charge",
+            &[("limit", limit.as_str().to_owned())],
+        ),
+        Stop::Physical(PhysicalStop::WorkspaceLimit { .. }) => super::record(
+            Code::ResourceExhausted,
+            "insufficient-next-charge",
+            &[("limit", "storage".to_owned())],
+        ),
+        Stop::Semantic(_) | Stop::Physical(_) => return super::fault("reward-evaluation"),
+    };
+    AdmissionFailure::Incomplete(Box::new(record))
 }
 
 /// The catalog code and cause of a negative reward (FR-187): a model whose

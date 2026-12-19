@@ -19,7 +19,7 @@ use filament_checked::key::DeclarationKey;
 use filament_checked::model::hyper::CheckedHyperClause;
 use filament_checked::model::temporal::{FormulaNodeId, TemporalProfile};
 use filament_eval::CallFailure;
-use filament_exact::{Meter, ObjectReference, Value};
+use filament_exact::{ObjectReference, Value};
 use fsl_package_base::CheckedPackage;
 use fsl_semantics::model::key::PopulationKey;
 use ix_trace_rs::implements;
@@ -30,6 +30,7 @@ use super::reference_bindings::{ReferenceBindings, ReferenceLiteralKey};
 use super::walk::{rows_of, stop};
 use super::ModelEvaluator;
 use super::{state_document, ClauseOutcome, ModelSimState, ModelSystem, BROKEN};
+use crate::context::EvalContext;
 use crate::hyper::{HyperLetters, HyperSlot, ParameterBinding};
 use crate::model_subject::{AtomStop, ModelInstance};
 use crate::simulation::StateKey;
@@ -46,7 +47,7 @@ type Cached = Option<(StateKey, Rc<Observed>)>;
 /// never a panic. Each component state is observed once however many atoms
 /// and instances read it: the state's key selects the last observation of the
 /// component, which is kept for the reads that follow. The observation is not
-/// charged to the engine's meter.
+/// part of the engine's evaluation.
 pub struct CheckedHyperLetters<'s, 'a> {
     package: &'s dyn ModelEvaluator,
     clause: &'s CheckedHyperClause,
@@ -162,7 +163,12 @@ impl<'s, 'a> CheckedHyperLetters<'s, 'a> {
 
     /// `state`, the state of component `component`, observed once however
     /// many reads follow.
-    fn observe(&self, component: usize, state: &ModelSimState) -> Result<Rc<Observed>, AtomStop> {
+    fn observe(
+        &self,
+        component: usize,
+        state: &ModelSimState,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Rc<Observed>, AtomStop> {
         let system = self.systems.get(component).ok_or_else(|| {
             crate::model_subject::atom_stop("hyper-letters", "a-component-has-a-system")
         })?;
@@ -184,7 +190,7 @@ impl<'s, 'a> CheckedHyperLetters<'s, 'a> {
             .model
             .observation(state.state(), state_document())
             .map_err(|_| AtomStop::Unobservable(stop(BROKEN)))?;
-        let rows = rows_of(system, state.state()).map_err(AtomStop::Unobservable)?;
+        let rows = rows_of(system, state.state(), ctx).map_err(AtomStop::Unobservable)?;
         let observed = Rc::new(Observed { observation, rows });
         *cache.borrow_mut() = Some((key, Rc::clone(&observed)));
         Ok(observed)
@@ -298,7 +304,7 @@ impl HyperLetters for CheckedHyperLetters<'_, '_> {
 
     /// # Errors
     ///
-    /// [`AtomStop::Incomplete`] when the meter runs out in the evaluation;
+    /// [`AtomStop::Stopped`] when a bound, storage or cancellation stop ends the evaluation;
     /// [`AtomStop::Refused`] when the evaluation is refused or completes no
     /// Boolean; [`AtomStop::Unobservable`] when a component state is no state
     /// of its system; and [`AtomStop::Fault`] when `atom` is no `holds` atom
@@ -310,7 +316,7 @@ impl HyperLetters for CheckedHyperLetters<'_, '_> {
         atom: FormulaNodeId,
         instance: &[ParameterBinding],
         states: &[&ModelSimState],
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<AtomReading, AtomStop> {
         if states.len() != self.systems.len() {
             return Err(crate::model_subject::atom_stop(
@@ -321,7 +327,7 @@ impl HyperLetters for CheckedHyperLetters<'_, '_> {
         let observed = states
             .iter()
             .enumerate()
-            .map(|(component, state)| self.observe(component, state))
+            .map(|(component, state)| self.observe(component, state, ctx))
             .collect::<Result<Vec<_>, _>>()?;
         let mut slots = Vec::with_capacity(self.clause.atom_slots().len());
         for (index, slot) in self.clause.atom_slots().iter().enumerate() {
@@ -362,7 +368,7 @@ impl HyperLetters for CheckedHyperLetters<'_, '_> {
                 slots,
                 &environments,
                 &reference_bindings,
-                meter,
+                ctx,
             )
             .map_err(|failure| match failure {
                 CallFailure::Fault(internal) => AtomStop::Fault(internal),
@@ -374,8 +380,8 @@ impl HyperLetters for CheckedHyperLetters<'_, '_> {
             ClauseEvaluationVerdict::Undecided(outcome) => {
                 if let Some(cause) = outcome.undefined_cause() {
                     Ok(AtomReading::Undefined(cause))
-                } else if let ClauseOutcome::Incomplete(incomplete) = outcome {
-                    Err(AtomStop::Incomplete(incomplete))
+                } else if let ClauseOutcome::KernelStopped(stop) = outcome {
+                    Err(AtomStop::Stopped(stop))
                 } else if let ClauseOutcome::FamilyIncomplete(cause) = outcome {
                     Err(AtomStop::FamilyIncomplete(cause))
                 } else {

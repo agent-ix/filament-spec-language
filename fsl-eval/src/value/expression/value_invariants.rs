@@ -5,20 +5,18 @@
 //!
 //! [`evaluate`] collects the values an admitted observation reaches, pairs
 //! each with every checked invariant that applies to its type, orders the
-//! pairs by path and clause key, and evaluates them under the one `Meter` the
-//! caller gives it. A result is the FR-107 [`Evaluation`] of the invariant.
+//! pairs by path and clause key, and evaluates them under the one execution
+//! context the caller gives it. A result is the FR-107 [`Evaluation`] of the
+//! invariant.
 
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::type_invariant::{CheckedTypeInvariant, TypeSlot};
 use filament_eval::FamilyOutcome;
-use filament_exact::{FieldValue, Incomplete, Meter, ObjectReference, Outcome, Presence, Value};
-use filament_semantic_value::catalog::InternalFault;
+use filament_exact::{FieldValue, ObjectReference, Outcome, Presence, Stop, Value};
 use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
 use filament_semantic_value::value_path::InvocationIdentity;
 use fsl_foundation::budget::OutputAdmission;
-use fsl_foundation::runtime_value_path::{
-    runtime_value_path_cmp_with_funding, RuntimeValuePathCompareFailure,
-};
+use fsl_foundation::runtime_value_path::{runtime_value_path_cmp, RuntimeValuePathCompareFailure};
 use fsl_package_base::CheckedPackage;
 use fsl_package_read::BarePackage;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
@@ -26,6 +24,8 @@ use fsl_semantics::model::observation::{
     AdmittedObservations, Observation, SelfKind, ValueInvariantObservations,
 };
 use ix_trace_rs::implements;
+
+use crate::context::EvalContext;
 
 use super::evaluate::reader_source::ReaderNode;
 use super::evaluate::{Machine, PreObservation};
@@ -67,25 +67,15 @@ pub enum ValueInvariantOutcome {
     True,
     /// Some result is false.
     False,
-    /// A charge was denied: the evaluation stopped at the invariant whose
-    /// evaluation was denied, which has no result.
-    Incomplete(Incomplete),
-}
-
-impl ValueInvariantOutcome {
-    /// The catalog code of an evaluation that stopped on a denied charge,
-    /// `resource_exhausted`/`insufficient-next-charge` (ADR-014 section 1);
-    /// `None` for an evaluation that completed.
-    #[must_use]
-    pub fn catalog_code(&self) -> Option<filament_semantic_value::catalog::CatalogCode> {
-        match self {
-            Self::Incomplete(_) => Some(filament_semantic_value::catalog::CatalogCode::new(
-                "resource_exhausted",
-                "insufficient-next-charge",
-            )),
-            Self::True | Self::False => None,
-        }
-    }
+    /// The kernel stopped the evaluation (a value limit, a storage bound or
+    /// a cancellation): it stopped at the invariant whose evaluation was
+    /// stopped, which has no result.
+    Stopped {
+        /// The kernel's stop, unchanged.
+        stop: Stop,
+        /// Where the stop happened, when the evaluation recorded it.
+        at: Option<Box<filament_eval::StopRecord>>,
+    },
 }
 
 /// FR-366: the results of `CheckedPackageEvaluation::evaluate_value_invariants` and
@@ -106,6 +96,15 @@ pub enum ValueInvariantEvaluationFailure {
     Call(CallFailure),
     /// Ordering the original typed paths could not complete under the output owner.
     PathComparison(RuntimeValuePathCompareFailure),
+    /// Walking or copying the reachable values stopped under the context's
+    /// bounds or storage, with the kernel's original stop.
+    Stopped(Stop),
+}
+
+impl From<Stop> for ValueInvariantEvaluationFailure {
+    fn from(stop: Stop) -> Self {
+        Self::Stopped(stop)
+    }
 }
 
 impl From<CallFailure> for ValueInvariantEvaluationFailure {
@@ -114,12 +113,48 @@ impl From<CallFailure> for ValueInvariantEvaluationFailure {
     }
 }
 
+/// A copy of `path` whose map keys and references are copied under the
+/// context's bounds and storage.
+fn copy_path(path: &RuntimeValuePath, ctx: &EvalContext<'_>) -> Result<RuntimeValuePath, Stop> {
+    let mut steps = Vec::with_capacity(path.steps.len());
+    for step in &path.steps {
+        steps.push(match step {
+            ValuePathStep::Field(name) => ValuePathStep::Field(name.clone()),
+            ValuePathStep::OptionValue => ValuePathStep::OptionValue,
+            ValuePathStep::Member(name) => ValuePathStep::Member(name.clone()),
+            ValuePathStep::Index(index) => ValuePathStep::Index(*index),
+            ValuePathStep::MapKey(key) => {
+                ValuePathStep::MapKey(key.checked_copy(ctx.bounds(), ctx.builder())?)
+            }
+            ValuePathStep::Reference(reference) => ValuePathStep::Reference(reference.clone()),
+        });
+    }
+    Ok(RuntimeValuePath {
+        observation: path.observation.clone(),
+        subject: path.subject.clone(),
+        steps,
+    })
+}
+
 /// One value to check, with the environment its invariants read.
 struct Pending<'a> {
     path: RuntimeValuePath,
     value: Value,
     slot: TypeSlot,
     environment: Option<&'a ObjectEnvironment>,
+}
+
+impl<'a> Pending<'a> {
+    /// A copy of this pending value, its path and value copied under the
+    /// context's bounds and storage.
+    fn checked_copy(&self, ctx: &EvalContext<'_>) -> Result<Self, Stop> {
+        Ok(Self {
+            path: copy_path(&self.path, ctx)?,
+            value: self.value.checked_copy(ctx.bounds(), ctx.builder())?,
+            slot: self.slot.clone(),
+            environment: self.environment,
+        })
+    }
 }
 
 /// A value still to be walked.
@@ -134,7 +169,8 @@ struct Walk {
 fn collect<'a>(
     types: &TypeEnvironment,
     observations: &'a AdmittedObservations,
-) -> Result<Vec<Pending<'a>>, CallFailure> {
+    ctx: &EvalContext<'_>,
+) -> Result<Vec<Pending<'a>>, ValueInvariantEvaluationFailure> {
     let mut pending = Vec::new();
     // A state machine's context has no declared object identity: its only
     // values are its contexts at the invocation's receiver binding, on the
@@ -158,7 +194,14 @@ fn collect<'a>(
                 subject: ValuePathSubject::Object(reference.clone()),
                 steps: Vec::new(),
             };
-            push_object(types, &mut pending, root, reference, &current.environment)?;
+            push_object(
+                types,
+                &mut pending,
+                root,
+                reference,
+                &current.environment,
+                ctx,
+            )?;
         }
     }
     let Some(invocation) = observations.invocation.as_ref().map(observation_identity) else {
@@ -177,16 +220,16 @@ fn collect<'a>(
         for (name, value) in &observations.parameters {
             walks.push(Walk {
                 path: binding(pre, InvocationBinding::Parameter(name.clone())),
-                value: value.clone(),
+                value: value.checked_copy(ctx.bounds(), ctx.builder())?,
             });
         }
         if let Some(result) = &observations.result {
             walks.push(Walk {
                 path: binding(post, InvocationBinding::Result),
-                value: result.clone(),
+                value: result.checked_copy(ctx.bounds(), ctx.builder())?,
             });
         }
-        walk(types, &mut pending, walks)?;
+        walk(types, &mut pending, walks, ctx)?;
     }
     if observations.self_kind == SelfKind::Context {
         for (reference, side) in [
@@ -218,7 +261,8 @@ fn collect<'a>(
 fn collect_current<'a>(
     types: &TypeEnvironment,
     current: &'a Observation,
-) -> Result<Vec<Pending<'a>>, CallFailure> {
+    ctx: &EvalContext<'_>,
+) -> Result<Vec<Pending<'a>>, ValueInvariantEvaluationFailure> {
     let mut pending = Vec::new();
     let own = observation_identity(&current.identity);
     for reference in current.environment.references() {
@@ -227,7 +271,14 @@ fn collect_current<'a>(
             subject: ValuePathSubject::Object(reference.clone()),
             steps: Vec::new(),
         };
-        push_object(types, &mut pending, root, reference, &current.environment)?;
+        push_object(
+            types,
+            &mut pending,
+            root,
+            reference,
+            &current.environment,
+            ctx,
+        )?;
     }
     Ok(pending)
 }
@@ -237,8 +288,9 @@ fn collect_current<'a>(
 fn collect_selection<'a>(
     types: &TypeEnvironment,
     observations: &'a ValueInvariantObservations,
-) -> Result<Vec<Pending<'a>>, CallFailure> {
-    let mut pending = collect_current(types, &observations.current)?;
+    ctx: &EvalContext<'_>,
+) -> Result<Vec<Pending<'a>>, ValueInvariantEvaluationFailure> {
+    let mut pending = collect_current(types, &observations.current, ctx)?;
     let (Some(pre), Some(post), Some(invocation)) = (
         observations.pre.as_ref(),
         observations.post.as_ref(),
@@ -254,21 +306,20 @@ fn collect_selection<'a>(
         },
         steps: Vec::new(),
     };
-    let mut walks = observations
-        .parameters
-        .iter()
-        .map(|(name, value)| Walk {
+    let mut walks = Vec::with_capacity(observations.parameters.len() + 1);
+    for (name, value) in &observations.parameters {
+        walks.push(Walk {
             path: binding(pre, InvocationBinding::Parameter(name.clone())),
-            value: value.clone(),
-        })
-        .collect::<Vec<_>>();
+            value: value.checked_copy(ctx.bounds(), ctx.builder())?,
+        });
+    }
     if let Some(result) = &observations.result {
         walks.push(Walk {
             path: binding(post, InvocationBinding::Result),
-            value: result.clone(),
+            value: result.checked_copy(ctx.bounds(), ctx.builder())?,
         });
     }
-    walk(types, &mut pending, walks)?;
+    walk(types, &mut pending, walks, ctx)?;
     if observations.self_kind == SelfKind::Context {
         for (reference, side) in [
             (observations.receiver_pre.as_ref(), pre),
@@ -294,9 +345,10 @@ fn push_object<'a>(
     root: RuntimeValuePath,
     reference: &ObjectReference,
     environment: &'a ObjectEnvironment,
-) -> Result<(), CallFailure> {
+    ctx: &EvalContext<'_>,
+) -> Result<(), ValueInvariantEvaluationFailure> {
     pending.push(Pending {
-        path: root.clone(),
+        path: copy_path(&root, ctx)?,
         value: Value::Reference(reference.clone()),
         slot: TypeSlot::Object(reference.object_type().clone()),
         environment: Some(environment),
@@ -322,16 +374,16 @@ fn push_object<'a>(
         let FieldValue::Present(value) = slot else {
             continue;
         };
-        let mut path = root.clone();
+        let mut path = copy_path(&root, ctx)?;
         path.steps
             .push(ValuePathStep::Member(attribute.field().name().to_owned()));
         present_payload(&mut path, attribute.field().presence());
         walks.push(Walk {
             path,
-            value: value.clone(),
+            value: value.checked_copy(ctx.bounds(), ctx.builder())?,
         });
     }
-    walk(types, pending, walks)?;
+    walk(types, pending, walks, ctx)?;
     Ok(())
 }
 
@@ -350,49 +402,52 @@ fn walk(
     types: &TypeEnvironment,
     pending: &mut Vec<Pending<'_>>,
     start: Vec<Walk>,
-) -> Result<(), CallFailure> {
+    ctx: &EvalContext<'_>,
+) -> Result<(), ValueInvariantEvaluationFailure> {
+    let (bounds, storage) = (ctx.bounds(), ctx.builder());
     let mut stack = start;
     while let Some(Walk { path, value }) = stack.pop() {
+        bounds.poll()?;
         match &value {
             Value::Composite(composite) => {
                 pending.push(Pending {
-                    path: path.clone(),
-                    value: value.clone(),
+                    path: copy_path(&path, ctx)?,
+                    value: value.checked_copy(bounds, storage)?,
                     slot: TypeSlot::Composite(composite.declaration().clone()),
                     environment: None,
                 });
                 let Some(CompositeShape::Record(fields)) = types
-                    .composite(composite.declaration().clone())
+                    .composite(composite.declaration(), bounds, storage)?
                     .map(filament_semantic_value::declaration::CompositeDeclaration::shape)
                 else {
                     continue;
                 };
                 for (field, slot) in fields.iter().zip(composite.slots()) {
                     if let FieldValue::Present(inner) = slot {
-                        let mut path = path.clone();
+                        let mut path = copy_path(&path, ctx)?;
                         path.steps
                             .push(ValuePathStep::Field(field.name().to_owned()));
                         present_payload(&mut path, field.presence());
                         stack.push(Walk {
                             path,
-                            value: inner.clone(),
+                            value: inner.checked_copy(bounds, storage)?,
                         });
                     }
                 }
             }
             Value::Option(option) => {
                 if let Some(inner) = option.payload() {
-                    let mut path = path.clone();
+                    let mut path = copy_path(&path, ctx)?;
                     path.steps.push(ValuePathStep::OptionValue);
                     stack.push(Walk {
                         path,
-                        value: inner.clone(),
+                        value: inner.checked_copy(bounds, storage)?,
                     });
                 }
             }
             Value::Collection(collection) => {
                 for (index, element) in collection.elements().iter().enumerate() {
-                    let mut path = path.clone();
+                    let mut path = copy_path(&path, ctx)?;
                     let index = u64::try_from(index).map_err(|_| {
                         filament_eval::CallFailure::Fault(crate::fault::identity(
                             "S6a",
@@ -402,7 +457,7 @@ fn walk(
                     path.steps.push(ValuePathStep::Index(index));
                     stack.push(Walk {
                         path,
-                        value: element.clone(),
+                        value: element.checked_copy(bounds, storage)?,
                     });
                 }
             }
@@ -412,7 +467,8 @@ fn walk(
                 return Err(super::unsupported_construct_failure(
                     "map",
                     filament_eval::CallAdmissionLocus::Package,
-                ));
+                )
+                .into());
             }
             Value::Reference(_)
             | Value::Boolean(_)
@@ -467,37 +523,29 @@ impl ValueInvariant for fsl_package_read::BareTypeInvariant {
 }
 
 /// FR-366: evaluate every checked type invariant of `package` over every
-/// value `observations` reach, under the one `meter`.
+/// value `observations` reach, under the one execution context.
 #[implements("FR-366-AC-4", "FSpec-FR-331-AC-87")]
 pub(super) fn evaluate(
     package: &CheckedPackage,
     observations: &AdmittedObservations,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
     owner: &mut OutputAdmission,
 ) -> Result<ValueInvariantEvaluation, ValueInvariantEvaluationFailure> {
-    evaluate_checked(
-        package,
-        collect(package.checked().scope().types(), observations)?,
-        meter,
-        owner,
-    )
+    let values = collect(package.checked().scope().types(), observations, ctx)?;
+    evaluate_checked(package, values, ctx, owner)
 }
 
 /// FR-652: evaluate the values of an admitted current snapshot using the same
-/// FR-366 ordering and meter as `evaluate`.
+/// FR-366 ordering and context as `evaluate`.
 #[implements("FSpec-FR-331-AC-87")]
 pub(crate) fn evaluate_current(
     package: &CheckedPackage,
     current: &Observation,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
     owner: &mut OutputAdmission,
 ) -> Result<ValueInvariantEvaluation, ValueInvariantEvaluationFailure> {
-    evaluate_checked(
-        package,
-        collect_current(package.checked().scope().types(), current)?,
-        meter,
-        owner,
-    )
+    let values = collect_current(package.checked().scope().types(), current, ctx)?;
+    evaluate_checked(package, values, ctx, owner)
 }
 
 /// FR-652: evaluate a no-clause current-snapshot selection, optionally
@@ -506,15 +554,11 @@ pub(crate) fn evaluate_current(
 pub(crate) fn evaluate_selection(
     package: &CheckedPackage,
     observations: &ValueInvariantObservations,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
     owner: &mut OutputAdmission,
 ) -> Result<ValueInvariantEvaluation, ValueInvariantEvaluationFailure> {
-    evaluate_checked(
-        package,
-        collect_selection(package.checked().scope().types(), observations)?,
-        meter,
-        owner,
-    )
+    let values = collect_selection(package.checked().scope().types(), observations, ctx)?;
+    evaluate_checked(package, values, ctx, owner)
 }
 
 /// FR-652, FR-940: the no-clause selection over an admitted package's own
@@ -528,11 +572,11 @@ pub(super) fn evaluate_selection_over_package(
     world: &fsl_package_read::BareWorld,
     invariants: &[fsl_package_read::BareTypeInvariant],
     observations: &ValueInvariantObservations,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
     owner: &mut OutputAdmission,
 ) -> Result<ValueInvariantEvaluation, ValueInvariantEvaluationFailure> {
-    over_package(package, world, invariants, meter, owner, |types| {
-        collect_selection(types, observations)
+    over_package(package, world, invariants, ctx, owner, |types, ctx| {
+        collect_selection(types, observations, ctx)
     })
 }
 
@@ -541,37 +585,36 @@ fn over_package<'o>(
     _package: &BarePackage<'_>,
     world: &fsl_package_read::BareWorld,
     invariants: &[fsl_package_read::BareTypeInvariant],
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
     owner: &mut OutputAdmission,
-    collect: impl FnOnce(&TypeEnvironment) -> Result<Vec<Pending<'o>>, CallFailure>,
+    collect: impl FnOnce(
+        &TypeEnvironment,
+        &EvalContext<'_>,
+    ) -> Result<Vec<Pending<'o>>, ValueInvariantEvaluationFailure>,
 ) -> Result<ValueInvariantEvaluation, ValueInvariantEvaluationFailure> {
-    let values = collect(world.types())?;
-    evaluate_values(
-        invariants,
-        values,
-        meter,
-        owner,
-        |invariant, task, meter| {
-            let bindings = if invariant.reads_self() {
-                vec![task.value.clone()]
-            } else {
-                Vec::new()
-            };
-            let empty = ObjectEnvironment::default();
-            Machine::from_bare_package(world, task.environment.unwrap_or(&empty), meter).run(
+    let values = collect(world.types(), ctx)?;
+    evaluate_values(invariants, values, ctx, owner, |invariant, task, ctx| {
+        let bindings = if invariant.reads_self() {
+            vec![task.value.checked_copy(ctx.bounds(), ctx.builder())?]
+        } else {
+            Vec::new()
+        };
+        let empty = ObjectEnvironment::default();
+        Machine::from_bare_package(world, task.environment.unwrap_or(&empty), ctx)
+            .run(
                 ReaderNode::root(invariant.projection()),
                 invariant.projection().frame_slots(),
                 bindings,
             )
-        },
-    )
+            .map_err(|fault| CallFailure::Fault(fault).into())
+    })
 }
 
 #[implements("FR-366-AC-4", "FSpec-FR-331-AC-87")]
 fn evaluate_checked(
     package: &CheckedPackage,
     values: Vec<Pending<'_>>,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
     owner: &mut OutputAdmission,
 ) -> Result<ValueInvariantEvaluation, ValueInvariantEvaluationFailure> {
     let graph = package.checked();
@@ -579,39 +622,44 @@ fn evaluate_checked(
     evaluate_values(
         graph.type_invariants(),
         values,
-        meter,
+        ctx,
         owner,
-        |invariant, task, meter| {
+        |invariant, task, ctx| {
+            let argument = task.value.checked_copy(ctx.bounds(), ctx.builder())?;
             let empty = ObjectEnvironment::default();
             Machine::with_pre(
                 graph.scope(),
                 graph,
                 Some(package.clock_declaration_table()),
                 task.environment.unwrap_or(&empty),
-                PreObservation { pre_objects: None, reads: Some(&no_reads) },
-                meter,
+                PreObservation {
+                    pre_objects: None,
+                    reads: Some(&no_reads),
+                },
+                ctx,
                 graph.dispatch_tables(),
             )
-            .run(
-                invariant.body(),
-                invariant.slots(),
-                vec![task.value.clone()],
-            )
+            .run(invariant.body(), invariant.slots(), vec![argument])
+            .map_err(|fault| CallFailure::Fault(fault).into())
         },
     )
 }
 
 /// The one walker: pair every value with each invariant that applies to its
 /// type, order the pairs by path and clause key, and run each body through
-/// `run` under the one `meter`, stopping at the first denied charge.
+/// `run` under the one context, stopping at the first kernel stop.
 /// The caller's shared output owner funds path comparisons and row movement.
 #[implements("FR-366-AC-4", "FSpec-FR-331-AC-87")]
 fn evaluate_values<I: ValueInvariant>(
     invariants: &[I],
     values: Vec<Pending<'_>>,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
     owner: &mut OutputAdmission,
-    mut run: impl FnMut(&I, &Pending<'_>, &mut Meter) -> Result<Evaluation, InternalFault>,
+    mut run: impl FnMut(
+        &I,
+        &Pending<'_>,
+        &mut EvalContext<'_>,
+    ) -> Result<Evaluation, ValueInvariantEvaluationFailure>,
 ) -> Result<ValueInvariantEvaluation, ValueInvariantEvaluationFailure> {
     let mut tasks: Vec<(&I, Pending<'_>)> = Vec::new();
     for value in values {
@@ -619,15 +667,7 @@ fn evaluate_values<I: ValueInvariant>(
             .iter()
             .filter(|candidate| candidate.applies_to(&value.slot))
         {
-            tasks.push((
-                invariant,
-                Pending {
-                    path: value.path.clone(),
-                    value: value.value.clone(),
-                    slot: value.slot.clone(),
-                    environment: value.environment,
-                },
-            ));
+            tasks.push((invariant, value.checked_copy(ctx)?));
         }
     }
     for index in 1..tasks.len() {
@@ -635,8 +675,9 @@ fn evaluate_values<I: ValueInvariant>(
         while position > 0 {
             let (left_clause, left) = &tasks[position - 1];
             let (right_clause, right) = &tasks[position];
-            let order = runtime_value_path_cmp_with_funding(&left.path, &right.path, owner)
-                .map_err(ValueInvariantEvaluationFailure::PathComparison)?;
+            let order =
+                runtime_value_path_cmp(&left.path, &right.path, ctx.bounds(), ctx.builder(), owner)
+                    .map_err(ValueInvariantEvaluationFailure::PathComparison)?;
             let order = if order.is_eq() {
                 owner.admit_work(1).map_err(|failure| {
                     ValueInvariantEvaluationFailure::PathComparison(
@@ -662,15 +703,20 @@ fn evaluate_values<I: ValueInvariant>(
     let mut results = Vec::with_capacity(tasks.len());
     let mut violated = false;
     for (invariant, task) in tasks {
-        let evaluation = run(invariant, &task, meter).map_err(CallFailure::Fault)?;
-        match &evaluation.outcome {
+        let evaluation = run(invariant, &task, ctx)?;
+        match evaluation.outcome {
             FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(holds))) => {
                 violated |= !holds;
             }
-            FamilyOutcome::Evaluated(Outcome::Incomplete(incomplete)) => {
+            FamilyOutcome::Evaluated(Outcome::Stopped(
+                stop @ (Stop::ValueLimit { .. } | Stop::Cancelled { .. } | Stop::Physical(_)),
+            )) => {
                 return Ok(ValueInvariantEvaluation {
                     results,
-                    outcome: ValueInvariantOutcome::Incomplete(incomplete.clone()),
+                    outcome: ValueInvariantOutcome::Stopped {
+                        stop,
+                        at: evaluation.stop,
+                    },
                 });
             }
             _ => {
@@ -700,7 +746,9 @@ fn evaluate_values<I: ValueInvariant>(
 #[cfg(test)]
 mod funded_order_tests {
     use super::*;
-    use filament_exact::{Integer, NodeKey, PathSegment};
+    use crate::context::{StorageLimits, StorageSettings};
+    use crate::test_support::value_limits;
+    use filament_exact::{Bounds, Cancel, Integer, NodeKey, PathSegment};
     use filament_semantic_value::value_path::{ObservationIdentity, ValuePathSubject};
     use fsl_foundation::budget::{OutputAdmissionFailure, OutputAdmissionLimits};
     use ix_trace_rs::trace;
@@ -753,20 +801,19 @@ mod funded_order_tests {
         }
     }
 
-    fn evaluation_meter() -> Meter {
-        Meter::new(filament_exact::ScalarLimits {
-            integer_bits: 10_000,
-            decimal_digits: 10_000,
-            scale_expansion: 10_000,
-            text_input_bytes: 10_000,
-            text_scalars: 10_000,
-            normalized_scalars: 10_000,
-            unit_edges: 10_000,
-            value_occurrences: 10_000,
-            work_units: 10_000,
-            result_units: 10_000,
-            projection_bytes: 0,
-        })
+    /// A route context over `bounds` with generous storage.
+    fn route(bounds: &Bounds) -> EvalContext<'_> {
+        EvalContext::route_root(
+            bounds,
+            StorageLimits {
+                pending_bytes: 1 << 20,
+                builder_bytes: 1 << 20,
+            },
+            StorageSettings {
+                builder: "storage.builder_bytes",
+                pending: "storage.pending_bytes",
+            },
+        )
     }
 
     fn completed() -> Evaluation {
@@ -774,7 +821,7 @@ mod funded_order_tests {
             outcome: FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(true))),
             location: None,
             losses: Vec::new(),
-            frame_depth: 0,
+            stop: None,
             peak_live_occurrences: 0,
         }
     }
@@ -786,14 +833,15 @@ mod funded_order_tests {
             work_units: 10_000,
             output_bytes: 10_000,
         });
-        let mut meter = evaluation_meter();
+        let bounds = Bounds::new(value_limits(), Cancel::new());
+        let mut ctx = route(&bounds);
         let result = evaluate_values(
             &[invariant()],
             [3_i64, 1, 2]
                 .into_iter()
                 .map(|key| pending(Value::Integer(Integer::from(key))))
                 .collect(),
-            &mut meter,
+            &mut ctx,
             &mut owner,
             |_, _, _| Ok(completed()),
         )
@@ -816,13 +864,14 @@ mod funded_order_tests {
             work_units: 0,
             output_bytes: 10_000,
         });
+        let bounds = Bounds::new(value_limits(), Cancel::new());
         let result = evaluate_values(
             &[invariant()],
             vec![
                 pending(Value::Boolean(true)),
                 pending(Value::Boolean(false)),
             ],
-            &mut evaluation_meter(),
+            &mut route(&bounds),
             &mut owner,
             |_, _, _| panic!("no invariant runs after ordering stops"),
         );
@@ -846,13 +895,14 @@ mod funded_order_tests {
             work_units: 10_000,
             output_bytes: 10_000,
         });
+        let bounds = Bounds::new(value_limits(), Cancel::new());
         let result = evaluate_values(
             &[invariant()],
             vec![
                 pending(Value::Boolean(true)),
                 pending(Value::Integer(Integer::one())),
             ],
-            &mut evaluation_meter(),
+            &mut route(&bounds),
             &mut owner,
             |_, _, _| panic!("no invariant runs after an incomparable key"),
         );
@@ -861,6 +911,54 @@ mod funded_order_tests {
             Err(ValueInvariantEvaluationFailure::PathComparison(
                 RuntimeValuePathCompareFailure::IncomparableMapKey
             ))
+        ));
+    }
+
+    #[test]
+    #[trace("FSpec-FR-331-AC-87")]
+    fn a_kernel_stop_ends_the_evaluation_at_the_stopped_invariant() {
+        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 10_000,
+            output_bytes: 10_000,
+        });
+        let bounds = Bounds::new(value_limits(), Cancel::new());
+        let mut ctx = route(&bounds);
+        let mut runs = 0_u8;
+        let result = evaluate_values(
+            &[invariant()],
+            [1_i64, 2]
+                .into_iter()
+                .map(|key| pending(Value::Integer(Integer::from(key))))
+                .collect(),
+            &mut ctx,
+            &mut owner,
+            |_, _, _| {
+                runs += 1;
+                if runs == 1 {
+                    return Ok(completed());
+                }
+                Ok(Evaluation {
+                    outcome: FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Cancelled {
+                        cause: filament_exact::CancelCause::Requested,
+                    })),
+                    ..completed()
+                })
+            },
+        )
+        .expect("a kernel stop is an outcome, not a failure");
+        assert_eq!(
+            result.results.len(),
+            1,
+            "the stopped invariant has no result"
+        );
+        assert!(matches!(
+            result.outcome,
+            ValueInvariantOutcome::Stopped {
+                stop: Stop::Cancelled {
+                    cause: filament_exact::CancelCause::Requested
+                },
+                at: None,
+            }
         ));
     }
 }

@@ -10,7 +10,7 @@
 
 use super::{Machine, NodeKind, NodeSource, RuntimeValuePath, ValuePathStep};
 
-impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
+impl<'a, N: NodeSource<'a>> Machine<'a, '_, '_, N> {
     pub(super) fn reads_witnessed_recursive(&self, operand: N) -> bool {
         match operand.kind() {
             NodeKind::Attribute { .. } => operand
@@ -66,8 +66,10 @@ mod tests {
     use super::super::{InvocationBinding, Trail, ValuePathSubject};
     use super::super::{Location, ObjectEnvironment};
     use super::*;
+    use crate::context::{EvalContext, StorageSettings};
     use filament_checked::node::CheckedLiteral;
-    use filament_exact::{Meter, Value, ValueType};
+    use filament_eval::StorageLimits;
+    use filament_exact::{Bounds, Cancel, Value, ValueType};
     use filament_semantic_value::location::ExpressionOwner;
     use filament_semantic_value::provenance::OccurrenceKey;
     use ix_trace_rs::trace;
@@ -162,13 +164,24 @@ mod tests {
             location: &location,
             value_type: &value_type,
         };
-        let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
+        let bounds = Bounds::new(crate::test_support::value_limits(), Cancel::new());
+        let mut ctx = EvalContext::route_root(
+            &bounds,
+            StorageLimits {
+                pending_bytes: 1 << 20,
+                builder_bytes: 1 << 20,
+            },
+            StorageSettings {
+                builder: "storage.builder_bytes",
+                pending: "storage.pending_bytes",
+            },
+        );
         let mut machine = Machine::new(
             graph.scope(),
             graph,
             None,
             &objects,
-            &mut meter,
+            &mut ctx,
             graph.dispatch_tables(),
         );
         for expected in [false, true] {
