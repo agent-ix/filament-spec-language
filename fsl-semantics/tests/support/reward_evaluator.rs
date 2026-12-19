@@ -3,7 +3,7 @@
 
 use filament_checked::model::probabilistic::CheckedReward;
 use filament_checked::CheckedGraph;
-use filament_exact::{Integer, Meter, Value};
+use filament_exact::{Bounds, Integer, StorageBudget, Value};
 use fsl_semantics::model::reward::{RewardEvaluationFailure, RewardEvaluator};
 
 pub(crate) struct ZeroRewardEvaluator;
@@ -14,7 +14,8 @@ impl RewardEvaluator for ZeroRewardEvaluator {
         _graph: &CheckedGraph,
         _reward: &CheckedReward,
         _arguments: Vec<Value>,
-        _meter: &mut Meter,
+        _bounds: &Bounds,
+        _storage: &StorageBudget,
     ) -> Result<Value, RewardEvaluationFailure> {
         Ok(Value::Integer(Integer::from(0_i64)))
     }

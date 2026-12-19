@@ -9,20 +9,24 @@
 use filament_checked::model::type_node::ScalarShape;
 use filament_exact::NodeKey;
 use filament_exact::{
-    ChargePoint, Incomplete, InjectedDenial, Integer, IntegerInterval, LimitKind, Meter, Outcome,
-    RationalDomain, Refusal, ScalarLimits, Undefined,
+    evaluate_integer_arithmetic, Bounds, Cancel, CancelCause, Integer, IntegerArithmetic,
+    IntegerInterval, LimitKind, Needed, Outcome, RationalDomain, Refusal, SemanticStop, Stop,
+    StorageBudget, StorageClass, Undefined, ValueLimits,
 };
 use filament_exact::{
-    ComparisonOperator, Decimal, DecimalType, IllTyped, IllTypedCause, Quantity, Rational,
-    RoundingMode, UnitDomain, UnitId,
+    ComparisonOperator, DecimalType, IllTyped, IllTypedCause, Quantity, Rational, RoundingMode,
+    UnitDomain, UnitId,
 };
 use filament_semantic_value::quantity::{
-    compare_quantity, convert_quantity, ConvertedValue, QuantityOperation, QuantityRefusal,
-    QuantityTarget, QuantityUnit, UnitQuantity, UnitTable,
+    Conversion, ConvertedValue, QuantityOperation, QuantityRefusal, QuantityTarget, QuantityUnit,
+    UnitQuantity, UnitTable,
 };
-use filament_semantic_value::semantic_node::{InvalidSemanticGraph, SemanticGraphCause};
+use filament_semantic_value::semantic_node::{
+    InvalidSemanticGraph, SemanticGraphCause, IDENTITY_LIMITS,
+};
 use filament_semantic_value::unit::{
-    CompoundUnitCause, Dimension, InvalidCompoundUnit, NotAUnitKey, UnitGraph,
+    CompoundUnit, CompoundUnitCause, CompoundUnitError, Dimension, InvalidCompoundUnit,
+    NotAUnitKey, UnitGraph,
 };
 use fsl_semantics::check::to_kernel_value_type;
 use fsl_semantics::value::{
@@ -33,9 +37,8 @@ use ix_trace_rs::trace;
 use num_bigint::{BigInt, BigUint};
 use num_traits::Pow;
 use serde_json::{json, Value};
-use std::num::NonZeroU64;
 
-const UNLIMITED: ScalarLimits = ScalarLimits {
+const UNLIMITED: ValueLimits = ValueLimits {
     integer_bits: u64::MAX,
     decimal_digits: u64::MAX,
     scale_expansion: u64::MAX,
@@ -44,12 +47,78 @@ const UNLIMITED: ScalarLimits = ScalarLimits {
     normalized_scalars: u64::MAX,
     unit_edges: u64::MAX,
     value_occurrences: u64::MAX,
-    work_units: u64::MAX,
-    result_units: u64::MAX,
-    projection_bytes: u64::MAX,
 };
 
-use crate::admitted_charge_points as admitted_points;
+/// Bytes the live storage owner of a test context admits.
+const STORAGE_BYTES: u64 = 1 << 30;
+
+/// The bounds and storage one kernel operation runs under.
+struct Ctx {
+    bounds: Bounds,
+    storage: StorageBudget,
+}
+
+impl Ctx {
+    fn new(limits: ValueLimits) -> Self {
+        Self::with_cancel(limits, Cancel::new())
+    }
+
+    fn with_cancel(limits: ValueLimits, cancel: Cancel) -> Self {
+        Self {
+            bounds: Bounds::new(limits, cancel),
+            storage: StorageBudget::new(StorageClass::Builder, STORAGE_BYTES),
+        }
+    }
+
+    fn bounds(&self) -> &Bounds {
+        &self.bounds
+    }
+
+    fn storage(&self) -> &StorageBudget {
+        &self.storage
+    }
+}
+
+/// `Stop::ValueLimit` for one exactly-sized denial.
+fn value_limit(limit: LimitKind, bound: u64, needed: u64) -> Stop {
+    Stop::ValueLimit {
+        limit,
+        bound,
+        needed: Needed::Exact(needed),
+    }
+}
+
+/// `filament_semantic_value::quantity::convert_quantity` under `ctx`.
+fn convert_quantity(
+    source: UnitQuantity<'_>,
+    unit: &QuantityUnit,
+    target: &QuantityTarget,
+    ctx: &Ctx,
+) -> Result<Outcome<Conversion>, IllTyped> {
+    filament_semantic_value::quantity::convert_quantity(
+        source,
+        unit,
+        target,
+        ctx.bounds(),
+        ctx.storage(),
+    )
+}
+
+/// `filament_semantic_value::quantity::compare_quantity` under `ctx`.
+fn compare_quantity(
+    operator: ComparisonOperator,
+    left: UnitQuantity<'_>,
+    right: UnitQuantity<'_>,
+    ctx: &Ctx,
+) -> Result<Outcome<bool>, IllTyped> {
+    filament_semantic_value::quantity::compare_quantity(
+        operator,
+        left,
+        right,
+        ctx.bounds(),
+        ctx.storage(),
+    )
+}
 
 /// The structural key of a dimension preimage.
 fn dimension_key(preimage: &Value) -> NodeKey {
@@ -267,6 +336,7 @@ struct Fixture {
 }
 
 fn fixture() -> Fixture {
+    let ctx = unlimited();
     let mut nodes = Nodes::default();
     let length = nodes.dimension(base_dimension("example-model", "Length"));
     let time = nodes.dimension(base_dimension("example-model", "Time"));
@@ -305,7 +375,7 @@ fn fixture() -> Fixture {
     let graph = nodes.admit().unwrap();
     Fixture {
         nodes,
-        units: UnitTable::declared(&graph),
+        units: UnitTable::declared(&graph, ctx.bounds(), ctx.storage()).unwrap(),
         graph,
         length,
         time,
@@ -320,8 +390,10 @@ fn fixture() -> Fixture {
 }
 
 impl Fixture {
-    fn unit(&self, key: NodeKey) -> QuantityUnit {
-        QuantityUnit::Declared(Box::new(self.graph.unit(key).unwrap().clone()))
+    fn unit(&self, key: NodeKey) -> &QuantityUnit {
+        self.units
+            .get(self.graph.declared_unit_id(key).unwrap())
+            .expect("a declared unit")
     }
 
     fn quantity(&self, value: Rational, key: NodeKey) -> Quantity {
@@ -339,29 +411,96 @@ fn int(value: i64) -> Integer {
 }
 
 fn ratio(numerator: i64, denominator: i64) -> Rational {
-    Rational::new(int(numerator), int(denominator)).unwrap()
+    let ctx = unlimited();
+    Rational::from_parts(
+        &int(numerator),
+        &int(denominator),
+        ctx.bounds(),
+        ctx.storage(),
+    )
+    .unwrap()
 }
 
 fn whole(value: i64) -> Rational {
-    Rational::from_integer(int(value))
+    ratio(value, 1)
 }
 
-fn evaluated(operation: QuantityOperation<'_>, meter: &mut Meter) -> Outcome<Quantity> {
-    evaluate_quantity(operation, meter).expect("well-typed operation")
+/// `base^exponent`.
+fn power(base: i64, exponent: u64) -> Integer {
+    let ctx = unlimited();
+    int(base)
+        .pow(&Integer::from(exponent), ctx.bounds(), ctx.storage())
+        .expect("the power fits")
+}
+
+/// `-value`.
+fn negated(value: &Integer) -> Integer {
+    let ctx = unlimited();
+    match evaluate_integer_arithmetic(
+        IntegerArithmetic::Negate(value),
+        None,
+        ctx.bounds(),
+        ctx.storage(),
+    ) {
+        Outcome::Completed(negated) => negated,
+        Outcome::Stopped(stop) => panic!("the negation fits: {stop:?}"),
+    }
+}
+
+/// `Integer[lower, upper]`.
+fn interval(lower: i64, upper: i64) -> IntegerInterval {
+    big_interval(int(lower), int(upper))
+}
+
+fn big_interval(lower: Integer, upper: Integer) -> IntegerInterval {
+    let ctx = unlimited();
+    IntegerInterval::construct(lower, upper, ctx.bounds(), ctx.storage())
+        .expect("an ordered interval that fits")
+}
+
+/// `Decimal[lower, upper; min_scale, max_scale; mode]`.
+fn decimal_domain(
+    lower: Integer,
+    upper: Integer,
+    min_scale: u64,
+    max_scale: u64,
+    mode: RoundingMode,
+) -> DecimalType {
+    let ctx = unlimited();
+    DecimalType::from_bounds(
+        lower,
+        upper,
+        min_scale,
+        max_scale,
+        mode,
+        ctx.bounds(),
+        ctx.storage(),
+    )
+    .expect("the type fits")
+    .expect("a well-formed decimal type")
+}
+
+fn rational_domain(numerator: IntegerInterval, denominator: IntegerInterval) -> RationalDomain {
+    let ctx = unlimited();
+    RationalDomain::construct(numerator, denominator, ctx.bounds(), ctx.storage())
+        .expect("a positive denominator domain that fits")
+}
+
+fn evaluated(operation: QuantityOperation<'_>, ctx: &Ctx) -> Outcome<Quantity> {
+    evaluate_quantity(operation, ctx).expect("well-typed operation")
 }
 
 /// `filament_semantic_value::quantity::evaluate_quantity`, whose units here are
 /// all small enough to have an id: its only refusal is ill-typed.
 fn evaluate_quantity(
     operation: QuantityOperation<'_>,
-    meter: &mut Meter,
+    ctx: &Ctx,
 ) -> Result<Outcome<Quantity>, IllTyped> {
-    filament_semantic_value::quantity::evaluate_quantity(operation, meter).map_err(|refusal| {
-        match refusal {
+    filament_semantic_value::quantity::evaluate_quantity(operation, ctx.bounds(), ctx.storage())
+        .map_err(|refusal| match refusal {
             QuantityRefusal::IllTyped(ill_typed) => ill_typed,
             QuantityRefusal::Identity(identity) => panic!("a fixture unit has an id: {identity}"),
-        }
-    })
+        })
 }
 
 fn typed<T>(cause: IllTypedCause) -> Result<T, IllTyped> {
@@ -379,18 +518,31 @@ fn converted(
     source: UnitQuantity<'_>,
     unit: &QuantityUnit,
     target: &QuantityTarget,
-    meter: &mut Meter,
-) -> Outcome<ConvertedValue> {
-    match convert_quantity(source, unit, target, meter).expect("well-typed conversion") {
-        Outcome::Completed(conversion) => Outcome::Completed(conversion.value().clone()),
-        Outcome::Undefined(reason) => Outcome::Undefined(reason),
-        Outcome::Refused(reason) => Outcome::Refused(reason),
-        Outcome::Incomplete(record) => Outcome::Incomplete(record),
+    ctx: &Ctx,
+) -> Outcome<Conversion> {
+    convert_quantity(source, unit, target, ctx).expect("well-typed conversion")
+}
+
+/// The converted value of a completed conversion, the stop otherwise.
+fn shown(outcome: &Outcome<Conversion>) -> Outcome<&ConvertedValue> {
+    match outcome {
+        Outcome::Completed(conversion) => Outcome::Completed(conversion.value()),
+        Outcome::Stopped(stop) => Outcome::Stopped(stop.clone()),
     }
 }
 
-fn unlimited() -> Meter {
-    Meter::new(UNLIMITED)
+/// The outcome of an operation that is undefined for `reason`.
+fn undefined<T>(reason: Undefined) -> Outcome<T> {
+    Outcome::Stopped(Stop::Semantic(SemanticStop::Undefined(reason)))
+}
+
+/// The outcome of an operation whose value is refused for `reason`.
+fn refused<T>(reason: Refusal) -> Outcome<T> {
+    Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(reason)))
+}
+
+fn unlimited() -> Ctx {
+    Ctx::new(UNLIMITED)
 }
 
 fn compound(terms: &[(NodeKey, &str)]) -> CompoundUnitPreimage {
@@ -404,11 +556,51 @@ fn compound(terms: &[(NodeKey, &str)]) -> CompoundUnitPreimage {
     .unwrap()
 }
 
+/// The kernel id of a unit under the default identity limits.
+trait UnitIdentity {
+    fn unit_id(&self) -> UnitId;
+}
+
+impl UnitIdentity for QuantityUnit {
+    fn unit_id(&self) -> UnitId {
+        let ctx = unlimited();
+        self.id(IDENTITY_LIMITS, ctx.bounds(), ctx.storage())
+            .expect("the fixture fits its bounds")
+            .expect("the fixture unit has an identity")
+    }
+}
+
+impl UnitIdentity for CompoundUnit {
+    fn unit_id(&self) -> UnitId {
+        let ctx = unlimited();
+        self.id(IDENTITY_LIMITS, ctx.bounds(), ctx.storage())
+            .expect("the fixture fits its bounds")
+            .expect("the fixture unit has an identity")
+    }
+}
+
+/// Compound units formed under unlimited bounds.
+trait UnlimitedGraph {
+    fn compound(&self, terms: &[(NodeKey, Integer)]) -> Result<CompoundUnit, InvalidCompoundUnit>;
+}
+
+impl UnlimitedGraph for UnitGraph {
+    fn compound(&self, terms: &[(NodeKey, Integer)]) -> Result<CompoundUnit, InvalidCompoundUnit> {
+        let ctx = unlimited();
+        match self.compound_unit(terms, ctx.bounds(), ctx.storage()) {
+            Ok(unit) => Ok(unit),
+            Err(CompoundUnitError::Invalid(invalid)) => Err(invalid),
+            Err(CompoundUnitError::Stopped(stop)) => panic!("the fixture unit stopped: {stop:?}"),
+        }
+    }
+}
+
 fn compound_unit(fixture: &Fixture, terms: &[(NodeKey, &str)]) -> QuantityUnit {
+    let ctx = unlimited();
     QuantityUnit::Compound(
         fixture
             .graph
-            .compound_unit(compound(terms).terms())
+            .compound_unit(compound(terms).terms(), ctx.bounds(), ctx.storage())
             .unwrap(),
     )
 }
@@ -445,12 +637,26 @@ fn dimension_and_unit_node_preimages_admit() {
         ("0", "1"),
     );
     let mm = nodes.unit(mm_preimage.clone());
-    let huge_scale: Integer = "340282366920938463463374607431768211457".parse().unwrap();
+    // `2^128 + 1`: wider than any 128-bit scale.
+    const HUGE_SCALE: &str = "340282366920938463463374607431768211457";
+    let huge_scale = {
+        let ctx = unlimited();
+        let (base, one) = (power(2, 128), int(1));
+        match evaluate_integer_arithmetic(
+            IntegerArithmetic::Add(&base, &one),
+            None,
+            ctx.bounds(),
+            ctx.storage(),
+        ) {
+            Outcome::Completed(sum) => sum,
+            Outcome::Stopped(stop) => panic!("the scale fits: {stop:?}"),
+        }
+    };
     let huge_preimage = unit_json(
         "huge_exact_scale",
         length.clone(),
         Some(metre.clone()),
-        (&huge_scale.to_string(), "1"),
+        (HUGE_SCALE, "1"),
         ("0", "1"),
     );
     let huge = nodes.unit(huge_preimage.clone());
@@ -465,11 +671,8 @@ fn dimension_and_unit_node_preimages_admit() {
 
     let graph = nodes.admit().unwrap();
     let velocity_node = graph.dimension(velocity).unwrap();
-    let terms: Vec<_> = velocity_node
-        .exponents()
-        .map(|(base, exponent)| (base, exponent.clone()))
-        .collect();
-    assert_eq!(terms, [(length, int(1)), (time, int(-1))]);
+    let terms: Vec<_> = velocity_node.exponents().collect();
+    assert_eq!(terms, [(length, &int(1)), (time, &int(-1))]);
 
     let mm_node = graph.unit(mm).unwrap();
     assert_eq!(mm_node.root(), metre);
@@ -477,10 +680,10 @@ fn dimension_and_unit_node_preimages_admit() {
     assert_eq!(mm_node.canonical().scale(), &ratio(1, 1000));
     assert!(!mm_node.is_affine());
     let huge_node = graph.unit(huge).unwrap();
-    assert_eq!(
-        huge_node.canonical().scale(),
-        &Rational::from_integer(huge_scale)
-    );
+    assert_eq!(huge_node.canonical().scale(), &{
+        let ctx = unlimited();
+        Rational::from_parts(&huge_scale, &int(1), ctx.bounds(), ctx.storage()).unwrap()
+    });
     let celsius_node = graph.unit(celsius).unwrap();
     assert!(celsius_node.is_affine());
     assert_eq!(celsius_node.root(), kelvin);
@@ -727,19 +930,19 @@ fn compound_unit_preimages_identify_by_terms_and_mutations_refuse() {
         (per_time_preimage.clone(), false),
     ] {
         let parsed = CompoundUnitPreimage::from_json(preimage).unwrap();
-        let unit = graph.compound_unit(parsed.terms()).unwrap();
-        assert_eq!(parsed.id(), unit.id().ok());
-        assert_eq!(unit.id().unwrap().domain(), UnitDomain::Compound);
+        let unit = graph.compound(parsed.terms()).unwrap();
+        assert_eq!(parsed.id(), Some(unit.unit_id()));
+        assert_eq!(unit.unit_id().domain(), UnitDomain::Compound);
         assert_eq!(unit.dimension().is_dimensionless(), is_dimensionless);
     }
     assert_eq!(
-        graph.compound_unit(compound(&[(metre.clone(), "0")]).terms()),
+        graph.compound(compound(&[(metre.clone(), "0")]).terms()),
         Err(InvalidCompoundUnit {
             cause: CompoundUnitCause::ZeroExponent
         })
     );
     assert_eq!(
-        graph.compound_unit(compound(&[(metre.clone(), "1"), (metre.clone(), "1")]).terms()),
+        graph.compound(compound(&[(metre.clone(), "1"), (metre.clone(), "1")]).terms()),
         Err(InvalidCompoundUnit {
             cause: CompoundUnitCause::DuplicateTerm
         })
@@ -751,7 +954,7 @@ fn compound_unit_preimages_identify_by_terms_and_mutations_refuse() {
         (metre, second)
     };
     assert_eq!(
-        graph.compound_unit(compound(&[(first, "1"), (second_term, "1")]).terms()),
+        graph.compound(compound(&[(first, "1"), (second_term, "1")]).terms()),
         Err(InvalidCompoundUnit {
             cause: CompoundUnitCause::UnsortedTerms
         })
@@ -759,7 +962,7 @@ fn compound_unit_preimages_identify_by_terms_and_mutations_refuse() {
 
     // A term must name an admitted canonical root unit.
     assert_eq!(
-        graph.compound_unit(compound(&[(cm, "1")]).terms()),
+        graph.compound(compound(&[(cm, "1")]).terms()),
         Err(InvalidCompoundUnit {
             cause: CompoundUnitCause::NotRootUnit
         })
@@ -772,7 +975,7 @@ fn compound_unit_preimages_identify_by_terms_and_mutations_refuse() {
     )
     .unwrap();
     assert_eq!(
-        graph.compound_unit(compound(&[(not_in_graph, "1")]).terms()),
+        graph.compound(compound(&[(not_in_graph, "1")]).terms()),
         Err(InvalidCompoundUnit {
             cause: CompoundUnitCause::NotRootUnit
         })
@@ -862,7 +1065,7 @@ fn published_compound_unit_vectors_admit_and_each_mutation_is_refused_by_its_nam
             "semantic" => {
                 let preimage = CompoundUnitPreimage::from_json(mutated)
                     .unwrap_or_else(|refusal| panic!("{name} is schema-valid: {refusal:?}"));
-                let cause = graph.compound_unit(preimage.terms()).expect_err(name).cause;
+                let cause = graph.compound(preimage.terms()).expect_err(name).cause;
                 let expected = match name {
                     "zero-exponent" => CompoundUnitCause::ZeroExponent,
                     "duplicate-term" => CompoundUnitCause::DuplicateTerm,
@@ -903,10 +1106,9 @@ fn tc_411_unit_ids_are_declared_node_keys_or_compound_digests() {
     let metre = graph.declared_unit_id(m.clone()).unwrap();
     let kilometre = graph.declared_unit_id(km).unwrap();
     let compound_metre = graph
-        .compound_unit(compound(&[(m.clone(), "1")]).terms())
+        .compound(compound(&[(m.clone(), "1")]).terms())
         .unwrap()
-        .id()
-        .unwrap();
+        .unit_id();
     for (a, b) in [
         (metre.clone(), kilometre.clone()),
         (metre.clone(), compound_metre.clone()),
@@ -918,11 +1120,12 @@ fn tc_411_unit_ids_are_declared_node_keys_or_compound_digests() {
     assert_eq!(metre.declared_key(), Some(&m));
     assert_eq!(compound_metre.domain(), UnitDomain::Compound);
     // `m` and `m^1` share a root and a dimension, and still differ as units.
-    let table = UnitTable::declared(&graph);
+    let ctx = unlimited();
+    let table = UnitTable::declared(&graph, ctx.bounds(), ctx.storage()).unwrap();
     assert_eq!(
         table.get(metre.clone()).unwrap().dimension(),
         graph
-            .compound_unit(compound(&[(m.clone(), "1")]).terms())
+            .compound(compound(&[(m.clone(), "1")]).terms())
             .unwrap()
             .dimension()
     );
@@ -951,12 +1154,12 @@ fn tc_411_unit_ids_are_declared_node_keys_or_compound_digests() {
 fn u01_exact_conversion_then_arithmetic() {
     let f = fixture();
     let source = f.quantity(whole(250), f.cm.clone());
-    let mut meter = unlimited();
+    let ctx = unlimited();
     let Outcome::Completed(conversion) = convert_quantity(
         f.at(&source),
-        &f.unit(f.m.clone()),
+        f.unit(f.m.clone()),
         &QuantityTarget::Exact,
-        &mut meter,
+        &ctx,
     )
     .expect("well-typed conversion") else {
         panic!("conversion did not complete");
@@ -964,29 +1167,23 @@ fn u01_exact_conversion_then_arithmetic() {
     assert_eq!(conversion.source(), &source);
     assert_eq!(conversion.canonical(), &ratio(5, 2));
     assert_eq!(conversion.value(), &ConvertedValue::Exact(ratio(5, 2)));
-    assert_eq!(conversion.unit(), &f.unit(f.m.clone()));
+    assert_eq!(conversion.unit(), f.unit(f.m.clone()));
     let sum = exact(evaluated(
         QuantityOperation::Add(
             f.at(&f.quantity(ratio(5, 2), f.m.clone())),
             f.at(&f.quantity(whole(1), f.m.clone())),
         ),
-        &mut unlimited(),
+        &unlimited(),
     ));
     assert_eq!(sum.magnitude(), &ratio(7, 2));
-    assert_eq!(*sum.unit(), f.unit(f.m.clone()).id().unwrap());
-    let dimension: Vec<_> = f
-        .at(&sum)
-        .unit()
-        .dimension()
-        .exponents()
-        .map(|(key, exponent)| (key, exponent.clone()))
-        .collect();
-    assert_eq!(dimension, [(f.length.clone(), int(1))]);
+    assert_eq!(*sum.unit(), f.unit(f.m.clone()).unit_id());
+    let dimension: Vec<_> = f.at(&sum).unit().dimension().exponents().collect();
+    assert_eq!(dimension, [(f.length.clone(), &int(1))]);
     // Conversion never occurs implicitly.
     assert_eq!(
         evaluate_quantity(
             QuantityOperation::Add(f.at(&source), f.at(&f.quantity(whole(1), f.m.clone()))),
-            &mut unlimited()
+            &unlimited()
         ),
         typed(IllTypedCause::DistinctUnits)
     );
@@ -998,13 +1195,18 @@ fn u02_dimension_maps_normalize() {
     let f = fixture();
     let length = f.graph.dimension(f.length).unwrap();
     let time = f.graph.dimension(f.time).unwrap();
-    assert_eq!(&length.multiply(time).divide(time), length);
-    let squared = length.multiply(length);
-    assert_eq!(&squared.divide(length), length);
-    assert_eq!(length.power(&int(0)), Dimension::dimensionless());
-    assert!(length.power(&int(0)).is_dimensionless());
-    assert_eq!(length.divide(length).exponents().count(), 0);
-    assert_eq!(length.multiply(time).exponents().count(), 2);
+    let ctx = unlimited();
+    let (bounds, storage) = (ctx.bounds(), ctx.storage());
+    let product = length.multiply(time, bounds, storage).unwrap();
+    assert_eq!(&product.divide(time, bounds, storage).unwrap(), length);
+    let squared = length.multiply(length, bounds, storage).unwrap();
+    assert_eq!(&squared.divide(length, bounds, storage).unwrap(), length);
+    let zeroth = length.power(&int(0), bounds, storage).unwrap();
+    assert_eq!(zeroth, Dimension::dimensionless());
+    assert!(zeroth.is_dimensionless());
+    let quotient = length.divide(length, bounds, storage).unwrap();
+    assert_eq!(quotient.exponents().count(), 0);
+    assert_eq!(product.exponents().count(), 2);
 }
 
 /// FSpec FR-142-AC-2 and AC-4 (TC-187 U02): equal normalized base maps do
@@ -1033,7 +1235,12 @@ fn a_normalized_derived_dimension_keeps_its_declared_conversion_boundary() {
     let fixture = fixture();
     let length = fixture.graph.dimension(fixture.length).unwrap();
     let time = fixture.graph.dimension(fixture.time).unwrap();
-    let derived = length.multiply(time).divide(time);
+    let ctx = unlimited();
+    let derived = length
+        .multiply(time, ctx.bounds(), ctx.storage())
+        .unwrap()
+        .divide(time, ctx.bounds(), ctx.storage())
+        .unwrap();
     assert_eq!(
         derived.exponents().collect::<Vec<_>>(),
         length.exponents().collect::<Vec<_>>(),
@@ -1053,19 +1260,18 @@ fn u03_incompatible_dimensions_refuse_before_arithmetic() {
         QuantityOperation::Add(f.at(&metre), f.at(&second)),
         QuantityOperation::Subtract(f.at(&metre), f.at(&second)),
     ] {
-        let mut meter = unlimited();
+        let meter = unlimited();
         assert_eq!(
-            evaluate_quantity(operation, &mut meter),
+            evaluate_quantity(operation, &meter),
             typed(IllTypedCause::IncompatibleDimensions)
         );
-        assert!(admitted_points(&meter).as_slice().is_empty());
     }
     assert_eq!(
         convert_quantity(
             f.at(&metre),
             &f.unit(f.s.clone()),
             &QuantityTarget::Exact,
-            &mut unlimited()
+            &unlimited()
         ),
         typed(IllTypedCause::IncompatibleDimensions)
     );
@@ -1080,7 +1286,7 @@ fn u04_affine_conversions_compose_through_the_root() {
             f.at(&f.quantity(value, unit)),
             &f.unit(f.kelvin.clone()),
             &QuantityTarget::Exact,
-            &mut unlimited(),
+            &unlimited(),
         )
         .expect("well-typed conversion") else {
             panic!("conversion did not complete");
@@ -1094,7 +1300,7 @@ fn u04_affine_conversions_compose_through_the_root() {
             f.at(&f.quantity(whole(0), f.deg_c.clone())),
             &f.unit(f.deg_f.clone()),
             &QuantityTarget::Exact,
-            &mut unlimited()
+            &unlimited()
         ),
         Outcome::Completed(ConvertedValue::Exact(whole(32)))
     );
@@ -1118,13 +1324,12 @@ fn u05_affine_arithmetic_refuses() {
             QuantityOperation::Divide(f.at(&point), f.at(&point)),
             QuantityOperation::Power(f.at(&point), &two),
         ] {
-            let mut meter = unlimited();
+            let meter = unlimited();
             assert_eq!(
-                evaluate_quantity(operation, &mut meter),
+                evaluate_quantity(operation, &meter),
                 typed(IllTypedCause::AffineUnitArithmetic),
                 "{operation:?}"
             );
-            assert!(admitted_points(&meter).as_slice().is_empty());
         }
     }
 }
@@ -1150,7 +1355,7 @@ fn u06_zero_scale_refuses_admission() {
 }
 
 fn decimal_type(lower: i64, upper: i64, scale: u64, mode: RoundingMode) -> QuantityTarget {
-    QuantityTarget::Decimal(DecimalType::new(int(lower), int(upper), scale, scale, mode).unwrap())
+    QuantityTarget::Decimal(decimal_domain(int(lower), int(upper), scale, scale, mode))
 }
 
 #[trace("FSpec-TC-187", "FSpec-FR-142-AC-3")]
@@ -1158,22 +1363,23 @@ fn decimal_type(lower: i64, upper: i64, scale: u64, mode: RoundingMode) -> Quant
 fn u07_lossy_decimal_conversion_reports_or_refuses() {
     let f = fixture();
     let inch = f.quantity(whole(1), f.inch.clone());
-    let mut meter = unlimited();
+    let ctx = unlimited();
     assert!(matches!(
         converted(
             f.at(&inch),
-            &f.unit(f.m.clone()),
+            f.unit(f.m.clone()),
             &decimal_type(-1000, 1000, 2, RoundingMode::Exact),
-            &mut meter
+            &ctx
         ),
-        Outcome::Refused(Refusal::InexactDecimal { .. })
+        Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+            Refusal::InexactDecimal { .. }
+        )))
     ));
-    assert_eq!(meter.consumed(LimitKind::ResultUnits), 0);
     let Outcome::Completed(conversion) = convert_quantity(
         f.at(&inch),
         &f.unit(f.m.clone()),
         &decimal_type(-1000, 1000, 2, RoundingMode::NearestEven),
-        &mut unlimited(),
+        &unlimited(),
     )
     .expect("well-typed conversion") else {
         panic!("conversion did not complete");
@@ -1186,8 +1392,11 @@ fn u07_lossy_decimal_conversion_reports_or_refuses() {
     assert_eq!(result.value().representation().scale(), 2);
     let loss = result.loss().unwrap();
     assert_eq!(
-        (loss.exact_numerator().clone(), loss.exact_denominator()),
-        (int(127), int(5000))
+        (
+            loss.exact_numerator(),
+            &loss.exact_denominator(ctx.bounds(), ctx.storage()).unwrap()
+        ),
+        (&int(127), &int(5000))
     );
     assert_eq!(
         (
@@ -1205,41 +1414,36 @@ fn u08_target_domain_endpoints_admit_and_one_over_refuses() {
     let f = fixture();
     let target = decimal_type(-2, 2, 0, RoundingMode::Exact);
     for value in [-2, 2] {
-        assert_eq!(value_of_decimal(&f, value, &target), value);
+        assert_decimal_value(&f, value, &target);
     }
     for value in [-3, 3] {
-        let mut meter = unlimited();
+        let ctx = unlimited();
         assert!(matches!(
             converted(
                 f.at(&f.quantity(whole(value), f.m.clone())),
-                &f.unit(f.m.clone()),
+                f.unit(f.m.clone()),
                 &target,
-                &mut meter
+                &ctx
             ),
-            Outcome::Refused(Refusal::DecimalOutOfDomain { .. })
+            Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+                Refusal::DecimalOutOfDomain { .. }
+            )))
         ));
-        assert_eq!(meter.consumed(LimitKind::ResultUnits), 0);
-        assert!(!admitted_points(&meter).contains(&ChargePoint::UnitResultRetain));
     }
 }
 
-fn value_of(value: &Decimal) -> i64 {
-    value
-        .representation()
-        .coefficient()
-        .to_string()
-        .parse()
-        .unwrap()
-}
-
-fn value_of_decimal(f: &Fixture, value: i64, target: &QuantityTarget) -> i64 {
-    match converted(
+/// Asserts `value` converts to a decimal of `target` whose coefficient is `value`.
+fn assert_decimal_value(f: &Fixture, value: i64, target: &QuantityTarget) {
+    let outcome = converted(
         f.at(&f.quantity(whole(value), f.m.clone())),
-        &f.unit(f.m.clone()),
+        f.unit(f.m.clone()),
         target,
-        &mut unlimited(),
-    ) {
-        Outcome::Completed(ConvertedValue::Decimal(result)) => value_of(result.value()),
+        &unlimited(),
+    );
+    match shown(&outcome) {
+        Outcome::Completed(ConvertedValue::Decimal(result)) => {
+            assert_eq!(result.value().representation().coefficient(), &int(value));
+        }
         other => panic!("expected a decimal, got {other:?}"),
     }
 }
@@ -1260,168 +1464,128 @@ fn u09_u09b_identity_is_the_node_key_not_the_shape() {
     ));
     let graph = nodes.admit().unwrap();
     assert_ne!(other_length, f.length);
-    let units = UnitTable::declared(&graph);
+    let ctx = unlimited();
+    let units = UnitTable::declared(&graph, ctx.bounds(), ctx.storage()).unwrap();
     let at = |quantity| units.resolve(quantity).expect("a declared unit");
-    let declared = |key| QuantityUnit::Declared(Box::new(graph.unit(key).unwrap().clone()));
-    let metre = Quantity::new(whole(1), declared(f.m.clone()).id().unwrap());
-    let other = Quantity::new(whole(1), declared(other_metre).id().unwrap());
+    let declared = |key| {
+        units
+            .get(graph.declared_unit_id(key).unwrap())
+            .expect("a declared unit")
+    };
+    let metre = Quantity::new(whole(1), declared(f.m.clone()).unit_id());
+    let other = Quantity::new(whole(1), declared(other_metre).unit_id());
     assert_eq!(
-        evaluate_quantity(
-            QuantityOperation::Add(at(&metre), at(&other)),
-            &mut unlimited()
-        ),
+        evaluate_quantity(QuantityOperation::Add(at(&metre), at(&other)), &unlimited()),
         typed(IllTypedCause::IncompatibleDimensions)
     );
     assert_eq!(
         convert_quantity(
             at(&other),
-            &declared(f.m.clone()),
+            declared(f.m.clone()),
             &QuantityTarget::Exact,
-            &mut unlimited()
+            &unlimited()
         ),
         typed(IllTypedCause::IncompatibleDimensions)
     );
 
-    let aliased = Quantity::new(whole(7), declared(alias.clone()).id().unwrap());
+    let aliased = Quantity::new(whole(7), declared(alias.clone()).unit_id());
     assert_eq!(
-        converted(
+        shown(&converted(
             at(&aliased),
-            &declared(f.m.clone()),
+            declared(f.m.clone()),
             &QuantityTarget::Exact,
-            &mut unlimited()
-        ),
-        Outcome::Completed(ConvertedValue::Exact(whole(7)))
+            &unlimited()
+        )),
+        Outcome::Completed(&ConvertedValue::Exact(whole(7)))
     );
     assert_ne!(declared(alias), declared(f.m));
     assert_eq!(
         evaluate_quantity(
             QuantityOperation::Add(at(&aliased), at(&metre)),
-            &mut unlimited()
+            &unlimited()
         ),
         typed(IllTypedCause::DistinctUnits)
     );
 }
 
-const U10: ScalarLimits = ScalarLimits {
-    integer_bits: 8,
-    decimal_digits: 0,
-    scale_expansion: 0,
-    text_input_bytes: 0,
-    text_scalars: 0,
-    normalized_scalars: 0,
-    unit_edges: 1,
-    value_occurrences: 1,
-    work_units: 6,
-    result_units: 1,
-    projection_bytes: 1,
-};
+/// The stop of a conversion that exceeded `bound` of `limit`, whatever it needed.
+fn denied_by(outcome: &Outcome<Conversion>, limit: LimitKind, bound: u64) -> bool {
+    matches!(
+        outcome,
+        Outcome::Stopped(Stop::ValueLimit { limit: denied, bound: set, .. })
+            if *denied == limit && *set == bound
+    )
+}
 
 #[trace("FSpec-TC-187", "FSpec-FR-142-AC-7")]
 #[test]
-fn u10_exact_bound_accounting_and_named_denials() {
+fn u10_value_limits_name_the_denied_dimension() {
     let f = fixture();
     let source = f.quantity(whole(100), f.cm.clone());
-    let run = |meter: &mut Meter| {
+    let run = |limits: ValueLimits| {
         converted(
             f.at(&source),
-            &f.unit(f.m.clone()),
+            f.unit(f.m.clone()),
             &QuantityTarget::Exact,
-            meter,
+            &Ctx::new(limits),
         )
     };
-    let mut meter = Meter::new(U10);
+    let one_edge = ValueLimits {
+        unit_edges: 1,
+        ..UNLIMITED
+    };
     assert_eq!(
-        run(&mut meter),
-        Outcome::Completed(ConvertedValue::Exact(whole(1)))
+        shown(&run(one_edge)),
+        Outcome::Completed(&ConvertedValue::Exact(whole(1)))
     );
-    let charges = [
-        ChargePoint::UnitIdentityRead,
-        ChargePoint::UnitEdge,
-        ChargePoint::UnitRationalArithmetic,
-        ChargePoint::UnitRationalArithmetic,
-        ChargePoint::UnitTargetDomain,
-        ChargePoint::UnitResultRetain,
-    ];
-    assert_eq!(admitted_points(&meter).as_slice(), charges);
-    let consumed: Vec<_> = LimitKind::ALL.map(|kind| meter.consumed(kind)).to_vec();
-    // `max(bits(100) + bits(1), bits(1) + bits(100)) = 8` at the multiply event.
-    assert_eq!(consumed, [8, 0, 0, 0, 0, 0, 1, 1, 6, 1, 0]);
+    assert_eq!(
+        run(ValueLimits {
+            unit_edges: 0,
+            ..UNLIMITED
+        }),
+        Outcome::Stopped(value_limit(LimitKind::UnitEdges, 0, 1))
+    );
+    assert!(denied_by(
+        &run(ValueLimits {
+            integer_bits: 6,
+            ..UNLIMITED
+        }),
+        LimitKind::IntegerBits,
+        6
+    ));
+    assert!(denied_by(
+        &run(ValueLimits {
+            value_occurrences: 0,
+            ..UNLIMITED
+        }),
+        LimitKind::ValueOccurrences,
+        0
+    ));
+}
 
+#[trace("FSpec-TC-187", "FSpec-FR-142-AC-7")]
+#[test]
+fn a_cancelled_context_stops_conversion_and_arithmetic() {
+    let f = fixture();
+    let source = f.quantity(whole(100), f.cm.clone());
+    let cancel = Cancel::new();
+    cancel.cancel(CancelCause::Requested);
+    let ctx = Ctx::with_cancel(UNLIMITED, cancel);
+    let stopped = Stop::Cancelled {
+        cause: CancelCause::Requested,
+    };
     assert_eq!(
-        run(&mut Meter::new(ScalarLimits {
-            work_units: 5,
-            ..U10
-        })),
-        Outcome::Incomplete(Incomplete {
-            limit_kind: LimitKind::WorkUnits,
-            limit: 5,
-            consumed: 5,
-            next_charge: int(1),
-            charge_point: ChargePoint::UnitResultRetain,
-        })
-    );
-    for (limit_kind, limit, next, point) in [
-        (LimitKind::IntegerBits, 6, 7, ChargePoint::UnitIdentityRead),
-        (LimitKind::UnitEdges, 0, 1, ChargePoint::UnitEdge),
-        (
-            LimitKind::ValueOccurrences,
-            0,
-            1,
-            ChargePoint::UnitIdentityRead,
+        converted(
+            f.at(&source),
+            f.unit(f.m.clone()),
+            &QuantityTarget::Exact,
+            &ctx
         ),
-        (LimitKind::ResultUnits, 0, 1, ChargePoint::UnitResultRetain),
-    ] {
-        let mut limits = U10;
-        match limit_kind {
-            LimitKind::IntegerBits => limits.integer_bits = limit,
-            LimitKind::UnitEdges => limits.unit_edges = limit,
-            LimitKind::ValueOccurrences => limits.value_occurrences = limit,
-            _ => limits.result_units = limit,
-        }
-        assert_eq!(
-            run(&mut Meter::new(limits)),
-            Outcome::Incomplete(Incomplete {
-                limit_kind,
-                limit,
-                consumed: 0,
-                next_charge: int(next),
-                charge_point: point,
-            })
-        );
-    }
-
-    let mut occurrences: Vec<(ChargePoint, u64)> = Vec::new();
-    for (work, point) in (0_u64..).zip(charges) {
-        let occurrence = match occurrences.iter_mut().find(|(seen, _)| *seen == point) {
-            Some((_, count)) => {
-                *count += 1;
-                *count
-            }
-            None => {
-                occurrences.push((point, 1));
-                1
-            }
-        };
-        let mut denied = Meter::new(U10).with_injected_denial(InjectedDenial {
-            point,
-            occurrence: NonZeroU64::new(occurrence).expect("nonzero occurrence"),
-        });
-        assert_eq!(
-            run(&mut denied),
-            Outcome::Incomplete(Incomplete {
-                limit_kind: LimitKind::WorkUnits,
-                limit: work,
-                consumed: work,
-                next_charge: int(1),
-                charge_point: point,
-            })
-        );
-        assert_eq!(denied.consumed(LimitKind::ResultUnits), 0);
-    }
-    // An independently metered sibling is unaffected.
+        Outcome::Stopped(stopped.clone())
+    );
     assert_eq!(
-        run(&mut Meter::new(U10)),
-        Outcome::Completed(ConvertedValue::Exact(whole(1)))
+        evaluated(QuantityOperation::Add(f.at(&source), f.at(&source)), &ctx),
+        Outcome::Stopped(stopped)
     );
 }
 
@@ -1519,15 +1683,15 @@ fn u12_multiplication_division_and_power_use_compound_units() {
         ),
     ];
     for (operation, value, unit) in cases {
-        let result = exact(evaluated(operation, &mut unlimited()));
+        let result = exact(evaluated(operation, &unlimited()));
         assert_eq!(result.magnitude(), &whole(value), "{operation:?}");
-        assert_eq!(*result.unit(), unit.id().unwrap(), "{operation:?}");
+        assert_eq!(*result.unit(), unit.unit_id(), "{operation:?}");
     }
     // The evaluator's own compound-unit identity is the compound identity of
     // the same terms.
     let per_second = exact(evaluated(
         QuantityOperation::Divide(f.at(&six_m), f.at(&two_s)),
-        &mut unlimited(),
+        &unlimited(),
     ))
     .unit()
     .clone();
@@ -1543,7 +1707,7 @@ fn u12_multiplication_division_and_power_use_compound_units() {
     );
     let dimensionless = exact(evaluated(
         QuantityOperation::Divide(f.at(&five_m), f.at(&five_m)),
-        &mut unlimited(),
+        &unlimited(),
     ))
     .unit()
     .clone();
@@ -1557,95 +1721,105 @@ fn u12_multiplication_division_and_power_use_compound_units() {
     assert!(compound_unit(&f, &[]).dimension().is_dimensionless());
 
     // A non-root operand converts to its root first: `150 cm * 2 s = 3 m*s`.
-    let mut meter = unlimited();
+    let meter = unlimited();
     let product = exact(evaluated(
         QuantityOperation::Multiply(f.at(&f.quantity(whole(150), f.cm.clone())), f.at(&two_s)),
-        &mut meter,
+        &meter,
     ));
     assert_eq!(product.magnitude(), &whole(3));
     let metre_second = compound_unit(&f, &[(f.m.clone(), "1"), (f.s.clone(), "1")]);
-    assert_eq!(*product.unit(), metre_second.id().unwrap());
-    assert_eq!(meter.consumed(LimitKind::UnitEdges), 1);
+    assert_eq!(*product.unit(), metre_second.unit_id());
     // A compound operand reads its unit from a table that holds it.
-    let mut units = f.units.clone();
-    units.insert(metre_second).unwrap();
+    let ctx = unlimited();
+    let mut units = UnitTable::declared(&f.graph, ctx.bounds(), ctx.storage()).unwrap();
+    units
+        .insert(metre_second, ctx.bounds(), ctx.storage())
+        .unwrap()
+        .unwrap();
     let metre = compound_unit(&f, &[(f.m.clone(), "1")]);
-    units.insert(metre.clone()).unwrap();
+    units
+        .insert(
+            compound_unit(&f, &[(f.m.clone(), "1")]),
+            ctx.bounds(),
+            ctx.storage(),
+        )
+        .unwrap()
+        .unwrap();
     // Multiplication and division are inverse on normalized units.
     let back = exact(evaluated(
         QuantityOperation::Divide(units.resolve(&product).unwrap(), f.at(&two_s)),
-        &mut unlimited(),
+        &unlimited(),
     ));
     assert_eq!(back.magnitude(), &ratio(3, 2));
-    assert_eq!(*back.unit(), metre.id().unwrap());
+    assert_eq!(*back.unit(), metre.unit_id());
     assert_eq!(metre.dimension(), f.unit(f.m.clone()).dimension());
     assert_eq!(
-        converted(
+        shown(&converted(
             units.resolve(&back).unwrap(),
-            &f.unit(f.cm.clone()),
+            f.unit(f.cm.clone()),
             &QuantityTarget::Exact,
-            &mut unlimited()
-        ),
-        Outcome::Completed(ConvertedValue::Exact(whole(150)))
+            &unlimited()
+        )),
+        Outcome::Completed(&ConvertedValue::Exact(whole(150)))
     );
     // Division by a zero quantity is undefined.
     assert_eq!(
         evaluated(
             QuantityOperation::Divide(f.at(&two_m), f.at(&q(0, f.s.clone()))),
-            &mut unlimited()
+            &unlimited()
         ),
-        Outcome::Undefined(Undefined::DivisionByZero)
+        Outcome::Stopped(Stop::Semantic(SemanticStop::Undefined(
+            Undefined::DivisionByZero
+        )))
     );
     assert_eq!(
         evaluated(
             QuantityOperation::Power(f.at(&q(0, f.m.clone())), &int(-1)),
-            &mut unlimited()
+            &unlimited()
         ),
-        Outcome::Undefined(Undefined::DivisionByZero)
+        Outcome::Stopped(Stop::Semantic(SemanticStop::Undefined(
+            Undefined::DivisionByZero
+        )))
     );
 }
 
 #[trace("FSpec-TC-187", "FSpec-FR-142-AC-7")]
 #[test]
-fn u13_huge_power_is_incomplete_before_computing() {
+fn u13_huge_power_is_denied_before_computing() {
     let f = fixture();
-    let limits = ScalarLimits {
-        integer_bits: 64,
-        decimal_digits: 0,
-        scale_expansion: 0,
-        text_input_bytes: 0,
-        text_scalars: 0,
-        normalized_scalars: 0,
-        unit_edges: 0,
-        value_occurrences: 1,
-        work_units: 5,
-        result_units: 1,
-        projection_bytes: 1,
-    };
-    let exponent: Integer = "18446744073709551616".parse().unwrap();
-    // `abs(n) × maxparts(2) = 2^64 × 2`.
-    let next: Integer = "36893488147419103232".parse().unwrap();
-    assert_eq!(
-        evaluated(
-            QuantityOperation::Power(f.at(&f.quantity(whole(2), f.m.clone())), &exponent),
-            &mut Meter::new(limits)
-        ),
-        Outcome::Incomplete(Incomplete {
-            limit_kind: LimitKind::IntegerBits,
-            limit: 64,
-            consumed: 2,
-            next_charge: next,
-            charge_point: ChargePoint::UnitRationalArithmetic,
-        })
+    let exponent = power(2, 64);
+    let outcome = evaluated(
+        QuantityOperation::Power(f.at(&f.quantity(whole(2), f.m.clone())), &exponent),
+        &Ctx::new(ValueLimits {
+            integer_bits: 64,
+            ..UNLIMITED
+        }),
     );
+    assert!(matches!(
+        outcome,
+        Outcome::Stopped(Stop::ValueLimit {
+            limit: LimitKind::IntegerBits,
+            bound: 64,
+            ..
+        })
+    ));
 }
 
 // ---- conversion sizing, nominal dimensions, power and comparison ------------
 
+/// The decimal digits of `value`'s magnitude.
+fn digit_count(value: &Integer) -> u64 {
+    let ctx = unlimited();
+    let text = value
+        .to_decimal_text(ctx.bounds(), ctx.storage())
+        .expect("the text fits");
+    u64::try_from(text.as_str().chars().filter(char::is_ascii_digit).count()).unwrap()
+}
+
 fn wide_decimal(scale: u64, mode: RoundingMode) -> QuantityTarget {
-    let bound: Integer = format!("1{}", "0".repeat(200)).parse().unwrap();
-    let lower: Integer = format!("-{bound}").parse().unwrap();
-    QuantityTarget::Decimal(DecimalType::new(lower, bound, scale, scale, mode).unwrap())
+    let bound = power(10, 200);
+    let lower = negated(&bound);
+    QuantityTarget::Decimal(decimal_domain(lower, bound, scale, scale, mode))
 }
 
 #[trace("FSpec-TC-187", "FSpec-FR-142-AC-3", "FSpec-FR-142-AC-7")]
@@ -1653,7 +1827,7 @@ fn wide_decimal(scale: u64, mode: RoundingMode) -> QuantityTarget {
 fn huge_target_scale_is_decided_before_materializing_the_coefficient() {
     let f = fixture();
     let scale = u64::from(u32::MAX);
-    let limits = ScalarLimits {
+    let limits = ValueLimits {
         integer_bits: 64,
         ..UNLIMITED
     };
@@ -1664,33 +1838,34 @@ fn huge_target_scale_is_decided_before_materializing_the_coefficient() {
         (&third, RoundingMode::NearestEven),
         (&quarter, RoundingMode::Exact),
     ] {
-        let mut meter = Meter::new(limits);
-        let Outcome::Incomplete(record) = converted(
+        let outcome = converted(
             f.at(source),
-            &f.unit(f.m.clone()),
+            f.unit(f.m.clone()),
             &wide_decimal(scale, mode),
-            &mut meter,
-        ) else {
-            panic!("expected incomplete for {mode:?}");
-        };
-        assert_eq!(record.charge_point, ChargePoint::UnitTargetDomain);
-        assert_eq!(record.limit_kind, LimitKind::IntegerBits);
-        assert_eq!(record.limit, 64);
+            &Ctx::new(limits),
+        );
         // `v × 10^T` has more than `3 × T` bits.
-        assert!(record.next_charge > Integer::from(3 * scale));
-        assert_eq!(meter.consumed(LimitKind::ResultUnits), 0);
+        let Outcome::Stopped(Stop::ValueLimit {
+            limit: LimitKind::IntegerBits,
+            bound: 64,
+            needed: Needed::Exact(needed) | Needed::AtLeast(needed),
+        }) = outcome
+        else {
+            panic!("expected an integer-bits denial for {mode:?}, got {outcome:?}");
+        };
+        assert!(needed > 3 * scale, "{mode:?}");
     }
-    let mut meter = Meter::new(limits);
     assert!(matches!(
         converted(
             f.at(&third),
-            &f.unit(f.m.clone()),
+            f.unit(f.m.clone()),
             &wide_decimal(scale, RoundingMode::Exact),
-            &mut meter
+            &Ctx::new(limits)
         ),
-        Outcome::Refused(Refusal::InexactDecimal { .. })
+        Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+            Refusal::InexactDecimal { .. }
+        )))
     ));
-    assert!(!admitted_points(&meter).contains(&ChargePoint::UnitTargetDomain));
 }
 
 #[trace("FSpec-TC-187", "FSpec-FR-142-AC-3", "FSpec-FR-142-AC-7")]
@@ -1729,54 +1904,52 @@ fn rounded_target_sizes_bound_the_materialized_coefficient() {
             let digits = numerator_digits + scale;
             for mode in RoundingMode::ALL.into_iter().skip(1) {
                 let target = wide_decimal(scale, mode);
-                let run = |meter: &mut Meter| {
-                    converted(f.at(&source), &f.unit(f.m.clone()), &target, meter)
+                let run = |limits: ValueLimits| {
+                    converted(
+                        f.at(&source),
+                        f.unit(f.m.clone()),
+                        &target,
+                        &Ctx::new(limits),
+                    )
                 };
-                let Outcome::Completed(ConvertedValue::Decimal(result)) = run(&mut unlimited())
-                else {
+                let completed = run(UNLIMITED);
+                let Outcome::Completed(conversion) = &completed else {
+                    panic!("{numerator}/{denominator} at {scale} {mode:?} did not complete");
+                };
+                let ConvertedValue::Decimal(result) = conversion.value() else {
                     panic!("{numerator}/{denominator} at {scale} {mode:?} did not complete");
                 };
                 let coefficient = result.value().representation().coefficient();
                 let context = format!("{numerator}/{denominator} at {scale} {mode:?}");
                 assert!(coefficient.magnitude_bits() <= bits, "{context}");
-                assert!(coefficient.decimal_digits() <= digits, "{context}");
+                assert!(digit_count(coefficient) <= digits, "{context}");
                 if bits > input_bits {
                     assert_eq!(
-                        run(&mut Meter::new(ScalarLimits {
+                        run(ValueLimits {
                             integer_bits: bits - 1,
                             ..UNLIMITED
-                        })),
-                        Outcome::Incomplete(Incomplete {
-                            limit_kind: LimitKind::IntegerBits,
-                            limit: bits - 1,
-                            consumed: input_bits,
-                            next_charge: Integer::from(bits),
-                            charge_point: ChargePoint::UnitTargetDomain,
                         }),
+                        Outcome::Stopped(value_limit(LimitKind::IntegerBits, bits - 1, bits)),
                         "{context}"
                     );
                 }
                 assert_eq!(
-                    run(&mut Meter::new(ScalarLimits {
+                    run(ValueLimits {
                         decimal_digits: digits - 1,
                         ..UNLIMITED
-                    })),
-                    Outcome::Incomplete(Incomplete {
-                        limit_kind: LimitKind::DecimalDigits,
-                        limit: digits - 1,
-                        consumed: 0,
-                        next_charge: Integer::from(digits),
-                        charge_point: ChargePoint::UnitTargetDomain,
                     }),
+                    Outcome::Stopped(value_limit(LimitKind::DecimalDigits, digits - 1, digits)),
                     "{context}"
                 );
-                let mut exact_bound = Meter::new(ScalarLimits {
-                    integer_bits: bits.max(input_bits),
-                    decimal_digits: digits,
-                    ..UNLIMITED
-                });
                 assert!(
-                    matches!(run(&mut exact_bound), Outcome::Completed(_)),
+                    matches!(
+                        run(ValueLimits {
+                            integer_bits: bits.max(input_bits),
+                            decimal_digits: digits,
+                            ..UNLIMITED
+                        }),
+                        Outcome::Completed(_)
+                    ),
                     "{context}"
                 );
             }
@@ -1799,16 +1972,9 @@ fn derived_dimension(name: &str, terms: &[(NodeKey, &str)]) -> Value {
     })
 }
 
-/// `L(i,d,e,o,w,r)` from TC-187.
-fn limits(
-    integer_bits: u64,
-    decimal_digits: u64,
-    unit_edges: u64,
-    value_occurrences: u64,
-    work_units: u64,
-    result_units: u64,
-) -> Meter {
-    Meter::new(ScalarLimits {
+/// `L(i,d,e,o)` from TC-187: every other dimension is zero.
+fn limits(integer_bits: u64, decimal_digits: u64, unit_edges: u64, value_occurrences: u64) -> Ctx {
+    Ctx::new(ValueLimits {
         integer_bits,
         decimal_digits,
         scale_expansion: 0,
@@ -1817,20 +1983,7 @@ fn limits(
         normalized_scalars: 0,
         unit_edges,
         value_occurrences,
-        work_units,
-        result_units,
-        projection_bytes: u64::MAX,
     })
-}
-
-fn work_denied(limit: u64, point: ChargePoint) -> Incomplete {
-    Incomplete {
-        limit_kind: LimitKind::WorkUnits,
-        limit,
-        consumed: limit,
-        next_charge: int(1),
-        charge_point: point,
-    }
 }
 
 /// The TC-187 fixture extended with `M`/`kg`, `Torque`/`N_m`, `Energy`/`J`,
@@ -1851,8 +2004,10 @@ struct Extended {
 }
 
 impl Extended {
-    fn unit(&self, key: NodeKey) -> QuantityUnit {
-        QuantityUnit::Declared(Box::new(self.graph.unit(key).unwrap().clone()))
+    fn unit(&self, key: NodeKey) -> &QuantityUnit {
+        self.units
+            .get(self.graph.declared_unit_id(key).unwrap())
+            .expect("a declared unit")
     }
 
     fn quantity(&self, value: Rational, key: NodeKey) -> Quantity {
@@ -1866,6 +2021,7 @@ impl Extended {
 }
 
 fn extended() -> Extended {
+    let ctx = unlimited();
     let base = fixture();
     let mut nodes = base.nodes.clone();
     let mass = nodes.dimension(base_dimension("example-model", "Mass"));
@@ -1925,7 +2081,7 @@ fn extended() -> Extended {
     assert_eq!(graph.dimension(torque), graph.dimension(energy));
     Extended {
         base,
-        units: UnitTable::declared(&graph),
+        units: UnitTable::declared(&graph, ctx.bounds(), ctx.storage()).unwrap(),
         graph,
         kg,
         n_m,
@@ -1941,7 +2097,7 @@ fn extended() -> Extended {
 
 #[trace("FSpec-TC-187", "FSpec-FR-142-AC-2", "FSpec-FR-142-AC-7")]
 #[test]
-fn u14_static_refusals_precede_every_charge() {
+fn u14_static_refusals_precede_every_limit_check() {
     let f = fixture();
     let q = |value, key| f.quantity(whole(value), key);
     let (metre, second, centimetre) = (q(1, f.m.clone()), q(1, f.s.clone()), q(1, f.cm.clone()));
@@ -1972,21 +2128,20 @@ fn u14_static_refusals_precede_every_charge() {
         ),
     ];
     for (operation, cause) in cases {
-        let mut meter = limits(0, 0, 0, 0, 0, 0);
+        let meter = limits(0, 0, 0, 0);
         assert_eq!(
-            evaluate_quantity(operation, &mut meter),
+            evaluate_quantity(operation, &meter),
             typed(cause),
             "{operation:?}"
         );
-        assert!(admitted_points(&meter).as_slice().is_empty());
     }
-    let mut meter = limits(0, 0, 0, 0, 0, 0);
+    let meter = limits(0, 0, 0, 0);
     assert_eq!(
         compare_quantity(
             ComparisonOperator::Equal,
             f.at(&metre),
             f.at(&centimetre),
-            &mut meter
+            &meter
         ),
         typed(IllTypedCause::DistinctUnits)
     );
@@ -1995,68 +2150,47 @@ fn u14_static_refusals_precede_every_charge() {
             ComparisonOperator::Less,
             f.at(&metre),
             f.at(&second),
-            &mut meter
+            &meter
         ),
         typed(IllTypedCause::IncompatibleDimensions)
     );
-    assert!(admitted_points(&meter).as_slice().is_empty());
 }
 
 #[trace("FSpec-TC-187", "FSpec-FR-142-AC-5", "FSpec-FR-142-AC-7")]
 #[test]
-fn u15_every_edge_is_charged_before_the_first_rational_event() {
+fn u15_every_edge_is_denied_before_the_first_rational_event() {
     let f = fixture();
     let inch = f.quantity(whole(1), f.inch.clone());
-    let run = |meter: &mut Meter| {
+    let run = |limits: ValueLimits| {
         converted(
             f.at(&inch),
-            &f.unit(f.cm.clone()),
+            f.unit(f.cm.clone()),
             &QuantityTarget::Exact,
-            meter,
+            &Ctx::new(limits),
         )
     };
-    let mut meter = limits(15, 0, 2, 1, 9, 1);
     assert_eq!(
-        run(&mut meter),
-        Outcome::Completed(ConvertedValue::Exact(ratio(127, 50)))
+        shown(&run(ValueLimits {
+            unit_edges: 2,
+            ..UNLIMITED
+        })),
+        Outcome::Completed(&ConvertedValue::Exact(ratio(127, 50)))
     );
     assert_eq!(
-        admitted_points(&meter).as_slice(),
-        [
-            ChargePoint::UnitIdentityRead,
-            ChargePoint::UnitEdge,
-            ChargePoint::UnitEdge,
-            ChargePoint::UnitRationalArithmetic,
-            ChargePoint::UnitRationalArithmetic,
-            ChargePoint::UnitRationalArithmetic,
-            ChargePoint::UnitRationalArithmetic,
-            ChargePoint::UnitTargetDomain,
-            ChargePoint::UnitResultRetain,
-        ]
+        run(ValueLimits {
+            unit_edges: 1,
+            ..UNLIMITED
+        }),
+        Outcome::Stopped(value_limit(LimitKind::UnitEdges, 1, 2))
     );
-    // Event amounts 14, 15, 15 and 14: the offset add to `127/5000` is
-    // `max(bits(127) + bits(1), bits(0) + bits(5000)) + 1 = 15`.
-    assert_eq!(meter.consumed(LimitKind::IntegerBits), 15);
-    assert_eq!(
-        run(&mut limits(14, 0, 2, 1, 9, 1)),
-        Outcome::Incomplete(Incomplete {
-            limit_kind: LimitKind::IntegerBits,
-            limit: 14,
-            consumed: 14,
-            next_charge: int(15),
-            charge_point: ChargePoint::UnitRationalArithmetic,
-        })
-    );
-    assert_eq!(
-        run(&mut limits(7, 0, 1, 1, 9, 1)),
-        Outcome::Incomplete(Incomplete {
-            limit_kind: LimitKind::UnitEdges,
-            limit: 1,
-            consumed: 1,
-            next_charge: int(2),
-            charge_point: ChargePoint::UnitEdge,
-        })
-    );
+    assert!(denied_by(
+        &run(ValueLimits {
+            integer_bits: 14,
+            ..UNLIMITED
+        }),
+        LimitKind::IntegerBits,
+        14
+    ));
 }
 
 #[trace("FSpec-TC-187", "FSpec-FR-142-AC-3", "FSpec-FR-142-AC-7")]
@@ -2064,47 +2198,26 @@ fn u15_every_edge_is_charged_before_the_first_rational_event() {
 fn u16_strict_rounding_refuses_before_the_target_domain() {
     let f = fixture();
     let inch = f.quantity(whole(1), f.inch.clone());
-    let mut meter = limits(15, 5, 1, 1, 6, 1);
     assert!(matches!(
         converted(
             f.at(&inch),
-            &f.unit(f.m.clone()),
+            f.unit(f.m.clone()),
             &decimal_type(-1000, 1000, 2, RoundingMode::Exact),
-            &mut meter
+            &unlimited()
         ),
-        Outcome::Refused(Refusal::InexactDecimal { .. })
-    ));
-    assert_eq!(meter.consumed(LimitKind::WorkUnits), 4);
-    assert!(!admitted_points(&meter).contains(&ChargePoint::UnitTargetDomain));
-    assert!(matches!(
-        converted(
-            f.at(&inch),
-            &f.unit(f.m.clone()),
-            &decimal_type(-1000, 1000, 2, RoundingMode::Exact),
-            &mut limits(15, 5, 1, 1, 4, 1)
-        ),
-        Outcome::Refused(Refusal::InexactDecimal { .. })
+        Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+            Refusal::InexactDecimal { .. }
+        )))
     ));
     let nearest = decimal_type(-1000, 1000, 2, RoundingMode::NearestEven);
-    let mut meter = limits(15, 5, 1, 1, 6, 1);
-    let Outcome::Completed(ConvertedValue::Decimal(result)) =
-        converted(f.at(&inch), &f.unit(f.m.clone()), &nearest, &mut meter)
-    else {
-        panic!("nearest-even did not complete");
+    let outcome = converted(f.at(&inch), f.unit(f.m.clone()), &nearest, &unlimited());
+    let Outcome::Completed(conversion) = &outcome else {
+        panic!("nearest-even did not complete: {outcome:?}");
     };
-    assert_eq!(value_of(result.value()), 3);
-    // `unit.target-domain`: `sbits(127,2) = 14`, `sdigits(127,2) = 5`.
-    assert_eq!(meter.consumed(LimitKind::DecimalDigits), 5);
-
-    assert_eq!(
-        converted(
-            f.at(&inch),
-            &f.unit(f.m.clone()),
-            &nearest,
-            &mut limits(15, 5, 1, 1, 4, 1)
-        ),
-        Outcome::Incomplete(work_denied(4, ChargePoint::UnitTargetDomain))
-    );
+    let ConvertedValue::Decimal(result) = conversion.value() else {
+        panic!("expected a decimal");
+    };
+    assert_eq!(result.value().representation().coefficient(), &int(3));
 }
 
 #[trace("FSpec-TC-187", "FSpec-FR-142-AC-3", "FSpec-FR-142-AC-7")]
@@ -2113,77 +2226,51 @@ fn u17_membership_refuses_after_the_target_domain() {
     let f = fixture();
     let three = f.quantity(whole(3), f.m.clone());
     let target = decimal_type(-2, 2, 0, RoundingMode::Exact);
-    let mut meter = limits(2, 1, 0, 1, 2, 0);
     assert!(matches!(
-        converted(f.at(&three), &f.unit(f.m.clone()), &target, &mut meter),
-        Outcome::Refused(Refusal::DecimalOutOfDomain { .. })
+        converted(f.at(&three), f.unit(f.m.clone()), &target, &unlimited()),
+        Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+            Refusal::DecimalOutOfDomain { .. }
+        )))
     ));
-    assert_eq!(
-        admitted_points(&meter).as_slice(),
-        [ChargePoint::UnitIdentityRead, ChargePoint::UnitTargetDomain]
-    );
-    assert_eq!(
-        converted(
-            f.at(&three),
-            &f.unit(f.m.clone()),
-            &target,
-            &mut limits(2, 1, 0, 1, 1, 0)
-        ),
-        Outcome::Incomplete(work_denied(1, ChargePoint::UnitTargetDomain))
-    );
 }
 
 #[trace("FSpec-TC-187", "FSpec-FR-142-AC-3", "FSpec-FR-142-AC-7")]
 #[test]
 fn u18_huge_target_scale_is_sized_analytically() {
     let f = fixture();
-    let target = QuantityTarget::Decimal(
-        DecimalType::new(int(0), int(1), 0, u64::from(u32::MAX), RoundingMode::Exact).unwrap(),
-    );
+    let target = QuantityTarget::Decimal(decimal_domain(
+        int(0),
+        int(1),
+        0,
+        u64::from(u32::MAX),
+        RoundingMode::Exact,
+    ));
     assert_eq!(
         converted(
             f.at(&f.quantity(whole(1), f.m.clone())),
-            &f.unit(f.m.clone()),
+            f.unit(f.m.clone()),
             &target,
-            &mut limits(u64::MAX, 64, 0, 1, 2, 1)
+            &Ctx::new(ValueLimits {
+                decimal_digits: 64,
+                ..UNLIMITED
+            })
         ),
-        Outcome::Incomplete(Incomplete {
-            limit_kind: LimitKind::DecimalDigits,
-            limit: 64,
-            consumed: 0,
-            next_charge: Integer::from(4_294_967_296_u64),
-            charge_point: ChargePoint::UnitTargetDomain,
-        })
+        Outcome::Stopped(value_limit(LimitKind::DecimalDigits, 64, 4_294_967_296))
     );
 }
 
-#[trace("FSpec-TC-187", "FSpec-FR-142-AC-1", "FSpec-FR-142-AC-7")]
+#[trace("FSpec-TC-187", "FSpec-FR-142-AC-1")]
 #[test]
-fn u19_rational_target_charges_one_work_unit_and_no_size() {
+fn u19_rational_target_adds_in_the_identical_unit() {
     let f = fixture();
     let (two, three) = (
         f.quantity(whole(2), f.m.clone()),
         f.quantity(whole(3), f.m.clone()),
     );
     let operation = QuantityOperation::Add(f.at(&two), f.at(&three));
-    let mut meter = limits(4, 0, 0, 2, 5, 1);
     assert_eq!(
-        evaluated(operation, &mut meter),
+        evaluated(operation, &unlimited()),
         Outcome::Completed(f.quantity(whole(5), f.m.clone()))
-    );
-    assert_eq!(
-        admitted_points(&meter).as_slice(),
-        [
-            ChargePoint::UnitIdentityRead,
-            ChargePoint::UnitIdentityRead,
-            ChargePoint::UnitRationalArithmetic,
-            ChargePoint::UnitTargetDomain,
-            ChargePoint::UnitResultRetain,
-        ]
-    );
-    assert_eq!(
-        evaluated(operation, &mut limits(4, 0, 0, 2, 4, 1)),
-        Outcome::Incomplete(work_denied(4, ChargePoint::UnitResultRetain))
     );
 }
 
@@ -2192,33 +2279,33 @@ fn u19_rational_target_charges_one_work_unit_and_no_size() {
 fn u20_affinity_is_the_composed_offset() {
     let x = extended();
     let q = |value, key| x.quantity(whole(value), key);
-    let mut meter = limits(0, 0, 0, 0, 0, 0);
+    let meter = limits(0, 0, 0, 0);
     assert_eq!(
         evaluate_quantity(
             QuantityOperation::Add(x.at(&q(1, x.u1.clone())), x.at(&q(2, x.u1.clone()))),
-            &mut meter
+            &meter
         ),
         typed(IllTypedCause::AffineUnitArithmetic)
     );
     assert_eq!(
         evaluate_quantity(
             QuantityOperation::Multiply(x.at(&q(1, x.u3.clone())), x.at(&q(1, x.base.m.clone()))),
-            &mut meter
+            &meter
         ),
         typed(IllTypedCause::AffineUnitArithmetic)
     );
-    assert!(admitted_points(&meter).as_slice().is_empty());
-    let mut meter = limits(4, 0, 0, 2, 5, 1);
+    // The composed offset of `u2` is zero, so it is not affine and adds
+    // without traversing a unit edge.
     assert_eq!(
         evaluated(
             QuantityOperation::Add(x.at(&q(1, x.u2.clone())), x.at(&q(2, x.u2.clone()))),
-            &mut meter
+            &Ctx::new(ValueLimits {
+                unit_edges: 0,
+                ..UNLIMITED
+            })
         ),
         Outcome::Completed(q(3, x.u2.clone()))
     );
-    assert!(!admitted_points(&meter)
-        .as_slice()
-        .contains(&ChargePoint::UnitEdge));
 }
 
 #[trace("FSpec-TC-187", "FSpec-FR-142-AC-6", "FSpec-FR-142-AC-7")]
@@ -2226,38 +2313,19 @@ fn u20_affinity_is_the_composed_offset() {
 fn u21_zero_base_power_is_one_at_zero_and_undefined_below() {
     let f = fixture();
     let zero = f.quantity(whole(0), f.m.clone());
-    let mut meter = limits(1, 0, 0, 1, 4, 1);
     let result = exact(evaluated(
         QuantityOperation::Power(f.at(&zero), &int(0)),
-        &mut meter,
+        &unlimited(),
     ));
     assert_eq!(result.magnitude(), &whole(1));
-    assert_eq!(*result.unit(), compound_unit(&f, &[]).id().unwrap());
-    assert_eq!(
-        admitted_points(&meter).as_slice(),
-        [
-            ChargePoint::UnitIdentityRead,
-            ChargePoint::UnitRationalArithmetic,
-            ChargePoint::UnitTargetDomain,
-            ChargePoint::UnitResultRetain,
-        ]
-    );
+    assert_eq!(*result.unit(), compound_unit(&f, &[]).unit_id());
     let negative = int(-1);
-    let mut meter = limits(1, 0, 0, 1, 1, 0);
-    assert_eq!(
-        evaluated(QuantityOperation::Power(f.at(&zero), &negative), &mut meter),
-        Outcome::Undefined(Undefined::DivisionByZero)
-    );
-    assert_eq!(
-        admitted_points(&meter).as_slice(),
-        [ChargePoint::UnitIdentityRead]
-    );
     assert_eq!(
         evaluated(
             QuantityOperation::Power(f.at(&zero), &negative),
-            &mut limits(1, 0, 0, 1, 0, 0)
+            &unlimited()
         ),
-        Outcome::Incomplete(work_denied(0, ChargePoint::UnitIdentityRead))
+        undefined(Undefined::DivisionByZero)
     );
 }
 
@@ -2271,21 +2339,20 @@ fn u21_zero_base_power_is_one_at_zero_and_undefined_below() {
 fn u22_declared_conversion_requires_one_dimension_node() {
     let x = extended();
     let one_n_m = x.quantity(whole(1), x.n_m.clone());
-    let mut meter = limits(0, 0, 0, 0, 0, 0);
+    let meter = limits(0, 0, 0, 0);
     assert_eq!(
         convert_quantity(
             x.at(&one_n_m),
-            &x.unit(x.joule.clone()),
+            x.unit(x.joule.clone()),
             &QuantityTarget::Exact,
-            &mut meter
+            &meter
         ),
         typed(IllTypedCause::IncompatibleDimensions)
     );
-    assert!(admitted_points(&meter).as_slice().is_empty());
     assert_eq!(
         evaluate_quantity(
             QuantityOperation::Add(x.at(&one_n_m), x.at(&x.quantity(whole(1), x.joule.clone()))),
-            &mut unlimited()
+            &unlimited()
         ),
         // The nominal rule guards only direct conversion; addition compares
         // base-dimension maps, then requires the identical unit.
@@ -2293,70 +2360,40 @@ fn u22_declared_conversion_requires_one_dimension_node() {
     );
     let square = exact(evaluated(
         QuantityOperation::Power(x.at(&x.quantity(whole(2), x.base.m.clone())), &int(2)),
-        &mut unlimited(),
+        &unlimited(),
     ));
     // A compound operand reads its unit from a table that holds it.
-    let mut units = x.units.clone();
+    let ctx = unlimited();
+    let mut units = UnitTable::declared(&x.graph, ctx.bounds(), ctx.storage()).unwrap();
     units
-        .insert(QuantityUnit::Compound(
-            x.graph
-                .compound_unit(compound(&[(x.base.m.clone(), "2")]).terms())
-                .unwrap(),
-        ))
-        .unwrap();
-    let mut meter = limits(3, 0, 0, 1, 3, 1);
-    assert_eq!(
-        converted(
-            units.resolve(&square).unwrap(),
-            &x.unit(x.m2.clone()),
-            &QuantityTarget::Exact,
-            &mut meter
-        ),
-        Outcome::Completed(ConvertedValue::Exact(whole(4)))
-    );
-    assert_eq!(
-        admitted_points(&meter).as_slice(),
-        [
-            ChargePoint::UnitIdentityRead,
-            ChargePoint::UnitTargetDomain,
-            ChargePoint::UnitResultRetain,
-        ]
-    );
-    let to_cm2 = |meter: &mut Meter| {
-        converted(
-            units.resolve(&square).unwrap(),
-            &x.unit(x.cm2.clone()),
-            &QuantityTarget::Exact,
-            meter,
+        .insert(
+            QuantityUnit::Compound(
+                x.graph
+                    .compound(compound(&[(x.base.m.clone(), "2")]).terms())
+                    .unwrap(),
+            ),
+            ctx.bounds(),
+            ctx.storage(),
         )
-    };
-    let mut meter = limits(17, 0, 1, 1, 6, 1);
+        .unwrap()
+        .unwrap();
     assert_eq!(
-        to_cm2(&mut meter),
-        Outcome::Completed(ConvertedValue::Exact(whole(40_000)))
+        shown(&converted(
+            units.resolve(&square).unwrap(),
+            x.unit(x.m2.clone()),
+            &QuantityTarget::Exact,
+            &unlimited()
+        )),
+        Outcome::Completed(&ConvertedValue::Exact(whole(4)))
     );
     assert_eq!(
-        admitted_points(&meter).as_slice(),
-        [
-            ChargePoint::UnitIdentityRead,
-            ChargePoint::UnitEdge,
-            ChargePoint::UnitRationalArithmetic,
-            ChargePoint::UnitRationalArithmetic,
-            ChargePoint::UnitTargetDomain,
-            ChargePoint::UnitResultRetain,
-        ]
-    );
-    assert_eq!(
-        // The divide event's `bits(4) + bits(10000) = 17` after the subtract
-        // event's 5.
-        to_cm2(&mut limits(16, 0, 1, 1, 6, 1)),
-        Outcome::Incomplete(Incomplete {
-            limit_kind: LimitKind::IntegerBits,
-            limit: 16,
-            consumed: 5,
-            next_charge: int(17),
-            charge_point: ChargePoint::UnitRationalArithmetic,
-        })
+        shown(&converted(
+            units.resolve(&square).unwrap(),
+            x.unit(x.cm2.clone()),
+            &QuantityTarget::Exact,
+            &unlimited()
+        )),
+        Outcome::Completed(&ConvertedValue::Exact(whole(40_000)))
     );
     // Nominal identity guards only direct declared-to-declared conversion: a
     // pivot through the coherent compound unit is admitted.
@@ -2366,26 +2403,33 @@ fn u22_declared_conversion_requires_one_dimension_node() {
         (x.base.s.clone(), "-2"),
     ];
     terms.sort_by(|(a, _), (b, _)| a.cmp(b));
-    let compound = QuantityUnit::Compound(x.graph.compound_unit(compound(&terms).terms()).unwrap());
-    let Outcome::Completed(ConvertedValue::Exact(pivot)) = converted(
+    let compound = QuantityUnit::Compound(x.graph.compound(compound(&terms).terms()).unwrap());
+    let pivot_conversion = converted(
         x.at(&x.quantity(whole(5), x.n_m.clone())),
         &compound,
         &QuantityTarget::Exact,
-        &mut unlimited(),
-    ) else {
-        panic!("declared to compound did not complete");
+        &unlimited(),
+    );
+    let Outcome::Completed(pivot_conversion) = &pivot_conversion else {
+        panic!("declared to compound did not complete: {pivot_conversion:?}");
     };
-    assert_eq!(pivot, whole(5));
-    let pivot = Quantity::new(pivot, compound.id().unwrap());
-    units.insert(compound).unwrap();
+    let ConvertedValue::Exact(pivot) = pivot_conversion.value() else {
+        panic!("expected an exact value");
+    };
+    assert_eq!(pivot, &whole(5));
+    let pivot = Quantity::new(whole(5), compound.unit_id());
+    units
+        .insert(compound, ctx.bounds(), ctx.storage())
+        .unwrap()
+        .unwrap();
     assert_eq!(
-        converted(
+        shown(&converted(
             units.resolve(&pivot).unwrap(),
-            &x.unit(x.joule.clone()),
+            x.unit(x.joule.clone()),
             &QuantityTarget::Exact,
-            &mut unlimited()
-        ),
-        Outcome::Completed(ConvertedValue::Exact(whole(5)))
+            &unlimited()
+        )),
+        Outcome::Completed(&ConvertedValue::Exact(whole(5)))
     );
 }
 
@@ -2400,36 +2444,14 @@ fn u23_comparison_uses_root_values_of_the_identical_unit() {
     let x = extended();
     let q = |value, key| x.quantity(whole(value), key);
     let (one, two) = (q(1, x.base.deg_c.clone()), q(2, x.base.deg_c.clone()));
-    let mut meter = limits(15, 0, 2, 2, 9, 1);
-    assert_eq!(
-        compare_quantity(ComparisonOperator::Less, x.at(&one), x.at(&two), &mut meter),
-        Ok(Outcome::Completed(true))
-    );
-    assert_eq!(
-        admitted_points(&meter).as_slice(),
-        [
-            ChargePoint::UnitIdentityRead,
-            ChargePoint::UnitIdentityRead,
-            ChargePoint::UnitEdge,
-            ChargePoint::UnitEdge,
-            ChargePoint::UnitRationalArithmetic,
-            ChargePoint::UnitRationalArithmetic,
-            ChargePoint::UnitRationalArithmetic,
-            ChargePoint::UnitRationalArithmetic,
-            ChargePoint::UnitResultRetain,
-        ]
-    );
     assert_eq!(
         compare_quantity(
             ComparisonOperator::Less,
             x.at(&one),
             x.at(&two),
-            &mut limits(15, 0, 2, 2, 8, 1)
+            &unlimited()
         ),
-        Ok(Outcome::Incomplete(work_denied(
-            8,
-            ChargePoint::UnitResultRetain
-        )))
+        Ok(Outcome::Completed(true))
     );
     let (one_rev, two_rev) = (q(1, x.rev.clone()), q(2, x.rev.clone()));
     assert_eq!(
@@ -2437,7 +2459,7 @@ fn u23_comparison_uses_root_values_of_the_identical_unit() {
             ComparisonOperator::Less,
             x.at(&one_rev),
             x.at(&two_rev),
-            &mut unlimited()
+            &unlimited()
         ),
         Ok(Outcome::Completed(false))
     );
@@ -2446,7 +2468,7 @@ fn u23_comparison_uses_root_values_of_the_identical_unit() {
         .zip([false, true, false, false, true, true])
     {
         assert_eq!(
-            compare_quantity(operator, x.at(&one_rev), x.at(&two_rev), &mut unlimited()),
+            compare_quantity(operator, x.at(&one_rev), x.at(&two_rev), &unlimited()),
             Ok(Outcome::Completed(expected)),
             "{operator:?}"
         );
@@ -2456,45 +2478,36 @@ fn u23_comparison_uses_root_values_of_the_identical_unit() {
             ComparisonOperator::Equal,
             x.at(&one),
             x.at(&one),
-            &mut unlimited()
+            &unlimited()
         ),
         Ok(Outcome::Completed(true))
     );
     let (zero_c, thirty_two_f) = (q(0, x.base.deg_c.clone()), q(32, x.base.deg_f.clone()));
-    let mut meter = limits(0, 0, 0, 0, 0, 0);
+    let meter = limits(0, 0, 0, 0);
     for operator in [ComparisonOperator::Less, ComparisonOperator::Equal] {
         assert_eq!(
-            compare_quantity(operator, x.at(&zero_c), x.at(&thirty_two_f), &mut meter),
+            compare_quantity(operator, x.at(&zero_c), x.at(&thirty_two_f), &meter),
             typed(IllTypedCause::DistinctUnits)
         );
     }
-    assert!(admitted_points(&meter).as_slice().is_empty());
 }
 
 #[trace("FSpec-TC-187", "FSpec-FR-142-AC-1", "FSpec-FR-142-AC-7")]
 #[test]
 fn u24_identical_unit_addition_traverses_no_edge() {
     let f = fixture();
-    let mut meter = limits(4, 0, 0, 2, 5, 1);
     assert_eq!(
         evaluated(
             QuantityOperation::Add(
                 f.at(&f.quantity(whole(1), f.cm.clone())),
                 f.at(&f.quantity(whole(2), f.cm.clone()))
             ),
-            &mut meter
+            &Ctx::new(ValueLimits {
+                unit_edges: 0,
+                ..UNLIMITED
+            })
         ),
         Outcome::Completed(f.quantity(whole(3), f.cm.clone()))
-    );
-    assert_eq!(
-        admitted_points(&meter).as_slice(),
-        [
-            ChargePoint::UnitIdentityRead,
-            ChargePoint::UnitIdentityRead,
-            ChargePoint::UnitRationalArithmetic,
-            ChargePoint::UnitTargetDomain,
-            ChargePoint::UnitResultRetain,
-        ]
     );
 }
 
@@ -2513,36 +2526,42 @@ fn u25_compound_pivot_between_nominal_dimensions() {
         (x.base.s.clone(), "-2"),
     ];
     terms.sort_by(|(a, _), (b, _)| a.cmp(b));
-    let compound = QuantityUnit::Compound(x.graph.compound_unit(compound(&terms).terms()).unwrap());
-    let no_edge = [
-        ChargePoint::UnitIdentityRead,
-        ChargePoint::UnitTargetDomain,
-        ChargePoint::UnitResultRetain,
-    ];
-    let mut meter = limits(1, 0, 0, 1, 3, 1);
-    let Outcome::Completed(ConvertedValue::Exact(pivot)) = converted(
+    let compound = QuantityUnit::Compound(x.graph.compound(compound(&terms).terms()).unwrap());
+    let no_edge = || {
+        Ctx::new(ValueLimits {
+            unit_edges: 0,
+            ..UNLIMITED
+        })
+    };
+    let pivot_conversion = converted(
         x.at(&x.quantity(whole(1), x.n_m.clone())),
         &compound,
         &QuantityTarget::Exact,
-        &mut meter,
-    ) else {
-        panic!("N_m to the compound unit did not complete");
-    };
-    assert_eq!(admitted_points(&meter).as_slice(), no_edge);
-    let pivot = Quantity::new(pivot, compound.id().unwrap());
-    let mut units = x.units.clone();
-    units.insert(compound).unwrap();
-    let mut meter = limits(1, 0, 0, 1, 3, 1);
-    assert_eq!(
-        converted(
-            units.resolve(&pivot).unwrap(),
-            &x.unit(x.joule.clone()),
-            &QuantityTarget::Exact,
-            &mut meter
-        ),
-        Outcome::Completed(ConvertedValue::Exact(whole(1)))
+        &no_edge(),
     );
-    assert_eq!(admitted_points(&meter).as_slice(), no_edge);
+    let Outcome::Completed(pivot_conversion) = &pivot_conversion else {
+        panic!("N_m to the compound unit did not complete: {pivot_conversion:?}");
+    };
+    let ConvertedValue::Exact(pivot) = pivot_conversion.value() else {
+        panic!("expected an exact value");
+    };
+    assert_eq!(pivot, &whole(1));
+    let pivot = Quantity::new(whole(1), compound.unit_id());
+    let ctx = unlimited();
+    let mut units = UnitTable::declared(&x.graph, ctx.bounds(), ctx.storage()).unwrap();
+    units
+        .insert(compound, ctx.bounds(), ctx.storage())
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        shown(&converted(
+            units.resolve(&pivot).unwrap(),
+            x.unit(x.joule.clone()),
+            &QuantityTarget::Exact,
+            &no_edge()
+        )),
+        Outcome::Completed(&ConvertedValue::Exact(whole(1)))
+    );
 }
 
 #[trace("FSpec-TC-187", "FSpec-FR-142-AC-5", "FSpec-FR-142-AC-7")]
@@ -2550,33 +2569,27 @@ fn u25_compound_pivot_between_nominal_dimensions() {
 fn u26_conversion_has_no_common_ancestor_shortcut() {
     let x = extended();
     let one = x.quantity(whole(1), x.u2.clone());
-    let run = |meter: &mut Meter| {
+    let run = |limits: ValueLimits| {
         converted(
             x.at(&one),
-            &x.unit(x.u1.clone()),
+            x.unit(x.u1.clone()),
             &QuantityTarget::Exact,
-            meter,
+            &Ctx::new(limits),
         )
     };
-    let mut meter = limits(6, 0, 3, 1, 12, 1);
     assert_eq!(
-        run(&mut meter),
-        Outcome::Completed(ConvertedValue::Exact(whole(-9)))
+        shown(&run(ValueLimits {
+            unit_edges: 3,
+            ..UNLIMITED
+        })),
+        Outcome::Completed(&ConvertedValue::Exact(whole(-9)))
     );
-    let mut expected = vec![ChargePoint::UnitIdentityRead];
-    expected.extend([ChargePoint::UnitEdge; 3]);
-    expected.extend([ChargePoint::UnitRationalArithmetic; 6]);
-    expected.extend([ChargePoint::UnitTargetDomain, ChargePoint::UnitResultRetain]);
-    assert_eq!(admitted_points(&meter).as_slice(), expected);
     assert_eq!(
-        run(&mut limits(6, 0, 2, 1, 12, 1)),
-        Outcome::Incomplete(Incomplete {
-            limit_kind: LimitKind::UnitEdges,
-            limit: 2,
-            consumed: 2,
-            next_charge: int(3),
-            charge_point: ChargePoint::UnitEdge,
-        })
+        run(ValueLimits {
+            unit_edges: 2,
+            ..UNLIMITED
+        }),
+        Outcome::Stopped(value_limit(LimitKind::UnitEdges, 2, 3))
     );
 }
 
@@ -2589,119 +2602,62 @@ fn u27_zero_divisor_is_undefined_after_the_reads() {
         f.quantity(whole(0), f.cm.clone()),
     );
     let operation = QuantityOperation::Divide(f.at(&one), f.at(&zero));
-    let mut meter = limits(1, 0, 0, 2, 2, 0);
     assert_eq!(
-        evaluated(operation, &mut meter),
-        Outcome::Undefined(Undefined::DivisionByZero)
-    );
-    assert_eq!(
-        admitted_points(&meter).as_slice(),
-        [ChargePoint::UnitIdentityRead, ChargePoint::UnitIdentityRead]
-    );
-    assert_eq!(
-        evaluated(operation, &mut limits(1, 0, 0, 2, 1, 0)),
-        Outcome::Incomplete(work_denied(1, ChargePoint::UnitIdentityRead))
+        evaluated(operation, &unlimited()),
+        undefined(Undefined::DivisionByZero)
     );
 }
 
 #[trace("FSpec-TC-187", "FSpec-FR-142-AC-5", "FSpec-FR-142-AC-7")]
 #[test]
-fn u28_multiplication_charges_left_then_right_then_the_product() {
+fn u28_multiplication_of_non_root_units_has_the_compound_root_unit() {
     let f = fixture();
     let (cm, inch) = (
         f.quantity(whole(1), f.cm.clone()),
         f.quantity(whole(1), f.inch.clone()),
     );
     let operation = QuantityOperation::Multiply(f.at(&cm), f.at(&inch));
-    let mut meter = limits(20, 0, 2, 2, 11, 1);
-    let product = exact(evaluated(operation, &mut meter));
+    let product = exact(evaluated(operation, &unlimited()));
     assert_eq!(product.magnitude(), &ratio(127, 500_000));
     assert_eq!(
         *product.unit(),
-        compound_unit(&f, &[(f.m.clone(), "2")]).id().unwrap()
-    );
-    let mut expected = vec![ChargePoint::UnitIdentityRead; 2];
-    expected.extend([ChargePoint::UnitEdge; 2]);
-    expected.extend([ChargePoint::UnitRationalArithmetic; 5]);
-    expected.extend([ChargePoint::UnitTargetDomain, ChargePoint::UnitResultRetain]);
-    assert_eq!(admitted_points(&meter).as_slice(), expected);
-    let bits_denied = |limit: u64, consumed: u64| {
-        Outcome::Incomplete(Incomplete {
-            limit_kind: LimitKind::IntegerBits,
-            limit,
-            consumed,
-            next_charge: Integer::from(limit + 1),
-            charge_point: ChargePoint::UnitRationalArithmetic,
-        })
-    };
-    assert_eq!(
-        evaluated(operation, &mut limits(13, 0, 2, 2, 11, 1)),
-        bits_denied(13, 9)
-    );
-    assert_eq!(
-        evaluated(operation, &mut limits(19, 0, 2, 2, 11, 1)),
-        bits_denied(19, 15)
+        compound_unit(&f, &[(f.m.clone(), "2")]).unit_id()
     );
 }
 
 #[trace("FSpec-TC-187", "FSpec-FR-142-AC-3", "FSpec-FR-142-AC-7")]
 #[test]
-fn u29_integer_target_charges_integer_bits_only() {
+fn u29_integer_target_places_at_scale_zero_then_admits_the_domain() {
     let f = fixture();
     let inch = f.quantity(whole(1), f.inch.clone());
-    let run = |source: &Quantity, rounding, meter: &mut Meter| {
+    let run = |source: &Quantity, rounding| {
         converted(
             f.at(source),
-            &f.unit(f.m.clone()),
+            f.unit(f.m.clone()),
             &integer_target(-2, 2, rounding),
-            meter,
+            &unlimited(),
         )
     };
-    let mut meter = limits(15, 0, 1, 1, 4, 1);
     assert!(matches!(
-        run(&inch, RoundingMode::Exact, &mut meter),
-        Outcome::Refused(Refusal::InexactDecimal { .. })
+        run(&inch, RoundingMode::Exact),
+        Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+            Refusal::InexactDecimal { .. }
+        )))
     ));
-    assert_eq!(
-        admitted_points(&meter).as_slice(),
-        [
-            ChargePoint::UnitIdentityRead,
-            ChargePoint::UnitEdge,
-            ChargePoint::UnitRationalArithmetic,
-            ChargePoint::UnitRationalArithmetic,
-        ]
-    );
-    assert_eq!(
-        run(
-            &inch,
-            RoundingMode::NearestEven,
-            &mut limits(15, 0, 1, 1, 4, 1)
-        ),
-        Outcome::Incomplete(work_denied(4, ChargePoint::UnitTargetDomain))
-    );
-    let Outcome::Completed(ConvertedValue::Integer { value, .. }) = run(
-        &inch,
-        RoundingMode::NearestEven,
-        &mut limits(15, 0, 1, 1, 6, 1),
-    ) else {
-        panic!("nearest-even did not complete");
+    let outcome = run(&inch, RoundingMode::NearestEven);
+    let Outcome::Completed(conversion) = &outcome else {
+        panic!("nearest-even did not complete: {outcome:?}");
     };
-    assert_eq!(value.value(), &int(0));
+    let ConvertedValue::Integer { value, .. } = conversion.value() else {
+        panic!("expected an integer");
+    };
+    assert_eq!(value, &int(0));
     let three = f.quantity(whole(3), f.m.clone());
-    let mut meter = limits(2, 0, 0, 1, 2, 0);
     assert!(matches!(
-        run(&three, RoundingMode::Exact, &mut meter),
-        Outcome::Refused(Refusal::IntegerOutOfDomain { target })
-            if *target == IntegerInterval::spanning(int(-2), int(2))
+        run(&three, RoundingMode::Exact),
+        Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(Refusal::IntegerOutOfDomain { target })))
+            if *target == interval(-2, 2)
     ));
-    assert_eq!(
-        admitted_points(&meter).as_slice(),
-        [ChargePoint::UnitIdentityRead, ChargePoint::UnitTargetDomain]
-    );
-    assert_eq!(
-        run(&three, RoundingMode::Exact, &mut limits(2, 0, 0, 1, 1, 0)),
-        Outcome::Incomplete(work_denied(1, ChargePoint::UnitTargetDomain))
-    );
 }
 
 /// A carried `Decimal[lower, upper; smin, smax; mode]` conversion target.
@@ -2711,40 +2667,46 @@ fn carried_decimal(
     scales: (u64, u64),
     mode: RoundingMode,
 ) -> QuantityTarget {
-    QuantityTarget::Carried(filament_exact::QuantityCarrier::Decimal(
-        DecimalType::new(int(lower), int(upper), scales.0, scales.1, mode).unwrap(),
-    ))
+    QuantityTarget::Carried(filament_exact::QuantityCarrier::Decimal(decimal_domain(
+        int(lower),
+        int(upper),
+        scales.0,
+        scales.1,
+        mode,
+    )))
 }
 
 /// A carried `Int[lower, upper; mode]` conversion target.
 fn carried_integer(lower: i64, upper: i64, rounding: RoundingMode) -> QuantityTarget {
     QuantityTarget::Carried(filament_exact::QuantityCarrier::Integer {
-        domain: IntegerInterval::new(int(lower), int(upper)).unwrap(),
+        domain: interval(lower, upper),
         rounding,
     })
 }
 
 /// A carried `Rational[n1, n2; d1, d2]` conversion target.
 fn carried_rational(numerator: (i64, i64), denominator: (i64, i64)) -> QuantityTarget {
-    QuantityTarget::Carried(filament_exact::QuantityCarrier::Rational(
-        RationalDomain::new(
-            IntegerInterval::new(int(numerator.0), int(numerator.1)).unwrap(),
-            IntegerInterval::new(int(denominator.0), int(denominator.1)).unwrap(),
-        )
-        .unwrap(),
-    ))
+    QuantityTarget::Carried(filament_exact::QuantityCarrier::Rational(rational_domain(
+        interval(numerator.0, numerator.1),
+        interval(denominator.0, denominator.1),
+    )))
 }
 
-fn is_inexact_conversion(outcome: &Outcome<ConvertedValue>) -> bool {
-    matches!(outcome, Outcome::Refused(Refusal::InexactConversion { .. }))
+fn is_inexact_conversion(outcome: &Outcome<Conversion>) -> bool {
+    matches!(
+        outcome,
+        Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+            Refusal::InexactConversion { .. }
+        )))
+    )
 }
 
 /// FR-497-AC-8 (TC-1287): exact carried-rational conversion checks the
-/// rational carrier after `unit.target-domain`, preserves its typed refusal,
-/// and converts a value back to the source centimetre unit.
+/// rational carrier, preserves its typed refusal, and converts a value back to
+/// the source centimetre unit.
 #[trace("FR-497-AC-8", "TC-1287", "FSpec-FR-142-AC-31")]
 #[test]
-fn carried_rational_conversion_enforces_its_domain_after_target_charge() {
+fn carried_rational_conversion_enforces_its_domain() {
     let f = fixture();
     let metre = f.unit(f.m.clone());
     let carrier = carried_rational((-3, 7), (1, 12));
@@ -2755,8 +2717,8 @@ fn carried_rational_conversion_enforces_its_domain_after_target_charge() {
     ] {
         let source = f.quantity(value, unit);
         assert_eq!(
-            converted(f.at(&source), &metre, &carrier, &mut unlimited()),
-            Outcome::Completed(ConvertedValue::Exact(expected)),
+            shown(&converted(f.at(&source), metre, &carrier, &unlimited())),
+            Outcome::Completed(&ConvertedValue::Exact(expected)),
         );
     }
 
@@ -2766,53 +2728,35 @@ fn carried_rational_conversion_enforces_its_domain_after_target_charge() {
         (ratio(-4, 1), f.m.clone()),
     ] {
         let source = f.quantity(value, unit);
-        let mut meter = unlimited();
-        let outcome = converted(f.at(&source), &metre, &carrier, &mut meter);
-        let Outcome::Refused(Refusal::RationalOutOfDomain { target }) = outcome else {
+        let outcome = converted(f.at(&source), metre, &carrier, &unlimited());
+        let Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(Refusal::RationalOutOfDomain {
+            target,
+        }))) = outcome
+        else {
             panic!("the rational carrier refuses without inexact-conversion: {outcome:?}");
         };
         assert_eq!(
             target.as_ref(),
-            &RationalDomain::new(
-                IntegerInterval::new(int(-3), int(7)).unwrap(),
-                IntegerInterval::new(int(1), int(12)).unwrap(),
-            )
-            .unwrap(),
+            &rational_domain(interval(-3, 7), interval(1, 12)),
         );
-        let points = admitted_points(&meter);
-        assert_eq!(points.last(), Some(&ChargePoint::UnitTargetDomain));
-        assert!(!points.contains(&ChargePoint::UnitResultRetain));
-        assert_eq!(meter.consumed(LimitKind::ResultUnits), 0);
     }
-
-    let eight = f.quantity(whole(8), f.m.clone());
-    assert_eq!(
-        converted(
-            f.at(&eight),
-            &metre,
-            &carrier,
-            &mut limits(u64::MAX, u64::MAX, 0, 1, 1, 0),
-        ),
-        Outcome::Incomplete(work_denied(1, ChargePoint::UnitTargetDomain)),
-    );
 
     let quarter_metre = f.quantity(ratio(1, 4), f.m.clone());
     assert_eq!(
-        converted(
+        shown(&converted(
             f.at(&quarter_metre),
-            &f.unit(f.cm.clone()),
+            f.unit(f.cm.clone()),
             &QuantityTarget::Exact,
-            &mut unlimited(),
-        ),
-        Outcome::Completed(ConvertedValue::Exact(whole(25))),
+            &unlimited(),
+        )),
+        Outcome::Completed(&ConvertedValue::Exact(whole(25))),
     );
 }
 
 /// FR-497-AC-4 (U07, U16, U29; `CQ-E01`, `CQ-E02`, `CQ-E07`, `CQ-E08`,
 /// `CQ-E12`, `CQ-E13`, `CQ-E20`): an off-grid value into an exact carrier
-/// refuses `inexact_conversion` with the carrier as `expected`, after one
-/// read, one edge and two rational events and before `unit.target-domain`,
-/// and stays a refusal under work limits six and four; on-grid values convert.
+/// refuses `inexact_conversion` with the carrier as `expected`; on-grid values
+/// convert.
 #[trace(
     "FR-497-AC-4",
     "TC-1287",
@@ -2821,7 +2765,7 @@ fn carried_rational_conversion_enforces_its_domain_after_target_charge() {
     "FSpec-FR-142-AC-29"
 )]
 #[test]
-fn an_off_grid_value_into_an_exact_carrier_refuses_before_the_target_domain() {
+fn an_off_grid_value_into_an_exact_carrier_refuses_inexact_conversion() {
     let f = fixture();
     let inch = f.quantity(whole(1), f.inch.clone());
     let metre = f.unit(f.m.clone());
@@ -2834,34 +2778,13 @@ fn an_off_grid_value_into_an_exact_carrier_refuses_before_the_target_domain() {
         ("Int[-2, 2]", &integer),
         ("Decimal[-100, 100; 0, 2]", &below_smax),
     ] {
-        for work in [6, 4] {
-            let mut meter = limits(15, 5, 1, 1, work, 1);
-            let outcome = converted(f.at(&inch), &metre, target, &mut meter);
-            assert!(
-                is_inexact_conversion(&outcome),
-                "{label} under work {work}: {outcome:?}"
-            );
-            assert_eq!(
-                admitted_points(&meter).as_slice(),
-                [
-                    ChargePoint::UnitIdentityRead,
-                    ChargePoint::UnitEdge,
-                    ChargePoint::UnitRationalArithmetic,
-                    ChargePoint::UnitRationalArithmetic,
-                ],
-                "{label} under work {work}: refused before unit.target-domain"
-            );
-            assert_eq!(
-                meter.consumed(LimitKind::ResultUnits),
-                0,
-                "{label}: no value"
-            );
-        }
+        let outcome = converted(f.at(&inch), metre, target, &unlimited());
+        assert!(is_inexact_conversion(&outcome), "{label}: {outcome:?}");
     }
 
-    let mut meter = unlimited();
-    let Outcome::Refused(Refusal::InexactConversion { target }) =
-        converted(f.at(&inch), &metre, &decimal, &mut meter)
+    let Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(Refusal::InexactConversion {
+        target,
+    }))) = converted(f.at(&inch), metre, &decimal, &unlimited())
     else {
         panic!("1 in into an exact Decimal carrier refuses");
     };
@@ -2872,137 +2795,107 @@ fn an_off_grid_value_into_an_exact_carrier_refuses_before_the_target_domain() {
         (expected.lower(), expected.upper()),
         (&int(-100), &int(100))
     );
-    let Outcome::Refused(Refusal::InexactConversion { target }) =
-        converted(f.at(&inch), &metre, &integer, &mut unlimited())
+    let Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(Refusal::InexactConversion {
+        target,
+    }))) = converted(f.at(&inch), metre, &integer, &unlimited())
     else {
         panic!("1 in into an exact Int carrier refuses");
     };
     assert!(matches!(
         target,
-        filament_exact::InexactTarget::Integer(interval)
-            if *interval == IntegerInterval::spanning(int(-2), int(2))
+        filament_exact::InexactTarget::Integer(domain)
+            if *domain == interval(-2, 2)
     ));
 
     let centimetres = f.quantity(whole(25), f.cm.clone());
-    let Outcome::Completed(ConvertedValue::Decimal(result)) =
-        converted(f.at(&centimetres), &metre, &decimal, &mut unlimited())
-    else {
-        panic!("25 cm into an exact Decimal carrier converts");
+    let outcome = converted(f.at(&centimetres), metre, &decimal, &unlimited());
+    let Outcome::Completed(conversion) = &outcome else {
+        panic!("25 cm into an exact Decimal carrier converts: {outcome:?}");
+    };
+    let ConvertedValue::Decimal(result) = conversion.value() else {
+        panic!("expected a decimal");
     };
     assert_eq!(result.value().representation().coefficient(), &int(25));
     assert_eq!(result.value().representation().scale(), 2);
     assert!(result.loss().is_none(), "an on-grid value has no loss");
 
     let two = f.quantity(whole(2), f.m.clone());
-    assert_eq!(
-        converted(f.at(&two), &metre, &integer, &mut unlimited()),
-        Outcome::Completed(ConvertedValue::Integer {
-            value: IntegerInterval::new(int(-2), int(2))
-                .unwrap()
-                .admit(int(2))
-                .unwrap(),
-            loss: None,
-        })
-    );
+    let outcome = converted(f.at(&two), metre, &integer, &unlimited());
+    let Outcome::Completed(conversion) = &outcome else {
+        panic!("2 m into an exact Int carrier converts: {outcome:?}");
+    };
+    let ConvertedValue::Integer { value, placed } = conversion.value() else {
+        panic!("expected an integer");
+    };
+    assert_eq!(value, &int(2));
+    assert!(placed.loss().is_none());
 }
 
 /// FR-497-AC-5 (U08, U17, U18, U29; FSpec FR-142-AC-29): an on-grid value
-/// outside the carrier's bounds refuses by membership after
-/// `unit.target-domain` and before `unit.result-retain`; a denied
-/// `unit.target-domain` charge is `incomplete` there; an inexact value that is
-/// also out of bounds refuses `inexact_conversion`.
+/// outside the carrier's bounds refuses by membership; a decimal digit limit
+/// denies a huge carrier scale before its coefficient is materialized; an
+/// inexact value that is also out of bounds refuses `inexact_conversion`.
 #[trace("FR-497-AC-5", "TC-1287", "FSpec-TC-187", "FSpec-FR-142-AC-29")]
 #[test]
-fn carrier_bounds_are_checked_after_the_target_domain_charge() {
+fn carrier_bounds_are_checked_by_membership() {
     let f = fixture();
     let metre = f.unit(f.m.clone());
     let target = carried_decimal(-2, 2, (0, 0), RoundingMode::Exact);
     for value in [-2, 2] {
         let source = f.quantity(whole(value), f.m.clone());
-        let mut meter = unlimited();
-        let Outcome::Completed(ConvertedValue::Decimal(result)) =
-            converted(f.at(&source), &metre, &target, &mut meter)
-        else {
-            panic!("{value} m is inside the carrier");
+        let outcome = converted(f.at(&source), metre, &target, &unlimited());
+        let Outcome::Completed(conversion) = &outcome else {
+            panic!("{value} m is inside the carrier: {outcome:?}");
         };
-        assert_eq!(value_of(result.value()), value);
-        assert_eq!(
-            admitted_points(&meter).as_slice().last(),
-            Some(&ChargePoint::UnitResultRetain)
-        );
+        let ConvertedValue::Decimal(result) = conversion.value() else {
+            panic!("expected a decimal");
+        };
+        assert_eq!(result.value().representation().coefficient(), &int(value));
     }
     for value in [-3, 3] {
         let source = f.quantity(whole(value), f.m.clone());
-        let mut meter = unlimited();
         assert!(
             matches!(
-                converted(f.at(&source), &metre, &target, &mut meter),
-                Outcome::Refused(Refusal::DecimalOutOfDomain { .. })
+                converted(f.at(&source), metre, &target, &unlimited()),
+                Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+                    Refusal::DecimalOutOfDomain { .. }
+                )))
             ),
             "{value} m refuses by membership"
         );
-        assert_eq!(
-            admitted_points(&meter).as_slice(),
-            [ChargePoint::UnitIdentityRead, ChargePoint::UnitTargetDomain],
-            "{value} m: after unit.target-domain, before unit.result-retain"
-        );
-        assert_eq!(meter.consumed(LimitKind::ResultUnits), 0);
     }
 
     let three = f.quantity(whole(3), f.m.clone());
-    assert!(matches!(
-        converted(f.at(&three), &metre, &target, &mut limits(2, 1, 0, 1, 2, 0)),
-        Outcome::Refused(Refusal::DecimalOutOfDomain { .. })
-    ));
-    assert_eq!(
-        converted(f.at(&three), &metre, &target, &mut limits(2, 1, 0, 1, 1, 0)),
-        Outcome::Incomplete(work_denied(1, ChargePoint::UnitTargetDomain))
-    );
-
     let huge_scale = carried_decimal(0, 1, (0, u64::from(u32::MAX)), RoundingMode::Exact);
     let one = f.quantity(whole(1), f.m.clone());
-    let mut meter = limits(u64::MAX, 64, 0, 1, 2, 1);
     assert_eq!(
-        converted(f.at(&one), &metre, &huge_scale, &mut meter),
-        Outcome::Incomplete(Incomplete {
-            limit_kind: LimitKind::DecimalDigits,
-            limit: 64,
-            consumed: 0,
-            next_charge: Integer::from(4_294_967_296_u64),
-            charge_point: ChargePoint::UnitTargetDomain,
-        })
-    );
-    assert_eq!(
-        meter.consumed(LimitKind::DecimalDigits),
-        0,
-        "the retained coefficient is never materialized"
+        converted(
+            f.at(&one),
+            metre,
+            &huge_scale,
+            &Ctx::new(ValueLimits {
+                decimal_digits: 64,
+                ..UNLIMITED
+            })
+        ),
+        Outcome::Stopped(value_limit(LimitKind::DecimalDigits, 64, 4_294_967_296))
     );
 
     let integer = carried_integer(-2, 2, RoundingMode::Exact);
-    let mut meter = unlimited();
     assert!(matches!(
-        converted(f.at(&three), &metre, &integer, &mut meter),
-        Outcome::Refused(Refusal::IntegerOutOfDomain { target })
-            if *target == IntegerInterval::spanning(int(-2), int(2))
+        converted(f.at(&three), metre, &integer, &unlimited()),
+        Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(Refusal::IntegerOutOfDomain { target })))
+            if *target == interval(-2, 2)
     ));
-    assert!(!admitted_points(&meter).contains(&ChargePoint::UnitResultRetain));
 
     // 3 m plus one inch is off the integer grid and above the bound: the
-    // inexactness refusal comes first, and stays a refusal under a work limit
-    // that would deny the later `unit.target-domain` charge.
+    // inexactness refusal comes first.
     let inexact_outside = f.quantity(ratio(15127, 5000), f.m.clone());
-    for work in [u64::MAX, 1] {
-        let outcome = converted(
-            f.at(&inexact_outside),
-            &metre,
-            &integer,
-            &mut limits(u64::MAX, u64::MAX, 0, 1, work, 1),
-        );
-        assert!(
-            is_inexact_conversion(&outcome),
-            "inexact and outside under work {work}: {outcome:?}"
-        );
-    }
+    let outcome = converted(f.at(&inexact_outside), metre, &integer, &unlimited());
+    assert!(
+        is_inexact_conversion(&outcome),
+        "inexact and outside: {outcome:?}"
+    );
 }
 
 /// FR-497-AC-6 (U44; `CQ-E17` to `CQ-E19`): a `nearest-even` carrier rounds
@@ -3017,64 +2910,57 @@ fn a_rounding_carrier_rounds_before_its_bounds_with_a_loss_record() {
 
     let carried = carried_decimal(-1000, 1000, (2, 2), RoundingMode::NearestEven);
     let uncarried = decimal_type(-1000, 1000, 2, RoundingMode::NearestEven);
-    let mut carried_meter = limits(15, 5, 1, 1, 6, 1);
-    let mut uncarried_meter = limits(15, 5, 1, 1, 6, 1);
-    let carried_outcome = converted(f.at(&inch), &metre, &carried, &mut carried_meter);
+    let carried_outcome = converted(f.at(&inch), metre, &carried, &unlimited());
     assert_eq!(
-        carried_outcome,
-        converted(f.at(&inch), &metre, &uncarried, &mut uncarried_meter),
+        shown(&carried_outcome),
+        shown(&converted(f.at(&inch), metre, &uncarried, &unlimited())),
         "U07/U16: the carried nearest-even outcome is the uncarried one"
     );
-    assert_eq!(
-        admitted_points(&carried_meter),
-        admitted_points(&uncarried_meter)
-    );
-    let Outcome::Completed(ConvertedValue::Decimal(result)) = carried_outcome else {
+    let Outcome::Completed(conversion) = &carried_outcome else {
         panic!("nearest-even completes");
     };
-    assert_eq!(value_of(result.value()), 3);
+    let ConvertedValue::Decimal(result) = conversion.value() else {
+        panic!("expected a decimal");
+    };
+    assert_eq!(result.value().representation().coefficient(), &int(3));
     let loss = result.loss().expect("the rounding is recorded");
     assert_eq!(loss.mode(), RoundingMode::NearestEven);
-    assert_eq!(
-        converted(
-            f.at(&inch),
-            &metre,
-            &carried,
-            &mut limits(15, 5, 1, 1, 4, 1)
-        ),
-        Outcome::Incomplete(work_denied(4, ChargePoint::UnitTargetDomain)),
-        "U16: rounding then a denied unit.target-domain"
-    );
 
     let carried_int = carried_integer(-2, 2, RoundingMode::NearestEven);
-    let Outcome::Completed(ConvertedValue::Integer { value, loss }) = converted(
-        f.at(&inch),
-        &metre,
-        &carried_int,
-        &mut limits(15, 0, 1, 1, 6, 1),
-    ) else {
-        panic!("U29 nearest-even completes");
+    let outcome = converted(f.at(&inch), metre, &carried_int, &unlimited());
+    let Outcome::Completed(conversion) = &outcome else {
+        panic!("U29 nearest-even completes: {outcome:?}");
     };
-    assert_eq!(value.value(), &int(0));
-    assert!(loss.is_some(), "U29: the scale-zero rounding is recorded");
+    let ConvertedValue::Integer { value, placed } = conversion.value() else {
+        panic!("expected an integer");
+    };
+    assert_eq!(value, &int(0));
+    assert!(
+        placed.loss().is_some(),
+        "U29: the scale-zero rounding is recorded"
+    );
 
     // Rounding precedes the bounds check: 2.4 m rounds into Int[-2, 2] and
     // 2.6 m rounds to 3, outside it.
     let inside = f.quantity(ratio(12, 5), f.m.clone());
+    let outcome = converted(f.at(&inside), metre, &carried_int, &unlimited());
     assert!(matches!(
-        converted(f.at(&inside), &metre, &carried_int, &mut unlimited()),
-        Outcome::Completed(ConvertedValue::Integer { loss: Some(_), .. })
+        &outcome,
+        Outcome::Completed(conversion) if conversion.value().loss().is_some()
+            && matches!(conversion.value(), ConvertedValue::Integer { .. })
     ));
     let outside = f.quantity(ratio(13, 5), f.m.clone());
     assert!(matches!(
-        converted(f.at(&outside), &metre, &carried_int, &mut unlimited()),
-        Outcome::Refused(Refusal::IntegerOutOfDomain { .. })
+        converted(f.at(&outside), metre, &carried_int, &unlimited()),
+        Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+            Refusal::IntegerOutOfDomain { .. }
+        )))
     ));
 }
 
 fn integer_target(lower: i64, upper: i64, rounding: RoundingMode) -> QuantityTarget {
     QuantityTarget::Integer {
-        domain: IntegerInterval::new(int(lower), int(upper)).unwrap(),
+        domain: interval(lower, upper),
         rounding,
     }
 }
@@ -3084,85 +2970,74 @@ fn integer_target(lower: i64, upper: i64, rounding: RoundingMode) -> QuantityTar
 fn integer_target_places_at_scale_zero_then_admits_the_integer_domain() {
     let f = fixture();
     let centimetres = f.quantity(whole(250), f.cm.clone());
-    let run = |target: &QuantityTarget, meter: &mut Meter| {
-        converted(f.at(&centimetres), &f.unit(f.m.clone()), target, meter)
+    let run = |target: &QuantityTarget| {
+        converted(
+            f.at(&centimetres),
+            f.unit(f.m.clone()),
+            target,
+            &unlimited(),
+        )
     };
-    let mut meter = unlimited();
     // FR-096: an integer target's refusal names the declared `Int[-10, 10]`,
     // not the scale-zero placement type.
-    let Outcome::Refused(Refusal::InexactDecimal { target }) =
-        run(&integer_target(-10, 10, RoundingMode::Exact), &mut meter)
+    let Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(Refusal::InexactDecimal { target }))) =
+        run(&integer_target(-10, 10, RoundingMode::Exact))
     else {
         panic!("strict exact refuses 2.5 m at an integer target");
     };
     assert!(matches!(
         target,
-        filament_exact::InexactTarget::Integer(interval)
-            if *interval == IntegerInterval::spanning(Integer::from(-10_i64), Integer::from(10_i64))
+        filament_exact::InexactTarget::Integer(domain)
+            if *domain == interval(-10, 10)
     ));
-    assert!(!admitted_points(&meter).contains(&ChargePoint::UnitTargetDomain));
 
-    let mut meter = unlimited();
-    let Outcome::Completed(ConvertedValue::Integer { value, loss }) = run(
-        &integer_target(-10, 10, RoundingMode::NearestEven),
-        &mut meter,
-    ) else {
-        panic!("integer conversion did not complete");
+    let outcome = run(&integer_target(-10, 10, RoundingMode::NearestEven));
+    let Outcome::Completed(conversion) = &outcome else {
+        panic!("integer conversion did not complete: {outcome:?}");
     };
-    assert_eq!(value.value(), &int(2));
-    let loss = loss.unwrap();
+    let ConvertedValue::Integer { value, placed } = conversion.value() else {
+        panic!("expected an integer");
+    };
+    assert_eq!(value, &int(2));
+    let loss = placed.loss().unwrap();
+    let ctx = unlimited();
     assert_eq!(
-        (loss.exact_numerator().clone(), loss.exact_denominator()),
-        (int(5), int(2))
+        (
+            loss.exact_numerator(),
+            &loss.exact_denominator(ctx.bounds(), ctx.storage()).unwrap()
+        ),
+        (&int(5), &int(2))
     );
     assert_eq!(
         (loss.rounded_coefficient(), loss.rounded_scale()),
         (&int(2), 0)
     );
-    assert_eq!(
-        admitted_points(&meter).as_slice(),
-        [
-            ChargePoint::UnitIdentityRead,
-            ChargePoint::UnitEdge,
-            ChargePoint::UnitRationalArithmetic,
-            ChargePoint::UnitRationalArithmetic,
-            ChargePoint::UnitTargetDomain,
-            ChargePoint::UnitResultRetain,
-        ]
-    );
-    assert_eq!(meter.consumed(LimitKind::DecimalDigits), 0);
 
     let exact_three = f.quantity(whole(300), f.cm.clone());
-    let mut meter = unlimited();
     assert!(matches!(
         converted(
             f.at(&exact_three),
-            &f.unit(f.m.clone()),
+            f.unit(f.m.clone()),
             &integer_target(-2, 2, RoundingMode::Exact),
-            &mut meter
+            &unlimited()
         ),
-        Outcome::Refused(Refusal::IntegerOutOfDomain { target })
-            if *target == IntegerInterval::spanning(int(-2), int(2))
+        Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(Refusal::IntegerOutOfDomain { target })))
+            if *target == interval(-2, 2)
     ));
-    assert_eq!(
-        admitted_points(&meter).as_slice().last(),
-        Some(&ChargePoint::UnitTargetDomain)
+    let outcome = converted(
+        f.at(&exact_three),
+        f.unit(f.m.clone()),
+        &integer_target(-3, 3, RoundingMode::Exact),
+        &unlimited(),
     );
-    assert_eq!(
-        converted(
-            f.at(&exact_three),
-            &f.unit(f.m.clone()),
-            &integer_target(-3, 3, RoundingMode::Exact),
-            &mut unlimited()
-        ),
-        Outcome::Completed(ConvertedValue::Integer {
-            value: IntegerInterval::new(int(-3), int(3))
-                .unwrap()
-                .admit(int(3))
-                .unwrap(),
-            loss: None,
-        })
-    );
+    let Outcome::Completed(conversion) = &outcome else {
+        panic!("an in-domain integer converts: {outcome:?}");
+    };
+    let ConvertedValue::Integer { value, placed } = conversion.value() else {
+        panic!("expected an integer");
+    };
+    assert_eq!(value, &int(3));
+    assert!(placed.loss().is_none());
 }
 
 // ---- generated graphs --------------------------------------------------------
@@ -3206,7 +3081,14 @@ fn reduce(numerator: i128, denominator: i128) -> Fraction {
 }
 
 fn as_rational((numerator, denominator): Fraction) -> Rational {
-    Rational::new(Integer::from(numerator), Integer::from(denominator)).unwrap()
+    let ctx = unlimited();
+    Rational::from_parts(
+        &Integer::from(numerator),
+        &Integer::from(denominator),
+        ctx.bounds(),
+        ctx.storage(),
+    )
+    .unwrap()
 }
 
 #[trace(
@@ -3216,7 +3098,7 @@ fn as_rational((numerator, denominator): Fraction) -> Rational {
     "FSpec-FR-142-AC-7"
 )]
 #[test]
-fn generated_unit_graphs_match_the_affine_oracle_and_every_denial() {
+fn generated_unit_graphs_match_the_affine_oracle() {
     let mut stream = Stream(187);
     for graph_index in 0..24 {
         let mut nodes = Nodes::default();
@@ -3266,8 +3148,13 @@ fn generated_unit_graphs_match_the_affine_oracle_and_every_denial() {
             assert_eq!(unit.root(), root);
             assert_eq!(unit.is_affine(), offset.0 != 0);
         }
-        let units = UnitTable::declared(&graph);
-        let declared = |key| QuantityUnit::Declared(Box::new(graph.unit(key).unwrap().clone()));
+        let ctx = unlimited();
+        let units = UnitTable::declared(&graph, ctx.bounds(), ctx.storage()).unwrap();
+        let declared = |key| {
+            units
+                .get(graph.declared_unit_id(key).unwrap())
+                .expect("a declared unit")
+        };
         for (source, source_scale, source_offset) in &maps {
             for (target, target_scale, target_offset) in &maps {
                 let value = reduce(
@@ -3286,14 +3173,20 @@ fn generated_unit_graphs_match_the_affine_oracle_and_every_denial() {
                 );
                 let expected = reduce(lifted.0 * target_scale.1, lifted.1 * target_scale.0);
                 let quantity =
-                    Quantity::new(as_rational(value), declared(source.clone()).id().unwrap());
+                    Quantity::new(as_rational(value), declared(source.clone()).unit_id());
                 let at = |quantity| units.resolve(quantity).expect("a declared unit");
-                let mut meter = unlimited();
+                let edges = graph.unit(source.clone()).unwrap().path().len()
+                    + graph.unit(target.clone()).unwrap().path().len();
+                // The edges of both paths are the whole unit-edge budget.
+                let meter = Ctx::new(ValueLimits {
+                    unit_edges: u64::try_from(edges).unwrap(),
+                    ..UNLIMITED
+                });
                 let Outcome::Completed(conversion) = convert_quantity(
                     at(&quantity),
-                    &declared(target.clone()),
+                    declared(target.clone()),
                     &QuantityTarget::Exact,
-                    &mut meter,
+                    &meter,
                 )
                 .expect("well-typed conversion") else {
                     panic!("generated conversion did not complete");
@@ -3303,51 +3196,12 @@ fn generated_unit_graphs_match_the_affine_oracle_and_every_denial() {
                     conversion.value(),
                     &ConvertedValue::Exact(as_rational(expected))
                 );
-                let edges = graph.unit(source.clone()).unwrap().path().len()
-                    + graph.unit(target.clone()).unwrap().path().len();
-                assert_eq!(
-                    meter.consumed(LimitKind::UnitEdges),
-                    u64::try_from(edges).unwrap()
-                );
-                assert_eq!(
-                    meter.consumed(LimitKind::WorkUnits),
-                    u64::try_from(3 + 3 * edges).unwrap()
-                );
-
-                // Every admitted charge denies atomically with the exact record.
-                let admitted = admitted_points(&meter).as_slice().to_vec();
-                let mut seen: Vec<ChargePoint> = Vec::new();
-                for (work, point) in (0_u64..).zip(&admitted) {
-                    seen.push(*point);
-                    let occurrence =
-                        u64::try_from(seen.iter().filter(|p| *p == point).count()).unwrap();
-                    let mut denied = unlimited().with_injected_denial(InjectedDenial {
-                        point: *point,
-                        occurrence: NonZeroU64::new(occurrence).expect("nonzero occurrence"),
-                    });
-                    assert_eq!(
-                        converted(
-                            at(&quantity),
-                            &declared(target.clone()),
-                            &QuantityTarget::Exact,
-                            &mut denied
-                        ),
-                        Outcome::Incomplete(Incomplete {
-                            limit_kind: LimitKind::WorkUnits,
-                            limit: work,
-                            consumed: work,
-                            next_charge: int(1),
-                            charge_point: *point,
-                        })
-                    );
-                    assert_eq!(denied.consumed(LimitKind::ResultUnits), 0);
-                }
 
                 // Arithmetic in the source unit.
-                let other = Quantity::new(whole(3), declared(source.clone()).id().unwrap());
+                let other = Quantity::new(whole(3), declared(source.clone()).unit_id());
                 let sum = evaluate_quantity(
                     QuantityOperation::Add(at(&quantity), at(&other)),
-                    &mut unlimited(),
+                    &unlimited(),
                 );
                 if source_offset.0 != 0 {
                     assert_eq!(sum, typed(IllTypedCause::AffineUnitArithmetic));
@@ -3360,7 +3214,7 @@ fn generated_unit_graphs_match_the_affine_oracle_and_every_denial() {
                 );
                 let product = exact(evaluated(
                     QuantityOperation::Multiply(at(&quantity), at(&other)),
-                    &mut unlimited(),
+                    &unlimited(),
                 ));
                 // Both operands convert to the root: canonical(v)*canonical(3).
                 let three = reduce(3 * source_scale.0, source_scale.1);
@@ -3371,10 +3225,9 @@ fn generated_unit_graphs_match_the_affine_oracle_and_every_denial() {
                 assert_eq!(
                     *product.unit(),
                     graph
-                        .compound_unit(compound(&[(root.clone(), "2")]).terms())
+                        .compound(compound(&[(root.clone(), "2")]).terms())
                         .unwrap()
-                        .id()
-                        .unwrap()
+                        .unit_id()
                 );
             }
         }

@@ -151,7 +151,7 @@ pub use fsl_semantics_check::check::{admit_package_plan, PackagePlanAdmissionFai
 pub use fsl_semantics_check::check::{
     admitted_source, check_clauses, check_hyper_clauses, checked_dispatch_selected_operation,
     declaration, empty_scope, fixture_source, json_depth, model_type_environment,
-    received_kernel_causes, root_location, scope_with, CheckedHyper, SCALAR_LIMITS_UNLIMITED,
+    received_kernel_causes, root_location, scope_with, CheckedHyper,
 };
 
 /// The nested expression forms of TC-415 step 10 (FR-093-AC-14), as
@@ -182,7 +182,7 @@ pub mod stratum {
 pub mod test_support {
     pub use fsl_semantics_check::check::test_support::{
         check_context, declaration_signature, declarations_for, limits, ImportedNames, Signature,
-        Signatures, StageLimits, ZeroRewardEvaluator,
+        Signatures, StageLimits, TestExec, ZeroRewardEvaluator,
     };
 }
 

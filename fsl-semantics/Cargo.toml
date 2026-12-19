@@ -56,9 +56,8 @@ num-traits = "0.2.19"
 syn = { version = "2.0.119", features = ["full", "visit"] }
 # Line numbers in that scan's findings, the same way `xtask` reads them.
 proc-macro2 = { version = "1.0.107", features = ["span-locations"] }
-# The ordered charge log (`Meter::admitted_charges`) the
-# charge-sequence tests assert. A production meter keeps a count only; only
-# this dev-dependency enables `test-support`.
+# `filament-exact` supplies `Bounds`, `StorageBudget`, `ValueLimits` and `Cancel` for the
+# limit and cancellation tests; the kernel keeps no charge log.
 filament-exact = { workspace = true }
 # FR-400-AC-9: `filament-checked`'s `test-support` (`DeclarationKey::fixture`, ...). Only this
 # dev-dependency enables it; the root crate's `no_shipped_dependency_enables_test_support`

@@ -6,6 +6,7 @@ use filament_checked::model::domain_package::DomainPackageRef;
 use filament_semantic_value::checking::CheckMode;
 use fsl_foundation::selection::ModelSelection;
 use fsl_foundation::{Code, Span};
+use fsl_semantics::check::test_support::TestExec;
 use fsl_semantics::model::accounting::{
     ModelNormalizationLimits, NormalizationChargePoint, NormalizationLimitKind, NormalizationMeter,
 };
@@ -3391,22 +3392,6 @@ mod float_members {
         );
     }
 
-    fn ieee_meter() -> filament_exact::Meter {
-        filament_exact::Meter::new(filament_exact::ScalarLimits {
-            integer_bits: u64::MAX,
-            decimal_digits: u64::MAX,
-            scale_expansion: u64::MAX,
-            text_input_bytes: u64::MAX,
-            text_scalars: u64::MAX,
-            normalized_scalars: u64::MAX,
-            unit_edges: u64::MAX,
-            value_occurrences: u64::MAX,
-            work_units: u64::MAX,
-            result_units: u64::MAX,
-            projection_bytes: u64::MAX,
-        })
-    }
-
     #[trace("TC-3005", "FR-056-AC-57")]
     #[test]
     fn a_rule_over_a_float_field_checks_with_the_ieee_profile() {
@@ -3449,24 +3434,29 @@ mod float_members {
             "converted float addition retains nearest-even rounding metadata"
         );
 
+        let exec = TestExec::roomy();
         let reading = filament_exact::IeeeValue::binary64(0x3ff0_0000_0000_0000);
         let limit = filament_exact::IeeeValue::binary64(0x3ca0_0000_0000_0000);
         let strict = filament_exact::evaluate_ieee(
             filament_exact::IeeeOperation::Add(reading, limit),
             RoundingMode::Exact,
-            &mut ieee_meter(),
+            exec.bounds(),
+            exec.storage(),
         );
         assert!(matches!(
             strict,
-            Ok(filament_exact::Outcome::Refused(filament_exact::Refusal::IeeeNotExact {
-                would_be,
-                ..
-            })) if would_be.contains(filament_exact::IeeeFlag::Inexact)
+            Ok(filament_exact::Outcome::Stopped(filament_exact::Stop::Semantic(
+                filament_exact::SemanticStop::Refused(filament_exact::Refusal::IeeeNotExact {
+                    would_be,
+                    ..
+                })
+            ))) if would_be.contains(filament_exact::IeeeFlag::Inexact)
         ));
         let rounded = filament_exact::evaluate_ieee(
             filament_exact::IeeeOperation::Add(reading, limit),
             RoundingMode::NearestEven,
-            &mut ieee_meter(),
+            exec.bounds(),
+            exec.storage(),
         );
         assert!(matches!(
             rounded,
@@ -3488,6 +3478,7 @@ mod float_members {
         ] {
             assert_eq!(check_clause(clause), Ok(()), "{clause}");
         }
+        let exec = TestExec::roomy();
         let nan = filament_exact::IeeeValue::binary64(0x7ff8_0000_0000_0000);
         let plus_zero = filament_exact::IeeeValue::binary64(0);
         let minus_zero = filament_exact::IeeeValue::binary64(0x8000_0000_0000_0000);
@@ -3496,7 +3487,8 @@ mod float_members {
                 filament_exact::IeeeComparison::NumericEqual,
                 nan,
                 nan,
-                &mut ieee_meter(),
+                exec.bounds(),
+                exec.storage(),
             ),
             Ok(filament_exact::Outcome::Completed(false))
         ));
@@ -3505,7 +3497,8 @@ mod float_members {
                 filament_exact::IeeeComparison::NumericEqual,
                 plus_zero,
                 minus_zero,
-                &mut ieee_meter(),
+                exec.bounds(),
+                exec.storage(),
             ),
             Ok(filament_exact::Outcome::Completed(true))
         ));
@@ -3523,7 +3516,8 @@ mod float_members {
                 filament_exact::Value::Float(plus_zero),
                 filament_exact::Value::Float(minus_zero),
             ],
-            &mut ieee_meter(),
+            exec.bounds(),
+            exec.storage(),
         );
         assert!(matches!(
             set,

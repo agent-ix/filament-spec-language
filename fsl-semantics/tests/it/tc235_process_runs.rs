@@ -12,6 +12,7 @@
 use super::*;
 
 use filament_checked::key::DeclarationKey;
+use fsl_semantics::check::test_support::TestExec;
 use fsl_semantics::model::dispatch::GeneralizationClosure;
 use fsl_semantics::model::domain_package::{
     DomainPackageRecord, OperationMemberRecord, ValueTypeRef,
@@ -556,24 +557,10 @@ fn tc235_m20_run1_a_subtype_run_is_a_member_of_the_supertype_population() {
         AdmissionOutcome::Admitted(binding) => binding,
         other => panic!("r3 is admitted into PF, got {other:?}"),
     };
-    let unlimited = filament_exact::ScalarLimits {
-        integer_bits: u64::MAX,
-        decimal_digits: u64::MAX,
-        scale_expansion: u64::MAX,
-        text_input_bytes: u64::MAX,
-        text_scalars: u64::MAX,
-        normalized_scalars: u64::MAX,
-        unit_edges: u64::MAX,
-        value_occurrences: u64::MAX,
-        work_units: u64::MAX,
-        result_units: u64::MAX,
-        projection_bytes: u64::MAX,
-    };
-    let AllInstancesOutcome::Completed(selected) = all_instances(
-        &binding,
-        &key("Fulfilment"),
-        &mut filament_exact::Meter::new(unlimited),
-    ) else {
+    let exec = TestExec::roomy();
+    let AllInstancesOutcome::Completed(selected) =
+        all_instances(&binding, &key("Fulfilment"), exec.bounds(), exec.storage())
+    else {
         panic!("allInstances<Fulfilment> completes");
     };
     assert_eq!(

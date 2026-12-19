@@ -9,6 +9,7 @@ use super::*;
 
 use filament_checked::key::DeclarationKey;
 use fsl_foundation::SourceIdentity;
+use fsl_semantics::check::test_support::TestExec;
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::domain_package::{
     ClauseRecord, DomainPackageRecord, FieldMemberRecord, RecordValueTypeRecord, ValueTypeRef,
@@ -1494,26 +1495,10 @@ fn tc235_m17_run1_taxed_money_is_admitted_at_order_total_and_not_equal_to_money(
         &assembled_composite(&declarations, "M::TaxedMoney").key(),
         "t keeps its TaxedMoney type"
     );
-    let unlimited = filament_exact::ScalarLimits {
-        integer_bits: u64::MAX,
-        decimal_digits: u64::MAX,
-        scale_expansion: u64::MAX,
-        text_input_bytes: u64::MAX,
-        text_scalars: u64::MAX,
-        normalized_scalars: u64::MAX,
-        unit_edges: u64::MAX,
-        value_occurrences: u64::MAX,
-        work_units: u64::MAX,
-        result_units: u64::MAX,
-        projection_bytes: u64::MAX,
-    };
-    let equal = filament_exact::planned_equality(
-        &child,
-        &parent,
-        &mut filament_exact::Meter::new(unlimited),
-    )
-    .completed()
-    .expect("equality of the two admitted records completes");
+    let exec = TestExec::roomy();
+    let equal = filament_exact::planned_equality(&child, &parent, exec.bounds(), exec.storage())
+        .completed()
+        .expect("equality of the two admitted records completes");
     assert!(!equal, "t is not equal to the Money value");
 }
 

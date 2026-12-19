@@ -23,8 +23,8 @@ use filament_checked::model::probabilistic::{
 use filament_checked::model::task::{ProbabilisticOperation, Workload};
 use filament_checked::node::CheckedLiteral;
 use filament_exact::{
-    Integer, IntegerInterval, Meter, NodeKey, PathSegment, Rational, Value as KernelValue,
-    ValueType,
+    Bounds, Integer, IntegerInterval, NodeKey, PathSegment, Rational, StorageBox, StorageBudget,
+    Value as KernelValue, ValueType,
 };
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::checking::CheckMode;
@@ -98,13 +98,14 @@ impl RewardEvaluator for ZeroRewardEvaluator {
         _graph: &filament_checked::CheckedGraph,
         _reward: &CheckedReward,
         _arguments: Vec<KernelValue>,
-        _meter: &mut Meter,
+        _bounds: &Bounds,
+        _storage: &StorageBudget,
     ) -> Result<KernelValue, RewardEvaluationFailure> {
         Ok(KernelValue::Integer(Integer::from(0_i64)))
     }
 }
 
-struct NegativeRewardEvaluator(RefCell<Vec<(String, KernelValue)>>);
+struct NegativeRewardEvaluator(RefCell<Vec<(String, StorageBox<KernelValue>)>>);
 
 impl RewardEvaluator for NegativeRewardEvaluator {
     fn evaluate(
@@ -112,12 +113,13 @@ impl RewardEvaluator for NegativeRewardEvaluator {
         _graph: &filament_checked::CheckedGraph,
         reward: &CheckedReward,
         arguments: Vec<KernelValue>,
-        _meter: &mut Meter,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<KernelValue, RewardEvaluationFailure> {
-        let value = arguments[0].clone();
-        self.0
-            .borrow_mut()
-            .push((reward.name().to_owned(), value.clone()));
+        let value = arguments[0]
+            .checked_copy(bounds, storage)
+            .expect("the recorded argument is copied");
+        self.0.borrow_mut().push((reward.name().to_owned(), value));
         Ok(KernelValue::Integer(match self.0.borrow().len() {
             1 => Integer::from(0_i64),
             _ => Integer::from(-1_i64),
@@ -2160,12 +2162,7 @@ fn an_unbounded_event_is_refused_and_a_windowed_one_has_its_horizon() {
         .formula()
         .nodes()
         .iter()
-        .position(|node| {
-            matches!(
-                node,
-                filament_checked::model::temporal::FormulaNode::Holds
-            )
-        })
+        .position(|node| matches!(node, filament_checked::model::temporal::FormulaNode::Holds))
         .expect("one holds atom");
     assert!(
         formula.condition(atom).is_some(),
@@ -3698,7 +3695,7 @@ fn a_distribution_total_is_bounded_after_each_addition() {
 
 /// FR-185-AC-6 (TC-620 step 6): a check of the 65,537-bit distribution,
 /// which unhindered refuses with the 65,536-bit ceiling, ends cancelled when
-/// its handle is tripped: before it starts, or at its first meter charge
+/// its handle is tripped: before it starts, or at its first charge
 /// once it runs. The check itself observes the cancellation (the handle's
 /// `tripped` cause is `Requested`), and its refusals are the cancelled
 /// work-budget refusal, never the ceiling.
@@ -3977,11 +3974,11 @@ fn s3_stops_at_the_first_negative_returned_by_the_evaluator() {
         "the recording evaluator sees the intended reward"
     );
     assert!(matches!(
-        &calls[0].1,
+        &*calls[0].1,
         KernelValue::Integer(value) if value == &Integer::from(1_i64)
     ));
     assert!(matches!(
-        &calls[1].1,
+        &*calls[1].1,
         KernelValue::Integer(value) if value == &Integer::from(3_i64)
     ));
     let [refusal] = refusals.as_slice() else {
@@ -4004,7 +4001,8 @@ impl RewardEvaluator for UndefinedRewardEvaluator {
         _graph: &filament_checked::CheckedGraph,
         reward: &CheckedReward,
         _arguments: Vec<KernelValue>,
-        _meter: &mut Meter,
+        _bounds: &Bounds,
+        _storage: &StorageBudget,
     ) -> Result<KernelValue, RewardEvaluationFailure> {
         self.0.borrow_mut().push(reward.name().to_owned());
         Err(RewardEvaluationFailure {
@@ -4882,7 +4880,8 @@ fn s3_passes_the_evaluator_the_returned_graph_s_identity() {
             graph: &filament_checked::CheckedGraph,
             _reward: &CheckedReward,
             _arguments: Vec<KernelValue>,
-            _meter: &mut Meter,
+            _bounds: &Bounds,
+            _storage: &StorageBudget,
         ) -> Result<KernelValue, RewardEvaluationFailure> {
             self.0.borrow_mut().push(graph.identity().clone());
             Ok(KernelValue::Integer(Integer::from(0_i64)))

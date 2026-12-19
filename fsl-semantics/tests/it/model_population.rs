@@ -18,11 +18,11 @@ use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
 use filament_checked::model::domain_package::OperationEffect;
 use filament_exact::{
-    ChargePoint, Integer, LimitKind, Meter, NodeKey, ObjectId, ObjectReference,
-    OriginalDeclarationKey, PathSegment, ScalarLimits, UniverseId, Value,
+    NodeKey, ObjectId, ObjectReference, OriginalDeclarationKey, PathSegment, UniverseId, Value,
 };
 use filament_semantic_value::absence::AbsenceMode;
 use fsl_foundation::diagnostic::Code;
+use fsl_semantics::check::test_support::TestExec;
 use fsl_semantics::model::accounting::{
     ModelNormalizationLimits, NormalizationLimitKind as ModelNormalizationLimitKind,
 };
@@ -53,22 +53,6 @@ const MULTIPLICITY_0_1: Multiplicity = Multiplicity {
     ordered: false,
     unique: true,
 };
-
-const SCALAR_UNLIMITED: ScalarLimits = ScalarLimits {
-    integer_bits: u64::MAX,
-    decimal_digits: u64::MAX,
-    scale_expansion: u64::MAX,
-    text_input_bytes: u64::MAX,
-    text_scalars: u64::MAX,
-    normalized_scalars: u64::MAX,
-    unit_edges: u64::MAX,
-    value_occurrences: u64::MAX,
-    work_units: u64::MAX,
-    result_units: u64::MAX,
-    projection_bytes: u64::MAX,
-};
-
-use crate::admitted_charge_points;
 
 fn object_type(identity: &str, supertypes: Vec<&str>) -> DomainPackageRecord {
     DomainPackageRecord::ObjectType(ObjectTypeRecord {
@@ -319,13 +303,33 @@ fn member_with_fields(
 }
 
 fn reference_value(object: &str) -> Value {
-    Value::Reference(ObjectReference::new(
-        UniverseId::new(
-            NodeKey::new("fixture", vec![PathSegment::Text("Root".to_owned())], 0).expect("node"),
-        ),
-        EffectiveId::new(None, OriginalDeclarationKey::new("test/orders", "model.A")),
-        ObjectId::new(object).expect("object identity"),
-    ))
+    let exec = TestExec::roomy();
+    let (bounds, storage) = (exec.bounds(), exec.storage());
+    let node = NodeKey::construct(
+        "fixture".to_owned(),
+        vec![PathSegment::Text("Root".to_owned())],
+        0,
+        bounds,
+        storage,
+    )
+    .expect("node");
+    let original = OriginalDeclarationKey::construct(
+        "test/orders".to_owned(),
+        "model.A".to_owned(),
+        bounds,
+        storage,
+    )
+    .expect("original declaration");
+    Value::Reference(
+        ObjectReference::construct(
+            UniverseId::construct(node, bounds, storage).expect("universe"),
+            EffectiveId::construct(None, original, bounds, storage).expect("effective id"),
+            ObjectId::construct(object.to_owned(), bounds, storage).expect("object identity"),
+            bounds,
+            storage,
+        )
+        .expect("reference"),
+    )
 }
 
 /// FCD FR-121 document **P1**: members `a1`/`a2` of `model.A`, `b1` of `model.B`.
@@ -467,12 +471,16 @@ fn l01_all_instances_selects_subtype_population_once() {
         other => panic!("expected an admitted binding, got {other:?}"),
     };
 
-    let mut meter_a = Meter::new(SCALAR_UNLIMITED);
-    let selected_a =
-        match all_instances(&binding, &DeclarationKey::fixture("model.A"), &mut meter_a) {
-            AllInstancesOutcome::Completed(set) => set,
-            other => panic!("expected a completed M::A selection, got {other:?}"),
-        };
+    let exec = TestExec::roomy();
+    let selected_a = match all_instances(
+        &binding,
+        &DeclarationKey::fixture("model.A"),
+        exec.bounds(),
+        exec.storage(),
+    ) {
+        AllInstancesOutcome::Completed(set) => set,
+        other => panic!("expected a completed M::A selection, got {other:?}"),
+    };
     let expected_a: BTreeSet<ReferenceKey> = [
         reference_key(&universe, &b, "b1"),
         reference_key(&universe, &a, "a1"),
@@ -510,23 +518,15 @@ fn l01_all_instances_selects_subtype_population_once() {
     );
     assert_eq!(selected_a.len(), 3);
     assert!(!selected_a.is_empty());
-    assert_eq!(meter_a.consumed(LimitKind::WorkUnits), 5);
-    assert_eq!(meter_a.consumed(LimitKind::ResultUnits), 4);
-    assert_eq!(meter_a.consumed(LimitKind::ValueOccurrences), 4);
-    assert_eq!(
-        admitted_charge_points(&meter_a)
-            .iter()
-            .filter(|point| **point == ChargePoint::PopulationVisit)
-            .count(),
-        3
-    );
-
-    let mut meter_b = Meter::new(SCALAR_UNLIMITED);
-    let selected_b =
-        match all_instances(&binding, &DeclarationKey::fixture("model.B"), &mut meter_b) {
-            AllInstancesOutcome::Completed(set) => set,
-            other => panic!("expected a completed M::B selection, got {other:?}"),
-        };
+    let selected_b = match all_instances(
+        &binding,
+        &DeclarationKey::fixture("model.B"),
+        exec.bounds(),
+        exec.storage(),
+    ) {
+        AllInstancesOutcome::Completed(set) => set,
+        other => panic!("expected a completed M::B selection, got {other:?}"),
+    };
     let b1_via_b = reference_key(&universe, &b, "b1");
     assert_eq!(
         selected_b.members(),
@@ -540,8 +540,6 @@ fn l01_all_instances_selects_subtype_population_once() {
         selected_b.bound().expect("a bounded selection").maximum(),
         3
     );
-    assert_eq!(meter_b.consumed(LimitKind::WorkUnits), 5);
-    assert_eq!(meter_b.consumed(LimitKind::ResultUnits), 2);
 
     // AC-6: one reference key, identical, regardless of which type queried it.
     let b1_via_a = selected_a
@@ -590,8 +588,13 @@ fn all_instances_requires_declared_subtype_closure() {
         other => panic!("expected object-closed binding, got {other:?}"),
     };
 
-    let mut meter = Meter::new(SCALAR_UNLIMITED);
-    let outcome = all_instances(&binding, &DeclarationKey::fixture("model.A"), &mut meter);
+    let exec = TestExec::roomy();
+    let outcome = all_instances(
+        &binding,
+        &DeclarationKey::fixture("model.A"),
+        exec.bounds(),
+        exec.storage(),
+    );
     match outcome {
         AllInstancesOutcome::IncompleteSubtypeClosure(incomplete) => {
             assert_eq!(incomplete.queried_type, DeclarationKey::fixture("model.A"));
@@ -604,26 +607,6 @@ fn all_instances_requires_declared_subtype_closure() {
             panic!("expected typed subtype-closure incompleteness without a set, got {other:?}")
         }
     }
-
-    // Closure is decided before the member walk: even when the first
-    // population.visit would be denied, the result remains typed closure
-    // incompleteness and consumes no work.
-    let mut no_work = Meter::new(ScalarLimits {
-        work_units: 0,
-        ..SCALAR_UNLIMITED
-    });
-    match all_instances(&binding, &DeclarationKey::fixture("model.A"), &mut no_work) {
-        AllInstancesOutcome::IncompleteSubtypeClosure(incomplete) => {
-            assert_eq!(incomplete.queried_type, DeclarationKey::fixture("model.A"));
-            assert_eq!(
-                incomplete.missing_types,
-                [DeclarationKey::fixture("model.A")]
-            );
-        }
-        other => panic!("closure incompleteness must precede charging: {other:?}"),
-    }
-    assert_eq!(no_work.consumed(LimitKind::WorkUnits), 0);
-    assert!(admitted_charge_points(&no_work).is_empty());
 
     let complete_document = PopulationDocument {
         model_identity: document.model_identity.clone(),
@@ -650,18 +633,17 @@ fn all_instances_requires_declared_subtype_closure() {
     };
     let first = complete_binding(&complete_document);
     let second = complete_binding(&reordered);
-    let mut first_meter = Meter::new(SCALAR_UNLIMITED);
-    let mut second_meter = Meter::new(SCALAR_UNLIMITED);
-    let select = |binding: &PopulationBinding, meter: &mut Meter| match all_instances(
+    let select = |binding: &PopulationBinding| match all_instances(
         binding,
         &DeclarationKey::fixture("model.A"),
-        meter,
+        exec.bounds(),
+        exec.storage(),
     ) {
         AllInstancesOutcome::Completed(set) => set,
         other => panic!("expected complete allInstances<A>, got {other:?}"),
     };
-    let first_set = select(&first, &mut first_meter);
-    let second_set = select(&second, &mut second_meter);
+    let first_set = select(&first);
+    let second_set = select(&second);
     assert_eq!(first_set, second_set);
     let canonical: Vec<_> = first_set.members().iter().collect();
     assert!(canonical.windows(2).all(|pair| pair[0] < pair[1]));
@@ -707,10 +689,12 @@ fn all_instances_does_not_walk_unrelated_type_catalog() {
         other => panic!("expected an admitted reflexive population, got {other:?}"),
     };
 
+    let exec = TestExec::roomy();
     match all_instances(
         &binding,
         &DeclarationKey::fixture("model.T"),
-        &mut Meter::new(SCALAR_UNLIMITED),
+        exec.bounds(),
+        exec.storage(),
     ) {
         AllInstancesOutcome::Completed(set) => assert_eq!(set.members().len(), 1),
         other => panic!("unrelated catalog ancestry must not affect the query: {other:?}"),
@@ -750,10 +734,12 @@ fn all_instances_for_declared_type_tree(
         AdmissionOutcome::Admitted(binding) => binding,
         other => panic!("expected an admitted binding, got {other:?}"),
     };
+    let exec = TestExec::roomy();
     all_instances(
         &binding,
         &DeclarationKey::fixture(queried),
-        &mut Meter::new(SCALAR_UNLIMITED),
+        exec.bounds(),
+        exec.storage(),
     )
 }
 
@@ -866,47 +852,6 @@ fn all_instances_declared_sibling_does_not_cover_query() {
     );
 }
 
-/// TC-198 L01's boundary: with `work_units: 4`, `allInstances<M::A>(p)`
-/// denies exactly at `collection.result-retain`.
-///
-/// Mutation used: removed the `population.visit` charge from the walk loop,
-/// which left only two charges (bound + retain) under `work_units: 4` — the
-/// call went `Completed` instead of `Incomplete`, red as expected, reverted.
-#[test]
-#[trace("FSpec-TC-198", "FSpec-FR-153-AC-3")]
-fn l01_all_instances_incomplete_at_result_retain() {
-    let domain_package = fixture_f1();
-    let view = view_of(&domain_package);
-    let mut admission = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
-    let binding = match admit_binding(
-        &view,
-        &p1("test/orders"),
-        &p1_population_key(),
-        GeneralizationClosure::Closed,
-        Some(3),
-        &mut admission,
-    ) {
-        AdmissionOutcome::Admitted(binding) => binding,
-        other => panic!("expected an admitted binding, got {other:?}"),
-    };
-
-    let limits = ScalarLimits {
-        work_units: 4,
-        ..SCALAR_UNLIMITED
-    };
-    let mut meter = Meter::new(limits);
-    let outcome = all_instances(&binding, &DeclarationKey::fixture("model.A"), &mut meter);
-    let incomplete = match outcome {
-        AllInstancesOutcome::Incomplete(incomplete) => incomplete,
-        other => panic!("expected an incomplete result, got {other:?}"),
-    };
-    assert_eq!(incomplete.limit_kind, LimitKind::WorkUnits);
-    assert_eq!(incomplete.limit, 4);
-    assert_eq!(incomplete.consumed, 4);
-    assert_eq!(incomplete.next_charge, Integer::from(1_u64));
-    assert_eq!(incomplete.charge_point, ChargePoint::CollectionResultRetain);
-}
-
 /// TC-198 L02: an unclosed object world or an open subtype closure is
 /// admission's `incomplete_population` outcome, never a refusal, and never a
 /// binding.
@@ -988,7 +933,7 @@ fn admitted_binding(view: &EffectiveView, document: &PopulationDocument) -> Popu
 }
 
 /// TC-198 L03's `undefined` mode: present returns the member reference;
-/// absent returns `LookupOutcome::Undefined` with no result-retain charge.
+/// absent returns `LookupOutcome::Undefined`.
 /// The present result also backs FR-153's Outputs clause: a typed
 /// [`TypedReference`] naming the queried type `T`, not a bare `ReferenceKey`.
 ///
@@ -1017,13 +962,14 @@ fn l03_lookup_undefined_mode() {
     let binding = admitted_binding(&view, &p1("test/orders"));
 
     let rb = lookup_key(DeclarationKey::fixture("model.B"), &universe, &b, "b1");
-    let mut meter_present = Meter::new(SCALAR_UNLIMITED);
+    let exec = TestExec::roomy();
     let present = lookup(
         &binding,
         &DeclarationKey::fixture("model.A"),
         &rb,
         AbsenceMode::Undefined,
-        &mut meter_present,
+        exec.bounds(),
+        exec.storage(),
     );
     assert_eq!(
         present,
@@ -1032,33 +978,24 @@ fn l03_lookup_undefined_mode() {
             reference_key(&universe, &b, "b1")
         )))
     );
-    assert_eq!(meter_present.consumed(LimitKind::WorkUnits), 2);
-    assert_eq!(meter_present.consumed(LimitKind::ResultUnits), 1);
 
     // `rc` is bound to `q` (document P2), never admitted into `p`, so it is
     // absent from `p`'s binding.
     let rc = lookup_key(DeclarationKey::fixture("model.A"), &universe, &a, "c9");
-    let mut meter_absent = Meter::new(SCALAR_UNLIMITED);
     let absent = lookup(
         &binding,
         &DeclarationKey::fixture("model.A"),
         &rc,
         AbsenceMode::Undefined,
-        &mut meter_absent,
+        exec.bounds(),
+        exec.storage(),
     );
     assert_eq!(absent, LookupOutcome::Undefined);
-    assert_eq!(meter_absent.consumed(LimitKind::WorkUnits), 1);
-    assert_eq!(meter_absent.consumed(LimitKind::ResultUnits), 0);
 }
 
-/// TC-198 L03's `empty` mode: a present result retains two occurrences (the
-/// `Option` wrapper plus the reference); an absent result is `none`, still
-/// retaining one occurrence (the wrapper alone). The present result also
-/// backs the same typed-Outputs property as `l03_lookup_undefined_mode`.
-///
-/// Mutation used (retain count): in `lookup`, hardcoded the present-branch
-/// retain amount to `1` regardless of mode instead of `2` for `Empty` — the
-/// `meter.consumed(ResultUnits) == 2` assertion went red as expected, reverted.
+/// TC-198 L03's `empty` mode: a present result is the typed reference; an
+/// absent result is `none`. The present result also backs the same
+/// typed-Outputs property as `l03_lookup_undefined_mode`.
 ///
 /// Mutation used (typed result): same as `l03_lookup_undefined_mode`'s typed-
 /// result mutation, confirmed independently red here too, reverted.
@@ -1077,13 +1014,14 @@ fn l03_lookup_empty_mode() {
     let binding = admitted_binding(&view, &p1("test/orders"));
 
     let rb = lookup_key(DeclarationKey::fixture("model.B"), &universe, &b, "b1");
-    let mut meter_present = Meter::new(SCALAR_UNLIMITED);
+    let exec = TestExec::roomy();
     let present = lookup(
         &binding,
         &DeclarationKey::fixture("model.A"),
         &rb,
         AbsenceMode::Empty,
-        &mut meter_present,
+        exec.bounds(),
+        exec.storage(),
     );
     assert_eq!(
         present,
@@ -1092,21 +1030,17 @@ fn l03_lookup_empty_mode() {
             reference_key(&universe, &b, "b1")
         )))
     );
-    assert_eq!(meter_present.consumed(LimitKind::WorkUnits), 2);
-    assert_eq!(meter_present.consumed(LimitKind::ResultUnits), 2);
 
     let rc = lookup_key(DeclarationKey::fixture("model.A"), &universe, &a, "c9");
-    let mut meter_absent = Meter::new(SCALAR_UNLIMITED);
     let absent = lookup(
         &binding,
         &DeclarationKey::fixture("model.A"),
         &rc,
         AbsenceMode::Empty,
-        &mut meter_absent,
+        exec.bounds(),
+        exec.storage(),
     );
     assert_eq!(absent, LookupOutcome::Completed(None));
-    assert_eq!(meter_absent.consumed(LimitKind::WorkUnits), 2);
-    assert_eq!(meter_absent.consumed(LimitKind::ResultUnits), 1);
 }
 
 /// TC-198 L03's `refused` mode: an absent key is a typed refusal naming
@@ -1129,13 +1063,14 @@ fn l03_lookup_refused_mode() {
     let binding = admitted_binding(&view, &p1("test/orders"));
 
     let rc = lookup_key(DeclarationKey::fixture("model.A"), &universe, &a, "c9");
-    let mut meter = Meter::new(SCALAR_UNLIMITED);
+    let exec = TestExec::roomy();
     let outcome = lookup(
         &binding,
         &DeclarationKey::fixture("model.A"),
         &rc,
         AbsenceMode::Refused,
-        &mut meter,
+        exec.bounds(),
+        exec.storage(),
     );
     match outcome {
         LookupOutcome::Refused(refusal) => {
@@ -1150,7 +1085,6 @@ fn l03_lookup_refused_mode() {
         }
         other => panic!("expected Refused(invalid_runtime_input/absent-key), got {other:?}"),
     }
-    assert_eq!(meter.consumed(LimitKind::WorkUnits), 1);
 }
 
 /// `LookupKey.object`'s raw bytes are the only input `lookup` uses to
@@ -1177,13 +1111,14 @@ fn l03_lookup_present_member_found_through_the_raw_bytes_path() {
         type_identity: a.clone(),
         object: b"a1".to_vec(),
     };
-    let mut meter = Meter::new(SCALAR_UNLIMITED);
+    let exec = TestExec::roomy();
     let outcome = lookup(
         &binding,
         &DeclarationKey::fixture("model.A"),
         &ra,
         AbsenceMode::Undefined,
-        &mut meter,
+        exec.bounds(),
+        exec.storage(),
     );
     assert_eq!(
         outcome,
@@ -1195,15 +1130,14 @@ fn l03_lookup_present_member_found_through_the_raw_bytes_path() {
 }
 
 /// TC-198 L03's final vector: `lookup<M::B>(p, ra)` refuses `ill_typed`/
-/// `type-mismatch` before any charge, because `M::A` does not conform to `M::B`.
+/// `type-mismatch`, because `M::A` does not conform to `M::B`.
 ///
 /// Mutation used: in `lookup`, changed `Ok(false) => return Refused(...)` to
 /// `Ok(false) => {}` (fall through instead of refusing) — the call then
-/// charged `lookup.key` and returned a lookup result instead of refusing,
-/// red as expected, reverted.
+/// returned a lookup result instead of refusing, red as expected, reverted.
 #[test]
 #[trace("FSpec-TC-198", "FSpec-FR-153-AC-3")]
-fn l03_lookup_type_mismatch_before_any_charge() {
+fn l03_lookup_type_mismatch_refuses() {
     let domain_package = fixture_f1();
     let view = view_of(&domain_package);
     let universe = view_of(&domain_package)
@@ -1214,13 +1148,14 @@ fn l03_lookup_type_mismatch_before_any_charge() {
     let binding = admitted_binding(&view, &p1("test/orders"));
 
     let ra = lookup_key(DeclarationKey::fixture("model.A"), &universe, &a, "a1");
-    let mut meter = Meter::new(SCALAR_UNLIMITED);
+    let exec = TestExec::roomy();
     let outcome = lookup(
         &binding,
         &DeclarationKey::fixture("model.B"),
         &ra,
         AbsenceMode::Empty,
-        &mut meter,
+        exec.bounds(),
+        exec.storage(),
     );
     match outcome {
         LookupOutcome::Refused(refusal) => {
@@ -1229,20 +1164,10 @@ fn l03_lookup_type_mismatch_before_any_charge() {
         }
         other => panic!("expected Refused(ill_typed/type-mismatch), got {other:?}"),
     }
-    assert!(
-        meter.admitted_charges().is_empty(),
-        "no charge before any type check completes"
-    );
 }
 
 /// TC-198 L04: a reference key naming a foreign universe refuses
-/// `foreign_reference`/`foreign-universe`, after `lookup.key` has already
-/// charged once.
-///
-/// Mutation used: in `lookup`, moved the universe comparison ahead of the
-/// `lookup.key` charge, so the refusal fired with zero work units consumed
-/// instead of one — the `consumed(WorkUnits) == 1` assertion went red as
-/// expected, reverted.
+/// `foreign_reference`/`foreign-universe`.
 #[test]
 #[trace("FSpec-TC-198", "FSpec-FR-153-AC-3")]
 fn l04_lookup_foreign_universe_refuses() {
@@ -1264,13 +1189,14 @@ fn l04_lookup_foreign_universe_refuses() {
         &a,
         "a1",
     );
-    let mut meter = Meter::new(SCALAR_UNLIMITED);
+    let exec = TestExec::roomy();
     let outcome = lookup(
         &binding,
         &DeclarationKey::fixture("model.A"),
         &rx,
         AbsenceMode::Empty,
-        &mut meter,
+        exec.bounds(),
+        exec.storage(),
     );
     match outcome {
         LookupOutcome::Refused(refusal) => {
@@ -1285,7 +1211,6 @@ fn l04_lookup_foreign_universe_refuses() {
         }
         other => panic!("expected Refused(foreign_reference/foreign-universe), got {other:?}"),
     }
-    assert_eq!(meter.consumed(LimitKind::WorkUnits), 1);
 }
 
 /// ADR-013 §8 OQ-E: one domain package's two connected components --
@@ -1349,13 +1274,14 @@ fn oqe_lookup_across_connected_components_refuses_as_foreign_universe() {
         &e,
         "e1",
     );
-    let mut meter = Meter::new(SCALAR_UNLIMITED);
+    let exec = TestExec::roomy();
     let outcome = lookup(
         &ab_binding,
         &DeclarationKey::fixture("model.E"),
         &rx,
         AbsenceMode::Empty,
-        &mut meter,
+        exec.bounds(),
+        exec.storage(),
     );
     match outcome {
         LookupOutcome::Refused(refusal) => {
@@ -1462,14 +1388,17 @@ fn l05_duplicate_collapses_and_recovers_l01() {
     );
     assert_eq!(admission.consumed(AdmissionLimitKind::PopulationMembers), 4);
 
-    let mut meter = Meter::new(SCALAR_UNLIMITED);
-    let selected = match all_instances(&binding, &DeclarationKey::fixture("model.A"), &mut meter) {
+    let exec = TestExec::roomy();
+    let selected = match all_instances(
+        &binding,
+        &DeclarationKey::fixture("model.A"),
+        exec.bounds(),
+        exec.storage(),
+    ) {
         AllInstancesOutcome::Completed(set) => set,
         other => panic!("expected a completed selection, got {other:?}"),
     };
     assert_eq!(selected.len(), 3);
-    assert_eq!(meter.consumed(LimitKind::WorkUnits), 5);
-    assert_eq!(meter.consumed(LimitKind::ResultUnits), 4);
 }
 
 /// Raw document records consume admission capacity even when their identities
@@ -1753,9 +1682,7 @@ fn l05c_abstract_instance_refuses() {
 }
 
 /// TC-198 L06: a selected count above the declared maximum refuses
-/// `cardinality_out_of_bound`/`above-maximum` after `collection.bound`, with
-/// no result-retain charge; a `work_units: 3` ceiling instead denies exactly
-/// at `collection.bound`.
+/// `cardinality_out_of_bound`/`above-maximum`.
 ///
 /// Mutation used: in `all_instances`, removed the `if n > declared_maximum`
 /// check, letting the over-bound selection proceed to `Completed` instead of
@@ -1763,7 +1690,7 @@ fn l05c_abstract_instance_refuses() {
 /// expected, reverted.
 #[test]
 #[trace("FSpec-TC-198", "FSpec-FR-153-AC-3")]
-fn l06_cardinality_bound_and_incomplete() {
+fn l06_cardinality_bound_refuses() {
     let domain_package = fixture_f1();
     let view = view_of(&domain_package);
     let mut admission = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
@@ -1779,8 +1706,13 @@ fn l06_cardinality_bound_and_incomplete() {
         other => panic!("expected an admitted binding, got {other:?}"),
     };
 
-    let mut meter = Meter::new(SCALAR_UNLIMITED);
-    let outcome = all_instances(&binding, &DeclarationKey::fixture("model.A"), &mut meter);
+    let exec = TestExec::roomy();
+    let outcome = all_instances(
+        &binding,
+        &DeclarationKey::fixture("model.A"),
+        exec.bounds(),
+        exec.storage(),
+    );
     match outcome {
         AllInstancesOutcome::Refused(refusal) => {
             assert_eq!(refusal.code, Code::CardinalityOutOfBound);
@@ -1793,39 +1725,6 @@ fn l06_cardinality_bound_and_incomplete() {
             );
         }
         other => panic!("expected Refused(cardinality_out_of_bound/above-maximum), got {other:?}"),
-    }
-    assert_eq!(meter.consumed(LimitKind::WorkUnits), 4);
-    assert_eq!(meter.consumed(LimitKind::ResultUnits), 0);
-
-    let limits = ScalarLimits {
-        work_units: 3,
-        ..SCALAR_UNLIMITED
-    };
-    let mut meter_incomplete = Meter::new(limits);
-    let bounded = match admit_binding(
-        &view,
-        &p1("test/orders"),
-        &p1_population_key(),
-        GeneralizationClosure::Closed,
-        Some(3),
-        &mut AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED),
-    ) {
-        AdmissionOutcome::Admitted(binding) => binding,
-        other => panic!("expected an admitted binding, got {other:?}"),
-    };
-    let incomplete_outcome = all_instances(
-        &bounded,
-        &DeclarationKey::fixture("model.A"),
-        &mut meter_incomplete,
-    );
-    match incomplete_outcome {
-        AllInstancesOutcome::Incomplete(incomplete) => {
-            assert_eq!(incomplete.limit_kind, LimitKind::WorkUnits);
-            assert_eq!(incomplete.limit, 3);
-            assert_eq!(incomplete.consumed, 3);
-            assert_eq!(incomplete.charge_point, ChargePoint::CollectionBound);
-        }
-        other => panic!("expected Incomplete at collection.bound, got {other:?}"),
     }
 }
 
@@ -2204,12 +2103,16 @@ fn l08_bound_reflects_declared_maximum_not_member_count_or_a_constant() {
     assert_eq!(binding.declared_maximum(), Some(5));
     assert_eq!(binding.members().len(), 3);
 
-    let mut meter_a = Meter::new(SCALAR_UNLIMITED);
-    let selected_a =
-        match all_instances(&binding, &DeclarationKey::fixture("model.A"), &mut meter_a) {
-            AllInstancesOutcome::Completed(set) => set,
-            other => panic!("expected a completed M::A selection, got {other:?}"),
-        };
+    let exec = TestExec::roomy();
+    let selected_a = match all_instances(
+        &binding,
+        &DeclarationKey::fixture("model.A"),
+        exec.bounds(),
+        exec.storage(),
+    ) {
+        AllInstancesOutcome::Completed(set) => set,
+        other => panic!("expected a completed M::A selection, got {other:?}"),
+    };
     assert_eq!(selected_a.len(), 3);
     assert_eq!(
         selected_a.bound().expect("a bounded selection").minimum(),
@@ -4005,8 +3908,13 @@ fn an_unbounded_binding_selects_every_member_with_no_bound() {
         other => panic!("expected an admitted binding, got {other:?}"),
     };
     assert_eq!(binding.declared_maximum(), None);
-    let mut meter = Meter::new(SCALAR_UNLIMITED);
-    let selected = match all_instances(&binding, &DeclarationKey::fixture("model.A"), &mut meter) {
+    let exec = TestExec::roomy();
+    let selected = match all_instances(
+        &binding,
+        &DeclarationKey::fixture("model.A"),
+        exec.bounds(),
+        exec.storage(),
+    ) {
         AllInstancesOutcome::Completed(set) => set,
         other => panic!("expected a completed selection, got {other:?}"),
     };
@@ -4036,6 +3944,7 @@ fn tc_410_each_connected_component_has_its_own_object_universe() {
         ],
     );
     let view = view_of(&domain_package);
+    let exec = TestExec::roomy();
     let mut observed = Vec::new();
     for (population, member_type, object, queried) in [
         ("model.pop.p1", "model.B", "b1", "model.A"),
@@ -4060,7 +3969,8 @@ fn tc_410_each_connected_component_has_its_own_object_universe() {
         let selected = match all_instances(
             &binding,
             &DeclarationKey::fixture(queried),
-            &mut Meter::new(SCALAR_UNLIMITED),
+            exec.bounds(),
+            exec.storage(),
         ) {
             AllInstancesOutcome::Completed(set) => set,
             other => panic!("{population}: expected a completed selection, got {other:?}"),

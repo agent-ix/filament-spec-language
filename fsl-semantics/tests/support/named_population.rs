@@ -14,7 +14,7 @@
 
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::probabilistic::CheckedReward;
-use filament_exact::{Integer, Meter, Value};
+use filament_exact::{Bounds, Integer, StorageBudget, Value};
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_semantics::check::SourceCheckedGraph;
@@ -32,7 +32,8 @@ impl RewardEvaluator for PopulationFixtureRewardEvaluator {
         _graph: &filament_checked::CheckedGraph,
         _reward: &CheckedReward,
         _arguments: Vec<Value>,
-        _meter: &mut Meter,
+        _bounds: &Bounds,
+        _storage: &StorageBudget,
     ) -> Result<Value, RewardEvaluationFailure> {
         Ok(Value::Integer(Integer::zero()))
     }
