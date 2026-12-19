@@ -62,6 +62,8 @@ pub mod settlement_diagnostics;
 #[path = "test_support.rs"]
 pub mod measurement_support;
 mod task_candidates;
+#[cfg(test)]
+mod exec_fixture;
 /// Read plugin evidence and the base result vocabulary.
 pub mod proof_result {
     pub(crate) use fsl_replay_base::proof_result::*;
