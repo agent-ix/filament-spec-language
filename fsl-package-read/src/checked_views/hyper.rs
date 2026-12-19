@@ -535,7 +535,7 @@ impl BarePackage<'_> {
             declared_parameters.push((
                 name.to_owned(),
                 model,
-                self.protocol_role_model(model)
+                self.protocol_role_model(model, bounds, storage)
                     .map_err(BareClauseRefusal::from)?,
             ));
         }
@@ -880,7 +880,7 @@ impl BarePackage<'_> {
         {
             let anchor = reference(term).ok_or_else(|| malformed(claim))?;
             let (context, operation) = self
-                .operation_anchor(anchor)
+                .operation_anchor_ref(anchor, bounds, storage)?
                 .ok_or_else(|| malformed(claim))?;
             let declaring = self
                 .object_declaration_key(context)
@@ -888,7 +888,7 @@ impl BarePackage<'_> {
             align_skip.push(PackageAlignSkip {
                 operation: filament_checked::model::operation::OperationKey {
                     declaring,
-                    operation: crate::exact::identifier(&operation, bounds, storage)?
+                    operation: crate::exact::identifier(operation, bounds, storage)?
                         .ok_or_else(|| malformed(claim))?,
                 },
                 anchor: graph.key(anchor, bounds, storage).map_err(hyper_key(claim))?,

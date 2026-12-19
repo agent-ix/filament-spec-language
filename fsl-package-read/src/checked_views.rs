@@ -58,8 +58,10 @@ use crate::{OccurrenceRefusal, RuntimeBindingRequirement};
 /// and protocol scope; it does not create runtime identities or observations.
 pub fn subject_kinds(
     package: &filament_contract_model::CheckedPackageV2,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<Vec<RuntimeBindingRequirement>, OccurrenceRefusal> {
-    Ok(crate::protocol_occurrence_schemas_from_read(package)?
+    Ok(crate::protocol_occurrence_schemas_from_read(package, bounds, storage)?
         .into_iter()
         .flat_map(|protocol| protocol.requirements)
         .collect())

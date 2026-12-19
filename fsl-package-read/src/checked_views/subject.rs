@@ -725,12 +725,22 @@ fn subject_read<'p>(
         .collect();
     let activation = read_activation(activation, bounds, storage)?;
     let capture_names = read_capture_names(captures)?;
-    let capture_parameters =
-        select_capture_parameters(graph, &formula_graph, &capture_names, &activation, None)
-            .map_err(|error| match error {
-                ClauseBodyRefusal::View(error) => error,
-                _ => unreachable!("the legacy selector performs no funded operation"),
-            })?;
+    let capture_parameters = select_capture_parameters(
+        graph,
+        &formula_graph,
+        &capture_names,
+        &activation,
+        (bounds, storage),
+        None,
+    )
+    .map_err(|error| match error {
+        ClauseBodyRefusal::View(error) => SubjectFailure::View(error),
+        ClauseBodyRefusal::Native(native) => match native.stop() {
+            Some(stop) => SubjectFailure::Stopped(stop.clone()),
+            None => unreachable!("the unmetered selector's only native refusal is a stop"),
+        },
+        _ => unreachable!("the unmetered selector performs no funded operation"),
+    })?;
     Ok(TemporalSubjectView {
         package,
         declaration,
@@ -1049,6 +1059,7 @@ fn select_capture_parameters<'p>(
     formula: &[FormulaNodeUse<'p>],
     names: &[String],
     activation: &ActivationArgument,
+    (bounds, storage): (&Bounds, &StorageBudget),
     mut native: Option<(&mut NativeLedger<'_>, NativeJoinLocus)>,
 ) -> Result<Vec<Option<&'p CheckedNodeId>>, ClauseBodyRefusal> {
     if names.is_empty() {
@@ -1133,7 +1144,10 @@ fn select_capture_parameters<'p>(
                             .err();
                         }
                     },
-                );
+                    bounds,
+                    storage,
+                )
+                .map_err(|stop| NativeRowError::stopped(stop, CLAUSE_BODIES))?;
                 if let Some(failure) = failure {
                     return Err(failure);
                 }
@@ -1268,6 +1282,7 @@ impl<'p> ClauseBodies<'p> {
             &formula,
             &capture_names,
             &activation,
+            (work.budget.bounds(), work.budget.owner()),
             Some((work.budget, work.locus)),
         )?;
         Ok(ClauseBody {

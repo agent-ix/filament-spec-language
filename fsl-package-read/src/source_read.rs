@@ -393,7 +393,10 @@ pub fn read_evaluation_emission<'package>(
         witnesses: Box::new(witnesses),
         read,
         dependencies: crate::internal::read::admitted_packages_from_map(closure),
-        dependency_emissions: emissions,
+        dependency_emissions: emissions
+            .into_iter()
+            .map(|(name, emission)| (name, Arc::new(emission)))
+            .collect(),
         reader_nodes,
         identity: admitted_identity,
     })
@@ -487,7 +490,7 @@ pub struct AdmittedPackageRead<'package> {
     dependencies: AdmittedPackages,
     /// Inputs actually read by this admission. Projection validates each
     /// witness against that same admitted package on its native budget.
-    dependency_emissions: BTreeMap<LibraryName, Emission>,
+    dependency_emissions: BTreeMap<LibraryName, Arc<Emission>>,
     reader_nodes: std::collections::HashSet<NodeKey>,
     /// The admitted package's identity, read from its `name()` and never
     /// from the source package (FR-940 `identity`).
@@ -518,7 +521,7 @@ impl AdmittedPackageRead<'_> {
         &self,
         identity: &LibraryName,
     ) -> Option<(Arc<CheckedPackageV2>, &Emission)> {
-        let emission = self.dependency_emissions.get(identity)?;
+        let emission: &Emission = self.dependency_emissions.get(identity)?;
         let package = self.dependencies.shared_package(identity)?;
         Some((package, emission))
     }
