@@ -6223,6 +6223,7 @@ pub(super) fn check_population_subsetting(
                     super::INSUFFICIENT_NEXT_CHARGE,
                 ));
             }
+            Some(AdmissionOutcome::Stopped(stop)) => return Err(AdmissionFailure::Stopped(stop)),
             Some(AdmissionOutcome::Refused(refusal)) => {
                 return Err(match &refusal.cause {
                     crate::model::refusal::ModelRefusalCause::SubsettingViolation {
