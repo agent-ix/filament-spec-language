@@ -40,6 +40,11 @@ impl<'a> Exact<'a> {
         self.storage
     }
 
+    /// The identity-encoding limits of this storage's bound.
+    pub(crate) fn canonical_limits(&self) -> filament_canonical::Limits {
+        filament_canonical::Limits::new(self.storage.bound())
+    }
+
     fn integer(&self, operation: IntegerArithmetic<'_>) -> Result<Integer, Stop> {
         completed(evaluate_integer_arithmetic(
             operation,

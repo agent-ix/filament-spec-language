@@ -1339,9 +1339,11 @@ impl Names {
         &'a self,
         spellings: &'a ModelSpellings,
         unit: Option<&'a RawSourceRef>,
+        exact: Exact<'a>,
     ) -> UnitNames<'a> {
         UnitNames {
             names: self,
+            exact,
             spellings,
             unit,
             authoring: None,
@@ -1355,6 +1357,7 @@ struct UnitNames<'a> {
     spellings: &'a ModelSpellings,
     unit: Option<&'a RawSourceRef>,
     authoring: Option<(&'a super::AuthoringObservation, &'a Unit)>,
+    exact: Exact<'a>,
 }
 
 impl<'a> UnitNames<'a> {
@@ -1440,6 +1443,10 @@ impl<'a> UnitNames<'a> {
 }
 
 impl TypeNames for UnitNames<'_> {
+    fn exact(&self) -> Exact<'_> {
+        self.exact
+    }
+
     fn named_types(&self, name: &str) -> &[ValueType] {
         self.spellings.types(self.unit, name, &self.names.types)
     }
@@ -1487,26 +1494,44 @@ impl TypeNames for UnitNames<'_> {
         self.spellings.object_type(self.unit, name)
     }
 
-    fn unit_value(
+    fn with_unit<T>(
         &self,
         id: filament_exact::UnitId,
-    ) -> Option<filament_semantic_value::quantity::QuantityUnit> {
-        self.names.unit_table.borrow().get(id).cloned()
+        read: impl FnOnce(&filament_semantic_value::quantity::QuantityUnit) -> T,
+    ) -> Option<T> {
+        self.names.unit_table.borrow().get(id).map(read)
     }
 
-    fn nominal_unit_node(
+    fn with_quantity<T>(
+        &self,
+        quantity: &filament_exact::Quantity,
+        read: impl FnOnce(filament_semantic_value::quantity::UnitQuantity<'_>) -> T,
+    ) -> Option<T> {
+        self.names.unit_table.borrow().resolve(quantity).map(read)
+    }
+
+    fn with_nominal_node<T>(
         &self,
         key: &NodeKey,
-    ) -> Option<filament_semantic_value::unit::NominalUnitNode> {
-        self.names.unit_table.borrow().nominal_node(key).cloned()
+        read: impl FnOnce(&filament_semantic_value::unit::NominalUnitNode) -> T,
+    ) -> Option<T> {
+        self.names.unit_table.borrow().nominal_node(key).map(read)
     }
 
+    /// Form `unit` against the units already held, recording it when it is
+    /// new.
     fn retain_unit(
         &self,
-        unit: filament_semantic_value::quantity::QuantityUnit,
-    ) -> Result<filament_exact::UnitId, filament_semantic_value::semantic_node::IdentityRefusal>
-    {
-        self.names.unit_table.borrow_mut().insert(unit)
+        unit: filament_semantic_value::quantity::IdentifiedUnit,
+    ) -> Result<filament_exact::UnitId, Stop> {
+        let (id, formed) = {
+            let table = self.names.unit_table.borrow();
+            let mut scope = filament_semantic_value::quantity::UnitScope::new(&table);
+            let id = scope.form(unit, self.exact.bounds(), self.exact.storage())?;
+            (id, scope.into_formed())
+        };
+        self.names.unit_table.borrow_mut().append(formed);
+        Ok(id)
     }
 
     fn unit_named(&self, name: &str) -> Option<filament_exact::UnitId> {
@@ -3560,6 +3585,7 @@ fn expression_type_forms<'e>(roots: impl IntoIterator<Item = &'e Expression>) ->
 /// rounding mode must be spellable (FR-091-OQ-4: floating types are admitted).
 #[implements("FR-091-AC-79")]
 fn check_names(
+    exact: Exact<'_>,
     unit: &Unit,
     names: &Names,
     spellings: &ModelSpellings,
@@ -3609,7 +3635,7 @@ fn check_names(
             }
             TypeFormHead::Builtin(BuiltinType::Quantity) => {
                 if let Some(target) = form.arguments.first() {
-                    let scope = names.in_unit(spellings, source);
+                    let scope = names.in_unit(spellings, source, exact);
                     if let Err(error) = super::type_form::quantity_unit(&scope, target) {
                         errors.push(resolution_error(unit, error));
                     }
@@ -3754,6 +3780,7 @@ fn resolution_error(unit: &Unit, error: TypeFormError) -> AssemblyError {
             AssemblyCause::handle(NodeKeyRefusal::Identity(cause))
         }
         TypeFormFault::ClockNotChecked => AssemblyCause::TimedNotChecked(TimedConstruct::Clock),
+        TypeFormFault::Stopped(stop) => AssemblyCause::Stopped(stop),
     };
     AssemblyError {
         cause,
@@ -3772,6 +3799,7 @@ struct SourceObjectTypeContext<'a> {
     source_owners: &'a BTreeMap<String, RawSourceRef>,
     object_sources: &'a [Option<RawSourceRef>],
     authoring: Option<&'a super::AuthoringObservation>,
+    exact: Exact<'a>,
 }
 
 #[implements("FR-096-AC-1", "FR-569-AC-6", "FSpec-FR-450-AC-8")]
@@ -3789,6 +3817,7 @@ fn resolve_source_object_members(
         source_owners,
         object_sources,
         authoring,
+        exact,
     } = context;
     let mut normalized_fields = BTreeMap::new();
     let mut normalized_operations = BTreeMap::new();
@@ -3836,7 +3865,7 @@ fn resolve_source_object_members(
                     .then(|| object_type.key.clone())
                 })
         });
-        let object_names = names.in_unit(spellings, source_owners.get(&object.name.name))
+        let object_names = names.in_unit(spellings, source_owners.get(&object.name.name), exact)
             .with_authoring(authoring, unit);
         let mut fields = Vec::new();
         for member in &object.members {
@@ -6222,6 +6251,7 @@ impl PackageDeclarations {
         // object and record/event types.
         for alias in &stage_0.unit.aliases {
             check_names(
+ exact,
                 &stage_0.unit,
                 &names,
                 &stage_1.model_spellings,
@@ -6236,6 +6266,7 @@ impl PackageDeclarations {
                 Members::Record(fields) => {
                     for field in fields {
                         check_names(
+ exact,
                             &stage_0.unit,
                             &names,
                             &stage_1.model_spellings,
@@ -6249,6 +6280,7 @@ impl PackageDeclarations {
                 Members::Tuple(elements) => {
                     for element in elements {
                         check_names(
+ exact,
                             &stage_0.unit,
                             &names,
                             &stage_1.model_spellings,
@@ -6262,6 +6294,7 @@ impl PackageDeclarations {
                 Members::Union(members) => {
                     for payload in members.iter().flat_map(|member| &member.payload) {
                         check_names(
+ exact,
                             &stage_0.unit,
                             &names,
                             &stage_1.model_spellings,
@@ -6277,6 +6310,7 @@ impl PackageDeclarations {
         for function in &stage_0.unit.functions {
             for form in signature_type_forms(function) {
                 check_names(
+ exact,
                     &stage_0.unit,
                     &names,
                     &stage_1.model_spellings,
@@ -6288,6 +6322,7 @@ impl PackageDeclarations {
             }
             for form in body_type_forms(function) {
                 check_names(
+ exact,
                     &stage_0.unit,
                     &names,
                     &stage_1.model_spellings,
@@ -6301,6 +6336,7 @@ impl PackageDeclarations {
         for (body_index, body) in stage_0.unit.operation_bodies.iter().enumerate() {
             for form in expression_type_forms([&body.body]) {
                 check_names(
+ exact,
                     &stage_0.unit,
                     &names,
                     &stage_1.model_spellings,
@@ -6322,6 +6358,7 @@ impl PackageDeclarations {
                 .map(|operand| &operand.expression);
             for form in expression_type_forms(operands) {
                 check_names(
+ exact,
                     &stage_0.unit,
                     &names,
                     &stage_1.model_spellings,
@@ -6335,6 +6372,7 @@ impl PackageDeclarations {
         for clause in &stage_0.unit.state_clauses {
             for form in expression_type_forms([&clause.body]) {
                 check_names(
+ exact,
                     &stage_0.unit,
                     &names,
                     &stage_1.model_spellings,
@@ -6489,6 +6527,7 @@ impl PackageDeclarations {
         stage_1: &mut AssemblyStage1,
         stage_2: &mut AssemblyStage2,
     ) -> Result<AssemblyStage3, AssemblyRefusal> {
+        let exact = Exact::new(stage_0.bounds, stage_0.storage);
         // Aliases, each after every alias it names; a cycle is refused.
         let edges: Vec<Vec<usize>> = stage_0
             .unit
@@ -6537,6 +6576,7 @@ impl PackageDeclarations {
                     .in_unit(
                         &stage_1.model_spellings,
                         stage_0.source_owners.get(&alias.name.name),
+                        exact,
                     )
                     .with_authoring(stage_0.authoring.as_ref(), &stage_0.unit);
                 match resolve_form(&alias_names, &alias.target) {
@@ -6574,6 +6614,7 @@ impl PackageDeclarations {
                     names: &stage_2.names,
                     spellings: &stage_1.model_spellings,
                     source_owners: &stage_0.source_owners,
+                    exact,
                 },
                 &mut stage_0.models,
                 &mut stage_1.object_types,
@@ -6587,7 +6628,7 @@ impl PackageDeclarations {
 
         for model in &stage_0.models {
             if model.alias.is_empty() {
-                let source_names = stage_2.names.in_unit(&stage_1.model_spellings, None);
+                let source_names = stage_2.names.in_unit(&stage_1.model_spellings, None, exact);
                 let (clock_roots, needed_clock_types) = clock_forms::needed_types(
                     &stage_0.unit.source_types,
                     &source_names,
@@ -6732,6 +6773,7 @@ impl PackageDeclarations {
                 .in_unit(
                     &stage_1.model_spellings,
                     stage_0.source_owners.get(&composite.name.name),
+                    exact,
                 )
                 .with_authoring(stage_0.authoring.as_ref(), &stage_0.unit);
             let shape = match &composite.members {
@@ -6829,6 +6871,7 @@ impl PackageDeclarations {
                 .in_unit(
                     &stage_1.model_spellings,
                     stage_0.source_owners.get(&function.name),
+                    exact,
                 )
                 .with_authoring(stage_0.authoring.as_ref(), &stage_0.unit);
             let mut parameters = Vec::with_capacity(function.parameters.len());
@@ -6856,7 +6899,7 @@ impl PackageDeclarations {
         }
         if let Some(query) = &stage_0.authoring {
             stage_2.names
-                .in_unit(&stage_1.model_spellings, Some(query.source().reference()))
+                .in_unit(&stage_1.model_spellings, Some(query.source().reference()), exact)
                 .with_authoring(Some(query), &stage_0.unit)
                 .settle_type_site();
         }
