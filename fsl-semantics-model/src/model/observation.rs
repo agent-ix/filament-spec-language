@@ -2438,7 +2438,9 @@ pub fn composite_bounds<'a>(
     let views = model_views(model_selections, packages, limits, bounds, storage)?;
     Ok(crate::model::state::CompositeBounds::of(
         views.iter().map(|view| &view.view),
-    ))
+        bounds,
+        storage,
+    )?)
 }
 
 #[derive(Clone, Copy)]
@@ -2470,7 +2472,7 @@ fn model_views_retaining<'a>(
                 let Some((package_ref, document)) = admitted.into_iter().next() else {
                     return Err(fault("model-reconsistent-admission"));
                 };
-                read_domain_package(package_ref, &document)
+                read_domain_package(package_ref, &document, bounds, storage)?
                     .map_err(|_| fault("model-reconsistent-records"))?
             }
         };
@@ -2984,7 +2986,7 @@ pub fn admit_value_invariants_snapshot<'a>(
         &read.identity,
         &[],
         &[],
-        model_limits.ancestor_steps,
+        model_limits.ancestor_steps, bounds, storage,
     )?;
     Ok((
         Observation {
@@ -3304,7 +3306,7 @@ fn admit_current_environment_with_views<'a>(
         &read.identity,
         arguments,
         required,
-        model_limits.ancestor_steps,
+        model_limits.ancestor_steps, bounds, storage,
     )?;
     Ok((admitted.environment, read.usage, views))
 }
@@ -3935,7 +3937,7 @@ fn admit_invariant(
         &read.identity,
         Some(self_object.population.as_str()),
         named,
-        ancestor_steps,
+        ancestor_steps, bounds, storage,
     )?;
 
     // Check 9: self.
@@ -4260,7 +4262,7 @@ fn admit_invocation_documents<'a>(
         &documents.pre.identity,
         read_machine.clone(),
         PostStateRange::Refuse,
-        ancestor_steps,
+        ancestor_steps, bounds, storage,
     )?;
     let mut post_values = document::admit_population_values(
         views,
@@ -4269,14 +4271,14 @@ fn admit_invocation_documents<'a>(
         &documents.post.identity,
         read_machine,
         post_range,
-        ancestor_steps,
+        ancestor_steps, bounds, storage,
     )?;
     let pre_self_population =
         self_object.and_then(|object| (!state_machine).then_some(object.population.as_str()));
     let post_self_population = self_object
         .and_then(|object| (!state_machine && post_self).then_some(object.population.as_str()));
     let mut pre_required =
-        document::parameter_populations(views, types, operation, &invocation.call.parameters);
+        document::parameter_populations(views, types, operation, &invocation.call.parameters, bounds, storage)?;
     pre_required.extend(pre_values.read_context_populations());
     pre_required.extend(named.pre.iter().cloned());
     let mut post_required = post_values.read_context_populations();
@@ -4288,7 +4290,7 @@ fn admit_invocation_documents<'a>(
         &pre_values.completeness,
         pre_self_population,
         &pre_required,
-        &pre_values.extents,
+        &pre_values.extents, bounds, storage,
     )?;
     document::check_population_completeness(
         views,
@@ -4297,7 +4299,7 @@ fn admit_invocation_documents<'a>(
         &post_values.completeness,
         post_self_population,
         &post_required,
-        &post_values.extents,
+        &post_values.extents, bounds, storage,
     )?;
     document::check_population_closure(
         &pre_snapshot.populations,
@@ -4321,7 +4323,7 @@ fn admit_invocation_documents<'a>(
             types,
             snapshot,
             values,
-            &mut subsetting_meter,
+            &mut subsetting_meter, bounds, storage,
         )?;
     }
 
@@ -4332,12 +4334,12 @@ fn admit_invocation_documents<'a>(
                 return Err(wrong_self_kind());
             }
             let receiver_pre =
-                pre_values.attach_read_context(context_name, &documents.pre.identity, selected)?;
+                pre_values.attach_read_context(context_name, &documents.pre.identity, selected, bounds, storage)?;
             let receiver_post = if post_self {
                 Some(post_values.attach_read_context(
                     context_name,
                     &documents.post.identity,
-                    selected,
+                    selected, bounds, storage,
                 )?)
             } else {
                 None
@@ -4453,7 +4455,7 @@ fn check_argument_bounds(
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<(), AdmissionFailure> {
-    let member_bounds = crate::model::state::member_bounds(views);
+    let member_bounds = crate::model::state::member_bounds(views, bounds, storage)?;
     if member_bounds.is_empty() {
         return Ok(());
     }
@@ -4483,9 +4485,14 @@ fn check_argument_bounds(
                 }) else {
                     continue;
                 };
-                if let Some(record) =
-                    document::unit_bound_refusal(&member_bounds, &parameter.key, value, types)
-                {
+                if let Some(record) = document::unit_bound_refusal(
+                    &member_bounds,
+                    &parameter.key,
+                    value,
+                    types,
+                    bounds,
+                    storage,
+                )? {
                     return Err(refuse(
                         record
                             .with("parameter", name.clone())
@@ -4494,9 +4501,18 @@ fn check_argument_bounds(
                     ));
                 }
             }
-            if let Some(record) = result.and_then(|value| {
-                document::unit_bound_refusal(&member_bounds, &member.key, value, types)
-            }) {
+            let result_refusal = match result {
+                Some(value) => document::unit_bound_refusal(
+                    &member_bounds,
+                    &member.key,
+                    value,
+                    types,
+                    bounds,
+                    storage,
+                )?,
+                None => None,
+            };
+            if let Some(record) = result_refusal {
                 return Err(refuse(
                     record
                         .with("result", operation.name().to_owned())
@@ -4739,12 +4755,12 @@ fn admit_pre_call(
         &input.pre.identity,
         state_machine.then_some(context.clause_context.clone()),
         PostStateRange::Refuse,
-        context.ancestor_steps,
+        context.ancestor_steps, bounds, storage,
     )?;
     let mut required = if context.as_context {
         Vec::new()
     } else {
-        document::parameter_populations(context.views, context.types, operation, input.parameters)
+        document::parameter_populations(context.views, context.types, operation, input.parameters, bounds, storage)?
     };
     required.extend(values.read_context_populations());
     required.extend(context.named.iter().cloned());
@@ -4757,7 +4773,7 @@ fn admit_pre_call(
             .self_object
             .and_then(|object| (!state_machine).then_some(object.population.as_str())),
         &required,
-        &values.extents,
+        &values.extents, bounds, storage,
     )?;
     document::check_population_closure(
         &snapshot.populations,
@@ -4772,7 +4788,7 @@ fn admit_pre_call(
         context.types,
         snapshot,
         &values,
-        &mut document::subsetting_meter(context.ancestor_steps),
+        &mut document::subsetting_meter(context.ancestor_steps), bounds, storage,
     )?;
 
     // Check 9: self and context.
@@ -4783,7 +4799,7 @@ fn admit_pre_call(
         let reference = values.attach_read_context(
             context.context_name,
             &input.pre.identity,
-            &receiver_identity,
+            &receiver_identity, bounds, storage,
         )?;
         let admitted = document::finish_populations(context.types, values, bounds, storage)?;
         (admitted, reference.clone(), Some(reference))

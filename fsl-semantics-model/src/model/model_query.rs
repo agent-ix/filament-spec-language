@@ -218,7 +218,7 @@ pub fn evaluate_all_instances(
         return Err(invariant("model-query-reference-element-expected"));
     };
     let target = resolve_target(binding, target_key.clone())?;
-    match all_instances(binding, &target, bounds) {
+    match all_instances(binding, &target, bounds, storage) {
         AllInstancesOutcome::Completed(set) => {
             let mut elements = Vec::with_capacity(set.len());
             for key in set.members() {
@@ -264,7 +264,7 @@ pub fn evaluate_lookup(
     let static_type = resolve_target(binding, static_type)?;
 
     let lookup_key = bridge_lookup_key(static_type, &reference);
-    match lookup(binding, &target, &lookup_key, absence, bounds) {
+    match lookup(binding, &target, &lookup_key, absence, bounds, storage) {
         LookupOutcome::Completed(Some(typed)) => {
             let found = Value::Reference(to_object_reference(typed.key(), bounds, storage)?);
             match absence {

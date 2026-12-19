@@ -2540,7 +2540,7 @@ impl<'a, N: ReadNode<'a>> Derivation<'a, N> {
             let fields = self
                 .reader
                 .model
-                .fields(type_key)
+                .fields(type_key, &self.reader.bounds, &self.reader.storage)
                 .map_err(|_| FootprintRefusal::Unresolved {
                     what: "object type fields",
                 })?

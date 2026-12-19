@@ -24,7 +24,9 @@ use filament_contract_model::{
 use filament_checked::model::domain_package::DomainPackageRef;
 use filament_checked::model::population::PopulationDomain;
 use filament_checked::node::AuthoredBound;
-use filament_exact::{EffectiveId, NodeKey, ObjectReference, Value, ValueType};
+use filament_exact::{
+    Bounds, EffectiveId, NodeKey, ObjectReference, Stop, StorageBox, StorageBudget, Value, ValueType,
+};
 use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
 use filament_semantic_value::relationship_extent::RelationshipExtent;
 
@@ -43,7 +45,7 @@ use crate::model::index::ModelIndex;
 use crate::model::intake::{ModelPackageInput, NormalizedModel};
 use crate::model::normalize::EffectiveView;
 use crate::model::observation::{
-    admit_initial_state, model_views, observation_facts, observation_facts_with_budget,
+    admit_initial_state, model_views, observation_facts,
     observe_state, observe_state_with_budget, state_fields, state_reference, AdmissionFailure,
     DocumentRef, ModelFacts, ModelSelections, ModelView, Observation, ObservationLimits, PathStep,
     SelectedAnchor,
@@ -128,10 +130,18 @@ impl ModelDeclarationTable {
         &self,
         alias: Option<&str>,
         source_package: Option<&str>,
-    ) -> Vec<NodeKey> {
-        self.object_types()
-            .filter_map(|(declaration, _)| self.model_node_key(declaration, alias, source_package))
-            .collect()
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Vec<NodeKey>, Stop> {
+        let mut keys = Vec::new();
+        for (declaration, _) in self.object_types() {
+            if let Some(key) =
+                self.model_node_key(declaration, alias, source_package, bounds, storage)?
+            {
+                keys.push(key);
+            }
+        }
+        Ok(keys)
     }
 
     /// The model node key of one declaration in this selected package.
@@ -140,17 +150,38 @@ impl ModelDeclarationTable {
         declaration: &DeclarationKey,
         alias: Option<&str>,
         source_package: Option<&str>,
-    ) -> Option<NodeKey> {
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<NodeKey>, Stop> {
         if self.selection.identity != declaration.package {
-            return None;
+            return Ok(None);
         }
-        let record = self.records.get(declaration)?;
+        let Some(record) = self.records.get(declaration) else {
+            return Ok(None);
+        };
         if alias == Some("") && matches!(record, DomainPackageRecord::ObjectType(_)) {
-            return crate::model::key::source_object_node_key(declaration, source_package?);
+            let Some(source_package) = source_package else {
+                return Ok(None);
+            };
+            return crate::model::key::source_object_node_key(
+                declaration,
+                source_package,
+                bounds,
+                storage,
+            );
         }
-        let (tag, form) = crate::model::key::record_form(record)?;
-        crate::model::key::model_declaration_key(&declaration.package, tag, form, &declaration.node)
-            .ok()
+        let Some((tag, form)) = crate::model::key::record_form(record) else {
+            return Ok(None);
+        };
+        crate::model::key::model_declaration_key(
+            &declaration.package,
+            tag,
+            form,
+            &declaration.node,
+            bounds,
+            storage,
+        )
+        .map(Some)
     }
 
     /// Every population declaration in key order, with its canonical member
@@ -181,13 +212,8 @@ impl ModelDeclarationTable {
         &'a self,
         target: &EffectiveId,
         bounds: &'a BTreeMap<DeclarationKey, AuthoredBound>,
-        conforms: impl Fn(EffectiveId, EffectiveId) -> bool,
-    ) -> Vec<(
-        usize,
-        &'a DeclarationKey,
-        EffectiveId,
-        Option<&'a AuthoredBound>,
-    )> {
+        conforms: impl Fn(&EffectiveId, &EffectiveId) -> Result<bool, Stop>,
+    ) -> Result<Vec<DeclaredPopulation<'a>>, Stop> {
         let covers = |member: &DeclarationKey| {
             let identities = self
                 .types
@@ -195,22 +221,17 @@ impl ModelDeclarationTable {
                 .filter_map(|(identity, declared)| (declared == member).then_some(identity));
             population_covers(
                 identities,
-                |identity| Ok::<_, Infallible>(identity == target),
-                |identity| Ok(conforms(target.clone(), identity.clone())),
+                |identity| Ok(identity == target),
+                |identity| conforms(target, identity),
             )
-            .unwrap_or_else(|never| match never {})
         };
-        self.population_domains()
-            .filter(|(_, population, _)| population.member_types.iter().any(covers))
-            .map(|(ordinal, population, canonical)| {
-                (
-                    ordinal,
-                    &population.key,
-                    canonical,
-                    bounds.get(&population.key),
-                )
-            })
-            .collect()
+        let mut found = Vec::new();
+        for (ordinal, population, canonical) in self.population_domains() {
+            if any_member(&population.member_types, covers)? {
+                found.push((ordinal, &population.key, canonical, bounds.get(&population.key)));
+            }
+        }
+        Ok(found)
     }
 
     /// The populations whose member types overlap `target` by subtyping.
@@ -218,33 +239,50 @@ impl ModelDeclarationTable {
         &'a self,
         target: &EffectiveId,
         bounds: &'a BTreeMap<DeclarationKey, AuthoredBound>,
-        conforms: impl Fn(EffectiveId, EffectiveId) -> bool,
-    ) -> Vec<(
-        usize,
-        &'a DeclarationKey,
-        EffectiveId,
-        Option<&'a AuthoredBound>,
-    )> {
-        let overlaps = |member: &DeclarationKey| {
-            self.types.iter().any(|(identity, declared)| {
-                declared == member
+        conforms: impl Fn(&EffectiveId, &EffectiveId) -> Result<bool, Stop>,
+    ) -> Result<Vec<DeclaredPopulation<'a>>, Stop> {
+        let overlaps = |member: &DeclarationKey| -> Result<bool, Stop> {
+            for (identity, declared) in &self.types {
+                if declared == member
                     && (identity == target
-                        || conforms(target.clone(), identity.clone())
-                        || conforms(identity.clone(), target.clone()))
-            })
+                        || conforms(target, identity)?
+                        || conforms(identity, target)?)
+                {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
         };
-        self.population_domains()
-            .filter(|(_, population, _)| population.member_types.iter().any(overlaps))
-            .map(|(ordinal, population, canonical)| {
-                (
-                    ordinal,
-                    &population.key,
-                    canonical,
-                    bounds.get(&population.key),
-                )
-            })
-            .collect()
+        let mut found = Vec::new();
+        for (ordinal, population, canonical) in self.population_domains() {
+            if any_member(&population.member_types, overlaps)? {
+                found.push((ordinal, &population.key, canonical, bounds.get(&population.key)));
+            }
+        }
+        Ok(found)
     }
+}
+
+/// One population a table declares: its ordinal, its key, its canonical
+/// member identity and its authored bound.
+pub type DeclaredPopulation<'a> = (
+    usize,
+    &'a DeclarationKey,
+    EffectiveId,
+    Option<&'a AuthoredBound>,
+);
+
+/// Whether any of `members` satisfies the fallible `test`.
+fn any_member<'m>(
+    members: impl IntoIterator<Item = &'m DeclarationKey>,
+    mut test: impl FnMut(&DeclarationKey) -> Result<bool, Stop>,
+) -> Result<bool, Stop> {
+    for member in members {
+        if test(member)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 impl ModelState {
@@ -271,7 +309,7 @@ pub struct StateObject {
     /// The object's present declared field values, by the field's own
     /// declaration key. A field declared `?` that the object leaves absent
     /// has no entry.
-    pub fields: BTreeMap<DeclarationKey, Value>,
+    pub fields: BTreeMap<DeclarationKey, StorageBox<Value>>,
 }
 
 /// One declared field of an object type, in the type's effective attribute
@@ -283,8 +321,8 @@ pub struct StateField {
     pub key: DeclarationKey,
     /// The field's declared name.
     pub name: String,
-    /// The field's declared value type.
-    pub value_type: ValueType,
+    /// The field's declared value type, one shared admitted allocation.
+    pub value_type: StorageBox<ValueType>,
     /// Whether the field is declared `?` and so may be absent.
     pub optional: bool,
 }
@@ -305,8 +343,8 @@ pub struct MemberBound {
     pub constraint: DeclarationKey,
     /// `max` or `min`.
     pub upper: bool,
-    /// The bound, a magnitude in the unit.
-    pub bound: filament_exact::Rational,
+    /// The bound, a magnitude in the unit, retained as one shared allocation.
+    pub bound: filament_exact::StorageBox<filament_exact::Rational>,
 }
 
 impl MemberBound {
@@ -321,39 +359,73 @@ impl MemberBound {
 
     /// The bound spelled canonically, as the constraint's `operands.value`
     /// is: `n`, or `n/d` when the denominator is not 1.
-    pub fn canonical_bound(&self) -> String {
+    ///
+    /// # Errors
+    /// The kernel stop of rendering the spelling.
+    pub fn canonical_bound(&self, bounds: &Bounds, storage: &StorageBudget) -> Result<String, Stop> {
+        let numerator = self.bound.numerator().to_decimal_text(bounds, storage)?;
         if self.bound.denominator() == &filament_exact::Integer::from(1_i64) {
-            self.bound.numerator().to_string()
+            Ok(numerator.as_str().to_owned())
         } else {
-            self.bound.to_string()
+            let denominator = self.bound.denominator().to_decimal_text(bounds, storage)?;
+            Ok(format!("{}/{}", numerator.as_str(), denominator.as_str()))
         }
     }
 
     /// Whether a quantity of `magnitude` satisfies the bound, equality
     /// satisfying.
-    pub fn admits_magnitude(&self, magnitude: &filament_exact::Rational) -> bool {
-        if self.upper {
-            magnitude <= &self.bound
+    ///
+    /// # Errors
+    /// The kernel stop of the comparison.
+    pub fn admits_magnitude(
+        &self,
+        magnitude: &filament_exact::Rational,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<bool, Stop> {
+        let operator = if self.upper {
+            filament_exact::OrderingOperator::LessOrEqual
         } else {
-            magnitude >= &self.bound
+            filament_exact::OrderingOperator::GreaterOrEqual
+        };
+        match filament_exact::order_numbers(
+            operator,
+            filament_exact::OrderedOperands::Rationals(magnitude, &self.bound),
+            bounds,
+            storage,
+        ) {
+            filament_exact::Outcome::Completed(admitted) => Ok(admitted),
+            filament_exact::Outcome::Stopped(stop) => Err(stop),
         }
     }
 
     /// Whether the quantity `value` satisfies the bound, equality
     /// satisfying; `true` for any value that is no quantity.
-    pub fn admits(&self, value: &Value) -> bool {
+    ///
+    /// # Errors
+    /// The kernel stop of the comparison.
+    pub fn admits(&self, value: &Value, bounds: &Bounds, storage: &StorageBudget) -> Result<bool, Stop> {
         let Value::Quantity(quantity) = value else {
-            return true;
+            return Ok(true);
         };
-        self.admits_magnitude(quantity.magnitude())
+        self.admits_magnitude(quantity.magnitude(), bounds, storage)
     }
 
     /// The first quantity the member's value `value` holds at [`Self::path`]
     /// that violates the bound, with its path below the member: through
     /// each element of a collection, the payload of a present optional
     /// value and the record field the path names, read by `types`.
-    pub fn violation(&self, value: &Value, types: &TypeEnvironment) -> Option<Vec<PathStep>> {
-        violation_at(self, value, &self.path, types)
+    ///
+    /// # Errors
+    /// The kernel stop of a comparison or of an environment query.
+    pub fn violation(
+        &self,
+        value: &Value,
+        types: &TypeEnvironment,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<Vec<PathStep>>, Stop> {
+        violation_at(self, value, &self.path, types, bounds, storage)
     }
 }
 
@@ -364,15 +436,19 @@ fn violation_at(
     value: &Value,
     rest: &[String],
     types: &TypeEnvironment,
-) -> Option<Vec<PathStep>> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<Vec<PathStep>>, Stop> {
     let mut walk = ViolationWalk {
         bound,
         types,
+        bounds,
+        storage,
         steps: Vec::new(),
         found: None,
     };
-    let Ok(_) = fold(&mut walk, (value, rest, None));
-    walk.found
+    fold(&mut walk, (value, rest, None))?;
+    Ok(walk.found)
 }
 
 /// The walk of [`violation_at`] on the heap stack of [`fold`]: a node is a
@@ -383,6 +459,8 @@ fn violation_at(
 struct ViolationWalk<'a> {
     bound: &'a MemberBound,
     types: &'a TypeEnvironment,
+    bounds: &'a Bounds,
+    storage: &'a StorageBudget,
     steps: Vec<PathStep>,
     found: Option<Vec<PathStep>>,
 }
@@ -396,13 +474,13 @@ impl<'a> Fold for ViolationWalk<'a> {
     /// Whether the node's step is on `steps`, and whether it is the violation.
     type Frame = (bool, bool);
     type Out = bool;
-    type Err = Infallible;
+    type Err = Stop;
 
     fn enter(
         &mut self,
         (value, rest, step): ViolationNode<'a>,
         kids: &mut Kids<'_, '_, ViolationNode<'a>>,
-    ) -> Result<Entered<(bool, bool), bool>, Infallible> {
+    ) -> Result<Entered<(bool, bool), bool>, Stop> {
         let pushed = step.is_some();
         if let Some(step) = step {
             self.steps.push(step);
@@ -432,12 +510,12 @@ impl<'a> Fold for ViolationWalk<'a> {
                 );
             }
             Value::Composite(composite) => {
-                if let Some(field) = self.field(composite, rest) {
+                if let Some(field) = self.field(composite, rest)? {
                     kids.push(field);
                 }
             }
             value => {
-                hit = rest.is_empty() && !self.bound.admits(value);
+                hit = rest.is_empty() && !self.bound.admits(value, self.bounds, self.storage)?;
                 if hit {
                     self.found = Some(self.steps.clone());
                 }
@@ -446,7 +524,7 @@ impl<'a> Fold for ViolationWalk<'a> {
         Ok(Entered::Open((pushed, hit)))
     }
 
-    fn after_child(&mut self, _: &mut (bool, bool), violated: &bool) -> Result<Flow, Infallible> {
+    fn after_child(&mut self, _: &mut (bool, bool), violated: &bool) -> Result<Flow, Stop> {
         Ok(if *violated {
             Flow::Skip
         } else {
@@ -454,7 +532,7 @@ impl<'a> Fold for ViolationWalk<'a> {
         })
     }
 
-    fn exit(&mut self, (pushed, hit): (bool, bool), kids: &mut [bool]) -> Result<bool, Infallible> {
+    fn exit(&mut self, (pushed, hit): (bool, bool), kids: &mut [bool]) -> Result<bool, Stop> {
         if pushed {
             self.steps.pop();
         }
@@ -470,27 +548,35 @@ impl<'a> ViolationWalk<'a> {
         &self,
         composite: &'a filament_exact::CompositeValue,
         rest: &'a [String],
-    ) -> Option<ViolationNode<'a>> {
-        let (name, rest) = rest.split_first()?;
-        let (slot, step) = match self
-            .types
-            .composite(composite.declaration().clone())?
-            .shape()
-        {
-            CompositeShape::Record(fields) => (
-                fields.iter().position(|field| field.name() == name)?,
-                PathStep::Field(name.clone()),
-            ),
+    ) -> Result<Option<ViolationNode<'a>>, Stop> {
+        let Some((name, rest)) = rest.split_first() else {
+            return Ok(None);
+        };
+        let Some(declaration) =
+            self.types
+                .composite(composite.declaration(), self.bounds, self.storage)?
+        else {
+            return Ok(None);
+        };
+        let (slot, step) = match declaration.shape() {
+            CompositeShape::Record(fields) => {
+                let Some(slot) = fields.iter().position(|field| field.name() == name) else {
+                    return Ok(None);
+                };
+                (slot, PathStep::Field(name.clone()))
+            }
             CompositeShape::Tuple(_) => {
-                let slot = name.parse().ok()?;
+                let Ok(slot) = name.parse() else {
+                    return Ok(None);
+                };
                 (slot, PathStep::Index(slot))
             }
-            CompositeShape::Union(_) => return None,
+            CompositeShape::Union(_) => return Ok(None),
         };
-        let filament_exact::FieldValue::Present(inner) = composite.slots().get(slot)? else {
-            return None;
+        let Some(filament_exact::FieldValue::Present(inner)) = composite.slots().get(slot) else {
+            return Ok(None);
         };
-        Some((inner, rest, Some(step)))
+        Ok(Some((inner, rest, Some(step))))
     }
 }
 
@@ -503,15 +589,19 @@ impl<'a> ViolationWalk<'a> {
 #[implements("FR-106-AC-85")]
 #[implements("FR-106-AC-87")]
 #[implements("FR-106-AC-89")]
-pub(crate) fn member_bounds(views: &[ModelView]) -> Vec<MemberBound> {
+pub(crate) fn member_bounds(
+    views: &[ModelView],
+    limits: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Vec<MemberBound>, Stop> {
     let mut bounds = Vec::new();
     for view in views {
         let records = &view.view.domain_package().records;
-        let walk = Walk::new(records, true);
+        let walk = Walk::new(records, true, limits, storage);
         for record in records {
             match record {
                 DomainPackageRecord::FieldMember(field) => {
-                    walk.member(&field.key, &field.value_type, &mut Vec::new(), &mut bounds);
+                    walk.member(&field.key, &field.value_type, &mut Vec::new(), &mut bounds)?;
                 }
                 DomainPackageRecord::OperationMember(operation) => {
                     for parameter in &operation.parameters {
@@ -520,7 +610,7 @@ pub(crate) fn member_bounds(views: &[ModelView]) -> Vec<MemberBound> {
                             &parameter.value_type,
                             &mut Vec::new(),
                             &mut bounds,
-                        );
+                        )?;
                     }
                     if let Some(result) = &operation.result {
                         walk.member(
@@ -528,14 +618,14 @@ pub(crate) fn member_bounds(views: &[ModelView]) -> Vec<MemberBound> {
                             &result.value_type,
                             &mut Vec::new(),
                             &mut bounds,
-                        );
+                        )?;
                     }
                 }
                 _ => {}
             }
         }
     }
-    bounds
+    Ok(bounds)
 }
 
 /// The unit bounds on the slots of each model composite of some packages: a
@@ -562,11 +652,17 @@ pub struct CompositeBounds {
 
 impl CompositeBounds {
     /// The slot bounds of every composite the packages of `views` declare.
-    pub fn of<'v>(views: impl IntoIterator<Item = &'v EffectiveView>) -> Self {
+    pub fn of<'v>(
+        views: impl IntoIterator<Item = &'v EffectiveView>,
+        limits: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, Stop> {
         Self::of_records(
             views
                 .into_iter()
                 .map(|view| view.domain_package().records.as_slice()),
+            limits,
+            storage,
         )
     }
 
@@ -574,7 +670,9 @@ impl CompositeBounds {
     /// package's records.
     pub fn of_records<'r>(
         packages: impl IntoIterator<Item = &'r [DomainPackageRecord]>,
-    ) -> Self {
+        limits: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, Stop> {
         let mut slots = BTreeMap::new();
         let mut aliases = BTreeMap::new();
         let mut fields = BTreeMap::new();
@@ -586,19 +684,19 @@ impl CompositeBounds {
             {
                 continue;
             }
-            let walk = Walk::new(records, false);
+            let walk = Walk::new(records, false, limits, storage);
             for record in records {
                 if let DomainPackageRecord::AliasType(alias) = record {
                     let mut bounds = Vec::new();
                     let held = ValueTypeRef::Package(alias.key.clone());
-                    walk.member(&alias.key, &held, &mut Vec::new(), &mut bounds);
+                    walk.member(&alias.key, &held, &mut Vec::new(), &mut bounds)?;
                     if !bounds.is_empty() {
                         aliases.insert(alias.key.node.clone(), bounds);
                     }
                 }
                 if let DomainPackageRecord::FieldMember(field) = record {
                     let mut bounds = Vec::new();
-                    walk.member(&field.key, &field.value_type, &mut Vec::new(), &mut bounds);
+                    walk.member(&field.key, &field.value_type, &mut Vec::new(), &mut bounds)?;
                     if !bounds.is_empty() {
                         fields.insert(field.key.node.clone(), bounds);
                     }
@@ -611,29 +709,29 @@ impl CompositeBounds {
                             &parameter.value_type,
                             &mut Vec::new(),
                             &mut bounds,
-                        );
+                        )?;
                         if !bounds.is_empty() {
                             parameters.insert(parameter.key.node.clone(), bounds);
                         }
                     }
                 }
-                let bounds = walk.slots(record);
+                let bounds = walk.slots(record)?;
                 if bounds.is_empty() {
                     continue;
                 }
                 // A key that cannot be formed declares no composite a value
                 // could name.
-                if let Ok(Some(node)) = crate::model::key::record_node_key(record) {
+                if let Some(node) = crate::model::key::record_node_key(record, limits, storage)? {
                     slots.insert(node, bounds);
                 }
             }
         }
-        Self {
+        Ok(Self {
             slots,
             aliases,
             fields,
             parameters,
-        }
+        })
     }
 
     /// The bounds on a quantity a source position typed by the model alias
@@ -669,9 +767,11 @@ impl CompositeBounds {
         &self,
         value: &Value,
         types: &TypeEnvironment,
-    ) -> Option<(&MemberBound, Vec<PathStep>)> {
+        limits: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<(&MemberBound, Vec<PathStep>)>, Stop> {
         if self.slots.is_empty() {
-            return None;
+            return Ok(None);
         }
         // Each visited value with the step that reached it and the visit that
         // holds it, so a path is built only for a violation.
@@ -684,7 +784,7 @@ impl CompositeBounds {
                 _ => None,
             };
             for bound in declared.into_iter().flatten() {
-                if let Some(below) = bound.violation(value, types) {
+                if let Some(below) = bound.violation(value, types, limits, storage)? {
                     let mut steps = Vec::new();
                     let mut at = current;
                     while let Some((holder, step)) = &visits[at].1 {
@@ -693,7 +793,7 @@ impl CompositeBounds {
                     }
                     steps.reverse();
                     steps.extend(below);
-                    return Some((bound, steps));
+                    return Ok(Some((bound, steps)));
                 }
             }
             let first = visits.len();
@@ -721,7 +821,7 @@ impl CompositeBounds {
                 }
                 Value::Composite(composite) => {
                     let shape = types
-                        .composite(composite.declaration().clone())
+                        .composite(composite.declaration(), limits, storage)?
                         .map(filament_semantic_value::declaration::CompositeDeclaration::shape);
                     for (slot, field) in composite.slots().iter().enumerate() {
                         let filament_exact::FieldValue::Present(inner) = field else {
@@ -742,7 +842,7 @@ impl CompositeBounds {
             }
             pending.extend((first..visits.len()).rev());
         }
-        None
+        Ok(None)
     }
 }
 
@@ -754,10 +854,17 @@ struct Walk<'r> {
     fields: BTreeMap<&'r DeclarationKey, Vec<&'r FieldMemberRecord>>,
     /// Whether a member's bounds reach into the records it holds.
     into_records: bool,
+    limits: &'r Bounds,
+    storage: &'r StorageBudget,
 }
 
 impl<'r> Walk<'r> {
-    fn new(records: &'r [DomainPackageRecord], into_records: bool) -> Self {
+    fn new(
+        records: &'r [DomainPackageRecord],
+        into_records: bool,
+        limits: &'r Bounds,
+        storage: &'r StorageBudget,
+    ) -> Self {
         let by_key = records
             .iter()
             .map(|record| (record.key(), record))
@@ -773,6 +880,8 @@ impl<'r> Walk<'r> {
             by_key,
             fields,
             into_records,
+            limits,
+            storage,
         }
     }
 
@@ -813,15 +922,15 @@ impl<'r> Walk<'r> {
 
     /// The bounds on the quantities the slots of the composite `record`
     /// declares; empty for a record that declares no composite.
-    fn slots(&self, record: &'r DomainPackageRecord) -> Vec<MemberBound> {
+    fn slots(&self, record: &'r DomainPackageRecord) -> Result<Vec<MemberBound>, Stop> {
         let mut bounds = Vec::new();
         let mut slot = |member: &DeclarationKey, value_type: &ValueTypeRef, name: String| {
-            self.member(member, value_type, &mut vec![name], &mut bounds);
+            self.member(member, value_type, &mut vec![name], &mut bounds)
         };
         match record {
             DomainPackageRecord::RecordValueType(_) | DomainPackageRecord::EventType(_) => {
                 for (name, field) in self.record_fields(record.key()) {
-                    slot(&field.key, &field.value_type, name.to_owned());
+                    slot(&field.key, &field.value_type, name.to_owned())?;
                 }
             }
             DomainPackageRecord::TupleValueType(tuple) => {
@@ -842,13 +951,13 @@ impl<'r> Walk<'r> {
                     crate::model::domain_package::tuple_data_projection(self.records, &tuple.key);
                 for (position, data) in positions.into_iter().zip(slots) {
                     if let Some(data) = data {
-                        slot(&position.key, &position.value_type, data.to_string());
+                        slot(&position.key, &position.value_type, data.to_string())?;
                     }
                 }
             }
             _ => {}
         }
-        bounds
+        Ok(bounds)
     }
 
     /// The bounds on the quantities a value of `value_type` holds at
@@ -859,14 +968,14 @@ impl<'r> Walk<'r> {
         value_type: &ValueTypeRef,
         path: &mut Vec<String>,
         bounds: &mut Vec<MemberBound>,
-    ) {
+    ) -> Result<(), Stop> {
         let mut walk = MemberWalk {
             records: self,
             member,
             path,
             bounds,
         };
-        let Ok(()) = fold(&mut walk, (value_type, None));
+        fold(&mut walk, (value_type, None))
     }
 }
 
@@ -887,21 +996,21 @@ impl<'w, 'r: 'w> Fold for MemberWalk<'w, 'r> {
     /// Whether the node's field name is on `path`.
     type Frame = bool;
     type Out = ();
-    type Err = Infallible;
+    type Err = Stop;
 
     fn enter(
         &mut self,
         (value_type, name): (&'w ValueTypeRef, Option<&'w str>),
         kids: &mut Kids<'_, '_, (&'w ValueTypeRef, Option<&'w str>)>,
-    ) -> Result<Entered<bool, ()>, Infallible> {
+    ) -> Result<Entered<bool, ()>, Stop> {
         if let Some(name) = name {
             self.path.push(name.to_owned());
         }
-        self.read(value_type, kids);
+        self.read(value_type, kids)?;
         Ok(Entered::Open(name.is_some()))
     }
 
-    fn exit(&mut self, named: bool, _: &mut [()]) -> Result<(), Infallible> {
+    fn exit(&mut self, named: bool, _: &mut [()]) -> Result<(), Stop> {
         if named {
             self.path.pop();
         }
@@ -917,7 +1026,7 @@ impl<'w, 'r: 'w> MemberWalk<'w, 'r> {
         &mut self,
         value_type: &'w ValueTypeRef,
         kids: &mut Kids<'_, '_, (&'w ValueTypeRef, Option<&'w str>)>,
-    ) {
+    ) -> Result<(), Stop> {
         let records = self.records;
         let mut aliases = Vec::new();
         let mut value_type = value_type;
@@ -925,10 +1034,10 @@ impl<'w, 'r: 'w> MemberWalk<'w, 'r> {
         while let ValueTypeRef::Package(key) = value_type {
             steps += 1;
             if steps > records.records.len() {
-                return;
+                return Ok(());
             }
             let Some((&key, &record)) = records.by_key.get_key_value(key) else {
-                return;
+                return Ok(());
             };
             value_type = match record {
                 DomainPackageRecord::AliasType(alias) => {
@@ -947,13 +1056,13 @@ impl<'w, 'r: 'w> MemberWalk<'w, 'r> {
                             .into_iter()
                             .map(|(name, field)| (&field.value_type, Some(name))),
                     );
-                    return;
+                    return Ok(());
                 }
-                _ => return,
+                _ => return Ok(()),
             };
         }
         let ValueTypeRef::Unit(unit) = value_type else {
-            return;
+            return Ok(());
         };
         for record in records.records {
             let DomainPackageRecord::ValueBound(bound) = record else {
@@ -969,10 +1078,15 @@ impl<'w, 'r: 'w> MemberWalk<'w, 'r> {
                     path: self.path.clone(),
                     constraint: bound.key.clone(),
                     upper: bound.upper,
-                    bound: bound.value.clone(),
+                    bound: StorageBox::admitted(
+                        bound.value.checked_copy(records.limits, records.storage)?,
+                        records.limits,
+                        records.storage,
+                    )?,
                 });
             }
         }
+        Ok(())
     }
 }
 
@@ -1157,20 +1271,29 @@ impl StateModel {
     /// Returns the ascending declaration keys when several populations cover
     /// the object.
     #[implements("FR-104-AC-5")]
+    ///
+    /// # Errors
+    /// The kernel stop of a conformance query; a stop is never a verdict.
     pub fn covering_population(
         &self,
-        object: EffectiveId,
-    ) -> Result<Option<PopulationDomain>, Vec<DeclarationKey>> {
-        let found: Vec<_> = self
-            .population_domains
-            .iter()
-            .filter(|entry| {
-                entry.member_types.iter().any(|identity| {
-                    identity == &object || self.types.conforms(object.clone(), identity.clone())
-                })
-            })
-            .collect();
-        match found.as_slice() {
+        object: &EffectiveId,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Result<Option<PopulationDomain>, Vec<DeclarationKey>>, Stop> {
+        let mut found = Vec::new();
+        for entry in &self.population_domains {
+            let mut covers = false;
+            for identity in &entry.member_types {
+                if identity == object || self.types.conforms(object, identity, bounds, storage)? {
+                    covers = true;
+                    break;
+                }
+            }
+            if covers {
+                found.push(entry);
+            }
+        }
+        Ok(match found.as_slice() {
             [] => Ok(None),
             [entry] => Ok(Some(entry.domain.clone())),
             many => {
@@ -1179,28 +1302,41 @@ impl StateModel {
                 declarations.sort();
                 Err(declarations)
             }
-        }
+        })
     }
 
     /// The selected populations whose member types overlap `object`.
     #[implements("FR-336-AC-7")]
-    pub fn overlapping_populations(&self, object: EffectiveId) -> Vec<PopulationDomain> {
-        let mut found: Vec<_> = self
-            .population_domains
-            .iter()
-            .filter(|entry| {
-                entry.member_types.iter().any(|identity| {
-                    identity == &object
-                        || self.types.conforms(object.clone(), identity.clone())
-                        || self.types.conforms(identity.clone(), object.clone())
-                })
-            })
-            .collect();
+    ///
+    /// # Errors
+    /// The kernel stop of a conformance query; a stop is never a verdict.
+    pub fn overlapping_populations(
+        &self,
+        object: &EffectiveId,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Vec<PopulationDomain>, Stop> {
+        let mut found = Vec::new();
+        for entry in &self.population_domains {
+            let mut overlaps = false;
+            for identity in &entry.member_types {
+                if identity == object
+                    || self.types.conforms(object, identity, bounds, storage)?
+                    || self.types.conforms(identity, object, bounds, storage)?
+                {
+                    overlaps = true;
+                    break;
+                }
+            }
+            if overlaps {
+                found.push(entry);
+            }
+        }
         found.sort_by(|left, right| left.declaration.cmp(&right.declaration));
-        found
+        Ok(found
             .into_iter()
             .map(|entry| entry.domain.clone())
-            .collect()
+            .collect())
     }
 
     /// The native object declarations whose data this assembly must supply.
@@ -1236,28 +1372,38 @@ impl StateModel {
 
     /// The checked object type denoted by one selected dense timed model.
     #[implements("FR-940-AC-39")]
+    ///
+    /// # Errors
+    /// The kernel stop of forming a model node key.
     pub fn direct_dense_model_context(
         &self,
         node: &filament_exact::NodeKey,
-    ) -> Option<filament_exact::EffectiveId> {
-        let mut matches = self
-            .views
-            .iter()
-            .filter(|view| !view.is_source())
-            .filter_map(|view| {
-                let model = ModelDeclarationTable::from_view(&view.view);
-                (model.object_type_model_node_keys(None, None).as_slice() == [node.clone()])
-                    .then_some(model)
-            });
-        let model = matches.next()?;
-        if matches.next().is_some() {
-            return None;
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<filament_exact::EffectiveId>, Stop> {
+        let mut matched = None;
+        for view in self.views.iter().filter(|view| !view.is_source()) {
+            let model = ModelDeclarationTable::from_view(&view.view);
+            let keys = model.object_type_model_node_keys(None, None, bounds, storage)?;
+            if keys.len() == 1 && keys[0] == *node {
+                if matched.is_some() {
+                    return Ok(None);
+                }
+                matched = Some(model);
+            }
         }
+        let Some(model) = matched else {
+            return Ok(None);
+        };
         let mut object_types = model.object_types();
-        let (declaration, context) = object_types.next()?;
-        (object_types.next().is_none()
-            && model.model_node_key(declaration, None, None).as_ref() == Some(node))
-        .then_some(context)
+        let Some((declaration, context)) = object_types.next() else {
+            return Ok(None);
+        };
+        if object_types.next().is_some() {
+            return Ok(None);
+        }
+        let key = model.model_node_key(declaration, None, None, bounds, storage)?;
+        Ok((key.as_ref() == Some(node)).then_some(context))
     }
 
     /// Move the genuine owners into one shared invocation container, reserving
@@ -1470,9 +1616,12 @@ impl StateModel {
         selections: impl Into<ModelSelections<'a>>,
         packages: &ModelPackageInput,
         limits: ModelNormalizationLimits,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Arc<Vec<NormalizedModel>>, AdmissionFailure> {
-        let models =
-            crate::model::observation::normalized_model_owners(selections, packages, limits)?;
+        let models = crate::model::observation::normalized_model_owners(
+            selections, packages, limits, bounds, storage,
+        )?;
         for owner in &models {
             owner
                 .charge_reference_work(
@@ -1498,11 +1647,11 @@ impl StateModel {
     #[implements("FR-940-AC-61")]
     pub fn from_prepared_models<'a>(
         selections: impl Into<ModelSelections<'a>>,
-        types: &TypeEnvironment,
+        types: TypeEnvironment,
         owners: &Arc<Vec<NormalizedModel>>,
     ) -> Result<Self, AdmissionFailure> {
         Self::from_prepared_models_using_types(selections, owners, || {
-            StateTypes::Owned(Box::new(types.clone()))
+            StateTypes::Owned(Box::new(types))
         })
     }
 
@@ -1625,12 +1774,14 @@ impl StateModel {
     #[implements("FR-940-AC-61")]
     pub fn new_retaining<'a>(
         selections: impl Into<ModelSelections<'a>>,
-        types: &TypeEnvironment,
+        types: TypeEnvironment,
         packages: &ModelPackageInput,
         limits: ModelNormalizationLimits,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Self, AdmissionFailure> {
         let selections = selections.into();
-        let owners = Self::prepare_normalized_models(selections, packages, limits)?;
+        let owners = Self::prepare_normalized_models(selections, packages, limits, bounds, storage)?;
         Self::from_prepared_models(selections, types, &owners)
     }
 
@@ -1671,19 +1822,36 @@ impl StateModel {
 
     /// The canonical wire key of an admitted population domain.
     #[implements("FR-940-AC-54")]
+    ///
+    /// # Errors
+    /// The kernel stop of forming the member type's node key.
     pub fn population_domain_key(
         &self,
         population: &PopulationDomain,
-    ) -> Option<filament_semantic_value::bound::DomainKey> {
-        let member = self.type_key(population.object())?;
-        let member_type = self.views.iter().find_map(|view| {
-            ModelDeclarationTable::from_view(&view.view).model_node_key(member, None, None)
-        })?;
-        let ordinal = u32::try_from(population.ordinal()).ok()?;
-        Some(filament_semantic_value::bound::DomainKey::Population {
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<filament_semantic_value::bound::DomainKey>, Stop> {
+        let Some(member) = self.type_key(population.object()) else {
+            return Ok(None);
+        };
+        let mut member_type = None;
+        for view in &self.views {
+            if let Some(key) = ModelDeclarationTable::from_view(&view.view)
+                .model_node_key(member, None, None, bounds, storage)?
+            {
+                member_type = Some(key);
+                break;
+            }
+        }
+        let (Some(member_type), Ok(ordinal)) =
+            (member_type, u32::try_from(population.ordinal()))
+        else {
+            return Ok(None);
+        };
+        Ok(Some(filament_semantic_value::bound::DomainKey::Population {
             member_type,
             ordinal,
-        })
+        }))
     }
 
     /// Re-admit and re-normalize the domain packages `model_selections` name
@@ -1695,13 +1863,15 @@ impl StateModel {
     /// `limits`.
     pub fn new<'a>(
         model_selections: impl Into<ModelSelections<'a>>,
-        types: &TypeEnvironment,
+        types: TypeEnvironment,
         packages: &ModelPackageInput,
         limits: ModelNormalizationLimits,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Self, AdmissionFailure> {
         Ok(Self {
-            views: model_views(model_selections, packages, limits)?,
-            types: StateTypes::Owned(Box::new(types.clone())),
+            views: model_views(model_selections, packages, limits, bounds, storage)?,
+            types: StateTypes::Owned(Box::new(types)),
             limits,
             observation_facts: OnceLock::new(),
             normalized_models: None,
@@ -1715,12 +1885,12 @@ impl StateModel {
     /// packages [`Self::new`] re-admits from their bytes.
     pub fn from_views(
         views: impl IntoIterator<Item = EffectiveView>,
-        types: &TypeEnvironment,
+        types: TypeEnvironment,
         limits: ModelNormalizationLimits,
     ) -> Self {
         Self {
             views: views.into_iter().map(ModelView::new).collect(),
-            types: StateTypes::Owned(Box::new(types.clone())),
+            types: StateTypes::Owned(Box::new(types)),
             limits,
             observation_facts: OnceLock::new(),
             normalized_models: None,
@@ -1743,6 +1913,8 @@ impl StateModel {
         provision: &BTreeMap<DocumentRef, Vec<u8>>,
         selected: &DocumentRef,
         limits: ObservationLimits,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<(ModelState, SelectedAnchor), AdmissionFailure> {
         admit_initial_state(
             &self.views,
@@ -1751,6 +1923,8 @@ impl StateModel {
             selected,
             limits,
             self.limits.ancestor_steps,
+            bounds,
+            storage,
         )
     }
 
@@ -1765,6 +1939,8 @@ impl StateModel {
         provision: &BTreeMap<DocumentRef, Vec<u8>>,
         selected: &DocumentRef,
         limits: ObservationLimits,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<
         (
             ModelState,
@@ -1780,6 +1956,8 @@ impl StateModel {
             selected,
             limits,
             self.limits.ancestor_steps,
+            bounds,
+            storage,
         )
     }
 
@@ -1796,6 +1974,8 @@ impl StateModel {
         provision: &BTreeMap<DocumentRef, Vec<u8>>,
         selected: &DocumentRef,
         limits: ObservationLimits,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<(ModelState, SelectedAnchor), AdmissionFailure> {
         crate::model::observation::admit_initial_state_scoped(
             &self.views,
@@ -1805,6 +1985,8 @@ impl StateModel {
             selected,
             limits,
             self.limits.ancestor_steps,
+            bounds,
+            storage,
         )
     }
 
@@ -1819,6 +2001,8 @@ impl StateModel {
         provision: &BTreeMap<DocumentRef, Vec<u8>>,
         selected: &DocumentRef,
         limits: ObservationLimits,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<
         (
             ModelState,
@@ -1835,6 +2019,8 @@ impl StateModel {
             selected,
             limits,
             self.limits.ancestor_steps,
+            bounds,
+            storage,
         )
     }
 
@@ -1851,6 +2037,8 @@ impl StateModel {
         selected: &DocumentRef,
         limits: ObservationLimits,
         shapes: &[crate::model::observation::ClockSnapshotShape<'_>],
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<
         (ModelState, SelectedAnchor, crate::model::object_environment::ObjectEnvironment),
         AdmissionFailure,
@@ -1864,20 +2052,36 @@ impl StateModel {
             limits,
             self.limits.ancestor_steps,
             shapes,
+            bounds,
+            storage,
         )
     }
 
     /// The `min`/`max` bounds on the quantities each member of the
     /// selected models holds (the `member_bounds` of its views).
-    pub fn member_bounds(&self) -> Vec<MemberBound> {
-        member_bounds(&self.views)
+    ///
+    /// # Errors
+    /// The kernel stop of copying a bound.
+    pub fn member_bounds(
+        &self,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Vec<MemberBound>, Stop> {
+        member_bounds(&self.views, bounds, storage)
     }
 
     /// Each selected record value type's field names in declaration order
     /// (each field's `position`), by the record's node key: the order of its
     /// components in an enumerated value domain (FR-120, FR-215). The
     /// record's slots stay name-sorted.
-    pub fn record_orders(&self) -> BTreeMap<filament_exact::NodeKey, Vec<String>> {
+    ///
+    /// # Errors
+    /// The kernel stop of forming a record's node key.
+    pub fn record_orders(
+        &self,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<BTreeMap<filament_exact::NodeKey, Vec<String>>, Stop> {
         let mut orders = BTreeMap::new();
         for view in &self.views {
             let records = &view.view.domain_package().records;
@@ -1885,7 +2089,8 @@ impl StateModel {
                 let DomainPackageRecord::RecordValueType(declared) = record else {
                     continue;
                 };
-                let Ok(Some(node)) = crate::model::key::record_node_key(record) else {
+                let Some(node) = crate::model::key::record_node_key(record, bounds, storage)?
+                else {
                     continue;
                 };
                 let mut fields: Vec<(usize, &str)> = records
@@ -1910,12 +2115,19 @@ impl StateModel {
                 });
             }
         }
-        orders
+        Ok(orders)
     }
 
     /// Each model tuple's authored positions mapped to its data slots.
     /// Clock positions have no data slot, including aliases of Clock.
-    pub fn tuple_data_positions(&self) -> BTreeMap<filament_exact::NodeKey, Vec<Option<usize>>> {
+    ///
+    /// # Errors
+    /// The kernel stop of forming a tuple's node key.
+    pub fn tuple_data_positions(
+        &self,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<BTreeMap<filament_exact::NodeKey, Vec<Option<usize>>>, Stop> {
         let mut positions = BTreeMap::new();
         for view in &self.views {
             let records = &view.view.domain_package().records;
@@ -1923,7 +2135,8 @@ impl StateModel {
                 let DomainPackageRecord::TupleValueType(tuple) = record else {
                     continue;
                 };
-                let Ok(Some(node)) = crate::model::key::record_node_key(record) else {
+                let Some(node) = crate::model::key::record_node_key(record, bounds, storage)?
+                else {
                     continue;
                 };
                 positions.insert(
@@ -1932,7 +2145,7 @@ impl StateModel {
                 );
             }
         }
-        positions
+        Ok(positions)
     }
 
     /// Declaration row count and identity-byte size for pre-admitting atomic observation validation.
@@ -2001,17 +2214,42 @@ impl StateModel {
         &self,
         state: &ModelState,
         identity: DocumentRef,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Observation, AdmissionFailure> {
-        let facts = self
-            .observation_facts
-            .get_or_init(|| observation_facts(self, &self.views, &self.types));
+        let facts = self.cached_observation_facts(bounds, storage)?;
         observe_state(
             &self.views,
             &self.types,
             state,
             identity,
-            Some(facts.as_ref().map_err(Clone::clone)?),
+            Some(facts),
+            bounds,
+            storage,
         )
+    }
+
+    /// The model's observation facts, computed once and then shared. A kernel
+    /// stop is never a verdict about the model, so it is returned and not
+    /// cached: the next caller computes under its own bounds.
+    fn cached_observation_facts(
+        &self,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<&ModelFacts, AdmissionFailure> {
+        if self.observation_facts.get().is_none() {
+            let computed = observation_facts(self, &self.views, &self.types, bounds, storage);
+            match computed {
+                Err(stopped @ AdmissionFailure::Stopped(_)) => return Err(stopped),
+                settled => {
+                    let _ = self.observation_facts.set(settled);
+                }
+            }
+        }
+        match self.observation_facts.get() {
+            Some(cached) => cached.as_ref().map_err(Clone::clone),
+            None => unreachable!("the cache was just set"),
+        }
     }
 
     /// The SAME original state observation with its local preparation owned
@@ -2031,18 +2269,15 @@ impl StateModel {
     /// stop, with local allocator/arithmetic failures retained distinctly.
     #[implements("FR-120-AC-29")]
     #[implements("FR-226-AC-13")]
-    pub fn observation_with_budget<B>(
+    pub fn observation_with_budget(
         &self,
         state: &ModelState,
         identity: DocumentRef,
-        budget: &mut B,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Observation, crate::model::observation::ObservationPreparationError>
-    where
-        B: fsl_foundation::budget::DiagnosticPreparationBudget
-            + crate::model::footprint::FootprintBudget
-            + ?Sized,
     {
-        self.prepared_observation_with_budget(state, identity, budget)
+        self.prepared_observation_with_budget(state, identity, bounds, storage)
             .map(|(observation, _facts)| observation)
     }
 
@@ -2058,20 +2293,17 @@ impl StateModel {
     /// # Errors
     /// The first original preparation or native observation error unchanged.
     #[implements("FR-226-AC-13", "FR-226-AC-16")]
-    pub fn prepared_observation_with_budget<B>(
+    pub fn prepared_observation_with_budget(
         &self,
         state: &ModelState,
         identity: DocumentRef,
-        budget: &mut B,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<(Observation, ModelFacts), crate::model::observation::ObservationPreparationError>
-    where
-        B: fsl_foundation::budget::DiagnosticPreparationBudget
-            + crate::model::footprint::FootprintBudget
-            + ?Sized,
     {
-        let facts = observation_facts_with_budget(self, &self.views, &self.types, budget)?;
+        let facts = observation_facts(self, &self.views, &self.types, bounds, storage)?;
         let observation =
-            observe_state_with_budget(&self.views, &self.types, state, identity, &facts, budget)?;
+            observe_state_with_budget(&self.views, &self.types, state, identity, &facts, bounds, storage)?;
         Ok((observation, facts))
     }
 
@@ -2084,24 +2316,6 @@ impl StateModel {
         self.observation_facts.get().map(Result::as_ref)
     }
 
-    /// Observe the same state once, then install ONLY its actual admitted
-    /// origin custody and exact native write shadows. Values and keys remain
-    /// the original observer's output; equality is not custody authority.
-    ///
-    /// # Errors
-    /// The original observer or declaring-field invariant failure.
-    #[implements("FR-226-AC-9")]
-    pub fn observation_with_origins(
-        &self,
-        state: &ModelState,
-        identity: DocumentRef,
-        indices: &crate::model::object_environment::ReferenceOriginIndices,
-        writes: Option<&crate::model::object_environment::ReferenceOriginWrites>,
-    ) -> Result<Observation, AdmissionFailure> {
-        let observation = self.observation(state, identity)?;
-        crate::model::observation::install_origins(self, state, observation, indices, writes)
-    }
-
     /// The SAME observer/custody installer with original preparation charged
     /// to the caller. Before this call, its actual retained field and index
     /// roots must have been registered through the SAME native ledgers.
@@ -2109,20 +2323,17 @@ impl StateModel {
     /// # Errors
     /// Original observation, copy, allocation or first caller stop unchanged.
     #[implements("FR-226-AC-9", "FR-226-AC-13")]
-    pub fn observation_with_origins_with_budget<B>(
+    pub fn observation_with_origins_with_budget(
         &self,
         state: &ModelState,
         identity: DocumentRef,
         indices: &crate::model::object_environment::ReferenceOriginIndices,
         writes: Option<&crate::model::object_environment::ReferenceOriginWrites>,
-        budget: &mut B,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Observation, crate::model::observation::ObservationPreparationError>
-    where
-        B: fsl_foundation::budget::DiagnosticPreparationBudget
-            + crate::model::footprint::FootprintBudget
-            + ?Sized,
     {
-        self.observation_with_origins_using_facts(state, identity, indices, writes, budget, drop)
+        self.observation_with_origins_using_facts(state, identity, indices, writes, bounds, storage, drop)
             .map(|(observation, ())| observation)
     }
 
@@ -2133,25 +2344,23 @@ impl StateModel {
     /// # Errors
     /// The first original observation or origin-installation error unchanged.
     #[implements("FR-226-AC-13", "FR-226-AC-16")]
-    pub fn prepared_observation_with_origins_with_budget<B>(
+    pub fn prepared_observation_with_origins_with_budget(
         &self,
         state: &ModelState,
         identity: DocumentRef,
         indices: &crate::model::object_environment::ReferenceOriginIndices,
         writes: Option<&crate::model::object_environment::ReferenceOriginWrites>,
-        budget: &mut B,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<(Observation, ModelFacts), crate::model::observation::ObservationPreparationError>
-    where
-        B: fsl_foundation::budget::DiagnosticPreparationBudget
-            + crate::model::footprint::FootprintBudget
-            + ?Sized,
     {
         self.observation_with_origins_using_facts(
             state,
             identity,
             indices,
             writes,
-            budget,
+            bounds,
+            storage,
             |facts| facts,
         )
     }
@@ -2162,30 +2371,28 @@ impl StateModel {
     /// prepared continuation instead moves and keeps that exact product.
     /// This private action changes no construction, failure or funding body.
     #[implements("FR-226-AC-13", "FR-226-AC-16")]
-    fn observation_with_origins_using_facts<B, Kept>(
+    fn observation_with_origins_using_facts<Kept>(
         &self,
         state: &ModelState,
         identity: DocumentRef,
         indices: &crate::model::object_environment::ReferenceOriginIndices,
         writes: Option<&crate::model::object_environment::ReferenceOriginWrites>,
-        budget: &mut B,
+        bounds: &Bounds,
+        storage: &StorageBudget,
         keep: impl FnOnce(ModelFacts) -> Kept,
     ) -> Result<(Observation, Kept), crate::model::observation::ObservationPreparationError>
-    where
-        B: fsl_foundation::budget::DiagnosticPreparationBudget
-            + crate::model::footprint::FootprintBudget
-            + ?Sized,
     {
         let (observation, facts) =
-            self.prepared_observation_with_budget(state, identity, budget)?;
+            self.prepared_observation_with_budget(state, identity, bounds, storage)?;
         let kept = keep(facts);
-        let observation = crate::model::observation::install_origins_with_budget(
+        let observation = crate::model::observation::install_origins(
             self,
             state,
             observation,
             indices,
             writes,
-            budget,
+            bounds,
+            storage,
         )?;
         Ok((observation, kept))
     }
@@ -2196,12 +2403,13 @@ impl StateModel {
     /// # Errors
     /// The original field, copy, allocation or caller preparation failure.
     #[implements("FR-226-AC-9", "FR-226-AC-13")]
-    pub fn origin_shadow_rows_with_budget<B>(
+    pub fn origin_shadow_rows_with_budget(
         &self,
         state: &ModelState,
         indices: &crate::model::object_environment::ReferenceOriginIndices,
         writes: Option<&crate::model::object_environment::ReferenceOriginWrites>,
-        budget: &mut B,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<
         Vec<(
             filament_exact::NodeKey,
@@ -2211,13 +2419,8 @@ impl StateModel {
         )>,
         crate::model::observation::ObservationPreparationError,
     >
-    where
-        B: fsl_foundation::budget::DiagnosticPreparationBudget
-            + crate::model::footprint::FootprintBudget
-            + ?Sized,
     {
-        crate::model::observation::origin_shadow_rows_with_budget(
-            self, state, indices, writes, budget,
+        crate::model::observation::origin_shadow_rows(self, state, indices, writes, bounds, storage,
         )
     }
 
@@ -2239,8 +2442,17 @@ impl StateModel {
         &self,
         state: &ModelState,
         identity: DocumentRef,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Observation, AdmissionFailure> {
-        crate::model::observation::observe_protocol_state(&self.views, &self.types, state, identity)
+        crate::model::observation::observe_protocol_state(
+            &self.views,
+            &self.types,
+            state,
+            identity,
+            bounds,
+            storage,
+        )
     }
 
     /// Whether this original model contains the exact selected domain package.
@@ -2540,8 +2752,10 @@ impl StateModel {
     pub fn fields(
         &self,
         type_key: &DeclarationKey,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Option<Vec<StateField>>, AdmissionFailure> {
-        state_fields(&self.views, &self.types, type_key)
+        state_fields(&self.views, &self.types, type_key, bounds, storage)
     }
 
     /// Retain the SAME original field-vector product for native consumers.
@@ -2558,6 +2772,8 @@ impl StateModel {
     pub fn fields_shared(
         &self,
         type_key: &DeclarationKey,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Option<Arc<Vec<StateField>>>, AdmissionFailure> {
         let Some(identity) = self
             .views
@@ -2575,7 +2791,7 @@ impl StateModel {
         if let Some(fields) = cache.get(identity) {
             return Ok(Some(Arc::clone(fields)));
         }
-        let Some(fields) = state_fields(&self.views, &self.types, type_key)? else {
+        let Some(fields) = state_fields(&self.views, &self.types, type_key, bounds, storage)? else {
             return Ok(None);
         };
         let fields = Arc::new(fields);
@@ -2618,63 +2834,26 @@ impl StateModel {
         }
     }
 
-    /// Get ONLY an already prepared original field product, with admission
-    /// before each native declaration/effective-identity comparison and the
-    /// new outgoing Arc reference. None means metadata was not prepared; it is
-    /// never evidence of an empty field vector or permission for a cold getter.
-    /// The same ledger must admit the actual backing before diagnostic use.
+    /// Get ONLY an already prepared original field product, polling the
+    /// caller's cancellation before each native declaration/effective-identity
+    /// comparison. None means metadata was not prepared; it is never evidence
+    /// of an empty field vector or permission for a cold getter. The returned
+    /// handle shares the prepared vector and allocates nothing.
     ///
     /// # Errors
-    /// The caller's original denied marker/arithmetic failure, or cache fault.
+    /// The caller's cancellation stop, or the native cache fault.
     #[implements("FR-120-AC-29")]
     #[implements("FR-226-AC-13")]
-    pub fn prepared_fields_with_budget<B>(
+    pub fn prepared_fields_with_budget(
         &self,
         type_key: &DeclarationKey,
-        budget: &mut B,
+        bounds: &Bounds,
     ) -> Result<Option<Arc<Vec<StateField>>>, crate::model::observation::ObservationPreparationError>
-    where
-        B: fsl_foundation::budget::DiagnosticPreparationBudget + ?Sized,
     {
         use crate::model::observation::ObservationPreparationError as Error;
-        use filament_exact::ValueFundingRequest as Request;
-        self.prepared_fields_with_funding(type_key, |event| match event {
-            Request::Work { units } => budget.work(units),
-            Request::InitializePayload {
-                retention,
-                initialized_bytes,
-            } => match retention {
-                filament_exact::ValueRetention::Temporary => budget.work(
-                    u64::try_from(initialized_bytes)
-                        .map_err(|_| filament_exact::ReservationDenied)?,
-                ),
-                filament_exact::ValueRetention::Kept => budget.reserve(initialized_bytes),
-            },
-            Request::InitializeInteger { .. } | Request::Reserve { .. } => {
-                unreachable!("a prepared field Arc has only a work and outgoing reference charge")
-            }
-        })
-        .map_err(|_| Error::Denied)?
-        .map_err(Error::Native)
-    }
-
-    /// Lend an already prepared field product through the original owner's
-    /// traversal and outgoing-reference events. The Arc clone initializes
-    /// its retained pointer and does not request an allocator reservation.
-    ///
-    /// # Errors
-    /// The original funding callback stop, or the native cache fault.
-    pub fn prepared_fields_with_funding<E>(
-        &self,
-        type_key: &DeclarationKey,
-        mut before: impl FnMut(filament_exact::ValueFundingRequest) -> Result<(), E>,
-    ) -> Result<Result<Option<Arc<Vec<StateField>>>, AdmissionFailure>, E> {
-        use filament_exact::ValueFundingRequest as Request;
-        let mut work = |units| before(Request::Work { units });
+        let mut work = |_: u64| bounds.poll();
         let mut identity = None;
-        work(1)?;
         'views: for view in &self.views {
-            work(1)?;
             work(1)?;
             for (key, candidate) in view.view.type_identities() {
                 work(1)?;
@@ -2685,88 +2864,58 @@ impl StateModel {
             }
         }
         let Some(identity) = identity else {
-            return Ok(Ok(None));
+            return Ok(None);
         };
         let Ok(cache) = self.shared_fields.lock() else {
-            return Ok(Err(AdmissionFailure::Fault(
+            return Err(Error::Native(AdmissionFailure::Fault(
                 filament_semantic_value::catalog::InternalFault::new(
                     "state-field-cache",
                     "original-field-cache-is-not-poisoned",
                 ),
             )));
         };
-        work(1)?;
         for (key, fields) in &*cache {
             work(1)?;
             if Self::reference_identity_equal_with_work(key, identity, &mut work)? {
-                before(Request::InitializePayload {
-                    retention: filament_exact::ValueRetention::Kept,
-                    initialized_bytes: core::mem::size_of::<Arc<Vec<StateField>>>(),
-                })?;
-                before(Request::Work { units: 1 })?;
-                return Ok(Ok(Some(Arc::clone(fields))));
+                return Ok(Some(Arc::clone(fields)));
             }
         }
-        Ok(Ok(None))
+        Ok(None)
     }
 
     /// Copy the actual declaring identity of a field returned by this model's
-    /// [`Self::fields`], admitting scans and owned identity/name storage first.
+    /// [`Self::fields`], polling the caller's cancellation at each scan step
+    /// and admitting the owned name under `storage` before it is allocated.
     /// Inherited and redefined fields use their original retained declaration.
     ///
     /// # Errors
-    /// The caller's original work/storage denial, a native allocation refusal,
-    /// or a representational size overflow. An unresolved declaration is `None`.
+    /// The caller's cancellation or storage stop, or a native allocation
+    /// refusal. An unresolved declaration is `None`.
     #[implements("FR-226-AC-9")]
     pub fn field_identity_with(
         &self,
         field: &StateField,
-        budget: &mut (impl filament_exact::IntegerDecimalBudget + ?Sized),
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<
         Option<filament_semantic_value::declaration::FieldRef>,
         crate::model::object_environment::ReferenceOriginProjectionError,
     > {
-        use crate::model::object_environment::ReferenceOriginProjectionError as Error;
-
-        let Some(owner) = self.field_owner_with_work(field, &mut |units| {
-            budget.work(units).map_err(|_| Error::Denied)
-        })?
-        else {
+        let Some(owner) = self.field_owner_with_work(field, &mut |_: u64| bounds.poll())? else {
             return Ok(None);
         };
-        for part in owner.owner_chain() {
-            let bytes = part
-                .package()
-                .len()
-                .checked_add(part.node().len())
-                .ok_or(Error::SizeOverflow)?;
-            budget
-                .work(u64::try_from(bytes).map_err(|_| Error::SizeOverflow)?)
-                .map_err(|_| Error::Denied)?;
-        }
-        let owner = owner
-            .try_clone_with(&mut |bytes| budget.reserve(bytes).map_err(|_| Error::Denied))
-            .map_err(|error| match error {
-                filament_exact::IdentityCopyError::Policy(error) => error,
-                filament_exact::IdentityCopyError::Allocation { requested }
-                | filament_exact::IdentityCopyError::Capacity { requested } => {
-                    Error::Allocation { requested }
-                }
-            })?;
-        budget
-            .work(u64::try_from(field.name.len()).map_err(|_| Error::SizeOverflow)?)
-            .map_err(|_| Error::Denied)?;
-        budget
-            .reserve(field.name.len())
-            .map_err(|_| Error::Denied)?;
+        let mut admission = crate::model::object_environment::OriginAdmission::new(bounds, storage)?;
+        admission.reserve(field.name.len())?;
         let mut name = String::new();
-        name.try_reserve_exact(field.name.len())
-            .map_err(|_| Error::Allocation {
+        name.try_reserve_exact(field.name.len()).map_err(|_| {
+            crate::model::object_environment::ReferenceOriginProjectionError::Allocation {
                 requested: field.name.len(),
-            })?;
+            }
+        })?;
         name.push_str(&field.name);
         Ok(Some(filament_semantic_value::declaration::FieldRef::new(
-            owner, name,
+            owner.clone(),
+            name,
         )))
     }
 
@@ -2816,59 +2965,26 @@ impl StateModel {
     /// Copy that SAME native identity under the actual preparation owner.
     /// Logical input admission and original physical copy errors remain distinct.
     #[implements("FR-226-AC-9", "FR-226-AC-13")]
-    pub fn field_identity_for_origins_with_budget<B>(
+    pub fn field_identity_for_origins_with_budget(
         &self,
         field: &StateField,
-        budget: &mut B,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<
         Option<filament_semantic_value::declaration::FieldRef>,
         crate::model::observation::ObservationPreparationError,
     >
-    where
-        B: fsl_foundation::budget::DiagnosticPreparationBudget + ?Sized,
     {
-        use crate::model::observation::ObservationPreparationError as Error;
-        let Some(owner) = self.field_owner_with_work(field, &mut |units| {
-            budget.work(units).map_err(|_| Error::Denied)
-        })?
-        else {
+        let Some(owner) = self.field_owner_with_work(field, &mut |_: u64| bounds.poll())? else {
             return Ok(None);
         };
         crate::model::object_environment::copy_field_identity_parts_with_budget(
             owner,
             &field.name,
-            budget,
+            bounds,
+            storage,
         )
         .map(Some)
-    }
-
-    /// Prepare actual chosen-field rows through the SAME original address
-    /// and metadata-copy core used by native write shadows.
-    ///
-    /// # Errors
-    /// Original declaring-field invariant failure.
-    #[implements("FR-226-AC-9")]
-    pub fn field_origin_rows<'a>(
-        &self,
-        indices: &crate::model::object_environment::ReferenceOriginIndices,
-        fields: impl IntoIterator<
-            Item = (
-                &'a DeclarationKey,
-                &'a str,
-                &'a StateField,
-                &'a crate::model::object_environment::ReferenceOrigins,
-            ),
-        >,
-    ) -> Result<
-        Vec<(
-            filament_exact::NodeKey,
-            String,
-            filament_semantic_value::declaration::FieldRef,
-            crate::model::object_environment::ReferenceOrigins,
-        )>,
-        AdmissionFailure,
-    > {
-        crate::model::observation::field_origin_rows(self, indices, fields)
     }
 
     /// The SAME borrowed original rows, funded before each new owned field,
@@ -2878,7 +2994,7 @@ impl StateModel {
     /// # Errors
     /// Original native/preparation failure and first denial unchanged.
     #[implements("FR-226-AC-9", "FR-226-AC-13")]
-    pub fn field_origin_rows_with_budget<'a, B>(
+    pub fn field_origin_rows_with_budget<'a>(
         &self,
         indices: &crate::model::object_environment::ReferenceOriginIndices,
         fields: impl IntoIterator<
@@ -2889,7 +3005,8 @@ impl StateModel {
                 &'a crate::model::object_environment::ReferenceOrigins,
             ),
         >,
-        budget: &mut B,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<
         Vec<(
             filament_exact::NodeKey,
@@ -2899,12 +3016,8 @@ impl StateModel {
         )>,
         crate::model::observation::ObservationPreparationError,
     >
-    where
-        B: fsl_foundation::budget::DiagnosticPreparationBudget
-            + crate::model::footprint::FootprintBudget
-            + ?Sized,
     {
-        crate::model::observation::field_origin_rows_with_budget(self, indices, fields, budget)
+        crate::model::observation::field_origin_rows(self, indices, fields, bounds, storage)
     }
 
     /// The reference to the object `object` of the type `type_key`, in the
@@ -2918,8 +3031,10 @@ impl StateModel {
         &self,
         type_key: &DeclarationKey,
         object: &str,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<ObjectReference, AdmissionFailure> {
-        state_reference(&self.views, type_key, object)
+        state_reference(&self.views, type_key, object, bounds, storage)
     }
 
     /// Borrow the effective object type and its normalized object universe

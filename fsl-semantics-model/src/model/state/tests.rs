@@ -203,14 +203,19 @@ mod stack_safe_tests {
     }
 
     fn sequence_of(elements: Vec<Value>) -> Value {
-        filament_exact::from_admitted(
-            filament_exact::CollectionType::new(
+        let (bounds, storage) = fsl_semantics_value::test_context::context();
+        filament_exact::form_collection(
+            &filament_exact::CollectionType::new(
                 filament_exact::CollectionKind::Sequence,
                 ValueType::Boolean,
                 None,
             ),
             elements,
+            &bounds,
+            &storage,
         )
+        .completed()
+        .expect("a test sequence")
     }
 
     /// A map of `false` to `first` and `true` to `second`.

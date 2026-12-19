@@ -511,15 +511,16 @@ pub fn check_migration(
 #[cfg(all(test, not(feature = "test-heavy")))]
 mod import_view_debug_tests {
     use super::ImportView;
-    use filament_exact::{NodeKey, PathSegment};
+    use filament_exact::PathSegment;
+    use fsl_semantics_value::test_context;
     use std::collections::BTreeMap;
 
     /// An import view's debug output writes each nested export identity once
     /// and names an export by position, so it stays linear in the nesting.
     #[test]
     fn import_view_debug_writes_each_node_once() {
-        let inner = NodeKey::new("lib", vec![PathSegment::Text("f".into())], 0).unwrap();
-        let outer = NodeKey::new(
+        let inner = test_context::simple_key("lib", "f");
+        let outer = test_context::node_key(
             "lib",
             vec![
                 PathSegment::Text("g".into()),
@@ -527,7 +528,7 @@ mod import_view_debug_tests {
             ],
             0,
         )
-        .unwrap();
+        .expect("a nested test node key");
         let view = ImportView {
             exports: BTreeMap::from([(inner, "f".to_owned()), (outer, "g".to_owned())]),
             model_correspondence: Vec::new(),

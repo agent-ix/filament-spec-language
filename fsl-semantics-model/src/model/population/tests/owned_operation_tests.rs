@@ -5,9 +5,10 @@ use core::fmt::{self, Write};
 use super::*;
 
 fn binding() -> PopulationBinding {
+    let (bounds, storage) = fsl_semantics_value::test_context::context();
     let package = domain_package();
     let NormalizeOutcome::Completed(view) =
-        normalize(&package, ModelNormalizationLimits::UNLIMITED)
+        normalize(&package, ModelNormalizationLimits::UNLIMITED, &bounds, &storage)
     else {
         panic!("fixture normalizes");
     };
@@ -17,7 +18,7 @@ fn binding() -> PopulationBinding {
         &DeclarationKey::fixture("model.pop"),
         GeneralizationClosure::Closed,
         None,
-        &mut AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED),
+        &mut AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED), &bounds, &storage,
     ) else {
         panic!("fixture binding admits");
     };

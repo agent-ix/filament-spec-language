@@ -59,8 +59,10 @@ use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
 use filament_checked::model::domain_package::OperationEffect;
 use filament_exact::{
-    DecimalType, Integer, IntegerInterval, Presence, RationalDomain, RoundingMode, TextProfile,
-    TextType, ValueType,
+    evaluate_integer_arithmetic, order_numbers, Bounds, DecimalType, Integer, IntegerArithmetic,
+    IntegerInterval, OrderedOperands, OrderingOperator, Outcome, Presence, Rational,
+    RationalDomain, RoundingMode, Stop, StorageBox, StorageBudget, TextProfile, TextType,
+    ValueType,
 };
 use fsl_foundation::diagnostic::{Code, JsonPointer};
 use fsl_foundation::source::SourceCoordinates;
@@ -212,7 +214,7 @@ pub use numbers::{number_lexeme_inexactness, parse_neutral_document};
 pub use package::{DuplicatePackageIdentity, ModelPackageInput};
 pub use unit::SelectedModelsParts;
 pub use unit::{
-    admit_unit, admit_unit_with_cancel, admit_units_with_cancel, NormalizedModel,
+    admit_unit, admit_units, NormalizedModel,
     OperationClauseFailure, SelectedExactRows, SelectedModel, SelectedModels, TypeInvariantFailure,
     UnitIntakeCause, UnitIntakeRefusal,
 };
@@ -910,6 +912,76 @@ fn malformed_frame_entry(
     }
 }
 
+/// Why a reader produced no record: the document refused (`R`), or the
+/// caller's bounds or storage stopped the reader. A stop is never a refusal
+/// of the package.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) enum ReadFailure<R = ModelRefusal> {
+    /// The document refused.
+    Refused(R),
+    /// The caller's bounds or storage stopped the reader.
+    Stopped(Stop),
+}
+
+impl<R> From<Stop> for ReadFailure<R> {
+    fn from(stop: Stop) -> Self {
+        Self::Stopped(stop)
+    }
+}
+
+impl From<ModelRefusal> for ReadFailure {
+    fn from(refusal: ModelRefusal) -> Self {
+        Self::Refused(refusal)
+    }
+}
+
+impl From<ModelRefusal> for ReadFailure<Refusals> {
+    fn from(refusal: ModelRefusal) -> Self {
+        Self::Refused(refusal.into())
+    }
+}
+
+impl From<Refusals> for ReadFailure<Refusals> {
+    fn from(refusals: Refusals) -> Self {
+        Self::Refused(refusals)
+    }
+}
+
+impl From<ReadFailure> for ReadFailure<Refusals> {
+    fn from(failure: ReadFailure) -> Self {
+        match failure {
+            ReadFailure::Refused(refusal) => Self::Refused(refusal.into()),
+            ReadFailure::Stopped(stop) => Self::Stopped(stop),
+        }
+    }
+}
+
+/// Whether `left` `operator` `right`, ordered under the caller's bounds.
+fn ordered(
+    operator: OrderingOperator,
+    operands: OrderedOperands<'_>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<bool, Stop> {
+    match order_numbers(operator, operands, bounds, storage) {
+        Outcome::Completed(verdict) => Ok(verdict),
+        Outcome::Stopped(stop) => Err(stop),
+    }
+}
+
+/// Exact integer arithmetic under the caller's bounds, with no declared
+/// result domain.
+fn integer_arithmetic(
+    operation: IntegerArithmetic<'_>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Integer, Stop> {
+    match evaluate_integer_arithmetic(operation, None, bounds, storage) {
+        Outcome::Completed(value) => Ok(value),
+        Outcome::Stopped(stop) => Err(stop),
+    }
+}
+
 /// One IR node under reading: its own JSON value and dotted document path.
 /// Every read helper reports a malformed-declaration/declaration-form
 /// refusal against `value`'s own `identity`/`origin`, so a nested check
@@ -1197,7 +1269,9 @@ fn read_operation_parameter(
     at: &str,
     names: OperationNames,
     position: usize,
-) -> Result<OperationParameterRecord, ModelRefusal> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<OperationParameterRecord, ReadFailure> {
     let owner_identity = owner.str_field("identity")?;
     let ctx = NodeCtx::new(param, at);
     let node = ctx.str_field("identity")?;
@@ -1205,7 +1279,7 @@ fn read_operation_parameter(
         return Err(ctx.malformed_in(
             "identity",
             format!("{node:?} is not {owner_identity}/<name>"),
-        ));
+        ).into());
     };
     let declared_name = if names == OperationNames::Validated {
         Some(param.get("name").and_then(Value::as_str).ok_or_else(|| {
@@ -1222,7 +1296,7 @@ fn read_operation_parameter(
             return Err(owner.malformed_member(
                 MemberPath::from_document_location(at).child("name"),
                 format!("{name:?} is not the final segment {tail:?} of the identity {node:?}"),
-            ));
+            ).into());
         }
         if name == RESULT_PARAMETER {
             return Err(ModelRefusal {
@@ -1234,12 +1308,12 @@ fn read_operation_parameter(
                 detail: format!(
                     "{at}: {RESULT_PARAMETER:?} names the operation's result, so no parameter of {owner_identity} takes it"
                 ),
-            });
+            }.into());
         }
     }
     let type_ref = ctx.str_field("typeRef")?;
     // A `Clock` parameter is a place (FR-230 "Operation parameters").
-    let value_type = read_member_value_type_ref(package, &ctx, type_ref, true)?;
+    let value_type = read_member_value_type_ref(package, &ctx, type_ref, true, bounds, storage)?;
     let multiplicity = ctx.multiplicity("multiplicity")?;
     let presence = match param.get("presence").and_then(Value::as_str) {
         Some("required") => Presence::Required,
@@ -1253,7 +1327,7 @@ fn read_operation_parameter(
                 format!(
                     "{other:?} is not required/optional, the only presences this reader recognizes"
                 ),
-            ))
+            ).into())
         }
     };
     Ok(OperationParameterRecord {
@@ -1389,7 +1463,9 @@ pub(super) fn read_operation_member(
     receiver: OperationReceiver,
     names: OperationNames,
     pending: &mut Vec<PendingFrame>,
-) -> Result<OperationMemberRecord, ModelRefusal> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<OperationMemberRecord, ReadFailure> {
     let operation = ctx.value;
     let at = ctx.at.as_str();
     let node = ctx.str_field("identity")?;
@@ -1397,7 +1473,7 @@ pub(super) fn read_operation_member(
         return Err(ctx.malformed_in(
             "identity",
             format!("{node:?} is not {owner_identity}/<name>"),
-        ));
+        ).into());
     }
     let params_at = format!("{at}.params");
     let parameters = ctx.array_field("params")?;
@@ -1412,7 +1488,7 @@ pub(super) fn read_operation_member(
                 param,
                 &format!("{params_at}[{position}]"),
                 names,
-                position,
+                position, bounds, storage,
             )
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -1429,13 +1505,22 @@ pub(super) fn read_operation_member(
             let mut value_type = read_value_type_ref(package, ctx, type_ref, true)?;
             if returns.get("decimal").is_some() {
                 if value_type != ValueTypeRef::Native(NativeValueType::Decimal) {
-                    return Err(ctx.malformed_in(
-                        "returns.decimal",
-                        "a result-level Decimal policy types only a native Decimal typeRef",
-                    ));
+                    return Err(ctx
+                        .malformed_in(
+                            "returns.decimal",
+                            "a result-level Decimal policy types only a native Decimal typeRef",
+                        )
+                        .into());
                 }
-                let decimal = read_decimal_value_type(node, &returns_value_ctx, &returns_at, None)?;
-                value_type = ValueTypeRef::Resolved(Box::new(ValueType::Decimal(decimal)));
+                let decimal = read_decimal_value_type(
+                    node,
+                    &returns_value_ctx,
+                    &returns_at,
+                    None,
+                    bounds,
+                    storage,
+                )?;
+                value_type = resolved_decimal(decimal, bounds, storage)?;
             }
             let multiplicity = ctx.multiplicity_of(returns, "returns.multiplicity")?;
             Some(OperationResult {
@@ -1464,7 +1549,7 @@ pub(super) fn read_operation_member(
             .keys()
             .find(|member| !FRAME_MEMBERS.contains(&member.as_str()))
         {
-            return Err(ctx.malformed_in(&format!("frame.{unnamed}"), "not a frame member"));
+            return Err(ctx.malformed_in(&format!("frame.{unnamed}"), "not a frame member").into());
         }
         let modifies = frame_entries(ctx, frame, &frame_at, "modifies", true)?;
         let creates = frame_entries(ctx, frame, &frame_at, "creates", true)?;
@@ -1480,13 +1565,13 @@ pub(super) fn read_operation_member(
                 return Err(ctx.malformed_in(
                     "frame.modifies_receiver",
                     "the receiver of this operation is not an object",
-                ));
+                ).into());
             }
             if deletes_receiver {
                 return Err(ctx.malformed_in(
                     "frame.deletes_receiver",
                     "the receiver of this operation is not an object",
-                ));
+                ).into());
             }
         }
         if !(modifies.is_empty()
@@ -1652,21 +1737,23 @@ pub(super) fn read_persistence_interface(
     type_meanings: &HashMap<&str, &str>,
     records: &mut Vec<DomainPackageRecord>,
     pending: &mut Vec<PendingFrame>,
-) -> Result<(), ModelRefusal> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<(), ReadFailure> {
     if !ctx.array_field("supertypes")?.is_empty() {
         return Err(unsupported_member(
             ctx.value,
             &ctx.at,
             MemberPath::from_document_location(&ctx.at).child("supertypes"),
             PERSISTENCE_INTERFACE_SUPERTYPES.as_str().to_owned(),
-        ));
+        ).into());
     }
     for forbidden in ["fields", "relationships", "identityFields"] {
         if let Some(member) = ctx.array_field(forbidden)?.first() {
             let at = format!("{}.{}[0]", ctx.at, forbidden);
             return Err(NodeCtx::new(member, at).malformed(
                 "a persistence interface owns no fields, relationships or identity fields",
-            ));
+            ).into());
         }
     }
     let persists = ctx.identity_keys(package, "persists")?;
@@ -1674,13 +1761,13 @@ pub(super) fn read_persistence_interface(
         return Err(ctx.malformed_in(
             "persists",
             "a persistence interface names one or more object types",
-        ));
+        ).into());
     }
     for (position, target) in persists.iter().enumerate() {
         let target_at = NodeCtx::new(ctx.value, format!("{}.persists[{position}]", ctx.at));
         match type_meanings.get(target.node.as_str()) {
             Some(&meaning::OBJECT_TYPE) => {}
-            Some(_) => return Err(target_at.malformed("persists: target is not an object type")),
+            Some(_) => return Err(target_at.malformed("persists: target is not an object type").into()),
             None => {
                 return Err(ModelRefusal {
                     code: Code::DanglingReference,
@@ -1692,7 +1779,7 @@ pub(super) fn read_persistence_interface(
                         "{}.persists[{position}]: names no type of this domain package: {}",
                         ctx.at, target.node
                     ),
-                });
+                }.into());
             }
         }
     }
@@ -1701,7 +1788,7 @@ pub(super) fn read_persistence_interface(
         return Err(ctx.malformed_in(
             "operations",
             "a persistence interface declares one or more operations",
-        ));
+        ).into());
     }
     let operations_at = format!("{}.operations", ctx.at);
     refuse_repeated_identity(package, &[(operations, &operations_at)], None)?;
@@ -1715,7 +1802,7 @@ pub(super) fn read_persistence_interface(
                     &operation_at,
                     MemberPath::new(MemberRoot::Operation).name("pre"),
                     format!("{}:operation-pre", meaning::PERSISTENCE_INTERFACE),
-                ));
+                ).into());
             }
         }
         records.push(DomainPackageRecord::OperationMember(read_operation_member(
@@ -1725,7 +1812,7 @@ pub(super) fn read_persistence_interface(
             &NodeCtx::new(operation, operation_at),
             OperationReceiver::NoObject,
             OperationNames::Validated,
-            pending,
+            pending, bounds, storage,
         )?));
     }
     for (position, clause) in ctx.array_field("clauses")?.iter().enumerate() {
@@ -1735,7 +1822,7 @@ pub(super) fn read_persistence_interface(
                 clause,
                 &clause_ctx.at,
                 format!("{}:clauses", meaning::PERSISTENCE_INTERFACE),
-            ));
+            ).into());
         }
     }
     records.push(DomainPackageRecord::PersistenceInterface(
@@ -1744,7 +1831,7 @@ pub(super) fn read_persistence_interface(
             persists,
         },
     ));
-    read_clauses(package, node, ctx, records)
+    Ok(read_clauses(package, node, ctx, records)?)
 }
 
 impl<'a> NodeCtx<'a> {
@@ -1863,22 +1950,37 @@ fn read_member_value_type_ref(
     ctx: &NodeCtx<'_>,
     type_ref: &str,
     allow_clock: bool,
-) -> Result<ValueTypeRef, ModelRefusal> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<ValueTypeRef, ReadFailure> {
     let value_type = read_value_type_ref(package, ctx, type_ref, allow_clock)?;
     if ctx.value.get("decimal").is_none() {
         return Ok(value_type);
     }
     if value_type != ValueTypeRef::Native(NativeValueType::Decimal) {
-        return Err(ctx.malformed_in(
-            "decimal",
-            "a member-level Decimal policy types only a native Decimal typeRef",
-        ));
+        return Err(ctx
+            .malformed_in(
+                "decimal",
+                "a member-level Decimal policy types only a native Decimal typeRef",
+            )
+            .into());
     }
     let node = ctx.str_field("identity")?;
-    let decimal = read_decimal_value_type(node, ctx, &ctx.at, None)?;
-    Ok(ValueTypeRef::Resolved(Box::new(ValueType::Decimal(
-        decimal,
-    ))))
+    let decimal = read_decimal_value_type(node, ctx, &ctx.at, None, bounds, storage)?;
+    Ok(resolved_decimal(decimal, bounds, storage)?)
+}
+
+/// The resolved value type of a member- or result-level Decimal policy.
+fn resolved_decimal(
+    decimal: DecimalType,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<ValueTypeRef, Stop> {
+    Ok(ValueTypeRef::Resolved(StorageBox::admitted(
+        ValueType::Decimal(decimal),
+        bounds,
+        storage,
+    )?))
 }
 
 /// The `bound` of a map type `type_value` (FR-154 "Map types"): an object of
@@ -1989,8 +2091,10 @@ fn read_value_bounds(
     node: &str,
     alias: Option<(&DeclarationKey, &ValueTypeRef)>,
     bounded_alias: &dyn Fn(&str) -> bool,
-) -> Result<Vec<DomainPackageRecord>, ModelRefusal> {
-    let mut bounds: Vec<ValueBoundRecord> = Vec::new();
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Vec<DomainPackageRecord>, ReadFailure> {
+    let mut records: Vec<ValueBoundRecord> = Vec::new();
     for (position, constraint) in ctx.array_field("constraints")?.iter().enumerate() {
         let constraint_ctx = NodeCtx::new(constraint, format!("{at}.constraints[{position}]"));
         let applies = constraint_ctx.str_field("appliesTo")?;
@@ -1998,7 +2102,8 @@ fn read_value_bounds(
             Some((alias, target)) => {
                 if declaration_key(package, applies) != *alias {
                     return Err(constraint_ctx
-                        .malformed_in("appliesTo", "an alias's constraint names the alias"));
+                        .malformed_in("appliesTo", "an alias's constraint names the alias")
+                        .into());
                 }
                 (Some(alias.clone()), target.clone())
             }
@@ -2020,14 +2125,18 @@ fn read_value_bounds(
                 return Err(constraint_ctx.malformed_in(
                     "keyword",
                     format!("{other:?} states no bound on a clock or a quantity"),
-                ));
+                ).into());
             }
         };
-        let value = constraint
+        let spelled = constraint
             .get("operands")
             .and_then(|operands| operands.get("value"))
-            .and_then(Value::as_str)
-            .and_then(canonical_rational)
+            .and_then(Value::as_str);
+        let value = match spelled {
+            Some(text) => canonical_rational(text, bounds, storage)?,
+            None => None,
+        };
+        let value = value
             .filter(|value| target != ValueTypeRef::Clock || !value.numerator().is_negative())
             .ok_or_else(|| {
                 constraint_ctx.malformed_in(
@@ -2036,23 +2145,34 @@ fn read_value_bounds(
                 )
             })?;
         // FSpec FR-154-AC-29: a `min` above a `max` on the same type.
-        let crossed = bounds.iter().any(|earlier| {
-            earlier.target == target
-                && earlier.alias == named_alias
-                && earlier.upper != upper
-                && if upper {
-                    earlier.value > value
+        let mut crossed = false;
+        for earlier in &records {
+            if earlier.target == target && earlier.alias == named_alias && earlier.upper != upper {
+                let (high, low) = if upper {
+                    (&earlier.value, &value)
                 } else {
-                    value > earlier.value
+                    (&value, &earlier.value)
+                };
+                if ordered(
+                    OrderingOperator::Greater,
+                    OrderedOperands::Rationals(high, low),
+                    bounds,
+                    storage,
+                )? {
+                    crossed = true;
+                    break;
                 }
-        });
-        if crossed {
-            return Err(constraint_ctx.malformed_in(
-                "operands",
-                "a `min` above a `max` on the same type admits no value",
-            ));
+            }
         }
-        bounds.push(ValueBoundRecord {
+        if crossed {
+            return Err(constraint_ctx
+                .malformed_in(
+                    "operands",
+                    "a `min` above a `max` on the same type admits no value",
+                )
+                .into());
+        }
+        records.push(ValueBoundRecord {
             key: declaration_key(package, constraint_ctx.str_field("identity")?),
             owner: declaration_key(package, node),
             alias: named_alias,
@@ -2061,7 +2181,7 @@ fn read_value_bounds(
             value,
         });
     }
-    Ok(bounds
+    Ok(records
         .into_iter()
         .map(DomainPackageRecord::ValueBound)
         .collect())
@@ -2071,7 +2191,11 @@ fn read_value_bounds(
 /// spelled: `n` or `n/d` in lowest terms with `d > 1`, no sign but a `-`
 /// on a negative `n`, no leading zero.
 #[ix_trace_rs::string_edge]
-fn canonical_rational(text: &str) -> Option<filament_exact::Rational> {
+fn canonical_rational(
+    text: &str,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<StorageBox<Rational>>, Stop> {
     let (numerator, denominator) = match text.split_once('/') {
         Some((numerator, denominator)) => (numerator, Some(denominator)),
         None => (text, None),
@@ -2084,26 +2208,32 @@ fn canonical_rational(text: &str) -> Option<filament_exact::Rational> {
             && digits != "-0";
         canonical.then(|| digits.parse().ok()).flatten()
     };
-    let numerator = integer(numerator)?;
+    let Some(numerator) = integer(numerator) else {
+        return Ok(None);
+    };
     let denominator = match denominator {
         None => 1,
         Some(denominator) => {
-            let denominator = integer(denominator)?;
+            let Some(denominator) = integer(denominator) else {
+                return Ok(None);
+            };
             let (mut a, mut b) = (numerator.unsigned_abs(), denominator.unsigned_abs());
             while b != 0 {
                 (a, b) = (b, a % b);
             }
             if denominator < 2 || a != 1 {
-                return None;
+                return Ok(None);
             }
             denominator
         }
     };
-    filament_exact::Rational::new(
-        filament_exact::Integer::from(numerator),
-        filament_exact::Integer::from(denominator),
-    )
-    .ok()
+    let value = Rational::from_parts(
+        &Integer::from(numerator),
+        &Integer::from(denominator),
+        bounds,
+        storage,
+    )?;
+    Ok(Some(StorageBox::admitted(value, bounds, storage)?))
 }
 
 /// Read one Decimal policy and its value bounds as the exact coefficient
@@ -2115,9 +2245,13 @@ fn read_decimal_value_type(
     ctx: &NodeCtx<'_>,
     at: &str,
     base: Option<&DecimalType>,
-) -> Result<DecimalType, ModelRefusal> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<DecimalType, ReadFailure> {
     if ctx.value.get("unit").is_some() {
-        return Err(ctx.malformed_in("unit", "unit is supported only by a rational value type"));
+        return Err(ctx
+            .malformed_in("unit", "unit is supported only by a rational value type")
+            .into());
     }
 
     let (mut lower, mut upper, scale) = if let Some(base) = base {
@@ -2125,11 +2259,12 @@ fn read_decimal_value_type(
             return Err(ctx.malformed_in(
                 "decimal",
                 "an alias carries a policy only when it directly targets native Decimal",
-            ));
+            )
+            .into());
         }
         (
-            base.lower().clone(),
-            base.upper().clone(),
+            base.lower().checked_copy(bounds, storage)?,
+            base.upper().checked_copy(bounds, storage)?,
             u64::from(base.max_scale()),
         )
     } else {
@@ -2153,8 +2288,12 @@ fn read_decimal_value_type(
                     "expected a non-negative scale no greater than precision",
                 )
             })?;
-        let maximum = Integer::power_of_ten(precision).sub(&Integer::one());
-        (maximum.neg(), maximum, scale)
+        let power = Integer::power_of_ten(precision, bounds, storage)?;
+        let one = Integer::one();
+        let maximum =
+            integer_arithmetic(IntegerArithmetic::Subtract(&power, &one), bounds, storage)?;
+        let minimum = integer_arithmetic(IntegerArithmetic::Negate(&maximum), bounds, storage)?;
+        (minimum, maximum, scale)
     };
 
     const KEYWORDS: [&str; 4] = ["min", "max", "exclusiveMin", "exclusiveMax"];
@@ -2171,7 +2310,8 @@ fn read_decimal_value_type(
                 &constraint_at,
                 MemberPath::from_document_location(&constraint_at).child("keyword"),
                 format!("{}:constraints:{keyword}", meaning::VALUE_TYPE),
-            ));
+            )
+            .into());
         }
     }
 
@@ -2181,57 +2321,105 @@ fn read_decimal_value_type(
         let constraint_ctx = NodeCtx::new(constraint, constraint_at);
         let keyword = constraint_ctx.str_field("keyword")?;
         if !seen.insert(keyword) {
-            return Err(
-                constraint_ctx.malformed_in("keyword", format!("{keyword:?} is declared twice"))
-            );
+            return Err(constraint_ctx
+                .malformed_in("keyword", format!("{keyword:?} is declared twice"))
+                .into());
         }
         if let Some(applies_to) = constraint.get("appliesTo").and_then(Value::as_str) {
             if applies_to != node {
-                return Err(constraint_ctx.malformed_in(
-                    "appliesTo",
-                    format!("{keyword} applies to {applies_to:?}, not this Decimal node"),
-                ));
+                return Err(constraint_ctx
+                    .malformed_in(
+                        "appliesTo",
+                        format!("{keyword} applies to {applies_to:?}, not this Decimal node"),
+                    )
+                    .into());
             }
         }
-        let operand = constraint
+        let spelled = constraint
             .get("operands")
             .and_then(|operands| operands.get("value"))
-            .and_then(Value::as_str)
-            .and_then(|text| decimal_coefficient(text, scale))
-            .ok_or_else(|| {
+            .and_then(Value::as_str);
+        let operand = match spelled {
+            Some(text) => decimal_coefficient(text, scale, bounds, storage)?,
+            None => None,
+        };
+        let operand = operand.ok_or_else(|| {
                 constraint_ctx.malformed_in(
                     "operands.value",
                     format!("{keyword}: expected a canonical Decimal value at scale {scale}"),
                 )
             })?;
+        let one = Integer::one();
         match keyword {
-            "min" => lower = lower.max(operand),
-            "exclusiveMin" => {
-                let successor = operand.add(&Integer::one());
-                lower = lower.max(successor);
+            "min" | "exclusiveMin" => {
+                let candidate = if keyword == "min" {
+                    operand
+                } else {
+                    integer_arithmetic(IntegerArithmetic::Add(&operand, &one), bounds, storage)?
+                };
+                if ordered(
+                    OrderingOperator::Greater,
+                    OrderedOperands::Integers(&candidate, &lower),
+                    bounds,
+                    storage,
+                )? {
+                    lower = candidate;
+                }
             }
-            "max" => upper = upper.min(operand),
-            "exclusiveMax" => {
-                let predecessor = operand.sub(&Integer::one());
-                upper = upper.min(predecessor);
+            "max" | "exclusiveMax" => {
+                let candidate = if keyword == "max" {
+                    operand
+                } else {
+                    integer_arithmetic(
+                        IntegerArithmetic::Subtract(&operand, &one),
+                        bounds,
+                        storage,
+                    )?
+                };
+                if ordered(
+                    OrderingOperator::Less,
+                    OrderedOperands::Integers(&candidate, &upper),
+                    bounds,
+                    storage,
+                )? {
+                    upper = candidate;
+                }
             }
             _ => unreachable!("Decimal constraint keyword was checked above"),
         }
     }
-    if lower > upper {
-        return Err(ctx.malformed_in(
-            "constraints",
-            format!("coefficient lower bound {lower} is greater than upper bound {upper}"),
-        ));
+    if ordered(
+        OrderingOperator::Greater,
+        OrderedOperands::Integers(&lower, &upper),
+        bounds,
+        storage,
+    )? {
+        let lower_text = lower.to_decimal_text(bounds, storage)?;
+        let upper_text = upper.to_decimal_text(bounds, storage)?;
+        return Err(ctx
+            .malformed_in(
+                "constraints",
+                format!(
+                    "coefficient lower bound {lower_text} is greater than upper bound {upper_text}"
+                ),
+            )
+            .into());
     }
-    DecimalType::new(lower, upper, scale, scale, RoundingMode::Exact)
-        .map_err(|_| ctx.malformed_in("constraints", "invalid Decimal coefficient bounds"))
+    Ok(
+        DecimalType::from_bounds(lower, upper, scale, scale, RoundingMode::Exact, bounds, storage)?
+            .map_err(|_| ctx.malformed_in("constraints", "invalid Decimal coefficient bounds"))?,
+    )
 }
 
 /// Convert a canonical decimal string into its coefficient at `scale`,
 /// without passing through a floating-point value.
 #[ix_trace_rs::string_edge]
-fn decimal_coefficient(text: &str, scale: u64) -> Option<Integer> {
+fn decimal_coefficient(
+    text: &str,
+    scale: u64,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<Integer>, Stop> {
     let (negative, unsigned) = match text.strip_prefix('-') {
         Some(unsigned) => (true, unsigned),
         None => (false, text),
@@ -2246,7 +2434,7 @@ fn decimal_coefficient(text: &str, scale: u64) -> Option<Integer> {
         || text.ends_with('.')
         || text.starts_with('+')
     {
-        return None;
+        return Ok(None);
     }
     // The coefficient is the digits of `whole.fraction` padded to `scale`
     // places. Leading zeros (`0.0001` at scale 4) are not part of an integer
@@ -2254,15 +2442,16 @@ fn decimal_coefficient(text: &str, scale: u64) -> Option<Integer> {
     let padding = "0".repeat((scale - fraction.len() as u64) as usize);
     let digits = format!("{whole}{fraction}{padding}");
     let digits = digits.trim_start_matches('0');
-    let mut coefficient = if digits.is_empty() {
+    let magnitude = if digits.is_empty() {
         Integer::zero()
     } else {
-        digits.parse::<Integer>().ok()?
+        Integer::parse_canonical(digits, bounds, storage)?
     };
     if negative {
-        coefficient = coefficient.neg();
+        integer_arithmetic(IntegerArithmetic::Negate(&magnitude), bounds, storage).map(Some)
+    } else {
+        Ok(Some(magnitude))
     }
-    Some(coefficient)
 }
 
 #[ix_trace_rs::string_edge]
@@ -2273,22 +2462,24 @@ fn read_field_member(
     field: &Value,
     at: &str,
     position: usize,
-) -> Result<FieldMemberRecord, ModelRefusal> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<FieldMemberRecord, ReadFailure> {
     let ctx = NodeCtx::new(field, at);
     if field.get("origin").is_none() {
-        return Err(ctx.malformed_in("origin", "missing (FR-056-AC-5)"));
+        return Err(ctx.malformed_in("origin", "missing (FR-056-AC-5)").into());
     }
     let node = ctx.str_field("identity")?;
     if member_identity_name(owner_identity, node).is_none() {
         return Err(ctx.malformed_in(
             "identity",
             format!("{node:?} is not {owner_identity}/<name>"),
-        ));
+        ).into());
     }
     let type_ref = ctx.str_field("typeRef")?;
     // FR-230 models Clock as a place, so only a field reader can admit it;
     // parameters and results use the ordinary data value algebra.
-    let value_type = read_member_value_type_ref(package, &ctx, type_ref, true)?;
+    let value_type = read_member_value_type_ref(package, &ctx, type_ref, true, bounds, storage)?;
     let multiplicity = ctx.multiplicity("multiplicity")?;
     // FSpec's own Presence row (`model-complete.md`:158): `presence` is
     // exactly `required` or `optional`, independent of `multiplicity`'s
@@ -2304,7 +2495,7 @@ fn read_field_member(
                 format!(
                     "{other:?} is not required/optional, the only presences this reader recognizes"
                 ),
-            ))
+            ).into())
         }
     };
     let subsets = ctx.identity_keys(package, "subsets")?;
@@ -2337,7 +2528,9 @@ pub(super) fn read_object_type(
     shape: ObjectShape,
     records: &mut Vec<DomainPackageRecord>,
     pending: &mut Vec<PendingFrame>,
-) -> Result<(), ModelRefusal> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<(), ReadFailure> {
     let ctx = NodeCtx::new(type_value, at);
     let supertypes = ctx.identity_keys(package, "supertypes")?;
     // Neutral documents need the same Boolean check as byte input. Absent
@@ -2377,7 +2570,7 @@ pub(super) fn read_object_type(
             node,
             field,
             &format!("{fields_at}[{position}]"),
-            position,
+            position, bounds, storage,
         )?));
     }
     refuse_repeated_operation_name(package, operations, &operations_at)?;
@@ -2389,7 +2582,7 @@ pub(super) fn read_object_type(
             &NodeCtx::new(operation, format!("{operations_at}[{position}]")),
             receiver,
             OperationNames::Validated,
-            pending,
+            pending, bounds, storage,
         )?));
     }
     // A type's own inline `relationships[]` is FSpec's Relationship
@@ -2440,7 +2633,9 @@ pub(super) fn read_record_value_type(
     records: &mut Vec<DomainPackageRecord>,
     names: OperationNames,
     pending: &mut Vec<PendingFrame>,
-) -> Result<(), ModelRefusal> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<(), ReadFailure> {
     let ctx = NodeCtx::new(type_value, at);
     let identity_fields = ctx.identity_keys(package, "identityFields")?;
     let supertypes = ctx.identity_keys(package, "supertypes")?;
@@ -2452,7 +2647,7 @@ pub(super) fn read_record_value_type(
                     .malformed(format!(
                         "{} resolves to {other:?}; a record value type generalizes only a record value type",
                         general.node
-                    )))
+                    )).into())
             }
             None => {
                 return Err(ModelRefusal {
@@ -2465,7 +2660,7 @@ pub(super) fn read_record_value_type(
                         "{at}.supertypes[{position}]: {} names no type of this domain package",
                         general.node
                     ),
-                })
+                }.into())
             }
         }
     }
@@ -2497,7 +2692,7 @@ pub(super) fn read_record_value_type(
             node,
             field,
             &format!("{fields_at}[{position}]"),
-            position,
+            position, bounds, storage,
         )?));
     }
     if names == OperationNames::Validated {
@@ -2511,7 +2706,7 @@ pub(super) fn read_record_value_type(
             &NodeCtx::new(operation, format!("{operations_at}[{position}]")),
             OperationReceiver::NoObject,
             names,
-            pending,
+            pending, bounds, storage,
         )?));
     }
     let relationships_at = format!("{at}.relationships");
@@ -2683,7 +2878,9 @@ pub fn read_value_type(
     type_value: &Value,
     node: &str,
     at: &str,
-) -> Result<ScalarTypeRecord, ModelRefusal> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<ScalarTypeRecord, ReadFailure> {
     let ctx = NodeCtx::new(type_value, at);
     if let Some(operation) = ctx.array_field("operations")?.first() {
         let operation_at = format!("{at}.operations[0]");
@@ -2691,36 +2888,36 @@ pub fn read_value_type(
             operation,
             &operation_at,
             format!("{}:operations", meaning::VALUE_TYPE),
-        ));
+        ).into());
     }
     if let Some(relationship) = ctx.array_field("relationships")?.first() {
         return Err(NodeCtx::new(relationship, format!("{at}.relationships[0]"))
-            .malformed("a value type owns no relationship"));
+            .malformed("a value type owns no relationship").into());
     }
     if let Some(supertype) = ctx.array_field("supertypes")?.first() {
         return Err(NodeCtx::new(supertype, format!("{at}.supertypes[0]"))
-            .malformed("a value type declares no supertype"));
+            .malformed("a value type declares no supertype").into());
     }
     if let Some(target) = type_value.get("target").and_then(Value::as_str) {
         if type_value.get("scalar").is_some() {
-            return Err(ctx.malformed_in("scalar", "a native-target value type declares no scalar"));
+            return Err(ctx.malformed_in("scalar", "a native-target value type declares no scalar").into());
         }
         let value_type = read_value_type_ref(package, &ctx, target, false)?;
         let ValueTypeRef::Native(native) = value_type else {
-            return Err(ctx.malformed_in("target", "an FSL value alias names a native value type"));
+            return Err(ctx.malformed_in("target", "an FSL value alias names a native value type").into());
         };
         if native == NativeValueType::Decimal && type_value.get("decimal").is_some() {
             return Err(ctx.malformed_in(
                 "decimal",
                 "DECIMAL_POLICY_CONFLICT: a value type bound to native Decimal by target carries no policy",
-            ));
+            ).into());
         }
         if let Some(constraint) = ctx.array_field("constraints")?.first() {
             return Err(
                 NodeCtx::new(constraint, format!("{at}.constraints[0]")).malformed_in(
                     "keyword",
                     "a native-target value type carries no constraint",
-                ),
+                ).into(),
             );
         }
         return Ok(ScalarTypeRecord {
@@ -2730,18 +2927,22 @@ pub fn read_value_type(
     }
     let scalar = ctx.str_field("scalar")?;
     if scalar != "rational" && type_value.get("unit").is_some() {
-        return Err(ctx.malformed_in("unit", "unit is supported only by a rational value type"));
+        return Err(ctx.malformed_in("unit", "unit is supported only by a rational value type").into());
     }
     if scalar == "string" {
-        return read_text_value_type(package, node, &ctx, at);
+        return Ok(read_text_value_type(package, node, &ctx, at)?);
     }
     if scalar == "rational" {
-        return read_rational_value_type(package, node, &ctx, at);
+        return Ok(read_rational_value_type(package, node, &ctx, at)?.admit(bounds, storage)?);
     }
     if scalar == "decimal" {
         return Ok(ScalarTypeRecord {
             key: declaration_key(package, node),
-            domain: ScalarValueDomain::Decimal(read_decimal_value_type(node, &ctx, at, None)?),
+            domain: ScalarValueDomain::Decimal(StorageBox::admitted(
+                read_decimal_value_type(node, &ctx, at, None, bounds, storage)?,
+                bounds,
+                storage,
+            )?),
         });
     }
     if scalar != "integer" {
@@ -2749,7 +2950,7 @@ pub fn read_value_type(
             type_value,
             at,
             format!("{}:scalar={scalar}", meaning::VALUE_TYPE),
-        ));
+        ).into());
     }
     let constraints = ctx.array_field("constraints")?;
     // FCD FR-144's unbounded integer subject is still an FSL integer domain: the
@@ -2767,7 +2968,7 @@ pub fn read_value_type(
         let keyword = constraint_ctx.str_field("keyword")?;
         if !seen.insert(keyword) {
             return Err(
-                constraint_ctx.malformed_in("keyword", format!("{keyword:?} is declared twice"))
+                constraint_ctx.malformed_in("keyword", format!("{keyword:?} is declared twice")).into()
             );
         }
         let bound = || {
@@ -2820,7 +3021,7 @@ pub fn read_value_type(
                     constraint,
                     &constraint_at,
                     format!("{}:constraints:{other}", meaning::VALUE_TYPE),
-                ));
+                ).into());
             }
         }
     }
@@ -2830,7 +3031,7 @@ pub fn read_value_type(
         return Err(ctx.malformed_in(
             "constraints",
             format!("lower bound {lower} is greater than upper bound {upper}"),
-        ));
+        ).into());
     }
     Ok(ScalarTypeRecord {
         key: declaration_key(package, node),
@@ -2972,7 +3173,7 @@ fn read_rational_value_type(
     node: &str,
     ctx: &NodeCtx<'_>,
     at: &str,
-) -> Result<ScalarTypeRecord, ModelRefusal> {
+) -> Result<RationalDeclaration, ModelRefusal> {
     const KEYWORDS: [&str; 4] = [
         "minNumerator",
         "maxNumerator",
@@ -2996,12 +3197,10 @@ fn read_rational_value_type(
 
     let constraints = ctx.array_field("constraints")?;
     if constraints.is_empty() {
-        return Ok(ScalarTypeRecord {
+        return Ok(RationalDeclaration {
             key: declaration_key(package, node),
-            domain: ScalarValueDomain::Rational {
-                domain: None,
-                unit: read_unit()?,
-            },
+            parts: None,
+            unit: read_unit()?,
         });
     }
     let mut seen = BTreeMap::<&str, (&Value, String)>::new();
@@ -3081,28 +3280,54 @@ fn read_rational_value_type(
         ));
     }
 
-    let unit = read_unit()?;
-
-    let numerator =
-        IntegerInterval::new(Integer::from(numerator_min), Integer::from(numerator_max))
-            .map_err(|_| ctx.malformed_in("constraints", "invalid numerator bounds"))?;
-    let domain = RationalDomain::new(
-        numerator,
-        IntegerInterval::new(
-            Integer::from(denominator_min),
-            Integer::from(denominator_max),
-        )
-        .map_err(|_| ctx.malformed_in("constraints", "invalid denominator bounds"))?,
-    )
-    .map_err(|_| ctx.malformed_in("constraints", "denominator lower bound must be positive"))?;
-
-    Ok(ScalarTypeRecord {
+    Ok(RationalDeclaration {
         key: declaration_key(package, node),
-        domain: ScalarValueDomain::Rational {
-            domain: Some(domain),
-            unit,
-        },
+        parts: Some(bounds),
+        unit: read_unit()?,
     })
+}
+
+/// A Rational value type as read, before its exact domain is admitted:
+/// its key, its checked `[minNumerator, maxNumerator, minDenominator,
+/// maxDenominator]` when bounded, and its unit name.
+struct RationalDeclaration {
+    key: DeclarationKey,
+    parts: Option<[i64; 4]>,
+    unit: Option<String>,
+}
+
+impl RationalDeclaration {
+    /// The scalar type record, its domain admitted under the caller's
+    /// bounds. The parts were checked nonempty with a positive denominator
+    /// when read, so only a kernel stop is left.
+    fn admit(self, bounds: &Bounds, storage: &StorageBudget) -> Result<ScalarTypeRecord, Stop> {
+        let domain = match self.parts {
+            None => None,
+            Some([numerator_min, numerator_max, denominator_min, denominator_max]) => {
+                let numerator = IntegerInterval::construct(
+                    Integer::from(numerator_min),
+                    Integer::from(numerator_max),
+                    bounds,
+                    storage,
+                )?;
+                let denominator = IntegerInterval::construct(
+                    Integer::from(denominator_min),
+                    Integer::from(denominator_max),
+                    bounds,
+                    storage,
+                )?;
+                let domain = RationalDomain::construct(numerator, denominator, bounds, storage)?;
+                Some(StorageBox::admitted(domain, bounds, storage)?)
+            }
+        };
+        Ok(ScalarTypeRecord {
+            key: self.key,
+            domain: ScalarValueDomain::Rational {
+                domain,
+                unit: self.unit,
+            },
+        })
+    }
 }
 
 /// Why a scalar bound operand is refused.
@@ -4118,7 +4343,7 @@ struct TypeNodeReader<'a> {
     package: &'a str,
     raw_types: &'a [Value],
     type_positions: HashMap<String, usize>,
-    decimal_type_cache: std::cell::RefCell<HashMap<String, Option<DecimalType>>>,
+    decimal_type_cache: std::cell::RefCell<HashMap<String, Option<StorageBox<DecimalType>>>>,
     meanings: &'a HashMap<(String, String), String>,
     shapes: &'a HashMap<(String, String), String>,
     type_meanings: &'a HashMap<&'a str, &'a str>,
@@ -4128,14 +4353,18 @@ struct TypeNodeReader<'a> {
     /// variant payload cannot carry (FR-505).
     unbounded_rationals: &'a std::collections::BTreeSet<String>,
     semantic: Option<&'a SemanticReadIndex>,
+    /// The caller's bounds for every kernel value the reader builds.
+    bounds: &'a Bounds,
+    /// The caller's storage owner for every kernel value the reader retains.
+    storage: &'a StorageBudget,
 }
 
 /// Records that every identity in `visited` reaches no Decimal, so a later
 /// walk through any of them stops at once, and returns that outcome.
 fn cache_no_decimal(
-    cache: &std::cell::RefCell<HashMap<String, Option<DecimalType>>>,
+    cache: &std::cell::RefCell<HashMap<String, Option<StorageBox<DecimalType>>>>,
     visited: Vec<String>,
-) -> Option<DecimalType> {
+) -> Option<StorageBox<DecimalType>> {
     let mut cache = cache.borrow_mut();
     for identity in visited {
         cache.insert(identity, None);
@@ -4152,9 +4381,11 @@ fn decimal_type_for_identity(
     package: &str,
     types: &[Value],
     type_positions: &HashMap<String, usize>,
-    cache: &std::cell::RefCell<HashMap<String, Option<DecimalType>>>,
+    cache: &std::cell::RefCell<HashMap<String, Option<StorageBox<DecimalType>>>>,
     identity: &str,
-) -> Result<Option<DecimalType>, ModelRefusal> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<StorageBox<DecimalType>>, ReadFailure> {
     // Alias chains are caller-controlled package data. Walk them iteratively
     // so a valid long chain cannot exhaust the intake stack, and use the
     // document's identity index instead of rescanning `types[]` at each hop.
@@ -4182,7 +4413,11 @@ fn decimal_type_for_identity(
         let ctx = NodeCtx::new(type_value, &at);
         let node = ctx.str_field("identity")?;
         if type_value.get("scalar").and_then(Value::as_str) == Some("decimal") {
-            let decimal = read_decimal_value_type(node, &ctx, &at, None)?;
+            let decimal = StorageBox::admitted(
+                read_decimal_value_type(node, &ctx, &at, None, bounds, storage)?,
+                bounds,
+                storage,
+            )?;
             cache
                 .borrow_mut()
                 .insert(current.to_owned(), Some(decimal.clone()));
@@ -4198,7 +4433,11 @@ fn decimal_type_for_identity(
             if type_value.get("decimal").is_none() {
                 return Ok(cache_no_decimal(cache, visited));
             }
-            let decimal = read_decimal_value_type(node, &ctx, &at, None)?;
+            let decimal = StorageBox::admitted(
+                read_decimal_value_type(node, &ctx, &at, None, bounds, storage)?,
+                bounds,
+                storage,
+            )?;
             cache
                 .borrow_mut()
                 .insert(current.to_owned(), Some(decimal.clone()));
@@ -4216,7 +4455,11 @@ fn decimal_type_for_identity(
         let at = format!("$.types[{position}]");
         let ctx = NodeCtx::new(type_value, &at);
         let node = ctx.str_field("identity")?;
-        decimal = read_decimal_value_type(node, &ctx, &at, Some(&decimal))?;
+        decimal = StorageBox::admitted(
+            read_decimal_value_type(node, &ctx, &at, Some(&decimal), bounds, storage)?,
+            bounds,
+            storage,
+        )?;
         cache
             .borrow_mut()
             .insert(node.to_owned(), Some(decimal.clone()));
@@ -4231,7 +4474,7 @@ fn read_type_node(
     type_value: &Value,
     at: &str,
     pending: &mut Vec<PendingFrame>,
-) -> Result<Vec<DomainPackageRecord>, Refusals> {
+) -> Result<Vec<DomainPackageRecord>, ReadFailure<Refusals>> {
     let TypeNodeReader {
         package,
         raw_types,
@@ -4243,12 +4486,14 @@ fn read_type_node(
         rational_types,
         unbounded_rationals,
         semantic,
+        bounds,
+        storage,
     } = reader;
     let ctx = NodeCtx::new(type_value, at);
     let (_, key) = read_type_identity(package, &ctx)?;
     let node = key.node.as_str();
     if type_value.get("kind").and_then(Value::as_str) == Some("option") {
-        return options::read(reader, type_value, at, key);
+        return Ok(options::read(reader, type_value, at, key)?);
     }
     options::validate_constraints(reader, type_value, at, &ctx)?;
     for (position, constraint) in ctx.array_field("constraints")?.iter().enumerate() {
@@ -4278,7 +4523,7 @@ fn read_type_node(
                 raw_types,
                 type_positions,
                 decimal_type_cache,
-                applies_to,
+                applies_to, bounds, storage,
             )?
             .is_some()
         {
@@ -4365,7 +4610,7 @@ fn read_type_node(
     }
     if type_value.get("kind").and_then(Value::as_str) == Some("alias") {
         if let Some(decimal) =
-            decimal_type_for_identity(package, raw_types, type_positions, decimal_type_cache, node)?
+            decimal_type_for_identity(package, raw_types, type_positions, decimal_type_cache, node, bounds, storage)?
         {
             if !ctx.array_field("fields")?.is_empty()
                 || !ctx.array_field("operations")?.is_empty()
@@ -4450,7 +4695,7 @@ fn read_type_node(
         // An alias's `min`/`max` constraints bound the clocks or the
         // quantities it types (FR-230 "Clock constraints on a type", FSpec
         // FR-154 "Unit bounds").
-        let bounds = read_value_bounds(package, &ctx, at, node, Some((&key, &target)), &|_| false)?;
+        let bounds = read_value_bounds(package, &ctx, at, node, Some((&key, &target)), &|_| false, bounds, storage)?;
         let mut records = vec![DomainPackageRecord::AliasType(AliasTypeRecord {
             key,
             target,
@@ -4565,10 +4810,10 @@ fn read_type_node(
     // the package's members whichever node carries it (FR-230 "Clock
     // constraints on a type", FSpec FR-154 "Unit bounds"). A value type reads
     // its own, and a population entry in `types[]` is refused below.
-    let carried = || -> Result<Vec<DomainPackageRecord>, ModelRefusal> {
+    let carried = || -> Result<Vec<DomainPackageRecord>, ReadFailure> {
         read_value_bounds(package, &ctx, at, node, None, &|identity| {
             names_bounded_alias(raw_types, type_positions, identity)
-        })
+        }, bounds, storage)
     };
     let binding_result = {
         let mut context = super::meaning_dispatch::MeaningBindingContext {
@@ -4583,6 +4828,8 @@ fn read_type_node(
                 .map(String::as_str),
             records: &mut records,
             pending,
+            bounds,
+            storage,
         };
         super::meaning_dispatch::bind(construct_meaning, &mut context)
     };
@@ -4601,7 +4848,7 @@ fn read_type_node(
                 at,
                 ObjectShape::Object,
                 &mut records,
-                pending,
+                pending, bounds, storage,
             )?;
             read_clauses(package, node, &ctx, &mut records)?;
         }
@@ -4613,7 +4860,7 @@ fn read_type_node(
                 at,
                 ObjectShape::Interface,
                 &mut records,
-                pending,
+                pending, bounds, storage,
             )?;
             read_clauses(package, node, &ctx, &mut records)?;
         }
@@ -4635,7 +4882,7 @@ fn read_type_node(
                 }
                 let target = ValueTypeRef::Clock;
                 let bounds =
-                    read_value_bounds(package, &ctx, at, node, Some((&key, &target)), &|_| false)?;
+                    read_value_bounds(package, &ctx, at, node, Some((&key, &target)), &|_| false, bounds, storage)?;
                 records.push(DomainPackageRecord::AliasType(AliasTypeRecord {
                     key,
                     target,
@@ -4668,7 +4915,7 @@ fn read_type_node(
                 }
             }
             records.push(DomainPackageRecord::ScalarType(read_value_type(
-                package, &own, node, at,
+                package, &own, node, at, bounds, storage,
             )?));
         }
         meaning::SYSTEMS_PART => {
@@ -5081,18 +5328,22 @@ fn document_node_label<'a, 'value>(node: &'a DocumentNode<'value>) -> &'a str {
 /// every refusal rather than stopping at the first (FR-154,
 /// `model-complete.md`:74-83): `Ok` only when every node read cleanly,
 /// `Err` with every node's refusal, in that same ascending order, otherwise.
+/// Kernel values are built under the caller's `bounds` and `storage`; their
+/// stop is the outer `Err`, never a refusal.
 #[implements("FR-056-AC-2", "FR-260-AC-1", "FR-260-AC-3")]
 pub fn read_records(
     package_identity: &str,
     document: &ModelPackageDocument,
-) -> Result<Vec<DomainPackageRecord>, Vec<ModelRefusal>> {
-    let semantic = document.semantic.as_ref().ok_or_else(|| {
-        vec![NodeCtx::new(&document.tree, "$").malformed_in(
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Result<Vec<DomainPackageRecord>, Vec<ModelRefusal>>, Stop> {
+    let Some(semantic) = document.semantic.as_ref() else {
+        return Ok(Err(vec![NodeCtx::new(&document.tree, "$").malformed_in(
             "types",
             "accepted semantic-IR document has no readable type array",
-        )]
-    })?;
-    read_nodes_with_semantic(package_identity, &document.tree, Some(semantic))
+        )]));
+    };
+    read_nodes_with_semantic(package_identity, &document.tree, Some(semantic), bounds, storage)
 }
 
 /// Read an admitted document with every declaration's original construct
@@ -5113,15 +5364,23 @@ pub fn read_records(
 pub fn read_domain_package(
     selection: DomainPackageRef,
     document: &ModelPackageDocument,
-) -> Result<DomainPackage, Vec<ModelRefusal>> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Result<DomainPackage, Vec<ModelRefusal>>, Stop> {
     let graph_refusals = unresolved_package_references(&selection.identity, &document.tree);
     if !graph_refusals.is_empty() {
-        return Err(graph_refusals);
+        return Ok(Err(graph_refusals));
     }
     let mut intake_refusals = Vec::new();
     let semantic = document.semantic.as_ref();
-    let (records, reader_refusals, type_positions) =
-        read_nodes_partial(&selection.identity, &document.tree, semantic, true);
+    let (records, reader_refusals, type_positions) = read_nodes_partial(
+        &selection.identity,
+        &document.tree,
+        semantic,
+        true,
+        bounds,
+        storage,
+    )?;
     let reader_clean = reader_refusals.is_empty();
     let mut reported = std::collections::BTreeSet::new();
     let mut reader_stopping_refusals = semantic_ir_preflight(&document.tree, &records);
@@ -5151,12 +5410,12 @@ pub fn read_domain_package(
     }
     let reader_stopping_refusals = unique_reader_stopping;
     if !reader_stopping_refusals.is_empty() {
-        return Err(reader_stopping_refusals);
+        return Ok(Err(reader_stopping_refusals));
     }
     if reader_clean {
         if let Some(refusal) = validate_composite_cycles(&document.tree, &records, &type_positions)
         {
-            return Err(vec![refusal]);
+            return Ok(Err(vec![refusal]));
         }
     }
     sort_constraint_refusals_in_document_order(&document.tree, &mut intake_refusals);
@@ -5363,35 +5622,20 @@ pub fn read_domain_package(
     // Keep these graph declarations' authored
     // identities and exact coefficients so S3 can resolve an owner-qualified
     // time unit without inventing an unqualified source unit.
-    let dimensions = document
+    let mut dimensions = Vec::new();
+    for node in document
         .tree
         .get("dimensions")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .filter_map(|node| {
-            let identity = node.get("identity")?.as_str()?;
-            let name = node.get("name")?.as_str()?;
-            let written = node.get("terms")?.as_array()?;
-            let terms = written
-                .iter()
-                .map(|term| {
-                    let dimension = term.get("dimension")?.as_str()?;
-                    let exponent = term.get("exponent")?.as_str()?;
-                    Some((
-                        declaration_key(&selection.identity, dimension),
-                        <filament_exact::Integer as std::str::FromStr>::from_str(exponent).ok()?,
-                    ))
-                })
-                .collect::<Option<Vec<_>>>()?;
-            Some(PackageDimensionRecord {
-                key: declaration_key(&selection.identity, identity),
-                name: name.to_owned(),
-                base: written.is_empty(),
-                terms,
-            })
-        })
-        .collect();
+    {
+        if let Some(dimension) =
+            read_package_dimension(&selection.identity, node, bounds, storage)?
+        {
+            dimensions.push(dimension);
+        }
+    }
     let units = document
         .tree
         .get("units")
@@ -5415,7 +5659,7 @@ pub fn read_domain_package(
             })
         })
         .collect();
-    Ok(DomainPackage {
+    Ok(Ok(DomainPackage {
         model_selection: selection,
         records,
         dimensions,
@@ -5424,7 +5668,65 @@ pub fn read_domain_package(
         originals,
         intake_refusals,
         declared_record_count: Some(source_record_count(&document.tree)),
-    })
+    }))
+}
+
+/// One `dimensions[]` declaration with its authored terms and canonical
+/// integer exponents, `None` for a declaration missing a member or spelling
+/// an exponent non-canonically.
+fn read_package_dimension(
+    package: &str,
+    node: &Value,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<PackageDimensionRecord>, Stop> {
+    let (Some(identity), Some(name), Some(written)) = (
+        node.get("identity").and_then(Value::as_str),
+        node.get("name").and_then(Value::as_str),
+        node.get("terms").and_then(Value::as_array),
+    ) else {
+        return Ok(None);
+    };
+    let mut terms = Vec::with_capacity(written.len());
+    for term in written {
+        let (Some(dimension), Some(exponent)) = (
+            term.get("dimension").and_then(Value::as_str),
+            term.get("exponent").and_then(Value::as_str),
+        ) else {
+            return Ok(None);
+        };
+        let Some(exponent) = canonical_integer(exponent, bounds, storage)? else {
+            return Ok(None);
+        };
+        terms.push((
+            declaration_key(package, dimension),
+            StorageBox::admitted(exponent, bounds, storage)?,
+        ));
+    }
+    Ok(Some(PackageDimensionRecord {
+        key: declaration_key(package, identity),
+        name: name.to_owned(),
+        base: written.is_empty(),
+        terms,
+    }))
+}
+
+/// The integer `text` spells canonically (`0` or `-?[1-9][0-9]*`), `None`
+/// for any other spelling.
+fn canonical_integer(
+    text: &str,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<Integer>, Stop> {
+    let digits = text.strip_prefix('-').unwrap_or(text);
+    let canonical = !digits.is_empty()
+        && digits.bytes().all(|byte| byte.is_ascii_digit())
+        && (digits == "0" || !digits.starts_with('0'))
+        && text != "-0";
+    if !canonical {
+        return Ok(None);
+    }
+    Integer::parse_canonical(text, bounds, storage).map(Some)
 }
 
 /// Order a package of constraint refusals by the type and constraint positions
@@ -6547,8 +6849,10 @@ fn source_record_count(document: &Value) -> usize {
 fn read_nodes(
     package_identity: &str,
     document: &Value,
-) -> Result<Vec<DomainPackageRecord>, Vec<ModelRefusal>> {
-    read_nodes_with_semantic(package_identity, document, None)
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Result<Vec<DomainPackageRecord>, Vec<ModelRefusal>>, Stop> {
+    read_nodes_with_semantic(package_identity, document, None, bounds, storage)
 }
 
 #[implements("FR-260-AC-3")]
@@ -6556,10 +6860,12 @@ fn read_nodes_with_semantic(
     package_identity: &str,
     document: &Value,
     semantic: Option<&SemanticReadIndex>,
-) -> Result<Vec<DomainPackageRecord>, Vec<ModelRefusal>> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Result<Vec<DomainPackageRecord>, Vec<ModelRefusal>>, Stop> {
     let (records, refusals, type_positions) =
-        read_nodes_partial(package_identity, document, semantic, true);
-    if refusals.is_empty() {
+        read_nodes_partial(package_identity, document, semantic, true, bounds, storage)?;
+    Ok(if refusals.is_empty() {
         if let Some(refusal) = validate_composite_cycles(document, &records, &type_positions) {
             Err(vec![refusal])
         } else {
@@ -6567,7 +6873,7 @@ fn read_nodes_with_semantic(
         }
     } else {
         Err(refusals)
-    }
+    })
 }
 
 fn read_nodes_partial(
@@ -6575,14 +6881,12 @@ fn read_nodes_partial(
     document: &Value,
     semantic: Option<&SemanticReadIndex>,
     resolve_frames: bool,
-) -> (
-    Vec<DomainPackageRecord>,
-    Vec<ModelRefusal>,
-    HashMap<String, usize>,
-) {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<PartialRead, Stop> {
     let meanings = match meaning_index(document) {
         Ok(meanings) => meanings,
-        Err(refusal) => return (Vec::new(), vec![refusal], HashMap::new()),
+        Err(refusal) => return Ok((Vec::new(), vec![refusal], HashMap::new())),
     };
     let shapes = shape_index(document);
     // `agent-ix-semantic-ir`'s own `IR_MEMBERS` requires `types` present and
@@ -6590,15 +6894,15 @@ fn read_nodes_partial(
     // but array-shaped when present.
     let root = NodeCtx::new(document, "$");
     let Some(types) = document.get("types").and_then(Value::as_array) else {
-        return (
+        return Ok((
             Vec::new(),
             vec![root.malformed_in("types", "missing or not an array")],
             HashMap::new(),
-        );
+        ));
     };
     let populations = match root.array_field("populations") {
         Ok(populations) => populations,
-        Err(refusal) => return (Vec::new(), vec![refusal], HashMap::new()),
+        Err(refusal) => return Ok((Vec::new(), vec![refusal], HashMap::new())),
     };
 
     // Each type identity -> the meaning its `kind` resolves to, for the
@@ -6701,6 +7005,8 @@ fn read_nodes_partial(
         rational_types: &rational_types,
         unbounded_rationals: &unbounded_rationals,
         semantic,
+        bounds,
+        storage,
     };
     for node in nodes {
         match node {
@@ -6739,7 +7045,8 @@ fn read_nodes_partial(
                             records.append(&mut new_records);
                         }
                     }
-                    Err(found) => refusals.extend(found),
+                    Err(ReadFailure::Refused(found)) => refusals.extend(found),
+                    Err(ReadFailure::Stopped(stop)) => return Err(stop),
                 }
             }
             DocumentNode::Population(population, position, _) => {
@@ -6757,11 +7064,11 @@ fn read_nodes_partial(
     }
     inherit_process_identity_fields(&mut records);
     check_rational_member_constraints(types, &rational_types, document, &mut refusals);
-    prefer_key_refusals(package_identity, types, &records, &mut refusals);
+    prefer_key_refusals(package_identity, types, &records, &mut refusals, bounds, storage)?;
     if refusals.is_empty() {
-        check_alias_chains(types, &mut records, &mut refusals);
-        resolve_clock_reference_types(types, &mut records, &mut refusals);
-        check_map_types(types, &records, &mut refusals);
+        check_alias_chains(types, &mut records, &mut refusals, bounds, storage)?;
+        resolve_clock_reference_types(types, &mut records, &mut refusals, bounds, storage)?;
+        check_map_types(types, &records, &mut refusals, bounds, storage)?;
     }
     // FR-103: resolve every queued operation frame against the whole
     // package's own records, only once every node above has been read --
@@ -6772,8 +7079,16 @@ fn read_nodes_partial(
     if refusals.is_empty() && resolve_frames {
         resolve_pending_frames(package_identity, &pending, &mut records, &mut refusals);
     }
-    (records, refusals, type_reader.type_positions)
+    Ok((records, refusals, type_reader.type_positions))
 }
+
+/// The records read, every refusal collected while reading them, and each
+/// type identity's position in `types[]`.
+type PartialRead = (
+    Vec<DomainPackageRecord>,
+    Vec<ModelRefusal>,
+    HashMap<String, usize>,
+);
 
 #[implements("FSpec-FR-208-AC-5", "FR-056-AC-5", "FSpec-FR-154-AC-41")]
 #[ix_trace_rs::string_edge]
@@ -7303,7 +7618,9 @@ fn resolve_clock_reference_types(
     types: &[Value],
     records: &mut [DomainPackageRecord],
     refusals: &mut Vec<ModelRefusal>,
-) {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<(), Stop> {
     let snapshot = records.to_vec();
     for record in records {
         let DomainPackageRecord::AliasType(alias) = record else {
@@ -7319,9 +7636,11 @@ fn resolve_clock_reference_types(
             snapshot.iter().find(|record| record.key() == key)
         });
         if matches!(resolved, Some((ValueTypeRef::Clock, 0))) {
-            alias.target = ValueTypeRef::Resolved(Box::new(
+            alias.target = ValueTypeRef::Resolved(StorageBox::admitted(
                 crate::model::clock_reference::clock_reference_type(),
-            ));
+                bounds,
+                storage,
+            )?);
         } else {
             refusals.push(
                 NodeCtx::new(definition, format!("$.types[{position}]")).malformed_in(
@@ -7331,6 +7650,7 @@ fn resolve_clock_reference_types(
             );
         }
     }
+    Ok(())
 }
 
 /// What a map's key type resolves to (FSpec FR-154 "Map types").
@@ -7420,22 +7740,29 @@ fn map_key_refusal(
     node: &Value,
     position: usize,
     keys: &ValueTypeRef,
-) -> Option<ModelRefusal> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<ModelRefusal>, Stop> {
     let ctx = NodeCtx::new(node, format!("$.types[{position}]"));
-    match key_eligibility(records, keys)? {
+    let Some(eligibility) = key_eligibility(records, keys) else {
+        return Ok(None);
+    };
+    Ok(match eligibility {
         KeyEligibility::Scalar => None,
         KeyEligibility::NotAType => {
+            let keys = keys.identity(bounds, storage)?;
             Some(ctx.malformed_in("keys", format!("{keys} names a node that is no type")))
         }
         KeyEligibility::Ineligible => {
             let identity = node.get("identity").and_then(Value::as_str).unwrap_or("");
+            let keys = keys.identity(bounds, storage)?;
             Some(ModelRefusal {
                 code: Code::IllTyped,
                 cause: ModelRefusalCause::OperatorIneligible,
                 detail: format!("TypeDefinition.keys on {identity}: {keys} is no scalar key type"),
             })
         }
-    }
+    })
 }
 
 /// The key type of every package map, once every node is read (FSpec FR-154
@@ -7446,7 +7773,9 @@ fn check_map_types(
     types: &[Value],
     records: &[DomainPackageRecord],
     refusals: &mut Vec<ModelRefusal>,
-) {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<(), Stop> {
     for record in records {
         let DomainPackageRecord::MapType(map) = record else {
             continue;
@@ -7456,8 +7785,9 @@ fn check_map_types(
         }) else {
             continue;
         };
-        refusals.extend(map_key_refusal(records, node, position, &map.keys));
+        refusals.extend(map_key_refusal(records, node, position, &map.keys, bounds, storage)?);
     }
+    Ok(())
 }
 
 /// A map refused for its `values` or its `bound` whose key is also no scalar
@@ -7468,7 +7798,9 @@ fn prefer_key_refusals(
     types: &[Value],
     records: &[DomainPackageRecord],
     refusals: &mut [ModelRefusal],
-) {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<(), Stop> {
     for refusal in refusals.iter_mut() {
         let (ModelRefusalCause::IntakeMalformedDeclaration { node, member, .. }
         | ModelRefusalCause::UnpreservedModelMeaning { node, member, .. }) = &refusal.cause
@@ -7495,10 +7827,13 @@ fn prefer_key_refusals(
         let Ok(keys) = read_value_type_ref(package, &ctx, keys, true) else {
             continue;
         };
-        if let Some(key_refusal) = map_key_refusal(records, declared, position, &keys) {
+        if let Some(key_refusal) =
+            map_key_refusal(records, declared, position, &keys, bounds, storage)?
+        {
             *refusal = key_refusal;
         }
     }
+    Ok(())
 }
 
 /// The alias chains and value bounds of the package, once every node is read
@@ -7516,7 +7851,9 @@ fn check_alias_chains(
     types: &[Value],
     records: &mut [DomainPackageRecord],
     refusals: &mut Vec<ModelRefusal>,
-) {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<(), Stop> {
     let resolved = |records: &[DomainPackageRecord], target: &ValueTypeRef| {
         let mut target = target.clone();
         for _ in 0..=records.len() {
@@ -7603,16 +7940,28 @@ fn check_alias_chains(
         };
         let negative_clock =
             bound.target == ValueTypeRef::Clock && bound.value.numerator().is_negative();
-        let crossed = seen.iter().any(|earlier| {
-            earlier.target == bound.target
+        let mut crossed = false;
+        for earlier in &seen {
+            if earlier.target == bound.target
                 && earlier.alias == bound.alias
                 && earlier.upper != bound.upper
-                && if bound.upper {
-                    earlier.value > bound.value
+            {
+                let (high, low) = if bound.upper {
+                    (&earlier.value, &bound.value)
                 } else {
-                    bound.value > earlier.value
+                    (&bound.value, &earlier.value)
+                };
+                if ordered(
+                    OrderingOperator::Greater,
+                    OrderedOperands::Rationals(high, low),
+                    bounds,
+                    storage,
+                )? {
+                    crossed = true;
+                    break;
                 }
-        });
+            }
+        }
         if negative_clock || crossed {
             if let Some(ctx) = constraint_of(&bound.owner, &bound.key) {
                 refusals.push(ctx.malformed_in(
@@ -7627,6 +7976,7 @@ fn check_alias_chains(
         }
         seen.push(bound);
     }
+    Ok(())
 }
 
 /// Resolve the authored empty identity list of a process subtype from its

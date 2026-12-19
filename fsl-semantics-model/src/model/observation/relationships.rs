@@ -417,7 +417,7 @@ pub(super) fn model_facts_for_state(
     model_facts_from(
         views,
         types,
-        &mut |key| owner.fields_shared(key),
+        &mut |key| owner.fields_shared(key, bounds, storage),
         bounds,
         storage,
     )
