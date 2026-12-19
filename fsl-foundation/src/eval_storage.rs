@@ -508,11 +508,7 @@ mod tests {
     #[trace("TC-3312", "FR-255-AC-77")]
     fn large_leaves_count_their_payload_against_builder_bytes() {
         const LEAF: usize = 1 << 16;
-        let occurrences = || {
-            (0..16_u8)
-                .map(|byte| leaf(&[byte; LEAF]))
-                .collect()
-        };
+        let occurrences = || (0..16_u8).map(|byte| leaf(&[byte; LEAF])).collect();
         let run = |bound| {
             build(
                 CollectionKind::Sequence,
@@ -584,5 +580,77 @@ mod tests {
         assert_eq!(storage.session().budget().live(), 8);
         drop(lease);
         assert_eq!(storage.session().budget().live(), 0);
+    }
+
+    /// The over-bound record of each scenario while an evaluator cache
+    /// memoizes every value the scenario grows by.
+    fn over_bound_records(cache_bound: u64) -> Vec<StopRecord> {
+        use crate::cache::{cache_owner, BoundedCache};
+
+        let bounds = bounds();
+        let mut cache = BoundedCache::<usize, u64>::new(cache_owner(cache_bound));
+        let mut records = Vec::new();
+
+        let storage = EvalStorage::new(1 << 12, 1 << 12);
+        let mut pending = LeasedVec::new(storage.session()).unwrap();
+        let stop = (0..usize::MAX)
+            .find_map(|depth| {
+                cache.insert(depth, 0, 0);
+                pending.push([depth; 8]).err()
+            })
+            .expect("a deep pending list stops");
+        records.push(*storage_record(&storage, &bounds, stop));
+
+        let leaves = (0..16_u8).map(|byte| leaf(&[byte; 1 << 10]));
+        let duplicates = (0..4096).map(|_| Value::Integer(Integer::one()));
+        let inputs: [Box<dyn Iterator<Item = Value>>; 2] = [Box::new(leaves), Box::new(duplicates)];
+        for input in inputs {
+            let storage = EvalStorage::new(0, 1 << 12);
+            let mut builder = CollectionBuilder::new(storage.builder()).unwrap();
+            let stop = input
+                .enumerate()
+                .find_map(|(index, value)| {
+                    cache.insert(index, 0, 1 << 10);
+                    builder.push(value, &bounds).err()
+                })
+                .expect("the builder stops");
+            records.push(*storage_record(&storage, &bounds, stop));
+        }
+        records
+    }
+
+    #[test]
+    #[trace("TC-3312", "FR-255-AC-78")]
+    fn over_bound_runs_stop_at_their_owner_with_the_cache_on_and_off() {
+        let off = over_bound_records(0);
+        let on = over_bound_records(Setting::StorageCacheBytes.default_bound().unwrap_or(0));
+        let settings: Vec<_> = off.iter().map(|record| record.setting).collect();
+        assert_eq!(
+            settings,
+            [
+                Some(SESSION_BYTES_SETTING),
+                Some(BUILDER_BYTES_SETTING),
+                Some(BUILDER_BYTES_SETTING)
+            ]
+        );
+        for record in off.iter().chain(&on) {
+            assert_eq!(record.cause, StopCause::StorageLimit);
+            assert_eq!(record.bound, Some(1 << 12));
+            assert_eq!(
+                record.needed.map(|needed| needed.unit),
+                Some(StopUnit::Bytes)
+            );
+        }
+        let facts = |records: &[StopRecord]| -> Vec<_> {
+            records
+                .iter()
+                .map(|record| (record.cause, record.setting, record.bound, record.needed))
+                .collect()
+        };
+        assert_eq!(
+            facts(&off),
+            facts(&on),
+            "the cache bound does not change any owner's stop"
+        );
     }
 }

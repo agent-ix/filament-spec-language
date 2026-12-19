@@ -313,10 +313,11 @@ mod tests {
         });
     }
 
-    #[trace("FR-277-AC-1")]
+    #[trace("FR-277-AC-1", "FR-255-AC-75")]
     #[test]
     fn dropping_the_task_memo_releases_its_stored_result() {
-        let memo = GuardedMemo::default();
+        let owner = fsl_foundation::cache::cache_owner(1 << 20);
+        let memo = GuardedMemo::new(owner.clone());
         let cached = Arc::new(Cached {
             steps: GuardedSteps {
                 steps: Vec::new(),
@@ -326,15 +327,23 @@ mod tests {
             candidates: 0,
         });
         let weak = Arc::downgrade(&cached);
-        memo.entries
-            .lock()
-            .expect("memo lock")
-            .insert(StateKey::default(), vec![(None, None, cached)]);
+        let payload = 64;
+        let admission = memo.entries.lock().expect("memo lock").insert(
+            StateKey::default(),
+            (vec![(None, None, cached)], payload),
+            payload,
+        );
+        assert!(matches!(
+            admission,
+            fsl_foundation::cache::Admission::Cached { .. }
+        ));
         assert!(weak.upgrade().is_some());
+        assert!(owner.live() >= payload);
         drop(memo);
         assert!(
             weak.upgrade().is_none(),
             "no stored expansion escapes the owner"
         );
+        assert_eq!(owner.live(), 0, "the memo's bytes return to the owner");
     }
 }
