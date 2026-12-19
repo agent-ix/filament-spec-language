@@ -787,6 +787,27 @@ fn orbit_representatives(
 /// Cached predicate readings keyed by binding index and canonical state bytes.
 type SampleTruths = Arc<Mutex<BTreeMap<(usize, Vec<u8>), Vec<PredicateReading>>>>;
 
+/// A cache hit needs no ordered work admission, but it still observes
+/// cancellation before returning the cached readings.
+#[implements("FR-191-AC-7", "FR-191-AC-8")]
+fn cached_predicate_readings(
+    cache: &SampleTruths,
+    key: &(usize, Vec<u8>),
+    cancel: &Cancel,
+) -> Result<Option<Vec<PredicateReading>>, SampleHalt> {
+    let cached = cache
+        .lock()
+        .expect("sample truth cache lock is not poisoned")
+        .get(key)
+        .cloned();
+    if cached.is_some() {
+        if let Some(cause) = super::cancelled(cancel) {
+            return Err(SampleHalt::Cancelled(cause));
+        }
+    }
+    Ok(cached)
+}
+
 /// A test's `over` binding, and the reference its predicates read.
 type Binding = (Option<ModelInstance>, Option<ObjectReference>);
 
@@ -1283,9 +1304,9 @@ struct Shared<'s, 'a, 'c> {
     /// grows with the states a run visits; no FR-191 budget bounds it, a known
     /// memory cost over a large reachable space.
     truths: BTreeMap<(usize, Vec<u8>), Vec<PredicateReading>>,
-    /// One sample cache for the run, shared by parallel model workers. The
-    /// ordered work admission is acquired before this lock, so a later ticket
-    /// cannot block the earlier ticket that may populate its cache entry.
+    /// One sample cache for the run, shared by parallel model workers. Cache
+    /// misses acquire ordered work admission before taking the lock again.
+    /// Reading an existing entry does not perform predicate evaluation.
     sample_truths: SampleTruths,
     cancel: &'s Cancel,
 }
@@ -1303,6 +1324,39 @@ struct ModelSampler<'s, 'a, 'c> {
 struct WorkerPool {
     senders: Vec<std::sync::mpsc::SyncSender<WorkerCommand>>,
     results: Vec<std::sync::mpsc::Receiver<WorkerResponse>>,
+}
+
+impl WorkerPool {
+    #[implements("FR-191-AC-6", "FR-191-AC-8")]
+    fn send_chunk(
+        &self,
+        test: &TestSubject,
+        seed: u64,
+        first: usize,
+        chunk: &[u64],
+        ordered: &filament_exact::WorkScopeBatch,
+    ) -> Vec<Option<filament_exact::WorkScopeTicket>> {
+        let mut tickets = Vec::with_capacity(chunk.len());
+        for (local, trace) in chunk.iter().copied().enumerate() {
+            let index = first + local;
+            let ticket = ordered.ticket(index);
+            let command = WorkerCommand::Sample {
+                index,
+                test: test.clone(),
+                seed,
+                trace,
+                admission: ticket.admission(),
+            };
+            if self.senders[local].send(command).is_err() {
+                drop(ticket);
+                // The failure belongs to this trace. Leave earlier tickets
+                // open until their results reach the ordered merger.
+                break;
+            }
+            tickets.push(Some(ticket));
+        }
+        tickets
+    }
 }
 
 enum WorkerCommand {
@@ -1512,30 +1566,36 @@ impl Shared<'_, '_, '_> {
         reads: &[(UndefinedLocus, &CheckedPredicate)],
     ) -> Result<Truths, SampleHalt> {
         let key = (binding, position.key().as_bytes().to_vec());
-        let over = self
-            .bindings
-            .get(binding)
-            .and_then(|(_, over)| over.as_ref());
-        let predicates: Vec<(&CheckedPredicate, Option<&ObjectReference>)> = reads
-            .iter()
-            .map(|(_, predicate)| (*predicate, over))
-            .collect();
-        let system = self.system;
-        let readings = system
-            .with_probability_admission(|| {
-                let mut cache = self
-                    .sample_truths
-                    .lock()
-                    .expect("sample truth cache lock is not poisoned");
-                if let Some(known) = cache.get(&key) {
-                    return Ok(known.clone());
-                }
-                let readings = system.state_predicates(position.state(), &predicates)?;
-                cache.insert(key, readings.clone());
-                Ok(readings)
-            })
-            .map_err(SampleHalt::Expansion)?
-            .map_err(SampleHalt::Expansion)?;
+        let readings = if let Some(known) =
+            cached_predicate_readings(&self.sample_truths, &key, self.cancel)?
+        {
+            known
+        } else {
+            let over = self
+                .bindings
+                .get(binding)
+                .and_then(|(_, over)| over.as_ref());
+            let predicates: Vec<(&CheckedPredicate, Option<&ObjectReference>)> = reads
+                .iter()
+                .map(|(_, predicate)| (*predicate, over))
+                .collect();
+            let system = self.system;
+            system
+                .with_probability_admission(|| {
+                    let mut cache = self
+                        .sample_truths
+                        .lock()
+                        .expect("sample truth cache lock is not poisoned");
+                    if let Some(known) = cache.get(&key) {
+                        return Ok(known.clone());
+                    }
+                    let readings = system.state_predicates(position.state(), &predicates)?;
+                    cache.insert(key, readings.clone());
+                    Ok(readings)
+                })
+                .map_err(SampleHalt::Expansion)?
+                .map_err(SampleHalt::Expansion)?
+        };
         let mut truths = Vec::with_capacity(readings.len());
         for ((locus, _), reading) in reads.iter().zip(readings) {
             match reading {
@@ -1970,7 +2030,7 @@ impl<'s, 'a, 'c> BehaviourSampler for ModelSampler<'s, 'a, 'c> {
         results
     }
 
-    #[implements("FR-191-AC-8")]
+    #[implements("FR-191-AC-6", "FR-191-AC-8")]
     fn sample_batch_with(
         &mut self,
         test: &TestSubject,
@@ -2043,31 +2103,8 @@ impl<'s, 'a, 'c> BehaviourSampler for ModelSampler<'s, 'a, 'c> {
                 return;
             }
             let first = chunk_index * worker_count;
-            let mut tickets = std::iter::repeat_with(|| None)
-                .take(chunk.len())
-                .collect::<Vec<_>>();
-            let mut sent = vec![false; chunk.len()];
-            let mut failed_send = None;
-            for (local, trace) in chunk.iter().copied().enumerate() {
-                let index = first + local;
-                let ticket = ordered.ticket(index);
-                let command = WorkerCommand::Sample {
-                    index,
-                    test: test.clone(),
-                    seed,
-                    trace,
-                    admission: ticket.admission(),
-                };
-                if pool.senders[local].send(command).is_err() {
-                    drop(ticket);
-                    failed_send = Some(local);
-                    ordered.cancel();
-                    break;
-                }
-                tickets[local] = Some(ticket);
-                sent[local] = true;
-            }
-            let sent_count = sent.iter().take_while(|sent| **sent).count();
+            let mut tickets = pool.send_chunk(test, seed, first, chunk, &ordered);
+            let sent_count = tickets.len();
             for local in 0..sent_count {
                 let index = first + local;
                 let response = match pool.results[local].recv() {
@@ -2077,7 +2114,7 @@ impl<'s, 'a, 'c> BehaviourSampler for ModelSampler<'s, 'a, 'c> {
                         for ticket in &mut tickets[local..] {
                             ticket.take();
                         }
-                        let _ = receive(traces[local], Err(broken()));
+                        let _ = receive(chunk[local], Err(broken()));
                         for results in &pool.results[local + 1..sent_count] {
                             if let Ok(response) = results.recv() {
                                 let _ = response.acknowledge.send(());
@@ -2092,7 +2129,7 @@ impl<'s, 'a, 'c> BehaviourSampler for ModelSampler<'s, 'a, 'c> {
                     for ticket in &mut tickets[local..] {
                         ticket.take();
                     }
-                    let _ = receive(traces[local], Err(broken()));
+                    let _ = receive(chunk[local], Err(broken()));
                     for results in &pool.results[local + 1..sent_count] {
                         if let Ok(response) = results.recv() {
                             let _ = response.acknowledge.send(());
@@ -2121,8 +2158,11 @@ impl<'s, 'a, 'c> BehaviourSampler for ModelSampler<'s, 'a, 'c> {
                     return;
                 }
             }
-            if let Some(failed_send) = failed_send {
-                let trace = chunk[failed_send];
+            if let Some(&trace) = chunk.get(sent_count) {
+                // All successfully dispatched traces have reached the merger.
+                // Report the disconnected worker only if the merger still
+                // needs its trace, then end admission for this batch.
+                ordered.cancel();
                 let _ = receive(trace, Err(broken()));
                 for ticket in &mut tickets {
                     ticket.take();
@@ -2677,5 +2717,67 @@ impl WitnessReader for ModelWitnessReader<'_, '_, '_> {
             steps,
             end,
         })))
+    }
+}
+
+#[cfg(test)]
+mod worker_pool_tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    #[trace("FR-191-AC-6", "FR-191-AC-8")]
+    #[test]
+    fn failed_send_preserves_the_earlier_in_flight_sample() {
+        let (first_sender, first_worker) = std::sync::mpsc::sync_channel(1);
+        let (failed_sender, failed_worker) = std::sync::mpsc::sync_channel(1);
+        drop(failed_worker);
+        let pool = WorkerPool {
+            senders: vec![first_sender, failed_sender],
+            results: Vec::new(),
+        };
+        let scope = filament_exact::WorkScope::new(
+            fsl_replay_base::limits::spine_limits::default_accounting(u64::MAX),
+        );
+        let ordered = scope.ordered_batch(2);
+        let test = TestSubject {
+            initial: 0,
+            binding: None,
+            reference: None,
+        };
+
+        let tickets = pool.send_chunk(&test, 7, 0, &[0, 1], &ordered);
+        assert_eq!(tickets.len(), 1, "the second worker has disconnected");
+        let WorkerCommand::Sample { admission, .. } = first_worker.recv().expect("sent sample");
+        assert!(
+            admission.try_enter().is_ok(),
+            "the earlier in-flight trace can still complete after the second worker disconnects"
+        );
+    }
+}
+
+#[cfg(test)]
+mod cache_tests {
+    use super::*;
+    use filament_exact::CancelCause;
+    use ix_trace_rs::trace;
+
+    #[trace("FR-191-AC-7", "FR-191-AC-8")]
+    #[test]
+    fn cached_predicate_read_observes_an_unpolled_cancellation() {
+        let key = (0, vec![1]);
+        let cache = Arc::new(Mutex::new(BTreeMap::from([(
+            key.clone(),
+            vec![PredicateReading::True],
+        )])));
+        for cause in [CancelCause::Requested, CancelCause::Deadline] {
+            let cancel = Cancel::new();
+            cancel.cancel(cause);
+            assert_eq!(cancel.tripped(), None, "the cause has not been polled");
+            assert!(matches!(
+                cached_predicate_readings(&cache, &key, &cancel),
+                Err(SampleHalt::Cancelled(observed)) if observed == cause
+            ));
+            assert_eq!(cancel.tripped(), Some(cause));
+        }
     }
 }

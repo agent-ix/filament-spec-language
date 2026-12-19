@@ -22,9 +22,7 @@ use fsl_replay_base::model_check::bound::verdict::{Decision, UndecidedCause};
 use fsl_replay_base::model_check::counterexample::{
     UndefinedEvaluation, UndefinedLocus, UndefinedSite,
 };
-use fsl_replay_base::statistical::claim::{
-    ClaimForm, Coverage, MeasureValue, StatisticalMethod,
-};
+use fsl_replay_base::statistical::claim::{ClaimForm, Coverage, MeasureValue, StatisticalMethod};
 use fsl_replay_base::statistical::verdict::{
     StatisticalConfidence, StatisticalVerdict, TestResult, WitnessValue,
 };
@@ -350,6 +348,135 @@ fn fixed(sample: Result<Sample, SampleHalt>) -> Fixed {
     Fixed {
         sample: Some(sample),
         calls: 0,
+    }
+}
+
+/// A bounded sampler that completes every batch in reverse trace order.
+struct ReversedBatch {
+    width: usize,
+    fail_trace: Option<u64>,
+    failed: bool,
+    sample: Sample,
+}
+
+impl BehaviourSampler for ReversedBatch {
+    type Walk = NoWalk;
+
+    fn sample_batch_width(&self) -> usize {
+        self.width
+    }
+
+    fn sample(&mut self, _test: &TestSubject, _seed: u64, trace: u64) -> Result<Drawn, SampleHalt> {
+        if self.fail_trace == Some(trace) {
+            self.failed = true;
+            return Err(SampleHalt::AutomatonStates { value: 1 });
+        }
+        Ok(Drawn {
+            sample: self.sample.clone(),
+            steps: Vec::new(),
+            end: None,
+        })
+    }
+
+    fn sample_batch(
+        &mut self,
+        test: &TestSubject,
+        seed: u64,
+        traces: &[u64],
+    ) -> Vec<(u64, Result<Drawn, SampleHalt>)> {
+        traces
+            .iter()
+            .rev()
+            .map(|&trace| (trace, self.sample(test, seed, trace)))
+            .collect()
+    }
+
+    fn walk(&mut self, _test: &TestSubject, _seed: u64, _trace: u64) -> NoWalk {
+        NoWalk
+    }
+}
+
+/// FR-191-AC-6: an error may finish before all earlier samples, but when
+/// those samples decide the result the later error is discarded.
+#[trace("FR-191-AC-6")]
+#[test]
+fn a_reversed_later_sample_error_is_discarded_after_the_decision() {
+    let claim = p95();
+    let tests = one_test();
+    let sampler = sampler_ref();
+    let limits = StatisticalLimits {
+        max_samples: 2_000,
+        max_draws: 2_000,
+        ..StatisticalLimits::default()
+    };
+    let reference = completed(run(
+        SampledRequest {
+            limits,
+            ..request(&claim, &tests, StatisticalMethod::Sprt, &sampler)
+        },
+        &mut fixed(Ok(Sample::Event(true))),
+    ));
+    let decision_draws = reference.basis.draws;
+    assert!(decision_draws > 0);
+    let width = usize::try_from(decision_draws + 1).expect("small deterministic batch");
+    let mut reversed = ReversedBatch {
+        width,
+        fail_trace: Some(decision_draws),
+        failed: false,
+        sample: Sample::Event(true),
+    };
+    let actual = completed(run(
+        SampledRequest {
+            workers: width,
+            limits,
+            ..request(&claim, &tests, StatisticalMethod::Sprt, &sampler)
+        },
+        &mut reversed,
+    ));
+    assert!(reversed.failed, "the speculative failure actually occurred");
+    assert_eq!(actual, reference);
+}
+
+/// FR-191-AC-6: witnesses belong to the committed trace prefix at each
+/// logical width, even when each batch completes in reverse order.
+#[trace("FR-191-AC-6")]
+#[test]
+fn reversed_batches_preserve_retained_witnesses_across_logical_widths() {
+    let claim = p95();
+    let tests = one_test();
+    let sampler = sampler_ref();
+    let limits = StatisticalLimits {
+        max_samples: 2_000,
+        max_draws: 2_000,
+        ..StatisticalLimits::default()
+    };
+    let make_request = |workers| SampledRequest {
+        workers,
+        limits,
+        max_witnesses: 3,
+        ..request(&claim, &tests, StatisticalMethod::Sprt, &sampler)
+    };
+    let mut serial = ReversedBatch {
+        width: 1,
+        fail_trace: None,
+        failed: false,
+        sample: Sample::Event(false),
+    };
+    let reference = completed(run(make_request(1), &mut serial));
+    assert!(!reference.witnesses.is_empty());
+    for width in [2, 4, 64] {
+        let mut reversed = ReversedBatch {
+            width,
+            fail_trace: None,
+            failed: false,
+            sample: Sample::Event(false),
+        };
+        let actual = completed(run(make_request(width), &mut reversed));
+        assert_eq!(actual, reference, "logical width={width}");
+        assert_eq!(
+            actual.witnesses, reference.witnesses,
+            "logical width={width}"
+        );
     }
 }
 
