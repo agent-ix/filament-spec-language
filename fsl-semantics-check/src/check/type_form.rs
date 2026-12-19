@@ -410,7 +410,7 @@ impl TypeFormError {
             }
             TypeFormFault::UnitIdentity(cause) => CheckCause::Identity(cause),
             TypeFormFault::Stopped(stop) => {
-                return super::stage_exec::stop_refusal(location, &stop, "type-form");
+                return super::stage_exec::stop_refusal(location, &stop);
             }
             TypeFormFault::Malformed
             | TypeFormFault::EmptyInterval
@@ -1297,9 +1297,26 @@ mod tests {
 
     const SPAN: fsl_foundation::Span = fsl_foundation::Span { start: 0, end: 0 };
 
-    struct OneUnit(UnitId);
+    /// Names one unit, `m`, built under roomy fixture bounds.
+    struct OneUnit {
+        unit: UnitId,
+        exec: crate::check::stage_exec::StageExec,
+    }
+
+    impl OneUnit {
+        fn new(unit: UnitId) -> Self {
+            Self {
+                unit,
+                exec: crate::check::stage_exec::StageExec::roomy(),
+            }
+        }
+    }
 
     impl TypeNames for OneUnit {
+        fn exact(&self) -> Exact<'_> {
+            Exact::new(self.exec.bounds(), self.exec.storage())
+        }
+
         fn named_types(&self, _name: &str) -> &[ValueType] {
             &[]
         }
@@ -1309,7 +1326,7 @@ mod tests {
         }
 
         fn unit_named(&self, name: &str) -> Option<UnitId> {
-            (name == "m").then(|| self.0.clone())
+            (name == "m").then(|| self.unit.clone())
         }
     }
 
@@ -1545,7 +1562,7 @@ mod tests {
             )
             .expect("a fixture node key is well formed"),
         );
-        let names = OneUnit(unit.clone());
+        let names = OneUnit::new(unit.clone());
         let int_form = |bounds: &[&str]| {
             TypeForm::builtin(BuiltinType::Int, SPAN)
                 .with_bounds(bounds.iter().map(|bound| (*bound).to_owned()).collect())
@@ -1629,7 +1646,7 @@ mod tests {
     )]
     #[test]
     fn carried_quantity_rejects_unbounded_or_invalid_carriers() {
-        let names = OneUnit(UnitId::declared(
+        let names = OneUnit::new(UnitId::declared(
             filament_exact::NodeKey::new(
                 "fixture",
                 vec![filament_exact::PathSegment::Text("unit".to_owned())],
@@ -1706,7 +1723,7 @@ mod tests {
             );
         }
 
-        let names = OneUnit(UnitId::declared(
+        let names = OneUnit::new(UnitId::declared(
             filament_exact::NodeKey::new(
                 "fixture",
                 vec![filament_exact::PathSegment::Text("unit".to_owned())],
@@ -1913,9 +1930,26 @@ mod stack_safe_type_form_carried_tests {
 
     const SPAN: fsl_foundation::Span = fsl_foundation::Span { start: 0, end: 0 };
 
-    struct OneUnit(UnitId);
+    /// Names one unit, `m`, built under roomy fixture bounds.
+    struct OneUnit {
+        unit: UnitId,
+        exec: crate::check::stage_exec::StageExec,
+    }
+
+    impl OneUnit {
+        fn new(unit: UnitId) -> Self {
+            Self {
+                unit,
+                exec: crate::check::stage_exec::StageExec::roomy(),
+            }
+        }
+    }
 
     impl TypeNames for OneUnit {
+        fn exact(&self) -> Exact<'_> {
+            Exact::new(self.exec.bounds(), self.exec.storage())
+        }
+
         fn named_types(&self, _name: &str) -> &[ValueType] {
             &[]
         }
@@ -1925,7 +1959,7 @@ mod stack_safe_type_form_carried_tests {
         }
 
         fn unit_named(&self, name: &str) -> Option<UnitId> {
-            (name == "m").then(|| self.0.clone())
+            (name == "m").then(|| self.unit.clone())
         }
     }
 
@@ -2036,7 +2070,7 @@ mod stack_safe_type_form_carried_tests {
     #[trace("TC-902", "FR-356-AC-11")]
     #[test]
     fn stack_safe_type_form_carried_matches_recursive() {
-        let names = OneUnit(metre());
+        let names = OneUnit::new(metre());
         let (mut accepted, mut refused) = (0, 0);
         for form in carriers() {
             let new = format!("{:?}", carried_quantity_type(metre(), &form));
@@ -2064,7 +2098,7 @@ mod stack_safe_type_form_carried_tests {
     #[test]
     fn stack_safe_type_form_carried_deep() {
         on_small_stack(|| {
-            let names = OneUnit(metre());
+            let names = OneUnit::new(metre());
             let quantity = TypeForm::builtin(BuiltinType::Quantity, SPAN).with_arguments(vec![
                 TypeForm::name("m", SPAN),
                 carrier(BuiltinType::Decimal, &["0", "1", "0", "4", "nearest-even"]),

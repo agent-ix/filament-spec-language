@@ -228,7 +228,9 @@ fn normalized(
             }
             let mut sum: BTreeMap<BaseRef, StorageBox<Integer>> = BTreeMap::new();
             for term in &form.terms {
-                let named: Vec<(BaseRef, StorageBox<Integer>)> = match by_name.get(term.name.name.as_str()) {
+                let named: Vec<(BaseRef, StorageBox<Integer>)> = match by_name
+                    .get(term.name.name.as_str())
+                {
                     Some(&named) => maps[named]
                         .iter()
                         .map(|(base, power)| (base.clone(), power.clone()))
@@ -369,7 +371,8 @@ impl Imported {
                     continue;
                 };
                 let node_owner = preimage.owner().clone();
-                let Some((root_scale, root_offset)) = package_unit_scale(unit, &model.units, exact)?
+                let Some((root_scale, root_offset)) =
+                    package_unit_scale(unit, &model.units, exact)?
                 else {
                     continue;
                 };
@@ -427,8 +430,10 @@ fn package_unit_preimage(
     if scalar_type_key(&unit.key, "unit").is_none() {
         return Ok(None);
     }
-    let (Some(scale), Some(offset)) = (rational(&unit.scale, exact)?, rational(&unit.offset, exact)?)
-    else {
+    let (Some(scale), Some(offset)) = (
+        rational(&unit.scale, exact)?,
+        rational(&unit.offset, exact)?,
+    ) else {
         return Ok(None);
     };
     let target = unit
@@ -542,7 +547,11 @@ impl<'a> Fold for DimensionWalk<'a, '_> {
             DimensionNode::Declared(dimension) => dimension,
             DimensionNode::Term(term) => {
                 let model = self.model;
-                model.dimensions.iter().find(|d| &d.key == term).ok_or(None)?
+                model
+                    .dimensions
+                    .iter()
+                    .find(|d| &d.key == term)
+                    .ok_or(None)?
             }
         };
         if self.visiting.contains(&dimension.key) {
@@ -586,7 +595,13 @@ impl<'a> Fold for DimensionWalk<'a, '_> {
         let preimage = admitted(if dimension.base {
             DimensionPreimage::new(owner, vec![dimension.name.clone()], terms, bounds, storage)
         } else {
-            DimensionPreimage::new_derived(owner, vec![dimension.name.clone()], terms, bounds, storage)
+            DimensionPreimage::new_derived(
+                owner,
+                vec![dimension.name.clone()],
+                terms,
+                bounds,
+                storage,
+            )
         })?
         .ok_or(None)?;
         let key = preimage.key(bounds, storage)?;
@@ -694,7 +709,8 @@ fn compose(
     let mut scale = exact.rational_one()?;
     let mut offset = exact.of_integer(&Integer::zero())?;
     for unit in chain.iter().rev() {
-        let (Some(Some(unit_scale)), Some(Some(unit_offset))) = (scales.get(*unit), offsets.get(*unit))
+        let (Some(Some(unit_scale)), Some(Some(unit_offset))) =
+            (scales.get(*unit), offsets.get(*unit))
         else {
             return Ok(None);
         };
@@ -1070,7 +1086,7 @@ impl Walk<'_> {
                                 key: Some(dimension.key.clone()),
                             }),
                             self.retained_dimension(&target_dimension),
-],
+                        ],
                         self.unit_spans[unit],
                     ));
                 }
@@ -1214,10 +1230,12 @@ impl Walk<'_> {
                                 name: self.unit_names[unit].to_owned(),
                                 key: None,
                             }),
-                            Ok(TopologyRetained::TargetName(self.unit_names[target].to_owned())),
+                            Ok(TopologyRetained::TargetName(
+                                self.unit_names[target].to_owned(),
+                            )),
                             self.retained_dimension(&self.unit_dimension[unit]),
                             self.retained_dimension(&self.unit_dimension[target]),
-],
+                        ],
                         self.unit_spans[unit],
                     ));
                 }
@@ -1239,7 +1257,7 @@ impl Walk<'_> {
                             )),
                             self.retained_dimension(&self.unit_dimension[unit]),
                             self.retained_dimension(&target_dimension),
-],
+                        ],
                         self.unit_spans[unit],
                     ));
                 }
@@ -1513,8 +1531,14 @@ pub(super) fn assemble(
 
     // Unit-graph topology (FR-091-AC-35): FR-142's turn list, the first
     // defect of the first node that has one, and no other.
-    let maps = normalized(dimensions, &dimension_index, imported, &dimension_edges, exact)
-        .map_err(stopped)?;
+    let maps = normalized(
+        dimensions,
+        &dimension_index,
+        imported,
+        &dimension_edges,
+        exact,
+    )
+    .map_err(stopped)?;
     let document = |kind: QuantityKind, name: &str| {
         owners
             .get(&quantity_origin(kind, name))
@@ -1678,8 +1702,8 @@ pub(super) fn assemble(
             // `to_scale × value + to_offset` after this unit's own edge.
             let compose = |to_scale: &Rational, to_offset: &Rational| {
                 let scale = exact.rational_mul(to_scale, &scales[index])?;
-                let offset =
-                    exact.rational_add(&exact.rational_mul(to_scale, &offsets[index])?, to_offset)?;
+                let offset = exact
+                    .rational_add(&exact.rational_mul(to_scale, &offsets[index])?, to_offset)?;
                 Ok::<_, Stop>((exact.retain(scale)?, exact.retain(offset)?))
             };
             // `root = s_t × (s × v + o) + o_t` along the target's edge.
@@ -1817,6 +1841,7 @@ pub(super) fn assemble(
 mod stack_safe_tests {
     use super::*;
     use crate::check::lowering::AdmittedModel;
+    use crate::check::stage_exec::StageExec;
     use crate::model::accounting::ModelNormalizationLimits;
     use crate::model::domain_package::DomainPackage;
     use crate::model::normalize::{normalize, NormalizeOutcome};
@@ -1826,16 +1851,19 @@ mod stack_safe_tests {
 
     /// The admitted model of an empty package, with `dimensions` as its
     /// package dimensions.
-    fn model_with(dimensions: Vec<PackageDimensionRecord>) -> AdmittedModel {
+    fn model_with(dimensions: Vec<PackageDimensionRecord>, exact: Exact<'_>) -> AdmittedModel {
         let package = DomainPackage::new(
             DomainPackageRef {
                 identity: "test/orders".to_owned(),
             },
             vec![],
         );
-        let NormalizeOutcome::Completed(view) =
-            normalize(&package, ModelNormalizationLimits::UNLIMITED)
-        else {
+        let NormalizeOutcome::Completed(view) = normalize(
+            &package,
+            ModelNormalizationLimits::UNLIMITED,
+            exact.bounds(),
+            exact.storage(),
+        ) else {
             panic!("the empty package normalizes");
         };
         let mut model = AdmittedModel::new(&package, &view).expect("the view is the package's own");
@@ -1847,54 +1875,80 @@ mod stack_safe_tests {
         DeclarationKey::fixture(format!("dimension/D{index}"))
     }
 
-    fn record(index: usize, terms: &[(usize, i64)]) -> PackageDimensionRecord {
+    fn record(index: usize, terms: &[(usize, i64)], exact: Exact<'_>) -> PackageDimensionRecord {
         PackageDimensionRecord {
             key: key(index),
             name: format!("D{index}"),
             base: terms.is_empty(),
             terms: terms
                 .iter()
-                .map(|&(term, exponent)| (key(term), Integer::from(exponent)))
+                .map(|&(term, exponent)| {
+                    let exponent = exact
+                        .retain(Integer::from(exponent))
+                        .expect("within the fixture limits");
+                    (key(term), exponent)
+                })
                 .collect(),
         }
     }
 
+    /// The recursive body [`package_dimension`]'s walk replaced.
     fn package_dimension_recursive(
         model: &AdmittedModel,
         dimension: &PackageDimensionRecord,
         visiting: &mut Vec<DeclarationKey>,
-    ) -> Option<(NodeKey, BTreeMap<NodeKey, Integer>, DimensionPreimage)> {
+        exact: Exact<'_>,
+    ) -> Result<Option<PackageDimension>, Stop> {
         if visiting.contains(&dimension.key) {
-            return None;
+            return Ok(None);
         }
         visiting.push(dimension.key.clone());
         let owner = NodeOwner::Model(ModelSubject {
             identity: model.selection().identity.clone(),
             node: dimension.key.node.clone(),
         });
-        let mut map: BTreeMap<NodeKey, Integer> = BTreeMap::new();
+        let mut map: BTreeMap<NodeKey, StorageBox<Integer>> = BTreeMap::new();
         for (term, exponent) in &dimension.terms {
-            let named = model.dimensions.iter().find(|d| &d.key == term)?;
-            let (_, term_map, _) = package_dimension_recursive(model, named, visiting)?;
+            let Some(named) = model.dimensions.iter().find(|d| &d.key == term) else {
+                return Ok(None);
+            };
+            let Some((_, term_map, _)) =
+                package_dimension_recursive(model, named, visiting, exact)?
+            else {
+                return Ok(None);
+            };
             for (base, power) in term_map {
-                let entry = map.entry(base).or_insert_with(Integer::zero);
-                *entry = entry.add(&power.mul(exponent));
+                let added = exact.mul(&power, exponent)?;
+                let total = match map.get(&base) {
+                    Some(entry) => exact.add(entry, &added)?,
+                    None => added,
+                };
+                map.insert(base, exact.retain(total)?);
             }
         }
         visiting.pop();
         map.retain(|_, exponent| !exponent.is_zero());
-        let terms: Vec<(NodeKey, Integer)> = map.clone().into_iter().collect();
-        let preimage = if dimension.base {
-            DimensionPreimage::new(owner, vec![dimension.name.clone()], terms)
+        let terms = exponent_terms(&map, exact)?;
+        let (bounds, storage) = (exact.bounds(), exact.storage());
+        let Some(preimage) = admitted(if dimension.base {
+            DimensionPreimage::new(owner, vec![dimension.name.clone()], terms, bounds, storage)
         } else {
-            DimensionPreimage::new_derived(owner, vec![dimension.name.clone()], terms)
-        }
-        .ok()?;
-        let key = preimage.key().ok()?;
+            DimensionPreimage::new_derived(
+                owner,
+                vec![dimension.name.clone()],
+                terms,
+                bounds,
+                storage,
+            )
+        })?
+        else {
+            return Ok(None);
+        };
+        let key = preimage.key(bounds, storage)?;
         if dimension.base {
-            map.insert(key.clone(), Integer::one());
+            map.insert(key.clone(), exact.retain(Integer::one())?);
         }
-        Some((key, map, preimage))
+        Ok(Some((key, map, preimage)))
     }
 
     /// Every choice of terms for one dimension among `D0..D2` and one name
@@ -1920,17 +1974,29 @@ mod stack_safe_tests {
     #[trace("FR-356-AC-11")]
     #[test]
     fn stack_safe_package_dimension_matches_recursive() {
+        let exec = StageExec::roomy();
+        let exact = Exact::new(exec.bounds(), exec.storage());
         let choices = term_choices();
         let mut compared = 0_usize;
         let mut absent = 0_usize;
         for a in &choices {
             for b in &choices {
                 for c in &choices {
-                    let model = model_with(vec![record(0, a), record(1, b), record(2, c)]);
+                    let model = model_with(
+                        vec![
+                            record(0, a, exact),
+                            record(1, b, exact),
+                            record(2, c, exact),
+                        ],
+                        exact,
+                    );
                     for dimension in &model.dimensions {
                         let (mut left, mut right) = (vec![], vec![]);
-                        let walked = package_dimension(&model, dimension, &mut left);
-                        let recursed = package_dimension_recursive(&model, dimension, &mut right);
+                        let walked = package_dimension(&model, dimension, &mut left, exact)
+                            .expect("within the fixture limits");
+                        let recursed =
+                            package_dimension_recursive(&model, dimension, &mut right, exact)
+                                .expect("within the fixture limits");
                         assert_eq!(walked, recursed, "{a:?} {b:?} {c:?} at {}", dimension.name);
                         assert_eq!(left, right, "{a:?} {b:?} {c:?} at {}", dimension.name);
                         compared += 1;
@@ -1953,14 +2019,19 @@ mod stack_safe_tests {
     fn stack_safe_package_dimension_deep() {
         const DEPTH: usize = 10_000;
         on_small_stack(|| {
-            let mut records: Vec<_> = (0..DEPTH).map(|i| record(i, &[(i + 1, 1)])).collect();
-            records.push(record(DEPTH, &[]));
-            let model = model_with(records);
+            let exec = StageExec::roomy();
+            let exact = Exact::new(exec.bounds(), exec.storage());
+            let mut records: Vec<_> = (0..DEPTH)
+                .map(|i| record(i, &[(i + 1, 1)], exact))
+                .collect();
+            records.push(record(DEPTH, &[], exact));
+            let model = model_with(records, exact);
             let mut visiting = Vec::new();
-            let (_, map, _) = package_dimension(&model, &model.dimensions[0], &mut visiting)
+            let (_, map, _) = package_dimension(&model, &model.dimensions[0], &mut visiting, exact)
+                .expect("within the fixture limits")
                 .expect("the chain reaches its base");
             assert_eq!(map.len(), 1);
-            assert!(map.values().all(|exponent| *exponent == Integer::one()));
+            assert!(map.values().all(|exponent| **exponent == Integer::one()));
             assert!(visiting.is_empty());
         });
     }

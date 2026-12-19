@@ -2,77 +2,88 @@
 //! Prefix-sum interval helpers for the definedness walk (FR-046).
 
 use super::*;
+use filament_exact::{Decimal, DivisionProfile};
 
 #[implements("FR-046-AC-5")]
 pub(super) fn rational_sum_prefixes(
     summand: &RationalDomain,
     result: &RationalDomain,
     size: &Interval,
-) -> Option<Interval> {
+    exact: Exact<'_>,
+) -> Result<Option<Interval>, Stop> {
     let maximum = match &size.upper {
         End::Finite(maximum) => maximum,
-        End::PositiveInfinity | End::NegativeInfinity => return None,
+        End::PositiveInfinity | End::NegativeInfinity => return Ok(None),
     };
     let minimum = match &size.lower {
         End::Finite(minimum) => minimum,
-        End::PositiveInfinity | End::NegativeInfinity => return None,
+        End::PositiveInfinity | End::NegativeInfinity => return Ok(None),
     };
+    let zero_admitted = || exact.contains_rational(result, &exact.of_integer(&Integer::zero())?);
     if maximum.is_zero() {
-        let zero = Rational::from_integer(Integer::zero());
-        return result
-            .contains(&zero)
-            .then(|| Interval::point(&Integer::zero()));
+        return if zero_admitted()? {
+            Interval::point(&Integer::zero(), &exact).map(Some)
+        } else {
+            Ok(None)
+        };
     }
-    if maximum == &Integer::one() {
-        let empty_prefix_is_admitted =
-            minimum > &Integer::zero() || result.contains(&Rational::from_integer(Integer::zero()));
-        return (empty_prefix_is_admitted && result.contains_domain(summand))
-            .then(|| Interval::of_domain(summand.numerator()));
+    if *maximum == Integer::one() {
+        let empty_prefix_is_admitted = *minimum > Integer::zero() || zero_admitted()?;
+        return if empty_prefix_is_admitted && result.contains_domain(summand) {
+            Interval::of_domain(summand.numerator(), exact).map(Some)
+        } else {
+            Ok(None)
+        };
     }
     // A prefix of k fractions whose denominators are at most D has an
     // unreduced common denominator at most D^k. Its numerator over that
     // denominator is at most k * A * D^(k-1), where A bounds the absolute
     // summand numerator. Reducing the rational can only shrink both bounds.
     let denominator = summand.denominator().upper();
-    if denominator < &Integer::one() || result.denominator().lower() > &Integer::one() {
-        return None;
+    if *denominator < Integer::one() || *result.denominator().lower() > Integer::one() {
+        return Ok(None);
     }
-    let empty_prefix_is_admitted =
-        minimum > &Integer::zero() || result.contains(&Rational::from_integer(Integer::zero()));
-    let numerator_magnitude = summand
-        .numerator()
-        .lower()
-        .abs()
-        .max(summand.numerator().upper().abs());
-    let numerator_factor = numerator_magnitude.mul(maximum);
+    let empty_prefix_is_admitted = *minimum > Integer::zero() || zero_admitted()?;
+    let (lowest, highest) = (
+        exact.abs(summand.numerator().lower())?,
+        exact.abs(summand.numerator().upper())?,
+    );
+    let numerator_factor = exact.mul(exact.max(&lowest, &highest)?, maximum)?;
     let numerator_power = if numerator_factor.is_zero() {
         Some(Integer::one())
     } else {
-        let allowed_magnitude = if summand.numerator().lower() >= &Integer::zero() {
-            result.numerator().upper().clone()
-        } else if summand.numerator().upper() <= &Integer::zero() {
-            result.numerator().lower().abs()
+        let allowed_magnitude = if *summand.numerator().lower() >= Integer::zero() {
+            exact.copy(result.numerator().upper())?
+        } else if *summand.numerator().upper() <= Integer::zero() {
+            exact.abs(result.numerator().lower())?
         } else {
-            result
-                .numerator()
-                .lower()
-                .abs()
-                .min(result.numerator().upper().abs())
+            exact.min_copy(
+                &exact.abs(result.numerator().lower())?,
+                &exact.abs(result.numerator().upper())?,
+            )?
         };
-        let denominator_power_limit = allowed_magnitude
-            .div_rem_truncating(NonZeroInteger::try_from(&numerator_factor).ok()?)
-            .0;
+        let denominator_power_limit = exact.quotient(
+            DivisionProfile::Truncating,
+            &allowed_magnitude,
+            &numerator_factor,
+        )?;
         bounded_power(
             denominator,
-            &maximum.sub(&Integer::one()),
+            &exact.sub(maximum, &Integer::one())?,
             &denominator_power_limit,
-        )
+            exact,
+        )?
     };
-    let product_bound = bounded_power(denominator, maximum, result.denominator().upper())
-        .zip(numerator_power)
-        .map(|(denominator_power, numerator_power)| {
-            (denominator_power, numerator_factor.mul(&numerator_power))
-        });
+    let product_bound = match (
+        bounded_power(denominator, maximum, result.denominator().upper(), exact)?,
+        numerator_power,
+    ) {
+        (Some(denominator_power), Some(numerator_power)) => Some((
+            denominator_power,
+            exact.mul(&numerator_factor, &numerator_power)?,
+        )),
+        _ => None,
+    };
     // The product bound is only sufficient. When it fails, fall back to the
     // least common multiple of the denominator range: every admitted
     // denominator divides it, so it is also a common denominator, and every
@@ -81,102 +92,114 @@ pub(super) fn rational_sum_prefixes(
     let (denominator_power, maximum_numerator) = match product_bound {
         Some(bound) => bound,
         None => {
-            let common = range_lcm(
-                summand.denominator().lower(),
-                denominator,
-                result.denominator().upper(),
-            )?;
-            let scaled = common
-                .div_rem_truncating(NonZeroInteger::try_from(summand.denominator().lower()).ok()?)
-                .0;
-            (common, numerator_factor.mul(&scaled))
+            let smallest = summand.denominator().lower();
+            let Some(common) =
+                range_lcm(smallest, denominator, result.denominator().upper(), exact)?
+            else {
+                return Ok(None);
+            };
+            if smallest.is_zero() {
+                return Ok(None);
+            }
+            let scaled = exact.quotient(DivisionProfile::Truncating, &common, smallest)?;
+            let maximum_numerator = exact.mul(&numerator_factor, &scaled)?;
+            (common, maximum_numerator)
         }
     };
-    let possible = if summand.numerator().lower() >= &Integer::zero() {
+    let possible = if *summand.numerator().lower() >= Integer::zero() {
         Interval {
             lower: End::Finite(Integer::zero()),
             upper: End::Finite(maximum_numerator),
         }
-    } else if summand.numerator().upper() <= &Integer::zero() {
+    } else if *summand.numerator().upper() <= Integer::zero() {
         Interval {
-            lower: End::Finite(maximum_numerator.neg()),
+            lower: End::Finite(exact.neg(&maximum_numerator)?),
             upper: End::Finite(Integer::zero()),
         }
     } else {
         Interval {
-            lower: End::Finite(maximum_numerator.neg()),
+            lower: End::Finite(exact.neg(&maximum_numerator)?),
             upper: End::Finite(maximum_numerator),
         }
     };
-    let required_numerator = Interval::of_domain(result.numerator());
-    (empty_prefix_is_admitted
+    let required_numerator = Interval::of_domain(result.numerator(), exact)?;
+    Ok((empty_prefix_is_admitted
         && denominator_power >= Integer::one()
         && possible.within(&required_numerator))
-    .then_some(possible)
+    .then_some(possible))
 }
 
 #[implements("FR-046-AC-5")]
 /// The least common multiple of every integer in `[lower, upper]`, or `None`
 /// once it exceeds `limit`.
-fn range_lcm(lower: &Integer, upper: &Integer, limit: &Integer) -> Option<Integer> {
+fn range_lcm(
+    lower: &Integer,
+    upper: &Integer,
+    limit: &Integer,
+    exact: Exact<'_>,
+) -> Result<Option<Integer>, Stop> {
     let mut common = Integer::one();
-    let mut next = lower.clone();
-    while &next <= upper {
-        let divisor = gcd(&common, &next)?;
-        common = common
-            .div_rem_truncating(NonZeroInteger::try_from(&divisor).ok()?)
-            .0
-            .mul(&next);
-        if &common > limit {
-            return None;
+    let mut next = exact.copy(lower)?;
+    while next <= *upper {
+        let divisor = gcd(&common, &next, exact)?;
+        if divisor.is_zero() {
+            return Ok(None);
         }
-        next = next.add(&Integer::one());
+        common = exact.mul(
+            &exact.quotient(DivisionProfile::Truncating, &common, &divisor)?,
+            &next,
+        )?;
+        if common > *limit {
+            return Ok(None);
+        }
+        next = exact.add(&next, &Integer::one())?;
     }
-    Some(common)
+    Ok(Some(common))
 }
 
-fn gcd(left: &Integer, right: &Integer) -> Option<Integer> {
-    let mut left = left.clone();
-    let mut right = right.clone();
+fn gcd(left: &Integer, right: &Integer, exact: Exact<'_>) -> Result<Integer, Stop> {
+    let mut left = exact.copy(left)?;
+    let mut right = exact.copy(right)?;
     while !right.is_zero() {
-        let remainder = left
-            .div_rem_truncating(NonZeroInteger::try_from(&right).ok()?)
-            .1;
+        let remainder = exact.remainder(DivisionProfile::Truncating, &left, &right)?;
         left = right;
         right = remainder;
     }
-    Some(left)
+    Ok(left)
 }
 
 /// Compute `base^exponent` only while it stays within `limit`. Exponentiation
 /// by squaring keeps large authored cardinalities from turning into linear
 /// work during a proof.
-fn bounded_power(base: &Integer, exponent: &Integer, limit: &Integer) -> Option<Integer> {
+fn bounded_power(
+    base: &Integer,
+    exponent: &Integer,
+    limit: &Integer,
+    exact: Exact<'_>,
+) -> Result<Option<Integer>, Stop> {
     let two = Integer::from(2_u64);
-    let divisor = NonZeroInteger::try_from(&two).ok()?;
-    let mut exponent = exponent.clone();
-    let mut base = base.clone();
+    let mut exponent = exact.copy(exponent)?;
+    let mut base = exact.copy(base)?;
     let mut result = Integer::one();
-    if &result > limit || &base > limit {
-        return None;
+    if result > *limit || base > *limit {
+        return Ok(None);
     }
     while !exponent.is_zero() {
-        let (half, remainder) = exponent.div_rem_truncating(divisor);
-        if !remainder.is_zero() {
-            result = result.mul(&base);
-            if &result > limit {
-                return None;
+        if !exponent.is_even() {
+            result = exact.mul(&result, &base)?;
+            if result > *limit {
+                return Ok(None);
             }
         }
-        exponent = half;
+        exponent = exact.quotient(DivisionProfile::Truncating, &exponent, &two)?;
         if !exponent.is_zero() {
-            base = base.mul(&base);
-            if &base > limit {
-                return None;
+            base = exact.mul(&base, &base)?;
+            if base > *limit {
+                return Ok(None);
             }
         }
     }
-    Some(result)
+    Ok(Some(result))
 }
 
 #[implements("FR-046-AC-5")]
@@ -184,101 +207,120 @@ pub(super) fn decimal_sum_prefixes(
     summand: &DecimalType,
     result: &DecimalType,
     size: &Interval,
-) -> Option<Interval> {
+    exact: Exact<'_>,
+) -> Result<Option<Interval>, Stop> {
     let maximum = match &size.upper {
         End::Finite(maximum) => maximum,
-        End::PositiveInfinity | End::NegativeInfinity => return None,
+        End::PositiveInfinity | End::NegativeInfinity => return Ok(None),
     };
     let minimum = match &size.lower {
         End::Finite(minimum) => minimum,
-        End::PositiveInfinity | End::NegativeInfinity => return None,
+        End::PositiveInfinity | End::NegativeInfinity => return Ok(None),
+    };
+    let zero_admitted = |scale: u32| {
+        let zero =
+            Decimal::from_coefficient(Integer::zero(), scale, exact.bounds(), exact.storage())?;
+        result.try_contains(&zero, exact.bounds(), exact.storage())
     };
     if maximum.is_zero() {
-        let zero = filament_exact::Decimal::new(Integer::zero(), result.min_scale());
-        return result
-            .contains(&zero)
-            .then(|| Interval::point(&Integer::zero()));
+        return if zero_admitted(result.min_scale())? {
+            Interval::point(&Integer::zero(), &exact).map(Some)
+        } else {
+            Ok(None)
+        };
     }
-    if maximum == &Integer::one() && same_decimal_type(summand, result) {
-        let zero = filament_exact::Decimal::new(Integer::zero(), result.min_scale());
-        let empty_prefix_is_admitted = minimum > &Integer::zero() || result.contains(&zero);
-        return empty_prefix_is_admitted.then(|| Interval {
-            lower: End::Finite(summand.lower().clone()),
-            upper: End::Finite(summand.upper().clone()),
-        });
+    if *maximum == Integer::one() && same_decimal_type(summand, result) {
+        let empty_prefix_is_admitted =
+            *minimum > Integer::zero() || zero_admitted(result.min_scale())?;
+        return if empty_prefix_is_admitted {
+            Ok(Some(Interval {
+                lower: End::Finite(exact.copy(summand.lower())?),
+                upper: End::Finite(exact.copy(summand.upper())?),
+            }))
+        } else {
+            Ok(None)
+        };
     }
     let scale = summand.max_scale().max(result.min_scale());
     if scale > result.max_scale() {
-        return None;
+        return Ok(None);
     }
     // Put each possible summand representation on one exact decimal grid.
     // The selected grid is at least the summand's maximum scale, so every
     // lift is integral and addition stays exact.
     let mut coefficient_lower: Option<Integer> = None;
     let mut coefficient_upper: Option<Integer> = None;
-    let coefficient_limit = result.lower().abs().max(result.upper().abs());
+    let (lowest, highest) = (exact.abs(result.lower())?, exact.abs(result.upper())?);
+    let coefficient_limit = exact.max(&lowest, &highest)?;
     for coefficient in [summand.lower(), summand.upper()] {
         for source_scale in [summand.min_scale(), summand.max_scale()] {
-            let lifted = bounded_decimal_scale(
+            let Some(lifted) = bounded_decimal_scale(
                 coefficient,
                 u64::from(scale - source_scale),
-                &coefficient_limit,
-            )?;
-            coefficient_lower = Some(
-                coefficient_lower
-                    .map_or_else(|| lifted.clone(), |current| current.min(lifted.clone())),
-            );
-            coefficient_upper = Some(
-                coefficient_upper
-                    .map_or_else(|| lifted.clone(), |current| current.max(lifted.clone())),
-            );
+                coefficient_limit,
+                exact,
+            )?
+            else {
+                return Ok(None);
+            };
+            coefficient_lower = Some(match coefficient_lower.take() {
+                Some(current) if current <= lifted => current,
+                _ => exact.copy(&lifted)?,
+            });
+            coefficient_upper = Some(match coefficient_upper.take() {
+                Some(current) if current >= lifted => current,
+                _ => lifted,
+            });
         }
     }
-    let coefficients = Interval {
-        lower: End::Finite(coefficient_lower?),
-        upper: End::Finite(coefficient_upper?),
+    let (Some(coefficient_lower), Some(coefficient_upper)) = (coefficient_lower, coefficient_upper)
+    else {
+        return Ok(None);
     };
-    let possible = prefix_sums(&coefficients, size);
+    let coefficients = Interval {
+        lower: End::Finite(coefficient_lower),
+        upper: End::Finite(coefficient_upper),
+    };
+    let possible = prefix_sums(&coefficients, size, exact)?;
     // Normalization may remove trailing zeroes before the target's minimum
     // scale is applied. Every normalized coefficient is still between one
     // (or negative one) and the original grid coefficient's magnitude.
+    let normalized = fixed_decimal_coefficient_magnitude(summand, maximum, exact)?;
+    let one = Integer::one();
     let required = Interval {
         lower: End::Finite(match &possible.lower {
-            End::Finite(value) if value < &Integer::zero() => {
-                let normalized = fixed_decimal_coefficient_magnitude(summand, maximum)
-                    .map_or_else(Integer::one, |value| value.neg());
-                value.min(&normalized).clone()
+            End::Finite(value) if *value < Integer::zero() => {
+                let normalized = match &normalized {
+                    Some(magnitude) => exact.neg(magnitude)?,
+                    None => Integer::one(),
+                };
+                exact.min_copy(value, &normalized)?
             }
             End::Finite(value) if value.is_zero() => Integer::zero(),
-            End::Finite(value) => {
-                let normalized = fixed_decimal_coefficient_magnitude(summand, maximum)
-                    .unwrap_or_else(Integer::one);
-                value.min(&normalized).clone()
-            }
-            _ => return None,
+            End::Finite(value) => exact.min_copy(value, normalized.as_ref().unwrap_or(&one))?,
+            _ => return Ok(None),
         }),
         upper: End::Finite(match &possible.upper {
-            End::Finite(value) if value > &Integer::zero() => {
-                let normalized = fixed_decimal_coefficient_magnitude(summand, maximum)
-                    .unwrap_or_else(Integer::one);
-                value.max(&normalized).clone()
+            End::Finite(value) if *value > Integer::zero() => {
+                exact.max_copy(value, normalized.as_ref().unwrap_or(&one))?
             }
             End::Finite(value) if value.is_zero() => Integer::zero(),
             End::Finite(value) => {
-                let normalized = fixed_decimal_coefficient_magnitude(summand, maximum)
-                    .map_or_else(|| Integer::from(-1_i64), |value| value.neg());
-                value.max(&normalized).clone()
+                let normalized = match &normalized {
+                    Some(magnitude) => exact.neg(magnitude)?,
+                    None => Integer::from(-1_i64),
+                };
+                exact.max_copy(value, &normalized)?
             }
-            _ => return None,
+            _ => return Ok(None),
         }),
     };
     let target_coefficients = Interval {
-        lower: End::Finite(result.lower().clone()),
-        upper: End::Finite(result.upper().clone()),
+        lower: End::Finite(exact.copy(result.lower())?),
+        upper: End::Finite(exact.copy(result.upper())?),
     };
-    let zero_value = filament_exact::Decimal::new(Integer::zero(), scale);
-    let empty_prefix_is_admitted = minimum > &Integer::zero() || result.contains(&zero_value);
-    (empty_prefix_is_admitted && required.within(&target_coefficients)).then_some(possible)
+    let empty_prefix_is_admitted = *minimum > Integer::zero() || zero_admitted(scale)?;
+    Ok((empty_prefix_is_admitted && required.within(&target_coefficients)).then_some(possible))
 }
 
 /// Align one coefficient without materializing a power larger than the
@@ -287,20 +329,30 @@ fn bounded_decimal_scale(
     coefficient: &Integer,
     shift: u64,
     result_magnitude: &Integer,
-) -> Option<Integer> {
+    exact: Exact<'_>,
+) -> Result<Option<Integer>, Stop> {
     if coefficient.is_zero() {
-        return Some(Integer::zero());
+        return Ok(Some(Integer::zero()));
     }
-    let magnitude = coefficient.abs();
-    if compare_shifted(&magnitude, shift, result_magnitude).is_gt() {
-        return None;
+    let magnitude = exact.abs(coefficient)?;
+    if compare_shifted(
+        &magnitude,
+        shift,
+        result_magnitude,
+        exact.bounds(),
+        exact.storage(),
+    )?
+    .is_gt()
+    {
+        return Ok(None);
     }
-    let scaled = magnitude.mul(&Integer::power_of_ten(shift));
-    Some(if coefficient.is_negative() {
-        scaled.neg()
+    let power = Integer::power_of_ten(shift, exact.bounds(), exact.storage())?;
+    let scaled = exact.mul(&magnitude, &power)?;
+    Ok(Some(if coefficient.is_negative() {
+        exact.neg(&scaled)?
     } else {
         scaled
-    })
+    }))
 }
 
 /// For a singleton coefficient and fewer than five summands, every exact
@@ -310,25 +362,23 @@ fn bounded_decimal_scale(
 fn fixed_decimal_coefficient_magnitude(
     summand: &DecimalType,
     maximum: &Integer,
-) -> Option<Integer> {
+    exact: Exact<'_>,
+) -> Result<Option<Integer>, Stop> {
     if summand.lower() != summand.upper()
         || summand.lower().is_zero()
-        || maximum >= &Integer::from(5_u64)
+        || *maximum >= Integer::from(5_u64)
     {
-        return None;
+        return Ok(None);
     }
     let ten = Integer::from(10_u64);
     let five = Integer::from(5_u64);
-    let ten = NonZeroInteger::try_from(&ten).ok()?;
-    let five = NonZeroInteger::try_from(&five).ok()?;
-    let mut magnitude = summand.lower().abs();
-    loop {
-        let (quotient, remainder) = magnitude.div_rem_truncating(ten);
-        if !remainder.is_zero() {
-            break;
-        }
-        magnitude = quotient;
+    let mut magnitude = exact.abs(summand.lower())?;
+    while exact
+        .remainder(DivisionProfile::Truncating, &magnitude, &ten)?
+        .is_zero()
+    {
+        magnitude = exact.quotient(DivisionProfile::Truncating, &magnitude, &ten)?;
     }
-    let (_, remainder) = magnitude.div_rem_truncating(five);
-    (!remainder.is_zero()).then_some(magnitude)
+    let remainder = exact.remainder(DivisionProfile::Truncating, &magnitude, &five)?;
+    Ok((!remainder.is_zero()).then_some(magnitude))
 }

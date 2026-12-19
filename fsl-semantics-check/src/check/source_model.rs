@@ -935,16 +935,26 @@ impl SourceRowParameter {
     /// A parameter of the declared type `declared`, held as S3 holds a source
     /// member: one outer collection is the multiplicity, and a reference
     /// element names its object type.
-    #[must_use]
+    ///
+    /// # Errors
+    ///
+    /// The stop of copying the declared type under `bounds` and `storage`.
     #[implements("FR-740-AC-6")]
-    pub fn declared(name: String, optional: bool, declared: &filament_exact::ValueType) -> Self {
-        let (value_type, multiplicity) = source_member_type(declared);
-        Self {
+    pub fn declared(
+        name: String,
+        optional: bool,
+        declared: &filament_exact::ValueType,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, filament_exact::Stop> {
+        let (value_type, multiplicity) =
+            source_member_type(declared, super::exact_ops::Exact::new(bounds, storage))?;
+        Ok(Self {
             name,
             optional,
             multiplicity,
             value_type,
-        }
+        })
     }
 }
 
@@ -966,19 +976,25 @@ impl SourceRowField {
     /// A field of the declared type `declared`, held as S3 holds a source
     /// member: one outer collection is the multiplicity, and a reference
     /// element names its object type.
-    #[must_use]
+    ///
+    /// # Errors
+    ///
+    /// The stop of copying the declared type under `bounds` and `storage`.
     pub fn declared(
         name: String,
         presence: Presence,
         declared: &filament_exact::ValueType,
-    ) -> Self {
-        let (value_type, multiplicity) = source_member_type(declared);
-        Self {
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, filament_exact::Stop> {
+        let (value_type, multiplicity) =
+            source_member_type(declared, super::exact_ops::Exact::new(bounds, storage))?;
+        Ok(Self {
             name,
             presence,
             multiplicity,
             value_type,
-        }
+        })
     }
 
     /// A single-valued clock field, which S3 records with the clock type.

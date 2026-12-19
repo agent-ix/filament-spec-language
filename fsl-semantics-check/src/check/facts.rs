@@ -44,10 +44,7 @@ use filament_checked::model::observation::Observations;
 use filament_checked::node::NodeId;
 use filament_checked::node::Slot;
 use filament_checked::CheckedNode;
-use filament_exact::{
-    compare_shifted, DecimalType, Integer, IntegerInterval, NonZeroInteger, Rational,
-    RationalDomain,
-};
+use filament_exact::{compare_shifted, DecimalType, Integer, IntegerInterval, RationalDomain};
 use filament_exact::{ArithmeticOperator, OrderingOperator};
 use filament_exact::{CollectionKind, CollectionType, MapType, QuantityCarrier, Value, ValueType};
 use filament_exact::{Stop, StorageBox};
@@ -815,7 +812,10 @@ impl<'a> Definedness<'a> {
         preconditions: &[CheckedFacts],
         shift: usize,
     ) -> Self {
-        self.initial = precondition_facts(preconditions, shift);
+        self.initial = self
+            .latch
+            .ok(precondition_facts(preconditions, shift, self.exact))
+            .unwrap_or_default();
         self
     }
 
@@ -830,12 +830,67 @@ impl<'a> Definedness<'a> {
     /// The stop the walk met, in place of the verdict it reached.
     fn stopped(&self, root: CheckedNode<'_>) -> Result<(), SemanticCheckRefusal> {
         match self.latch.take() {
-            Some(stop) => Err(SemanticCheckRefusal {
-                location: root.location().clone(),
-                cause: Box::new(CheckCause::Stopped(stop)),
-            }),
+            Some(stop) => Err(Self::stop(root, stop)),
             None => Ok(()),
         }
+    }
+
+    /// The refusal reporting `stop` at `node`.
+    fn stop(node: CheckedNode<'_>, stop: Stop) -> SemanticCheckRefusal {
+        SemanticCheckRefusal {
+            location: node.location().clone(),
+            cause: Box::new(CheckCause::Stopped(stop)),
+        }
+    }
+
+    /// The size interval of `source` under `facts`: its proved size fact,
+    /// else `bound`.
+    fn size_of(
+        &self,
+        node: CheckedNode<'_>,
+        source: CheckedNode<'_>,
+        facts: &Facts,
+        bound: Interval,
+    ) -> Result<Interval, SemanticCheckRefusal> {
+        match self
+            .stable_path(source, facts)
+            .and_then(|path| facts.intervals.get(&Subject::Size(path)))
+        {
+            Some(proved) => Self::completed(node, Interval::of_proved(proved, self.exact)),
+            None => Ok(bound),
+        }
+    }
+
+    /// The refusal of `node`'s range obligation: `proved` does not lie
+    /// within `required`.
+    fn unproved_range(
+        &self,
+        node: CheckedNode<'_>,
+        required: &Interval,
+        proved: &Interval,
+    ) -> SemanticCheckRefusal {
+        let ends = required
+            .proved(self.exact)
+            .and_then(|required| Ok((required, proved.proved(self.exact)?)));
+        match ends {
+            Ok((required, proved)) => Self::refuse(
+                node,
+                Obligation::Range {
+                    required: Box::new(required),
+                    proved: Box::new(proved),
+                    operand: Default::default(),
+                },
+            ),
+            Err(stop) => Self::stop(node, stop),
+        }
+    }
+
+    /// `result`'s value, or the refusal reporting its stop at `node`.
+    fn completed<T>(
+        node: CheckedNode<'_>,
+        result: Result<T, Stop>,
+    ) -> Result<T, SemanticCheckRefusal> {
+        result.map_err(|stop| Self::stop(node, stop))
     }
 
     /// Admit the body and retain its true-outcome closure on this same
@@ -1000,13 +1055,17 @@ impl<'a> Definedness<'a> {
     }
 
     /// The integer literal `node` is, through any `-` and coercions.
-    fn literal(node: CheckedNode<'_>) -> Option<Integer> {
+    fn literal(&self, node: CheckedNode<'_>) -> Option<Integer> {
         let mut node = node;
         let mut negated = false;
         loop {
             match node.kind() {
                 NodeKind::Literal(CheckedLiteral(Value::Integer(value))) => {
-                    return Some(if negated { value.neg() } else { value.clone() });
+                    return self.latch.ok(if negated {
+                        self.exact.neg(value)
+                    } else {
+                        self.exact.copy(value)
+                    });
                 }
                 NodeKind::Negate(operand) => {
                     negated = !negated;
@@ -1020,12 +1079,14 @@ impl<'a> Definedness<'a> {
 
     /// A literal map key, preserving the checked scalar value. Integer
     /// coercions and unary signs retain their exact integer value.
-    fn map_literal(node: CheckedNode<'_>) -> Option<Value> {
+    fn map_literal(&self, node: CheckedNode<'_>) -> Option<Value> {
         if is_integer(node) {
-            return Self::literal(node).map(Value::Integer);
+            return self.literal(node).map(Value::Integer);
         }
         match node.kind() {
-            NodeKind::Literal(CheckedLiteral(value)) => Some(value.clone()),
+            NodeKind::Literal(CheckedLiteral(value)) => self
+                .latch
+                .ok(value.checked_copy(self.exact.bounds(), self.exact.storage())),
             _ => None,
         }
     }
@@ -1051,29 +1112,44 @@ impl<'a> Definedness<'a> {
             return Some(Rc::clone(facts));
         }
         let current = self.interval(subject, facts);
-        let refined = relate_interval(current, relation, literal);
+        let Some(refined) = self
+            .latch
+            .ok(relate_interval(current, relation, literal, &self.exact))
+        else {
+            return Some(Rc::clone(facts));
+        };
         if refined.is_empty() {
             return None;
         }
+        let unchanged = Rc::clone(facts);
         let mut facts = Facts::clone(facts);
         if let (Relation::NotEqual, true, Some(Subject::Value(path))) =
             (relation, literal.is_zero(), &key)
         {
             facts.nonzero.insert(path.clone(), ());
         }
-        if let Some(key) = key {
-            facts.intervals.insert(key, refined.proved());
-        } else if let Some((_, left, right)) = difference {
-            if let End::Finite(upper) = refined.upper {
-                facts
-                    .differences
-                    .insert((left.clone(), right.clone()), upper);
+        let exact = self.exact;
+        let recorded = (|| -> Result<(), Stop> {
+            if let Some(key) = key {
+                facts.intervals.insert(key, refined.proved(exact)?);
+            } else if let Some((_, left, right)) = difference {
+                if let End::Finite(upper) = refined.upper {
+                    facts
+                        .differences
+                        .insert((left.clone(), right.clone()), exact.retain(upper)?);
+                }
+                if let End::Finite(lower) = refined.lower {
+                    facts
+                        .differences
+                        .insert((right, left), exact.retain(exact.neg(&lower)?)?);
+                }
             }
-            if let End::Finite(lower) = refined.lower {
-                facts.differences.insert((right, left), lower.neg());
-            }
+            Ok(())
+        })();
+        match self.latch.ok(recorded) {
+            Some(()) => Some(Rc::new(facts)),
+            None => Some(unchanged),
         }
-        Some(Rc::new(facts))
     }
 
     /// `node` read through a chain of `convert<..>` forms down to an
@@ -1108,7 +1184,7 @@ impl<'a> Definedness<'a> {
             Self::through_conversion(left),
             Self::through_conversion(right),
         );
-        let (subject, relation, literal) = match (Self::literal(left), Self::literal(right)) {
+        let (subject, relation, literal) = match (self.literal(left), self.literal(right)) {
             (None, Some(literal)) => (left, relation, literal),
             (Some(literal), None) => (right, relation.flipped(), literal),
             (None, None) => return self.difference(left, right, relation, facts),
@@ -1152,18 +1228,17 @@ impl<'a> Definedness<'a> {
             return (unchanged(), unchanged());
         }
         let bounded = |relation: Relation| {
-            let (upper, lower, bound) = match relation {
-                Relation::Less => (&x, &y, Integer::one().neg()),
-                Relation::LessOrEqual => (&x, &y, Integer::zero()),
-                Relation::Greater => (&y, &x, Integer::one().neg()),
-                Relation::GreaterOrEqual => (&y, &x, Integer::zero()),
+            let (upper, lower, strict) = match relation {
+                Relation::Less => (&x, &y, true),
+                Relation::LessOrEqual => (&x, &y, false),
+                Relation::Greater => (&y, &x, true),
+                Relation::GreaterOrEqual => (&y, &x, false),
                 Relation::Equal | Relation::NotEqual => return unchanged(),
             };
             let mut next = Facts::clone(facts);
             let key = (upper.clone(), lower.clone());
-            let bound = match next.differences.get(&key) {
-                Some(held) => held.clone().min(bound),
-                None => bound,
+            let Some(bound) = self.tighter(next.differences.get(&key), strict) else {
+                return unchanged();
             };
             next.differences.insert(key, bound);
             Some(Rc::new(next))
@@ -1180,14 +1255,14 @@ impl<'a> Definedness<'a> {
         relation: Relation,
         facts: &Rc<Facts>,
     ) -> Option<Rc<Facts>> {
-        let (value, collection, bound) = match (
+        let (value, collection, strict) = match (
             self.subject(left, facts),
             self.subject(right, facts),
             relation,
         ) {
             (Some(Subject::Value(value)), Some(Subject::Size(collection)), Relation::Less)
             | (Some(Subject::Size(collection)), Some(Subject::Value(value)), Relation::Greater) => {
-                (value, collection, Integer::one().neg())
+                (value, collection, true)
             }
             (
                 Some(Subject::Value(value)),
@@ -1198,17 +1273,32 @@ impl<'a> Definedness<'a> {
                 Some(Subject::Size(collection)),
                 Some(Subject::Value(value)),
                 Relation::GreaterOrEqual,
-            ) => (value, collection, Integer::zero()),
+            ) => (value, collection, false),
             _ => return None,
         };
         let mut next = Facts::clone(facts);
         let key = (value, collection);
-        let bound = match next.below_size.get(&key) {
-            Some(held) => held.clone().min(bound),
-            None => bound,
-        };
+        let bound = self.tighter(next.below_size.get(&key), strict)?;
         next.below_size.insert(key, bound);
         Some(Rc::new(next))
+    }
+
+    /// The smaller of a held bound and the bound `-1` (`strict`) or `0` a
+    /// new ordering asserts, retained; `None` after latching a stop.
+    fn tighter(
+        &self,
+        held: Option<&StorageBox<Integer>>,
+        strict: bool,
+    ) -> Option<StorageBox<Integer>> {
+        let asserted = if strict {
+            self.latch.ok(self.exact.neg(&Integer::one()))?
+        } else {
+            Integer::zero()
+        };
+        match held {
+            Some(held) if **held <= asserted => Some(StorageBox::clone(held)),
+            _ => self.latch.ok(self.exact.retain(asserted)),
+        }
     }
 
     /// The bound on a binary subtraction of two stable value paths, if any.
@@ -1229,14 +1319,18 @@ impl<'a> Definedness<'a> {
         if upper.is_none() && lower.is_none() {
             return None;
         }
-        let mut bound = Interval::unbounded();
-        if let Some(upper) = upper {
-            bound.upper = End::Finite(upper.clone());
-        }
-        if let Some(lower) = lower {
-            bound.lower = End::Finite(lower.neg());
-        }
-        Some(bound)
+        let exact = self.exact;
+        let bound = (|| -> Result<Interval, Stop> {
+            let mut bound = Interval::unbounded();
+            if let Some(upper) = upper {
+                bound.upper = End::Finite(exact.copy(upper)?);
+            }
+            if let Some(lower) = lower {
+                bound.lower = End::Finite(exact.neg(lower)?);
+            }
+            Ok(bound)
+        })();
+        self.latch.ok(bound)
     }
 
     /// The facts on the true and false outcomes of a reachable condition,
@@ -1332,7 +1426,7 @@ impl<'a> Definedness<'a> {
             _ => return (unchanged(), unchanged()),
         };
         let literal = matches!(collection.value_type(), ValueType::Map(_))
-            .then(|| Self::map_literal(value))
+            .then(|| self.map_literal(value))
             .flatten();
         let value = self.stable_path(value, facts);
         let Some(collection) = self.stable_path(collection, facts) else {
@@ -1342,35 +1436,52 @@ impl<'a> Definedness<'a> {
             return (unchanged(), unchanged());
         }
         let size = Subject::Size(collection.clone());
-        let nonempty = facts
-            .intervals
-            .get(&size)
-            .map_or_else(|| declared, Interval::of_proved)
-            .intersect(&Interval {
-                lower: End::Finite(Integer::one()),
-                upper: End::PositiveInfinity,
-            });
+        let exact = self.exact;
+        let nonempty = match facts.intervals.get(&size) {
+            Some(proved) => Interval::of_proved(proved, exact),
+            None => Ok(declared),
+        }
+        .and_then(|held| {
+            held.intersect(
+                &Interval {
+                    lower: End::Finite(Integer::one()),
+                    upper: End::PositiveInfinity,
+                },
+                &exact,
+            )
+        });
+        let Some(nonempty) = self.latch.ok(nonempty) else {
+            return (unchanged(), unchanged());
+        };
         if nonempty.is_empty() {
             return (None, unchanged());
         }
         let mut when_true = Facts::clone(facts);
-        if let Some(value) = value {
-            let mut members = facts
-                .members
-                .get(&collection)
-                .map_or_else(BTreeSet::new, |members| BTreeSet::clone(members));
-            members.insert(value);
-            when_true.members.insert(collection, Rc::new(members));
-        } else if let Some(literal) = literal {
-            let mut literals = facts
-                .map_literals
-                .get(&collection)
-                .map_or_else(Vec::new, |literals| Vec::clone(literals));
-            literals.push(literal);
-            when_true.map_literals.insert(collection, Rc::new(literals));
+        let recorded = (|| -> Result<(), Stop> {
+            if let Some(value) = value {
+                let mut members = facts
+                    .members
+                    .get(&collection)
+                    .map_or_else(BTreeSet::new, |members| BTreeSet::clone(members));
+                members.insert(value);
+                when_true.members.insert(collection, Rc::new(members));
+            } else if let Some(literal) = literal {
+                let mut literals = Vec::new();
+                for held in facts.map_literals.get(&collection).into_iter().flatten() {
+                    literals.push(held.checked_copy(exact.bounds(), exact.storage())?);
+                }
+                literals.push(literal);
+                when_true
+                    .map_literals
+                    .insert(collection, exact.retain(literals)?);
+            }
+            when_true.intervals.insert(size, nonempty.proved(exact)?);
+            Ok(())
+        })();
+        match self.latch.ok(recorded) {
+            Some(()) => (Some(Rc::new(when_true)), unchanged()),
+            None => (unchanged(), unchanged()),
         }
-        when_true.intervals.insert(size, nonempty.proved());
-        (Some(Rc::new(when_true)), unchanged())
     }
 
     /// FSpec FR-146 "Calls, measures and definedness facts": the collection
@@ -1518,11 +1629,12 @@ impl<'a> Definedness<'a> {
             return None;
         }
         let declared = cardinality(collection_type);
-        let size = facts
-            .intervals
-            .get(&Subject::Size(path.clone()))
-            .map_or(declared.clone(), Interval::of_proved)
-            .intersect(&declared);
+        let size = match facts.intervals.get(&Subject::Size(path.clone())) {
+            Some(proved) => Interval::of_proved(proved, self.exact),
+            None => declared.copy(&self.exact),
+        }
+        .and_then(|held| held.intersect(&declared, &self.exact));
+        let size = self.latch.ok(size)?;
         let at_least_one = Interval {
             lower: End::Finite(Integer::one()),
             upper: End::PositiveInfinity,
@@ -1618,7 +1730,7 @@ impl<'a> Definedness<'a> {
         if let NodeKind::Arithmetic(Arithmetic::Subtract, left, right) = argument.kind() {
             if let (Some(slot), Some(decrement)) = (
                 parameter(argument.at(*left)),
-                Self::literal(argument.at(*right)),
+                self.literal(argument.at(*right)),
             ) {
                 if decrement >= Integer::one() {
                     return ArgumentShape::Decremented(slot);
@@ -1750,10 +1862,13 @@ impl<'a> Definedness<'a> {
         let ValueType::Collection(collection_type) = collection_node.value_type() else {
             return Err(Self::refuse(node, Obligation::Presence));
         };
-        let size = self
+        let size = match self
             .stable_path(collection_node, facts)
             .and_then(|path| facts.intervals.get(&Subject::Size(path)))
-            .map_or_else(|| cardinality(collection_type), Interval::of_proved);
+        {
+            Some(proved) => Self::completed(node, Interval::of_proved(proved, self.exact))?,
+            None => cardinality(collection_type),
+        };
         let index_node = node.at(index);
         let position = self.interval(index_node, facts);
         let zero = End::Finite(Integer::zero());
@@ -1768,7 +1883,7 @@ impl<'a> Definedness<'a> {
             facts
                 .below_size
                 .get(&(value, collection))
-                .is_some_and(|bound| *bound <= Integer::one().neg())
+                .is_some_and(|bound| bound.is_negative())
         };
         if position.lower >= zero && (position.upper < size.lower || below_size()) {
             Ok(())
@@ -1788,27 +1903,30 @@ impl<'a> Definedness<'a> {
             }
             NodeKind::Coerce(operand, target) => {
                 let proved = self.interval(node.at(*operand), facts);
-                let required = Interval::of_domain(target);
+                let required = Self::completed(node, Interval::of_domain(target, self.exact))?;
                 if proved.within(&required) {
                     Ok(())
                 } else {
-                    let operand = self
+                    let operand = match self
                         .source_facts
                         .and_then(|facts| facts.equality_range_context(node))
-                        .map_or_else(OperandText::default, |context| {
+                    {
+                        Some(context) => {
                             let diagnostic = format!(
                                 "proved {}, expected {}, peer operand {}",
-                                interval_text(&proved),
+                                Self::completed(node, interval_text(&proved, self.exact))?,
                                 context.expected,
                                 context.operand,
                             );
                             OperandText::new(&diagnostic)
-                        });
+                        }
+                        None => OperandText::default(),
+                    };
                     Err(SemanticCheckRefusal {
                         location: node.location().clone(),
                         cause: Box::new(CheckCause::Unproved(Obligation::Range {
-                            required: Box::new(required.proved()),
-                            proved: Box::new(proved.proved()),
+                            required: Box::new(Self::completed(node, required.proved(self.exact))?),
+                            proved: Box::new(Self::completed(node, proved.proved(self.exact))?),
                             operand,
                         })),
                     })
@@ -1818,7 +1936,7 @@ impl<'a> Definedness<'a> {
                 let divisor = node.at(*factor);
                 let nonzero = match divisor.value_type() {
                     ValueType::Integer | ValueType::Int(_) => {
-                        self.interval(divisor, facts).excludes_zero()
+                        self.interval(divisor, facts).excludes_zero(&self.exact)
                     }
                     ValueType::Rational(domain) => domain.excludes_zero(),
                     ValueType::Decimal(_) => matches!(
@@ -1840,7 +1958,7 @@ impl<'a> Definedness<'a> {
             }
             NodeKind::IntegerDivision { right, .. } => {
                 let divisor = node.at(*right);
-                if self.interval(divisor, facts).excludes_zero()
+                if self.interval(divisor, facts).excludes_zero(&self.exact)
                     || self
                         .stable_path(divisor, facts)
                         .is_some_and(|path| facts.nonzero.contains(&path))
@@ -1856,49 +1974,62 @@ impl<'a> Definedness<'a> {
                 domain,
             } => {
                 let divisor = self.interval(node.at(*right), facts);
-                let nonzero = divisor.excludes_zero()
+                let nonzero = divisor.excludes_zero(&self.exact)
                     || self
                         .stable_path(node.at(*right), facts)
                         .is_some_and(|path| facts.nonzero.contains(&path));
                 if !nonzero {
                     return Err(Self::refuse(node, Obligation::Nonzero));
                 }
+                let exact = self.exact;
                 if let (Some(Value::Integer(dividend)), Some(Value::Integer(divisor))) = (
                     self.numeric_literal(node.at(*left)),
                     self.numeric_literal(node.at(*right)),
                 ) {
-                    if Rational::new(dividend, divisor).is_ok_and(|value| domain.contains(&value)) {
+                    if !divisor.is_zero()
+                        && Self::completed(
+                            node,
+                            exact
+                                .ratio(&dividend, &divisor)
+                                .and_then(|value| exact.contains_rational(domain, &value)),
+                        )?
+                    {
                         return Ok(());
                     }
                 }
                 let dividend = self.interval(node.at(*left), facts);
-                let zero = End::Finite(Integer::zero());
-                let numerator = if divisor.lower > zero {
-                    Interval {
-                        lower: dividend.lower.clone().min(zero.clone()),
-                        upper: dividend.upper.clone().max(zero),
-                    }
-                } else if divisor.upper < zero {
-                    let negated = dividend.negate();
-                    Interval {
-                        lower: negated.lower.min(zero.clone()),
-                        upper: negated.upper.max(zero),
-                    }
-                } else {
-                    let magnitude = dividend.magnitude();
-                    Interval {
-                        lower: magnitude.negate(),
-                        upper: magnitude,
-                    }
-                };
-                let one = End::Finite(Integer::one());
-                let denominator = Interval {
-                    lower: one.clone(),
-                    upper: divisor.magnitude().max(one),
-                };
-                if numerator.within(&Interval::of_domain(domain.numerator()))
-                    && denominator.within(&Interval::of_domain(domain.denominator()))
-                {
+                let zero = || End::Finite(Integer::zero());
+                let one = || End::Finite(Integer::one());
+                let fractions = (|| -> Result<bool, Stop> {
+                    let numerator = if divisor.lower > zero() {
+                        Interval {
+                            lower: (&dividend.lower).min(&zero()).copy(&exact)?,
+                            upper: (&dividend.upper).max(&zero()).copy(&exact)?,
+                        }
+                    } else if divisor.upper < zero() {
+                        let negated = dividend.negate(&exact)?;
+                        Interval {
+                            lower: negated.lower.min(zero()),
+                            upper: negated.upper.max(zero()),
+                        }
+                    } else {
+                        let magnitude = dividend.magnitude(&exact)?;
+                        Interval {
+                            lower: magnitude.negate(&exact)?,
+                            upper: magnitude,
+                        }
+                    };
+                    let denominator = Interval {
+                        lower: one(),
+                        upper: divisor.magnitude(&exact)?.max(one()),
+                    };
+                    Ok(
+                        numerator.within(&Interval::of_domain(domain.numerator(), exact)?)
+                            && denominator
+                                .within(&Interval::of_domain(domain.denominator(), exact)?),
+                    )
+                })();
+                if Self::completed(node, fractions)? {
                     Ok(())
                 } else {
                     Err(Self::refuse(node, Obligation::RationalRange))
@@ -1911,8 +2042,12 @@ impl<'a> Definedness<'a> {
                 domain,
             } => {
                 let divisor = node.at(*right);
-                let left_literal = rational_literal_domain(node.at(*left).kind());
-                let right_literal = rational_literal_domain(divisor.kind());
+                let left_literal = Self::completed(
+                    node,
+                    rational_literal_domain(node.at(*left).kind(), self.exact),
+                )?;
+                let right_literal =
+                    Self::completed(node, rational_literal_domain(divisor.kind(), self.exact))?;
                 let (ValueType::Rational(left), ValueType::Rational(right)) =
                     (node.at(*left).value_type(), divisor.value_type())
                 else {
@@ -1995,26 +2130,16 @@ impl<'a> Definedness<'a> {
                     ValueType::Collection(collection) => cardinality(collection),
                     _ => Interval::unbounded(),
                 };
-                let size = self
-                    .stable_path(node.at(*source), facts)
-                    .and_then(|path| facts.intervals.get(&Subject::Size(path)))
-                    .map_or(bound, Interval::of_proved);
+                let size = self.size_of(node, node.at(*source), facts, bound)?;
                 let proved = Interval {
                     lower: End::Finite(Integer::zero()),
                     upper: size.upper,
                 };
-                let required = Interval::of_domain(domain);
+                let required = Self::completed(node, Interval::of_domain(domain, self.exact))?;
                 if proved.within(&required) {
                     Ok(())
                 } else {
-                    Err(Self::refuse(
-                        node,
-                        Obligation::Range {
-                            required: Box::new(required.proved()),
-                            proved: Box::new(proved.proved()),
-                            operand: Default::default(),
-                        },
-                    ))
+                    Err(self.unproved_range(node, &required, &proved))
                 }
             }
             NodeKind::Query {
@@ -2029,23 +2154,24 @@ impl<'a> Definedness<'a> {
                 };
                 match (node.value_type(), node.at(*body).value_type()) {
                     (ValueType::Int(domain), _) => {
-                        let required = Interval::of_domain(domain);
-                        let proved = prefix_sums(&self.interval(node.at(*body), facts), &size);
+                        let required =
+                            Self::completed(node, Interval::of_domain(domain, self.exact))?;
+                        let summand = self.interval(node.at(*body), facts);
+                        let proved =
+                            Self::completed(node, prefix_sums(&summand, &size, self.exact))?;
                         if proved.within(&required) {
                             Ok(())
                         } else {
-                            Err(Self::refuse(
-                                node,
-                                Obligation::Range {
-                                    required: Box::new(required.proved()),
-                                    proved: Box::new(proved.proved()),
-                                    operand: Default::default(),
-                                },
-                            ))
+                            Err(self.unproved_range(node, &required, &proved))
                         }
                     }
                     (ValueType::Rational(result), ValueType::Rational(summand)) => {
-                        if rational_sum_prefixes(summand, result, &size).is_some() {
+                        if Self::completed(
+                            node,
+                            rational_sum_prefixes(summand, result, &size, self.exact),
+                        )?
+                        .is_some()
+                        {
                             Ok(())
                         } else {
                             Err(Self::refuse(
@@ -2059,7 +2185,12 @@ impl<'a> Definedness<'a> {
                         }
                     }
                     (ValueType::Decimal(result), ValueType::Decimal(summand)) => {
-                        if decimal_sum_prefixes(summand, result, &size).is_some() {
+                        if Self::completed(
+                            node,
+                            decimal_sum_prefixes(summand, result, &size, self.exact),
+                        )?
+                        .is_some()
+                        {
                             Ok(())
                         } else {
                             Err(Self::refuse(
@@ -2078,28 +2209,29 @@ impl<'a> Definedness<'a> {
                     // carrier's.
                     (ValueType::CarriedQuantity(carried), _) => match carried.carrier() {
                         QuantityCarrier::Integer { domain, .. } => {
-                            let required = Interval::of_domain(domain);
-                            let proved = prefix_sums(&required, &size);
+                            let required =
+                                Self::completed(node, Interval::of_domain(domain, self.exact))?;
+                            let proved =
+                                Self::completed(node, prefix_sums(&required, &size, self.exact))?;
                             if proved.within(&required) {
                                 Ok(())
                             } else {
-                                Err(Self::refuse(
-                                    node,
-                                    Obligation::Range {
-                                        required: Box::new(required.proved()),
-                                        proved: Box::new(proved.proved()),
-                                        operand: Default::default(),
-                                    },
-                                ))
+                                Err(self.unproved_range(node, &required, &proved))
                             }
                         }
                         QuantityCarrier::Decimal(carrier) => Self::carried_prefixes(
                             node,
-                            decimal_sum_prefixes(carrier, carrier, &size),
+                            Self::completed(
+                                node,
+                                decimal_sum_prefixes(carrier, carrier, &size, self.exact),
+                            )?,
                         ),
                         QuantityCarrier::Rational(carrier) => Self::carried_prefixes(
                             node,
-                            rational_sum_prefixes(carrier, carrier, &size),
+                            Self::completed(
+                                node,
+                                rational_sum_prefixes(carrier, carrier, &size, self.exact),
+                            )?,
                         ),
                     },
                     // These result families have no additional bounded
@@ -2127,14 +2259,31 @@ impl<'a> Definedness<'a> {
                         .members
                         .get(&collection)
                         .is_some_and(|members| members.contains(&index)),
-                    (Some(collection), None) => Self::map_literal(node.at(*index))
+                    (Some(collection), None) => match self
+                        .map_literal(node.at(*index))
                         .zip(facts.map_literals.get(&collection))
-                        .is_some_and(|(index, literals)| {
-                            literals.iter().any(|literal| {
-                                filament_exact::compare_keys(literal, &index)
-                                    == Some(std::cmp::Ordering::Equal)
-                            })
-                        }),
+                    {
+                        Some((index, literals)) => {
+                            let mut held = false;
+                            for literal in literals {
+                                if Self::completed(
+                                    node,
+                                    filament_exact::compare_keys(
+                                        literal,
+                                        &index,
+                                        self.exact.bounds(),
+                                        self.exact.storage(),
+                                    ),
+                                )? == Some(std::cmp::Ordering::Equal)
+                                {
+                                    held = true;
+                                    break;
+                                }
+                            }
+                            held
+                        }
+                        None => false,
+                    },
                     _ => false,
                 };
                 if proved {
@@ -2172,18 +2321,12 @@ impl<'a> Definedness<'a> {
                     ValueType::Collection(collection) => cardinality(collection),
                     _ => Interval::unbounded(),
                 };
-                let size = match self.stable_path(node.at(*source), facts) {
-                    Some(path) => facts
-                        .intervals
-                        .get(&Subject::Size(path))
-                        .map_or(bound, Interval::of_proved),
-                    None => bound,
-                };
+                let size = self.size_of(node, node.at(*source), facts, bound)?;
                 if size.lower < End::Finite(Integer::one()) {
                     return Err(Self::refuse(
                         node,
                         Obligation::NonemptyReduction {
-                            size: Box::new(size.proved()),
+                            size: Box::new(Self::completed(node, size.proved(self.exact))?),
                         },
                     ));
                 }
@@ -2386,11 +2529,16 @@ impl<'n> filament_walk::Walk for IntervalWalk<'_, '_, '_, 'n> {
         children: &mut filament_walk::Children<'_, CheckedNode<'n>>,
     ) -> ControlFlow<Infallible, IntervalFrame> {
         let (definedness, facts) = (self.definedness, self.facts);
-        let fact = |subject: Subject, fallback: Interval| {
-            facts
-                .intervals
-                .get(&subject)
-                .map_or(fallback, Interval::of_proved)
+        let exact = definedness.exact;
+        let latched = |interval: Result<Interval, Stop>| {
+            definedness
+                .latch
+                .ok(interval)
+                .unwrap_or_else(Interval::unbounded)
+        };
+        let fact = |subject: Subject, fallback: Interval| match facts.intervals.get(&subject) {
+            Some(proved) => latched(Interval::of_proved(proved, exact)),
+            None => fallback,
         };
         let leaf = match node.kind() {
             NodeKind::Arithmetic(operator, left, right) => {
@@ -2412,7 +2560,7 @@ impl<'n> filament_walk::Walk for IntervalWalk<'_, '_, '_, 'n> {
                     Arithmetic::Add => definedness
                         .subject(node, facts)
                         .and_then(|key| facts.intervals.get(&key))
-                        .map(Interval::of_proved),
+                        .map(|proved| latched(Interval::of_proved(proved, exact))),
                     Arithmetic::Multiply => None,
                 };
                 return ControlFlow::Continue(IntervalFrame::Arithmetic(*operator, bound));
@@ -2421,8 +2569,10 @@ impl<'n> filament_walk::Walk for IntervalWalk<'_, '_, '_, 'n> {
                 children.push(node.at(*operand));
                 return ControlFlow::Continue(IntervalFrame::Negate);
             }
-            NodeKind::Literal(CheckedLiteral(Value::Integer(value))) => Interval::point(value),
-            NodeKind::Coerce(_, target) => Interval::of_domain(target),
+            NodeKind::Literal(CheckedLiteral(Value::Integer(value))) => {
+                latched(Interval::point(value, &exact))
+            }
+            NodeKind::Coerce(_, target) => latched(Interval::of_domain(target, exact)),
             NodeKind::Size(operand) => {
                 let operand = node.at(*operand);
                 let bound = match operand.value_type() {
@@ -2440,9 +2590,12 @@ impl<'n> filament_walk::Walk for IntervalWalk<'_, '_, '_, 'n> {
                     None => bound,
                 }
             }
-            _ => match definedness.range_path(node, facts) {
-                Some(path) => fact(Subject::Value(path), declared(node.value_type())),
-                None => declared(node.value_type()),
+            _ => match definedness
+                .range_path(node, facts)
+                .and_then(|path| facts.intervals.get(&Subject::Value(path)))
+            {
+                Some(proved) => latched(Interval::of_proved(proved, exact)),
+                None => latched(declared(node.value_type(), exact)),
             },
         };
         self.values.push(leaf);
@@ -2450,24 +2603,33 @@ impl<'n> filament_walk::Walk for IntervalWalk<'_, '_, '_, 'n> {
     }
 
     fn exit(&mut self, frame: IntervalFrame) -> ControlFlow<Infallible> {
+        let (exact, latch) = (self.definedness.exact, &self.definedness.latch);
         match frame {
             IntervalFrame::Done => {}
             IntervalFrame::Arithmetic(operator, bound) => {
                 let right = self.values.pop().unwrap_or_else(Interval::unbounded);
                 let left = self.values.pop().unwrap_or_else(Interval::unbounded);
-                let exact = match operator {
-                    Arithmetic::Add => left.add(&right),
-                    Arithmetic::Subtract => left.add(&right.negate()),
-                    Arithmetic::Multiply => left.mul(&right),
-                };
-                self.values.push(match bound {
-                    Some(bound) => exact.intersect(&bound),
-                    None => exact,
+                let result = match operator {
+                    Arithmetic::Add => left.add(&right, &exact),
+                    Arithmetic::Subtract => right
+                        .negate(&exact)
+                        .and_then(|negated| left.add(&negated, &exact)),
+                    Arithmetic::Multiply => left.mul(&right, &exact),
+                }
+                .and_then(|result| match bound {
+                    Some(bound) => result.intersect(&bound, &exact),
+                    None => Ok(result),
                 });
+                self.values
+                    .push(latch.ok(result).unwrap_or_else(Interval::unbounded));
             }
             IntervalFrame::Negate => {
                 let operand = self.values.pop().unwrap_or_else(Interval::unbounded);
-                self.values.push(operand.negate());
+                self.values.push(
+                    latch
+                        .ok(operand.negate(&exact))
+                        .unwrap_or_else(Interval::unbounded),
+                );
             }
         }
         ControlFlow::Continue(())
@@ -2567,10 +2729,13 @@ impl<'n> filament_walk::Walk for OutcomeWalk<'_, '_, 'n> {
             OutcomeFrame::Connective(connective) => {
                 let (right_true, right_false) = self.results.pop().unwrap_or_default();
                 let (left_true, left_false) = self.results.pop().unwrap_or_default();
+                let (exact, latch) = (self.definedness.exact, &self.definedness.latch);
                 self.results.push(match connective {
-                    Connective::And => (right_true, join(left_false, right_false)),
-                    Connective::Or => (join(left_true, right_true), right_false),
-                    Connective::Implies => (join(left_false, right_true), right_false),
+                    Connective::And => (right_true, join(left_false, right_false, exact, latch)),
+                    Connective::Or => (join(left_true, right_true, exact, latch), right_false),
+                    Connective::Implies => {
+                        (join(left_false, right_true, exact, latch), right_false)
+                    }
                 });
             }
         }
@@ -2673,18 +2838,22 @@ impl Established {
 /// FR-577: combine the reachable true-outcome facts of the unit preconditions
 /// and rekey them to the postcondition's slots. No facts transfer if a
 /// precondition is unreachable or their interval constraints conflict.
-fn precondition_facts(preconditions: &[CheckedFacts], shift: usize) -> Facts {
+fn precondition_facts(
+    preconditions: &[CheckedFacts],
+    shift: usize,
+    exact: Exact<'_>,
+) -> Result<Facts, Stop> {
     let mut conjunction = Facts::default();
     for precondition in preconditions {
         let Some(facts) = &precondition.when_true else {
-            return Facts::default();
+            return Ok(Facts::default());
         };
         let rekeyed = rekey(facts, precondition.parameters, shift);
-        if !conjoin(&mut conjunction, &rekeyed) {
-            return Facts::default();
+        if !conjoin(&mut conjunction, &rekeyed, exact)? {
+            return Ok(Facts::default());
         }
     }
-    conjunction
+    Ok(conjunction)
 }
 
 /// Keep only facts rooted at `self` or an operation parameter, shifting each
@@ -2751,17 +2920,17 @@ fn rekey(facts: &Facts, parameters: usize, shift: usize) -> Facts {
 /// Add another precondition's facts. Intervals intersect, and the tighter
 /// difference bound wins. Return false when an interval intersection is
 /// empty.
-fn conjoin(into: &mut Facts, other: &Facts) -> bool {
+fn conjoin(into: &mut Facts, other: &Facts, exact: Exact<'_>) -> Result<bool, Stop> {
     for (key, interval) in other.intervals.entries() {
-        let incoming = Interval::of_proved(&interval);
+        let incoming = Interval::of_proved(&interval, exact)?;
         let merged = match into.intervals.get(&key) {
-            Some(held) => Interval::of_proved(held).intersect(&incoming),
+            Some(held) => Interval::of_proved(held, exact)?.intersect(&incoming, &exact)?,
             None => incoming,
         };
         if merged.is_empty() {
-            return false;
+            return Ok(false);
         }
-        into.intervals.insert(key, merged.proved());
+        into.intervals.insert(key, merged.proved(exact)?);
     }
     for (key, ()) in other.present.entries() {
         into.present.insert(key, ());
@@ -2777,12 +2946,17 @@ fn conjoin(into: &mut Facts, other: &Facts) -> bool {
         into.members.insert(key, Rc::new(merged));
     }
     for (key, incoming) in other.map_literals.entries() {
-        let mut merged = into
+        let mut merged = Vec::new();
+        for literal in into
             .map_literals
             .get(&key)
-            .map_or_else(Vec::new, |held| Vec::clone(held));
-        merged.extend(incoming.iter().cloned());
-        into.map_literals.insert(key, Rc::new(merged));
+            .into_iter()
+            .flatten()
+            .chain(&incoming)
+        {
+            merged.push(literal.checked_copy(exact.bounds(), exact.storage())?);
+        }
+        into.map_literals.insert(key, exact.retain(merged)?);
     }
     for (key, incoming) in other.differences.entries() {
         let merged = match into.differences.get(&key) {
@@ -2798,7 +2972,7 @@ fn conjoin(into: &mut Facts, other: &Facts) -> bool {
         };
         into.below_size.insert(key, merged);
     }
-    true
+    Ok(true)
 }
 
 #[cfg(test)]

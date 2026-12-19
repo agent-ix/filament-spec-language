@@ -4,6 +4,7 @@
 //! level. Each site keeps its old recursive body here as the oracle.
 
 use super::*;
+use crate::check::stage_exec::StageExec;
 use crate::model::domain_package::{OptionTypeRecord, ScalarTypeRecord, SequenceTypeRecord};
 use crate::small_stack::on_small_stack;
 use ix_trace_rs::trace;
@@ -62,6 +63,7 @@ fn model_value_type_recursive(
     meaning_handles: &BTreeMap<DeclarationKey, NodeKey>,
     variant_shapes: &BTreeMap<&DeclarationKey, EnumShape>,
     units: &BTreeMap<String, filament_exact::UnitId>,
+    exact: Exact<'_>,
 ) -> Result<ValueType, Unmapped> {
     // A package sequence type is the sequence of its items (FSpec FR-154),
     // a chain of them nested sequences, and a package alias the type it
@@ -83,17 +85,25 @@ fn model_value_type_recursive(
             meaning_handles,
             variant_shapes,
             units,
+            exact,
         )?;
         for _ in 0..sequences {
-            element =
-                ValueType::collection(CollectionType::new(CollectionKind::Sequence, element, None));
+            element = ValueType::collection(
+                CollectionType::new(CollectionKind::Sequence, element, None),
+                exact.bounds(),
+                exact.storage(),
+            )?;
         }
-        return with_multiplicity(element, multiplicity);
+        return with_multiplicity(element, multiplicity, exact);
     }
     let element = match value_type {
         ValueTypeRef::Clock => return Err(Unmapped::Unsupported),
         ValueTypeRef::Resolved(value_type) => {
-            return with_multiplicity((**value_type).clone(), multiplicity);
+            return with_multiplicity(
+                value_type.checked_copy(exact.bounds(), exact.storage())?,
+                multiplicity,
+                exact,
+            );
         }
         ValueTypeRef::Native(native) => match native {
             NativeValueType::Boolean => ValueType::Boolean,
@@ -141,19 +151,29 @@ fn model_value_type_recursive(
                 | DomainPackageRecord::EventType(_),
             ) => ValueType::Composite(meaning_handles.get(key).ok_or(Unmapped::Broken)?.clone()),
             Some(DomainPackageRecord::ScalarType(scalar)) => match &scalar.domain {
-                ScalarValueDomain::Integer { lower, upper } => ValueType::Int(
-                    IntegerInterval::new(Integer::from(*lower), Integer::from(*upper))
-                        .map_err(|_| Unmapped::Unsupported)?,
-                ),
+                ScalarValueDomain::Integer { lower, upper } => {
+                    let (lower, upper) = (Integer::from(*lower), Integer::from(*upper));
+                    if exact.less(&upper, &lower)? {
+                        return Err(Unmapped::Unsupported);
+                    }
+                    ValueType::Int(IntegerInterval::construct(
+                        lower,
+                        upper,
+                        exact.bounds(),
+                        exact.storage(),
+                    )?)
+                }
                 ScalarValueDomain::Text(text) => ValueType::Text(*text),
                 ScalarValueDomain::UncheckedText { .. } => {
                     return Err(Unmapped::Untyped(String::new()));
                 }
-                ScalarValueDomain::Decimal(decimal) => ValueType::Decimal(decimal.clone()),
+                ScalarValueDomain::Decimal(decimal) => {
+                    ValueType::Decimal(decimal.checked_copy(exact.bounds(), exact.storage())?)
+                }
                 ScalarValueDomain::Rational {
                     domain: Some(domain),
                     unit: None,
-                } => ValueType::Rational(domain.clone()),
+                } => ValueType::Rational(domain.checked_copy(exact.bounds(), exact.storage())?),
                 ScalarValueDomain::Rational {
                     domain: Some(domain),
                     unit: Some(name),
@@ -162,10 +182,16 @@ fn model_value_type_recursive(
                         .get(name)
                         .ok_or_else(|| Unmapped::QuantityName(name.clone()))?
                         .clone();
-                    ValueType::carried_quantity(CarriedQuantityType::new(
-                        unit,
-                        QuantityCarrier::Rational(domain.clone()),
-                    ))
+                    ValueType::carried_quantity(
+                        CarriedQuantityType::new(
+                            unit,
+                            QuantityCarrier::Rational(
+                                domain.checked_copy(exact.bounds(), exact.storage())?,
+                            ),
+                        ),
+                        exact.bounds(),
+                        exact.storage(),
+                    )?
                 }
                 // FR-505-AC-6: a Rational value type with no constraints
                 // has no checked type, as a bare native Rational has none.
@@ -180,6 +206,7 @@ fn model_value_type_recursive(
                     meaning_handles,
                     variant_shapes,
                     units,
+                    exact,
                 )?,
             },
             Some(DomainPackageRecord::OptionType(option)) => {
@@ -196,7 +223,7 @@ fn model_value_type_recursive(
                 {
                     return Err(Unmapped::Unsupported);
                 }
-                ValueType::option(model_value_type_recursive(
+                let payload = model_value_type_recursive(
                     &option.inner,
                     Multiplicity {
                         lower: 1,
@@ -209,7 +236,9 @@ fn model_value_type_recursive(
                     meaning_handles,
                     variant_shapes,
                     units,
-                )?)
+                    exact,
+                )?;
+                ValueType::option(payload, exact.bounds(), exact.storage())?
             }
             Some(DomainPackageRecord::MapType(map)) => {
                 // A package map type declares its key type, value type and
@@ -228,6 +257,7 @@ fn model_value_type_recursive(
                         meaning_handles,
                         variant_shapes,
                         units,
+                        exact,
                     )
                 };
                 // A native `Text` key (no bounds, no profile) is keyed by its
@@ -273,10 +303,9 @@ fn model_value_type_recursive(
                     ),
                     None => None,
                 };
-                ValueType::Map(std::sync::Arc::new(
-                    filament_exact::MapType::new(key_type, element(&map.values)?, bound)
-                        .map_err(|_| Unmapped::Unsupported)?,
-                ))
+                let map = filament_exact::MapType::new(key_type, element(&map.values)?, bound)
+                    .map_err(|_| Unmapped::Unsupported)?;
+                ValueType::map(map, exact.bounds(), exact.storage())?
             }
             // FR-360 item 3: a payload-free variant type is its enum type,
             // never a `Reference`. Payload-bearing variants use their union
@@ -294,7 +323,7 @@ fn model_value_type_recursive(
             None => return Err(Unmapped::Broken),
         },
     };
-    with_multiplicity(element, multiplicity)
+    with_multiplicity(element, multiplicity, exact)
 }
 
 /// Every shape of package type graph up to two constructors deep over a set
@@ -419,6 +448,8 @@ fn stack_safe_clock_place_type_deep() {
 #[trace("TC-902", "FR-356-AC-11", "FR-056-AC-63")]
 #[test]
 fn stack_safe_model_value_type_matches_recursive() {
+    let exec = StageExec::roomy();
+    let exact = Exact::new(exec.bounds(), exec.storage());
     let (records, all) = universe();
     let by_key: BTreeMap<&DeclarationKey, &DomainPackageRecord> = records
         .iter()
@@ -443,6 +474,7 @@ fn stack_safe_model_value_type_matches_recursive() {
                     &handles,
                     &variants,
                     &units,
+                    exact,
                 )
             );
             let old = format!(
@@ -455,6 +487,7 @@ fn stack_safe_model_value_type_matches_recursive() {
                     &handles,
                     &variants,
                     &units,
+                    exact,
                 )
             );
             assert_eq!(new, old, "{value_type:?} {multiplicity:?}");
@@ -473,6 +506,8 @@ fn stack_safe_model_value_type_matches_recursive() {
 /// A map whose key, bound and value each refuse refuses at the key, then the
 /// bound, then the value, as the nested calls did.
 fn error_order_matches_recursive() {
+    let exec = StageExec::roomy();
+    let exact = Exact::new(exec.bounds(), exec.storage());
     let missing = ValueTypeRef::Package(key("missing"));
     let bad_key = ValueTypeRef::Native(NativeValueType::Rational);
     let clock = ValueTypeRef::Clock;
@@ -532,7 +567,8 @@ fn error_order_matches_recursive() {
                 &none,
                 &handles,
                 &BTreeMap::new(),
-                &units
+                &units,
+                exact,
             )
         );
         let old = format!(
@@ -545,6 +581,7 @@ fn error_order_matches_recursive() {
                 &handles,
                 &BTreeMap::new(),
                 &units,
+                exact,
             )
         );
         assert_eq!(new, old, "{}", record.key().node);
@@ -563,6 +600,8 @@ fn error_order_matches_recursive() {
 fn stack_safe_model_value_type_deep() {
     on_small_stack(|| {
         const DEPTH: usize = 100_000;
+        let exec = StageExec::roomy();
+        let exact = Exact::new(exec.bounds(), exec.storage());
         let mut records = Vec::with_capacity(DEPTH);
         let mut below = ValueTypeRef::Native(NativeValueType::Integer);
         for at in 0..DEPTH {
@@ -597,9 +636,22 @@ fn stack_safe_model_value_type_deep() {
             &handles,
             &BTreeMap::new(),
             &BTreeMap::new(),
+            exact,
         )
         .expect("the chain has a type");
-        let nodes = mapped.fold(|_, kids: &[usize]| 1 + kids.iter().sum::<usize>());
-        assert_eq!(nodes, DEPTH + 1);
+        // The spine runs from the outermost map down through each option's
+        // payload and each map's values to the integer leaf.
+        let mut spine = 1_usize;
+        let mut at = &mapped;
+        loop {
+            at = match at {
+                ValueType::Option(option) => option.payload(),
+                ValueType::Map(map) => map.values(),
+                _ => break,
+            };
+            spine += 1;
+        }
+        assert_eq!(spine, DEPTH + 1);
+        assert_eq!(at, &ValueType::Integer);
     });
 }

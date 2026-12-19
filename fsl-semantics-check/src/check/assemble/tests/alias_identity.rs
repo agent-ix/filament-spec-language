@@ -352,13 +352,15 @@ fn source_objects_of_several_units_resolve_their_operations() {
              operation bump(): Boolean modifies self.total;\n}}\n"
         )
     };
+    let exec = crate::check::stage_exec::StageExec::roomy();
+    let identifier = |name: &str| {
+        filament_exact::Identifier::construct(name.to_owned(), exec.bounds(), exec.storage())
+            .expect("an identifier")
+    };
     for packages in ASSIGNMENTS {
         let graph = checked(packages, &object("OrderA"), &object("OrderB"));
         for name in ["OrderA", "OrderB"] {
-            let found = graph.resolve_source_operation(
-                &filament_exact::Identifier::new(name).expect("an identifier"),
-                &filament_exact::Identifier::new("bump").expect("an identifier"),
-            );
+            let found = graph.resolve_source_operation(&identifier(name), &identifier("bump"));
             assert!(found.is_some(), "{packages:?}: {name}");
         }
     }

@@ -57,6 +57,8 @@ pub trait StateModelAssembly {
     fn operation_table(
         &self,
         units: &BTreeMap<String, filament_exact::UnitId>,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<filament_checked::model::operation::OperationTable, AssemblyRefusal>;
 }
 
@@ -279,9 +281,16 @@ impl StateModelAssembly for StateModel {
     fn operation_table(
         &self,
         units: &BTreeMap<String, filament_exact::UnitId>,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<filament_checked::model::operation::OperationTable, crate::check::AssemblyRefusal>
     {
-        crate::check::model_operation_table(self.views.iter().map(|view| &view.view), units)
+        crate::check::model_operation_table(
+            self.views.iter().map(|view| &view.view),
+            units,
+            bounds,
+            storage,
+        )
     }
 }
 
