@@ -180,6 +180,13 @@ impl ClauseDispositionWire for Disposition {
                     return Ok(result);
                 }
                 let cause = match refusal.as_ref() {
+                    RunRefusal::Cancelled(_)
+                    | RunRefusal::Supplied(_)
+                    | RunRefusal::Reference(_)
+                        if refusal.cancel_cause().is_some() =>
+                    {
+                        refusal.execution_cause()
+                    }
                     RunRefusal::SourceEnum(error) => RunRefusal::source_enum_cause(error),
                     RunRefusal::ReferenceCatalog(error) => {
                         fsl_replay_spine::spine::run_value::catalog_error_cause(error)

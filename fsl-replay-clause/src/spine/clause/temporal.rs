@@ -5,13 +5,13 @@
 //! the clause once through the TemporalTrace evaluator (FR-327, FR-328,
 //! FR-329).
 
-use fsl_replay_spine::spine::temporal_verdict::SharedWindowEvaluationExt as _;
 use fsl_eval::temporal::evidence::TraceBinding;
 use fsl_eval::temporal::{LedgerEntry, ProgressLedger};
-use fsl_replay_spine::spine::native_failure::NativeConstructionFailureExt as _;
-use fsl_replay_spine::replay_model_input::PackageEvaluatorExt as _;
-use fsl_replay_spine::spine::trace_input::TraceInputExt as _;
 use fsl_replay_base::result::TemporalDecisiveExt as _;
+use fsl_replay_spine::replay_model_input::PackageEvaluatorExt as _;
+use fsl_replay_spine::spine::native_failure::NativeConstructionFailureExt as _;
+use fsl_replay_spine::spine::temporal_verdict::SharedWindowEvaluationExt as _;
+use fsl_replay_spine::spine::trace_input::TraceInputExt as _;
 use std::collections::BTreeMap;
 
 use filament_checked::model::temporal::FormulaNode;
@@ -21,8 +21,7 @@ use filament_semantic_value::catalog::CatalogCode;
 use fsl_eval::temporal::{
     evaluate_observed_decisive, DecisiveAtom, DecisiveSearch, DecisiveStop, FirstUndefined,
     HoldsStop, ObservedPositions, ProgressedRefusal, TemporalOutcome, TemporalOutcomeView,
-    TemporalRefusal, TemporalTrace, TimestampedTrace, UndefinedCause,
-    UndefinedEvaluation,
+    TemporalRefusal, TemporalTrace, TimestampedTrace, UndefinedCause, UndefinedEvaluation,
 };
 use fsl_foundation::diagnostic::Code;
 use fsl_foundation::source::Source;
@@ -51,15 +50,14 @@ use fsl_replay_spine::spine::temporal_verdict::{
 };
 use fsl_replay_spine::spine::trace_input::{
     observation_identity, ordered_timestamped_positions, sample_index, OverObject, Timestamped,
-    TimestampedCover, TimestampedMissingValuation, TimestampedObservation,
-    TraceInput,
+    TimestampedCover, TimestampedMissingValuation, TimestampedObservation, TraceInput,
 };
 use fsl_replay_spine::spine::SAMPLE_AUTHORITY;
 
 mod package_selection;
 mod package_window;
-use fsl_replay_engine::source_atom as source_render;
 use fsl_replay_engine::package_finite_subject::PackageSubjectContext;
+use fsl_replay_engine::source_atom as source_render;
 pub use package_selection::{
     run_package_snapshots, PackageSelectionNotRead, PackageSnapshotRequest,
 };
@@ -322,7 +320,8 @@ pub(crate) type SnapshotRecord<'a> =
         &CompiledRun<'_>,
         DecisiveAtom,
         &mut Meter,
-    ) -> Result<Option<fsl_replay_base::result::TemporalDecisive>, Box<ClauseDisposition>>;
+    )
+        -> Result<Option<fsl_replay_base::result::TemporalDecisive>, Box<ClauseDisposition>>;
 
 /// FR-820: what a carried snapshot state read of its trace once, in place of
 /// admitting every snapshot again.
@@ -970,6 +969,7 @@ pub(crate) fn run_package_temporal_over(
         invocations: &DocumentProvision::default(),
     };
     let run = CompiledRun {
+        cancel: Some(request.cancel),
         consequent_limits: None,
         packages: request.packages,
         model_limits: request.model_limits,
@@ -1080,8 +1080,15 @@ fn package_samples_from<'a>(
         )));
     };
     let samples = fsl_replay_engine::package_finite_subject::admit_package_samples(
-        request.types, record, sampled_from,
-    ).map_err(|record| early(ClauseDisposition::Admit(AdmissionFailure::Refused(Box::new(record)))))?;
+        request.types,
+        record,
+        sampled_from,
+    )
+    .map_err(|record| {
+        early(ClauseDisposition::Admit(AdmissionFailure::Refused(
+            Box::new(record),
+        )))
+    })?;
     Ok((clause, key, samples, shape))
 }
 
@@ -1169,7 +1176,8 @@ fn package_disposition(
 ) -> (ClauseDisposition, Option<u64>) {
     match (stopped, result) {
         (_, Err(refusal @ TemporalRefusal::PopulationRefused { at, .. })) => (
-            ClauseDisposition::TemporalRefusal(trace_refusal(refusal)), Some(at.index()),
+            ClauseDisposition::TemporalRefusal(trace_refusal(refusal)),
+            Some(at.index()),
         ),
         // A refused condition is the caller's: the source route's code and
         // cause, located at the package node, which has no source span.
@@ -1250,7 +1258,9 @@ fn bind_admitted(
     name: &str,
     driven: Option<&filament_exact::NodeKey>,
 ) -> Result<(), PackageSelectionNotRead> {
-    report.binding = Some(fsl_replay_engine::package_finite_subject::admitted_binding(package, name, driven)?);
+    report.binding = Some(fsl_replay_engine::package_finite_subject::admitted_binding(
+        package, name, driven,
+    )?);
     Ok(())
 }
 
@@ -1470,7 +1480,6 @@ fn evaluate_sampled(
     finish_sampled(&context, trace, observed, meter, authenticated)
 }
 
-
 /// Present the one native finite package evaluation through the existing report map.
 #[implements("FR-895-AC-67", "FR-895-AC-72", "FR-895-AC-73")]
 fn evaluate_finite_sampled(
@@ -1483,9 +1492,13 @@ fn evaluate_finite_sampled(
         Ok(native) => native,
         Err(error) => {
             let disposition = match error {
-                Refusal::MissingName => ClauseDisposition::MissingName { name: request.name.to_owned() },
+                Refusal::MissingName => ClauseDisposition::MissingName {
+                    name: request.name.to_owned(),
+                },
                 Refusal::Trace(refusal) => ClauseDisposition::TraceRefused(Box::new(refusal)),
-                Refusal::Admission(record) => ClauseDisposition::Admit(AdmissionFailure::Refused(Box::new(record))),
+                Refusal::Admission(record) => {
+                    ClauseDisposition::Admit(AdmissionFailure::Refused(Box::new(record)))
+                }
                 Refusal::Fault(fault) => ClauseDisposition::EvaluateFault(fault),
                 Refusal::Selection(error) => return Err(error),
             };
@@ -1493,7 +1506,10 @@ fn evaluate_finite_sampled(
         }
     };
     let PackageFiniteSubjectRun {
-        context, observed, meter, samples: _samples,
+        context,
+        observed,
+        meter,
+        samples: _samples,
     } = native;
     finish_sampled(&context, request.trace, observed, meter, None)
 }
@@ -1510,15 +1526,20 @@ fn finish_sampled(
     let clause = context.clause;
     let inactive = observed.inactive;
     let (disposition, refused_at) = match observed.stopped {
-        Some(HoldsStop::Refused { at, evaluation }) => {
-            (context.refused(evaluation, &mut meter).map(ClauseDisposition::Evaluate)?, Some(at.index()))
-        }
+        Some(HoldsStop::Refused { at, evaluation }) => (
+            context
+                .refused(evaluation, &mut meter)
+                .map(ClauseDisposition::Evaluate)?,
+            Some(at.index()),
+        ),
         Some(HoldsStop::RefusedUse {
             at,
             evaluation,
             slot,
         }) => (
-            context.refused_at_slot(evaluation, &slot, &mut meter).map(ClauseDisposition::Evaluate)?,
+            context
+                .refused_at_slot(evaluation, &slot, &mut meter)
+                .map(ClauseDisposition::Evaluate)?,
             Some(at.index()),
         ),
         Some(HoldsStop::UseAt { failure, slot }) => {
@@ -1634,7 +1655,10 @@ pub(crate) fn with_subject_counterexample(
             _ => None,
         };
         match fsl_replay_engine::observed_counterexample::with_observed_counterexample(
-            node.clause(), trace, verdict, first_undefined,
+            node.clause(),
+            trace,
+            verdict,
+            first_undefined,
         ) {
             Ok(Some(built)) => report.counterexample = Some(built.into()),
             Ok(None) => {
@@ -2629,7 +2653,8 @@ fn observed_result_disposition<O>(
 ) -> (ClauseDisposition, Option<u64>) {
     match (stopped, result) {
         (_, Err(refusal @ TemporalRefusal::PopulationRefused { at, .. })) => (
-            ClauseDisposition::TemporalRefusal(trace_refusal(refusal)), Some(at.index()),
+            ClauseDisposition::TemporalRefusal(trace_refusal(refusal)),
+            Some(at.index()),
         ),
         (Some(HoldsStop::Refused { at, evaluation }), _) => (
             refused_disposition(evaluation, graph, sources, meter),
@@ -3275,7 +3300,9 @@ fn with_decisive(
     source: &DecisiveRun<'_>,
     search: Option<DecisiveSearch>,
     disposition: ClauseDisposition,
-    counterexample: Option<fsl_replay_base::model_check::counterexample::ObservedTemporalCounterexample>,
+    counterexample: Option<
+        fsl_replay_base::model_check::counterexample::ObservedTemporalCounterexample,
+    >,
     meter: &mut Meter,
 ) -> (
     ClauseDisposition,
@@ -3302,7 +3329,10 @@ pub(crate) fn with_decisive_by<C>(
     record: impl FnOnce(
         DecisiveAtom,
         &mut Meter,
-    ) -> Result<Option<fsl_replay_base::result::TemporalDecisive>, Box<ClauseDisposition>>,
+    ) -> Result<
+        Option<fsl_replay_base::result::TemporalDecisive>,
+        Box<ClauseDisposition>,
+    >,
     meter: &mut Meter,
 ) -> (
     ClauseDisposition,
@@ -3519,7 +3549,6 @@ fn with_counterexample(
         Err(fault) => (ClauseDisposition::EvaluateFault(fault), None),
     }
 }
-
 
 /// Each formula node's atom class: the index of the first `holds` node whose
 /// condition reads the same in the unit, or the node's own index.

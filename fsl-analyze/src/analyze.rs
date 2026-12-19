@@ -4208,7 +4208,12 @@ impl Refusal {
 #[derive(Clone, Copy)]
 pub(crate) struct DiagnosticExecution<'a> {
     pub(crate) load_buffering: &'a fsl_eval::simulation::protocol::LoadBufferingDiagnostics<'a>,
+    pub(crate) checkpoint: ItemCheckpoint<'a>,
 }
+
+/// A frontend's sample at one item's terminal decision. Returning a cause
+/// stops this item and leaves the already-settled records unchanged.
+pub type ItemCheckpoint<'a> = &'a dyn Fn(RequestIndex) -> Option<filament_exact::CancelCause>;
 /// The work an engine runs for one item.
 type Work<'a> = Box<
     dyn for<'diagnostic> FnOnce(
@@ -5818,6 +5823,7 @@ pub fn analyze_items(
         certification,
         None,
         output_admission,
+        &|_| None,
     )
 }
 
@@ -5835,6 +5841,26 @@ pub fn analyze_items_with_diagnostics(
     grant: Option<DiagnosticGrant>,
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<Vec<AnalyzeRecord>, AnalyzeRefusal> {
+    analyze_items_with_diagnostics_and_checkpoint(
+        engines,
+        items,
+        cancel,
+        certification,
+        grant,
+        output_admission,
+        &|_| None,
+    )
+}
+
+pub(crate) fn analyze_items_with_diagnostics_and_checkpoint(
+    engines: &Engines,
+    items: Vec<AnalyzeItem<'_>>,
+    cancel: &Cancel,
+    certification: CertificationPolicy,
+    grant: Option<DiagnosticGrant>,
+    output_admission: &mut fsl_foundation::budget::OutputAdmission,
+    checkpoint: ItemCheckpoint<'_>,
+) -> Result<Vec<AnalyzeRecord>, AnalyzeRefusal> {
     diagnostics::admit_request(engines, &items, grant.as_ref())?;
     let owned = grant.map(|grant| (grant.budget(cancel), grant));
     let load_buffering = owned.as_ref().map(|(budget, grant)| {
@@ -5843,7 +5869,10 @@ pub fn analyze_items_with_diagnostics(
     let context = owned
         .as_ref()
         .zip(load_buffering.as_ref())
-        .map(|((_, _), load_buffering)| DiagnosticExecution { load_buffering });
+        .map(|((_, _), load_buffering)| DiagnosticExecution {
+            load_buffering,
+            checkpoint,
+        });
     analyze_items_with_context(
         engines,
         items,
@@ -5851,6 +5880,7 @@ pub fn analyze_items_with_diagnostics(
         certification,
         context,
         output_admission,
+        checkpoint,
     )
 }
 
@@ -5862,6 +5892,7 @@ fn analyze_items_with_context(
     certification: CertificationPolicy,
     diagnostic: Option<DiagnosticExecution<'_>>,
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
+    checkpoint: ItemCheckpoint<'_>,
 ) -> Result<Vec<AnalyzeRecord>, AnalyzeRefusal> {
     let mut settled = crate::provider::settle_items(engines, &items, cancel, output_admission)
         .map_err(AnalyzeRefusal::ProviderOutputAdmission)?;
@@ -5875,6 +5906,7 @@ fn analyze_items_with_context(
                 &mut settled,
                 diagnostic,
                 output_admission,
+                checkpoint,
             )
         })
         .collect::<Result<_, _>>()?;
@@ -6265,6 +6297,7 @@ fn run(
     settled: &mut crate::provider::Settled,
     diagnostic_execution: Option<DiagnosticExecution<'_>>,
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
+    checkpoint: ItemCheckpoint<'_>,
 ) -> Result<AnalyzeRecord, AnalyzeRefusal> {
     let diagnostic_route = item.diagnostic_applicable(engines);
     let AnalyzeItem {
@@ -6413,6 +6446,7 @@ fn run(
         backend,
         output_admission,
         false,
+        checkpoint(index),
     )
 }
 
@@ -6457,6 +6491,7 @@ fn settle_finished_report(
     backend: BackendId,
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
     defer_accounting: bool,
+    deadline_stop: Option<filament_exact::CancelCause>,
 ) -> Result<AnalyzeRecord, AnalyzeRefusal> {
     if has_replay_materialization_failure(&report) {
         return settle(index, kind, engine, report, output_admission);
@@ -6471,8 +6506,10 @@ fn settle_finished_report(
         // resource stop or result. Preserve that terminal and its admitted rows;
         // later cancellation belongs to contextual result acquisition.
         EngineReport::GlobalConformance(report) if report.recording_owner.is_some() => None,
-        _ => verdict_cancellation(&report)
-            .map_or_else(|| cancel.tripped(), |settled| settled.cause()),
+        _ => deadline_stop.or_else(|| {
+            verdict_cancellation(&report)
+                .map_or_else(|| cancel.tripped(), |settled| settled.cause())
+        }),
     };
     if let Some(source) = verdict_cancel {
         // The engine ran: keep its accounting owner so the incomplete item

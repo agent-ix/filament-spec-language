@@ -2854,8 +2854,9 @@ pub use composition_item::{ComponentOwner, CompositionClaim};
 pub use held_identity::HeldIdentityError;
 
 pub use package_run::{
-    admitted_analysis_read, settle_package_call, settle_package_run, settle_prove_package_run,
-    with_admitted_package_analyze, with_admitted_package_protocol_monitor,
+    admitted_analysis_read, settle_package_call, settle_package_call_with_checkpoint,
+    settle_package_run, settle_prove_package_run, with_admitted_package_analyze,
+    with_admitted_package_and_checkpoint, with_admitted_package_protocol_monitor,
     with_admitted_package_prove, AdmittedProtocolMonitor, PackageRun, PackageRunError,
     PendingFamily, PendingPackageFamily, PendingPackageItem,
 };
@@ -5357,6 +5358,7 @@ pub fn settle_run(
         cancel,
         Vec::new(),
         fsl_replay::Operation::Analyze,
+        &|_| None,
     )
 }
 
@@ -5374,6 +5376,7 @@ pub fn settle_prove_run(
         cancel,
         Vec::new(),
         fsl_replay::Operation::Prove,
+        &|_| None,
     )
 }
 
@@ -5401,7 +5404,20 @@ pub fn settle_run_with_temporal_smt_outcomes(
         cancel,
         evidence,
         fsl_replay::Operation::Analyze,
+        &|_| None,
     )
+}
+
+/// Settle an analyze or prove route with the frontend's original deadline
+/// sampled at each item decision. Other callers retain their Cancel-only API.
+pub fn settle_run_with_checkpoint<'a>(
+    run: AnalyzeRun<'a>,
+    negotiate: &dyn Negotiate,
+    cancel: &'a Cancel,
+    operation: fsl_replay::Operation,
+    checkpoint: super::ItemCheckpoint<'a>,
+) -> Result<SettledRun, AnalyzeDocumentError> {
+    settle_run_for_operation(run, negotiate, cancel, Vec::new(), operation, checkpoint)
 }
 
 #[implements("FR-620-AC-18")]
@@ -5411,6 +5427,7 @@ fn settle_run_for_operation<'a>(
     cancel: &'a Cancel,
     evidence: Vec<TemporalSmtOutcomeEvidence>,
     operation: fsl_replay::Operation,
+    checkpoint: super::ItemCheckpoint<'a>,
 ) -> Result<SettledRun, AnalyzeDocumentError> {
     with_settlement(
         run,
@@ -5418,6 +5435,7 @@ fn settle_run_for_operation<'a>(
         cancel,
         evidence,
         operation,
+        checkpoint,
         |_, _, _, _, _, _, _, execute| execute(),
     )?
 }
@@ -5441,6 +5459,19 @@ pub fn with_admitted_analyze<'a, R>(
     cancel: &'a Cancel,
     visit: impl FnOnce(AdmittedAnalyze<'_, AnalyzeDocumentError>) -> R,
 ) -> Result<R, AnalyzeDocumentError> {
+    with_admitted_analyze_and_checkpoint(run, registry, negotiate, cancel, &|_| None, visit)
+}
+
+/// Admit an analyze operation and retain its frontend item checkpoint through
+/// the original one-shot execution.
+pub fn with_admitted_analyze_and_checkpoint<'a, R>(
+    run: AnalyzeRun<'a>,
+    registry: &'a Registry,
+    negotiate: &dyn Negotiate,
+    cancel: &'a Cancel,
+    checkpoint: super::ItemCheckpoint<'a>,
+    visit: impl FnOnce(AdmittedAnalyze<'_, AnalyzeDocumentError>) -> R,
+) -> Result<R, AnalyzeDocumentError> {
     let source_owner = run.package;
     let certification = run.certification;
     with_settlement(
@@ -5449,6 +5480,7 @@ pub fn with_admitted_analyze<'a, R>(
         cancel,
         Vec::new(),
         fsl_replay::Operation::Analyze,
+        checkpoint,
         |selected, requests, claim_names, routes, required, emission, reference_budget, execute| {
             visit(AdmittedAnalyze::new(
                 AnalyzeSelection {
@@ -5485,6 +5517,7 @@ fn with_settlement<'a, R>(
     cancel: &'a Cancel,
     evidence: Vec<TemporalSmtOutcomeEvidence>,
     operation: fsl_replay::Operation,
+    checkpoint: super::ItemCheckpoint<'a>,
     visit: impl FnOnce(
         Vec<(RequestIndex, BackendId, bool)>,
         Vec<Value>,
@@ -5700,6 +5733,7 @@ fn with_settlement<'a, R>(
             cancel,
             certification,
             source_read: Some(source_read),
+            checkpoint,
         },
         |emission, source_input, analyze| {
             let execute = Box::new(move || {

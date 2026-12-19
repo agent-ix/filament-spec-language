@@ -41,7 +41,8 @@ use prefix::{expand, replay_prefix_stopped, Position, MODEL_STEPS, PROTOCOL_STEP
     "FR-330-AC-21",
     "FR-531-AC-65",
     "FR-531-AC-66",
-    "FR-531-AC-69"
+    "FR-531-AC-69",
+    "FR-276-AC-7"
 )]
 pub fn evaluate_model_trace(
     system: &ModelSystem<'_>,
@@ -49,35 +50,45 @@ pub fn evaluate_model_trace(
     clause: &CheckedTemporalClause,
     letters: &ClauseLetters<'_, '_>,
     limits: ScalarLimits,
+    cancel: &filament_exact::Cancel,
 ) -> Result<ModelTraceEnd, ReplayRefusal> {
+    cancellation_checkpoint(Some(cancel))?;
     // FR-330's admit reads the closed native alphabet: no item selects
     // `stutter_closure` here, so a listed closure step is refused at its
     // `/transition/type` before any step runs (FSpec FR-364).
     refuse_closure_alphabet(payload)?;
     admitted_over(system, clause, payload.over_binding.as_ref())?;
-    let positions =
-        match replay_prefix_stopped(system, payload, &MODEL_STEPS, prefix::model_initial, None)? {
-            Ok(positions) => positions,
-            Err(stop) => return Ok(ModelTraceEnd::Stopped(stop)),
-        };
+    let positions = match replay_prefix_stopped(
+        system, payload, &MODEL_STEPS, prefix::model_initial, None, Some(cancel),
+    )? {
+        Ok(positions) => positions,
+        Err(stop) => return Ok(ModelTraceEnd::Stopped(stop)),
+    };
     let trace = match payload.lasso.as_ref() {
         Some(lasso) => {
             if lasso.terminal_stutter {
                 // `close_loop` reads a stopped expansion as a non-terminal
                 // state; the stop is the run's own outcome.
                 if let Some(last) = positions.last() {
-                    if let Err(stop) = expand(system, &last.state)? {
+                    cancellation_checkpoint(Some(cancel))?;
+                    let expanded = expand(system, &last.state);
+                    cancellation_checkpoint(Some(cancel))?;
+                    if let Err(stop) = expanded? {
                         return Ok(ModelTraceEnd::Stopped(stop));
                     }
                 }
             }
-            close_loop(system, &positions, lasso.clone())?;
-            let states = match loop_states_stopped(system, payload, &positions, lasso.clone())? {
+            let closed = close_loop(system, &positions, lasso.clone());
+            cancellation_checkpoint(Some(cancel))?;
+            closed?;
+            let states = match loop_states_stopped(
+                system, payload, &positions, lasso.clone(), cancel,
+            )? {
                 Ok(states) => states,
                 Err(stop) => return Ok(ModelTraceEnd::Stopped(stop)),
             };
             if let Some(constraint) =
-                unfair_constraint(system, &states, lasso.clone(), clause.fairness())?
+                unfair_constraint(system, &states, lasso.clone(), clause.fairness(), cancel)?
             {
                 return Err(ReplayRefusal::UnfairLasso { constraint });
             }
@@ -89,13 +100,17 @@ pub fn evaluate_model_trace(
         },
     };
     let mut replayed = replayed_letters(system, payload, &positions, letters)?;
-    let mut meter = Meter::new(limits);
+    cancellation_checkpoint(Some(cancel))?;
+    let mut meter = Meter::new(limits).with_cancel(cancel.clone());
     let (outcome, decisive) = fsl_eval::temporal::evaluate_with_enabledness_decisive(
         clause,
         trace,
         &mut replayed,
         &mut meter,
     );
+    if let Some(cause) = cancel.tripped() {
+        return Err(ReplayRefusal::Cancelled(cause));
+    }
     let observation = match (&decisive, payload.over_binding.as_ref()) {
         (Some(Ok(Some(atom))), Some(instance)) => {
             let state = usize::try_from(atom.position.index())
@@ -145,6 +160,13 @@ pub fn evaluate_model_trace(
         undefined,
         meter,
     })))
+}
+
+fn cancellation_checkpoint(cancel: Option<&filament_exact::Cancel>) -> Result<(), ReplayRefusal> {
+    match cancel.and_then(filament_exact::Cancel::cause) {
+        Some(cause) => Err(ReplayRefusal::Cancelled(cause)),
+        None => Ok(()),
+    }
 }
 
 /// Read all bounded behaviours in instance order, retaining completed valuations
@@ -308,6 +330,7 @@ pub fn evaluate_protocol_trace<M: MemoryModel>(
         &PROTOCOL_STEPS,
         prefix::protocol_initial,
         Some(prefix::protocol_storage(ledger)),
+        None,
     );
     if let Some(stop) = system.model().finite_replay_stop() {
         if let Some(cause) = ledger

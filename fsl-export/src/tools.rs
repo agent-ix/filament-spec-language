@@ -136,6 +136,7 @@ pub struct ToolUnavailable {
     pub(crate) missing: bool,
     /// Evidence budget setting reached during a version probe.
     pub(crate) limit: Option<&'static str>,
+    pub(crate) cancelled: Option<filament_exact::CancelCause>,
 }
 
 impl ToolUnavailable {
@@ -145,6 +146,7 @@ impl ToolUnavailable {
             reason: format!("{} not found", tool.name()),
             missing: true,
             limit: None,
+            cancelled: None,
         }
     }
 
@@ -154,6 +156,7 @@ impl ToolUnavailable {
             reason: reason.into(),
             missing: false,
             limit: None,
+            cancelled: None,
         }
     }
 
@@ -163,16 +166,28 @@ impl ToolUnavailable {
             reason: format!("{} version probe reached {setting}", tool.name()),
             missing: false,
             limit: Some(setting),
+            cancelled: None,
+        }
+    }
+
+    fn cancelled(tool: Tool, cause: filament_exact::CancelCause) -> Self {
+        Self {
+            cancelled: Some(cause),
+            ..Self::failed(tool, "route cancelled")
         }
     }
 }
 
 /// Probe only the configured absolute host path; never search ambient `PATH`.
 #[implements("FR-1018-AC-2")]
-pub(crate) fn probe(tool: Tool, host: &HostTools) -> Result<Probed, ToolUnavailable> {
+pub(crate) fn probe(
+    tool: Tool,
+    host: &HostTools,
+    cancel: &filament_exact::Cancel,
+) -> Result<Probed, ToolUnavailable> {
     let sandbox =
         Sandbox::new().map_err(|error| ToolUnavailable::failed(tool, error.to_string()))?;
-    let mut budget = EvidenceBudget::new(5, 512 * 1024 * 1024, 64 * 1024);
+    let mut budget = EvidenceBudget::new(5, 512 * 1024 * 1024, 64 * 1024).with_cancel(cancel);
     probe_with_budget(tool, host, &sandbox, &mut budget)
 }
 
@@ -318,6 +333,7 @@ pub fn probe_with_budget(
         )),
         RunEnd::MemoryExceeded => Err(ToolUnavailable::limit(tool, "export_evidence.max_memory")),
         RunEnd::OutputExceeded => Err(ToolUnavailable::limit(tool, "export_evidence.max_output")),
+        RunEnd::Cancelled(cause) => Err(ToolUnavailable::cancelled(tool, cause)),
     }
 }
 
@@ -348,6 +364,7 @@ pub fn probe_tlc_json_trace(
             Tool::Tlc,
             "export_evidence.max_output",
         )),
+        RunEnd::Cancelled(cause) => Err(ToolUnavailable::cancelled(Tool::Tlc, cause)),
         RunEnd::Exited {
             code,
             stdout,
@@ -410,6 +427,7 @@ pub struct EvidenceBudget {
     deadline: Instant,
     rss_bytes: u64,
     output_remaining: usize,
+    cancel: filament_exact::Cancel,
 }
 
 impl EvidenceBudget {
@@ -419,7 +437,14 @@ impl EvidenceBudget {
             deadline: Instant::now() + Duration::from_secs(wall_seconds),
             rss_bytes,
             output_remaining: usize::try_from(output_bytes).unwrap_or(usize::MAX),
+            cancel: filament_exact::Cancel::new(),
         }
+    }
+
+    /// Inherit the command's cancellation handle, including its route deadline.
+    pub fn with_cancel(mut self, cancel: &filament_exact::Cancel) -> Self {
+        self.cancel = cancel.clone();
+        self
     }
 
     /// Run one probed tool against the remaining shared evidence budget.
@@ -429,6 +454,9 @@ impl EvidenceBudget {
 
     #[implements("FR-1022-AC-19")]
     fn run_with_cwd(&mut self, tool: &Probed, args: &[OsString], cwd: &Path) -> RunEnd {
+        if let Some(cause) = self.cancel.cause() {
+            return RunEnd::Cancelled(cause);
+        }
         let wall = self.deadline.saturating_duration_since(Instant::now());
         if wall.is_zero() {
             return RunEnd::WallExceeded;
@@ -442,6 +470,7 @@ impl EvidenceBudget {
                 rss_bytes: self.rss_bytes,
                 output_bytes: self.output_remaining,
             },
+            &self.cancel,
         );
         match &result {
             RunEnd::Exited { stdout, stderr, .. } => {
@@ -450,7 +479,7 @@ impl EvidenceBudget {
                     .saturating_sub(stdout.len().saturating_add(stderr.len()));
             }
             RunEnd::OutputExceeded => self.output_remaining = 0,
-            RunEnd::WallExceeded | RunEnd::MemoryExceeded => {}
+            RunEnd::WallExceeded | RunEnd::MemoryExceeded | RunEnd::Cancelled(_) => {}
         }
         result
     }
@@ -718,9 +747,10 @@ pub fn run_sandboxed(invocation: SandboxInvocation<'_>, budget: &mut EvidenceBud
             version: bubblewrap.version.clone(),
         };
         match budget.run_with_cwd(&sandbox_tool, &command_args, &workspace) {
-            end @ (RunEnd::WallExceeded | RunEnd::MemoryExceeded | RunEnd::OutputExceeded) => {
-                SandboxRun::Run(end)
-            }
+            end @ (RunEnd::WallExceeded
+            | RunEnd::MemoryExceeded
+            | RunEnd::OutputExceeded
+            | RunEnd::Cancelled(_)) => SandboxRun::Run(end),
             end @ RunEnd::Exited { code: Some(_), .. } => SandboxRun::Run(end),
             RunEnd::Exited {
                 code: None,
@@ -756,6 +786,8 @@ pub enum RunEnd {
     MemoryExceeded,
     /// The combined output cap stopped the process group.
     OutputExceeded,
+    /// The route's inherited cancellation stopped the process group.
+    Cancelled(filament_exact::CancelCause),
 }
 
 #[derive(Clone, Copy)]
@@ -766,17 +798,32 @@ enum Pipe {
 
 /// Run a probed host tool with a cleared environment and enforce all bounds.
 #[implements("FR-1018-AC-2", "FSpec-FR-818-AC-2")]
-pub(crate) fn run(
+pub(crate) fn run_with_cancel(
     tool: &Probed,
     args: &[OsString],
     sandbox: &Sandbox,
     bounds: RunBounds,
+    cancel: &filament_exact::Cancel,
 ) -> RunEnd {
-    run_at(tool, args, sandbox.path(), bounds)
+    run_at(tool, args, sandbox.path(), bounds, cancel)
+}
+
+#[cfg(test)]
+fn run(tool: &Probed, args: &[OsString], sandbox: &Sandbox, bounds: RunBounds) -> RunEnd {
+    run_with_cancel(tool, args, sandbox, bounds, &filament_exact::Cancel::new())
 }
 
 #[implements("FR-1022-AC-19")]
-fn run_at(tool: &Probed, args: &[OsString], cwd: &Path, bounds: RunBounds) -> RunEnd {
+fn run_at(
+    tool: &Probed,
+    args: &[OsString],
+    cwd: &Path,
+    bounds: RunBounds,
+    cancel: &filament_exact::Cancel,
+) -> RunEnd {
+    if let Some(cause) = cancel.cause() {
+        return RunEnd::Cancelled(cause);
+    }
     let mut command = Command::new(&tool.executable);
     command
         .args(&tool.prefix)
@@ -840,6 +887,9 @@ fn run_at(tool: &Probed, args: &[OsString], cwd: &Path, bounds: RunBounds) -> Ru
                 let _ = child.wait();
                 break;
             }
+        }
+        if stop.is_none() {
+            stop = cancel.cause().map(RunEnd::Cancelled);
         }
         if stop.is_none() {
             match process_group_rss(pid) {
@@ -1110,6 +1160,26 @@ mod tests {
     }
 
     #[test]
+    #[trace("FR-276-AC-7", "FR-620-AC-6")]
+    fn a_cancelled_route_does_not_dispatch_an_external_tool() {
+        let sandbox = Sandbox::new().unwrap();
+        let cancel = filament_exact::Cancel::new();
+        cancel.cancel(filament_exact::CancelCause::Requested);
+        let result = run_with_cancel(
+            &shell(),
+            &[OsString::from("-c"), OsString::from("touch started")],
+            &sandbox,
+            bounds(Duration::from_secs(30), 128),
+            &cancel,
+        );
+        assert_eq!(
+            result,
+            RunEnd::Cancelled(filament_exact::CancelCause::Requested)
+        );
+        assert!(!sandbox.path().join("started").exists());
+    }
+
+    #[test]
     #[trace("FSpec-TC-1977", "FSpec-FR-818-AC-2")]
     fn run_clears_the_child_environment() {
         let sandbox = Sandbox::new().unwrap();
@@ -1169,7 +1239,8 @@ mod tests {
             tla2tools: Some(PathBuf::from("/bin/echo")),
             ..HostTools::default()
         };
-        let probed = probe(Tool::Tlc, &host).expect("configured host version is reported");
+        let probed = probe(Tool::Tlc, &host, &filament_exact::Cancel::new())
+            .expect("configured host version is reported");
         assert!(!probed.version.is_empty());
     }
 

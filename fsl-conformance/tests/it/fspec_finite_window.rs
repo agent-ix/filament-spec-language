@@ -244,6 +244,7 @@ struct Reading {
 /// A clause over `Reading` and the trace it is run against.
 struct Scenario {
     id: String,
+    input_name: String,
     activation: String,
     body: String,
     readings: Vec<Reading>,
@@ -351,6 +352,7 @@ fn closure(value: &str) -> Result<ProgressClosure, String> {
 }
 
 fn run(scenario: &Scenario) -> Result<fsl_replay_clause::spine::clause::ClauseRunReport, String> {
+    let started = std::time::Instant::now();
     let id = &scenario.id;
     let compiled = compile(scenario)?;
     let cancel = Cancel::new();
@@ -409,7 +411,7 @@ fn run(scenario: &Scenario) -> Result<fsl_replay_clause::spine::clause::ClauseRu
             late: Default::default(),
         }),
     };
-    Ok(spine::run_package_temporal(&PackageTemporalRequest {
+    let report = spine::run_package_temporal(&PackageTemporalRequest {
         bounds: Default::default(),
         package: compiled.unit.package(),
         packages: &compiled.packages,
@@ -424,7 +426,46 @@ fn run(scenario: &Scenario) -> Result<fsl_replay_clause::spine::clause::ClauseRu
         sources: &compiled.sources,
         authentication: Some(PackageAuthentication::temporal(&authentication)),
         cancel: &cancel,
-    }))
+    });
+    let elapsed_ns = started.elapsed().as_nanos();
+    let consumed = &report.usage.evaluation_consumed;
+    let kinds = [
+        filament_exact::LimitKind::IntegerBits,
+        filament_exact::LimitKind::DecimalDigits,
+        filament_exact::LimitKind::ScaleExpansion,
+        filament_exact::LimitKind::TextInputBytes,
+        filament_exact::LimitKind::TextScalars,
+        filament_exact::LimitKind::NormalizedScalars,
+        filament_exact::LimitKind::UnitEdges,
+        filament_exact::LimitKind::ValueOccurrences,
+    ];
+    let mut peaks = [None; 8];
+    for (kind, value) in consumed {
+        if let Some(index) = kinds.iter().position(|measured| *measured == *kind) {
+            assert!(peaks[index].is_none(), "duplicate Meter kind {kind:?}");
+            peaks[index] = Some(*value);
+        }
+    }
+    let [integer_bits, decimal_digits, scale_expansion, text_input_bytes, text_scalars, normalized_scalars, unit_edges, value_occurrences] = peaks;
+    let measurement = |value: Option<u64>| {
+        value.map_or_else(|| "missing".to_owned(), |value| value.to_string())
+    };
+    println!(
+        "QSL4938 route=finite_window_conformance input={} classification={} accounting_size_cap={} timing_scope=compile_plus_temporal_route_root integer_bits={} decimal_digits={} scale_expansion={} text_input_bytes={} text_scalars={} normalized_scalars={} unit_edges={} value_occurrences={} elapsed_ns={}",
+        scenario.input_name,
+        verdict_word(&report.disposition),
+        1 << 20,
+        measurement(integer_bits),
+        measurement(decimal_digits),
+        measurement(scale_expansion),
+        measurement(text_input_bytes),
+        measurement(text_scalars),
+        measurement(normalized_scalars),
+        measurement(unit_edges),
+        measurement(value_occurrences),
+        elapsed_ns,
+    );
+    Ok(report)
 }
 
 fn window_scenario(case: &Window) -> Result<Scenario, String> {
@@ -462,6 +503,7 @@ fn window_scenario(case: &Window) -> Result<Scenario, String> {
     }
     Ok(Scenario {
         id: case.id.clone(),
+        input_name: format!("{}#window-row-{}", case.id, case.row),
         activation: activation.to_owned(),
         body: format!("{operator}[{},{}] holds(r.p)", case.a, case.b),
         readings,
@@ -655,6 +697,7 @@ fn reading(stamp: u64, p: bool, q: bool) -> Reading {
 /// `ack_tick`, with a bound of `bound` ticks, under the fixture's cover.
 fn counter_scenario(
     id: &str,
+    input_name: String,
     bound: u64,
     request: u64,
     ack: u64,
@@ -663,6 +706,7 @@ fn counter_scenario(
 ) -> Scenario {
     Scenario {
         id: id.to_owned(),
+        input_name,
         activation: "origin".to_owned(),
         body: format!("holds(r.p) implies eventually[0,{bound}] holds(r.q)"),
         readings: if request == ack {
@@ -693,6 +737,7 @@ fn settle_counter(case: &Counter) -> Settled {
     };
     let scenario = counter_scenario(
         &case.id,
+        format!("{}#counter-row-{}", case.id, case.row),
         case.bound,
         case.request_tick,
         case.ack_tick,
@@ -730,6 +775,7 @@ fn settle_covered(case: &Covered) -> Settled {
     }
     let scenario = Scenario {
         id: case.id.clone(),
+        input_name: format!("{}#covered", case.id),
         activation: "origin".to_owned(),
         body: format!("always[0,{}] holds(r.p)", case.stamp),
         readings,
@@ -772,6 +818,7 @@ fn settle_admit(case: &Admit) -> Settled {
     let top = case.stamps.iter().copied().max().unwrap_or(0);
     let scenario = Scenario {
         id: case.id.clone(),
+        input_name: format!("{}#admit-row-{}", case.id, case.row),
         activation: "origin".to_owned(),
         body: "eventually[0,5] holds(r.p)".to_owned(),
         readings,
@@ -801,7 +848,12 @@ fn settle_admit(case: &Admit) -> Settled {
     }
 }
 
-fn order_scenario(case: &Order, positions: &[(u64, OrderKey)], witness: Option<usize>) -> Scenario {
+fn order_scenario(
+    case: &Order,
+    positions: &[(u64, OrderKey)],
+    witness: Option<usize>,
+    variant: &str,
+) -> Scenario {
     let (activation, body) = match case.op.as_str() {
         "until" | "release" => ("origin", format!("holds(r.p) {}[0,1] holds(r.q)", case.op)),
         "since" | "triggered" => (
@@ -819,6 +871,7 @@ fn order_scenario(case: &Order, positions: &[(u64, OrderKey)], witness: Option<u
     let top = if witness.is_some() { top + 6 } else { top };
     Scenario {
         id: case.id.clone(),
+        input_name: format!("{}#order-row-{}-{variant}", case.id, case.row),
         activation: activation.to_owned(),
         body,
         readings: positions
@@ -852,7 +905,7 @@ fn order_scenario(case: &Order, positions: &[(u64, OrderKey)], witness: Option<u
 /// position the indeterminate verdict reports.
 fn settle_order(case: &Order, all: &[Order]) -> Settled {
     let _context = (case.row, &case.note);
-    let report = match run(&order_scenario(case, &case.positions, None)) {
+    let report = match run(&order_scenario(case, &case.positions, None, "baseline")) {
         Ok(report) => report,
         Err(error) => return Settled::Error(error),
     };
@@ -885,7 +938,12 @@ fn settle_order(case: &Order, all: &[Order]) -> Settled {
         let Some(twin) = all.iter().find(|candidate| &candidate.id == twin) else {
             return Settled::Unsupported(format!("{}: twin {twin} is not in the file", case.id));
         };
-        let twin_report = match run(&order_scenario(twin, &twin.positions, None)) {
+        let twin_report = match run(&order_scenario(
+            twin,
+            &twin.positions,
+            None,
+            &format!("twin-from-{}", case.id),
+        )) {
             Ok(report) => report,
             Err(error) => return Settled::Error(error),
         };
@@ -904,7 +962,12 @@ fn settle_order(case: &Order, all: &[Order]) -> Settled {
                     case.id
                 ));
             };
-            let probe = match run(&order_scenario(case, &case.positions, Some(listed))) {
+            let probe = match run(&order_scenario(
+                case,
+                &case.positions,
+                Some(listed),
+                &format!("witness-{listed}"),
+            )) {
                 Ok(report) => report,
                 Err(error) => return Settled::Error(error),
             };
@@ -975,6 +1038,7 @@ fn settle_tick_cover(case: &Value) -> (String, Settled, bool) {
                 let through = ack.max(request + bound) + 1 + uncertainty;
                 let scenario = counter_scenario(
                     &id,
+                    format!("{id}#tick-cover"),
                     bound,
                     request,
                     ack,
