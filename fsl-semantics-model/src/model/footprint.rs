@@ -349,7 +349,9 @@ fn allocation(requested_bytes: usize) -> FootprintDerivationError {
 /// [`FootprintRefusal::UnsupportedForm`] when a clause of the operation reads
 /// through a form FSpec FR-383 gives no rule for, and
 /// [`FootprintRefusal::Unresolved`] when the model does not declare a type
-/// the derivation needs.
+/// the derivation needs, each as [`FootprintDerivationError::Refused`]; and
+/// [`FootprintDerivationError::Stopped`] with the kernel stop of a
+/// conformance check under the caller's bounds and storage owner.
 pub fn derive_footprint(
     graph: &dyn FootprintGraph,
     model: &StateModel,
@@ -357,7 +359,9 @@ pub fn derive_footprint(
     declaring: EffectiveId,
     operation: &OperationDeclaration,
     arguments: &[(String, EffectiveId)],
-) -> Result<SymbolicFootprint, FootprintRefusal> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<SymbolicFootprint, FootprintDerivationError> {
     derive_selected_footprint(
         graph,
         model,
@@ -366,6 +370,8 @@ pub fn derive_footprint(
         operation,
         arguments,
         &|_| true,
+        bounds,
+        storage,
     )
 }
 
@@ -385,7 +391,9 @@ pub fn derive_selected_footprint(
     operation: &OperationDeclaration,
     arguments: &[(String, EffectiveId)],
     select: &dyn Fn(NodeKey) -> bool,
-) -> Result<SymbolicFootprint, FootprintRefusal> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<SymbolicFootprint, FootprintDerivationError> {
     derive_selected_footprint_with_reference_literals(
         graph,
         model,
@@ -395,6 +403,8 @@ pub fn derive_selected_footprint(
         arguments,
         &BTreeMap::new(),
         select,
+        bounds,
+        storage,
     )
 }
 
@@ -414,7 +424,9 @@ pub fn derive_selected_footprint_with_reference_literals(
     arguments: &[(String, EffectiveId)],
     reference_literals: &ReferenceLiterals,
     select: &dyn Fn(NodeKey) -> bool,
-) -> Result<SymbolicFootprint, FootprintRefusal> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<SymbolicFootprint, FootprintDerivationError> {
     derive_from(
         graph.footprint_types(),
         graph.footprint_state_clauses(),
@@ -428,6 +440,8 @@ pub fn derive_selected_footprint_with_reference_literals(
             arguments,
         },
         select,
+        bounds,
+        storage,
     )
 }
 
@@ -444,7 +458,9 @@ pub fn derive_attempt_footprint_fallback(
     operation: &OperationDeclaration,
     arguments: &[(String, EffectiveId)],
     select: &dyn Fn(NodeKey) -> bool,
-) -> Result<SymbolicFootprint, FootprintRefusal> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<SymbolicFootprint, FootprintDerivationError> {
     derive_attempt_footprint_fallback_with_reference_literals(
         graph,
         model,
@@ -454,6 +470,8 @@ pub fn derive_attempt_footprint_fallback(
         arguments,
         &BTreeMap::new(),
         select,
+        bounds,
+        storage,
     )
 }
 
@@ -472,9 +490,17 @@ pub fn derive_attempt_footprint_fallback_with_reference_literals(
     arguments: &[(String, EffectiveId)],
     reference_literals: &ReferenceLiterals,
     select: &dyn Fn(NodeKey) -> bool,
-) -> Result<SymbolicFootprint, FootprintRefusal> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<SymbolicFootprint, FootprintDerivationError> {
     let derivation = Derivation {
-        reader: Reader::for_graph_with_reference_literals(graph, model, reference_literals)?,
+        reader: Reader::for_graph_with_reference_literals(
+            graph,
+            model,
+            reference_literals,
+            bounds,
+            storage,
+        )?,
         clauses: source_clauses(graph.footprint_state_clauses())?,
         receiver_type,
         declaring,
@@ -487,7 +513,7 @@ pub fn derive_attempt_footprint_fallback_with_reference_literals(
 /// The state clauses of a checked package as a derivation reads them.
 fn source_clauses(
     clauses: &[CheckedStateClause],
-) -> Result<Vec<DerivationClause<'_, CheckedNode<'_>>>, FootprintRefusal> {
+) -> Result<Vec<DerivationClause<'_, CheckedNode<'_>>>, FootprintDerivationError> {
     source_clauses_using(clauses, &LegacyFootprint)
 }
 
@@ -537,7 +563,9 @@ pub fn derive_from(
     reference_literals: Option<&ReferenceLiterals>,
     operation: Operation<'_>,
     select: &dyn Fn(NodeKey) -> bool,
-) -> Result<SymbolicFootprint, FootprintRefusal> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<SymbolicFootprint, FootprintDerivationError> {
     let Operation {
         receiver_type,
         declaring,
@@ -546,11 +574,15 @@ pub fn derive_from(
     } = operation;
     let derivation = Derivation {
         reader: match (graph, reference_literals) {
-            (Some(graph), Some(reference_literals)) => {
-                Reader::for_graph_with_reference_literals(graph, model, reference_literals)?
-            }
-            (Some(graph), None) => Reader::for_graph(graph, model)?,
-            _ => Reader::new(types, model)?,
+            (Some(graph), Some(reference_literals)) => Reader::for_graph_with_reference_literals(
+                graph,
+                model,
+                reference_literals,
+                bounds,
+                storage,
+            )?,
+            (Some(graph), None) => Reader::for_graph(graph, model, bounds, storage)?,
+            _ => Reader::new(types, model, bounds, storage)?,
         },
         clauses: source_clauses(clauses)?,
         receiver_type,
@@ -565,7 +597,7 @@ pub fn derive_from(
 /// route allocates directly; the bounded route polls cancellation and
 /// reserves its copies in the caller's storage owner.
 trait FootprintProvision {
-    type Error: From<FootprintRefusal>;
+    type Error: From<FootprintRefusal> + From<Stop>;
     fn visit(&self, units: u64) -> Result<(), Self::Error>;
     fn push<T>(&self, values: &mut Vec<T>, value: T) -> Result<(), Self::Error>;
     fn text(&self, value: &str) -> Result<String, Self::Error>;
@@ -579,12 +611,6 @@ trait FootprintProvision {
         value: SymbolicLocation,
     ) -> Result<(), Self::Error>;
 
-    fn conforms(
-        &self,
-        types: &TypeEnvironment,
-        sub: &EffectiveId,
-        sup: &EffectiveId,
-    ) -> Result<bool, Self::Error>;
     fn observation(
         &self,
         scope: &BodyScope<'_>,
@@ -605,7 +631,7 @@ trait FootprintProvision {
 struct LegacyFootprint;
 
 impl FootprintProvision for LegacyFootprint {
-    type Error = FootprintRefusal;
+    type Error = FootprintDerivationError;
     fn visit(&self, _: u64) -> Result<(), Self::Error> {
         Ok(())
     }
@@ -635,14 +661,6 @@ impl FootprintProvision for LegacyFootprint {
     ) -> Result<(), Self::Error> {
         set.insert(value);
         Ok(())
-    }
-    fn conforms(
-        &self,
-        types: &TypeEnvironment,
-        sub: &EffectiveId,
-        sup: &EffectiveId,
-    ) -> Result<bool, Self::Error> {
-        Ok(types.conforms(sub.clone(), sup.clone()))
     }
     fn observation(
         &self,
@@ -726,14 +744,6 @@ impl FootprintProvision for FootprintAdmission<'_> {
         self.reserve(std::mem::size_of::<SymbolicLocation>())?;
         set.insert(value);
         Ok(())
-    }
-    fn conforms(
-        &self,
-        types: &TypeEnvironment,
-        sub: &EffectiveId,
-        sup: &EffectiveId,
-    ) -> Result<bool, Self::Error> {
-        types.conforms_with_work_ref(sub, sup, &mut || self.work(1))
     }
     fn observation(
         &self,
@@ -844,7 +854,8 @@ fn populations_using<'model, P: FootprintProvision>(
 }
 
 #[implements("FR-155-AC-7")]
-fn populations(model: &StateModel) -> Result<Vec<PopulationTypes<'_>>, FootprintRefusal> {
+#[cfg(test)]
+fn populations(model: &StateModel) -> Result<Vec<PopulationTypes<'_>>, FootprintDerivationError> {
     populations_using(model, &LegacyFootprint)
 }
 
@@ -945,15 +956,19 @@ fn parameter_target_using<'value, E>(
 ///
 /// [`FootprintRefusal::UnsupportedForm`] when the condition reads through a
 /// form FSpec FR-383 gives no rule for, and [`FootprintRefusal::Unresolved`]
-/// when the model does not declare a type the derivation needs.
+/// when the model does not declare a type the derivation needs, each as
+/// [`FootprintDerivationError::Refused`]; and the kernel stop of a
+/// conformance check as [`FootprintDerivationError::Stopped`].
 #[implements("FR-156-AC-6")]
 pub fn derive_atom_reads(
     graph: &dyn FootprintGraph,
     model: &StateModel,
     over: &(String, ValueType),
     condition: CheckedNode<'_>,
-) -> Result<BTreeSet<SymbolicLocation>, FootprintRefusal> {
-    let reader = Reader::for_graph(graph, model)?;
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<BTreeSet<SymbolicLocation>, FootprintDerivationError> {
+    let reader = Reader::for_graph(graph, model, bounds, storage)?;
     let scope = BodyScope {
         name: "holds",
         receivers: &[0],
@@ -983,8 +998,10 @@ pub fn derive_guard_reads(
     model: &StateModel,
     parameters: &[(String, ValueType)],
     condition: CheckedNode<'_>,
-) -> Result<BTreeSet<SymbolicLocation>, FootprintRefusal> {
-    let reader = Reader::for_graph(graph, model)?;
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<BTreeSet<SymbolicLocation>, FootprintDerivationError> {
+    let reader = Reader::for_graph(graph, model, bounds, storage)?;
     let scope = BodyScope {
         name: "guard",
         receivers: &[0],
@@ -1030,8 +1047,10 @@ pub fn derive_slot_reads(
     name: &str,
     parameters: &[(String, ValueType)],
     body: CheckedNode<'_>,
-) -> Result<BTreeSet<SymbolicLocation>, FootprintRefusal> {
-    let reader = Reader::for_graph(graph, model)?;
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<BTreeSet<SymbolicLocation>, FootprintDerivationError> {
+    let reader = Reader::for_graph(graph, model, bounds, storage)?;
     let scope = BodyScope {
         name,
         receivers: &[0],
@@ -1068,8 +1087,10 @@ pub fn derive_node_reads(
     name: &str,
     parameters: &[(String, ValueType)],
     body: CheckedNode<'_>,
-) -> Result<BTreeSet<SymbolicLocation>, FootprintRefusal> {
-    let reader = Reader::for_graph(graph, model)?;
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<BTreeSet<SymbolicLocation>, FootprintDerivationError> {
+    let reader = Reader::for_graph(graph, model, bounds, storage)?;
     let scope = BodyScope {
         name,
         receivers: &[0],
@@ -1104,8 +1125,10 @@ pub fn derive_constraint_reads(
     graph: &dyn FootprintGraph,
     model: &StateModel,
     clause: &CheckedStateClause,
-) -> Result<BTreeSet<SymbolicLocation>, FootprintRefusal> {
-    let reader = Reader::for_graph(graph, model)?;
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<BTreeSet<SymbolicLocation>, FootprintDerivationError> {
+    let reader = Reader::for_graph(graph, model, bounds, storage)?;
     constraint_reads_of(
         &reader,
         &BodyScope::of_clause(clause),
@@ -1122,7 +1145,7 @@ fn constraint_reads_of<'a, N: ReadNode<'a>>(
     scope: &BodyScope<'_>,
     root: N,
     context: &EffectiveId,
-) -> Result<BTreeSet<SymbolicLocation>, FootprintRefusal> {
+) -> Result<BTreeSet<SymbolicLocation>, FootprintDerivationError> {
     let mut reads = BTreeSet::new();
     for (location, _) in reader.body_reads(scope, root)? {
         reads.insert(match location {
@@ -1134,12 +1157,14 @@ fn constraint_reads_of<'a, N: ReadNode<'a>>(
         });
     }
     for population in &reader.populations {
-        if population
-            .members
-            .iter()
-            .copied()
-            .any(|member| reader.conforms(member.clone(), context.clone()))
-        {
+        let mut holds = false;
+        for member in &population.members {
+            if reader.conforms(member, context)? {
+                holds = true;
+                break;
+            }
+        }
+        if holds {
             reads.insert(SymbolicLocation::AnyMembership {
                 population: DeclarationKey::clone(population.key),
             });
@@ -1235,24 +1260,26 @@ impl<'c> BodyScope<'c> {
 }
 
 /// The type environment, the model and the populations a read derivation
-/// resolves types against.
+/// resolves types against, and a handle on the caller's bounds and storage
+/// owner its conformance checks run under.
 struct Reader<'a> {
     types: &'a TypeEnvironment,
     model: &'a StateModel,
     populations: Vec<PopulationTypes<'a>>,
     graph: Option<&'a dyn FootprintGraph>,
     reference_literals: Option<&'a ReferenceLiterals>,
+    bounds: Bounds,
+    storage: StorageBudget,
 }
 
 impl<'a> Reader<'a> {
-    fn new(types: &'a TypeEnvironment, model: &'a StateModel) -> Result<Self, FootprintRefusal> {
-        Ok(Self {
-            types,
-            model,
-            populations: populations(model)?,
-            graph: None,
-            reference_literals: None,
-        })
+    fn new(
+        types: &'a TypeEnvironment,
+        model: &'a StateModel,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, FootprintDerivationError> {
+        Self::over(types, model, None, None, bounds, storage)
     }
 
     fn over(
@@ -1260,8 +1287,18 @@ impl<'a> Reader<'a> {
         model: &'a StateModel,
         graph: Option<&'a dyn FootprintGraph>,
         reference_literals: Option<&'a ReferenceLiterals>,
-    ) -> Result<Self, FootprintRefusal> {
-        Self::over_using(types, model, graph, reference_literals, &LegacyFootprint)
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, FootprintDerivationError> {
+        Self::over_using(
+            types,
+            model,
+            graph,
+            reference_literals,
+            &LegacyFootprint,
+            bounds,
+            storage,
+        )
     }
 
     fn over_using<P: FootprintProvision>(
@@ -1270,6 +1307,8 @@ impl<'a> Reader<'a> {
         graph: Option<&'a dyn FootprintGraph>,
         reference_literals: Option<&'a ReferenceLiterals>,
         provision: &P,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Self, P::Error> {
         Ok(Self {
             types,
@@ -1277,38 +1316,47 @@ impl<'a> Reader<'a> {
             populations: populations_using(model, provision)?,
             graph,
             reference_literals,
+            bounds: bounds.clone(),
+            storage: storage.clone(),
         })
     }
 
     fn for_graph(
         graph: &'a dyn FootprintGraph,
         model: &'a StateModel,
-    ) -> Result<Self, FootprintRefusal> {
-        Ok(Self {
-            types: graph.footprint_types(),
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, FootprintDerivationError> {
+        Self::over(
+            graph.footprint_types(),
             model,
-            populations: populations(model)?,
-            graph: Some(graph),
-            reference_literals: None,
-        })
+            Some(graph),
+            None,
+            bounds,
+            storage,
+        )
     }
 
     fn for_graph_with_reference_literals(
         graph: &'a dyn FootprintGraph,
         model: &'a StateModel,
         reference_literals: &'a ReferenceLiterals,
-    ) -> Result<Self, FootprintRefusal> {
-        Ok(Self {
-            types: graph.footprint_types(),
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, FootprintDerivationError> {
+        Self::over(
+            graph.footprint_types(),
             model,
-            populations: populations(model)?,
-            graph: Some(graph),
-            reference_literals: Some(reference_literals),
-        })
+            Some(graph),
+            Some(reference_literals),
+            bounds,
+            storage,
+        )
     }
 
-    fn conforms(&self, sub: EffectiveId, sup: EffectiveId) -> bool {
-        self.types.conforms(sub, sup)
+    /// Whether `sub` conforms to `sup` in the admitted ancestry.
+    fn conforms(&self, sub: &EffectiveId, sup: &EffectiveId) -> Result<bool, Stop> {
+        self.types.conforms(sub, sup, &self.bounds, &self.storage)
     }
 
     fn unsupported<P: FootprintProvision>(
@@ -1502,7 +1550,7 @@ impl<'a> Reader<'a> {
         bindings: &[Holder],
         visiting: &mut BTreeSet<(usize, Vec<Holder>)>,
         reads: &mut Vec<(SymbolicLocation, Observation)>,
-    ) -> Result<(), FootprintRefusal> {
+    ) -> Result<(), FootprintDerivationError> {
         self.walk_read_frames(
             scope,
             (root, bindings),
@@ -1840,9 +1888,7 @@ impl<'a> Reader<'a> {
             let mut matches = false;
             for member in &population.members {
                 provision.visit(1)?;
-                if provision.conforms(self.types, target, member)?
-                    || provision.conforms(self.types, member, target)?
-                {
+                if self.conforms(target, member)? || self.conforms(member, target)? {
                     matches = true;
                     break;
                 }
@@ -1861,16 +1907,17 @@ impl<'a> Reader<'a> {
     /// The populations that can hold an object of `target` or of a subtype
     /// of it.
     #[cfg(test)]
-    fn populations_relating(&self, target: EffectiveId) -> impl Iterator<Item = &DeclarationKey> {
-        self.populations
-            .iter()
-            .filter(move |population| {
-                population.members.iter().copied().any(|member| {
-                    self.conforms(target.clone(), member.clone())
-                        || self.conforms(member.clone(), target.clone())
-                })
-            })
-            .map(|population| population.key)
+    fn populations_relating(&self, target: &EffectiveId) -> Result<Vec<&DeclarationKey>, Stop> {
+        let mut found = Vec::new();
+        for population in &self.populations {
+            for member in &population.members {
+                if self.conforms(target, member)? || self.conforms(member, target)? {
+                    found.push(population.key);
+                    break;
+                }
+            }
+        }
+        Ok(found)
     }
 
     #[cfg(test)]
@@ -1878,7 +1925,7 @@ impl<'a> Reader<'a> {
         &self,
         owner: EffectiveId,
         name: &str,
-    ) -> Result<DeclarationKey, FootprintRefusal> {
+    ) -> Result<DeclarationKey, FootprintDerivationError> {
         self.field_key_using(&owner, name, &LegacyFootprint)
     }
 
@@ -1907,7 +1954,7 @@ impl<'a> Reader<'a> {
         &self,
         scope: &BodyScope<'_>,
         root: N,
-    ) -> Result<Vec<(SymbolicLocation, Observation)>, FootprintRefusal> {
+    ) -> Result<Vec<(SymbolicLocation, Observation)>, FootprintDerivationError> {
         let mut reads = Vec::new();
         self.walk_reads(scope, root, &[], &mut BTreeSet::new(), &mut reads)?;
         Ok(reads)
@@ -2093,9 +2140,9 @@ impl<'a, N: ReadNode<'a>> Derivation<'a, N> {
             for member in &population.members {
                 provision.visit(1)?;
                 let matches = if subtypes {
-                    provision.conforms(self.reader.types, member, object)?
+                    self.reader.conforms(member, object)?
                 } else {
-                    provision.conforms(self.reader.types, object, member)?
+                    self.reader.conforms(object, member)?
                 };
                 if matches {
                     provision.push(&mut found, population.key)?;
@@ -2122,7 +2169,10 @@ impl<'a, N: ReadNode<'a>> Derivation<'a, N> {
         Ok(None)
     }
 
-    fn run(&self, select: &dyn Fn(NodeKey) -> bool) -> Result<SymbolicFootprint, FootprintRefusal> {
+    fn run(
+        &self,
+        select: &dyn Fn(NodeKey) -> bool,
+    ) -> Result<SymbolicFootprint, FootprintDerivationError> {
         self.run_using(
             &LegacyFootprint,
             &mut |holder| self.reference_fields(holder.cloned()),
@@ -2254,7 +2304,7 @@ impl<'a, N: ReadNode<'a>> Derivation<'a, N> {
                 provision.visit(1)?;
                 for deleted in &deleted_types {
                     provision.visit(1)?;
-                    if provision.conforms(self.reader.types, deleted, target)? {
+                    if self.reader.conforms(deleted, target)? {
                         matched = true;
                         break 'targets;
                     }
@@ -2364,8 +2414,8 @@ impl<'a, N: ReadNode<'a>> Derivation<'a, N> {
                 let mut matched = false;
                 for member in &population.members {
                     provision.visit(1)?;
-                    if provision.conforms(self.reader.types, target, member)?
-                        || provision.conforms(self.reader.types, member, target)?
+                    if self.reader.conforms(target, member)?
+                        || self.reader.conforms(member, target)?
                     {
                         matched = true;
                         break;
@@ -2406,7 +2456,7 @@ impl<'a, N: ReadNode<'a>> Derivation<'a, N> {
             admission.work(1)?;
             let identity = declaration.key_ref();
             if let Some(holder) = holder {
-                if !admission.conforms(self.reader.types, identity, holder)? {
+                if !self.reader.conforms(identity, holder)? {
                     continue;
                 }
             }
@@ -2475,16 +2525,15 @@ impl<'a, N: ReadNode<'a>> Derivation<'a, N> {
     fn reference_fields(
         &self,
         holder: Option<EffectiveId>,
-    ) -> Result<Vec<(DeclarationKey, Vec<EffectiveId>)>, FootprintRefusal> {
+    ) -> Result<Vec<(DeclarationKey, Vec<EffectiveId>)>, FootprintDerivationError> {
         let mut found = Vec::new();
         for declaration in self.reader.types.object_types() {
-            let identity = declaration.key();
-            if holder
-                .clone()
-                .is_some_and(|holder| !self.reader.conforms(identity.clone(), holder))
-            {
-                continue;
+            if let Some(holder) = &holder {
+                if !self.reader.conforms(declaration.key_ref(), holder)? {
+                    continue;
+                }
             }
+            let identity = declaration.key();
             let Some(type_key) = self.reader.model.type_key(identity) else {
                 continue;
             };
@@ -2588,6 +2637,8 @@ pub fn derive_footprint_selecting_with_budget<'source>(
         Some(graph),
         Some(reference_literals),
         &admission,
+        bounds,
+        storage,
     )?;
     let clauses = source_clauses_using(graph.footprint_state_clauses(), &admission)?;
     let PackageOperation {
@@ -2754,8 +2805,10 @@ pub fn derive_atom_reads_over<'a, N: ReadNode<'a>>(
     model: &'a StateModel,
     receivers: &[usize],
     root: N,
-) -> Result<BTreeSet<SymbolicLocation>, FootprintRefusal> {
-    let reader = Reader::new(types, model)?;
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<BTreeSet<SymbolicLocation>, FootprintDerivationError> {
+    let reader = Reader::new(types, model, bounds, storage)?;
     let scope = BodyScope {
         name: "holds",
         receivers,

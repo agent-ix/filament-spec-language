@@ -34,8 +34,9 @@ mod funded_population_tests {
         .unwrap();
         let package = crate::model::intake::read_domain_package(selection, &document).unwrap();
         let limits = crate::model::accounting::ModelNormalizationLimits::default();
+        let (bounds, storage) = context();
         let crate::model::normalize::NormalizeOutcome::Completed(view) =
-            crate::model::normalize::normalize(&package, limits)
+            crate::model::normalize::normalize(&package, limits, &bounds, &storage)
         else {
             panic!("real model fixture normalizes");
         };
@@ -301,7 +302,9 @@ mod stack_safe {
             &types,
             ModelNormalizationLimits::default(),
         );
-        let reader = Reader::new(&types, &model).expect("an empty model has no populations");
+        let (bounds, storage) = fsl_semantics_value::test_context::context();
+        let reader = Reader::new(&types, &model, &bounds, &storage)
+            .expect("an empty model has no populations");
         run(&reader)
     }
 
@@ -350,13 +353,13 @@ mod stack_safe {
             call_bindings: Vec<Holder>,
             visiting: &mut BTreeSet<(usize, Vec<Holder>)>,
             reads: &mut Vec<(SymbolicLocation, Observation)>,
-        ) -> Result<(), FootprintRefusal> {
+        ) -> Result<(), FootprintDerivationError> {
             let unsupported = || FootprintRefusal::UnsupportedForm {
                 clause: scope.name.to_owned(),
                 form: "function call",
             };
             let Some(body) = call.callee(self.graph, index) else {
-                return Err(unsupported());
+                return Err(unsupported().into());
             };
             self.walk_reads_recursive(scope, body, &call_bindings, visiting, reads)
         }
@@ -368,7 +371,7 @@ mod stack_safe {
             bindings: &[Holder],
             visiting: &mut BTreeSet<(usize, Vec<Holder>)>,
             reads: &mut Vec<(SymbolicLocation, Observation)>,
-        ) -> Result<(), FootprintRefusal> {
+        ) -> Result<(), FootprintDerivationError> {
             let mut pending = vec![root];
             while let Some(node) = pending.pop() {
                 let observation = scope.observation_of(node.location());
@@ -434,14 +437,16 @@ mod stack_safe {
                         let mut targets = Vec::new();
                         referenced_types(node.value_type(), &mut targets);
                         for target in targets {
-                            reads.extend(self.populations_relating(target).map(|population| {
-                                (
-                                    SymbolicLocation::AnyMembership {
-                                        population: population.clone(),
-                                    },
-                                    observation,
-                                )
-                            }));
+                            reads.extend(self.populations_relating(&target)?.into_iter().map(
+                                |population| {
+                                    (
+                                        SymbolicLocation::AnyMembership {
+                                            population: population.clone(),
+                                        },
+                                        observation,
+                                    )
+                                },
+                            ));
                         }
                     }
                     NodeKind::Call { function, .. } => {
@@ -488,7 +493,7 @@ mod stack_safe {
                         actuals.extend(arguments.iter().copied());
                         pending.extend(actuals.iter().map(|actual| node.at(*actual)));
                         let Some(functions) = node.dispatch_functions(self.graph) else {
-                            return Err(unsupported("dispatched call"));
+                            return Err(unsupported("dispatched call").into());
                         };
                         for function in functions {
                             let call_bindings = actuals
@@ -532,14 +537,16 @@ mod stack_safe {
                         let mut targets = Vec::new();
                         referenced_types(node.value_type(), &mut targets);
                         for target in targets {
-                            reads.extend(self.populations_relating(target).map(|population| {
-                                (
-                                    SymbolicLocation::AnyMembership {
-                                        population: population.clone(),
-                                    },
-                                    observation,
-                                )
-                            }));
+                            reads.extend(self.populations_relating(&target)?.into_iter().map(
+                                |population| {
+                                    (
+                                        SymbolicLocation::AnyMembership {
+                                            population: population.clone(),
+                                        },
+                                        observation,
+                                    )
+                                },
+                            ));
                         }
                     }
                     NodeKind::Local(slot)
@@ -548,22 +555,26 @@ mod stack_safe {
                         let mut targets = Vec::new();
                         referenced_types(node.value_type(), &mut targets);
                         for target in targets {
-                            reads.extend(self.populations_relating(target).map(|population| {
-                                (
-                                    SymbolicLocation::AnyMembership {
-                                        population: population.clone(),
-                                    },
-                                    Observation::Post,
-                                )
-                            }));
+                            reads.extend(self.populations_relating(&target)?.into_iter().map(
+                                |population| {
+                                    (
+                                        SymbolicLocation::AnyMembership {
+                                            population: population.clone(),
+                                        },
+                                        Observation::Post,
+                                    )
+                                },
+                            ));
                         }
                     }
-                    NodeKind::ImportedCall { .. } => return Err(unsupported("function call")),
+                    NodeKind::ImportedCall { .. } => {
+                        return Err(unsupported("function call").into())
+                    }
                     NodeKind::ReachesEnd { .. } => {
-                        return Err(unsupported("relationship reachability"))
+                        return Err(unsupported("relationship reachability").into())
                     }
                     NodeKind::ProtocolReference { .. } => {
-                        return Err(unsupported("protocol reference"))
+                        return Err(unsupported("protocol reference").into())
                     }
                     _ => {}
                 }
@@ -823,16 +834,21 @@ mod stack_safe {
     /// non-reference base.
     fn shapes() -> Vec<ValueType> {
         let (bounds, storage) = deep_context();
+        let copy = |value_type: &ValueType| {
+            value_type
+                .checked_copy(&bounds, &storage)
+                .expect("a test type descriptor copy")
+        };
         let mut found = vec![ValueType::Reference(object("A")), ValueType::Integer];
-        let mut frontier = found.clone();
+        let mut frontier: Vec<ValueType> = found.iter().map(copy).collect();
         for _ in 0..4 {
             frontier = frontier
                 .iter()
                 .flat_map(|inner| {
-                    (0..3).map(|wrapper| wrap(wrapper, inner.clone(), &bounds, &storage))
+                    (0..3).map(|wrapper| wrap(wrapper, copy(inner), &bounds, &storage))
                 })
                 .collect();
-            found.extend(frontier.iter().cloned());
+            found.extend(frontier.iter().map(copy));
         }
         found
     }

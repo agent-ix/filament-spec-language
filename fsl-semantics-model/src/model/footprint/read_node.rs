@@ -13,8 +13,8 @@ use ix_trace_rs::implements;
 
 use super::{
     constraint_reads_of, BodyScope, Derivation, DerivationClause, FootprintAdmission,
-    FootprintDerivationError, FootprintGraph, FootprintObject, FootprintRefusal, Observed, Reader,
-    ReferenceLiterals, SymbolicFootprint, SymbolicLocation,
+    FootprintDerivationError, FootprintGraph, FootprintObject, Observed, Reader, ReferenceLiterals,
+    SymbolicFootprint, SymbolicLocation,
 };
 use crate::model::state::StateModel;
 use filament_checked::model::observation::Observation;
@@ -259,9 +259,11 @@ pub struct PackageOperation<'a> {
 ///
 /// # Errors
 ///
-/// [`FootprintRefusal::UnsupportedForm`] when a clause reads through a form
-/// FSpec FR-383 gives no rule for, and [`FootprintRefusal::Unresolved`] when
-/// the model does not declare a type the derivation needs.
+/// [`super::FootprintRefusal::UnsupportedForm`] when a clause reads through a form
+/// FSpec FR-383 gives no rule for, and [`super::FootprintRefusal::Unresolved`] when
+/// the model does not declare a type the derivation needs, each as
+/// [`FootprintDerivationError::Refused`]; and the kernel stop of a
+/// conformance check as [`FootprintDerivationError::Stopped`].
 pub fn derive_selected_footprint_over<'a, N: ReadNode<'a>>(
     types: &'a TypeEnvironment,
     model: &'a StateModel,
@@ -269,8 +271,17 @@ pub fn derive_selected_footprint_over<'a, N: ReadNode<'a>>(
     reference_literals: &'a ReferenceLiterals,
     operation: PackageOperation<'a>,
     select: &'a dyn Fn(NodeKey) -> bool,
-) -> Result<SymbolicFootprint, FootprintRefusal> {
-    let reader = Reader::over(types, model, None, Some(reference_literals))?;
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<SymbolicFootprint, FootprintDerivationError> {
+    let reader = Reader::over(
+        types,
+        model,
+        None,
+        Some(reference_literals),
+        bounds,
+        storage,
+    )?;
     let clauses = clauses
         .iter()
         .map(|clause| DerivationClause {
@@ -310,8 +321,10 @@ pub fn derive_constraint_reads_over<'a, N: ReadNode<'a>>(
     types: &'a TypeEnvironment,
     model: &'a StateModel,
     clause: &ClauseBody<'a, N>,
-) -> Result<BTreeSet<SymbolicLocation>, FootprintRefusal> {
-    let reader = Reader::new(types, model)?;
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<BTreeSet<SymbolicLocation>, FootprintDerivationError> {
+    let reader = Reader::new(types, model, bounds, storage)?;
     constraint_reads_of(&reader, &clause.scope(), clause.root, &clause.context)
 }
 
@@ -337,8 +350,10 @@ pub fn derive_slot_reads_over<'a, N: ReadNode<'a>>(
     name: &str,
     parameters: &[(String, ValueType)],
     body: N,
-) -> Result<BTreeSet<SymbolicLocation>, FootprintRefusal> {
-    let reader = Reader::new(types, model)?;
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<BTreeSet<SymbolicLocation>, FootprintDerivationError> {
+    let reader = Reader::new(types, model, bounds, storage)?;
     Ok(reader
         .body_reads(&unobserved(name, parameters), body)?
         .into_iter()
@@ -363,8 +378,10 @@ pub fn derive_node_reads_over<'a, N: ReadNode<'a>>(
     parameters: &[(String, ValueType)],
     receivers: &[usize],
     body: N,
-) -> Result<BTreeSet<SymbolicLocation>, FootprintRefusal> {
-    let reader = Reader::new(types, model)?;
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<BTreeSet<SymbolicLocation>, FootprintDerivationError> {
+    let reader = Reader::new(types, model, bounds, storage)?;
     let scope = BodyScope {
         receivers,
         ..unobserved(name, parameters)
@@ -383,8 +400,10 @@ pub fn derive_guard_reads_over<'a, N: ReadNode<'a>>(
     parameters: &[(String, ValueType)],
     receivers: &[usize],
     condition: N,
-) -> Result<BTreeSet<SymbolicLocation>, FootprintRefusal> {
-    let reader = Reader::new(types, model)?;
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<BTreeSet<SymbolicLocation>, FootprintDerivationError> {
+    let reader = Reader::new(types, model, bounds, storage)?;
     let alias = |object: FootprintObject| match object {
         FootprintObject::Param(_) => FootprintObject::Receiver,
         receiver @ FootprintObject::Receiver => receiver,
@@ -432,11 +451,9 @@ pub fn pre_observed_locations<'a, N: ReadNode<'a>>(
 pub fn reference_literals_of<'a, N: ReadNode<'a>>(root: N) -> Vec<(EffectiveId, Vec<u8>)> {
     match super::reference_literals_using(root, &super::LegacyFootprint) {
         Ok(found) => found,
-        Err(never) => match never {
-            FootprintRefusal::UnsupportedForm { .. } | FootprintRefusal::Unresolved { .. } => {
-                unreachable!("literal collection has no semantic refusal")
-            }
-        },
+        Err(FootprintDerivationError::Refused(_) | FootprintDerivationError::Stopped(_)) => {
+            unreachable!("the unbounded literal collection neither refuses nor stops")
+        }
     }
 }
 
@@ -463,7 +480,7 @@ pub fn derive_node_reads_over_with_budget<'node, N: ReadNode<'node>>(
     storage: &StorageBudget,
 ) -> Result<BTreeSet<SymbolicLocation>, FootprintDerivationError> {
     let admission = FootprintAdmission::new(bounds, storage);
-    let reader = Reader::over_using(types, model, graph, None, &admission)?;
+    let reader = Reader::over_using(types, model, graph, None, &admission, bounds, storage)?;
     let scope = BodyScope {
         name,
         receivers,
@@ -561,7 +578,15 @@ pub fn derive_footprint_over_selecting_with_budget<
     storage: &StorageBudget,
 ) -> Result<SymbolicFootprint, FootprintDerivationError> {
     let admission = FootprintAdmission::new(bounds, storage);
-    let reader = Reader::over_using(types, model, None, Some(reference_literals), &admission)?;
+    let reader = Reader::over_using(
+        types,
+        model,
+        None,
+        Some(reference_literals),
+        &admission,
+        bounds,
+        storage,
+    )?;
     let mut found = Vec::new();
     for clause in clauses {
         admission.work(1)?;
