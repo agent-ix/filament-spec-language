@@ -233,7 +233,7 @@ fn read_with_source(
             ledger,
         },
         request.limits.supplied.unwrap_or_default(),
-        filament_exact::Cancel::new(),
+        intake.cancel.clone(),
     )
     .map_err(|error| invalid(error.at, error.reason))
 }

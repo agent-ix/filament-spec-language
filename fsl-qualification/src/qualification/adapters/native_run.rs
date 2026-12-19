@@ -109,7 +109,6 @@ pub(super) fn execute(
     let negotiation = NoAnalysis(Cell::new(false));
     let result = command::run(&fsl_command::command::RunRequest {
         cancel: Some(cancel),
-        execution_cancel: Some(cancel),
         overrides,
         ..fsl_command::command::RunRequest::new(&directory.path().join(&file.path), &negotiation)
     });

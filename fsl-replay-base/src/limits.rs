@@ -733,7 +733,8 @@ mod tests {
     use super::spine_limits::StageLimits;
     use super::*;
 
-    const OUTSIDE_CALLER_LIMITS: [Setting; 10] = [
+    const OUTSIDE_CALLER_LIMITS: [Setting; 11] = [
+        Setting::EvaluationDeadlineMs,
         Setting::ExtractionSourceBytes,
         Setting::ExtractionLines,
         Setting::GenerateOutputBytes,

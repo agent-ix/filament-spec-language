@@ -870,24 +870,126 @@ fn an_unreadable_record_ends_the_stream_with_an_error_and_consumes_nothing_more(
 /// SR-002 FND-007: only completed steps are counted, and a cancel that fires
 /// after a record stops the stream before the next one.
 #[test]
-#[trace("FR-644-AC-34")]
+#[trace("FR-644-AC-34", "FR-644-AC-37")]
 fn a_cancel_after_the_first_record_counts_one_completed_step() {
     let case = Case::new(PROTOCOL);
     let path = case.request(json!({}));
-    let cancel = Cancel::new();
-    let trip = cancel.clone();
-    let records = lines(&complete())
-        .split(|byte| *byte == b'\n')
-        .filter(|line| !line.is_empty())
-        .map(|line| Ok(line.to_vec()))
-        .collect::<Vec<_>>()
-        .into_iter();
-    let summary = run_with(&path, records, &cancel, &mut |_| {
-        trip.cancel(CancelCause::Requested);
-    })
-    .expect("a cancelled stream still summarises");
-    assert_eq!(summary["records"], 1, "{summary}");
-    assert_eq!(summary["cancelled"], "requested", "{summary}");
+    for (cause, label) in [
+        (CancelCause::Requested, "requested"),
+        (CancelCause::Deadline, "deadline"),
+    ] {
+        let cancel = Cancel::new();
+        let records = lines(&complete())
+            .split(|byte| *byte == b'\n')
+            .filter(|line| !line.is_empty())
+            .map(|line| Ok(line.to_vec()))
+            .collect::<Vec<_>>()
+            .into_iter();
+        let summary = run_with(&path, records, &cancel, &mut |_| {
+            cancel.cancel(cause);
+        })
+        .expect("a cancelled stream still summarises");
+        assert_eq!(summary["records"], 1, "{summary}");
+        assert_eq!(summary["cancelled"], label, "{summary}");
+        assert!(summary["protocol"].get("item").is_none(), "{summary}");
+    }
+}
+
+#[cfg(feature = "test-support")]
+#[test]
+#[trace("FR-644-AC-34", "FR-644-AC-37")]
+fn protocol_deadlines_at_record_commit_and_final_settlement_preserve_the_prefix() {
+    use command::{DeadlineCheckpoint, RunRequest};
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    };
+    use std::time::Duration;
+
+    let case = Case::new(PROTOCOL);
+    let records = complete();
+    let path = case.request(json!({}));
+    let prefix_cancel = Cancel::new();
+    let prefix = run_with(
+        &path,
+        records
+            .iter()
+            .map(|record| Ok(record.to_string().into_bytes())),
+        &prefix_cancel,
+        &mut |_| prefix_cancel.cancel(CancelCause::Requested),
+    )
+    .unwrap();
+    assert_eq!(prefix["records"], 1);
+
+    case.write("records.jsonl", &lines(&records));
+    let path = case.request(json!({"records":"records.jsonl", "deadline_ms":100}));
+    let run = |target: DeadlineCheckpoint, expire: bool| {
+        let reached = Arc::new(AtomicBool::new(false));
+        let observed = reached.clone();
+        let cancel = Cancel::new();
+        let result = command::run_with_test_clock(
+            &RunRequest {
+                cancel: Some(&cancel),
+                ..RunRequest::new(&path, &crate::negotiation::Fr290)
+            },
+            Arc::new(move |checkpoint| {
+                if checkpoint == target {
+                    observed.store(true, Ordering::Relaxed);
+                }
+                Duration::from_millis(if expire && observed.load(Ordering::Relaxed) {
+                    100
+                } else {
+                    0
+                })
+            }),
+        )
+        .expect("the admitted protocol has a summary");
+        assert!(reached.load(Ordering::Relaxed), "reached {target:?}");
+        assert_eq!(cancel.cause(), expire.then_some(CancelCause::Deadline));
+        result
+    };
+    let control = run(DeadlineCheckpoint::ProtocolSettlement, false);
+    let complete = control.value.as_value();
+    assert_eq!(complete["summary"]["records"], records.len());
+    assert!(
+        complete["summary"]["protocol"].get("item").is_some(),
+        "{complete}"
+    );
+
+    let stopped = run(DeadlineCheckpoint::ProtocolRecord(1), true);
+    let value = stopped.value.as_value();
+    assert_eq!(value["summary"]["records"], 1, "{value}");
+    assert_eq!(value["summary"]["refused"], 0);
+    assert_eq!(value["summary"]["cancelled"], "deadline");
+    assert_eq!(
+        value["summary"]["protocol"], prefix["protocol"],
+        "the first admitted step is unchanged"
+    );
+    assert!(value["summary"]["protocol"].get("item").is_none());
+    let prior_events: Vec<_> = complete["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|event| event["record"] == 0)
+        .cloned()
+        .collect();
+    assert!(!prior_events.is_empty());
+    assert_eq!(
+        value["events"],
+        json!(prior_events),
+        "no event from the unfinished second record"
+    );
+
+    let stopped = run(DeadlineCheckpoint::ProtocolSettlement, true);
+    let value = stopped.value.as_value();
+    assert_eq!(value["summary"]["records"], records.len());
+    assert_eq!(value["summary"]["cancelled"], "deadline");
+    assert_eq!(value["events"], complete["events"]);
+    assert!(
+        value["summary"]["protocol"].get("item").is_none(),
+        "{value}"
+    );
+    assert_ne!(value["summary"]["protocol"]["terminal"]["result"], "proved");
 }
 
 /// FR-644-AC-36: a protocol request without `recording` is refused before

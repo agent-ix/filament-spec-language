@@ -61,6 +61,8 @@ pub(super) struct Envelope<'a> {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct CompileRequest {
+    #[serde(default, deserialize_with = "deadline")]
+    pub deadline_ms: Option<u64>,
     #[serde(default, deserialize_with = "optional_objects")]
     pub models: Option<Vec<Model>>,
     #[serde(deserialize_with = "compile_program")]
@@ -313,6 +315,9 @@ fn present_raw_value<'de, D: serde::Deserializer<'de>>(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Request {
+    /// A request may shorten the finite operation deadline inherited at intake.
+    #[serde(default, deserialize_with = "deadline")]
+    pub deadline_ms: Option<u64>,
     /// The standard named backend for verification-plan caller negotiation.
     #[serde(default, deserialize_with = "present_json_value")]
     pub requirements: Option<serde_json::Value>,
@@ -1701,7 +1706,9 @@ fn limit<'de, D: serde::Deserializer<'de>>(decoder: D) -> Result<Option<u64>, D:
 const MAX_DEADLINE_MS: u64 = 9_007_199_254_740_991;
 
 /// `deadline_ms`: a JSON integer from 0 to 2^53 - 1.
-fn deadline<'de, D: serde::Deserializer<'de>>(decoder: D) -> Result<Option<u64>, D::Error> {
+pub(super) fn deadline<'de, D: serde::Deserializer<'de>>(
+    decoder: D,
+) -> Result<Option<u64>, D::Error> {
     let value = u64::deserialize(decoder)?;
     if value > MAX_DEADLINE_MS {
         return Err(serde::de::Error::custom(format!(

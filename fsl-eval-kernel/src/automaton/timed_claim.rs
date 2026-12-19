@@ -95,7 +95,6 @@
 //! read and never trusts a certificate's automaton (ADR-018 LA-5).
 
 use std::cmp::Ordering;
-use std::collections::BTreeMap;
 use std::fmt;
 
 use crate::PlaceConstraint;
@@ -104,7 +103,7 @@ use filament_checked::model::temporal::{
     Activation, BinaryTemporal, CheckedFormula, CheckedInterval, CheckedTemporalClause,
     FormulaNode, FormulaNodeId, TemporalProfile, UnaryTemporal,
 };
-use filament_exact::{Integer, NonZeroInteger, Rational};
+use filament_exact::{Bounds, Integer, Rational, StorageBox, StorageBudget, StorageLease};
 use filament_semantic_value::bound::TimedInterval;
 use filament_walk::drop_children;
 use fsl_foundation::walk::{debug_tree, DebugField, DebugNode, Entered, Flow, Fold, Kids};
@@ -123,7 +122,10 @@ mod prefix;
 
 /// Clausal endpoints were validated by the checked formula owner. Copying
 /// their owned representation need not reconstruct or revalidate an interval.
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+///
+/// A window is never cloned: its endpoints are copied under the claim's
+/// bounds, and ordering goes through [`Window::order`].
+#[derive(Debug)]
 struct Window {
     lower: Rational,
     lower_closed: bool,
@@ -166,27 +168,53 @@ impl Window {
     }
 
     fn is_punctual(&self, funding: Funding<'_, '_>) -> Result<bool, TimedClaimError> {
-        self.upper.as_ref().map_or(Ok(false), |upper| {
-            Ok(self
-                .lower
-                .same_with_funding(upper, &mut |request| funding.event(request))?)
-        })
+        match &self.upper {
+            Some(upper) => funding.ratio_equal(&self.lower, upper),
+            None => Ok(false),
+        }
     }
 
     fn contains_zero(&self) -> bool {
         self.lower.is_zero() && self.lower_closed
     }
+
+    /// The total order over windows: lower end, its closure, upper end
+    /// (absent last), its closure.
+    fn order(&self, other: &Self, funding: Funding<'_, '_>) -> Result<Ordering, TimedClaimError> {
+        let mut order = funding.ratio_order(&self.lower, &other.lower)?;
+        if order.is_eq() {
+            order = self.lower_closed.cmp(&other.lower_closed);
+        }
+        if order.is_eq() {
+            order = match (&self.upper, &other.upper) {
+                (None, None) => Ordering::Equal,
+                (None, Some(_)) => Ordering::Less,
+                (Some(_), None) => Ordering::Greater,
+                (Some(left), Some(right)) => funding.ratio_order(left, right)?,
+            };
+        }
+        if order.is_eq() {
+            order = self.upper_closed.cmp(&other.upper_closed);
+        }
+        Ok(order)
+    }
 }
 
-fn ordinary_error(original: TimedClaimError) -> AutomatonError {
-    match original {
-        TimedClaimError::Automaton(original) => original,
-        _ => unreachable!("ordinary claim translation carries no native funding policy"),
+fn order_windows(
+    left: &Option<Window>,
+    right: &Option<Window>,
+    funding: Funding<'_, '_>,
+) -> Result<Ordering, TimedClaimError> {
+    match (left, right) {
+        (None, None) => Ok(Ordering::Equal),
+        (None, Some(_)) => Ok(Ordering::Less),
+        (Some(_), None) => Ok(Ordering::Greater),
+        (Some(left), Some(right)) => left.order(right, funding),
     }
 }
 
 /// A formula node of the negation in negation normal form.
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Debug)]
 enum Node {
     Const(bool),
     /// An atom of the letter, or its negation.
@@ -213,6 +241,87 @@ enum Node {
         right: usize,
         window: Option<Window>,
     },
+}
+
+impl Node {
+    fn rank(&self) -> u8 {
+        match self {
+            Self::Const(_) => 0,
+            Self::Lit { .. } => 1,
+            Self::Past { .. } => 2,
+            Self::And(..) => 3,
+            Self::Or(..) => 4,
+            Self::Until { .. } => 5,
+            Self::Release { .. } => 6,
+        }
+    }
+
+    /// The total order that numbers nodes: by kind, then fields in order.
+    fn order(&self, other: &Self, funding: Funding<'_, '_>) -> Result<Ordering, TimedClaimError> {
+        funding.work(1)?;
+        let order = self.rank().cmp(&other.rank());
+        if !order.is_eq() {
+            return Ok(order);
+        }
+        match (self, other) {
+            (Self::Const(left), Self::Const(right)) => Ok(left.cmp(right)),
+            (
+                Self::Lit {
+                    atom: left,
+                    positive: left_positive,
+                },
+                Self::Lit {
+                    atom: right,
+                    positive: right_positive,
+                },
+            )
+            | (
+                Self::Past {
+                    tracker: left,
+                    positive: left_positive,
+                },
+                Self::Past {
+                    tracker: right,
+                    positive: right_positive,
+                },
+            ) => Ok(left.cmp(right).then(left_positive.cmp(right_positive))),
+            (Self::And(a, b), Self::And(c, d)) | (Self::Or(a, b), Self::Or(c, d)) => {
+                Ok(a.cmp(c).then(b.cmp(d)))
+            }
+            (
+                Self::Until {
+                    left,
+                    right,
+                    window,
+                },
+                Self::Until {
+                    left: other_left,
+                    right: other_right,
+                    window: other_window,
+                },
+            )
+            | (
+                Self::Release {
+                    left,
+                    right,
+                    window,
+                },
+                Self::Release {
+                    left: other_left,
+                    right: other_right,
+                    window: other_window,
+                },
+            ) => {
+                let order = left.cmp(other_left).then(right.cmp(other_right));
+                if order.is_eq() {
+                    order_windows(window, other_window, funding)
+                } else {
+                    Ok(order)
+                }
+            }
+            _ => Ok(Ordering::Equal),
+        }
+    }
 }
 
 /// A past-only formula, read deterministically from the history.
@@ -294,7 +403,7 @@ struct Tracker {
 }
 
 /// One automaton state.
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Debug)]
 struct Config {
     /// Whether position 0 has been read.
     started: bool,
@@ -314,6 +423,37 @@ struct Config {
     witnesses: Vec<Vec<usize>>,
     /// Per unbounded `until`: whether the last position fulfilled it.
     fulfilled: Vec<bool>,
+}
+
+impl Config {
+    /// The bytes this state keeps: itself and the buffers it owns.
+    fn retained_bytes(&self) -> usize {
+        let slots = |rows: &[Vec<usize>]| {
+            rows.iter()
+                .map(|row| row.capacity().saturating_mul(std::mem::size_of::<usize>()))
+                .fold(0_usize, usize::saturating_add)
+        };
+        std::mem::size_of::<Self>()
+            .saturating_add(self.seen.capacity())
+            .saturating_add(self.held.capacity())
+            .saturating_add(
+                self.pending
+                    .capacity()
+                    .saturating_mul(std::mem::size_of::<usize>()),
+            )
+            .saturating_add(
+                self.blocks
+                    .iter()
+                    .map(|(_, row)| {
+                        std::mem::size_of::<(usize, Vec<usize>)>().saturating_add(
+                            row.capacity().saturating_mul(std::mem::size_of::<usize>()),
+                        )
+                    })
+                    .fold(0_usize, usize::saturating_add),
+            )
+            .saturating_add(slots(&self.witnesses))
+            .saturating_add(self.fulfilled.capacity())
+    }
 }
 
 impl Config {
@@ -354,15 +494,21 @@ impl Config {
 /// A transition of a claim automaton: its target, a conjunction of clock
 /// constraints over the automaton's clocks (each constraint's place is the
 /// automaton clock's index), and the automaton clocks it resets.
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+///
+/// Cloning shares the guard and the resets with the claim's expansion cache:
+/// each is a retained payload with its own storage lease.
+#[derive(Clone, Debug)]
 pub struct ClockedEdge {
     /// The target state.
     pub target: StateId,
     /// The clock guard read at the position.
-    pub guard: Vec<PlaceConstraint>,
+    pub guard: StorageBox<Vec<PlaceConstraint>>,
     /// The automaton clocks reset at the position, ascending.
-    pub resets: Vec<usize>,
+    pub resets: StorageBox<Vec<usize>>,
 }
+
+/// One expansion read, by its state and letter.
+type Expansion = ((usize, Letter), StorageBox<Vec<ClockedEdge>>);
 
 /// FR-242's timed claim automaton of one clause's negation.
 #[derive(Debug)]
@@ -380,10 +526,14 @@ pub struct TimedClaim {
     atoms: Vec<FormulaNodeId>,
     when: Option<Atom>,
     states: Vec<Config>,
-    index: BTreeMap<Config, usize>,
-    expanded: BTreeMap<(usize, Letter), Vec<ClockedEdge>>,
-    metered_states: Vec<usize>,
-    metered_expansions: Vec<((usize, Letter), Vec<ClockedEdge>)>,
+    /// The state numbers in the order of their configurations.
+    by_config: Vec<usize>,
+    /// Each expansion read, by its state and letter.
+    expansions: Vec<Expansion>,
+    /// The storage the claim's own nodes, trackers and clocks are leased from.
+    _leases: Vec<StorageLease>,
+    /// The storage the retained states and expansions are leased from.
+    search_leases: Vec<StorageLease>,
     max_states: u64,
     plan_mode: bool,
     plan_safety: bool,
@@ -394,8 +544,8 @@ struct Lowering<'f> {
     formula: &'f CheckedFormula,
     atoms: Vec<FormulaNodeId>,
     nodes: Vec<Node>,
-    index: BTreeMap<Node, usize>,
-    metered_index: Vec<(Node, usize)>,
+    /// The indices of the shared nodes `add` numbered, in node order.
+    indexed: Vec<usize>,
     trackers: Vec<Tracker>,
     shapes: Vec<(usize, Shape)>,
 }
@@ -403,19 +553,13 @@ struct Lowering<'f> {
 impl Lowering<'_> {
     fn add(&mut self, funding: Funding<'_, '_>, node: Node) -> Result<usize, TimedClaimError> {
         let at = self.nodes.len();
-        if funding.is_metered() {
-            let insertion =
-                match funding.locate(&self.metered_index, |(known, _)| Ok(known.cmp(&node)))? {
-                    Ok(found) => return Ok(self.metered_index[found].1),
-                    Err(position) => position,
-                };
-            funding.insert(&mut self.metered_index, insertion, (node.clone(), at))?;
-        } else {
-            if let Some(&at) = self.index.get(&node) {
-                return Ok(at);
-            }
-            self.index.insert(node.clone(), at);
-        }
+        let insertion = match funding.locate(&self.indexed, |&known| {
+            self.nodes[known].order(&node, funding)
+        })? {
+            Ok(found) => return Ok(self.indexed[found]),
+            Err(position) => position,
+        };
+        funding.insert(&mut self.indexed, insertion, at)?;
         funding.push(&mut self.nodes, node)?;
         Ok(at)
     }
@@ -569,7 +713,7 @@ enum LowerFrame {
     Temporal {
         until: bool,
         unary: bool,
-        window: Option<Window>,
+        window: Option<Box<Window>>,
         shape: Shape,
     },
 }
@@ -669,7 +813,7 @@ impl Fold for Lower<'_, '_, '_, '_> {
                         Entered::Open(LowerFrame::Temporal {
                             until: eventually,
                             unary: true,
-                            window,
+                            window: window.map(Box::new),
                             shape,
                         })
                     }
@@ -725,7 +869,7 @@ impl Fold for Lower<'_, '_, '_, '_> {
                         Entered::Open(LowerFrame::Temporal {
                             until,
                             unary: false,
-                            window,
+                            window: window.map(Box::new),
                             shape,
                         })
                     }
@@ -798,13 +942,13 @@ impl Fold for Lower<'_, '_, '_, '_> {
                         Node::Until {
                             left,
                             right,
-                            window,
+                            window: window.map(|window| *window),
                         }
                     } else {
                         Node::Release {
                             left,
                             right,
-                            window,
+                            window: window.map(|window| *window),
                         }
                     },
                     shape,
@@ -1016,8 +1160,8 @@ fn window_funded(
 /// The greatest constant `window` compares a clock with: its upper end, or
 /// its lower end when it has none (FR-1034). Only a bounded window builds
 /// blocks, so the block guards read a real upper end.
-fn upper(window: &Window) -> Rational {
-    window.upper().unwrap_or_else(|| window.lower()).clone()
+fn upper(window: &Window, funding: Funding<'_, '_>) -> Result<Rational, TimedClaimError> {
+    funding.copy_ratio(window.upper().unwrap_or_else(|| window.lower()))
 }
 
 /// Whether `window` has no upper end (`[q, *]`, FR-1034): its operator keeps
@@ -1068,25 +1212,13 @@ const MAX_CLOCKS: usize = 64;
 /// of `until` blocks), so this bounds the copies by the interval's
 /// variability.
 fn spread(window: &Window, funding: Funding<'_, '_>) -> Result<usize, TimedClaimError> {
-    let mut event = |event| funding.event(event);
-    let upper = window.upper().ok_or(AutomatonError::Invariant {
-        invariant: "timed-claim-block-window-has-upper-end",
-    })?;
-    let width = upper.sub_with_funding(window.lower(), &mut event)?;
-    funding.ratio_size(&width)?;
-    let ratio =
-        window
-            .lower()
-            .div_with_funding(&width, &mut event)?
-            .ok_or(AutomatonError::Invariant {
-                invariant: "timed-claim-non-punctual-width",
-            })?;
-    let denominator =
-        NonZeroInteger::try_from(ratio.denominator()).map_err(|_| AutomatonError::Invariant {
-            invariant: "timed-claim-rational-denominator",
+    let width = funded_width(window, funding)?;
+    let ratio = funding
+        .divide_ratio(window.lower(), &width)?
+        .ok_or(AutomatonError::Invariant {
+            invariant: "timed-claim-non-punctual-width",
         })?;
-    funding.ratio_size(&ratio)?;
-    let (floor, remainder) = funding.divide_floor(ratio.numerator(), denominator)?;
+    let (floor, remainder) = funding.divide_floor(ratio.numerator(), ratio.denominator())?;
     // At least `floor` blocks of two clocks each: past the limit, refuse
     // before counting, naming that lower bound (saturated when `floor`
     // does not fit a `usize`).
@@ -1107,11 +1239,6 @@ fn spread(window: &Window, funding: Funding<'_, '_>) -> Result<usize, TimedClaim
     } else {
         floor + 1
     })
-}
-
-/// `b - a` of `window`.
-fn width(window: &Window) -> Rational {
-    upper(window).sub(window.lower())
 }
 
 /// `clock` has reached `window`'s lower end; empty for a closed 0.
@@ -1233,13 +1360,12 @@ fn meets(
     Ok(PlaceConstraint::new(clock, op, value))
 }
 
+/// `b - a` of a bounded `window`.
 fn funded_width(window: &Window, funding: Funding<'_, '_>) -> Result<Rational, TimedClaimError> {
     let upper = window.upper().ok_or(AutomatonError::Invariant {
         invariant: "timed-claim-block-window-has-upper-end",
     })?;
-    let width = upper.sub_with_funding(window.lower(), &mut |request| funding.event(request))?;
-    funding.ratio_size(&width)?;
-    Ok(width)
+    funding.subtract(upper, window.lower())
 }
 
 /// The lowest slot of `capacity` not in `taken`.
@@ -1271,8 +1397,13 @@ fn has_slot(
     Ok(false)
 }
 
-fn zero() -> Rational {
-    Rational::from_integer(Integer::zero())
+fn zero(funding: Funding<'_, '_>) -> Result<Rational, TimedClaimError> {
+    Ok(Rational::from_parts(
+        &Integer::zero(),
+        &Integer::one(),
+        funding.bounds(),
+        funding.storage(),
+    )?)
 }
 
 /// Where a clock lies against an interval.
@@ -1309,7 +1440,7 @@ fn region(
 
 /// One past-tracker case of a position: its clock guard, each tracker's
 /// value and memory after the position, and the tracker clocks reset.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 struct PastCase {
     guard: Vec<PlaceConstraint>,
     values: Vec<bool>,
@@ -1334,7 +1465,7 @@ impl PastCase {
 }
 
 /// One branch of a position's expansion.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 struct Branch {
     guard: Vec<PlaceConstraint>,
     resets: Vec<usize>,
@@ -1398,24 +1529,6 @@ fn copy_guard(
     Ok(result)
 }
 
-fn copy_edges(
-    edges: &[ClockedEdge],
-    funding: Funding<'_, '_>,
-) -> Result<Vec<ClockedEdge>, TimedClaimError> {
-    let mut result = Vec::new();
-    for edge in edges {
-        funding.push(
-            &mut result,
-            ClockedEdge {
-                target: edge.target,
-                guard: copy_guard(&edge.guard, funding)?,
-                resets: funding.copy(&edge.resets)?,
-            },
-        )?;
-    }
-    Ok(result)
-}
-
 fn order_guard(
     left: &PlaceConstraint,
     right: &PlaceConstraint,
@@ -1426,9 +1539,7 @@ fn order_guard(
     if !first.is_eq() {
         return Ok(first);
     }
-    Ok(left
-        .bound()
-        .compare_with_funding(right.bound(), &mut |request| funding.event(request))?)
+    funding.ratio_order(left.bound(), right.bound())
 }
 
 fn order_edge(
@@ -1449,7 +1560,8 @@ fn order_edge(
 
 impl TimedClaim {
     /// The automaton of `clause`'s negation, with its activation, numbering
-    /// at most `max_states` states as they are reached.
+    /// at most `max_states` states as they are reached, built under the
+    /// caller's `bounds` and `storage`.
     ///
     /// # Errors
     ///
@@ -1458,11 +1570,19 @@ impl TimedClaim {
     /// punctual interval started or read at many positions;
     /// [`AutomatonError::ClockLimit`] past the clocks it builds;
     /// [`AutomatonError::PastOverFuture`]; [`AutomatonError::AtomOutOfRange`]
-    /// when the letter needs more atoms than it holds.
-    pub fn new(clause: &CheckedTemporalClause, max_states: u64) -> Result<Self, AutomatonError> {
-        let mut claim =
-            Self::build(clause, max_states, false, Funding::ordinary()).map_err(ordinary_error)?;
-        claim.initial()?;
+    /// when the letter needs more atoms than it holds;
+    /// [`TimedClaimError::Stopped`] for a kernel limit or storage stop and
+    /// [`AutomatonError::Cancelled`] for cancellation.
+    pub fn new(
+        clause: &CheckedTemporalClause,
+        max_states: u64,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, TimedClaimError> {
+        let budget = Budget::new(bounds, storage);
+        let funding = Funding::new(&budget);
+        let mut claim = Self::build(clause, max_states, false, funding)?;
+        claim.initial_funded(funding)?;
         Ok(claim)
     }
 
@@ -1470,27 +1590,30 @@ impl TimedClaim {
     /// before any policy instance, word, or verdict is considered.
     ///
     /// # Errors
-    /// The original profile, atom, layout, accounting or storage refusal.
+    /// The original profile, atom, layout, kernel stop or cancellation.
     #[implements("FR-1012-AC-19", "FR-1012-AC-24")]
     pub fn prepare_plan_negation(
         clause: &CheckedTemporalClause,
-        meter: &mut filament_exact::Meter,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Self, TimedClaimError> {
-        let budget = Budget::new(meter);
-        Self::build(clause, 0, true, Funding::metered(&budget))
+        let budget = Budget::new(bounds, storage);
+        let funding = Funding::new(&budget);
+        Self::build(clause, 0, true, funding)
     }
 
     /// Number the initial state for a new capture word using the originally
     /// prepared policy and the request's state bound for that word.
     /// # Errors
-    /// The original profile, clock, atom, accounting or storage refusal.
+    /// The original profile, clock, atom, kernel stop or cancellation.
     pub fn begin_plan_word(
         &mut self,
         max_states: u64,
-        meter: &mut filament_exact::Meter,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<StateId, TimedClaimError> {
-        let budget = Budget::new(meter);
-        let funding = Funding::metered(&budget);
+        let budget = Budget::new(bounds, storage);
+        let funding = Funding::new(&budget);
         if !self.plan_mode {
             return Err(AutomatonError::Invariant {
                 invariant: "native-plan-word-uses-its-prepared-program",
@@ -1498,12 +1621,13 @@ impl TimedClaim {
             .into());
         }
         funding.work(self.states.len())?;
-        funding.work(self.metered_states.len())?;
-        funding.work(self.metered_expansions.len())?;
+        funding.work(self.by_config.len())?;
+        funding.work(self.expansions.len())?;
         self.max_states = max_states;
         self.states.clear();
-        self.metered_states.clear();
-        self.metered_expansions.clear();
+        self.by_config.clear();
+        self.expansions.clear();
+        self.search_leases.clear();
         self.initial_funded(funding)
     }
 
@@ -1553,8 +1677,7 @@ impl TimedClaim {
             formula,
             atoms,
             nodes: Vec::new(),
-            index: BTreeMap::new(),
-            metered_index: Vec::new(),
+            indexed: Vec::new(),
             trackers: Vec::new(),
             shapes: Vec::new(),
         };
@@ -1572,7 +1695,8 @@ impl TimedClaim {
                 NestingDepth::Shallow
             },
         )?;
-        let plan_safety = explicit_each_activation && prefix::safety_body(&lowering.nodes, funding)?;
+        let plan_safety =
+            explicit_each_activation && prefix::safety_body(&lowering.nodes, funding)?;
         let when = match clause.activation() {
             Activation::Each { guarded } if guarded || explicit_each_activation => {
                 Some(Atom::new(lowering.atoms.len())?)
@@ -1675,11 +1799,11 @@ impl TimedClaim {
             eventualities,
             atoms,
             when,
+            by_config: Vec::new(),
+            expansions: Vec::new(),
+            _leases: funding.take_all(),
+            search_leases: Vec::new(),
             states: Vec::new(),
-            index: BTreeMap::new(),
-            expanded: BTreeMap::new(),
-            metered_states: Vec::new(),
-            metered_expansions: Vec::new(),
             max_states,
             plan_mode: explicit_each_activation,
             plan_safety,
@@ -1705,19 +1829,35 @@ impl TimedClaim {
     /// The greatest constant each automaton clock is compared with, by
     /// clock: its operator's interval's upper end. Each joins that clock's
     /// `L` and `U` and the scale (FR-242).
-    pub fn constants(&self) -> Vec<Rational> {
-        let mut constants = vec![zero(); self.clock_count];
-        let mut set = |first: usize, shape: Shape, window: &Window| {
-            let count = match shape {
-                Shape::Single => 1,
-                Shape::Blocks(capacity) => 2 * capacity,
-            };
-            for clock in first..first + count {
-                if let Some(constant) = constants.get_mut(clock) {
-                    *constant = upper(window);
+    ///
+    /// # Errors
+    ///
+    /// A kernel stop copying a constant, or cancellation.
+    pub fn constants(
+        &self,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Vec<Rational>, TimedClaimError> {
+        let budget = Budget::new(bounds, storage);
+        let funding = Funding::new(&budget);
+        let mut constants = Vec::new();
+        for _ in 0..self.clock_count {
+            let zero = zero(funding)?;
+            funding.push(&mut constants, zero)?;
+        }
+        let mut set =
+            |first: usize, shape: Shape, window: &Window| -> Result<(), TimedClaimError> {
+                let count = match shape {
+                    Shape::Single => 1,
+                    Shape::Blocks(capacity) => 2 * capacity,
+                };
+                for clock in first..first + count {
+                    if let Some(constant) = constants.get_mut(clock) {
+                        *constant = upper(window, funding)?;
+                    }
                 }
-            }
-        };
+                Ok(())
+            };
         for &(node, clock) in &self.clocks {
             if let Some(
                 Node::Until {
@@ -1730,15 +1870,15 @@ impl TimedClaim {
                 },
             ) = self.nodes.get(node)
             {
-                set(clock, self.shape(node), window);
+                set(clock, self.shape(node), window)?;
             }
         }
         for tracker in &self.trackers {
             if let (Some(clock), Some(window)) = (tracker.clock, &tracker.window) {
-                set(clock, tracker.shape, window);
+                set(clock, tracker.shape, window)?;
             }
         }
-        constants
+        Ok(constants)
     }
 
     fn shape(&self, node: usize) -> Shape {
@@ -1768,12 +1908,9 @@ impl TimedClaim {
             .map(|position| self.clocks[position].1))
     }
 
-    /// Every constant the automaton's guards compare a clock with, which
-    /// joins the scale.
-    pub fn all_constants(&self) -> Vec<Rational> {
-        let mut all = Vec::new();
-        let windows = self
-            .nodes
+    /// The windows of the future operators and the trackers.
+    fn windows(&self) -> impl Iterator<Item = &Window> {
+        self.nodes
             .iter()
             .filter_map(|node| match node {
                 Node::Until { window, .. } | Node::Release { window, .. } => window.as_ref(),
@@ -1783,19 +1920,59 @@ impl TimedClaim {
                 self.trackers
                     .iter()
                     .filter_map(|tracker| tracker.window.as_ref()),
-            );
-        for window in windows {
-            all.push(window.lower().clone());
+            )
+    }
+
+    /// Every constant the automaton's guards compare a clock with, which
+    /// joins the scale, ascending and without repeats.
+    ///
+    /// # Errors
+    ///
+    /// A kernel stop copying or ordering a constant, or cancellation.
+    pub fn all_constants(
+        &self,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Vec<Rational>, TimedClaimError> {
+        let budget = Budget::new(bounds, storage);
+        let funding = Funding::new(&budget);
+        let mut all = Vec::new();
+        for window in self.windows() {
+            funding.push(&mut all, funding.copy_ratio(window.lower())?)?;
             // An open window's lower end is its only constant (FR-1034).
             if !open(window) {
-                all.push(upper(window));
+                funding.push(&mut all, upper(window, funding)?)?;
                 // Blocks join and meet by the width.
-                all.push(width(window));
+                funding.push(&mut all, funded_width(window, funding)?)?;
             }
         }
-        all.sort();
-        all.dedup();
-        all
+        funding.sort_unique(&mut all, |a, b| funding.ratio_order(a, b))?;
+        Ok(all)
+    }
+
+    /// The largest lower bound of a timed operator with no upper bound.
+    ///
+    /// # Errors
+    ///
+    /// A kernel stop ordering the bounds, or cancellation.
+    pub fn open_upper_maximum(
+        &self,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<&Rational>, TimedClaimError> {
+        let budget = Budget::new(bounds, storage);
+        let funding = Funding::new(&budget);
+        let mut largest: Option<&Rational> = None;
+        for window in self.windows().filter(|window| open(window)) {
+            let greater = match largest {
+                None => true,
+                Some(known) => funding.ratio_order(window.lower(), known)?.is_gt(),
+            };
+            if greater {
+                largest = Some(window.lower());
+            }
+        }
+        Ok(largest)
     }
 
     /// The initial state, read before position 0. It is state 0.
@@ -1803,9 +1980,13 @@ impl TimedClaim {
     /// # Errors
     ///
     /// [`AutomatonError::StateLimit`] when the limit admits no state.
-    pub fn initial(&mut self) -> Result<StateId, AutomatonError> {
-        self.initial_funded(Funding::ordinary())
-            .map_err(ordinary_error)
+    pub fn initial(
+        &mut self,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<StateId, TimedClaimError> {
+        let budget = Budget::new(bounds, storage);
+        self.initial_funded(Funding::new(&budget))
     }
 
     fn initial_funded(&mut self, funding: Funding<'_, '_>) -> Result<StateId, TimedClaimError> {
@@ -1824,11 +2005,9 @@ impl TimedClaim {
             witnesses: funding.fill(self.trackers.len(), Vec::new())?,
             fulfilled: funding.fill(self.eventualities.len(), true)?,
         };
-        if funding.is_metered() {
-            self.intern_funded(config, funding)
-        } else {
-            Ok(self.intern(config)?)
-        }
+        let state = self.intern_funded(config, funding)?;
+        self.search_leases.extend(funding.take_retained());
+        Ok(state)
     }
 
     /// The number of acceptance sets: one per `until` with no deadline.
@@ -1851,33 +2030,15 @@ impl TimedClaim {
         (index < self.states.len()).then(|| StateId::new(index))
     }
 
-    fn intern(&mut self, config: Config) -> Result<StateId, AutomatonError> {
-        if let Some(&at) = self.index.get(&config) {
-            return Ok(StateId::new(at));
-        }
-        if u64::try_from(self.states.len()).unwrap_or(u64::MAX) >= self.max_states {
-            return Err(AutomatonError::StateLimit {
-                limit: self.max_states,
-            });
-        }
-        let at = self.states.len();
-        self.index.insert(config.clone(), at);
-        self.states.push(config);
-        Ok(StateId::new(at))
-    }
-
     fn intern_funded(
         &mut self,
         config: Config,
         funding: Funding<'_, '_>,
     ) -> Result<StateId, TimedClaimError> {
-        if !funding.is_metered() {
-            return Ok(self.intern(config)?);
-        }
-        let position = match funding.locate(&self.metered_states, |at| {
+        let position = match funding.locate(&self.by_config, |at| {
             self.states[*at].order(&config, funding)
         })? {
-            Ok(found) => return Ok(StateId::new(self.metered_states[found])),
+            Ok(found) => return Ok(StateId::new(self.by_config[found])),
             Err(position) => position,
         };
         if u64::try_from(self.states.len()).unwrap_or(u64::MAX) >= self.max_states {
@@ -1887,46 +2048,53 @@ impl TimedClaim {
             .into());
         }
         let at = self.states.len();
-        funding.push_permit(&mut self.states)?;
-        funding.insert_permit(&mut self.metered_states, position)?;
+        funding.retain(config.retained_bytes())?;
+        funding.push_permit_retained(&mut self.states)?;
+        funding.insert_permit_retained(&mut self.by_config, position)?;
         self.states.push(config);
-        self.metered_states.insert(position, at);
+        self.by_config.insert(position, at);
         Ok(StateId::new(at))
     }
 
     /// The transitions from `from` reading `letter` at a position, ordered
-    /// and without repeats.
+    /// and without repeats. The expansion is cached: reading it again, or
+    /// cloning the result, shares it.
     ///
     /// # Errors
     ///
     /// [`AutomatonError::UnknownState`] for a state not reached;
-    /// [`AutomatonError::StateLimit`] past the state limit.
+    /// [`AutomatonError::StateLimit`] past the state limit; a kernel stop
+    /// or cancellation.
     pub fn successors(
         &mut self,
         from: StateId,
         letter: Letter,
-    ) -> Result<Vec<ClockedEdge>, AutomatonError> {
-        self.successors_funded(from, letter, Funding::ordinary())
-            .map_err(ordinary_error)
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<StorageBox<Vec<ClockedEdge>>, TimedClaimError> {
+        let budget = Budget::new(bounds, storage);
+        let edges = self.successors_funded(from, letter, Funding::new(&budget));
+        self.search_leases.extend(budget.take_retained());
+        edges
     }
 
-    /// Expand a native plan claim using the supplied original evaluation meter.
+    /// Expand a native plan claim under the caller's bounds and storage.
     /// # Errors
-    /// Original state, work, storage, exact numeric or cancellation refusal.
+    /// State, kernel stop, storage or cancellation refusal.
     pub fn plan_successors(
         &mut self,
         from: StateId,
         letter: Letter,
-        meter: &mut filament_exact::Meter,
-    ) -> Result<Vec<ClockedEdge>, TimedClaimError> {
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<StorageBox<Vec<ClockedEdge>>, TimedClaimError> {
         if !self.plan_mode {
             return Err(AutomatonError::Invariant {
                 invariant: "native-plan-word-uses-its-prepared-program",
             }
             .into());
         }
-        let budget = Budget::new(meter);
-        self.successors_funded(from, letter, Funding::metered(&budget))
+        self.successors(from, letter, bounds, storage)
     }
 
     fn successors_funded(
@@ -1934,19 +2102,13 @@ impl TimedClaim {
         from: StateId,
         letter: Letter,
         funding: Funding<'_, '_>,
-    ) -> Result<Vec<ClockedEdge>, TimedClaimError> {
+    ) -> Result<StorageBox<Vec<ClockedEdge>>, TimedClaimError> {
         let cache_key = (from.index(), letter);
-        let cache_position = if funding.is_metered() {
-            match funding.locate(&self.metered_expansions, |(key, _)| Ok(key.cmp(&cache_key)))? {
-                Ok(found) => return copy_edges(&self.metered_expansions[found].1, funding),
+        let cache_position =
+            match funding.locate(&self.expansions, |(key, _)| Ok(key.cmp(&cache_key)))? {
+                Ok(found) => return Ok(self.expansions[found].1.clone()),
                 Err(missing) => missing,
-            }
-        } else {
-            if let Some(known) = self.expanded.get(&cache_key) {
-                return Ok(known.clone());
-            }
-            0
-        };
+            };
         let config = self
             .states
             .get(from.index())
@@ -2042,26 +2204,18 @@ impl TimedClaim {
         let mut edges = Vec::new();
         for (target, guard, resets) in found {
             let target = self.intern_funded(target, funding)?;
-            funding.push(
-                &mut edges,
-                ClockedEdge {
-                    target,
-                    guard,
-                    resets,
-                },
-            )?;
+            let edge = ClockedEdge {
+                target,
+                guard: funding.share_vec(guard)?,
+                resets: funding.share_vec(resets)?,
+            };
+            funding.push(&mut edges, edge)?;
         }
         funding.sort_unique(&mut edges, |left, right| order_edge(left, right, funding))?;
-        if funding.is_metered() {
-            let copy = copy_edges(&edges, funding)?;
-            funding.insert(
-                &mut self.metered_expansions,
-                cache_position,
-                (cache_key, copy),
-            )?;
-        } else {
-            self.expanded.insert(cache_key, edges.clone());
-        }
+        let edges = funding.share_vec(edges)?;
+        funding.insert_permit_retained(&mut self.expansions, cache_position)?;
+        self.expansions
+            .insert(cache_position, (cache_key, edges.clone()));
         Ok(edges)
     }
 }
@@ -2071,11 +2225,8 @@ fn satisfiable(
     guard: &[PlaceConstraint],
     funding: Funding<'_, '_>,
 ) -> Result<bool, TimedClaimError> {
-    let zero = zero();
-    let order = |a: &Rational, b: &Rational| {
-        a.compare_with_funding(b, &mut |request| funding.event(request))
-            .map_err(TimedClaimError::from)
-    };
+    let zero = zero(funding)?;
+    let order = |a: &Rational, b: &Rational| funding.ratio_order(a, b);
     let mut constraints = guard.iter().peekable();
     while let Some(first) = constraints.peek() {
         funding.work(1)?;
@@ -2131,8 +2282,15 @@ fn satisfiable(
 /// `and` and `or` short-circuit: an operand the left one decides is not
 /// read, so a fault in it is not raised.
 #[cfg(any(test, feature = "test-support"))]
-fn past_value(expr: &PastExpr, letter: Letter, values: &[bool]) -> Result<bool, AutomatonError> {
-    past_value_funded(expr, letter, values, Funding::ordinary()).map_err(ordinary_error)
+fn past_value(
+    expr: &PastExpr,
+    letter: Letter,
+    values: &[bool],
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<bool, TimedClaimError> {
+    let budget = Budget::new(bounds, storage);
+    past_value_funded(expr, letter, values, Funding::new(&budget))
 }
 
 fn past_value_funded(
@@ -2259,15 +2417,16 @@ pub enum PositionAutomaton {
 pub fn position_automaton(
     clause: &CheckedTemporalClause,
     max_states: u64,
-    meter: filament_exact::Meter,
-) -> Result<PositionAutomaton, AutomatonError> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<PositionAutomaton, TimedClaimError> {
     if has_timed_interval(clause) {
         Ok(PositionAutomaton::Timed(Box::new(TimedClaim::new(
-            clause, max_states,
+            clause, max_states, bounds, storage,
         )?)))
     } else {
         Ok(PositionAutomaton::Untimed(Box::new(
-            translate_position_negation(clause, max_states, meter)?,
+            translate_position_negation(clause, max_states, bounds.cancel().clone())?,
         )))
     }
 }
@@ -2278,10 +2437,14 @@ impl PositionAutomaton {
     /// # Errors
     ///
     /// [`AutomatonError::StateLimit`] when the limit admits no state.
-    pub fn initial(&mut self) -> Result<StateId, AutomatonError> {
+    pub fn initial(
+        &mut self,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<StateId, TimedClaimError> {
         match self {
-            Self::Untimed(automaton) => automaton.initial(),
-            Self::Timed(claim) => claim.initial(),
+            Self::Untimed(automaton) => Ok(automaton.initial()?),
+            Self::Timed(claim) => claim.initial(bounds, storage),
         }
     }
 
@@ -2294,18 +2457,25 @@ impl PositionAutomaton {
         &mut self,
         from: StateId,
         letter: Letter,
-    ) -> Result<Vec<ClockedEdge>, AutomatonError> {
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<StorageBox<Vec<ClockedEdge>>, TimedClaimError> {
         match self {
-            Self::Untimed(automaton) => Ok(automaton
-                .successors(from, letter)?
-                .into_iter()
-                .map(|target| ClockedEdge {
-                    target,
-                    guard: Vec::new(),
-                    resets: Vec::new(),
-                })
-                .collect()),
-            Self::Timed(claim) => claim.successors(from, letter),
+            Self::Untimed(automaton) => {
+                let budget = Budget::new(bounds, storage);
+                let funding = Funding::new(&budget);
+                let mut edges = Vec::new();
+                for target in automaton.successors(from, letter)? {
+                    let edge = ClockedEdge {
+                        target,
+                        guard: funding.share_vec(Vec::new())?,
+                        resets: funding.share_vec(Vec::new())?,
+                    };
+                    funding.push(&mut edges, edge)?;
+                }
+                funding.share_vec(edges)
+            }
+            Self::Timed(claim) => claim.successors(from, letter, bounds, storage),
         }
     }
 
@@ -2358,38 +2528,50 @@ impl PositionAutomaton {
     }
 
     /// The greatest constant each automaton clock is compared with.
-    pub fn constants(&self) -> Vec<Rational> {
+    ///
+    /// # Errors
+    ///
+    /// As [`TimedClaim::constants`].
+    pub fn constants(
+        &self,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Vec<Rational>, TimedClaimError> {
         match self {
-            Self::Untimed(_) => Vec::new(),
-            Self::Timed(claim) => claim.constants(),
+            Self::Untimed(_) => Ok(Vec::new()),
+            Self::Timed(claim) => claim.constants(bounds, storage),
         }
     }
 
     /// The largest lower bound of a timed operator with no upper bound.
-    pub fn open_upper_maximum(&self) -> Option<&Rational> {
-        let Self::Timed(claim) = self else {
-            return None;
-        };
-        let future = claim.nodes.iter().filter_map(|node| match node {
-            Node::Until { window, .. } | Node::Release { window, .. } => window.as_ref(),
-            _ => None,
-        });
-        let past = claim
-            .trackers
-            .iter()
-            .filter_map(|tracker| tracker.window.as_ref());
-        future
-            .chain(past)
-            .filter(|window| open(window))
-            .map(Window::lower)
-            .max()
+    ///
+    /// # Errors
+    ///
+    /// As [`TimedClaim::open_upper_maximum`].
+    pub fn open_upper_maximum(
+        &self,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<&Rational>, TimedClaimError> {
+        match self {
+            Self::Untimed(_) => Ok(None),
+            Self::Timed(claim) => claim.open_upper_maximum(bounds, storage),
+        }
     }
 
     /// Every constant the automaton's guards compare a clock with.
-    pub fn all_constants(&self) -> Vec<Rational> {
+    ///
+    /// # Errors
+    ///
+    /// As [`TimedClaim::all_constants`].
+    pub fn all_constants(
+        &self,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Vec<Rational>, TimedClaimError> {
         match self {
-            Self::Untimed(_) => Vec::new(),
-            Self::Timed(claim) => claim.all_constants(),
+            Self::Untimed(_) => Ok(Vec::new()),
+            Self::Timed(claim) => claim.all_constants(bounds, storage),
         }
     }
 }
@@ -2420,14 +2602,20 @@ mod tests {
         /// operator lies above it.
         fn lower_recursive(
             &mut self,
+            funding: Funding<'_, '_>,
             id: FormulaNodeId,
             positive: bool,
             many: bool,
             deep: bool,
         ) -> Result<usize, TimedClaimError> {
-            let funding = Funding::ordinary();
-            let form = self.form(id)?.clone();
-            Ok(match form {
+            let formula = self.formula;
+            let form = formula
+                .nodes()
+                .get(id.index())
+                .ok_or(AutomatonError::Invariant {
+                    invariant: "timed-claim-node-in-arena",
+                })?;
+            Ok(match *form {
                 FormulaNode::Constant(value) => {
                     self.add(funding, Node::Const(value == positive))?
                 }
@@ -2441,11 +2629,13 @@ mod tests {
                     }
                     .into())
                 }
-                FormulaNode::Not(inner) => self.lower_recursive(inner, !positive, many, deep)?,
+                FormulaNode::Not(inner) => {
+                    self.lower_recursive(funding, inner, !positive, many, deep)?
+                }
                 FormulaNode::And(left, right) => {
                     let (left, right) = (
-                        self.lower_recursive(left, positive, many, deep)?,
-                        self.lower_recursive(right, positive, many, deep)?,
+                        self.lower_recursive(funding, left, positive, many, deep)?,
+                        self.lower_recursive(funding, right, positive, many, deep)?,
                     );
                     self.add(
                         funding,
@@ -2458,8 +2648,8 @@ mod tests {
                 }
                 FormulaNode::Or(left, right) => {
                     let (left, right) = (
-                        self.lower_recursive(left, positive, many, deep)?,
-                        self.lower_recursive(right, positive, many, deep)?,
+                        self.lower_recursive(funding, left, positive, many, deep)?,
+                        self.lower_recursive(funding, right, positive, many, deep)?,
                     );
                     self.add(
                         funding,
@@ -2472,8 +2662,8 @@ mod tests {
                 }
                 FormulaNode::Implies(left, right) => {
                     let (left, right) = (
-                        self.lower_recursive(left, !positive, many, deep)?,
-                        self.lower_recursive(right, positive, many, deep)?,
+                        self.lower_recursive(funding, left, !positive, many, deep)?,
+                        self.lower_recursive(funding, right, positive, many, deep)?,
                     );
                     self.add(
                         funding,
@@ -2486,25 +2676,26 @@ mod tests {
                 }
                 FormulaNode::Unary {
                     operator,
-                    interval,
+                    ref interval,
                     operand,
                 } => {
-                    let window = window_funded(interval.as_ref(), Funding::ordinary())?;
+                    let window = window_funded(interval.as_ref(), funding)?;
                     match operator {
                         UnaryTemporal::Eventually | UnaryTemporal::Always => {
                             // `eventually` is `true until`; `always` is
                             // `false release`; negation swaps them.
                             let eventually = (operator == UnaryTemporal::Eventually) == positive;
-                            let shape = future_shape_funded(
-                                window.as_ref(),
-                                many,
-                                eventually,
-                                Funding::ordinary(),
-                            )?;
+                            let shape =
+                                future_shape_funded(window.as_ref(), many, eventually, funding)?;
                             // An `until`'s right operand is read once per
                             // instance; a `release`'s at many positions.
-                            let operand =
-                                self.lower_recursive(operand, positive, many || !eventually, true)?;
+                            let operand = self.lower_recursive(
+                                funding,
+                                operand,
+                                positive,
+                                many || !eventually,
+                                true,
+                            )?;
                             let left = self.add(funding, Node::Const(eventually))?;
                             self.add_temporal(
                                 funding,
@@ -2525,7 +2716,7 @@ mod tests {
                             )?
                         }
                         UnaryTemporal::Once | UnaryTemporal::Historically => {
-                            let witness = self.past_recursive(operand, deep)?;
+                            let witness = self.past_recursive(funding, operand, deep)?;
                             // `once φ` is `true since φ`; `historically φ` is
                             // `not (true since not φ)`.
                             let tracker = if operator == UnaryTemporal::Once {
@@ -2552,25 +2743,26 @@ mod tests {
                 }
                 FormulaNode::Binary {
                     operator,
-                    interval,
+                    ref interval,
                     left,
                     right,
                 } => {
-                    let window = window_funded(interval.as_ref(), Funding::ordinary())?;
+                    let window = window_funded(interval.as_ref(), funding)?;
                     match operator {
                         BinaryTemporal::Until | BinaryTemporal::Release => {
                             let until = (operator == BinaryTemporal::Until) == positive;
-                            let shape = future_shape_funded(
-                                window.as_ref(),
-                                many,
-                                until,
-                                Funding::ordinary(),
-                            )?;
+                            let shape = future_shape_funded(window.as_ref(), many, until, funding)?;
                             // An `until` reads its left operand at many
                             // positions, a `release` its right.
                             let (left, right) = (
-                                self.lower_recursive(left, positive, many || until, true)?,
-                                self.lower_recursive(right, positive, many || !until, true)?,
+                                self.lower_recursive(funding, left, positive, many || until, true)?,
+                                self.lower_recursive(
+                                    funding,
+                                    right,
+                                    positive,
+                                    many || !until,
+                                    true,
+                                )?,
                             );
                             self.add_temporal(
                                 funding,
@@ -2592,8 +2784,8 @@ mod tests {
                         }
                         BinaryTemporal::Since | BinaryTemporal::Triggered => {
                             let (guard, witness) = (
-                                self.past_recursive(left, deep)?,
-                                self.past_recursive(right, deep)?,
+                                self.past_recursive(funding, left, deep)?,
+                                self.past_recursive(funding, right, deep)?,
                             );
                             // `triggered` is `not (not left since not right)`.
                             let tracker = if operator == BinaryTemporal::Since {
@@ -2625,12 +2817,18 @@ mod tests {
         /// `deep` when a future operator lies above it.
         fn past_recursive(
             &mut self,
+            funding: Funding<'_, '_>,
             id: FormulaNodeId,
             deep: bool,
         ) -> Result<PastExpr, TimedClaimError> {
-            let funding = Funding::ordinary();
-            let form = self.form(id)?.clone();
-            Ok(match form {
+            let formula = self.formula;
+            let form = formula
+                .nodes()
+                .get(id.index())
+                .ok_or(AutomatonError::Invariant {
+                    invariant: "timed-claim-node-in-arena",
+                })?;
+            Ok(match *form {
                 FormulaNode::Constant(value) => PastExpr::Const(value),
                 FormulaNode::Holds => PastExpr::Lit(self.atom(funding, id)?),
                 FormulaNode::Aggregate => {
@@ -2640,29 +2838,31 @@ mod tests {
                     .into())
                 }
                 FormulaNode::Not(inner) => {
-                    PastExpr::Not(Box::new(self.past_recursive(inner, deep)?))
+                    PastExpr::Not(Box::new(self.past_recursive(funding, inner, deep)?))
                 }
                 FormulaNode::And(left, right) => PastExpr::And(
-                    Box::new(self.past_recursive(left, deep)?),
-                    Box::new(self.past_recursive(right, deep)?),
+                    Box::new(self.past_recursive(funding, left, deep)?),
+                    Box::new(self.past_recursive(funding, right, deep)?),
                 ),
                 FormulaNode::Or(left, right) => PastExpr::Or(
-                    Box::new(self.past_recursive(left, deep)?),
-                    Box::new(self.past_recursive(right, deep)?),
+                    Box::new(self.past_recursive(funding, left, deep)?),
+                    Box::new(self.past_recursive(funding, right, deep)?),
                 ),
                 FormulaNode::Implies(left, right) => PastExpr::Or(
-                    Box::new(PastExpr::Not(Box::new(self.past_recursive(left, deep)?))),
-                    Box::new(self.past_recursive(right, deep)?),
+                    Box::new(PastExpr::Not(Box::new(
+                        self.past_recursive(funding, left, deep)?,
+                    ))),
+                    Box::new(self.past_recursive(funding, right, deep)?),
                 ),
                 FormulaNode::Unary {
                     operator,
-                    interval,
+                    ref interval,
                     operand,
                 } => {
-                    let window = window_funded(interval.as_ref(), Funding::ordinary())?;
+                    let window = window_funded(interval.as_ref(), funding)?;
                     match operator {
                         UnaryTemporal::Once | UnaryTemporal::Historically => {
-                            let witness = self.past_recursive(operand, deep)?;
+                            let witness = self.past_recursive(funding, operand, deep)?;
                             if operator == UnaryTemporal::Once {
                                 PastExpr::Tracker(self.tracker(
                                     funding,
@@ -2688,16 +2888,16 @@ mod tests {
                 }
                 FormulaNode::Binary {
                     operator,
-                    interval,
+                    ref interval,
                     left,
                     right,
                 } => {
-                    let window = window_funded(interval.as_ref(), Funding::ordinary())?;
+                    let window = window_funded(interval.as_ref(), funding)?;
                     match operator {
                         BinaryTemporal::Since | BinaryTemporal::Triggered => {
                             let (guard, witness) = (
-                                self.past_recursive(left, deep)?,
-                                self.past_recursive(right, deep)?,
+                                self.past_recursive(funding, left, deep)?,
+                                self.past_recursive(funding, right, deep)?,
                             );
                             if operator == BinaryTemporal::Since {
                                 PastExpr::Tracker(
@@ -2799,8 +2999,7 @@ mod tests {
                 .filter_map(|(index, _)| formula.node_id(index))
                 .collect(),
             nodes: Vec::new(),
-            index: BTreeMap::new(),
-            metered_index: Vec::new(),
+            indexed: Vec::new(),
             trackers: Vec::new(),
             shapes: Vec::new(),
         }
@@ -2809,7 +3008,7 @@ mod tests {
     fn built(lowering: &Lowering<'_>) -> String {
         format!(
             "{:?} {:?} {:?} {:?}",
-            lowering.nodes, lowering.index, lowering.trackers, lowering.shapes
+            lowering.nodes, lowering.indexed, lowering.trackers, lowering.shapes
         )
     }
 
@@ -2825,7 +3024,9 @@ mod tests {
         } else {
             NestingDepth::Shallow
         };
-        let funding = Funding::ordinary();
+        let (bounds, storage) = crate::timed::test_context();
+        let budget = Budget::new(&bounds, &storage);
+        let funding = Funding::new(&budget);
         let mut walked = lowering(formula);
         let mut oracle = lowering(formula);
         let got = walked.lower(
@@ -2836,6 +3037,7 @@ mod tests {
             depth,
         );
         let expected = oracle.lower_recursive(
+            funding,
             formula.root(),
             false,
             false,
@@ -2844,10 +3046,12 @@ mod tests {
         assert_eq!(got, expected, "lowering result for checker-built formula");
         assert_eq!(built(&walked), built(&oracle), "lowering state");
 
-        let outcome = match TimedClaim::new(clause, 1 << 20) {
+        let outcome = match TimedClaim::new(clause, 1 << 20, &bounds, &storage) {
             Ok(_) => ClaimOracleOutcome::Accepted,
-            Err(AutomatonError::PastOverFuture) => ClaimOracleOutcome::PastOverFuture,
-            Err(AutomatonError::RepeatedPunctualInterval) => {
+            Err(TimedClaimError::Automaton(AutomatonError::PastOverFuture)) => {
+                ClaimOracleOutcome::PastOverFuture
+            }
+            Err(TimedClaimError::Automaton(AutomatonError::RepeatedPunctualInterval)) => {
                 ClaimOracleOutcome::RepeatedPunctualInterval
             }
             Err(error) => panic!("unexpected checker-built timed-claim result: {error:?}"),
@@ -2857,7 +3061,7 @@ mod tests {
             let mut walked = lowering(formula);
             let mut oracle = lowering(formula);
             let got = walked.past(funding, formula.root(), false);
-            let expected = oracle.past_recursive(formula.root(), false);
+            let expected = oracle.past_recursive(funding, formula.root(), false);
             assert_eq!(
                 format!("{got:?}"),
                 format!("{expected:?}"),
@@ -2872,12 +3076,20 @@ mod tests {
                 .map(|_| rng.flip())
                 .collect::<Vec<_>>();
             assert_eq!(
-                past_value(&got, letter, &tracker_values),
+                automaton_only(past_value(&got, letter, &tracker_values, &bounds, &storage)),
                 past_value_recursive(&expected, letter, &tracker_values),
                 "past expression value"
             );
         }
         outcome
+    }
+
+    /// The claim's own refusal, for comparison with the recursive oracle's.
+    fn automaton_only(result: Result<bool, TimedClaimError>) -> Result<bool, AutomatonError> {
+        result.map_err(|error| match error {
+            TimedClaimError::Automaton(original) => original,
+            other => panic!("unexpected kernel stop: {other:?}"),
+        })
     }
 
     fn random_past(rng: &mut Rng, depth: usize) -> (PastExpr, Mirror) {
@@ -2934,6 +3146,7 @@ mod tests {
     #[test]
     fn past_value_and_debug_match_the_recursive_and_derived_forms() {
         let mut rng = Rng(0xD1B5_4A32_D192_ED03);
+        let (bounds, storage) = crate::timed::test_context();
         let (mut valued, mut refused) = (0, 0);
         for _ in 0..4000 {
             let depth = 1 + rng.below(7);
@@ -2944,7 +3157,10 @@ mod tests {
             let letter = Letter::from_bits(u64::try_from(rng.below(8)).expect("fits"));
             let values: Vec<bool> = (0..rng.below(4)).map(|_| rng.flip()).collect();
             let expected = past_value_recursive(&expr, letter, &values);
-            assert_eq!(past_value(&expr, letter, &values), expected);
+            assert_eq!(
+                automaton_only(past_value(&expr, letter, &values, &bounds, &storage)),
+                expected
+            );
             valued += usize::from(expected.is_ok());
             refused += usize::from(expected.is_err());
         }
@@ -2979,6 +3195,7 @@ mod tests {
     #[test]
     fn a_deep_past_expression_is_valued_and_written_on_a_small_stack() {
         on_small_stack(|| {
+            let (bounds, storage) = crate::timed::test_context();
             let mut expr = PastExpr::Lit(0);
             for level in 0..DEPTH {
                 expr = if level % 2 == 0 {
@@ -2990,7 +3207,7 @@ mod tests {
                 };
             }
             let letter = Letter::from_bits(1);
-            assert_eq!(past_value(&expr, letter, &[]), Ok(true));
+            assert_eq!(past_value(&expr, letter, &[], &bounds, &storage), Ok(true));
             let written = format!("{expr:?}");
             assert!(written.starts_with("Or(And(Const(true), Or(And(Const(true), "));
             assert!(written.contains("And(Const(true), Lit(0)), Tracker(9))"));

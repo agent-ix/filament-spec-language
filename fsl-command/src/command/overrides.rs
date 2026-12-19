@@ -208,6 +208,9 @@ impl Reads {
         if VALUE_SETTINGS.contains(&setting) {
             return self.accounting;
         }
+        if setting == Setting::EvaluationDeadlineMs {
+            return true;
+        }
         match self.settings {
             StageSettings::Families(held) => family(setting).is_some_and(|f| held.contains(&f)),
             StageSettings::Operation(operation) => {

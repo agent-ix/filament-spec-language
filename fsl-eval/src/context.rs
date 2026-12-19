@@ -44,9 +44,12 @@ use std::vec::Vec;
 
 use filament_checked::node::CheckedNode;
 use filament_eval::origins::{CheckedOrigins, OriginScope};
-use filament_eval::{Exec, FrameRecord, StopAtStep, StopRecord as EvalStopRecord, StorageLimits};
+use filament_eval::{
+    Evaluation, Exec, FamilyOutcome, FrameRecord, StopAtStep, StopRecord as EvalStopRecord,
+    StorageLimits,
+};
 use filament_exact::{
-    Bounds, Location, NodeKey, Origin, PhysicalStop, Stop, StorageBudget, StorageClass,
+    Bounds, Location, NodeKey, Origin, Outcome, PhysicalStop, Stop, StorageBudget, StorageClass,
 };
 use filament_semantic_value::location::ExpressionLocation;
 use fsl_foundation::exec::{Exec as RouteExec, StorageOwner};
@@ -223,6 +226,20 @@ impl<'b> EvalContext<'b> {
         }
         Ok(record)
     }
+
+    /// The portable record of a non-completed `evaluation` that stopped on a
+    /// value, storage or live-frame bound or on an interruption, with the
+    /// evaluator's own record of where it stopped. `None` for a completed
+    /// evaluation, a family-owned result, or a semantic or physical refusal,
+    /// which have their own outcomes.
+    #[must_use]
+    pub fn portable_stop_of(&self, evaluation: &Evaluation) -> Option<Box<StopRecord>> {
+        let FamilyOutcome::Evaluated(Outcome::Stopped(stop)) = &evaluation.outcome else {
+            return None;
+        };
+        self.portable_stop(stop.clone(), evaluation.stop.as_deref())
+            .ok()
+    }
 }
 
 /// The call stack of a stop, outermost first, from the evaluator's frames,
@@ -344,5 +361,43 @@ mod tests {
         let record = ctx.portable_stop(stop, None).expect("a stop");
         assert_eq!(record.setting, Some(SETTINGS.builder));
         assert_eq!(ctx.pending().bound(), 1024);
+    }
+
+    #[test]
+    #[trace("FR-286-AC-5")]
+    fn an_evaluation_that_stopped_converts_and_a_completed_one_does_not() {
+        let bounds = bounds(Cancel::new());
+        let mut ctx =
+            EvalContext::route_root(&bounds, limits(), SETTINGS).stopping_at(StopAtStep {
+                step: NonZeroU64::new(2).expect("nonzero"),
+                cause: CancelCause::Requested,
+            });
+        ctx.push_frame(FrameRecord {
+            callee: None,
+            site: None,
+        });
+        ctx.begin_dispatch().expect("first dispatch");
+        let stop = ctx
+            .begin_dispatch()
+            .expect_err("stop at the second dispatch");
+        let evaluation = |outcome| Evaluation {
+            outcome,
+            location: None,
+            losses: Vec::new(),
+            stop: None,
+            peak_live_occurrences: 0,
+        };
+        let mut stopped = evaluation(FamilyOutcome::Evaluated(Outcome::Stopped(stop)));
+        stopped.stop = Some(Box::new(ctx.stop_record(None)));
+        let record = ctx
+            .portable_stop_of(&stopped)
+            .expect("a stopped evaluation");
+        assert_eq!(record.cause, StopCause::Cancelled);
+        assert_eq!(record.steps, Some(2));
+        assert_eq!(record.call_stack.len(), 1);
+        let completed = evaluation(FamilyOutcome::Evaluated(Outcome::Completed(
+            filament_exact::Value::Boolean(true),
+        )));
+        assert!(ctx.portable_stop_of(&completed).is_none());
     }
 }

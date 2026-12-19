@@ -41,6 +41,7 @@ pub(super) struct HybridPlanRun<'a, 'i> {
     pub spine: fsl_replay::spine::SpineLimits,
     pub settle: &'a super::settle::Settle<'i>,
     pub started: Instant,
+    pub deadline_ms: u64,
 }
 
 #[implements("FSpec-FR-819-AC-3")]
@@ -103,7 +104,8 @@ fn settle_generated_claim(
     if deadline_ms.is_some_and(|limit| deadline_reached(limit, started.elapsed())) {
         return Ok(None);
     }
-    let compiled = crate::package_inputs::compile_inputs(
+    super::poll_cancel(settle.cancel)?;
+    let compiled = crate::package_inputs::compile_inputs_with_cancel(
         &fsl_cst::ParserContext::new(),
         crate::package_inputs::Inputs {
             source_path: directory.join(original.source().path()),
@@ -116,8 +118,13 @@ fn settle_generated_claim(
             temporal_selections: Vec::new(),
             limits: spine,
         },
+        settle.cancel,
     )
-    .map_err(|_| super::RunCause::AnalyzeFault)?;
+    .map_err(|_| {
+        super::poll_cancel(settle.cancel)
+            .err()
+            .unwrap_or(super::RunCause::AnalyzeFault)
+    })?;
     if deadline_ms.is_some_and(|limit| deadline_reached(limit, started.elapsed())) {
         return Ok(None);
     }
@@ -348,7 +355,8 @@ fn provider_validates_final_mode_candidate(
         started,
         ..
     } = context;
-    let compiled = crate::package_inputs::compile_inputs(
+    super::poll_cancel(settle.cancel)?;
+    let compiled = crate::package_inputs::compile_inputs_with_cancel(
         &fsl_cst::ParserContext::new(),
         crate::package_inputs::Inputs {
             source_path: directory.join(original.source().path()),
@@ -361,8 +369,13 @@ fn provider_validates_final_mode_candidate(
             temporal_selections: Vec::new(),
             limits: spine,
         },
+        settle.cancel,
     )
-    .map_err(|_| super::RunCause::AnalyzeFault)?;
+    .map_err(|_| {
+        super::poll_cancel(settle.cancel)
+            .err()
+            .unwrap_or(super::RunCause::AnalyzeFault)
+    })?;
     adapter::validate_final_mode_candidate(adapter::ValidateFinalModeCandidateRequest {
         graph: compiled.checked.package().checker_record(),
         package_bytes: compiled.emitted.package().bytes(),
@@ -513,8 +526,10 @@ pub(super) fn run(context: HybridPlanRun<'_, '_>) -> super::Result<super::RunRes
         spine,
         settle,
         started,
+        deadline_ms,
     } = context;
-    let request = plan_request(member).map_err(super::synthesis::after_package_read)?;
+    let mut request = plan_request(member).map_err(super::synthesis::after_package_read)?;
+    request.deadline_ms = Some(deadline_ms);
     request
         .check_grammar(true, "/request/synthesis")
         .map_err(plan_refusal)

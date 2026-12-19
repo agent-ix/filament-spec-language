@@ -20,7 +20,9 @@ use fsl_replay::{read_outcome_document, OutcomeDocumentRead};
 use ix_trace_rs::implements;
 use serde_json::{json, Value};
 
+use super::analyze::deadline::{with_route_deadline, RouteDeadline, DEFAULT_DEADLINE_MS};
 use super::RunLimits;
+use std::time::Duration;
 
 #[cfg(test)]
 #[path = "../../../tests/support/refinement_cas.rs"]
@@ -78,6 +80,7 @@ pub struct GenerateRequest {
     /// Request items in their admitted order.
     pub items: Vec<GenerateRequestItem>,
     request_limits: RequestGenerateLimits,
+    deadline_ms: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -2320,6 +2323,20 @@ impl GenerateRequest {
             ));
         }
         let request_limits = parse_request_limits(request.get("limits"))?;
+        let deadline_ms = request
+            .get("deadline_ms")
+            .map(|value| {
+                value
+                    .as_u64()
+                    .filter(|milliseconds| *milliseconds <= 9_007_199_254_740_991)
+                    .ok_or_else(|| {
+                        invalid(
+                            "/request/deadline_ms",
+                            "expected an unsigned JSON integer no greater than 2^53 - 1",
+                        )
+                    })
+            })
+            .transpose()?;
         let Some(items) = request.get("items").and_then(Value::as_array) else {
             return Err(invalid("/request/items", "items must be a nonempty array"));
         };
@@ -2420,6 +2437,7 @@ impl GenerateRequest {
             document,
             items: admitted,
             request_limits,
+            deadline_ms,
         })
     }
 
@@ -3092,13 +3110,14 @@ pub fn generate<E: GenerateExecutor>(
     output: Option<&Path>,
     cancel: &Cancel,
 ) -> Result<GenerateResult, GenerateRunFailure> {
-    generate_admitted(
-        GenerateRequest::admit(document)?,
-        inputs,
-        executor,
-        limits,
-        output,
+    with_route_deadline(
         cancel,
+        Duration::from_millis(DEFAULT_DEADLINE_MS),
+        |deadline| {
+            let request = GenerateRequest::admit(document)?;
+            deadline.shorten(request.deadline_ms);
+            generate_admitted(request, inputs, executor, limits, output, cancel, deadline)
+        },
     )
 }
 
@@ -3117,7 +3136,11 @@ fn generate_admitted<E: GenerateExecutor>(
     limits: GenerateLimits,
     output: Option<&Path>,
     cancel: &Cancel,
+    deadline: &super::analyze::deadline::RouteDeadline<'_>,
 ) -> Result<GenerateResult, GenerateRunFailure> {
+    if cancel.poll() {
+        return cancelled_before_generation(&request, cancel);
+    }
     if let Some(path) = output {
         match fs::symlink_metadata(path) {
             Ok(_) => {
@@ -3303,10 +3326,12 @@ fn generate_admitted<E: GenerateExecutor>(
         };
         items.push(settlement);
     }
+    deadline.poll();
     if cancel.poll() {
         return cancelled_result(&request, items, registry, cancel);
     }
     let result = strict_result(items.clone(), registry.clone(), Vec::new())?;
+    deadline.poll();
     if cancel.poll() {
         return cancelled_result(&request, items, registry, cancel);
     }
@@ -3318,7 +3343,7 @@ fn generate_admitted<E: GenerateExecutor>(
                 "incomplete" | "refusal" | "internal-failure"
             )
         {
-            if let Err(source) = publish_artifacts(path, &output_files, cancel) {
+            if let Err(source) = publish_artifacts(path, &output_files, cancel, deadline) {
                 if cancel.poll() {
                     return cancelled_result(&request, items, registry, cancel);
                 }
@@ -3362,8 +3387,44 @@ pub fn generate_bytes<E: GenerateExecutor>(
     output: Option<&Path>,
     cancel: &Cancel,
 ) -> Result<GenerateResult, GenerateRunFailure> {
+    with_route_deadline(
+        cancel,
+        Duration::from_millis(read_limits.deadline_ms(caller_limits.deadline_ms())),
+        |deadline| {
+            generate_bytes_under_deadline(
+                directory,
+                bytes,
+                executor,
+                caller_limits,
+                read_limits,
+                output,
+                cancel,
+                deadline,
+            )
+        },
+    )
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "The path and bytes entry points share their intake deadline."
+)]
+fn generate_bytes_under_deadline<E: GenerateExecutor>(
+    directory: &Path,
+    bytes: &[u8],
+    executor: &mut E,
+    caller_limits: &super::limits::CommandLimits,
+    read_limits: RunLimits,
+    output: Option<&Path>,
+    cancel: &Cancel,
+    deadline: &RouteDeadline<'_>,
+) -> Result<GenerateResult, GenerateRunFailure> {
     let request = GenerateRequest::read(bytes)?;
+    deadline.shorten(request.deadline_ms);
     let limits = request.effective_limits(caller_limits)?;
+    if cancel.poll() {
+        return cancelled_before_generation(&request, cancel);
+    }
     let inputs = match super::analyze::admit_generate_inputs(
         directory,
         &request.admission_document(),
@@ -3410,6 +3471,7 @@ pub fn generate_bytes<E: GenerateExecutor>(
         limits,
         resolved_output.as_deref(),
         cancel,
+        deadline,
     )
 }
 
@@ -3425,18 +3487,40 @@ pub fn generate_from_path<E: GenerateExecutor>(
     read_limits: RunLimits,
     cancel: &Cancel,
 ) -> Result<GenerateResult, GenerateRunFailure> {
-    let bytes = super::read_file(request_path, read_limits.request_bytes)
-        .map_err(|cause| GenerateRunFailure::InputAdmission(Box::new(cause)))?;
-    let directory = request_path.parent().unwrap_or_else(|| Path::new("."));
-    generate_bytes(
-        directory,
-        &bytes,
-        executor,
-        caller_limits,
-        read_limits,
-        output,
+    with_route_deadline(
         cancel,
+        Duration::from_millis(read_limits.deadline_ms(caller_limits.deadline_ms())),
+        |deadline| {
+            let bytes =
+                super::read_file_with_cancel(request_path, read_limits.request_bytes, cancel)
+                    .map_err(|cause| GenerateRunFailure::InputAdmission(Box::new(cause)))?;
+            let directory = request_path.parent().unwrap_or_else(|| Path::new("."));
+            generate_bytes_under_deadline(
+                directory,
+                &bytes,
+                executor,
+                caller_limits,
+                read_limits,
+                output,
+                cancel,
+                deadline,
+            )
+        },
     )
+}
+
+fn cancelled_before_generation(
+    request: &GenerateRequest,
+    cancel: &Cancel,
+) -> Result<GenerateResult, GenerateRunFailure> {
+    let settlement = stopped_settlement("incomplete", "incomplete", cancel.cause());
+    let items = request
+        .items
+        .iter()
+        .enumerate()
+        .map(|(index, item)| outcome_item(index, item, &settlement, &[]))
+        .collect();
+    strict_result_at(items, Vec::new(), Vec::new(), settlement.last_stage)
 }
 
 #[implements("FR-280-AC-12")]
@@ -3444,8 +3528,10 @@ fn publish_artifacts(
     path: &Path,
     files: &[(usize, usize, Vec<u8>)],
     cancel: &Cancel,
+    deadline: &super::analyze::deadline::RouteDeadline<'_>,
 ) -> std::io::Result<()> {
     let poll = || {
+        deadline.poll();
         if cancel.poll() {
             Err(std::io::Error::from(std::io::ErrorKind::Interrupted))
         } else {
@@ -3506,34 +3592,12 @@ fn publish_artifacts(
             return Err(std::io::Error::from(std::io::ErrorKind::AlreadyExists));
         }
         poll()?;
-        rename_directory_noreplace(&stage, path)
+        super::output_file::rename_noreplace(&stage, path)
     })();
     if built.is_err() {
         let _ = fs::remove_dir_all(&stage);
     }
     built
-}
-
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-#[implements("FSpec-FR-834-AC-13")]
-fn rename_directory_noreplace(stage: &Path, target: &Path) -> std::io::Result<()> {
-    rustix::fs::renameat_with(
-        rustix::fs::CWD,
-        stage,
-        rustix::fs::CWD,
-        target,
-        rustix::fs::RenameFlags::NOREPLACE,
-    )
-    .map_err(|error| std::io::Error::from_raw_os_error(error.raw_os_error()))
-}
-
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
-#[implements("FSpec-FR-834-AC-13")]
-fn rename_directory_noreplace(_stage: &Path, _target: &Path) -> std::io::Result<()> {
-    Err(std::io::Error::new(
-        std::io::ErrorKind::Unsupported,
-        "atomic no-replace directory publication is unsupported on this platform",
-    ))
 }
 
 #[implements("FR-286-AC-44")]
@@ -3729,15 +3793,11 @@ fn stopped_settlement(
         _ => GenerateItemResult::Incomplete,
     };
     let diagnostic = fsl_replay::outcome::OutcomeDiagnostic::new(
-        Some("cancelled"),
+        cause.map(super::cancel_cause_name),
         "cancelled",
         None,
         "generation was cancelled",
-    )
-    .with_details(Some(serde_json::Map::from_iter([(
-        "cause".to_owned(),
-        Value::String(format!("{cause:?}")),
-    )])));
+    );
     GenerateSettlement {
         result: typed_result,
         record: GenerateRecord::RouteDisposition {
@@ -3782,6 +3842,48 @@ mod tests {
         temporal Unused using ep over (s: Sample) clock \"events\" on origin { always[0, 1] holds(s.ok) }\n";
 
     const PACKAGE_REQUEST: &str = r#"{"format":"native-generate/1","request":{"models":[],"package":{"directory":"handoff"},"items":[{"claim":"Unused","kind":"temporal-satisfaction","target":"aot-crate"},{"claim":"Unused","kind":"temporal-satisfaction","target":"runtime-monitor"}]}}"#;
+
+    #[test]
+    #[trace("FR-276-AC-7", "FR-280-AC-12")]
+    fn fake_clock_deadline_stops_generation_before_preparation() {
+        let directory = tempfile::tempdir().unwrap();
+        let target = directory.path().join("artifacts");
+        let mut document: Value = serde_json::from_str(PACKAGE_REQUEST).unwrap();
+        document["request"]["deadline_ms"] = json!(1);
+        let bytes = serde_json::to_vec(&document).unwrap();
+        let cancel = Cancel::new();
+        let mut executor = FakeExecutor {
+            cancel_in_callback: None,
+            calls: 0,
+        };
+        let result =
+            super::super::analyze::deadline::with_fake_elapsed(Duration::from_millis(2), || {
+                generate_bytes(
+                    directory.path(),
+                    &bytes,
+                    &mut executor,
+                    &super::super::CommandLimits::generate(),
+                    RunLimits::default(),
+                    Some(&target),
+                    &cancel,
+                )
+            })
+            .expect("expired intake produces the typed stopped result");
+        assert_eq!(result.outcome.category(), "incomplete");
+        assert_eq!(cancel.cause(), Some(CancelCause::Deadline));
+        assert_eq!(executor.calls, 0);
+        assert!(!target.exists());
+        assert_eq!(result.outcome.items().len(), 2);
+        let document: Value = serde_json::from_slice(&result.bytes).unwrap();
+        assert_eq!(document["operation"], "generate");
+        assert!(document["result"].is_null(), "{document}");
+        for (index, item) in result.outcome.items().iter().enumerate() {
+            assert_eq!(item["request_index"], index);
+            assert_eq!(item["result"], "incomplete");
+            assert_eq!(item["diagnostics"][0]["cause"], "deadline", "{item}");
+            assert!(item["artifacts"].as_array().unwrap().is_empty());
+        }
+    }
 
     struct FakePrepared(filament_contract_model::CheckedPackageV2);
 
@@ -4315,7 +4417,7 @@ mod tests {
         std::fs::create_dir(&stage).expect("staging directory");
         std::fs::write(stage.join("artifact"), b"staged").expect("staged bytes");
         std::fs::create_dir(&target).expect("racing empty target");
-        let error = rename_directory_noreplace(&stage, &target)
+        let error = super::super::output_file::rename_noreplace(&stage, &target)
             .expect_err("atomic no-replace refuses the target");
         assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
         assert!(stage.join("artifact").exists());
@@ -4928,20 +5030,22 @@ mod tests {
             cancel_in_callback: None,
             calls: 0,
         };
-        let result = run_fake(
+        let failure = run_fake(
             &mut executor,
             GenerateLimits::default(),
             Some(&target),
             &cancel,
         )
-        .unwrap();
-        assert_eq!(result.exit_code, 22);
+        .err()
+        .expect("cancellation precedes request admission");
         assert_eq!(executor.calls, 0);
-        assert!(result
-            .outcome
-            .items()
-            .iter()
-            .all(|item| item["artifacts"].as_array().unwrap().is_empty()));
+        assert!(matches!(
+            failure,
+            GenerateRunFailure::InputAdmission(cause)
+                if matches!(*cause, super::super::RunCause::InputCancelled {
+                    cause: CancelCause::Requested, ..
+                })
+        ));
         assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 0);
     }
 

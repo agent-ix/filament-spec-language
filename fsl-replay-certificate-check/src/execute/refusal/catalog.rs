@@ -17,6 +17,13 @@ use super::{PackageReadRefusal, ReplayRefusal};
 use crate::outcome::hint::MissingSelection;
 use crate::request::ReplayRequestRefusal;
 
+fn cancellation_label(cause: filament_exact::CancelCause) -> &'static str {
+    match cause {
+        filament_exact::CancelCause::Requested => "requested",
+        filament_exact::CancelCause::Deadline => "deadline",
+    }
+}
+
 /// Preserve the native key operation's established denial categories.
 #[implements("FR-1051-AC-43", "FR-991-AC-5")]
 fn native_protocol_key_catalog(
@@ -541,6 +548,7 @@ impl ReplayRefusal {
     /// or request check names one.
     #[implements("FR-531-AC-69")]
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
+    #[implements("FR-276-AC-7")]
     pub fn cause(&self) -> Option<&str> {
         match self {
             Self::NativeProtocolKey(original) => native_protocol_key_catalog(original).1,
@@ -649,7 +657,17 @@ impl ReplayRefusal {
             Self::Input(refusal) => Some(refusal.cause()),
             Self::NativePayload { .. } | Self::UnfairLasso { .. } => Some("invalid-value"),
             Self::Storage { failure, .. } => membership_failure_cause(failure),
-            Self::Supplied(stop) => supplied_stop_cause(stop),
+            Self::Cancelled(cause) => Some(cancellation_label(*cause)),
+            Self::Supplied(stop) => {
+                use filament_semantic_value::supplied_stop::SuppliedCause;
+                match &stop.cause {
+                    SuppliedCause::Cancelled(cause) => Some(cancellation_label(*cause)),
+                    SuppliedCause::Input { .. }
+                    | SuppliedCause::Storage(_)
+                    | SuppliedCause::Capacity(_)
+                    | SuppliedCause::Limit(_) => supplied_stop_cause(stop),
+                }
+            }
             Self::Admission(
                 AdmissionFailure::Refused(record) | AdmissionFailure::Incomplete(record),
             ) => Some(record.catalog.cause()),
@@ -665,7 +683,6 @@ impl ReplayRefusal {
             | Self::NotAValueFunction { .. }
             | Self::ParityBound(_)
             | Self::UnsupportedHelper(_)
-            | Self::Cancelled(_)
             | Self::Fault(_) => None,
             Self::RuntimeValuePathComparison(failure) => {
                 Some(runtime_value_path_comparison_catalog(failure).1)

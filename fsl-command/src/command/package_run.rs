@@ -17,8 +17,8 @@ use fsl_replay::CertificationPolicy;
 
 use super::{output, wire, FileCounts, Result, RunCause, RunResult};
 
-mod model_test;
 mod frame;
+mod model_test;
 mod plan;
 
 /// The FR-517 files a `{directory}` selection reads.
@@ -165,7 +165,9 @@ impl PreparedPackageRun {
         match self.work {
             Work::Plan(_) => fsl_replay::Operation::Analyze,
             Work::Clause(_) | Work::State(_) | Work::Claim(_) => fsl_replay::Operation::Monitor,
-            Work::Call(..) | Work::Lowering(_) | Work::ModelTest(_) => fsl_replay::Operation::Execute,
+            Work::Call(..) | Work::Lowering(_) | Work::ModelTest(_) => {
+                fsl_replay::Operation::Execute
+            }
         }
     }
 
@@ -189,7 +191,8 @@ impl PreparedPackageRun {
                 bind(&mut work.call.wire_arguments)?;
                 match &mut work.selection {
                     fsl_replay_spine::spine::ClauseRunSelection::CanonicalFunction {
-                        arguments, ..
+                        arguments,
+                        ..
                     } => bind(arguments),
                     _ => Ok(()),
                 }
@@ -340,6 +343,7 @@ pub(super) fn prepare(
     dependent_bytes: usize,
     overrides: &super::RequestOverrides<'_>,
     cache: Option<&AdmissionCache>,
+    cancel: &filament_exact::Cancel,
 ) -> Result<PreparedPackageRun> {
     validate_request(request)?;
     let stage = overrides.spine_limits();
@@ -366,10 +370,25 @@ pub(super) fn prepare(
         ));
     }
     if request.verification_plan.is_some() {
-        return plan::prepare(directory, request, package, dependent_bytes, overrides);
+        return plan::prepare(
+            directory,
+            request,
+            package,
+            dependent_bytes,
+            overrides,
+            cancel,
+        );
     }
     if request.model_based_test.is_some() {
-        return model_test::prepare(directory, request, package, dependent_bytes, overrides, cache);
+        return model_test::prepare(
+            directory,
+            request,
+            package,
+            dependent_bytes,
+            overrides,
+            cache,
+            cancel,
+        );
     }
     if let Some(clause) = &request.clause {
         return prepare_clause(
@@ -380,6 +399,7 @@ pub(super) fn prepare(
             dependent_bytes,
             overrides,
             cache,
+            cancel,
         );
     }
     if let Some(member) = &request.tl_lowering {
@@ -390,6 +410,7 @@ pub(super) fn prepare(
             member,
             dependent_bytes,
             overrides,
+            cancel,
         );
     }
     let Some(call) = &request.call else {
@@ -409,6 +430,7 @@ pub(super) fn prepare(
         call.snapshot.as_deref(),
         &stage,
         cache,
+        cancel,
     )?;
     if let Some(bytes) = &admitted.snapshot {
         let limits = overrides.observation_limits().unwrap_or_default();
@@ -464,6 +486,7 @@ fn prepare_clause(
     dependent_bytes: usize,
     overrides: &super::RequestOverrides<'_>,
     cache: Option<&AdmissionCache>,
+    cancel: &filament_exact::Cancel,
 ) -> Result<PreparedPackageRun> {
     use fsl_replay::spine::{ClauseSelectionPartsKind, SuppliedObservation};
     use fsl_replay_spine::spine::{read_clause_selection, ClauseRunSelection};
@@ -543,6 +566,7 @@ fn prepare_clause(
         &files,
         &stage,
         cache,
+        cancel,
     )?;
     if let Some(operation) = frame.filter(|_| admitted.identities.is_none()) {
         return Err(unsupported_over_package(
@@ -598,6 +622,7 @@ fn prepare_clause(
             },
             admitted,
             overrides,
+            cancel,
         );
     }
     // FR-106: the snapshot and invocation documents the selection names, as
@@ -622,7 +647,10 @@ fn prepare_clause(
             selection: state,
             snapshot_path,
         } => Some((StateSelection::Clause(state.clone()), snapshot_path.clone())),
-        ClauseRunSelection::Frame { operation, invocation } => Some((
+        ClauseRunSelection::Frame {
+            operation,
+            invocation,
+        } => Some((
             StateSelection::Frame {
                 operation: operation.clone(),
                 invocation: invocation.clone(),
@@ -742,7 +770,10 @@ fn execute_clause(
         sources,
     } = inputs;
     let not_read = |reason: String| invalid("clause.selection", reason);
-    let model = if matches!(work.trace, fsl_replay_spine::spine::TraceInput::Timed { .. }) {
+    let model = if matches!(
+        work.trace,
+        fsl_replay_spine::spine::TraceInput::Timed { .. }
+    ) {
         fsl_eval::simulation::model::PackageModelInput::of_timed_trace(bare, packages, model_limits)
     } else {
         fsl_eval::simulation::model::PackageModelInput::of(bare, packages, model_limits)
@@ -803,6 +834,7 @@ fn execute_clause(
                 over,
                 ledger: work.ledger.as_ref(),
                 emit: fsl_replay::spine::PackageEmissionLimits::default().emit(),
+                cancel,
             })
             .map_err(selection_not_read)?
         }
@@ -828,13 +860,15 @@ fn execute_state(
         return output::clause_report(result, &work.run_selection, &mut owner);
     };
     let model = fsl_eval::simulation::model::PackageModelInput::of(
-        bare, inputs.packages, inputs.model_limits,
+        bare,
+        inputs.packages,
+        inputs.model_limits,
     )
-        .map_err(|refusal| invalid("clause.selection", refusal.to_string()))?
-        .with_reference_budget(
-            std::sync::Arc::new(std::sync::Mutex::new(budget)),
-            filament_semantic_value::identity_limits::IdentityLimits::default(),
-        );
+    .map_err(|refusal| invalid("clause.selection", refusal.to_string()))?
+    .with_reference_budget(
+        std::sync::Arc::new(std::sync::Mutex::new(budget)),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+    );
     let input = fsl_replay::PackageModelCheckInput::from(model.input());
     let report = fsl_replay::spine::run_package_state_clause(
         &fsl_replay::spine::PackageStateClauseRequest {
@@ -849,6 +883,7 @@ fn execute_state(
             selection,
             snapshot_path: work.snapshot_path.as_deref(),
             sources: inputs.sources,
+            cancel,
         },
     )
     .map_err(selection_not_read)?;
@@ -868,7 +903,9 @@ fn package_binding(
 }
 
 #[implements("FR-531-AC-69")]
-pub(super) fn clause_form_not_read(refusal: fsl_eval::simulation::model::PendingClauseForm) -> RunCause {
+pub(super) fn clause_form_not_read(
+    refusal: fsl_eval::simulation::model::PendingClauseForm,
+) -> RunCause {
     use fsl_eval::simulation::model::PendingClauseForm;
     let error = match refusal {
         PendingClauseForm::Use(refusal) => {
@@ -927,6 +964,7 @@ fn prepare_lowering(
     member: &serde_json::Value,
     dependent_bytes: usize,
     overrides: &super::RequestOverrides<'_>,
+    cancel: &filament_exact::Cancel,
 ) -> Result<PreparedPackageRun> {
     if request.call.is_some() || request.clause.is_some() {
         return Err(invalid(
@@ -952,6 +990,7 @@ fn prepare_lowering(
         dependent_bytes,
         initial,
         &stage,
+        cancel,
     )?;
     Ok(PreparedPackageRun {
         package: admitted.package,
@@ -1025,6 +1064,7 @@ pub(super) fn admit(
     dependent_bytes: usize,
     snapshot: Option<&str>,
     stage: &fsl_replay::spine::SpineLimits,
+    cancel: &filament_exact::Cancel,
 ) -> Result<AdmittedCommandPackage> {
     admit_cached(
         directory,
@@ -1034,6 +1074,7 @@ pub(super) fn admit(
         snapshot,
         stage,
         None,
+        cancel,
     )
 }
 
@@ -1046,6 +1087,7 @@ fn admit_cached(
     snapshot: Option<&str>,
     stage: &fsl_replay::spine::SpineLimits,
     cache: Option<&AdmissionCache>,
+    cancel: &filament_exact::Cancel,
 ) -> Result<AdmittedCommandPackage> {
     let mut admitted = admit_files(
         directory,
@@ -1055,6 +1097,7 @@ fn admit_cached(
         snapshot.as_slice(),
         stage,
         cache,
+        cancel,
     )?;
     admitted.snapshot = admitted.observations.pop();
     Ok(admitted)
@@ -1073,9 +1116,19 @@ pub(super) fn admit_files(
     files: &[&str],
     stage: &fsl_replay::spine::SpineLimits,
     cache: Option<&AdmissionCache>,
+    cancel: &filament_exact::Cancel,
 ) -> Result<AdmittedCommandPackage> {
-    admit_files_retaining_intake(directory, request, package, dependent_bytes, files, stage, cache)
-        .map(|(admitted, _)| admitted)
+    admit_files_retaining_intake(
+        directory,
+        request,
+        package,
+        dependent_bytes,
+        files,
+        stage,
+        cache,
+        cancel,
+    )
+    .map(|(admitted, _)| admitted)
 }
 
 /// Keep the same cumulative file allowance for inputs selected by the checked declaration.
@@ -1087,9 +1140,17 @@ pub(super) fn admit_files_retaining_intake<'d>(
     files: &[&str],
     stage: &fsl_replay::spine::SpineLimits,
     cache: Option<&AdmissionCache>,
+    cancel: &filament_exact::Cancel,
 ) -> Result<(AdmittedCommandPackage, super::Intake<'d>)> {
     let (core, budget, mut intake) = admit_core_cached(
-        directory, request, package, dependent_bytes, files.len(), stage, cache,
+        directory,
+        request,
+        package,
+        dependent_bytes,
+        files.len(),
+        stage,
+        cache,
+        cancel,
     )?;
     let admitted = finish_admit_files(core, budget, &mut intake, request, files, stage)?;
     Ok((admitted, intake))
@@ -1104,7 +1165,13 @@ fn admit_core_cached<'d>(
     observations: usize,
     stage: &fsl_replay::spine::SpineLimits,
     cache: Option<&AdmissionCache>,
-) -> Result<(AdmissionCore, filament_contract_model::NativeJoinBudget, super::Intake<'d>)> {
+    cancel: &filament_exact::Cancel,
+) -> Result<(
+    AdmissionCore,
+    filament_contract_model::NativeJoinBudget,
+    super::Intake<'d>,
+)> {
+    super::poll_cancel(cancel)?;
     let cached = cache.and_then(AdmissionCache::get);
     let (core, budget, intake) = match cached {
         Some(core) => {
@@ -1117,7 +1184,8 @@ fn admit_core_cached<'d>(
                     extensions: 0,
                 },
                 dependent_bytes,
-            )?;
+            )?
+            .with_cancel(cancel);
             intake.remaining = core.remaining;
             let budget = admitted_budget(stage, core.consumed)?;
             (core, budget, intake)
@@ -1130,6 +1198,7 @@ fn admit_core_cached<'d>(
                 dependent_bytes,
                 observations,
                 stage,
+                cancel,
             )?;
             if let Some(cache) = cache {
                 cache.put(&core);
@@ -1239,6 +1308,7 @@ fn admit_core<'d>(
     dependent_bytes: usize,
     observed: usize,
     stage: &fsl_replay::spine::SpineLimits,
+    cancel: &filament_exact::Cancel,
 ) -> Result<(
     AdmissionCore,
     filament_contract_model::NativeJoinBudget,
@@ -1300,7 +1370,8 @@ fn admit_core<'d>(
             extensions: request.extensions.len(),
         },
         dependent_bytes,
-    )?;
+    )?
+    .with_cancel(cancel);
     let package_path = match &handoff {
         Selected::File(file) => file.clone(),
         Selected::Directory(handoff) => format!("{handoff}/{PACKAGE_FILE}"),
@@ -1559,15 +1630,19 @@ fn selected_identities(
 /// admitted bytes and its witness rows, call the function and render the
 /// result as the source route renders it.
 pub(super) fn execute(prepared: PreparedPackageRun) -> Result<RunResult> {
-    execute_inner(prepared, None, &filament_exact::Cancel::new())
+    let cancel = filament_exact::Cancel::new();
+    super::analyze::deadline::with_route_deadline(
+        &cancel,
+        std::time::Duration::from_millis(super::analyze::deadline::DEFAULT_DEADLINE_MS),
+        |deadline| super::publish_run_result(execute_inner(prepared, None, &cancel), deadline),
+    )
 }
 
 pub(super) fn execute_with_settle(
     prepared: PreparedPackageRun,
     settle: &super::settle::Settle<'_>,
-    execution_cancel: &filament_exact::Cancel,
 ) -> Result<RunResult> {
-    execute_inner(prepared, Some(settle), execution_cancel)
+    execute_inner(prepared, Some(settle), settle.cancel)
 }
 
 #[ix_trace_rs::string_edge]
@@ -1619,30 +1694,54 @@ fn execute_inner(
             let identity_bytes = identities.to_bytes(bare.package()).map_err(|original| {
                 RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Fault(
                     filament_semantic_value::catalog::InternalFault::new(
-                        "package-plan", "admitted-identity-witness-is-encodable",
-                    ).with_named(vec![("source", format!("{original:?}"))]),
+                        "package-plan",
+                        "admitted-identity-witness-is-encodable",
+                    )
+                    .with_named(vec![("source", format!("{original:?}"))]),
                 )))
             })?;
-            let equality_bytes = equality.as_ref().map(|rows| rows.to_bytes(bare.package()))
-                .transpose().map_err(|original| {
+            let equality_bytes = equality
+                .as_ref()
+                .map(|rows| rows.to_bytes(bare.package()))
+                .transpose()
+                .map_err(|original| {
                     RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Fault(
                         filament_semantic_value::catalog::InternalFault::new(
-                            "package-plan", "admitted-equality-witness-is-encodable",
-                        ).with_named(vec![("source", format!("{original:?}"))]),
+                            "package-plan",
+                            "admitted-equality-witness-is-encodable",
+                        )
+                        .with_named(vec![("source", format!("{original:?}"))]),
                     )))
                 })?;
             let settle = settle.ok_or(RunCause::AnalyzeFault)?;
-            let mut result = plan::execute(&bare, &package_bytes, fsl_replay::HandoffSupply {
-                dependencies: &dependencies, identities: &identity_bytes,
-                equality: equality_bytes.as_deref(), definition_catalog: &definition_catalog,
-            }, &packages, budget, item_limits, certification, *work, settle)?;
+            let mut result = plan::execute(
+                &bare,
+                &package_bytes,
+                fsl_replay::HandoffSupply {
+                    dependencies: &dependencies,
+                    identities: &identity_bytes,
+                    equality: equality_bytes.as_deref(),
+                    definition_catalog: &definition_catalog,
+                },
+                &packages,
+                budget,
+                item_limits,
+                certification,
+                *work,
+                settle,
+            )?;
             result.sources = crate::Sources::from_sources(models.into_iter().chain(sources));
             return Ok(result);
         }
         Work::ModelTest(work) => {
-            let cancel = filament_exact::Cancel::new();
-            let mut result = model_test::execute(&bare, &packages, model_limits, budget, *work,
-                settle.map_or(&cancel, |settle| settle.cancel))?;
+            let mut result = model_test::execute(
+                &bare,
+                &packages,
+                model_limits,
+                budget,
+                *work,
+                execution_cancel,
+            )?;
             result.sources = crate::Sources::from_sources(models.into_iter().chain(sources));
             return Ok(result);
         }
@@ -1670,7 +1769,7 @@ fn execute_inner(
                 budget,
                 *work,
                 emit_output_bytes,
-                settle.map_or(&filament_exact::Cancel::new(), |settle| settle.cancel),
+                execution_cancel,
             )?;
             result.sources = crate::Sources::from_sources(models.into_iter().chain(sources));
             return Ok(result);
@@ -1686,7 +1785,7 @@ fn execute_inner(
                 std::sync::Arc::new(std::sync::Mutex::new(budget)),
                 *work,
                 emit_output_bytes,
-                settle.map_or(&filament_exact::Cancel::new(), |settle| settle.cancel),
+                execution_cancel,
             )?;
             result.sources = crate::Sources::from_sources(models.into_iter().chain(sources));
             return Ok(result);
@@ -1708,6 +1807,7 @@ fn execute_inner(
                     snapshot: snapshot.as_deref(),
                     accounting,
                     observation_limits,
+                    cancel: execution_cancel,
                 },
             )?;
             let mut result = match lowered {
@@ -1998,7 +2098,7 @@ fn settle_value_call(
     let identity_bytes = identities
         .to_bytes(bare.package())
         .map_err(|_| RunCause::AnalyzeFault)?;
-    fsl_analyze::analyze::document::settle_package_call(
+    fsl_analyze::analyze::document::settle_package_call_with_checkpoint(
         PackageRun {
             package: bare,
             package_bytes: bytes,
@@ -2022,6 +2122,7 @@ fn settle_value_call(
         &items,
         settle.negotiate,
         settle.cancel,
+        &|index| settle.checkpoint(index),
     )
     .map_err(super::settle::package_settlement_cause)
 }
@@ -2105,6 +2206,7 @@ pub(super) fn prepare_value_invariants(
         &files,
         &stage,
         None,
+        cancel,
     )?;
     let mut observations = std::collections::BTreeMap::new();
     for (key, file) in &observation_files {
@@ -2397,6 +2499,7 @@ fn prepare_claim(
     parts: ClaimParts,
     admitted: AdmittedCommandPackage,
     overrides: &super::RequestOverrides<'_>,
+    cancel: &filament_exact::Cancel,
 ) -> Result<PreparedPackageRun> {
     let ClaimParts {
         name,
@@ -2409,13 +2512,12 @@ fn prepare_claim(
     } = parts;
     let wire_arguments = fsl_replay::spine::canonical_function_arguments(&arguments)
         .map_err(|error| invalid(&error.at, error.reason))?;
-    let cancel = filament_exact::Cancel::new();
     let selection = fsl_replay_spine::spine::ClauseRunSelection::CanonicalFunction {
         name: name.clone(),
         arguments: wire_arguments.clone(),
         snapshot: snapshot.clone(),
         supplied,
-        cancel,
+        cancel: cancel.clone(),
     };
     let mut call = fsl_replay::spine::Call::new(name, Vec::new(), accounting, supplied);
     call.wire_arguments = wire_arguments;

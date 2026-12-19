@@ -4,8 +4,8 @@
 
 use filament_exact::Cancel;
 use fsl_analyze::analyze::document::{
-    resolve_call_items, settle_run, AnalyzeDocumentError, AnalyzeRun, CallItem, ItemSelection,
-    Negotiate, SettledRun, SubjectSelection,
+    resolve_call_items, settle_run_with_checkpoint, AnalyzeDocumentError, AnalyzeRun, CallItem,
+    ItemSelection, Negotiate, SettledRun, SubjectSelection,
 };
 use fsl_analyze::analyze::{AnalyzeLimits, Engines, SourceProvision};
 use fsl_package::AnalysisView;
@@ -25,6 +25,18 @@ pub(super) struct Settle<'a> {
     pub engines: &'a Engines,
     /// The settlement's cancel handle.
     pub cancel: &'a Cancel,
+    /// The original route clock, when the caller owns a finite deadline.
+    pub deadline: Option<&'a super::analyze::deadline::RouteDeadline<'a>>,
+}
+
+impl Settle<'_> {
+    pub(super) fn checkpoint(
+        &self,
+        index: fsl_foundation::RequestIndex,
+    ) -> Option<filament_exact::CancelCause> {
+        self.deadline
+            .and_then(|deadline| deadline.item_checkpoint(index))
+    }
 }
 
 /// One requirement item of a call with the backend and options the run names
@@ -332,7 +344,7 @@ fn settle_admitted_call(
         .map_err(super::analyze::dependency_join_cause)?;
     let documents = DocumentProvision::new();
     let subject = SubjectSelection::default_over(&documents);
-    fsl_analyze::analyze::document::settle_package_call(
+    fsl_analyze::analyze::document::settle_package_call_with_checkpoint(
         PackageRun {
             package: &bare,
             package_bytes: read.canonical_bytes(),
@@ -356,6 +368,7 @@ fn settle_admitted_call(
         &items,
         settle.negotiate,
         settle.cancel,
+        &|index| settle.checkpoint(index),
     )
     .map_err(package_settlement_cause)
 }
@@ -470,7 +483,14 @@ fn settle_source_call(
         certification,
         invocation: None,
     };
-    settle_run(run, settle.negotiate, settle.cancel).map_err(document_cause)
+    settle_run_with_checkpoint(
+        run,
+        settle.negotiate,
+        settle.cancel,
+        fsl_replay::Operation::Analyze,
+        &|index| settle.checkpoint(index),
+    )
+    .map_err(document_cause)
 }
 
 /// The call's items as the checked source graph associated them (FR-395

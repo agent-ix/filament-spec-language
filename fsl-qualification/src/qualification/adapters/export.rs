@@ -43,7 +43,6 @@ pub(super) fn execute(
     };
     let outcome = match command::run(&fsl_command::command::RunRequest {
         cancel: Some(cancel),
-        execution_cancel: Some(cancel),
         export: Some(ExportSelection::Ordinary),
         limits: RunLimits::default(),
         overrides,

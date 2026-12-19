@@ -427,7 +427,6 @@ mod tests {
                 providers: Vec::new(),
                 options: fsl_analyze::provider::ProviderOptions::default(),
                 cancel: Some(cancel),
-                execution_cancel: Some(cancel),
                 ..fsl_command::command::RunRequest::new(path, &RefuseItems)
             })
         }

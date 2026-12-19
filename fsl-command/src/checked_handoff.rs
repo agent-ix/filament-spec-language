@@ -127,6 +127,8 @@ pub struct CheckedHandoffRequest {
 /// A stable code for an [`Error`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ErrorCode {
+    /// The caller stopped handoff preparation.
+    Cancelled,
     /// The requested path exists.
     Exists,
     /// The compiler refused the request or an input could not be read.
@@ -165,6 +167,9 @@ pub enum ErrorCode {
 /// Why no directory was written.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    /// The original caller cancellation cause.
+    #[error("handoff preparation was cancelled: {0:?}")]
+    Cancelled(filament_exact::CancelCause),
     /// The requested path exists; its contents are untouched.
     #[error("{path} exists")]
     Exists {
@@ -293,6 +298,7 @@ impl Error {
     #[implements("FR-665-AC-7")]
     pub fn code(&self) -> ErrorCode {
         match self {
+            Self::Cancelled(_) => ErrorCode::Cancelled,
             Self::Exists { .. } => ErrorCode::Exists,
             Self::Compile(_) => ErrorCode::Compile,
             Self::ReaderRefused(_)
@@ -318,6 +324,7 @@ impl Error {
     #[implements("FR-665-AC-7")]
     pub fn code_name(&self) -> &'static str {
         match self.code() {
+            ErrorCode::Cancelled => "cancelled",
             ErrorCode::Exists => "handoff-exists",
             ErrorCode::Compile => "handoff-compile",
             ErrorCode::Reader => "handoff-reader",
@@ -361,6 +368,20 @@ pub trait Environment {
     /// Write `contents` to a new file at `path`; the `index`th write of one
     /// tree.
     fn write_file(&self, index: usize, path: &Path, contents: &[u8]) -> std::io::Result<()>;
+
+    /// Copy a staged file using the operation's cancellation handle.
+    fn write_file_with_cancel(
+        &self,
+        index: usize,
+        path: &Path,
+        contents: &[u8],
+        cancel: &filament_exact::Cancel,
+    ) -> std::io::Result<()> {
+        if cancel.cause().is_some() {
+            return Err(std::io::ErrorKind::Interrupted.into());
+        }
+        self.write_file(index, path, contents)
+    }
 }
 
 /// The real stages and the real disk.
@@ -387,6 +408,24 @@ impl Environment for RealEnvironment {
 
     fn write_file(&self, _index: usize, path: &Path, contents: &[u8]) -> std::io::Result<()> {
         std::fs::write(path, contents)
+    }
+
+    fn write_file_with_cancel(
+        &self,
+        _index: usize,
+        path: &Path,
+        contents: &[u8],
+        cancel: &filament_exact::Cancel,
+    ) -> std::io::Result<()> {
+        use std::io::Write as _;
+        let mut file = std::fs::File::create(path)?;
+        for block in contents.chunks(64 * 1024) {
+            if cancel.cause().is_some() {
+                return Err(std::io::ErrorKind::Interrupted.into());
+            }
+            file.write_all(block)?;
+        }
+        file.sync_all()
     }
 }
 
@@ -416,19 +455,30 @@ pub fn write_with(
         });
     }
     let compiled = package_inputs::compile(parser, &request.emit)?;
-    write_compiled(request, directory, environment, compiled, None)
+    let cancel = filament_exact::Cancel::new();
+    stage_compiled(request, directory, environment, compiled, None, &cancel)?.publish(directory)
+}
+
+pub(crate) use tree::StagedTree;
+
+fn poll_cancel(cancel: &filament_exact::Cancel) -> Result<(), Error> {
+    cancel
+        .cause()
+        .map_or(Ok(()), |cause| Err(Error::Cancelled(cause)))
 }
 
 /// Write a handoff from the checked inputs and package already produced by
 /// `native-compile/1`. The byte equality guard runs before read-back or any
 /// filesystem write.
-pub(crate) fn write_compiled_from_command(
+pub(crate) fn stage_compiled_from_command(
     request: &CheckedHandoffRequest,
     directory: &Path,
     compiled: EmittedPackageInputs,
     expected_package: &[u8],
     source_file: &str,
-) -> Result<(), Error> {
+    cancel: &filament_exact::Cancel,
+) -> Result<StagedTree, Error> {
+    poll_cancel(cancel)?;
     if tree::exists(directory) {
         return Err(Error::Exists {
             path: directory.display().to_string(),
@@ -440,25 +490,29 @@ pub(crate) fn write_compiled_from_command(
             detail: "the command package differs from the retained checked package".to_owned(),
         });
     }
-    write_compiled(
+    stage_compiled(
         request,
         directory,
         &RealEnvironment,
         compiled,
         Some(source_file),
+        cancel,
     )
 }
 
 #[implements("FR-517-AC-36")]
-fn write_compiled(
+fn stage_compiled(
     request: &CheckedHandoffRequest,
     directory: &Path,
     environment: &dyn Environment,
     compiled: EmittedPackageInputs,
     command_source_file: Option<&str>,
-) -> Result<(), Error> {
+    cancel: &filament_exact::Cancel,
+) -> Result<StagedTree, Error> {
+    poll_cancel(cancel)?;
     let bytes = compiled.emitted.package().bytes().to_vec();
     let (evidence, dependencies) = acquire_evidence(&compiled)?;
+    poll_cancel(cancel)?;
     let package = admit(environment.read(&bytes, READ_LIMITS, &evidence))?;
     let selection =
         CheckedHandoffSelection::derive(&compiled, &request.emit, &bytes, command_source_file)?;
@@ -467,6 +521,7 @@ fn write_compiled(
         .map_err(|refusal| Error::ReadBackDiffers {
             detail: refusal.to_string(),
         })?;
+    poll_cancel(cancel)?;
     let mut files = tree::Files::new();
     files.insert("checked-package.json", bytes.clone())?;
     let plans =
@@ -476,6 +531,7 @@ fn write_compiled(
             }
         })?;
     for (index, plan) in plans.iter().enumerate() {
+        poll_cancel(cancel)?;
         files.insert(
             &format!("verification-plans/{index}.json"),
             fsl_package::write_verification_plan(plan).map_err(|error| Error::ReadBackDiffers {
@@ -508,6 +564,7 @@ fn write_compiled(
         json_file(&manifest, "dependencies.json")?,
     )?;
     for (index, (_, dependency)) in dependencies.iter().enumerate() {
+        poll_cancel(cancel)?;
         let directory = format!("dependencies/{index}");
         files.insert(
             &format!("{directory}/checked-package.json"),
@@ -536,6 +593,7 @@ fn write_compiled(
         "identities.json",
         identity_file(&compiled, &package, &mut budget, request.native_join)?,
     )?;
+    poll_cancel(cancel)?;
     files.insert(
         "equality.json",
         equality_file(
@@ -547,12 +605,14 @@ fn write_compiled(
         )?,
     )?;
     if request.corpus == Corpus::Standard {
+        poll_cancel(cancel)?;
         let cases = corpus::build(&bytes, &selection, &evidence, environment)?;
         for (path, contents) in cases.files()? {
             files.insert(&path, contents)?;
         }
     }
-    tree::publish(directory, &files, environment)
+    poll_cancel(cancel)?;
+    tree::stage(directory, &files, environment, cancel)
 }
 
 /// The admitted package of a read, or the reader's refusal.

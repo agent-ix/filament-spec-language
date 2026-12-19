@@ -100,6 +100,7 @@ pub struct AdmittedObserver {
     name: String,
     /// The host tool it runs.
     probed: crate::tools::Probed,
+    cancel: filament_exact::Cancel,
 }
 
 /// Admit the requested observer before the export is metered or
@@ -118,6 +119,15 @@ pub fn admit_observer(
     target: Target,
     observer: Option<&str>,
 ) -> Result<Option<AdmittedObserver>, Box<ComposedOutcome>> {
+    admit_observer_with_cancel(target, observer, &filament_exact::Cancel::new())
+}
+
+/// Admit the observer with the cancellation handle of the enclosing route.
+pub fn admit_observer_with_cancel(
+    target: Target,
+    observer: Option<&str>,
+    cancel: &filament_exact::Cancel,
+) -> Result<Option<AdmittedObserver>, Box<ComposedOutcome>> {
     let Some(observer) = observer else {
         return Ok(None);
     };
@@ -129,10 +139,11 @@ pub fn admit_observer(
             format!("observer `{observer}` is not run by this build"),
         )));
     }
-    match crate::tools::probe_tlc() {
+    match crate::tools::probe_tlc(cancel) {
         Ok(probed) => Ok(Some(AdmittedObserver {
             name: observer.to_owned(),
             probed,
+            cancel: cancel.clone(),
         })),
         Err(unavailable) => Err(Box::new(observer_refusal(
             target,
@@ -207,7 +218,8 @@ pub fn compose(
     };
     if category == Category::Success {
         if let (Some(observer), Mapped::Assembled { text, .. }) = (observer, mapped) {
-            export["observer"] = crate::tools::observe_tlc(&observer.probed, text, obligations);
+            export["observer"] =
+                crate::tools::observe_tlc(&observer.probed, text, obligations, &observer.cancel);
         }
     }
     let diagnostic = if export["refusal"]["code"] == "unimplemented_capability" {

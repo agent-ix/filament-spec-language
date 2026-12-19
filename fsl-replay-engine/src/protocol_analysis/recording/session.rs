@@ -214,6 +214,15 @@ fn closed_refusal(member: &'static str) -> RecordingRefusal {
     .at_recording(format!("/{member}"))
 }
 
+fn cancellation_checkpoint(cancel: &Cancel) -> Result<(), RecordingRefusal> {
+    match cancel.cause() {
+        Some(cause) => Err(RecordingRefusal::native_prefix_failure(
+            NativeProtocolPrefixRefusal::Cancelled(cause),
+        )),
+        None => Ok(()),
+    }
+}
+
 impl<'s, 'a> ProtocolSession<'s, 'a> {
     /// Open a session over the admitted package's own protocol. The source
     /// route is never a fallback.
@@ -252,6 +261,7 @@ impl<'s, 'a> ProtocolSession<'s, 'a> {
         monitor_requirement: RequirementMonitor,
         native: bool,
     ) -> Result<Self, RecordingRefusal> {
+        cancellation_checkpoint(cancel)?;
         if input.reference_budget().is_none() {
             return Err(RecordingRefusal::unavailable(
                 "package recording requires original invocation authority",
@@ -269,6 +279,7 @@ impl<'s, 'a> ProtocolSession<'s, 'a> {
             )
         })?;
         let tables = predicate_join_tables(&package, &protocol)?;
+        cancellation_checkpoint(cancel)?;
         if native {
             capture_charge(
                 input,
@@ -310,7 +321,7 @@ impl<'s, 'a> ProtocolSession<'s, 'a> {
             completion: None,
         };
         let assessment = session.assess(&session.document(None, None, None))?;
-        let assessment = session.capture(assessment, None)?;
+        let assessment = session.capture(assessment, None, &|| {})?;
         session.assessment = Some(assessment);
         Ok(session)
     }
@@ -340,8 +351,11 @@ impl<'s, 'a> ProtocolSession<'s, 'a> {
         &mut self,
         assessment: RecordingAssessment,
         limit: Option<SessionLimit>,
+        checkpoint: &dyn Fn(),
     ) -> Result<SessionAssessment, RecordingRefusal> {
         let SessionSelection::Native(binding) = &self.selection else {
+            checkpoint();
+            cancellation_checkpoint(self.cancel)?;
             return Ok(SessionAssessment::Observed(assessment));
         };
         capture_charge(
@@ -351,6 +365,8 @@ impl<'s, 'a> ProtocolSession<'s, 'a> {
         )?;
         let backend = capture_backend(binding.input, binding.cancel)?;
         let assessment = Arc::new(assessment);
+        checkpoint();
+        cancellation_checkpoint(binding.cancel)?;
         self.completion = Some(super::native::NativeRecordingCompletion::stream(
             Arc::clone(binding),
             Arc::clone(&assessment),
@@ -384,11 +400,16 @@ impl<'s, 'a> ProtocolSession<'s, 'a> {
         "FR-895-AC-69"
     )]
     pub fn step(&mut self, record: SessionRecord) -> Result<Vec<SessionEvent>, RecordingRefusal> {
-        if let Some(cause) = self.cancel.cause() {
-            return Err(RecordingRefusal::native_prefix_failure(
-                NativeProtocolPrefixRefusal::Cancelled(cause),
-            ));
-        }
+        self.step_with_checkpoint(record, &|| {})
+    }
+
+    /// Take a record, sampling the caller's clock before publishing its prefix.
+    pub fn step_with_checkpoint(
+        &mut self,
+        record: SessionRecord,
+        checkpoint: &dyn Fn(),
+    ) -> Result<Vec<SessionEvent>, RecordingRefusal> {
+        cancellation_checkpoint(self.cancel)?;
         // FR-895-AC-69: a settled stream absorbs every later record unchanged.
         if self.limit.is_some() {
             return Ok(Vec::new());
@@ -397,17 +418,26 @@ impl<'s, 'a> ProtocolSession<'s, 'a> {
             SessionRecord::Observation {
                 observation,
                 correlates,
-            } => self.observe(observation, correlates),
-            SessionRecord::Closure { closure, lifecycle } => self.close(closure, lifecycle),
+            } => self.observe(observation, correlates, checkpoint),
+            SessionRecord::Closure { closure, lifecycle } => {
+                self.close(closure, lifecycle, checkpoint)
+            }
             SessionRecord::End => Ok(Vec::new()),
         }
     }
 
-    #[implements("FR-289-AC-3", "FR-895-AC-58", "FR-895-AC-65", "FR-895-AC-68", "FR-895-AC-69")]
+    #[implements(
+        "FR-289-AC-3",
+        "FR-895-AC-58",
+        "FR-895-AC-65",
+        "FR-895-AC-68",
+        "FR-895-AC-69"
+    )]
     fn observe(
         &mut self,
         observation: Value,
         correlates: Option<usize>,
+        checkpoint: &dyn Fn(),
     ) -> Result<Vec<SessionEvent>, RecordingRefusal> {
         if self.closure.is_some() {
             return Err(closed_refusal("observation"));
@@ -432,6 +462,8 @@ impl<'s, 'a> ProtocolSession<'s, 'a> {
                 let Some(SessionAssessment::Native(assessment)) = self.assessment.as_ref() else {
                     unreachable!("a native session retains its actual shared assessment")
                 };
+                checkpoint();
+                cancellation_checkpoint(binding.cancel)?;
                 self.completion = Some(super::native::NativeRecordingCompletion::stream(
                     Arc::clone(binding),
                     Arc::clone(assessment),
@@ -442,6 +474,9 @@ impl<'s, 'a> ProtocolSession<'s, 'a> {
                     }),
                     backend,
                 ));
+            } else {
+                checkpoint();
+                cancellation_checkpoint(self.cancel)?;
             }
             self.limit = Some(SessionLimit {
                 limit: "node count",
@@ -478,7 +513,7 @@ impl<'s, 'a> ProtocolSession<'s, 'a> {
         };
         let document = self.document(Some((&observation, &role, correlates)), None, None);
         let assessment = self.assess(&document)?;
-        let assessment = self.capture(assessment, None)?;
+        let assessment = self.capture(assessment, None, checkpoint)?;
         self.observations.push(observation);
         self.local_order.entry(role).or_default().push(next);
         if let Some(send) = correlates {
@@ -492,13 +527,14 @@ impl<'s, 'a> ProtocolSession<'s, 'a> {
         &mut self,
         closure: Value,
         lifecycle: Option<Value>,
+        checkpoint: &dyn Fn(),
     ) -> Result<Vec<SessionEvent>, RecordingRefusal> {
         if self.closure.is_some() {
             return Err(closed_refusal("closure"));
         }
         let document = self.document(None, Some(&closure), lifecycle.as_ref());
         let assessment = self.assess(&document)?;
-        let assessment = self.capture(assessment, None)?;
+        let assessment = self.capture(assessment, None, checkpoint)?;
         self.closure = Some(closure);
         self.lifecycle = lifecycle;
         Ok(self.publish(assessment))

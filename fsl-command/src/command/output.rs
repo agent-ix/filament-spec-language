@@ -291,10 +291,16 @@ fn diagnostic(value: &Diagnostic) -> types::Diagnostic<'_> {
 }
 
 #[implements("FR-752-AC-25", "FR-753-AC-11")]
-pub(super) fn request_member_details(cause: &RunCause, path: &str) -> serde_json::Map<String, Value> {
+pub(super) fn request_member_details(
+    cause: &RunCause,
+    path: &str,
+) -> serde_json::Map<String, Value> {
     let mut details =
         serde_json::Map::from_iter([("path".to_owned(), Value::String(path.to_owned()))]);
-    if let RunCause::ModelBasedTestRequest { root: Some(root), .. } = cause {
+    if let RunCause::ModelBasedTestRequest {
+        root: Some(root), ..
+    } = cause
+    {
         details.insert("root".to_owned(), serde_json::json!(root));
     }
     details
@@ -319,6 +325,7 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
         RunCause::PlanOutputAdmission(_)
         | RunCause::AnalyzeAccounting(_)
         | RunCause::AnalyzeRefused(_)
+        | RunCause::MonitorPreparation(_)
         | RunCause::ReplayOutput { .. }
         | RunCause::ClauseOutput(_)
             if error.cause.code() == fsl_foundation::Code::StageLimitExceeded =>
@@ -420,6 +427,7 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
         RunCause::PlanOutputAdmission(_) | RunCause::AnalyzeAccounting(_) => {
             (types::Stage::Request, types::Details::Empty {})
         }
+        RunCause::InputCancelled { .. } => (types::Stage::Intake, types::Details::Empty {}),
         RunCause::Json(error) => (
             types::Stage::Request,
             types::Details::Json {
@@ -694,6 +702,7 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
         | RunCause::AnalyzeRefused(_)
         | RunCause::AnalyzeEmission(_)
         | RunCause::MonitorRefused(_)
+        | RunCause::MonitorPreparation(_)
         | RunCause::IntegerDivisionLaw { .. }
         | RunCause::TlSubject(_) => (types::Stage::Request, types::Details::Empty {}),
         RunCause::TlCorrespondence { value } => (
@@ -786,6 +795,9 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
             },
         ),
         RunCause::SpineRun(refusal) => compile::run_failure_details(refusal),
+        RunCause::CancelledCallRequirements(retained) => {
+            compile::run_failure_details(&retained.refusal)
+        }
     };
     let details = match (&error.recording_retained, details) {
         (Some(retained), types::Details::Object(fields)) if !retained.items().is_empty() => {
@@ -808,6 +820,7 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
                 Some("unsupported-selection")
             }
             RunCause::Native(diagnostic) => super::native_header_selection_cause(diagnostic.code),
+            RunCause::InputCancelled { cause, .. } => Some(super::cancel_cause_name(*cause)),
             RunCause::AnalyzePackage { cause, .. } => cause.as_deref(),
             RunCause::PlanTimedPredicate(_)
             | RunCause::PlanTransition(_)
@@ -839,6 +852,10 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
                     failure.refusal.cause()
                 }
             }
+            RunCause::SpineRun(refusal) if refusal.cancel_cause().is_some() => {
+                refusal.execution_cause()
+            }
+            RunCause::CancelledCallRequirements(retained) => retained.refusal.execution_cause(),
             RunCause::SpineRun(refusal) => match refusal.as_ref() {
                 fsl_replay::spine::RunRefusal::Unsupported(_)
                 | fsl_replay::spine::RunRefusal::PrepareLimit(_)
@@ -949,7 +966,12 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
 /// item can carry (an evaluator fault fails the whole request, FR-283)
 /// settles internal-failure with no stage (FR-286 `last_stage`).
 pub(super) fn monitor_outcome<'a>(
-    runs: impl IntoIterator<Item = (&'a str, &'a fsl_replay_clause::spine::clause::ClauseRunReport)>,
+    runs: impl IntoIterator<
+        Item = (
+            &'a str,
+            &'a fsl_replay_clause::spine::clause::ClauseRunReport,
+        ),
+    >,
 ) -> fsl_replay::OutcomeDocument {
     use filament_semantic_value::catalog::Category;
     fsl_replay::OutcomeDocument::from_clause_runs(Some(fsl_replay::OutcomeStage::S6a), runs)
@@ -1420,6 +1442,52 @@ pub(super) fn spine_run_result(
         settled,
         output_admission,
     )
+}
+
+/// A call cancelled before its result is published has no value. Where the
+/// call also settled requirement items, retain those already-decided records
+/// and their registry rather than discarding the settled analysis.
+pub(super) fn cancelled_run_publication(
+    result: RunResult,
+    cause: filament_exact::CancelCause,
+) -> super::Result<RunResult> {
+    use filament_semantic_value::catalog::Category;
+    use fsl_replay::spine::RunRefusal;
+
+    let refusal = RunRefusal::Cancelled(cause);
+    let Some(requirements) = result.requirements else {
+        return Err(RunCause::SpineRun(Box::new(refusal)));
+    };
+    let document = result.value.as_value();
+    let entries = document["requirements"]
+        .as_array()
+        .cloned()
+        .ok_or(RunCause::AnalyzeFault)?;
+    let registry = document["registry"].clone();
+    let exit_code = Category::most_severe(
+        std::iter::once(Category::Incomplete.exit_code()).chain(
+            requirements
+                .records
+                .iter()
+                .map(|record| record.value().category().exit_code()),
+        ),
+    )
+    .expect("the cancelled call has a category");
+    let category = requirements
+        .records
+        .iter()
+        .map(|record| record.value().category())
+        .find(|category| category.exit_code() == exit_code)
+        .unwrap_or(Category::Incomplete);
+    Err(RunCause::CancelledCallRequirements(Box::new(
+        super::CancelledCallRequirements {
+            refusal,
+            results: requirements,
+            entries,
+            registry,
+            category,
+        },
+    )))
 }
 
 #[implements("FR-100-AC-27")]

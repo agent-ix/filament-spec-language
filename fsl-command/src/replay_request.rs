@@ -250,6 +250,18 @@ pub fn read<E: From<RequestDefect>>(
         .map_err(|error| RequestDefect::new("/package", error.to_string()))?;
     let value = fsl_foundation::unique_json::read(request)
         .map_err(|error| RequestDefect::new("", error.to_string()))?;
+    if let Some(deadline) = value.get("deadline_ms") {
+        if !deadline
+            .as_u64()
+            .is_some_and(|milliseconds| milliseconds <= 9_007_199_254_740_991)
+        {
+            return Err(RequestDefect::new(
+                "/deadline_ms",
+                "expected an unsigned JSON integer no greater than 2^53 - 1",
+            )
+            .into());
+        }
+    }
     decode(&value, provide, package, documents, input_bytes)
 }
 
@@ -265,10 +277,9 @@ fn closed_members<'a>(names: impl Iterator<Item = &'a str> + Clone) -> Result<()
             "a replay request carries no clock configuration; replay reads the clocks the proving package records",
         ));
     }
-    if let Some(unknown) = names
-        .clone()
-        .find(|name| !MEMBERS.contains(name) && !matches!(*name, "invocation" | "observation"))
-    {
+    if let Some(unknown) = names.clone().find(|name| {
+        !MEMBERS.contains(name) && !matches!(*name, "invocation" | "observation" | "deadline_ms")
+    }) {
         return Err(RequestDefect::new(
             format!("/{unknown}"),
             "unknown replay request member",

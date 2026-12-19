@@ -12,8 +12,8 @@ use std::time::Duration;
 
 use filament_exact::Cancel;
 use fsl_analyze::analyze::document::{
-    resolve_items_with_protocol_ordinals, settle_prove_run, with_admitted_analyze,
-    with_admitted_package_analyze, with_admitted_package_prove, AdmittedAnalyze,
+    resolve_items_with_protocol_ordinals, settle_run_with_checkpoint,
+    with_admitted_analyze_and_checkpoint, with_admitted_package_and_checkpoint, AdmittedAnalyze,
     AnalyzeDocumentError, AnalyzeRun, AnalyzeSelection, ItemResolutionSubject, ItemSelection,
     Negotiate, PackageRun, PackageRunError, ResolvedItem, SettledRun, SubjectSelection,
 };
@@ -28,7 +28,9 @@ use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::implements;
 
 use crate::replay_request::RequestDefect;
+#[cfg(test)]
 use deadline::with_deadline;
+use deadline::with_route_deadline;
 pub(super) use input_refusal::package_input_refusal;
 pub(super) use input_refusal::package_run_cause;
 pub(super) use input_refusal::preparation_cause;
@@ -482,18 +484,38 @@ pub fn prepare_analyze(
     limits: RunLimits,
 ) -> std::result::Result<PreparedAnalyze, Box<RunError>> {
     let operation = fsl_replay::Operation::Analyze;
-    super::with_request_limits(operation, path, limits.request_bytes, |directory, bytes| {
-        prepare_bytes(directory, bytes, limits)
-    })
+    let cancel = Cancel::new();
+    with_route_deadline(
+        &cancel,
+        Duration::from_millis(limits.deadline_ms(deadline::DEFAULT_DEADLINE_MS)),
+        |deadline| {
+            super::with_request_limits(
+                operation,
+                path,
+                limits.request_bytes,
+                &cancel,
+                |directory, bytes| {
+                    deadline.shorten(deadline::request_milliseconds(bytes)?);
+                    prepare_bytes(directory, bytes, limits, &cancel)
+                },
+            )
+        },
+    )
 }
 
-fn prepare_bytes(directory: &Path, bytes: &[u8], limits: RunLimits) -> Result<PreparedAnalyze> {
+fn prepare_bytes(
+    directory: &Path,
+    bytes: &[u8],
+    limits: RunLimits,
+    cancel: &Cancel,
+) -> Result<PreparedAnalyze> {
     match read(
         directory,
         bytes,
         limits,
         &CommandLimits::analyze(),
         super::request_shape::Family::Analyze,
+        cancel,
     )? {
         Readout::Source(input, _) => Ok(PreparedAnalyze { input }),
         // A prepared run holds the source it compiles; a package request
@@ -603,6 +625,7 @@ fn run_package_with<R>(
     providers: Vec<Engine>,
     options: &ProviderOptions,
     cancel: &Cancel,
+    deadline: &deadline::RouteDeadline<'_>,
     operation: fsl_replay::Operation,
     visit: impl FnOnce(AnalyzeExecution<'_>) -> R,
 ) -> Result<R> {
@@ -724,15 +747,15 @@ fn run_package_with<R>(
             },
         })
     };
-    with_deadline(cancel, deadline_ms.map(Duration::from_millis), || {
-        if operation == fsl_replay::Operation::Prove {
-            with_admitted_package_prove(run, negotiate, cancel, invoke)
-                .map_err(|failure| package_run_cause(failure, package.package().name()))
-        } else {
-            with_admitted_package_analyze(run, negotiate, cancel, invoke)
-                .map_err(|failure| package_run_cause(failure, package.package().name()))
-        }
-    })
+    with_admitted_package_and_checkpoint(
+        run,
+        negotiate,
+        cancel,
+        operation,
+        &|index| deadline.item_checkpoint(index),
+        invoke,
+    )
+    .map_err(|failure| package_run_cause(failure, package.package().name()))
 }
 
 /// A selected clause is distinct from an absent claim name, including when
@@ -1138,6 +1161,7 @@ fn read<'d>(
     limits: RunLimits,
     caller: &CommandLimits,
     family: super::request_shape::Family,
+    cancel: &Cancel,
 ) -> Result<Readout<'d>> {
     let dependent_bytes = limits.dependent_bytes;
     let format = match family {
@@ -1166,8 +1190,14 @@ fn read<'d>(
     let engine_set = read_engine_set(request.engine_set.take())?;
     let certification = read_certification_override(request.require_certified.take())?;
     if let Some(package) = &request.package {
-        let (admitted, mut intake) =
-            admit_package(directory, dependent_bytes, &request, package, caller)?;
+        let (admitted, mut intake) = admit_package(
+            directory,
+            dependent_bytes,
+            &request,
+            package,
+            caller,
+            cancel,
+        )?;
         let memory = read_memory(&request.memory)?;
         let members = Box::new(read_run_members(&request, &mut intake, caller)?);
         return Ok(Readout::Package(Box::new(PackageSelection {
@@ -1197,7 +1227,8 @@ fn read<'d>(
             extensions: request.extensions.len(),
         },
         dependent_bytes,
-    )?;
+    )?
+    .with_cancel(cancel);
     let source = intake.source(&program.source, "program.source")?;
     require_native_header(source.source())?;
     let RunMembers {
@@ -1210,6 +1241,7 @@ fn read<'d>(
     } = read_run_members(&request, &mut intake, caller)?;
     subject.memory.clone_from(&memory);
     let compile = wire::CompileRequest {
+        deadline_ms: None,
         models: Some(request.models),
         program: wire::CompileProgram {
             sources: Vec::new(),
@@ -1288,6 +1320,7 @@ pub(super) fn admit_generate_inputs(
         limits,
         caller,
         super::request_shape::Family::Analyze,
+        cancel,
     )?;
     match readout {
         Readout::Source(input, mut intake) => {
@@ -1691,37 +1724,50 @@ pub fn with_analyze_execution<R>(
             ))
         })?;
     let operation = fsl_replay::Operation::Analyze;
-    super::with_request_limits(
-        operation,
-        path,
-        limits.request_bytes,
-        |directory, bytes| match read(
-            directory,
-            bytes,
-            limits,
-            caller,
-            super::request_shape::Family::Analyze,
-        )? {
-            Readout::Source(input, mut intake) => run_input_with(
-                &mut intake,
-                *input,
-                caller,
-                negotiate,
-                providers,
-                options,
+    with_route_deadline(
+        cancel,
+        Duration::from_millis(limits.deadline_ms(caller.deadline_ms())),
+        |deadline| {
+            super::with_request_limits(
+                operation,
+                path,
+                limits.request_bytes,
                 cancel,
-                fsl_replay::Operation::Analyze,
-                visit,
-            ),
-            Readout::Package(selection) => run_package_with(
-                *selection,
-                negotiate,
-                providers,
-                options,
-                cancel,
-                fsl_replay::Operation::Analyze,
-                visit,
-            ),
+                |directory, bytes| {
+                    deadline.shorten(deadline::request_milliseconds(bytes)?);
+                    match read(
+                        directory,
+                        bytes,
+                        limits,
+                        caller,
+                        super::request_shape::Family::Analyze,
+                        cancel,
+                    )? {
+                        Readout::Source(input, mut intake) => run_input_with(
+                            &mut intake,
+                            *input,
+                            caller,
+                            negotiate,
+                            providers,
+                            options,
+                            cancel,
+                            deadline,
+                            fsl_replay::Operation::Analyze,
+                            visit,
+                        ),
+                        Readout::Package(selection) => run_package_with(
+                            *selection,
+                            negotiate,
+                            providers,
+                            options,
+                            cancel,
+                            deadline,
+                            fsl_replay::Operation::Analyze,
+                            visit,
+                        ),
+                    }
+                },
+            )
         },
     )
 }
@@ -1867,53 +1913,69 @@ pub(super) fn run_prove(
             })
         })?;
     let operation = fsl_replay::Operation::Prove;
-    super::with_request_limits(operation, path, limits.request_bytes, |directory, bytes| {
-        let (input, mut intake) = match read(
-            directory,
-            bytes,
-            limits,
-            caller,
-            super::request_shape::Family::Prove,
-        )? {
-            Readout::Source(mut input, intake) => {
-                input.certification_override = apply_certification_override(
-                    certification_override,
-                    input.certification_override,
-                );
-                prepare_prove_options(input.items.as_mut(), directory);
-                (*input, intake)
-            }
-            Readout::Package(mut selection) => {
-                selection.certification_override = apply_certification_override(
-                    certification_override,
-                    selection.certification_override,
-                );
-                prepare_prove_options(selection.items.as_mut(), directory);
-                return run_package_with(
-                    *selection,
-                    negotiate,
-                    providers,
-                    options,
-                    cancel,
-                    operation,
-                    |execution| execution.settle_prove(),
-                )?;
-            }
-        };
-        let (settled, _) = run_input_with(
-            &mut intake,
-            input,
-            caller,
-            negotiate,
-            providers,
-            options,
-            cancel,
-            operation,
-            |execution| execution.settle_prove(),
-        )??;
-        let sources = crate::Sources::from_sources(intake.sources.iter().cloned());
-        Ok((settled, sources))
-    })
+    with_route_deadline(
+        cancel,
+        Duration::from_millis(limits.deadline_ms(caller.deadline_ms())),
+        |deadline| {
+            super::with_request_limits(
+                operation,
+                path,
+                limits.request_bytes,
+                cancel,
+                |directory, bytes| {
+                    deadline.shorten(deadline::request_milliseconds(bytes)?);
+                    let (input, mut intake) = match read(
+                        directory,
+                        bytes,
+                        limits,
+                        caller,
+                        super::request_shape::Family::Prove,
+                        cancel,
+                    )? {
+                        Readout::Source(mut input, intake) => {
+                            input.certification_override = apply_certification_override(
+                                certification_override,
+                                input.certification_override,
+                            );
+                            prepare_prove_options(input.items.as_mut(), directory);
+                            (*input, intake)
+                        }
+                        Readout::Package(mut selection) => {
+                            selection.certification_override = apply_certification_override(
+                                certification_override,
+                                selection.certification_override,
+                            );
+                            prepare_prove_options(selection.items.as_mut(), directory);
+                            return run_package_with(
+                                *selection,
+                                negotiate,
+                                providers,
+                                options,
+                                cancel,
+                                deadline,
+                                operation,
+                                |execution| execution.settle_prove(),
+                            )?;
+                        }
+                    };
+                    let (settled, _) = run_input_with(
+                        &mut intake,
+                        input,
+                        caller,
+                        negotiate,
+                        providers,
+                        options,
+                        cancel,
+                        deadline,
+                        operation,
+                        |execution| execution.settle_prove(),
+                    )??;
+                    let sources = crate::Sources::from_sources(intake.sources.iter().cloned());
+                    Ok((settled, sources))
+                },
+            )
+        },
+    )
 }
 
 /// The caller's explicit prove override precedes the request's already
@@ -2059,6 +2121,7 @@ fn run_input_with<R>(
     providers: Vec<Engine>,
     options: &ProviderOptions,
     cancel: &Cancel,
+    deadline: &deadline::RouteDeadline<'_>,
     operation: fsl_replay::Operation,
     visit: impl FnOnce(AnalyzeExecution<'_>) -> R,
 ) -> Result<R> {
@@ -2123,6 +2186,7 @@ fn run_input_with<R>(
                     negotiate,
                     engines: &engines,
                     cancel,
+                    deadline: Some(deadline),
                 },
                 operation,
                 |admitted| {
@@ -2612,8 +2676,13 @@ fn settle_over_admitted_package<R>(
         ),
         |run, protocol_ordinals| {
             let name = run.package.package().name().to_owned();
-            let settled =
-                with_admitted_package_analyze(run, settle.negotiate, settle.cancel, |admitted| {
+            let settled = with_admitted_package_and_checkpoint(
+                run,
+                settle.negotiate,
+                settle.cancel,
+                fsl_replay::Operation::Analyze,
+                &|index| settle.checkpoint(index),
+                |admitted| {
                     let visit = visit.take().expect("the visitor runs once");
                     visit(admitted.map_settlement(|result| {
                         let mut settled =
@@ -2627,7 +2696,8 @@ fn settle_over_admitted_package<R>(
                         settled.bind_run(&routed.request).map_err(document_cause)?;
                         Ok(settled)
                     }))
-                });
+                },
+            );
             match settled {
                 Ok(value) => AdmittedAttempt::Settled(Ok(value)),
                 Err(failure) if input_refusal::admitted_forms_do_not_cover(&failure) => {
@@ -2822,7 +2892,6 @@ fn with_settled_items<'u, R>(
     operation: fsl_replay::Operation,
     visit: impl FnOnce(AdmittedAnalyze<'_, RunCause>) -> R,
 ) -> Result<R> {
-    let started = std::time::Instant::now();
     let mut visit = Some(visit);
     let mut protocol_ordinals = std::collections::BTreeMap::new();
     let mut package_route_attempted = false;
@@ -2838,12 +2907,9 @@ fn with_settled_items<'u, R>(
         ) || selects_only_timed_claims(package, routed.items.as_deref())
         {
             package_route_attempted = true;
-            let deadline = routed.deadline_ms.map(Duration::from_millis);
-            let attempt = with_deadline(settle.cancel, deadline, || {
-                settle_over_admitted_package(
-                    package, packages, selections, catalog, routed, settle, &mut visit,
-                )
-            });
+            let attempt = settle_over_admitted_package(
+                package, packages, selections, catalog, routed, settle, &mut visit,
+            );
             match attempt {
                 AdmittedAttempt::Settled(outcome) => return outcome,
                 AdmittedAttempt::Fallback(ordinals) => protocol_ordinals = ordinals,
@@ -2862,11 +2928,6 @@ fn with_settled_items<'u, R>(
         }
     }
     let visit = visit.expect("the visitor is unspent until a settlement takes it");
-    // A fallback continues the one deadline; it never restarts it.
-    let remaining = routed.deadline_ms.map(|deadline| {
-        let elapsed = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
-        Duration::from_millis(deadline.saturating_sub(elapsed))
-    });
     let mut provision = SourceProvision::default().with_temporal_selections(selections.to_vec());
     let mut labels = Vec::new();
     for read in units {
@@ -2971,9 +3032,14 @@ fn with_settled_items<'u, R>(
         source_observation: routed.source_observation.clone(),
     };
     if operation != fsl_replay::Operation::Analyze {
-        let mut settled = with_deadline(settle.cancel, remaining, || {
-            settle_prove_run(run, settle.negotiate, settle.cancel).and_then(execution::normalize)
-        })
+        let mut settled = settle_run_with_checkpoint(
+            run,
+            settle.negotiate,
+            settle.cancel,
+            fsl_replay::Operation::Prove,
+            &|index| settle.checkpoint(index),
+        )
+        .and_then(execution::normalize)
         .map_err(document_cause)?;
         settled
             .bind_effect_decisions(
@@ -2984,27 +3050,26 @@ fn with_settled_items<'u, R>(
         settled.bind_run(&routed.request).map_err(document_cause)?;
         return Ok(visit(AdmittedAnalyze::completed(&registry, settled)));
     }
-    with_deadline(settle.cancel, remaining, || {
-        with_admitted_analyze(
-            run,
-            &registry,
-            settle.negotiate,
-            settle.cancel,
-            |admitted| {
-                visit(admitted.map_settlement(|result| {
-                    let mut settled = result.map_err(document_cause)?;
-                    settled
-                        .bind_effect_decisions(
-                            routed.items.as_deref().unwrap_or_default(),
-                            &routed.documents,
-                        )
-                        .map_err(document_cause)?;
-                    settled.bind_run(&routed.request).map_err(document_cause)?;
-                    Ok(settled)
-                }))
-            },
-        )
-    })
+    with_admitted_analyze_and_checkpoint(
+        run,
+        &registry,
+        settle.negotiate,
+        settle.cancel,
+        &|index| settle.checkpoint(index),
+        |admitted| {
+            visit(admitted.map_settlement(|result| {
+                let mut settled = result.map_err(document_cause)?;
+                settled
+                    .bind_effect_decisions(
+                        routed.items.as_deref().unwrap_or_default(),
+                        &routed.documents,
+                    )
+                    .map_err(document_cause)?;
+                settled.bind_run(&routed.request).map_err(document_cause)?;
+                Ok(settled)
+            }))
+        },
+    )
     .map_err(document_cause)
 }
 
@@ -3049,6 +3114,7 @@ fn admit_package<'d>(
     request: &wire::AnalyzeRequest,
     package: &wire::HandoffSelection,
     caller: &CommandLimits,
+    cancel: &Cancel,
 ) -> Result<(AdmittedHandoff, super::Intake<'d>)> {
     if request.program.is_some() {
         return Err(invalid(
@@ -3084,7 +3150,8 @@ fn admit_package<'d>(
             extensions: request.extensions.len(),
         },
         dependent_bytes,
-    )?;
+    )?
+    .with_cancel(cancel);
     let handoff = handoff_directory(&package.directory)?;
     // FR-850 "Admission": an absent handoff directory or package file is a
     // package refusal, not an I/O failure.
@@ -3356,7 +3423,10 @@ fn read_run_members(
 ) -> Result<RunMembers> {
     let (documents, population_paths) =
         read_documents(intake, &request.documents, request.items.as_deref())?;
-    let mut limits = analyze_limits(&request.limits, request.deadline_ms);
+    let effective_deadline = request.deadline_ms.map_or(caller.deadline_ms(), |given| {
+        given.min(caller.deadline_ms())
+    });
+    let mut limits = analyze_limits(&request.limits, Some(effective_deadline));
     caller.apply_to_analyze(&mut limits);
     limits.diagnostics = request
         .diagnostics
@@ -3827,7 +3897,8 @@ pub(super) fn analyze_limits(
     limits.subject.meter = accounting.0;
     limits.subject.observation = request.observation.resolve();
     limits.subject.normalization = request.normalization.resolve();
-    limits.deadline = deadline_ms.map_or(DeadlineSupply::Unbounded, DeadlineSupply::Milliseconds);
+    limits.deadline =
+        DeadlineSupply::Milliseconds(deadline_ms.unwrap_or(deadline::DEFAULT_DEADLINE_MS));
     limits
 }
 

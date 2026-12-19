@@ -12,36 +12,38 @@
 //! over the invocation, admitted by FR-106 from the byte provision, and
 //! settles an FR-072 result on the envelope's arm.
 
-use fsl_replay_base::request::ByteProvisionExt as _;
-use fsl_replay_certificate_check::execute::refusal::causes::FrameIdentityMismatch;
 use filament_checked::model::operation::CheckedOperationFrame;
 use filament_exact::NodeKey;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_replay_base::request::ByteProvisionExt as _;
+use fsl_replay_certificate_check::execute::refusal::causes::FrameIdentityMismatch;
 use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{DocumentRef, FrameWitness, Provisions};
 use ix_trace_rs::implements;
 
+use super::ClauseDisposition;
 use super::{check_frame, CompiledRun, FrameCheck};
+use filament_semantic_value::catalog::Category;
 use fsl_replay_base::bounds::ReplayLimits;
-use fsl_replay_engine::execute::{charges, check_envelope_target, wrong_target};
-use fsl_replay_engine::compile_entry::recompile;
-use fsl_replay_certificate_check::execute::refusal::ReplayRefusal;
-use fsl_replay_certificate_check::execute::refusal::causes::MalformedOperationReason;
 use fsl_replay_base::identity::DefinitionSourceRef;
-use fsl_replay_certificate_check::request::ReplayRequest;
 use fsl_replay_base::result::{
     EvaluatedValue, InputArmResult, ReplayResult, ReplayResultVerdict, WitnessArmResult,
     WitnessCheck,
 };
-use fsl_replay_spine::spine::{CallOutcome, CallValue, OperationName};
-use super::ClauseDisposition;
 use fsl_replay_base::target::{ReplayEntry, ReplayTarget, TargetMember};
-use fsl_replay_base::witness::{ClaimedChange, EnvelopeSource, FrameCounterexample, FrameOperation};
 use fsl_replay_base::witness::WitnessEnvelope;
-use filament_semantic_value::catalog::Category;
+use fsl_replay_base::witness::{
+    ClaimedChange, EnvelopeSource, FrameCounterexample, FrameOperation,
+};
+use fsl_replay_certificate_check::execute::refusal::causes::MalformedOperationReason;
+use fsl_replay_certificate_check::execute::refusal::ReplayRefusal;
+use fsl_replay_certificate_check::request::ReplayRequest;
+use fsl_replay_engine::compile_entry::recompile;
+use fsl_replay_engine::execute::{charges, check_envelope_target, wrong_target};
+use fsl_replay_spine::spine::{CallOutcome, CallValue, OperationName};
 
 /// FR-116 Outputs: an FR-072 result on the envelope's arm, with the
 /// identities the replay kept: the source unit's reference, the
@@ -208,6 +210,7 @@ pub(crate) fn replay_frame(
     sources.push(compiled.checked.source().clone());
     sources.extend(compiled.checked.libraries().iter().cloned());
     let run = CompiledRun {
+        cancel: None,
         consequent_limits: None,
         packages,
         model_limits: limits.spine.model,
