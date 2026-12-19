@@ -627,6 +627,12 @@ pub enum ModelRefusalCause {
         /// The binding's universe (ADR-013 §8 OQ-C ruling: a `UniverseId`,
         /// not an `EffectiveId`).
         expected: UniverseId,
+        /// `expected`'s root type node, rendered under the refusing
+        /// caller's bounds for the catalog's `required` payload item.
+        required: String,
+        /// `actual`, rendered under the refusing caller's bounds for the
+        /// catalog's `supplied` payload item.
+        supplied: String,
     },
     /// A reference key is not a member of the bound population.
     AbsentKey {
@@ -1256,9 +1262,11 @@ impl ModelRefusalCause {
                 ("binding", binding.clone()),
                 ("key", render_identity(key)),
             ])),
-            Self::ForeignUniverse { actual, expected } => Some(std::collections::BTreeMap::from([
-                ("required", expected.root_type().to_string()),
-                ("supplied", actual.to_string()),
+            Self::ForeignUniverse {
+                required, supplied, ..
+            } => Some(std::collections::BTreeMap::from([
+                ("required", required.clone()),
+                ("supplied", supplied.clone()),
             ])),
             // A caller-budget ceiling (ADR-014 section 1): FR-255 Behavior 1's
             // record, built once by `BudgetDenial`.
@@ -1669,15 +1677,20 @@ pub mod fixtures {
     }
 
     fn effective_id() -> crate::model::key::EffectiveId {
-        crate::model::key::effective_id_of(None, &key("type"))
+        let (bounds, storage) = fsl_semantics_value::test_context::context();
+        crate::model::key::effective_id_of(None, &key("type"), &bounds, &storage)
+            .expect("an effective identity")
     }
 
     fn type_node() -> filament_exact::NodeKey {
-        crate::model::key::object_type_node_key(&key("type")).expect("valid node key")
+        let (bounds, storage) = fsl_semantics_value::test_context::context();
+        crate::model::key::object_type_node_key(&key("type"), &bounds, &storage)
+            .expect("valid node key")
     }
 
     fn universe_id() -> UniverseId {
-        UniverseId::new(type_node())
+        let (bounds, storage) = fsl_semantics_value::test_context::context();
+        UniverseId::construct(type_node(), &bounds, &storage).expect("a universe identity")
     }
 
     fn multiplicity() -> Multiplicity {
@@ -1839,6 +1852,8 @@ pub mod fixtures {
         ForeignUniverse => ModelRefusalCause::ForeignUniverse {
             actual: type_node(),
             expected: universe_id(),
+            required: String::new(),
+            supplied: String::new(),
         },
         AbsentKey => ModelRefusalCause::AbsentKey {
             binding: String::new(),
