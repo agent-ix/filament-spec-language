@@ -33,6 +33,9 @@ fn settlement_error(error: fsl_export::evidence::settle::SettlementError) -> Run
     use fsl_export::evidence::settle::SettlementError;
 
     match error {
+        SettlementError::Cancelled(cause) => {
+            RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Cancelled(cause)))
+        }
         SettlementError::ExportRequest {
             member,
             cause,

@@ -717,7 +717,13 @@ fn admitted_observer(
     output: Option<&Path>,
     cancel: &filament_exact::Cancel,
 ) -> Result<std::result::Result<Option<AdmittedObserver>, Box<RunResult>>> {
-    match fsl_export::outcome::admit_observer(request.target, request.observer.as_deref()) {
+    let admitted = fsl_export::outcome::admit_observer_with_cancel(
+        request.target,
+        request.observer.as_deref(),
+        cancel,
+    );
+    super::poll_cancel(cancel)?;
+    match admitted {
         Ok(observer) => Ok(Ok(observer)),
         Err(refused) => Ok(Err(Box::new(written(
             request, None, *refused, output, cancel,
@@ -735,6 +741,7 @@ fn written(
     output: Option<&Path>,
     cancel: &filament_exact::Cancel,
 ) -> Result<RunResult> {
+    super::poll_cancel(cancel)?;
     let (mut export, category, output_bytes, unsupported_observer, diagnostic) =
         composed.into_parts();
     if let (Some(Mapped::Assembled { text, .. }), Category::Success) = (mapped, category) {
