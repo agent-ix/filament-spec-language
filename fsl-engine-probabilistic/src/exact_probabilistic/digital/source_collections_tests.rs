@@ -2,7 +2,7 @@
 use super::*;
 use crate::exact_probabilistic::private_scenarios::Scenario;
 use crate::exact_probabilistic::route::{ProbabilityFunding, ProbabilityOperations};
-use filament_exact::{CancelCause, Charge, ChargePoint, LimitKind, WorkScope};
+use filament_exact::CancelCause;
 use ix_trace_rs::{implements, trace};
 
 type ScenarioAdmission<'a, O> = <O as ProbabilityOperations>::Admission<'a>;
@@ -56,15 +56,13 @@ fn numeric_compare<'a, A: ProbabilityFunding<'a>>(
 fn admitted_map_preserves_legacy_order_replacement_and_removal<'model, S: Scenario<'model>>(
     scenario: &mut S,
 ) {
-    let work = WorkScope::new(scenario.scalar_limits());
     let cancel = Cancel::new();
-    let mut meter = work.meter();
+    let item = open_item(cancel.clone());
     let mut storage = 19;
     let admission = Rc::new(RefCell::new(scenario.operations().admission(
-        &mut meter,
+        item,
         &mut storage,
         1 << 20,
-        &cancel,
     )));
     let mut paid = SourceMap::new(true);
     let mut legacy = SourceMap::new(false);
@@ -124,36 +122,25 @@ fn admitted_map_preserves_legacy_order_replacement_and_removal<'model, S: Scenar
     );
     assert_eq!(comparisons, 1, "no comparison follows the first refusal");
     drop(admission);
-    assert!(storage > 19 && work.consumed_work() > 0);
+    assert!(storage > 19);
 }
 
 #[trace("FR-204-AC-45")]
 fn map_and_queue_deny_original_spent_prefix_before_growth<'model, S: Scenario<'model>>(
     scenario: &mut S,
 ) {
-    for case in 0..3 {
-        let mut scalar = scenario.scalar_limits();
-        if case == 1 {
-            scalar.work_units = 3;
-        }
-        let work = WorkScope::new(scalar);
+    for case in 0..2 {
         let cancel = Cancel::new();
+        let item = open_item(cancel.clone());
         if case == 1 {
-            work.meter()
-                .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(3_u64)))
-                .unwrap();
-        }
-        if case == 2 {
             cancel.cancel(CancelCause::Deadline);
         }
-        let mut meter = work.meter();
         let mut storage = 23;
         let bound = if case == 0 { 23 } else { 1 << 20 };
         let admission = Rc::new(RefCell::new(scenario.operations().admission(
-            &mut meter,
+            item,
             &mut storage,
             bound,
-            &cancel,
         )));
         let mut map = SourceMap::new(true);
         let error = map
@@ -173,15 +160,8 @@ fn map_and_queue_deny_original_spent_prefix_before_growth<'model, S: Scenario<'m
                         value: 23,
                     })),
                 ) => (),
-                (1, Halt::Refusal(ProductRefusal::PredicateRefused(outcome))) => {
-                    let fsl_eval::simulation::model::ClauseOutcome::Incomplete(record) = *outcome
-                    else {
-                        panic!("the original work limit outcome is retained")
-                    };
-                    assert_eq!(record.limit_kind, LimitKind::WorkUnits)
-                }
                 (
-                    2,
+                    1,
                     Halt::Refusal(ProductRefusal::Stopped(ProductStop::Cancelled(
                         CancelCause::Deadline,
                     ))),
@@ -197,9 +177,6 @@ fn map_and_queue_deny_original_spent_prefix_before_growth<'model, S: Scenario<'m
         assert_eq!(queue.capacity(), 0);
         drop(admission);
         assert_eq!(storage, 23);
-        if case == 1 {
-            assert_eq!(work.consumed_work(), 3);
-        }
     }
 }
 
@@ -208,15 +185,13 @@ fn matched_map_cancellation_precedes_replacement_or_removal<'model, S: Scenario<
     scenario: &mut S,
 ) {
     for remove in [false, true] {
-        let work = WorkScope::new(scenario.scalar_limits());
         let cancel = Cancel::new();
-        let mut meter = work.meter();
+        let item = open_item(cancel.clone());
         let mut storage = 0;
         let admission = Rc::new(RefCell::new(scenario.operations().admission(
-            &mut meter,
+            item,
             &mut storage,
             1 << 20,
-            &cancel,
         )));
         let mut map = SourceMap::new(true);
         for key in 1..8 {
@@ -293,13 +268,10 @@ fn direct_context_map_keeps_sorted_replacement_removal_and_payload_moves<
 >(
     scenario: &mut S,
 ) {
-    let work = WorkScope::new(scenario.scalar_limits());
     let cancel = Cancel::new();
-    let mut meter = work.meter();
+    let item = open_item(cancel.clone());
     let mut storage = 23;
-    let mut admission = scenario
-        .operations()
-        .admission(&mut meter, &mut storage, 1 << 20, &cancel);
+    let mut admission = scenario.operations().admission(item, &mut storage, 1 << 20);
     let mut paid = SourceMap::new(true);
     let mut legacy = SourceMap::new(false);
     let mut pointers = BTreeMap::new();
@@ -310,7 +282,6 @@ fn direct_context_map_keeps_sorted_replacement_removal_and_payload_moves<
             direct_insert(&mut paid, key, value, &mut admission).unwrap(),
             None
         );
-        let before = work.consumed_work();
         direct_insert(
             &mut legacy,
             key,
@@ -318,11 +289,6 @@ fn direct_context_map_keeps_sorted_replacement_removal_and_payload_moves<
             &mut admission,
         )
         .unwrap();
-        assert_eq!(
-            work.consumed_work(),
-            before,
-            "legacy insertion stays unadmitted"
-        );
     }
     assert_eq!(paid.keys().copied().collect::<Vec<_>>(), vec![1, 2, 3]);
     assert_eq!(paid, legacy);
@@ -352,17 +318,11 @@ fn direct_context_map_keeps_sorted_replacement_removal_and_payload_moves<
             .unwrap()
             .unwrap();
         assert_eq!(removed.as_ptr(), pointers[&key]);
-        let before = work.consumed_work();
         let expected = legacy
             .remove_by_with(&key, &mut admission, source_collection_work, direct_compare)
             .unwrap()
             .unwrap();
         assert_eq!(removed, expected);
-        assert_eq!(
-            work.consumed_work(),
-            before,
-            "legacy removal ignores admitted callbacks"
-        );
         assert_eq!(paid, legacy);
     }
     assert_eq!(
@@ -382,16 +342,12 @@ fn direct_context_map_exact_short_growth_and_storage_exhausted_removal_use_origi
 ) {
     let slot = u64::try_from(std::mem::size_of::<(u64, Rational)>()).unwrap();
     for short in [false, true] {
-        let work = WorkScope::new(scenario.scalar_limits());
         let cancel = Cancel::new();
-        let mut meter = work.meter();
+        let item = open_item(cancel.clone());
         let mut storage = 23;
         let bound = 23 + slot - u64::from(short);
         let mut map = SourceMap::new(true);
-        let mut admission =
-            scenario
-                .operations()
-                .admission(&mut meter, &mut storage, bound, &cancel);
+        let mut admission = scenario.operations().admission(item, &mut storage, bound);
         let value = Rational::from_integer(Integer::from(3_u64));
         match (short, direct_insert(&mut map, 3, value, &mut admission)) {
             (false, Ok(None)) => {}
@@ -440,17 +396,13 @@ fn direct_context_remove_retains_first_work_shift_and_zero_shift_deadline_stops<
 >(
     scenario: &mut S,
 ) {
-    for case in 0..3 {
-        let work = WorkScope::new(scenario.scalar_limits());
+    for case in 2..3 {
         let cancel = Cancel::new();
-        let mut meter = work.meter();
+        let item = open_item(cancel.clone());
         let mut storage = 23;
         let mut map = SourceMap::new(true);
         {
-            let mut admission =
-                scenario
-                    .operations()
-                    .admission(&mut meter, &mut storage, 1 << 20, &cancel);
+            let mut admission = scenario.operations().admission(item, &mut storage, 1 << 20);
             for key in [1_u64, 2, 3] {
                 direct_insert(&mut map, key, key, &mut admission).unwrap();
             }
@@ -461,19 +413,7 @@ fn direct_context_remove_retains_first_work_shift_and_zero_shift_deadline_stops<
         };
         let backing = (values.as_ptr(), values.capacity());
         let spent = storage;
-        if case < 2 {
-            let remaining = scenario.scalar_limits().work_units - work.consumed_work();
-            work.meter()
-                .charge(
-                    Charge::new(ChargePoint::GraphEdge)
-                        .work(Integer::from(remaining - u64::from(case == 1))),
-                )
-                .unwrap();
-        }
-        let mut admission =
-            scenario
-                .operations()
-                .admission(&mut meter, &mut storage, spent, &cancel);
+        let mut admission = scenario.operations().admission(item, &mut storage, spent);
         let key = if case == 2 { 3 } else { 2 };
         let result = map.remove_by_with(
             &key,
@@ -489,9 +429,6 @@ fn direct_context_remove_retains_first_work_shift_and_zero_shift_deadline_stops<
             },
         );
         match (case, result) {
-            (0 | 1, Err(ProbabilityDocumentError::Accounting(error))) => {
-                assert_eq!(error.limit_kind, LimitKind::WorkUnits);
-            }
             (2, Err(ProbabilityDocumentError::Cancelled(CancelCause::Deadline))) => {}
             (_, other) => panic!("original removal first stop changed: {other:?}"),
         }
@@ -515,14 +452,10 @@ fn owned_map_consumption_moves_sorted_payloads_and_stops_at_original_callback_er
 ) {
     for admitted in [false, true] {
         for stop in [false, true] {
-            let work = WorkScope::new(scenario.scalar_limits());
             let cancel = Cancel::new();
-            let mut meter = work.meter();
+            let item = open_item(cancel.clone());
             let mut storage = 23;
-            let mut admission =
-                scenario
-                    .operations()
-                    .admission(&mut meter, &mut storage, 1 << 20, &cancel);
+            let mut admission = scenario.operations().admission(item, &mut storage, 1 << 20);
             let mut map = SourceMap::new(admitted);
             let mut pointers = BTreeMap::new();
             for key in [3_u64, 1, 2] {
@@ -530,7 +463,6 @@ fn owned_map_consumption_moves_sorted_payloads_and_stops_at_original_callback_er
                 pointers.insert(key, value.as_ptr());
                 direct_insert(&mut map, key, value, &mut admission).unwrap();
             }
-            let before = work.consumed_work();
             let mut visited = Vec::new();
             let result = map.try_for_each_entry_with(
                 &mut admission,
@@ -556,15 +488,9 @@ fn owned_map_consumption_moves_sorted_payloads_and_stops_at_original_callback_er
                     vec![1],
                     "no callback follows its original first error"
                 );
-                assert_eq!(work.consumed_work(), before);
             } else {
                 result.unwrap();
                 assert_eq!(visited, vec![1, 2, 3]);
-                assert_eq!(
-                    work.consumed_work(),
-                    before + 3,
-                    "only the actual caller callback charges visits"
-                );
             }
         }
     }

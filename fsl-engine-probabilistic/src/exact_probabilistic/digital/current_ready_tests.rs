@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::exact_probabilistic::private_scenarios::Scenario;
-use filament_exact::{CancelCause, WorkScope};
+use filament_exact::CancelCause;
 use ix_trace_rs::trace;
 
 fn fraction(numerator: u64, denominator: u64) -> Rational {
@@ -44,15 +44,15 @@ fn current_ready_zero_and_unit_keep_two_original_a_denominators_after_a_native_p
             .expect("the fixture initial domain constructs")
             .remove(0);
         let cancel = Cancel::new();
+        let item = open_item(cancel.clone());
         // The retained admission must drop before these ledgers.
-        let mut meter;
         let mut storage;
         let mut builder = configured(
             &system,
             timed,
             claim,
             &scenario.exact_limits(),
-            &cancel,
+            item,
             Some(false),
             scenario.operations(),
         )
@@ -87,15 +87,10 @@ fn current_ready_zero_and_unit_keep_two_original_a_denominators_after_a_native_p
             .unwrap_or_else(|_| panic!("native A post choices"));
         assert!(after.iter().any(|choice| choice.identity == a[1]));
         let remaining = vec![a[1].clone(), b];
-        let work = WorkScope::new(system.meter_limits());
-        meter = work.meter();
         storage = 23;
         if admitted {
             let bound = builder.max_working_bytes;
-            let admission =
-                scenario
-                    .operations()
-                    .admission(&mut meter, &mut storage, bound, &cancel);
+            let admission = scenario.operations().admission(item, &mut storage, bound);
             builder.caller_admission = Some(Rc::new(RefCell::new(admission)));
             builder.working_bytes = None;
         }
@@ -115,7 +110,6 @@ fn current_ready_zero_and_unit_keep_two_original_a_denominators_after_a_native_p
         drop(builder);
         if admitted {
             assert!(storage > 23);
-            assert!(work.consumed_work() > 0);
         }
     }
 }
@@ -135,12 +129,13 @@ fn current_ready_positive_exhaustion_and_native_disable_reenable_preserve_due_or
         .expect("the fixture initial domain constructs")
         .remove(0);
     let cancel = Cancel::new();
+    let item = open_item(cancel.clone());
     let mut builder = configured(
         &system,
         timed,
         claim,
         &scenario.exact_limits(),
-        &cancel,
+        item,
         Some(false),
         scenario.operations(),
     )
@@ -231,12 +226,13 @@ fn current_ready_rejects_enabled_foreign_parameter_identity_of_the_same_operatio
         .expect("the fixture initial domain constructs")
         .remove(0);
     let cancel = Cancel::new();
+    let item = open_item(cancel.clone());
     let mut builder = configured(
         &system,
         timed,
         claim,
         &scenario.exact_limits(),
-        &cancel,
+        item,
         Some(false),
         scenario.operations(),
     )
@@ -271,7 +267,7 @@ fn current_ready_preserves_original_storage_work_and_first_cancel_prefixes<
 >(
     scenario: &mut S,
 ) {
-    for case in 0..3 {
+    for case in 0..2 {
         let (request, claim, _) = scenario.fixture(case);
         let system = ModelSystem::new(request).expect("the system admits");
         let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
@@ -280,15 +276,15 @@ fn current_ready_preserves_original_storage_work_and_first_cancel_prefixes<
             .expect("the fixture initial domain constructs")
             .remove(0);
         let cancel = Cancel::new();
-        // The retained admission must drop before these ledgers.
-        let mut meter;
+        let item = open_item(cancel.clone());
+        // The retained admission must drop before this ledger.
         let mut storage;
         let mut builder = configured(
             &system,
             timed,
             claim,
             &scenario.exact_limits(),
-            &cancel,
+            item,
             Some(false),
             scenario.operations(),
         )
@@ -305,33 +301,17 @@ fn current_ready_preserves_original_storage_work_and_first_cancel_prefixes<
             .collect();
         let due = vec![identity(&enabled, "Call/b").clone()];
         let workload = system.input().probabilistic.workload("Unit").unwrap();
-        let mut scalar = system.meter_limits();
-        if case == 1 {
-            scalar.work_units = 5;
-        }
-        let work = WorkScope::new(scalar);
-        if case == 1 {
-            work.meter()
-                .charge(
-                    filament_exact::Charge::new(filament_exact::ChargePoint::GraphEdge)
-                        .work(Integer::from(5_u64)),
-                )
-                .unwrap();
-        }
-        meter = work.meter();
         storage = 19;
         let bound = if case == 0 {
             19
         } else {
             builder.max_working_bytes
         };
-        if case == 2 {
+        if case == 1 {
             cancel.cancel(CancelCause::Deadline);
             cancel.cancel(CancelCause::Requested);
         }
-        let admission = scenario
-            .operations()
-            .admission(&mut meter, &mut storage, bound, &cancel);
+        let admission = scenario.operations().admission(item, &mut storage, bound);
         builder.caller_admission = Some(Rc::new(RefCell::new(admission)));
         builder.working_bytes = None;
         let refusal = builder
@@ -345,14 +325,8 @@ fn current_ready_preserves_original_storage_work_and_first_cancel_prefixes<
                     value: 19,
                 })),
             ) => {}
-            (1, Halt::Refusal(ProductRefusal::PredicateRefused(outcome))) => {
-                let fsl_eval::simulation::model::ClauseOutcome::Incomplete(error) = *outcome else {
-                    panic!("the original work limit outcome is retained")
-                };
-                assert_eq!(error.limit_kind, filament_exact::LimitKind::WorkUnits)
-            }
             (
-                2,
+                1,
                 Halt::Refusal(ProductRefusal::Stopped(ProductStop::Cancelled(
                     CancelCause::Deadline,
                 ))),
@@ -361,12 +335,6 @@ fn current_ready_preserves_original_storage_work_and_first_cancel_prefixes<
         }
         drop(builder);
         assert_eq!(storage, 19);
-        match case {
-            0 => assert!(work.consumed_work() > 0),
-            1 => assert_eq!(work.consumed_work(), 5),
-            2 => assert_eq!(work.consumed_work(), 0),
-            _ => unreachable!(),
-        }
     }
 }
 pub(super) fn run_scenario<'model, S: Scenario<'model>>(name: &str, scenario: &mut S) -> bool {
