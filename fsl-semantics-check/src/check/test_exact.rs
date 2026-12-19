@@ -134,6 +134,25 @@ pub(crate) fn effective_id(
         .expect("an admissible fixture effective id")
 }
 
+/// A scope over `types` with no operations, enums, aliases or dispatch,
+/// admitted under the roomy context.
+pub(crate) fn scope_over(
+    types: filament_semantic_value::declaration::TypeEnvironment,
+) -> crate::check::Scope {
+    crate::check::Scope::new(
+        types,
+        filament_checked::model::operation::OperationTable::default(),
+        vec![],
+        vec![],
+        vec![],
+        None,
+        vec![],
+        bounds(),
+        storage(),
+    )
+    .expect("the fixture scope fits the roomy context")
+}
+
 /// The closed type environment of `composites` and `object_types`, admitted
 /// under the roomy context.
 pub(crate) fn type_environment(
