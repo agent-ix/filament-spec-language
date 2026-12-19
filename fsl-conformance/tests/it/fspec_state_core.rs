@@ -471,6 +471,7 @@ fn snapshot_with_invocation(
 
 /// What to run.
 struct Run {
+    input: String,
     unit: String,
     model: Option<String>,
     snapshots: DocumentProvision,
@@ -480,11 +481,23 @@ struct Run {
 }
 
 fn run(run: Run) -> Result<Observed, String> {
+    let started = std::time::Instant::now();
+    let input = run.input;
+    let input_bytes = run.unit.len();
     let packages = match &run.model {
         Some(model) => fsl_model_intake::package_input([model.as_bytes()])
             .map_err(|refusal| format!("the model package: {refusal:?}"))?,
         None => ModelPackageInput::new(),
     };
+    let mut accounting = default_accounting(run.work);
+    accounting.integer_bits = 1 << 30;
+    accounting.decimal_digits = 1 << 30;
+    accounting.scale_expansion = 1 << 30;
+    accounting.text_input_bytes = 1 << 30;
+    accounting.text_scalars = 1 << 30;
+    accounting.normalized_scalars = 1 << 30;
+    accounting.unit_edges = 1 << 30;
+    accounting.value_occurrences = 1 << 30;
     let request = ClauseRunRequest {
         clocks: Default::default(),
         package_name: "state-core".to_owned(),
@@ -500,9 +513,43 @@ fn run(run: Run) -> Result<Observed, String> {
         selection: run.selection,
         limits: SpineLimits::default(),
         observation_limits: ObservationLimits::default(),
-        accounting: default_accounting(run.work),
+        accounting,
     };
     let report = spine::run_clause(request).map_err(|error| format!("{error:?}"))?;
+    let elapsed_ns = started.elapsed().as_nanos();
+    let consumed = &report.usage.evaluation_consumed;
+    let value = |kind| {
+        consumed
+            .iter()
+            .find_map(|(measured, value)| (*measured == kind).then_some(*value))
+    };
+    let [integer_bits, decimal_digits, scale_expansion, text_input_bytes, text_scalars, normalized_scalars, unit_edges, value_occurrences] = [
+        value(filament_exact::LimitKind::IntegerBits),
+        value(filament_exact::LimitKind::DecimalDigits),
+        value(filament_exact::LimitKind::ScaleExpansion),
+        value(filament_exact::LimitKind::TextInputBytes),
+        value(filament_exact::LimitKind::TextScalars),
+        value(filament_exact::LimitKind::NormalizedScalars),
+        value(filament_exact::LimitKind::UnitEdges),
+        value(filament_exact::LimitKind::ValueOccurrences),
+    ];
+    let measurement = |value: Option<u64>| {
+        value.map_or_else(|| "missing".to_owned(), |value| value.to_string())
+    };
+    println!(
+        "QSL4938 route=state_core_conformance input={input:?} classification={:?} accounting_size_cap={} work_cap={} input_bytes={input_bytes} timing_scope=clause_route_root integer_bits={} decimal_digits={} scale_expansion={} text_input_bytes={} text_scalars={} normalized_scalars={} unit_edges={} value_occurrences={} elapsed_ns={elapsed_ns}",
+        observe(&report.disposition),
+        1 << 30,
+        run.work,
+        measurement(integer_bits),
+        measurement(decimal_digits),
+        measurement(scale_expansion),
+        measurement(text_input_bytes),
+        measurement(text_scalars),
+        measurement(normalized_scalars),
+        measurement(unit_edges),
+        measurement(value_occurrences),
+    );
     Ok(observe(&report.disposition))
 }
 
@@ -582,6 +629,7 @@ fn run_state(case: &Value) -> Result<Settled, String> {
         Some(other) => return Ok(Settled::Unsupported(format!("{id}: primitive {other}"))),
     };
     let actual = run(Run {
+        input: id.to_owned(),
         unit,
         model: Some(model(&["versionNumber"], false)?),
         snapshots: BTreeMap::from([(identity, bytes)]),
@@ -671,6 +719,7 @@ fn run_invocation(case: &Value) -> Result<Settled, String> {
         .as_str()
         .unwrap_or("VersionUnchanged");
     let actual = run(Run {
+        input: id.to_owned(),
         unit: modern(&text("version-update.native")?),
         model: Some(model(&changed, !deleted.is_empty())?),
         snapshots,
@@ -831,6 +880,7 @@ fn run_future_input(id: &str, wanted: &Observed) -> Result<Settled, String> {
         }
     };
     let actual = run(Run {
+        input: id.to_owned(),
         unit,
         model: Some(model(&["versionNumber"], false)?),
         snapshots: BTreeMap::from([(identity.clone(), snapshot(&document, "current", &identity))]),
@@ -1104,6 +1154,7 @@ fn run_typing_invocation(case: &Value, expression: &str) -> Result<Observed, Str
     let may_delete = deleted_self && hypotheses["framePermitsDeletion"] == true
         || id == "same-pre-value-guard" && !deleted.is_empty();
     run(Run {
+        input: id.to_owned(),
         unit,
         // The packet's invocation hypotheses permit `parent` to change
         // between these observations. The ConfigVersion example's default
@@ -1152,6 +1203,7 @@ fn run_cancelled_typing(_case: &Value, expression: &str) -> Result<Observed, Str
         cancel,
     };
     run(Run {
+        input: format!("cancelled-expression:{expression}"),
         unit,
         model: Some(model(&["versionNumber"], false)?),
         snapshots: BTreeMap::new(),
@@ -1319,6 +1371,7 @@ fn run_typing(case: &Value) -> Result<Settled, String> {
         WORK
     };
     let actual = run(Run {
+        input: id.to_owned(),
         unit,
         model: Some(package),
         snapshots: BTreeMap::from([(identity.clone(), bytes)]),

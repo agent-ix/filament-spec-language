@@ -69,6 +69,72 @@ mod source_journeys {
         (output.exit_code, document, output.value.as_value().clone())
     }
 
+    fn run_rover_example(path: &Path, case: &str, expected: &str) -> (u8, Value, Value) {
+        let accounting = fsl_foundation::AccountingSetting::ALL[..8]
+            .iter()
+            .copied()
+            .map(|setting| (setting, 1 << 30))
+            .collect::<std::collections::BTreeMap<_, _>>();
+        let mut request = fsl_command::command::RunRequest::new(
+            path,
+            &crate::negotiation::Fr290,
+        );
+        request.overrides.accounting = Some(&accounting);
+        let started = std::time::Instant::now();
+        let output = fsl_command::command::run(&request)
+            .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+        let elapsed_ns = started.elapsed().as_nanos();
+        let outcome = output.outcome.as_ref().expect("a lifecycle outcome");
+        let document = serde_json::from_slice(
+            &fsl_command::outcome_format::outcome_document_bytes(outcome).unwrap(),
+        )
+        .unwrap();
+        let consumed = output.value.as_value()["usage"]["evaluation_consumed"]
+            .as_array()
+            .expect("native result exposes route-root Meter usage");
+        let kinds = [
+            "integer_bits",
+            "decimal_digits",
+            "scale_expansion",
+            "text_input_bytes",
+            "text_scalars",
+            "normalized_scalars",
+            "unit_edges",
+            "value_occurrences",
+        ];
+        let mut peak = [0_u64; 8];
+        let mut meter_run_count = 0;
+        for entry in consumed {
+            if let Some(index) = kinds.iter().position(|kind| entry["kind"] == *kind) {
+                peak[index] = peak[index].max(
+                    entry["consumed"]
+                        .as_u64()
+                        .expect("Meter usage is an unsigned count"),
+                );
+                meter_run_count += 1;
+            }
+        }
+        if matches!(expected, "tested" | "refuted" | "pending") {
+            assert!(
+                meter_run_count == 8,
+                "successful example route {case} did not expose all eight Meter counters: {consumed:?}"
+            );
+        }
+        if meter_run_count == 8 {
+            let [integer_bits, decimal_digits, scale_expansion, text_input_bytes, text_scalars, normalized_scalars, unit_edges, value_occurrences] = peak;
+            println!(
+                "QSL4938 route=rover_example_command input={case} classification={expected} meter_run_count={} accounting_size_cap={} timing_scope=command_run integer_bits={integer_bits} decimal_digits={decimal_digits} scale_expansion={scale_expansion} text_input_bytes={text_input_bytes} text_scalars={text_scalars} normalized_scalars={normalized_scalars} unit_edges={unit_edges} value_occurrences={value_occurrences} elapsed_ns={elapsed_ns}",
+                1,
+                1 << 30,
+            );
+        } else {
+            println!(
+                "QSL4938 route=rover_example_command input={case} classification={expected} measurement=none reason=no_meter_run timing_scope=command_run elapsed_ns={elapsed_ns}"
+            );
+        }
+        (output.exit_code, document, output.value.as_value().clone())
+    }
+
     /// Source, model, observations and request paths are read in place from
     /// their owning repository; none is copied into the language repository.
     #[test]
@@ -99,7 +165,11 @@ mod source_journeys {
             ("stop-after-loss-late", 10, "refuted"),
         ] {
             let (actual_exit, document, _) =
-                run(&root.join("requests").join(format!("{case}.json")));
+                run_rover_example(
+                    &root.join("requests").join(format!("{case}.json")),
+                    case,
+                    result,
+                );
             assert_eq!(actual_exit, exit, "{case}: {document}");
             let items = document["items"].as_array().expect("clause outcome items");
             assert_eq!(items.len(), 1, "{case}: {document}");

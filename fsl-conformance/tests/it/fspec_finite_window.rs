@@ -351,6 +351,7 @@ fn closure(value: &str) -> Result<ProgressClosure, String> {
 }
 
 fn run(scenario: &Scenario) -> Result<fsl_replay_clause::spine::clause::ClauseRunReport, String> {
+    let started = std::time::Instant::now();
     let id = &scenario.id;
     let compiled = compile(scenario)?;
     let cancel = Cancel::new();
@@ -409,7 +410,7 @@ fn run(scenario: &Scenario) -> Result<fsl_replay_clause::spine::clause::ClauseRu
             late: Default::default(),
         }),
     };
-    Ok(spine::run_package_temporal(&PackageTemporalRequest {
+    let report = spine::run_package_temporal(&PackageTemporalRequest {
         bounds: Default::default(),
         package: compiled.unit.package(),
         packages: &compiled.packages,
@@ -424,7 +425,43 @@ fn run(scenario: &Scenario) -> Result<fsl_replay_clause::spine::clause::ClauseRu
         sources: &compiled.sources,
         authentication: Some(PackageAuthentication::temporal(&authentication)),
         cancel: &cancel,
-    }))
+    });
+    let elapsed_ns = started.elapsed().as_nanos();
+    let consumed = &report.usage.evaluation_consumed;
+    let value = |kind| {
+        consumed
+            .iter()
+            .find_map(|(measured, value)| (*measured == kind).then_some(*value))
+    };
+    let [integer_bits, decimal_digits, scale_expansion, text_input_bytes, text_scalars, normalized_scalars, unit_edges, value_occurrences] = [
+        value(filament_exact::LimitKind::IntegerBits),
+        value(filament_exact::LimitKind::DecimalDigits),
+        value(filament_exact::LimitKind::ScaleExpansion),
+        value(filament_exact::LimitKind::TextInputBytes),
+        value(filament_exact::LimitKind::TextScalars),
+        value(filament_exact::LimitKind::NormalizedScalars),
+        value(filament_exact::LimitKind::UnitEdges),
+        value(filament_exact::LimitKind::ValueOccurrences),
+    ];
+    let measurement = |value: Option<u64>| {
+        value.map_or_else(|| "missing".to_owned(), |value| value.to_string())
+    };
+    println!(
+        "QSL4938 route=finite_window_conformance input={} classification={} accounting_size_cap={} timing_scope=compile_plus_temporal_route_root integer_bits={} decimal_digits={} scale_expansion={} text_input_bytes={} text_scalars={} normalized_scalars={} unit_edges={} value_occurrences={} elapsed_ns={}",
+        scenario.id,
+        verdict_word(&report.disposition),
+        1 << 20,
+        measurement(integer_bits),
+        measurement(decimal_digits),
+        measurement(scale_expansion),
+        measurement(text_input_bytes),
+        measurement(text_scalars),
+        measurement(normalized_scalars),
+        measurement(unit_edges),
+        measurement(value_occurrences),
+        elapsed_ns,
+    );
+    Ok(report)
 }
 
 fn window_scenario(case: &Window) -> Result<Scenario, String> {

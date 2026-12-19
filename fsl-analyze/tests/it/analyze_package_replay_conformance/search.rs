@@ -74,6 +74,18 @@ fn package_item(
         &filament_exact::Cancel::new(),
     )
     .unwrap();
+    if spill == Some(1024) {
+        let resident_peak = fsl_replay_base::measurement_support::take_spill_resident_peak();
+        assert!(
+            resident_peak > 0,
+            "a configured bounded search should construct its spill resident owner"
+        );
+        eprintln!(
+            "QSL4938 storage-measure route=fsl-analyze owner=spill::Resident configured_ceiling_bytes={} max_observed_single_resident_peak_bytes={} fixture=generated_global_conformance_protocol aggregation=max_observed_on_calling_thread location=fsl-analyze/tests/it/analyze_package_replay_conformance/search.rs::global_search_aggregates_unequal_instances_and_preserves_the_later_witness",
+            spill.unwrap(),
+            resident_peak,
+        );
+    }
     run.document
 }
 
@@ -141,6 +153,7 @@ fn global_search_aggregates_unequal_instances_and_preserves_the_later_witness() 
         assert!(inputs(&p) > inputs(&q) && inputs(&q) > 0);
         let total = inputs(&p) + inputs(&q);
         let memory = seeded(protocol, None, None);
+        fsl_replay_base::measurement_support::reset_spill_resident_peak();
         let disk = seeded(protocol, None, Some(1024));
         for item in [&memory, &disk] {
             assert_eq!(inputs(item), total);

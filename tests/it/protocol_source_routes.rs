@@ -181,11 +181,56 @@ fn parts_saga_observations_distinguish_tracked_untracked_and_third_rework() {
         ("jobs-third-rework", 10, "refuted"),
     ] {
         let request = authoritative_request(&saga().join(format!("requests/{name}.json")));
-        let output = command::run(&command::RunRequest::new(
-            &write(directory.path(), &request),
-            &crate::negotiation::Fr290,
-        ))
-        .unwrap_or_else(|error| panic!("{name}: {error}"));
+        let accounting = fsl_foundation::AccountingSetting::ALL[..8]
+            .iter()
+            .copied()
+            .map(|setting| (setting, 1 << 30))
+            .collect::<std::collections::BTreeMap<_, _>>();
+        let request_path = write(directory.path(), &request);
+        let mut run_request =
+            command::RunRequest::new(&request_path, &crate::negotiation::Fr290);
+        run_request.overrides.accounting = Some(&accounting);
+        let started = std::time::Instant::now();
+        let output = command::run(&run_request)
+            .unwrap_or_else(|error| panic!("{name}: {error}"));
+        let elapsed_ns = started.elapsed().as_nanos();
+        let consumed = output.value.as_value()["usage"]["evaluation_consumed"]
+            .as_array()
+            .expect("native result exposes route-root Meter usage");
+        let kinds = [
+            "integer_bits",
+            "decimal_digits",
+            "scale_expansion",
+            "text_input_bytes",
+            "text_scalars",
+            "normalized_scalars",
+            "unit_edges",
+            "value_occurrences",
+        ];
+        let mut peak = [0_u64; 8];
+        let mut meter_run_count = 0;
+        for entry in consumed {
+            if let Some(index) = kinds.iter().position(|kind| entry["kind"] == *kind) {
+                peak[index] = peak[index].max(
+                    entry["consumed"]
+                        .as_u64()
+                        .expect("Meter usage is an unsigned count"),
+                );
+                meter_run_count += 1;
+            }
+        }
+        assert!(
+            meter_run_count == 8,
+            "positive parts-saga route {name} did not expose all eight Meter counters: {consumed:?}"
+        );
+        if meter_run_count == 8 {
+            let [integer_bits, decimal_digits, scale_expansion, text_input_bytes, text_scalars, normalized_scalars, unit_edges, value_occurrences] = peak;
+            println!(
+                "QSL4938 route=parts_saga_protocol_example input={name} classification={result} meter_run_count={} accounting_size_cap={} timing_scope=command_run integer_bits={integer_bits} decimal_digits={decimal_digits} scale_expansion={scale_expansion} text_input_bytes={text_input_bytes} text_scalars={text_scalars} normalized_scalars={normalized_scalars} unit_edges={unit_edges} value_occurrences={value_occurrences} elapsed_ns={elapsed_ns}",
+                1,
+                1 << 30,
+            );
+        }
         let native = output.value.as_value();
         fsl_replay::spine::read_native_run_result(&serde_json::to_vec(native).unwrap())
             .unwrap_or_else(|error| panic!("{name}: strict native result: {error}"));
