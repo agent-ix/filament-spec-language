@@ -47,7 +47,7 @@ pub(in crate::command) fn request_milliseconds(bytes: &[u8]) -> super::super::Re
 /// Run `work`, cancelling `cancel` with [`CancelCause::Deadline`] once
 /// `remaining` elapses; `None` arms no timer. A zero `remaining` has passed
 /// before `work` starts (FR-287).
-#[implements("FR-620-AC-6")]
+#[cfg(test)]
 pub(in crate::command) fn with_deadline<T>(
     cancel: &Cancel,
     remaining: Option<Duration>,
@@ -281,6 +281,7 @@ impl Drop for RouteDeadline<'_> {
 /// Arm the command's sole timer before intake. The clock measures the same
 /// start throughout decoding, including the time spent before a request can
 /// supply a shorter deadline.
+#[implements("FR-620-AC-6")]
 pub(in crate::command) fn with_route_deadline<T>(
     cancel: &Cancel,
     limit: Duration,
@@ -612,17 +613,18 @@ mod tests {
         .unwrap_err();
         assert_intake_stop(error, &path, "execute");
         for external in [
-            serde_json::json!({"format":"native-run/1","request":{"models":[],"package":{"file":"missing"},"call":{"function":"add","arguments":[]}}}),
-            serde_json::json!({"format":"native-replay/1","request":{}}),
+            serde_json::json!({"format":"native-run/1","request":{"models":[],"package":{"directory":"missing"},"call":{"function":"add","arguments":[]}}}).to_string(),
+            command::request_example("native-replay/1", None).unwrap(),
         ] {
-            std::fs::write(&path, external.to_string()).unwrap();
+            std::fs::write(&path, external).unwrap();
             let error = command::run_trusted_local(
                 &RunRequest::new(&path, &NoNegotiation),
                 DeadlineSupply::Unbounded,
             )
             .unwrap_err();
             assert_eq!(error.category().exit_code(), 20, "{error:?}");
-            assert!(error.value().unwrap().to_string().contains("deadline_ms"));
+            let value = error.value().unwrap();
+            assert!(value.to_string().contains("deadline_ms"), "{value}");
         }
     }
 

@@ -5033,20 +5033,22 @@ mod tests {
             cancel_in_callback: None,
             calls: 0,
         };
-        let result = run_fake(
+        let failure = run_fake(
             &mut executor,
             GenerateLimits::default(),
             Some(&target),
             &cancel,
         )
-        .unwrap();
-        assert_eq!(result.exit_code, 22);
+        .err()
+        .expect("cancellation precedes request admission");
         assert_eq!(executor.calls, 0);
-        assert!(result
-            .outcome
-            .items()
-            .iter()
-            .all(|item| item["artifacts"].as_array().unwrap().is_empty()));
+        assert!(matches!(
+            failure,
+            GenerateRunFailure::InputAdmission(cause)
+                if matches!(*cause, super::super::RunCause::InputCancelled {
+                    cause: CancelCause::Requested, ..
+                })
+        ));
         assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 0);
     }
 
