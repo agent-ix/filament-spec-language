@@ -32,8 +32,8 @@ FR-255-AC-77 and FR-255-AC-78.
    `storage.session_bytes` one byte below and exactly at the need.
 5. Build collections from large leaves and from high-duplicate-rate input
    under `storage.builder_bytes` one byte below and exactly at the need.
-6. Repeat the over-bound runs of steps 2, 4 and 5 with spill on and off and
-   the cache on and off.
+6. Repeat the over-bound runs of steps 4 and 5 with an evaluator cache
+   memoizing every grown value at a bound of 0 and at the default.
 
 Tag the tests `#[trace("TC-3312", "FR-255-AC-73")]` through
 `#[trace("TC-3312", "FR-255-AC-78")]`.
@@ -50,5 +50,6 @@ Tag the tests `#[trace("TC-3312", "FR-255-AC-73")]` through
 - Steps 4 and 5: below the need a `storage-limit` stop names
   `storage.session_bytes` or `storage.builder_bytes` with bound and needed
   bytes; at the need the run completes with the same distinct result.
-- Step 6: each over-bound run ends in the owner's `storage-limit` stop, never
-  an allocation failure, with spilled keys counted in the retained bytes.
+- Step 6: each over-bound run ends in its owner's `storage-limit` stop with
+  the same setting, bound and needed bytes at both cache bounds, never an
+  allocation failure.
