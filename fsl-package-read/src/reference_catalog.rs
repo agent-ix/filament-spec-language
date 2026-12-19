@@ -4,7 +4,7 @@
 use filament_checked::key::DeclarationKey;
 use filament_contract_model::{
     CheckedNodeId, CheckedNodeOwner, CheckedNodePathSegment, CheckedPackageV2,
-    ExactTypeProjectionError, NativeJoinBudget, NativeJoinChargeKind, NativeJoinDeniedCharge,
+    ExactTypeProjectionError, NativeJoinBudget,
     NativeJoinLocus, NativeJoinLocusSource, SelectedExactDeclarationForm,
     SelectedExactDeclarationRow, SelectedExactIdentities, SelectedExactIdentity,
 };
@@ -15,6 +15,7 @@ use fsl_semantics::model::normalize::ObjectUniverse;
 use fsl_semantics::model::state::StateModel;
 use ix_trace_rs::implements;
 
+use crate::native_row::NativeChargeKind;
 use crate::{AdmittedPackageRead, BarePackage, CheckedPackage};
 
 /// A catalog could not establish a complete authoritative reference mapping.
@@ -26,9 +27,9 @@ pub enum ReferenceCatalogError {
     /// Structural package admission rejected the genuine producer rows.
     #[error(transparent)]
     Projection(#[from] ExactTypeProjectionError),
-    /// Caller work/storage admission stopped before the requested operation.
-    #[error("reference catalog admission denied: {0:?}")]
-    Denied(NativeJoinDeniedCharge),
+    /// The caller's bounds, cancellation or storage owner stopped the operation.
+    #[error("reference catalog admission stopped: {0:?}")]
+    Denied(filament_exact::Stop),
     /// A producer identity has no object declaration in the actual native model.
     #[error("reference declaration is absent from the native model")]
     UnknownDeclaration,
@@ -131,11 +132,11 @@ struct SnapshotCatalogBudget<'a>(&'a fsl_semantics::model::intake::NormalizedMod
 impl CatalogBudget for SnapshotCatalogBudget<'_> {
     fn charge(
         &mut self,
-        kind: NativeJoinChargeKind,
+        kind: NativeChargeKind,
         amount: u128,
     ) -> Result<(), ReferenceCatalogError> {
         match kind {
-            NativeJoinChargeKind::Work => self
+            NativeChargeKind::Work => self
                 .0
                 .charge_reference_work(
                     fsl_semantics::model::accounting::NormalizationChargePoint::ReferenceCatalog,
@@ -144,7 +145,7 @@ impl CatalogBudget for SnapshotCatalogBudget<'_> {
                 .map_err(ReferenceCatalogError::Normalization),
             // Physical reservations remain fallible at their actual allocation;
             // normalization has no invented generic-storage dimension.
-            NativeJoinChargeKind::Storage => Ok(()),
+            NativeChargeKind::Storage => Ok(()),
         }
     }
 }
@@ -152,7 +153,7 @@ impl CatalogBudget for SnapshotCatalogBudget<'_> {
 trait CatalogBudget {
     fn charge(
         &mut self,
-        kind: NativeJoinChargeKind,
+        kind: NativeChargeKind,
         amount: u128,
     ) -> Result<(), ReferenceCatalogError>;
 }
@@ -160,53 +161,56 @@ trait CatalogBudget {
 impl CatalogBudget for NativeJoinBudget {
     fn charge(
         &mut self,
-        kind: NativeJoinChargeKind,
+        kind: NativeChargeKind,
         amount: u128,
     ) -> Result<(), ReferenceCatalogError> {
-        self.accounted_charge(
-            kind,
-            amount,
-            NativeJoinLocus {
-                source: NativeJoinLocusSource::AuthorityRow,
-                form: "reference-catalog",
-            },
-        )
-        .map_err(ReferenceCatalogError::Denied)
+        admit(self.bounds(), self.storage(), kind, amount)
     }
 }
 
-struct CoreCatalogBudget<'b>(&'b mut dyn filament_exact::IntegerDecimalBudget);
+struct CoreCatalogBudget<'b> {
+    bounds: &'b filament_exact::Bounds,
+    storage: &'b filament_exact::StorageBudget,
+}
 
 impl CatalogBudget for CoreCatalogBudget<'_> {
     fn charge(
         &mut self,
-        kind: NativeJoinChargeKind,
+        kind: NativeChargeKind,
         amount: u128,
     ) -> Result<(), ReferenceCatalogError> {
-        let refused = || ReferenceCatalogError::Denied(NativeJoinDeniedCharge { kind, amount });
-        match kind {
-            NativeJoinChargeKind::Work => self
-                .0
-                .work(u64::try_from(amount).map_err(|_| refused())?)
-                .map_err(|_| refused()),
-            NativeJoinChargeKind::Storage => self
-                .0
-                .reserve(usize::try_from(amount).map_err(|_| ReferenceCatalogError::Allocation)?)
-                .map_err(|_| ReferenceCatalogError::Allocation),
-        }
+        admit(self.bounds, self.storage, kind, amount)
     }
+}
+
+/// Observe cancellation for work, and admit the bytes a storage charge asks
+/// for against the caller's live storage owner.
+fn admit(
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+    kind: NativeChargeKind,
+    amount: u128,
+) -> Result<(), ReferenceCatalogError> {
+    bounds.poll().map_err(ReferenceCatalogError::Denied)?;
+    if kind == NativeChargeKind::Storage {
+        let bytes = u64::try_from(amount).map_err(|_| ReferenceCatalogError::Allocation)?;
+        storage
+            .reserve(bytes)
+            .map_err(ReferenceCatalogError::Denied)?;
+    }
+    Ok(())
 }
 
 fn charge(
     budget: &mut dyn CatalogBudget,
-    kind: NativeJoinChargeKind,
+    kind: NativeChargeKind,
     amount: usize,
 ) -> Result<(), ReferenceCatalogError> {
     budget.charge(kind, amount as u128)
 }
 
 fn work(budget: &mut dyn CatalogBudget, amount: u64) -> Result<(), ReferenceCatalogError> {
-    budget.charge(NativeJoinChargeKind::Work, u128::from(amount))
+    budget.charge(NativeChargeKind::Work, u128::from(amount))
 }
 
 fn text_equal(
@@ -216,7 +220,7 @@ fn text_equal(
 ) -> Result<bool, ReferenceCatalogError> {
     charge(
         budget,
-        NativeJoinChargeKind::Work,
+        NativeChargeKind::Work,
         left.len().max(right.len()),
     )?;
     Ok(left == right)
@@ -297,12 +301,12 @@ fn admitted_source_row(
     // splitting the complete authored declaration name.
     charge(
         owner,
-        NativeJoinChargeKind::Work,
+        NativeChargeKind::Work,
         row.original_identity.len(),
     )?;
     charge(
         owner,
-        NativeJoinChargeKind::Work,
+        NativeChargeKind::Work,
         row.selected_document.len(),
     )?;
     let Some(name) = row
@@ -377,8 +381,8 @@ fn admitted_source_row(
                     .checked_add(7)
                     .and_then(|bytes| bytes.checked_add(suffix))
                     .ok_or(ReferenceCatalogError::Allocation)?;
-                charge(core, NativeJoinChargeKind::Storage, bytes)?;
-                charge(owner, NativeJoinChargeKind::Work, bytes)?;
+                charge(core, NativeChargeKind::Storage, bytes)?;
+                charge(owner, NativeChargeKind::Work, bytes)?;
                 let selected = fsl_semantics::check::source_identity(package.name(), position);
                 return text_equal(&selected, &row.selected_document, owner);
             }
@@ -477,7 +481,7 @@ fn insert_declaration<'a>(
     if !duplicate {
         charge(
             budget,
-            NativeJoinChargeKind::Storage,
+            NativeChargeKind::Storage,
             size_of::<ReferenceDeclaration<'a>>(),
         )?;
         declarations
@@ -665,7 +669,7 @@ impl<'a> ReferenceCatalog<'a> {
                 if !present {
                     charge(
                         core,
-                        NativeJoinChargeKind::Storage,
+                        NativeChargeKind::Storage,
                         size_of::<ReferenceDeclaration<'a>>(),
                     )?;
                     Self::join_call_rows(
@@ -722,14 +726,15 @@ impl<'a> ReferenceCatalog<'a> {
     pub fn from_checked_call(
         source: &'a CheckedPackage,
         models: &'a SelectedModels,
-        budget: &mut dyn filament_exact::IntegerDecimalBudget,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<Self, ReferenceCatalogError> {
         let mut declarations = Vec::new();
         Self::join_call_rows(
             source.selected_rows().declarations(),
             CallModels::Unit(models),
             &mut declarations,
-            &mut CoreCatalogBudget(budget),
+            &mut CoreCatalogBudget { bounds, storage },
         )?;
         Ok(Self {
             package: None,

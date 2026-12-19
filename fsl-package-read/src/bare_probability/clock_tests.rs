@@ -118,7 +118,7 @@ fn number(value: u64) -> Rational {
 fn predicate_policy_requires_the_graph_of_the_held_package() {
     use crate::input_preparation::{InputPreparation, InputPreparationStop};
     use filament_contract_model::{
-        CheckedOperandEntry, CheckedTraversalBudgetError, NativeJoinChargeKind, ScalarTypeForm,
+        CheckedOperandEntry, CheckedTraversalBudgetError, NativeChargeKind, ScalarTypeForm,
     };
 
     let mut original = V2ReadLimits::fixture().native_join_budget();
@@ -222,7 +222,7 @@ fn predicate_policy_requires_the_graph_of_the_held_package() {
             panic!("the original work ledger must stop");
         };
         assert_eq!(bound, 1);
-        assert_eq!(denied.kind, NativeJoinChargeKind::Work);
+        assert_eq!(denied.kind, NativeChargeKind::Work);
         assert_eq!(denied.amount, 1);
         assert_eq!(original_locus, locus);
         assert_eq!(paid.work, 1);

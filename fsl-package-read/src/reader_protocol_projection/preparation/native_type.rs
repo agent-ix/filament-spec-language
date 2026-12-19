@@ -6,7 +6,7 @@ use std::cmp::Ordering;
 
 use filament_contract_model::{
     CheckedLiteralRead, CheckedLiteralReadError, CheckedNodeComparisonError, CheckedNodeId,
-    CheckedNodeKind, CheckedPackageV2, CheckedTerm, NativeJoinChargeKind, NativeJoinLocus,
+    CheckedNodeKind, CheckedPackageV2, CheckedTerm, NativeChargeKind, NativeJoinLocus,
     NativeJoinLocusSource,
 };
 use filament_exact::{EffectiveId, NodeKey, UnitId, ValueType};
@@ -416,7 +416,7 @@ impl fsl_package_base::internal::native_row::NativeRowFunding for ComparisonFund
     fn row_charge(
         &mut self,
         _at: NativeJoinLocus,
-        _kind: NativeJoinChargeKind,
+        _kind: NativeChargeKind,
         amount: u128,
     ) -> Result<(), Self::Error> {
         self.0.apply(|input| input.work(amount).map_err(Into::into))
@@ -428,14 +428,14 @@ impl fsl_package_base::internal::native_row::NativeRowFunding for RowFunding<'_,
     fn row_charge(
         &mut self,
         _at: NativeJoinLocus,
-        kind: NativeJoinChargeKind,
+        kind: NativeChargeKind,
         amount: u128,
     ) -> Result<(), Self::Error> {
         self.0.apply(|input| match kind {
-            NativeJoinChargeKind::Work => input.work(amount).map_err(Into::into),
+            NativeChargeKind::Work => input.work(amount).map_err(Into::into),
             // Preserve the original row policy's logical ownership units;
             // allocator bytes are not substituted for that native policy.
-            NativeJoinChargeKind::Storage => input.storage(amount, 0).map_err(Into::into),
+            NativeChargeKind::Storage => input.storage(amount, 0).map_err(Into::into),
         })
     }
 }

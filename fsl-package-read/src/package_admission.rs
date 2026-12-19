@@ -116,12 +116,9 @@ pub enum PackageAdmissionReaderFailure {
     CatalogUnavailable(filament_contract_model::CatalogReadError),
     /// A reader ceiling stopped the read before a conclusion.
     Incomplete(filament_contract_model::CheckedPackageIncomplete),
-    /// The shared work budget stopped the read before a conclusion.
-    BudgetIncomplete(filament_contract_model::CheckedPackageBudgetIncomplete),
-    /// The shared budget could not fund the reader's own diagnostic.
-    Exhausted(filament_contract_model::CheckedPackageReadExhausted),
-    /// The host refused an allocation admitted by the reader.
-    HostAllocationFailed(filament_contract_model::CheckedPackageHostAllocationFailed),
+    /// The caller's bounds, cancellation or live storage owner stopped the
+    /// read before a conclusion. The stop is no judgement of the package.
+    Stopped(filament_exact::Stop),
 }
 
 /// Admit a package with authenticated direct library artifacts. The strict
@@ -154,9 +151,7 @@ pub(crate) fn admit_checked_package_with_dependencies_from_map(
         CheckedPackageDispatchResult::CatalogUnavailable(error) => {
             Err(unavailable_catalog_refusal(error))
         }
-        CheckedPackageDispatchResult::HostAllocationFailed(failure) => {
-            Err(host_allocation_failed(failure))
-        }
+        CheckedPackageDispatchResult::Stopped(stop) => Err(stopped_refusal(stop)),
     }
 }
 
@@ -195,20 +190,37 @@ fn reader_ceiling_refusal(
     }
 }
 
-/// The host refused an allocation the strict read had admitted: no judgement
-/// of the package.
-fn host_allocation_failed(
-    failure: filament_contract_model::CheckedPackageHostAllocationFailed,
-) -> PackageAdmissionRefusal {
+/// The caller's bounds, cancellation or storage owner stopped the strict
+/// read: no judgement of the package. The refusal carries the original stop.
+#[must_use]
+pub fn stopped_refusal(stop: filament_exact::Stop) -> PackageAdmissionRefusal {
+    use filament_exact::{PhysicalStop, Stop};
+    let (code, limit) = match &stop {
+        Stop::Cancelled { .. } => (Code::Cancelled, None),
+        Stop::Physical(PhysicalStop::WorkspaceLimit {
+            bound, requested, ..
+        }) => (
+            Code::StageLimitExceeded,
+            Some(Box::new(fsl_foundation::diagnostic::LimitExceeded::new(
+                fsl_foundation::Setting::I2ReadStorageBytes,
+                *bound,
+                match requested {
+                    filament_exact::Needed::Exact(amount)
+                    | filament_exact::Needed::AtLeast(amount) => u128::from(*amount),
+                    filament_exact::Needed::Unrepresentable => u128::MAX,
+                },
+            ))),
+        ),
+        Stop::ValueLimit { .. } => (Code::StageLimitExceeded, None),
+        Stop::Physical(_) | Stop::Semantic(_) => (Code::RuntimeInvariant, None),
+    };
     PackageAdmissionRefusal {
-        limit: None,
-        code: Code::RuntimeInvariant,
+        limit,
+        code,
         cause: None,
         pointer: None,
         identity: None,
-        reader_failure: Some(Box::new(
-            PackageAdmissionReaderFailure::HostAllocationFailed(failure),
-        )),
+        reader_failure: Some(Box::new(PackageAdmissionReaderFailure::Stopped(stop))),
     }
 }
 
@@ -258,11 +270,9 @@ pub fn admit_checked_package_with_evidence(
             crate::internal::locate_plan_candidate_refusal(bytes, &mut refusal);
             Err(of_reader_refusal(&refusal).naming_identity_in(Some(bytes)))
         }
-        Read::BudgetIncomplete(incomplete) => Err(budget_incomplete_refusal(incomplete)),
-        Read::Exhausted(exhausted) => Err(budget_exhausted_refusal(exhausted, budget)),
         Read::Incomplete(incomplete) => Err(reader_ceiling_refusal(incomplete)),
         Read::CatalogUnavailable(error) => Err(unavailable_catalog_refusal(error)),
-        Read::HostAllocationFailed(failure) => Err(host_allocation_failed(failure)),
+        Read::Stopped(stop) => Err(stopped_refusal(stop)),
     }
 }
 
@@ -293,11 +303,7 @@ pub fn read_checked_package_with_extensions(
             crate::internal::locate_plan_candidate_refusal(bytes, &mut refusal);
             Read::Refused(refusal)
         }
-        outcome @ (Read::BudgetIncomplete(_)
-        | Read::Exhausted(_)
-        | Read::Incomplete(_)
-        | Read::CatalogUnavailable(_)
-        | Read::HostAllocationFailed(_)) => outcome,
+        outcome @ (Read::Incomplete(_) | Read::CatalogUnavailable(_) | Read::Stopped(_)) => outcome,
     }
 }
 
@@ -318,11 +324,9 @@ pub fn admit_checked_package_with_catalog(
     match read_checked_package_with_extensions(bytes, evidence, extensions, limits, budget) {
         Read::AdmittedV2(package) => Ok(*package),
         Read::Refused(refusal) => Err(of_reader_refusal(&refusal).naming_identity_in(Some(bytes))),
-        Read::BudgetIncomplete(incomplete) => Err(budget_incomplete_refusal(incomplete)),
-        Read::Exhausted(exhausted) => Err(budget_exhausted_refusal(exhausted, budget)),
         Read::Incomplete(incomplete) => Err(reader_ceiling_refusal(incomplete)),
         Read::CatalogUnavailable(error) => Err(unavailable_catalog_refusal(error)),
-        Read::HostAllocationFailed(failure) => Err(host_allocation_failed(failure)),
+        Read::Stopped(stop) => Err(stopped_refusal(stop)),
     }
 }
 
@@ -400,67 +404,6 @@ fn unavailable_catalog_refusal(
         identity: None,
         reader_failure: Some(Box::new(PackageAdmissionReaderFailure::CatalogUnavailable(
             error,
-        ))),
-    }
-}
-
-#[implements("FR-255-AC-51")]
-/// Preserve the native caller-budget stop and its exact configured setting.
-pub fn budget_incomplete_refusal(
-    incomplete: filament_contract_model::CheckedPackageBudgetIncomplete,
-) -> PackageAdmissionRefusal {
-    let setting = match incomplete.denied.resource {
-        filament_contract_model::PackageReadResource::Work => fsl_foundation::Setting::I2WorkUnits,
-        filament_contract_model::PackageReadResource::ReadStorage => {
-            fsl_foundation::Setting::I2ReadStorageBytes
-        }
-    };
-    PackageAdmissionRefusal {
-        limit: Some(Box::new(fsl_foundation::diagnostic::LimitExceeded::new(
-            setting,
-            incomplete.limit,
-            u128::from(incomplete.consumed),
-        ))),
-        code: Code::StageLimitExceeded,
-        cause: Some(CheckedPackageRefusalCause::InsufficientNextCharge),
-        pointer: incomplete
-            .path
-            .as_ref()
-            .map(|path| path.as_str().to_owned()),
-        identity: None,
-        reader_failure: Some(Box::new(PackageAdmissionReaderFailure::BudgetIncomplete(
-            incomplete,
-        ))),
-    }
-}
-
-#[implements("FR-255-AC-51")]
-/// Preserve a native caller-budget stop whose diagnostic could not be funded.
-pub fn budget_exhausted_refusal(
-    exhausted: filament_contract_model::CheckedPackageReadExhausted,
-    budget: &filament_contract_model::NativeJoinBudget,
-) -> PackageAdmissionRefusal {
-    let (setting, consumed) = match exhausted.denied.resource {
-        filament_contract_model::PackageReadResource::Work => {
-            (fsl_foundation::Setting::I2WorkUnits, budget.consumed().work)
-        }
-        filament_contract_model::PackageReadResource::ReadStorage => (
-            fsl_foundation::Setting::I2ReadStorageBytes,
-            budget.read_storage_consumed(),
-        ),
-    };
-    PackageAdmissionRefusal {
-        limit: Some(Box::new(fsl_foundation::diagnostic::LimitExceeded::new(
-            setting,
-            exhausted.configured_bound,
-            u128::from(consumed).saturating_add(exhausted.denied.amount),
-        ))),
-        code: Code::StageLimitExceeded,
-        cause: Some(CheckedPackageRefusalCause::InsufficientNextCharge),
-        pointer: None,
-        identity: None,
-        reader_failure: Some(Box::new(PackageAdmissionReaderFailure::Exhausted(
-            exhausted,
         ))),
     }
 }
@@ -608,13 +551,8 @@ impl PackageAdmissionRefusal {
     #[must_use]
     #[implements("FR-110-AC-16")]
     pub fn label(&self) -> String {
-        if let Some(PackageAdmissionReaderFailure::HostAllocationFailed(failure)) =
-            self.reader_failure.as_deref()
-        {
-            return format!(
-                "host allocation failed at {:?}, requested {} bytes (consumed {})",
-                failure.stage, failure.requested, failure.consumed
-            );
+        if let Some(PackageAdmissionReaderFailure::Stopped(stop)) = self.reader_failure.as_deref() {
+            return format!("the package read stopped: {stop:?}");
         }
         if let Some(PackageAdmissionReaderFailure::CatalogUnavailable(error)) =
             self.reader_failure.as_deref()
@@ -666,9 +604,6 @@ impl PackageAdmissionRefusal {
         let reader = |refusal: &V2ReadRefusal| match refusal {
             fsl_package_base::V2ReadRefusal::Envelope { refusal, .. } => {
                 Some(of_reader_refusal(refusal))
-            }
-            fsl_package_base::V2ReadRefusal::HostAllocationFailed(failure) => {
-                Some(host_allocation_failed(*failure))
             }
             fsl_package_base::V2ReadRefusal::Fault(_) => None,
             other => Some(Self {
@@ -878,83 +813,4 @@ fn identity_at(bytes: &[u8], pointer: &str) -> Option<String> {
         .as_str()
         .or_else(|| value.get("identity").and_then(serde_json::Value::as_str))
         .map(str::to_owned)
-}
-
-#[cfg(test)]
-mod host_allocation_tests {
-    use super::*;
-    use ix_trace_rs::trace;
-
-    /// A host allocation failure during the strict read says nothing about the
-    /// package: it is the catalogued `resource_exhausted`/`allocation-failed`
-    /// host failure, with its stage and charged size and no package locus.
-    #[trace("FR-096-AC-24")]
-    #[test]
-    fn a_host_allocation_failure_is_an_internal_failure_not_a_package_refusal() {
-        // Supplied native payloads: transport controls, not allocator injection.
-        for (stage, ordinal, form, requested, consumed, stage_name) in [
-            (
-                filament_contract_model::PackageReadStage::Envelope,
-                0,
-                "package_bytes",
-                32,
-                64,
-                "Envelope",
-            ),
-            (
-                filament_contract_model::PackageReadStage::Graph,
-                7,
-                "model_correspondence_node_ref_order",
-                128,
-                512,
-                "Graph",
-            ),
-        ] {
-            let failure = filament_contract_model::CheckedPackageHostAllocationFailed {
-                stage,
-                locus: filament_contract_model::NativeJoinLocus {
-                    source: filament_contract_model::NativeJoinLocusSource::PackageRead(
-                        stage, ordinal,
-                    ),
-                    form,
-                },
-                requested,
-                consumed,
-            };
-            let refusal = host_allocation_failed(failure);
-            assert_eq!(refusal.code, Code::RuntimeInvariant,);
-            assert_eq!(refusal.cause, None);
-            assert_eq!(refusal.pointer, None);
-            assert_eq!(refusal.identity, None);
-            assert_eq!(
-                refusal.reader_failure,
-                Some(Box::new(
-                    PackageAdmissionReaderFailure::HostAllocationFailed(failure)
-                ))
-            );
-            assert!(refusal.label().contains(stage_name));
-            assert!(refusal.label().contains(&format!("{requested} bytes")));
-        }
-    }
-
-    /// FR-255-AC-51: the strict-read storage denial keeps its own setting.
-    #[trace("FR-255-AC-51", "TC-721")]
-    #[test]
-    fn strict_read_storage_denial_names_the_byte_setting() {
-        let refusal =
-            budget_incomplete_refusal(filament_contract_model::CheckedPackageBudgetIncomplete {
-                denied: filament_contract_model::PackageReadDeniedCharge {
-                    resource: filament_contract_model::PackageReadResource::ReadStorage,
-                    amount: 5,
-                },
-                limit: 4,
-                consumed: 9,
-                path: None,
-            });
-        let limit = refusal.limit.expect("the budget denial has a limit");
-        assert_eq!(limit.setting(), fsl_foundation::Setting::I2ReadStorageBytes);
-        assert_eq!(limit.configured_bound(), 4);
-        assert_eq!(limit.actual(), 9);
-        assert_eq!(refusal.code, Code::StageLimitExceeded);
-    }
 }

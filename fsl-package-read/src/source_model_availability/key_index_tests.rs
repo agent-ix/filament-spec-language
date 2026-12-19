@@ -111,15 +111,15 @@ fn source_key_index_retains_canonical_ordinal_membership_and_exact_original_inse
     result.unwrap();
     assert_eq!(complete.consumed().work, prefix.consumed().work + 1);
     assert_eq!(complete.consumed().storage, prefix.consumed().storage + 1);
-    for kind in [NativeJoinChargeKind::Work, NativeJoinChargeKind::Storage] {
+    for kind in [NativeChargeKind::Work, NativeChargeKind::Storage] {
         let required = match kind {
-            NativeJoinChargeKind::Work => complete.consumed().work,
-            NativeJoinChargeKind::Storage => complete.consumed().storage,
+            NativeChargeKind::Work => complete.consumed().work,
+            NativeChargeKind::Storage => complete.consumed().storage,
         };
         for bound in [required, required - 1] {
             let (work, storage) = match kind {
-                NativeJoinChargeKind::Work => (bound, u64::MAX),
-                NativeJoinChargeKind::Storage => (u64::MAX, bound),
+                NativeChargeKind::Work => (bound, u64::MAX),
+                NativeChargeKind::Storage => (u64::MAX, bound),
             };
             let (original, result) = boundary(work, storage, true);
             if bound == required {
@@ -141,7 +141,7 @@ fn source_key_index_retains_canonical_ordinal_membership_and_exact_original_inse
                 assert_eq!(paid.storage, prefix.consumed().storage);
                 assert_eq!(
                     paid.work,
-                    prefix.consumed().work + u64::from(kind == NativeJoinChargeKind::Storage)
+                    prefix.consumed().work + u64::from(kind == NativeChargeKind::Storage)
                 );
                 assert_eq!(paid, original.consumed());
                 assert_eq!(original.first_unpaid(), Some(denied));

@@ -48,7 +48,7 @@ impl Positions<'_, '_> {
                     ))
                 }
             })?;
-        charge(preparation, row, NativeJoinChargeKind::Work, 1)?;
+        charge(preparation, row, NativeChargeKind::Work, 1)?;
         Ok(key.and_then(|key| self.rows.get(&(key as *const CheckedNodeId)).copied()))
     }
 }
@@ -63,7 +63,7 @@ fn edge(
 ) -> Result<(), SourceModelInputReadError> {
     // Do not deduplicate: each repeated reference is an original traversal and
     // retained edge, even when the later fixed-point visit has seen its target.
-    charge(preparation, source, NativeJoinChargeKind::Work, 1)?;
+    charge(preparation, source, NativeChargeKind::Work, 1)?;
     if let Some(target) = positions.find(target, preparation, source)? {
         room(preparation, source, &mut reverse[target])?;
         reverse[target].push(source);
@@ -79,13 +79,13 @@ fn indices<'a, 'package>(
     let mut rows = HashMap::new();
     let mut reverse = Vec::new();
     for row in 0..package.package().resolved_graph().nodes.len() {
-        charge(preparation, row, NativeJoinChargeKind::Work, 1)?;
+        charge(preparation, row, NativeChargeKind::Work, 1)?;
         room(preparation, row, &mut reverse)?;
         reverse.push(Vec::new());
         let Some(key) = package.package().structural_key_at(row) else {
             continue;
         };
-        charge(preparation, row, NativeJoinChargeKind::Storage, 1)?;
+        charge(preparation, row, NativeChargeKind::Storage, 1)?;
         preparation
             .charge(CheckedTraversalCharge::AllocationReservation {
                 bytes: std::mem::size_of::<(*const CheckedNodeId, usize)>(),
@@ -144,7 +144,7 @@ fn unit_edges(
     preparation: &mut InputPreparation<'_>,
 ) -> Result<(), SourceModelInputReadError> {
     for (row, (_, declarations)) in units.iter().enumerate() {
-        charge(preparation, row, NativeJoinChargeKind::Work, 1)?;
+        charge(preparation, row, NativeChargeKind::Work, 1)?;
         let Some(first) = declarations.first() else {
             continue;
         };
@@ -152,7 +152,7 @@ fn unit_edges(
             continue;
         };
         for declaration in declarations.iter().skip(1) {
-            charge(preparation, row, NativeJoinChargeKind::Work, 1)?;
+            charge(preparation, row, NativeChargeKind::Work, 1)?;
             if let Some(other) = positions.find(declaration, preparation, row)? {
                 room(preparation, row, &mut reverse[first_row])?;
                 reverse[first_row].push(other);
@@ -191,10 +191,10 @@ fn affected(
     let mut cursor = 0;
     while cursor < pending.len() {
         let row = pending[cursor];
-        charge(preparation, row, NativeJoinChargeKind::Work, 1)?;
+        charge(preparation, row, NativeChargeKind::Work, 1)?;
         cursor += 1;
         for &dependent in &reverse[row] {
-            charge(preparation, row, NativeJoinChargeKind::Work, 1)?;
+            charge(preparation, row, NativeChargeKind::Work, 1)?;
             if affected[dependent].is_none() {
                 room(preparation, row, &mut pending)?;
                 pending.push(dependent);
@@ -215,7 +215,7 @@ fn task_edge(
     claim: &filament_contract_model::CheckedSchedulabilityClaimRef<'_>,
     declaring: &CheckedNodeId,
 ) -> Result<(), SourceModelInputReadError> {
-    charge(preparation, row, NativeJoinChargeKind::Work, 1)?;
+    charge(preparation, row, NativeChargeKind::Work, 1)?;
     let Some(index) = positions
         .find(declaring, preparation, row)?
         .and_then(|position| affected[position])
@@ -238,7 +238,7 @@ fn task_edge(
             .map_err(|error| SourceModelInputReadError::Preparation(error.into()))?;
         }
     }
-    charge(preparation, row, NativeJoinChargeKind::Storage, 1)?;
+    charge(preparation, row, NativeChargeKind::Storage, 1)?;
     output.task_dependents.entry(key).or_insert(index);
 
     Ok(())
@@ -309,13 +309,13 @@ pub(super) fn read(
         &owned_keys
     };
     for (row, index) in affected.iter().enumerate() {
-        charge(preparation, row, NativeJoinChargeKind::Work, 1)?;
+        charge(preparation, row, NativeChargeKind::Work, 1)?;
         let Some(index) = index else { continue };
         let node = &graph.nodes[row].node_id;
         let key = keys
             .try_key_native(node, preparation)
             .map_err(|error| SourceModelInputReadError::Preparation(error.into()))?;
-        charge(preparation, row, NativeJoinChargeKind::Storage, 1)?;
+        charge(preparation, row, NativeChargeKind::Storage, 1)?;
         for original in output.dependents.keys() {
             for _ in 0..2 {
                 fsl_package_base::wire_id::compare_node_ids_native(original, node, preparation)

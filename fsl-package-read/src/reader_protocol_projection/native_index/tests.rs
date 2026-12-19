@@ -3,7 +3,7 @@
 use super::*;
 use crate::input_preparation::InputPreparationStop;
 use filament_contract_model::{
-    CheckedTraversalBudgetError, NativeJoinBudget, NativeJoinChargeKind,
+    CheckedTraversalBudgetError, NativeJoinBudget, NativeChargeKind,
 };
 use filament_exact::{Cancel, CancelCause};
 use ix_trace_rs::trace;
@@ -153,7 +153,7 @@ fn native_lookup_miss_keeps_original_exact_boundary_and_observing_stop() {
     assert_eq!(bound, required - 1);
     assert_eq!(paid, denied.consumed());
     assert_eq!(denied.first_unpaid(), Some(unpaid));
-    assert_eq!(unpaid.kind, NativeJoinChargeKind::Work);
+    assert_eq!(unpaid.kind, NativeChargeKind::Work);
     assert!(paid.work >= 7);
     assert!(u128::from(paid.work) + unpaid.amount > u128::from(bound));
     let polls = Arc::new(AtomicUsize::new(0));

@@ -317,7 +317,7 @@ fn guard_families_direct_dense_consumer_names_the_guard_and_construct() {
         assert!(failure.to_string().contains("timed guard families"));
         if checked == 0 {
             use filament_contract_model::{
-                CheckedTraversalBudgetError, NativeJoinBudget, NativeJoinChargeKind,
+                CheckedTraversalBudgetError, NativeJoinBudget, NativeChargeKind,
             };
             let mut full = NativeJoinBudget::new(u64::MAX, u64::MAX);
             let crate::BareTimedModelFailure::GuardFamilies(full_guard) =
@@ -339,12 +339,12 @@ fn guard_families_direct_dense_consumer_names_the_guard_and_construct() {
                 (
                     required.work - 1,
                     required.storage,
-                    NativeJoinChargeKind::Work,
+                    NativeChargeKind::Work,
                 ),
                 (
                     required.work,
                     required.storage - 1,
-                    NativeJoinChargeKind::Storage,
+                    NativeChargeKind::Storage,
                 ),
             ] {
                 let mut bounded = NativeJoinBudget::new(work, storage);
@@ -369,12 +369,12 @@ fn guard_families_direct_dense_consumer_names_the_guard_and_construct() {
                     filament_contract_model::NativeJoinLocusSource::Package
                 );
                 let admitted = match kind {
-                    NativeJoinChargeKind::Work => paid.work,
-                    NativeJoinChargeKind::Storage => paid.storage,
+                    NativeChargeKind::Work => paid.work,
+                    NativeChargeKind::Storage => paid.storage,
                 };
                 let (configured, measured) = match kind {
-                    NativeJoinChargeKind::Work => (work, required.work),
-                    NativeJoinChargeKind::Storage => (storage, required.storage),
+                    NativeChargeKind::Work => (work, required.work),
+                    NativeChargeKind::Storage => (storage, required.storage),
                 };
                 assert_eq!(bound, configured);
                 assert_eq!(u128::from(admitted) + denied.amount, u128::from(measured));

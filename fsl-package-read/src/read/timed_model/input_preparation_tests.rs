@@ -123,12 +123,12 @@ fn probability_time_owner_selection_preserves_original_work_and_storage() {
         (
             required.work - 1,
             required.storage,
-            Some(filament_contract_model::NativeJoinChargeKind::Work),
+            Some(crate::native_row::NativeChargeKind::Work),
         ),
         (
             required.work,
             required.storage - 1,
-            Some(filament_contract_model::NativeJoinChargeKind::Storage),
+            Some(crate::native_row::NativeChargeKind::Storage),
         ),
     ] {
         let mut original = NativeJoinBudget::new(work, storage);
@@ -157,14 +157,14 @@ fn probability_time_owner_selection_preserves_original_work_and_storage() {
                     }
                 );
                 let paid_amount = match kind {
-                    filament_contract_model::NativeJoinChargeKind::Work => paid.work,
-                    filament_contract_model::NativeJoinChargeKind::Storage => paid.storage,
+                    crate::native_row::NativeChargeKind::Work => paid.work,
+                    crate::native_row::NativeChargeKind::Storage => paid.storage,
                 };
                 assert_eq!(
                     bound,
                     match kind {
-                        filament_contract_model::NativeJoinChargeKind::Work => work,
-                        filament_contract_model::NativeJoinChargeKind::Storage => storage,
+                        crate::native_row::NativeChargeKind::Work => work,
+                        crate::native_row::NativeChargeKind::Storage => storage,
                     }
                 );
                 assert!(u128::from(paid_amount) + denied.amount > u128::from(bound));
@@ -580,12 +580,12 @@ fn guard_families_projection_preserves_exact_work_storage_and_cancellation() {
         (
             required.work - 1,
             required.storage,
-            filament_contract_model::NativeJoinChargeKind::Work,
+            crate::native_row::NativeChargeKind::Work,
         ),
         (
             required.work,
             required.storage - 1,
-            filament_contract_model::NativeJoinChargeKind::Storage,
+            crate::native_row::NativeChargeKind::Storage,
         ),
     ] {
         let mut bounded = NativeJoinBudget::new(work, storage);
@@ -605,12 +605,12 @@ fn guard_families_projection_preserves_exact_work_storage_and_cancellation() {
         assert_eq!(paid, bounded.consumed());
         assert_eq!(actual_locus, locus());
         let admitted = match kind {
-            filament_contract_model::NativeJoinChargeKind::Work => paid.work,
-            filament_contract_model::NativeJoinChargeKind::Storage => paid.storage,
+            crate::native_row::NativeChargeKind::Work => paid.work,
+            crate::native_row::NativeChargeKind::Storage => paid.storage,
         };
         let (configured, measured) = match kind {
-            filament_contract_model::NativeJoinChargeKind::Work => (work, required.work),
-            filament_contract_model::NativeJoinChargeKind::Storage => (storage, required.storage),
+            crate::native_row::NativeChargeKind::Work => (work, required.work),
+            crate::native_row::NativeChargeKind::Storage => (storage, required.storage),
         };
         assert_eq!(bound, configured);
         assert_eq!(u128::from(admitted) + denied.amount, u128::from(measured));

@@ -3,7 +3,7 @@
 use super::*;
 use crate::input_preparation::InputPreparationStop;
 use filament_contract_model::{
-    CheckedTraversalBudgetError, NativeJoinBudget, NativeJoinChargeKind, SelectedExactIdentities,
+    CheckedTraversalBudgetError, NativeJoinBudget, NativeChargeKind, SelectedExactIdentities,
 };
 use filament_exact::{Cancel, CancelCause};
 use ix_trace_rs::trace;
@@ -137,15 +137,15 @@ fn population_setup_keeps_exact_work_and_storage_boundaries_before_slot_request(
     assert_eq!(entered, 1);
     assert_eq!(complete.consumed().work, prefix.consumed().work + 1);
     assert_eq!(complete.consumed().storage, prefix.consumed().storage + 1);
-    for kind in [NativeJoinChargeKind::Work, NativeJoinChargeKind::Storage] {
+    for kind in [NativeChargeKind::Work, NativeChargeKind::Storage] {
         let required = match kind {
-            NativeJoinChargeKind::Work => complete.consumed().work,
-            NativeJoinChargeKind::Storage => complete.consumed().storage,
+            NativeChargeKind::Work => complete.consumed().work,
+            NativeChargeKind::Storage => complete.consumed().storage,
         };
         for bound in [required, required - 1] {
             let (work, storage) = match kind {
-                NativeJoinChargeKind::Work => (bound, u64::MAX),
-                NativeJoinChargeKind::Storage => (u64::MAX, bound),
+                NativeChargeKind::Work => (bound, u64::MAX),
+                NativeChargeKind::Storage => (u64::MAX, bound),
             };
             let (original, failure, entered) =
                 prepare(&package, work, storage, &cancel, true, None);
@@ -170,8 +170,8 @@ fn population_setup_keeps_exact_work_and_storage_boundaries_before_slot_request(
                 assert_eq!(denied.kind, kind);
                 assert_eq!(denied.amount, 1);
                 match kind {
-                    NativeJoinChargeKind::Work => assert_eq!(paid, prefix.consumed()),
-                    NativeJoinChargeKind::Storage => {
+                    NativeChargeKind::Work => assert_eq!(paid, prefix.consumed()),
+                    NativeChargeKind::Storage => {
                         assert_eq!(paid.work, prefix.consumed().work + 1);
                         assert_eq!(paid.storage, prefix.consumed().storage);
                     }

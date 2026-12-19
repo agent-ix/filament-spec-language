@@ -4,7 +4,7 @@
 use filament_checked::model::operation::OperationTable;
 use filament_checked::model::task::CheckedTaskSets;
 use filament_contract_model::{
-    NativeJoinBudget, NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource,
+    NativeJoinBudget, NativeChargeKind, NativeJoinLocus, NativeJoinLocusSource,
 };
 use fsl_semantics::model::state::StateModel;
 use fsl_semantics::source::{
@@ -63,12 +63,12 @@ fn graph_failure(error: NativeWireGraphError<InputPreparationStop>) -> TaskInput
 #[implements("FR-940-AC-76", "FR-940-AC-67")]
 fn fund(
     context: &mut InputPreparation<'_>,
-    kind: NativeJoinChargeKind,
+    kind: NativeChargeKind,
     amount: u128,
 ) -> Result<(), TaskInputRefusal> {
     match kind {
-        NativeJoinChargeKind::Work => context.work(amount)?,
-        NativeJoinChargeKind::Storage => context.storage(amount, 0)?,
+        NativeChargeKind::Work => context.work(amount)?,
+        NativeChargeKind::Storage => context.storage(amount, 0)?,
     }
     Ok(())
 }
@@ -444,7 +444,7 @@ fn operation_comparison(
 struct TaskFunding<'a, 'b>(&'a mut InputPreparation<'b>);
 impl TaskFunding<'_, '_> {
     #[implements("FR-940-AC-76", "FR-940-AC-67")]
-    fn charge(&mut self, kind: NativeJoinChargeKind, amount: u128) -> Result<(), TaskInputRefusal> {
+    fn charge(&mut self, kind: NativeChargeKind, amount: u128) -> Result<(), TaskInputRefusal> {
         fund(self.0, kind, amount)
     }
     #[implements("FR-940-AC-76", "FR-940-AC-67")]
