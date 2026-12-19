@@ -270,7 +270,7 @@ mod tests {
                     |request| limit.render(request).to_string(),
                 ),
                 super::CompileRefusal::Omitted(nodes) => format!(
-                    "the checked-package/v2 wire would omit {} node(s)",
+                    "the checked-package/v3 wire would omit {} node(s)",
                     nodes.len()
                 ),
                 super::CompileRefusal::Import { refusal, .. } => refusal.to_string(),

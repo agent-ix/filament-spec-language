@@ -2,7 +2,7 @@
 //! FR-940: HP-1 form selection from an already admitted package view.
 
 use filament_contract_model::{
-    CheckedNodeId, CheckedNodeOwner, CheckedPackageV2, CheckedStepRelationBody, RequirementItemRow,
+    CheckedNodeId, CheckedNodeOwner, CheckedPackage as IrCheckedPackage, CheckedStepRelationBody, RequirementItemRow,
 };
 use fsl_foundation::Span;
 
@@ -101,7 +101,7 @@ pub struct ModelRelationRead {
 }
 
 pub(crate) fn model_relation_form(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     claim: &ClaimOccurrence,
 ) -> Result<PackageModelRelationForm, ModelRelationFormRefusal> {
     if claim.occurrence.role != filament_contract_model::CheckedOccurrenceRole::Claim {
@@ -320,7 +320,7 @@ impl crate::BarePackage<'_> {
 
 #[ix_trace_rs::string_edge]
 fn model_reads(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     body: &CheckedStepRelationBody,
 ) -> Option<Vec<ModelRelationRead>> {
     use filament_checked::model::observation::Observation;

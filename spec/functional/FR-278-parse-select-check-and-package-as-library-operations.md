@@ -43,7 +43,7 @@ call shape (ADR-029 OP-1):
   `AdmittedModels`, the dependency input (ADR-015 D-1, FR-099) and the package
   selections (ADR-011 §2.4), and returns `Staged<CheckedPackage>`.
 - `package` emits the checked package (E4). It takes `&CheckedPackage` and
-  returns `Staged<EmittedPackage>`: the `filament.checked-package/v2` bytes with
+  returns `Staged<EmittedPackage>`: the `filament.checked-package/v3` bytes with
   the source provision, keyed by source identity, another party needs to import (I2)
   or replay (E9) the package.
 
@@ -79,7 +79,7 @@ declaration, in declaration order); `StageFailure::Limit` carries them likewise.
   independently of the unit that imports it, so a library's recomputed
   `package_id` does not depend on who imports it.
 - The `package` operation shall emit the `CheckedPackage` as
-  `filament.checked-package/v2` bytes with its source provision.
+  `filament.checked-package/v3` bytes with its source provision.
 - The composition of the four operations over a source shall return the same
   bytes, and for a refused source the same stage and cause code, that FR-027's
   `compile` command writes and reports for that source and inputs.

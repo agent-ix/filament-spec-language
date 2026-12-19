@@ -198,7 +198,7 @@ packages, dependencies, limits, replay_limits)`, with `source` a `SourceIdentity
 display path, `bytes` the source, `packages` the domain package documents
 (the same input, in the same position, as `call_site` takes), `dependencies` a
 `DependencyInput` and `limits` the `StageLimits` a replay request carries and `replay_limits` the `ReplayLimits` (`replay.input_bytes`) as `replay` takes it. It returns a `CompiledPackage` whose
-`bytes()` are the emitted `filament.checked-package/v2` bytes, or a `ReplayRefusal`. It
+`bytes()` are the emitted `filament.checked-package/v3` bytes, or a `ReplayRefusal`. It
 runs the one S1-to-E4 spine run that `replay`'s recompile runs, under the
 stage limits `replay` reads from a request (S1 `text_input_bytes`, S3
 `work_units`), and it refuses as that recompile does. A consumer that builds

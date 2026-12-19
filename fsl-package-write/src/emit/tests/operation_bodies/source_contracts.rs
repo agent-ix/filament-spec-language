@@ -7,7 +7,7 @@ use filament_contract_model::{CheckedBindingNameKind, CheckedLiteralValue, Check
 fn admitted(
     document: &[u8],
     emission: &Emission,
-) -> std::sync::Arc<filament_contract_model::CheckedPackageV2> {
+) -> std::sync::Arc<filament_contract_model::CheckedPackage> {
     let mut evidence = read_evidence(emission);
     evidence
         .insert_domain_package_document(package_identity(document), document)

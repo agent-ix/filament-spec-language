@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FSpec FR-640, FSL FR-740: the checked random parameters, workloads and delays
-//! written as `probabilistic` nodes of the checked-package/v2 graph.
+//! written as `probabilistic` nodes of the checked-package/v3 graph.
 //!
 //! A node's identity is `["probabilistic", form, operand...]` in the unit's
 //! package: the model type's node, the operation and parameter (or the

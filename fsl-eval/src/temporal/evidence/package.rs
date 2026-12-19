@@ -26,7 +26,7 @@ use fsl_package_read::checked_views::{
     TemporalSubjectView, ViewRefusal,
 };
 use filament_contract_model::{
-    CheckedNodeId, CheckedNodeKind, CheckedOccurrence, CheckedPackageV2, CheckedSelection,
+    CheckedNodeId, CheckedNodeKind, CheckedOccurrence, CheckedPackage as IrCheckedPackage, CheckedSelection,
     ExactTypeProjection, ExactTypeProjectionError, NativeJoinBudget, SelectedExactIdentities,
     TemporalBinding,
 };
@@ -88,7 +88,7 @@ impl PackageRows {
     }
 
     /// The rows of a package the I2 reader already admitted.
-    fn of_admitted(package: &CheckedPackageV2) -> Result<Self, PackageMismatch> {
+    fn of_admitted(package: &IrCheckedPackage) -> Result<Self, PackageMismatch> {
         let mut names: Vec<ClauseName> = Vec::new();
         for row in package.temporal_clause_names().unwrap_or_default() {
             if names.iter().any(|held| {
@@ -174,7 +174,7 @@ pub(super) fn clock_time_unit(clock: &filament_contract_model::ClockConfiguratio
 
 /// Whether the package declares a unit named `unit`, whichever route built it.
 #[ix_trace_rs::string_edge]
-fn package_declares_unit(package: &CheckedPackageV2, unit: &str) -> bool {
+fn package_declares_unit(package: &IrCheckedPackage, unit: &str) -> bool {
     package.resolved_graph().nodes.iter().any(|node| {
         // The name filter runs first: `node_kind` searches the graph by id.
         node.declaration.as_ref().is_some_and(|declaration| {
@@ -193,7 +193,7 @@ fn package_declares_unit(package: &CheckedPackageV2, unit: &str) -> bool {
 /// undeclared name counts steps; a declared unit that is no usable linear
 /// time unit is refused, never counted.
 fn collect_time_unit_scales(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     rows: &PackageRows,
     source: Option<&SourceCheck<'_>>,
     bare: Option<&BarePackage<'_>>,
@@ -236,7 +236,7 @@ fn collect_time_unit_scales(
 /// }
 /// ```
 pub struct EvidencePackage<'p> {
-    package: &'p CheckedPackageV2,
+    package: &'p IrCheckedPackage,
     canonical_package_bytes: Option<&'p [u8]>,
     source: Option<SourceCheck<'p>>,
     /// Capture types projected once under the admission entry's native budget.
@@ -405,7 +405,7 @@ impl<'p> EvidencePackage<'p> {
     }
 
     fn with_rows(
-        package: &'p CheckedPackageV2,
+        package: &'p IrCheckedPackage,
         canonical_package_bytes: Option<&'p [u8]>,
         source: Option<SourceCheck<'p>>,
         rows: PackageRows,
@@ -438,7 +438,7 @@ impl<'p> EvidencePackage<'p> {
     }
 
     fn project_captures(
-        package: &CheckedPackageV2,
+        package: &IrCheckedPackage,
         rows: &PackageRows,
         identities: &SelectedExactIdentities,
         budget: &mut NativeJoinBudget,
@@ -474,7 +474,7 @@ impl<'p> EvidencePackage<'p> {
     }
 
     fn assemble(
-        package: &'p CheckedPackageV2,
+        package: &'p IrCheckedPackage,
         canonical_package_bytes: Option<&'p [u8]>,
         source: Option<SourceCheck<'p>>,
         projections: std::borrow::Cow<

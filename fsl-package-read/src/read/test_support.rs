@@ -62,7 +62,7 @@ pub fn fspec_directory() -> Result<tempfile::TempDir, FixtureSupportError> {
 pub fn admitted_fixture(
     fixture: &str,
     envelope: &Value,
-) -> Result<std::sync::Arc<filament_contract_model::CheckedPackageV2>, FixtureSupportError> {
+) -> Result<std::sync::Arc<filament_contract_model::CheckedPackage>, FixtureSupportError> {
     let evidence = fixture_evidence(fixture, envelope)?;
     let name = envelope
         .get("name")
@@ -73,7 +73,7 @@ pub fn admitted_fixture(
 
 /// The grouped witness read from its authored bytes without operand repair.
 pub fn admitted_guard_family_witness(
-) -> Result<std::sync::Arc<filament_contract_model::CheckedPackageV2>, FixtureSupportError> {
+) -> Result<std::sync::Arc<filament_contract_model::CheckedPackage>, FixtureSupportError> {
     let fixture = "fixtures/positive-guard-families.json";
     admitted_fixture_bytes(
         fixture,
@@ -85,7 +85,7 @@ pub fn admitted_guard_family_witness(
 pub fn admitted_fixture_bytes(
     fixture: &str,
     bytes: &[u8],
-) -> Result<std::sync::Arc<filament_contract_model::CheckedPackageV2>, FixtureSupportError> {
+) -> Result<std::sync::Arc<filament_contract_model::CheckedPackage>, FixtureSupportError> {
     let envelope: Value = serde_json::from_slice(bytes).map_err(FixtureSupportError::Json)?;
     let evidence = fixture_evidence(fixture, &envelope)?;
     let name = LibraryName::new(
@@ -96,7 +96,7 @@ pub fn admitted_fixture_bytes(
     .map_err(FixtureSupportError::LibraryName)?;
     let source = RawSourceRef::new("fixture", "guard-families")
         .map_err(FixtureSupportError::SourceIdentity)?;
-    Ok(super::read_checked_package_v2_at(
+    Ok(super::read_checked_package_at(
         bytes,
         name,
         source,
@@ -162,7 +162,7 @@ fn read_wire(
     let mut wire = envelope.clone();
     fsl_package_base::wire_id::write_operand_rows(&mut wire);
     let bytes = serde_json::to_vec(&wire).map_err(FixtureSupportError::Json)?;
-    crate::internal::read::read_checked_package_v2_at(
+    crate::internal::read::read_checked_package_at(
         &bytes,
         LibraryName::new(name).map_err(FixtureSupportError::LibraryName)?,
         RawSourceRef::new("fsl-package-test", "fixture")

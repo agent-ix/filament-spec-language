@@ -78,7 +78,7 @@ fn a_complete_v1_program_compiles_through_the_spine() {
     .unwrap();
     assert_eq!(output.stdout, library.package().bytes());
     let wire: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(wire["contract_version"], "filament.checked-package/v2");
+    assert_eq!(wire["contract_version"], "filament.checked-package/v3");
 }
 
 /// FR-027-AC-2 (TC-105 step 2): compile rejects run-format requests and

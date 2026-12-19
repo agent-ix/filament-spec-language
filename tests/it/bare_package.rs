@@ -3,7 +3,7 @@
 //! package read from its bytes alone, `BarePackage` and
 //! `EvidencePackage::from_package`, against the two routes that hold a source.
 
-use filament_contract_model::CheckedPackageV2;
+use filament_contract_model::CheckedPackage as IrCheckedPackage;
 use fsl_eval::temporal::evidence::{ActivationState, EvidencePackage, Truth};
 use fsl_package::{BarePackage, IdentityFileRefusal, IdentityMember, ReadIdentityRows};
 use ix_trace_rs::trace;
@@ -323,7 +323,7 @@ fn directory(
 ) -> (
     tempfile::TempDir,
     std::collections::BTreeMap<String, Vec<u8>>,
-    Box<CheckedPackageV2>,
+    Box<IrCheckedPackage>,
 ) {
     let holder = tempfile::tempdir().expect("temporary directory");
     let out = holder.path().join("handoff");
@@ -1443,7 +1443,9 @@ fn the_reader_refuses_absent_clock_rows_and_a_missing_profile_row() {
     assert!(format!("{refused:?}").contains("TimedNodeReference"));
 
     let no_profile = forged(&built, |wire| {
-        wire["lock"]["profile_selections"] = json!([]);
+        wire["lock"]["profile_selections"].as_array_mut().unwrap().retain(|row| {
+            row["role"] != "temporal_profile"
+        });
     });
     let refused = built
         .try_read(&no_profile)
@@ -1634,7 +1636,7 @@ fn record_rows(
 /// "Observation admission"): the catalog's own work and entries, which are not
 /// added to the budget afterwards.
 pub(crate) fn catalog_room(
-    package: &filament_contract_model::CheckedPackageV2,
+    package: &filament_contract_model::CheckedPackage,
 ) -> filament_contract_model::NativeJoinCharge {
     let catalog = package
         .selected_model_population_catalog(

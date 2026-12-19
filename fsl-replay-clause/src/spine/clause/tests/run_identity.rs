@@ -9,7 +9,7 @@ use fsl_replay_spine::spine::{
 };
 use serde_json::{json, Value as Json};
 
-/// The report of `request` and the checked-package/v2 document it emitted.
+/// The report of `request` and the checked-package/v3 document it emitted.
 fn run(request: ClauseRunRequest) -> (ClauseRunReport, Option<Json>) {
     let mut wire = None;
     let report = {

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! QSL-2062: what the checker accepts and the emitter writes, the strict package reader
-//! (IR's `read_checked_package`) admits.
+//! (IR's `CheckedPackage::read`) admits.
 //!
 //! The ticket names `fsl-package/tests/emit_admit_agreement.rs`; the spine that takes a
 //! source through S1 to S4 lives in `fsl-replay`, which sits above `fsl-package`, so the
@@ -26,14 +26,15 @@ use std::collections::BTreeMap;
 mod catalog_bound_mutations;
 
 use filament_contract_model::{
-    read_checked_package, CheckedPackageDispatchResult, CheckedPackageEvidence,
-    CheckedPackageReadLimits, CheckedPackageV2,
+    CheckedPackage as IrCheckedPackage, CheckedPackageEvidence, CheckedPackageReadLimits,
+    CheckedPackageReadResult,
 };
 use filament_exact::Cancel;
 use fsl_bench::prop::{self, near_miss, unit};
 use fsl_foundation::SourceIdentity;
 use fsl_replay::spine::{
-    self, DependencyInput, EmittedUnit, FrontEndFailure, PackageEmissionLimits, ParseRequest, SpineLimits,
+    self, DependencyInput, EmittedUnit, FrontEndFailure, PackageEmissionLimits, ParseRequest,
+    SpineLimits,
 };
 use ix_trace_rs::trace;
 use proptest::prelude::*;
@@ -117,7 +118,7 @@ fn admit_with_catalog(
     bytes: &[u8],
     catalog: &fsl_semantics::library::bundle::DefinitionCatalog,
     limits: fsl_package::V2ReadLimits,
-) -> Result<CheckedPackageV2, fsl_package::PackageAdmissionRefusal> {
+) -> Result<IrCheckedPackage, fsl_package::PackageAdmissionRefusal> {
     let evidence = fsl_package::checked_package_evidence(
         &fsl_semantics::model::intake::ModelPackageInput::new(),
         &BTreeMap::new(),
@@ -130,12 +131,12 @@ fn admit_with_catalog(
     fsl_package::admit_checked_package_with_catalog(bytes, &evidence, catalog, limits, &mut budget)
 }
 
-fn read(emitted: &EmittedUnit) -> CheckedPackageDispatchResult {
+fn read(emitted: &EmittedUnit) -> CheckedPackageReadResult {
     let mut evidence = emitted.evidence().clone();
     evidence
         .insert_domain_package_document("example/config-version", CONFIG_MODEL)
         .expect("the selected model is supplied to the strict reader");
-    read_checked_package(
+    filament_contract_model::CheckedPackage::read(
         emitted.package().bytes(),
         CheckedPackageReadLimits::bounded(),
         &evidence,
@@ -167,7 +168,7 @@ fn checker_accepted_units_are_emitted_and_admitted() {
                 TestCaseError::fail(format!("checker or emitter: {error:?}\n{source}"))
             })?;
             match read(&emitted) {
-                CheckedPackageDispatchResult::AdmittedV2(_) => Ok(()),
+                CheckedPackageReadResult::Admitted(_) => Ok(()),
                 other => Err(TestCaseError::fail(format!("reader: {other:?}\n{source}"))),
             }
         },
@@ -192,7 +193,7 @@ fn bounded_channel_payloads_agree() {
                 TestCaseError::fail(format!("checker or emitter: {error:?}\n{source}"))
             })?;
             match read(&emitted) {
-                CheckedPackageDispatchResult::AdmittedV2(_) => Ok(()),
+                CheckedPackageReadResult::Admitted(_) => Ok(()),
                 other => Err(TestCaseError::fail(format!(
                     "strict reader: {other:?}\n{source}"
                 ))),
@@ -220,7 +221,7 @@ fn value_key_fifo_agrees() {
                 TestCaseError::fail(format!("checker or emitter: {error:?}\n{source}"))
             })?;
             match read(&emitted) {
-                CheckedPackageDispatchResult::AdmittedV2(_) => Ok(()),
+                CheckedPackageReadResult::Admitted(_) => Ok(()),
                 other => Err(TestCaseError::fail(format!(
                     "strict reader: {other:?}\n{source}"
                 ))),
@@ -286,7 +287,7 @@ fn whole_model_role_agrees() {
                 TestCaseError::fail(format!("checker or emitter: {error:?}\n{source}"))
             })?;
             match read(&emitted) {
-                CheckedPackageDispatchResult::AdmittedV2(_) => Ok(()),
+                CheckedPackageReadResult::Admitted(_) => Ok(()),
                 other => Err(TestCaseError::fail(format!(
                     "strict reader: {other:?}\n{source}"
                 ))),
@@ -314,12 +315,12 @@ fn shared_form_refusal_codes_agree() {
             let emitted = emit_with_config_model(&source).map_err(|failure| {
                 TestCaseError::fail(format!("fixture package did not emit: {failure:?}"))
             })?;
-            let reader_refusal = match read_checked_package(
+            let reader_refusal = match filament_contract_model::CheckedPackage::read(
                 emitted.package().bytes(),
                 CheckedPackageReadLimits::bounded(),
                 emitted.evidence(),
             ) {
-                CheckedPackageDispatchResult::Refused(refusal) => refusal,
+                CheckedPackageReadResult::Refused(refusal) => refusal,
                 other => return Err(TestCaseError::fail(format!("reader admitted: {other:?}"))),
             };
             prop_assert_eq!(checker_refusal.code(), fsl_foundation::Code::MissingImport);
@@ -334,9 +335,9 @@ fn shared_form_refusal_codes_agree() {
 }
 
 /// The package the strict reader admits from `emitted`'s bytes.
-fn reread(emitted: &EmittedUnit) -> Result<Box<CheckedPackageV2>, TestCaseError> {
+fn reread(emitted: &EmittedUnit) -> Result<Box<IrCheckedPackage>, TestCaseError> {
     match read(emitted) {
-        CheckedPackageDispatchResult::AdmittedV2(package) => Ok(package),
+        CheckedPackageReadResult::Admitted(package) => Ok(package),
         other => Err(TestCaseError::fail(format!("reader: {other:?}"))),
     }
 }
@@ -421,18 +422,21 @@ fn floor_division_law_pair_mutations_follow_reader_admission_rules() {
     let bytes = serde_json::to_vec(&paired).expect("serialize paired mutation");
     let evidence = catalog_free_evidence(emitted.package().bytes());
     assert!(matches!(
-        read_checked_package(
+        filament_contract_model::CheckedPackage::read(
             emitted.package().bytes(),
             CheckedPackageReadLimits::bounded(),
             &evidence,
         ),
-        CheckedPackageDispatchResult::AdmittedV2(_)
+        CheckedPackageReadResult::Admitted(_)
     ));
-    let admitted =
-        match read_checked_package(&bytes, CheckedPackageReadLimits::bounded(), &evidence) {
-            CheckedPackageDispatchResult::AdmittedV2(package) => package,
-            other => panic!("strict reader refused paired law mutation: {other:?}"),
-        };
+    let admitted = match filament_contract_model::CheckedPackage::read(
+        &bytes,
+        CheckedPackageReadLimits::bounded(),
+        &evidence,
+    ) {
+        CheckedPackageReadResult::Admitted(package) => package,
+        other => panic!("strict reader refused paired law mutation: {other:?}"),
+    };
     let retained = admitted
         .lock()
         .definition_selections
@@ -456,12 +460,12 @@ fn floor_division_law_pair_mutations_follow_reader_admission_rules() {
         "the unlisted law is paired in the lock and operation"
     );
     let unlisted_bytes = serde_json::to_vec(&unlisted_pair).expect("serialize unlisted pair");
-    let refusal = match read_checked_package(
+    let refusal = match filament_contract_model::CheckedPackage::read(
         &unlisted_bytes,
         CheckedPackageReadLimits::bounded(),
         emitted.evidence(),
     ) {
-        CheckedPackageDispatchResult::Refused(refusal) => refusal,
+        CheckedPackageReadResult::Refused(refusal) => refusal,
         other => panic!("catalog-bound reader admitted unlisted law: {other:?}"),
     };
     assert_eq!(
@@ -501,9 +505,12 @@ fn floor_division_law_pair_mutations_follow_reader_admission_rules() {
         .expect("floor law row");
     row["identity"] = alternate_identity.into();
     let bytes = serde_json::to_vec(&lock_only).expect("serialize lock-only mutation");
-    let refusal = match read_checked_package(&bytes, CheckedPackageReadLimits::bounded(), &evidence)
-    {
-        CheckedPackageDispatchResult::Refused(refusal) => refusal,
+    let refusal = match filament_contract_model::CheckedPackage::read(
+        &bytes,
+        CheckedPackageReadLimits::bounded(),
+        &evidence,
+    ) {
+        CheckedPackageReadResult::Refused(refusal) => refusal,
         other => panic!("strict reader admitted lock-only mutation: {other:?}"),
     };
     assert_eq!(
@@ -742,12 +749,12 @@ fn corrupted_package_is_refused() {
     for at in (0..bytes.len()).step_by((bytes.len() / 64).max(1)) {
         let mut corrupt = bytes.clone();
         corrupt[at] = corrupt[at].wrapping_add(1);
-        match read_checked_package(
+        match filament_contract_model::CheckedPackage::read(
             &corrupt,
             CheckedPackageReadLimits::bounded(),
             emitted.evidence(),
         ) {
-            CheckedPackageDispatchResult::AdmittedV2(package) => {
+            CheckedPackageReadResult::Admitted(package) => {
                 if format!("{package:?}") == original {
                     same += 1;
                     eprintln!(
@@ -786,19 +793,19 @@ fn corrupted_package_is_refused() {
     // emitter verifies regions (FSpec FR-203). The admitted package does retain the changed
     // end, so `Debug` equality hides it: the retained ends are compared here. Positions are
     // located by content, not by offset.
-    let ends_of = |package: &CheckedPackageV2| -> Vec<u64> {
+    let ends_of = |package: &IrCheckedPackage| -> Vec<u64> {
         package
             .source_map()
             .iter()
             .flat_map(|entry| entry.regions.iter().map(|region| region.end))
             .collect()
     };
-    let original_ends = match read_checked_package(
+    let original_ends = match filament_contract_model::CheckedPackage::read(
         &bytes,
         CheckedPackageReadLimits::bounded(),
         emitted.evidence(),
     ) {
-        CheckedPackageDispatchResult::AdmittedV2(package) => ends_of(&package),
+        CheckedPackageReadResult::Admitted(package) => ends_of(&package),
         _ => panic!("the emitted package is admitted"),
     };
     let text = String::from_utf8_lossy(&bytes).into_owned();
@@ -820,11 +827,13 @@ fn corrupted_package_is_refused() {
         } else {
             corrupt[digit] + 1
         };
-        if let CheckedPackageDispatchResult::AdmittedV2(package) = read_checked_package(
-            &corrupt,
-            CheckedPackageReadLimits::bounded(),
-            emitted.evidence(),
-        ) {
+        if let CheckedPackageReadResult::Admitted(package) =
+            filament_contract_model::CheckedPackage::read(
+                &corrupt,
+                CheckedPackageReadLimits::bounded(),
+                emitted.evidence(),
+            )
+        {
             assert_ne!(
                 ends_of(&package),
                 original_ends,
@@ -866,12 +875,12 @@ fn corrupted_package_is_refused() {
     row["authority"] = expected_authority.into();
     row["identity"] = expected_identity.into();
     let altered = serde_json::to_vec(&altered).expect("serialize altered package");
-    let admitted = match read_checked_package(
+    let admitted = match filament_contract_model::CheckedPackage::read(
         &altered,
         CheckedPackageReadLimits::bounded(),
         emitted.evidence(),
     ) {
-        CheckedPackageDispatchResult::AdmittedV2(package) => package,
+        CheckedPackageReadResult::Admitted(package) => package,
         other => panic!("catalog-free reader refuses altered definition row: {other:?}"),
     };
     let retained = admitted
@@ -883,11 +892,11 @@ fn corrupted_package_is_refused() {
     assert_eq!(retained.identity.as_ref(), expected_identity);
     // Truncation is always refused.
     assert!(!matches!(
-        read_checked_package(
+        filament_contract_model::CheckedPackage::read(
             &bytes[..bytes.len() / 2],
             CheckedPackageReadLimits::bounded(),
             emitted.evidence()
         ),
-        CheckedPackageDispatchResult::AdmittedV2(_)
+        CheckedPackageReadResult::Admitted(_)
     ));
 }

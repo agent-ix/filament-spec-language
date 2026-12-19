@@ -11,7 +11,7 @@
 use filament_contract_model::{
     CheckedFieldScope, CheckedFrameModification, CheckedNodeId, CheckedNodeOwner,
     CheckedOperationEffect, CheckedOperationEffectOrigin, CheckedOperationEffectProvenance,
-    CheckedPackageV2, CheckedScopedDeletion,
+    CheckedPackage as IrCheckedPackage, CheckedScopedDeletion,
 };
 use filament_semantic_value::checking::CheckMode;
 
@@ -31,7 +31,7 @@ type Row = (
 /// operations.
 struct Emitted {
     wire: Value,
-    admitted: CheckedPackageV2,
+    admitted: IrCheckedPackage,
     evidence: CheckedPackageEvidence,
 }
 
@@ -64,12 +64,12 @@ fn admit(emission: &Emission, document: &[u8]) -> Emitted {
     evidence
         .insert_domain_package_document(package_identity(document), document)
         .expect("the selected document is retained as evidence");
-    let admitted = match filament_contract_model::read_checked_package(
+    let admitted = match filament_contract_model::CheckedPackage::read(
         emission.package().bytes(),
         filament_contract_model::CheckedPackageReadLimits::bounded(),
         &evidence,
     ) {
-        filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(admitted) => admitted,
+        filament_contract_model::CheckedPackageReadResult::Admitted(admitted) => admitted,
         other => panic!("IR admits the emitted package: {other:?}"),
     };
     Emitted {
@@ -98,10 +98,12 @@ fn emitted_model_aliases_use_the_original_producer_allowance_and_cancel() {
     }
     impl EmitProbe for Probe<'_> {
         fn event(&mut self, event: EmitProbeEvent<'_>) {
-            if self.cancel_at_aliases && matches!(
-                event,
-                EmitProbeEvent::PhaseStarted(S4Phase::RetainedEmissionAssembly)
-            ) {
+            if self.cancel_at_aliases
+                && matches!(
+                    event,
+                    EmitProbeEvent::PhaseStarted(S4Phase::RetainedEmissionAssembly)
+                )
+            {
                 self.cancel.cancel(filament_exact::CancelCause::Requested);
             }
         }
@@ -113,18 +115,37 @@ fn emitted_model_aliases_use_the_original_producer_allowance_and_cancel() {
         let cancel = filament_exact::Cancel::new();
         let mut owner = crate::UseEmissionBudget::new(limits, &cancel);
         let declarations = assemble_with_models(unit("").as_bytes(), &packages).unwrap();
-        let graph = owner.check_source(
-            declarations, CheckMode::Linked, CheckingLimits::default(),
-            &fsl_semantics::check::test_support::ZeroRewardEvaluator, false,
-        ).unwrap_or_else(|refusal| panic!("{refusal:?}"));
+        let graph = owner
+            .check_source(
+                declarations,
+                CheckMode::Linked,
+                CheckingLimits::default(),
+                &fsl_semantics::check::test_support::ZeroRewardEvaluator,
+                false,
+            )
+            .unwrap_or_else(|refusal| panic!("{refusal:?}"));
         let checked = crate::link_prepared(graph, owner).unwrap();
         let mut owner = crate::UseEmissionBudget::from_shared(Arc::clone(
             crate::test_support::source_use_owner_for_test(&checked).expect("original owner"),
         ));
-        let mut probe = Probe { cancel: &cancel, cancel_at_aliases };
+        let mut probe = Probe {
+            cancel: &cancel,
+            cancel_at_aliases,
+        };
         let result = emit_package_nodes(
-            &checked, |location| checked.checker_record().region(location), |_| None,
-            &cancel, &ir_decodes, &[], limits, false, None, &mut probe, Some(&mut owner),
+            &checked,
+            |location| checked.checker_record().region(location),
+            |_| None,
+            &cancel,
+            EmitPackagePlan {
+                decodes: &ir_decodes,
+                temporal_selections: &[],
+                limits,
+            },
+            false,
+            None,
+            &mut probe,
+            Some(&mut owner),
         );
         (result, owner.consumed())
     };
@@ -152,8 +173,12 @@ fn emitted_model_aliases_use_the_original_producer_allowance_and_cancel() {
         assert_eq!(limit.configured_bound(), want - 1);
         assert_eq!(limit.actual(), u128::from(want));
     }
-    assert!(matches!(run(exact, true).0,
-        Err(EmitRefusal::Cancelled { cause: filament_exact::CancelCause::Requested })));
+    assert!(matches!(
+        run(exact, true).0,
+        Err(EmitRefusal::Cancelled {
+            cause: filament_exact::CancelCause::Requested
+        })
+    ));
 }
 
 impl Emitted {
@@ -694,7 +719,7 @@ fn each_node_an_effect_names_omits_the_whole_member_when_the_package_lacks_it() 
 
 /// The wire of `package` re-encoded by IR's typed writer with every sidecar it
 /// carries except `operation_effects`.
-fn wire_without_member(package: &CheckedPackageV2) -> Value {
+fn wire_without_member(package: &IrCheckedPackage) -> Value {
     let correlation = match package.protocol_correlation_provenance() {
         filament_contract_model::ProtocolCorrelationProvenance::Unavailable(_) => None,
         filament_contract_model::ProtocolCorrelationProvenance::Complete(table) => Some(
@@ -748,7 +773,7 @@ fn wire_without_member(package: &CheckedPackageV2) -> Value {
         .type_invariant_forms_with_budget(&mut funded)
         .expect("an unbounded ledger funds the table read")
         .map(|forms| forms.into_iter().map(|form| form.row.clone()).collect());
-    let bytes = filament_contract_model::encode_checked_package_v2_with_type_invariant_forms(
+    let bytes = filament_contract_model::encode_checked_package_with_type_invariant_forms(
         package.name(),
         package.lock(),
         &graph,
@@ -856,9 +881,11 @@ fn omitted_root_metadata_uses_one_exact_original_allowance_and_cancellation() {
             |location| package.checker_record().region(location),
             |_| None,
             cancel,
-            &decodes,
-            &[],
-            limits,
+            EmitPackagePlan {
+                decodes: &decodes,
+                temporal_selections: &[],
+                limits,
+            },
             false,
             None,
             probe,

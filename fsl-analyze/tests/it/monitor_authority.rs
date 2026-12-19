@@ -36,13 +36,13 @@ fn native_budget(root: &PlanRoot) -> filament_contract_model::NativeJoinBudget {
 fn strict_read_storage(root: &PlanRoot) -> u64 {
     let mut budget = filament_contract_model::NativeJoinBudget::new(u64::MAX, u64::MAX)
         .with_read_storage_limit(u64::MAX);
-    match filament_contract_model::read_checked_package_with_budget(
+    match filament_contract_model::CheckedPackage::read_with_budget(
         root.emission().package().bytes(),
         LIMITS,
         root.emission().evidence(),
         &mut budget,
     ) {
-        filament_contract_model::CheckedPackageBudgetedDispatchResult::AdmittedV2(_) => {
+        filament_contract_model::CheckedPackageBudgetedReadResult::Admitted(_) => {
             budget.read_storage_consumed()
         }
         other => panic!("the fixture's own emission reads strictly: {other:?}"),
@@ -209,12 +209,12 @@ fn genuine_tick_authority_retains_complete_original_values_and_same_emission() {
     );
     let binding = context.admission_binding();
     assert!(context.admitted_package().clone().retains(&binding));
-    let independent = match filament_contract_model::read_checked_package(
+    let independent = match filament_contract_model::CheckedPackage::read(
         context.root().emission().package().bytes(),
         LIMITS,
         context.root().emission().evidence(),
     ) {
-        filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(package) => package,
+        filament_contract_model::CheckedPackageReadResult::Admitted(package) => package,
         other => panic!("retained evidence strict read: {other:?}"),
     };
     assert!(
@@ -930,12 +930,12 @@ fn final_emission_retains_actual_read_evidence_without_fixture_reinjection() {
         .unwrap(),
     ];
     for root in roots {
-        match filament_contract_model::read_checked_package(
+        match filament_contract_model::CheckedPackage::read(
             root.emission().package().bytes(),
             LIMITS,
             root.emission().evidence(),
         ) {
-            filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(package) => {
+            filament_contract_model::CheckedPackageReadResult::Admitted(package) => {
                 assert_eq!(package.monitor_plans().len(), 1)
             }
             other => {

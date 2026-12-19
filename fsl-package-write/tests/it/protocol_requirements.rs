@@ -2,8 +2,8 @@
 //! Producer conformance and strict admission of authored temporal requirements.
 
 use filament_contract_model::{
-    read_checked_package, CheckedPackageDispatchResult, CheckedPackageReadLimits,
-    CheckedPackageRefusalCause as Cause, CheckedPackageRefusalCode as Code,
+    CheckedPackageReadLimits, CheckedPackageReadResult, CheckedPackageRefusalCause as Cause,
+    CheckedPackageRefusalCode as Code,
 };
 use filament_exact::Cancel;
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
@@ -116,20 +116,20 @@ fn checked(name: &str, order: [usize; 3]) -> CheckedPackage {
     CheckedPackage::link(graph)
 }
 
-fn read(emission: &Emission, bytes: &[u8]) -> CheckedPackageDispatchResult {
+fn read(emission: &Emission, bytes: &[u8]) -> CheckedPackageReadResult {
     let mut evidence = emission.evidence().clone();
     evidence
         .insert_domain_package_document("acme/orders", MODEL)
         .unwrap();
-    read_checked_package(bytes, CheckedPackageReadLimits::bounded(), &evidence)
+    filament_contract_model::CheckedPackage::read(
+        bytes,
+        CheckedPackageReadLimits::bounded(),
+        &evidence,
+    )
 }
 
 #[test]
-#[trace(
-    "FR-218-AC-38",
-    "FSpec-FR-464-AC-29",
-    "FSpec-FR-464-AC-30"
-)]
+#[trace("FR-218-AC-38", "FSpec-FR-464-AC-29", "FSpec-FR-464-AC-30")]
 fn sibling_requirements_preserve_occurrences_and_both_positions() {
     let forward = checked("temporal-requirements", [0, 1, 2]);
     let reverse = checked("temporal-requirements", [2, 1, 0]);
@@ -141,7 +141,7 @@ fn sibling_requirements_preserve_occurrences_and_both_positions() {
     let bytes = forward.package().bytes();
     assert_eq!(bytes, reverse.package().bytes());
     let admitted = match read(&forward, bytes) {
-        CheckedPackageDispatchResult::AdmittedV2(package) => package,
+        CheckedPackageReadResult::Admitted(package) => package,
         other => panic!("the producer's full package must admit: {other:?}"),
     };
     let bindings = admitted
@@ -207,12 +207,12 @@ fn sibling_requirements_preserve_occurrences_and_both_positions() {
     let foreign_wire: Value = serde_json::from_slice(foreign.package().bytes()).unwrap();
     assert!(matches!(
         read(&foreign, foreign.package().bytes()),
-        CheckedPackageDispatchResult::AdmittedV2(_)
+        CheckedPackageReadResult::Admitted(_)
     ));
     let mut legacy = wire.clone();
     legacy.as_object_mut().unwrap().remove(CARRIER);
     match read(&forward, &serde_json::to_vec(&legacy).unwrap()) {
-        CheckedPackageDispatchResult::AdmittedV2(legacy) => {
+        CheckedPackageReadResult::Admitted(legacy) => {
             assert_eq!(
                 legacy.protocol_requirement_occurrences().err(),
                 Some(filament_contract_model::UnavailableProtocolRequirementProvenance)
@@ -296,7 +296,7 @@ fn sibling_requirements_preserve_occurrences_and_both_positions() {
         };
         let path = format!("/{CARRIER}/{index}/{pointer_member}");
         match read(&forward, &serde_json::to_vec(&edited).unwrap()) {
-            CheckedPackageDispatchResult::Refused(refusal) => {
+            CheckedPackageReadResult::Refused(refusal) => {
                 assert_eq!(refusal.code, code, "{path}: {refusal:?}");
                 assert_eq!(refusal.cause, Some(cause), "{path}: {refusal:?}");
                 assert_eq!(refusal.loci[0].path.as_ref().unwrap().as_str(), path);
@@ -316,7 +316,7 @@ fn sibling_requirements_preserve_occurrences_and_both_positions() {
         (duplicate, conflict, format!("/{CARRIER}/1")),
     ] {
         match read(&forward, &serde_json::to_vec(&wire).unwrap()) {
-            CheckedPackageDispatchResult::Refused(refusal) => {
+            CheckedPackageReadResult::Refused(refusal) => {
                 assert_eq!(refusal.code, Code::InvalidPackage, "{refusal:?}");
                 assert_eq!(refusal.cause, Some(cause), "{refusal:?}");
                 assert_eq!(refusal.loci[0].path.as_ref().unwrap().as_str(), path);

@@ -6,7 +6,7 @@ use std::cmp::Ordering;
 
 use filament_contract_model::{
     CheckedLiteralRead, CheckedLiteralReadError, CheckedNodeComparisonError, CheckedNodeId,
-    CheckedNodeKind, CheckedPackageV2, CheckedTerm, NativeJoinChargeKind, NativeJoinLocus,
+    CheckedNodeKind, CheckedPackage as IrCheckedPackage, CheckedTerm, NativeJoinChargeKind, NativeJoinLocus,
     NativeJoinLocusSource,
 };
 use filament_exact::{EffectiveId, NodeKey, UnitId, ValueType};
@@ -24,7 +24,7 @@ pub(crate) trait NativeTypeProvision {
     #[implements("FR-940-AC-67", "FR-940-AC-77")]
     fn node<'p>(
         &self,
-        package: &'p CheckedPackageV2,
+        package: &'p IrCheckedPackage,
         id: &CheckedNodeId,
     ) -> Result<Option<&'p filament_contract_model::CheckedSemanticNodeV2>, TypeError> {
         for node in &package.resolved_graph().nodes {
@@ -56,7 +56,7 @@ pub(crate) trait NativeTypeProvision {
     ) -> Result<Option<CheckedLiteralRead<'a>>, TypeError>;
     fn kind(
         &self,
-        package: &CheckedPackageV2,
+        package: &IrCheckedPackage,
         id: &CheckedNodeId,
     ) -> Result<Option<CheckedNodeKind>, TypeError>;
     fn copy_type(&self, value: &ValueType) -> Result<ValueType, TypeError>;
@@ -587,7 +587,7 @@ impl NativeTypeProvision for NativeTypePreparation<'_> {
     #[implements("FR-940-AC-67", "FR-940-AC-77")]
     fn kind(
         &self,
-        package: &CheckedPackageV2,
+        package: &IrCheckedPackage,
         id: &CheckedNodeId,
     ) -> Result<Option<CheckedNodeKind>, TypeError> {
         self.apply(|input| {

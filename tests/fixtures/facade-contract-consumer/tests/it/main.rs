@@ -141,12 +141,12 @@ mod code_generation {
         let verdict = |bytes: &[u8]| {
             let evidence = evidence_for(bytes, None);
             matches!(
-                filament_contract_model::read_checked_package(
+                filament_contract_model::CheckedPackage::read(
                     bytes,
                     filament_contract_model::CheckedPackageReadLimits::bounded(),
                     &evidence,
                 ),
-                filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(_)
+                filament_contract_model::CheckedPackageReadResult::Admitted(_)
             )
         };
         assert_eq!(graph(&before), graph(&after));
@@ -280,12 +280,12 @@ function f using v(x: Integer): Integer pure { x }\n";
         )
         .expect("compile checked schedulability input and function");
         let evidence = evidence_for(&site.package, None);
-        let checked = match filament_contract_model::read_checked_package(
+        let checked = match filament_contract_model::CheckedPackage::read(
             &site.package,
             filament_contract_model::CheckedPackageReadLimits::bounded(),
             &evidence,
         ) {
-            filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(package) => package,
+            filament_contract_model::CheckedPackageReadResult::Admitted(package) => package,
             other => panic!("strict reader refused schedulability input: {other:?}"),
         };
         let roots = fsl_package::schedulability_roots(&checked).expect("schedulability roots");
@@ -476,10 +476,7 @@ mod ir {
     #[test]
     #[trace("TC-2575", "FR-911-AC-2")]
     fn cf_ir_01_01_strict_v2_reader_admits_emitted_package() {
-        assert_eq!(
-            fsl_package::CHECKED_PACKAGE_V2,
-            "filament.checked-package/v2"
-        );
+        assert_eq!(fsl_package::CHECKED_PACKAGE, "filament.checked-package/v3");
         let source = fsl_replay::SourceIdentity::new("consumer", "strict-reader");
         let emitted = fsl_replay::compile_package(fsl_replay::CompileRequest::new(
             fsl_replay::CompileUnit {
@@ -495,14 +492,14 @@ mod ir {
         ))
         .expect("unit compiles");
         let evidence = evidence_for(emitted.package().bytes(), None);
-        let result = filament_contract_model::read_checked_package(
+        let result = filament_contract_model::CheckedPackage::read(
             emitted.package().bytes(),
             filament_contract_model::CheckedPackageReadLimits::bounded(),
             &evidence,
         );
         assert!(matches!(
             result,
-            filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(_)
+            filament_contract_model::CheckedPackageReadResult::Admitted(_)
         ));
     }
 
@@ -529,12 +526,12 @@ schedulable CtlFp on Ctl under fixed_priority;\n";
         ))
         .expect("schedulability unit compiles");
         let evidence = evidence_for(emitted.package().bytes(), None);
-        let package = match filament_contract_model::read_checked_package(
+        let package = match filament_contract_model::CheckedPackage::read(
             emitted.package().bytes(),
             filament_contract_model::CheckedPackageReadLimits::bounded(),
             &evidence,
         ) {
-            filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(package) => *package,
+            filament_contract_model::CheckedPackageReadResult::Admitted(package) => *package,
             other => panic!("strict reader refused schedulability package: {other:?}"),
         };
         let roots = fsl_package::schedulability_roots(&package).expect("schedulability roots");
@@ -568,12 +565,12 @@ schedulable CtlFp on Ctl under fixed_priority;\n";
         ))
         .expect("schedulability unit compiles");
         let evidence = evidence_for(emitted.package().bytes(), None);
-        let package = match filament_contract_model::read_checked_package(
+        let package = match filament_contract_model::CheckedPackage::read(
             emitted.package().bytes(),
             filament_contract_model::CheckedPackageReadLimits::bounded(),
             &evidence,
         ) {
-            filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(package) => *package,
+            filament_contract_model::CheckedPackageReadResult::Admitted(package) => *package,
             other => panic!("strict reader refused schedulability package: {other:?}"),
         };
         let roots = fsl_package::schedulability_roots(&package).expect("schedulability roots");

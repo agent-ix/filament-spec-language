@@ -38,7 +38,7 @@ The unit list of one package (FR-480).
 
 ## Outputs
 
-A checked package and its `filament.checked-package/v2` bytes, or the
+A checked package and its `filament.checked-package/v3` bytes, or the
 `missing_declaration`/`empty-package` refusal from check.
 
 ## Behavior

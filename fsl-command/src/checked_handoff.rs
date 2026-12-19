@@ -9,10 +9,10 @@
 //! never from the emitted bytes; the one join to the emitted bytes is the wire
 //! id of each node the checked unit names. [`CheckedHandoffSelection::check`] compares an
 //! admitted package with it through the borrowed
-//! [`filament_contract_model::CheckedPackageV2`] surface, so a consumer parses
+//! [`filament_contract_model::CheckedPackage`] surface, so a consumer parses
 //! and compares with no copy of the format. The corpus edits package bytes
 //! only to mutate them; every verdict on a package comes from
-//! `read_checked_package` and [`CheckedHandoffSelection::check`].
+//! `CheckedPackage::read` and [`CheckedHandoffSelection::check`].
 
 //! # A downstream consumer
 //!
@@ -49,8 +49,8 @@ use std::path::Path;
 use std::sync::Arc;
 
 use filament_contract_model::{
-    read_checked_package, CheckedPackageDispatchResult, CheckedPackageEvidence,
-    CheckedPackageReadLimits, CheckedPackageRefusal, CheckedPackageV2,
+    CheckedPackage as IrCheckedPackage, CheckedPackageEvidence, CheckedPackageReadLimits,
+    CheckedPackageReadResult, CheckedPackageRefusal,
 };
 use ix_trace_rs::implements;
 
@@ -96,7 +96,7 @@ fn json_file(value: &impl serde::Serialize, what: &'static str) -> Result<Vec<u8
 
 struct DependencyArtifact {
     emission: fsl_package_base::Emission,
-    package: Arc<CheckedPackageV2>,
+    package: Arc<IrCheckedPackage>,
 }
 
 /// Which adverse corpus the writer adds (FR-518).
@@ -349,13 +349,13 @@ pub trait Environment {
         bytes: &[u8],
         limits: CheckedPackageReadLimits,
         evidence: &CheckedPackageEvidence,
-    ) -> CheckedPackageDispatchResult;
+    ) -> CheckedPackageReadResult;
 
     /// Compare an admitted package with the sidecar.
     fn check(
         &self,
         selection: &CheckedHandoffSelection,
-        package: &CheckedPackageV2,
+        package: &IrCheckedPackage,
     ) -> Result<(), SelectionRefusal>;
 
     /// Write `contents` to a new file at `path`; the `index`th write of one
@@ -373,14 +373,14 @@ impl Environment for RealEnvironment {
         bytes: &[u8],
         limits: CheckedPackageReadLimits,
         evidence: &CheckedPackageEvidence,
-    ) -> CheckedPackageDispatchResult {
-        read_checked_package(bytes, limits, evidence)
+    ) -> CheckedPackageReadResult {
+        filament_contract_model::CheckedPackage::read(bytes, limits, evidence)
     }
 
     fn check(
         &self,
         selection: &CheckedHandoffSelection,
-        package: &CheckedPackageV2,
+        package: &IrCheckedPackage,
     ) -> Result<(), SelectionRefusal> {
         selection.check(package)
     }
@@ -556,19 +556,17 @@ fn write_compiled(
 }
 
 /// The admitted package of a read, or the reader's refusal.
-pub(super) fn admit(read: CheckedPackageDispatchResult) -> Result<Box<CheckedPackageV2>, Error> {
+pub(super) fn admit(read: CheckedPackageReadResult) -> Result<Box<IrCheckedPackage>, Error> {
     match read {
-        CheckedPackageDispatchResult::AdmittedV2(package) => Ok(package),
-        CheckedPackageDispatchResult::Refused(refusal) => {
-            Err(Error::ReaderRefused(Box::new(refusal)))
-        }
-        CheckedPackageDispatchResult::Incomplete(incomplete) => Err(Error::ReaderIncomplete(
+        CheckedPackageReadResult::Admitted(package) => Ok(package),
+        CheckedPackageReadResult::Refused(refusal) => Err(Error::ReaderRefused(Box::new(refusal))),
+        CheckedPackageReadResult::Incomplete(incomplete) => Err(Error::ReaderIncomplete(
             fsl_package::refusal_text::checked_package_incomplete_text(&incomplete),
         )),
-        CheckedPackageDispatchResult::CatalogUnavailable(unavailable) => {
+        CheckedPackageReadResult::CatalogUnavailable(unavailable) => {
             Err(Error::ReaderCatalogUnavailable(unavailable.to_string()))
         }
-        CheckedPackageDispatchResult::HostAllocationFailed(failure) => {
+        CheckedPackageReadResult::HostAllocationFailed(failure) => {
             Err(Error::ReaderHostAllocationFailed(failure))
         }
     }
@@ -582,7 +580,7 @@ pub(super) fn admit(read: CheckedPackageDispatchResult) -> Result<Box<CheckedPac
 #[derive(Debug)]
 pub struct CompiledHandoff {
     compiled: EmittedPackageInputs,
-    admitted: Box<CheckedPackageV2>,
+    admitted: Box<IrCheckedPackage>,
     sources: fsl_analyze::analyze::SourceProvision,
 }
 
@@ -593,7 +591,7 @@ impl CompiledHandoff {
     }
 
     /// The package Contract IR's reader admits from `checked-package.json`.
-    pub fn admitted(&self) -> &CheckedPackageV2 {
+    pub fn admitted(&self) -> &IrCheckedPackage {
         &self.admitted
     }
 
@@ -647,7 +645,11 @@ pub fn compile(directory: &Path) -> Result<CompiledHandoff, Error> {
         });
     }
     let evidence = read_evidence(&compiled)?;
-    let admitted = admit(read_checked_package(&bytes, READ_LIMITS, &evidence))?;
+    let admitted = admit(filament_contract_model::CheckedPackage::read(
+        &bytes,
+        READ_LIMITS,
+        &evidence,
+    ))?;
     selection
         .check(&admitted)
         .map_err(Error::SelectionMismatch)?;
@@ -690,7 +692,7 @@ pub fn compile(directory: &Path) -> Result<CompiledHandoff, Error> {
 /// callers that need them.
 #[ix_trace_rs::implements("NFR-141-AC-10")]
 #[implements("FR-665-AC-2", "FR-665-AC-6", "FR-665-AC-7")]
-pub fn verify(directory: &Path) -> Result<Box<CheckedPackageV2>, Error> {
+pub fn verify(directory: &Path) -> Result<Box<IrCheckedPackage>, Error> {
     let parser = fsl_cst::ParserContext::new();
     let _ = std::fs::read_dir(directory).map_err(|source| Error::Read {
         path: directory.display().to_string(),
@@ -718,8 +720,8 @@ pub fn verify(directory: &Path) -> Result<Box<CheckedPackageV2>, Error> {
 fn read_catalog_bound(
     bytes: &[u8],
     evidence: &CheckedPackageEvidence,
-) -> Result<Box<CheckedPackageV2>, Error> {
-    use filament_contract_model::CheckedPackageBudgetedDispatchResult as Read;
+) -> Result<Box<IrCheckedPackage>, Error> {
+    use filament_contract_model::CheckedPackageBudgetedReadResult as Read;
     let limits = fsl_package_base::V2ReadLimits::bounded(1 << 24)
         .with_artifact_bytes(usize::try_from(READ_LIMITS.bytes).unwrap_or(usize::MAX));
     let mut budget = limits
@@ -732,7 +734,7 @@ fn read_catalog_bound(
         limits,
         &mut budget,
     ) {
-        Read::AdmittedV2(package) => Ok(package),
+        Read::Admitted(package) => Ok(package),
         Read::Refused(refusal) => Err(Error::ReaderRefused(Box::new(refusal))),
         Read::BudgetIncomplete(incomplete) => Err(Error::ReaderIncomplete(
             fsl_package::refusal_text::checked_package_budget_incomplete_text(&incomplete),
@@ -767,7 +769,7 @@ fn inventory_file(compiled: &EmittedPackageInputs, bytes: &[u8]) -> Result<Vec<u
 /// the emitter holds them.
 fn identity_file(
     compiled: &EmittedPackageInputs,
-    package: &filament_contract_model::CheckedPackageV2,
+    package: &filament_contract_model::CheckedPackage,
     budget: &mut filament_contract_model::NativeJoinBudget,
     limits: fsl_package_base::NativeJoinLimits,
 ) -> Result<Vec<u8>, Error> {
@@ -776,7 +778,7 @@ fn identity_file(
 
 fn emission_identity_file(
     emission: &fsl_package_base::Emission,
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     budget: &mut filament_contract_model::NativeJoinBudget,
     limits: fsl_package_base::NativeJoinLimits,
 ) -> Result<Vec<u8>, Error> {
@@ -807,7 +809,7 @@ fn emission_identity_file(
 fn equality_file(
     compiled: &EmittedPackageInputs,
     _request: &CheckedHandoffRequest,
-    package: &filament_contract_model::CheckedPackageV2,
+    package: &filament_contract_model::CheckedPackage,
     budget: &mut filament_contract_model::NativeJoinBudget,
     limits: fsl_package_base::NativeJoinLimits,
 ) -> Result<Vec<u8>, Error> {
@@ -816,7 +818,7 @@ fn equality_file(
 
 fn emission_equality_file(
     emission: &fsl_package_base::Emission,
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     budget: &mut filament_contract_model::NativeJoinBudget,
     limits: fsl_package_base::NativeJoinLimits,
 ) -> Result<Vec<u8>, Error> {

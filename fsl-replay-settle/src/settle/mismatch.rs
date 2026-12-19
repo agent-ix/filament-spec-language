@@ -171,7 +171,7 @@ pub fn settle_package_declared_mismatch(
 
 enum Owner<'a> {
     Source(&'a fsl_package::CheckedPackage),
-    Admitted(&'a filament_contract_model::CheckedPackageV2),
+    Admitted(&'a filament_contract_model::CheckedPackage),
 }
 
 #[implements("FR-289-AC-3", "FR-1051-AC-43")]

@@ -374,12 +374,12 @@ fn bare_call_requirements_match_the_compiled_unit_and_strictly_read_all_rows() {
                 .expect("each required capability is a string"),
         );
     }
-    let refusal = match filament_contract_model::CheckedPackageV2::read(
+    let refusal = match filament_contract_model::CheckedPackage::read(
         &removed_bytes,
         filament_contract_model::CheckedPackageReadLimits::bounded(),
         &reader_evidence,
     ) {
-        filament_contract_model::CheckedPackageV2ReadResult::Refused(refusal) => refusal,
+        filament_contract_model::CheckedPackageReadResult::Refused(refusal) => refusal,
         other => panic!("removing f2's second record must be refused: {other:?}"),
     };
     assert_eq!(

@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 
 use filament_checked::model::protocol::{CheckedProtocol, EdgeKind as InEdge, Port as InPort};
 use filament_contract_model::{
-    CheckedNodeId, CheckedPackageV2, CheckedSemanticNodeV2, CheckedTerm,
+    CheckedNodeId, CheckedPackage as IrCheckedPackage, CheckedSemanticNodeV2, CheckedTerm,
 };
 
 use super::protocol_requirements::fixture_w::{
@@ -124,9 +124,9 @@ fn package_protocol_forms_checker_proofs_keep_binders_and_application_provenance
 struct Fixture {
     wire: Value,
     /// IR's own read of the emitted bytes.
-    admitted: Box<CheckedPackageV2>,
+    admitted: Box<IrCheckedPackage>,
     /// FSL's I2 read of the same bytes.
-    fsl_read: Arc<CheckedPackageV2>,
+    fsl_read: Arc<IrCheckedPackage>,
     /// The selected identity rows of the emitted package.
     identity_rows: crate::ReadIdentityRows,
     protocol: CheckedProtocol,
@@ -152,9 +152,9 @@ fn fixture_over(text: &str) -> Fixture {
         panic!("one protocol");
     };
     let protocol = protocol.clone();
-    let package =
-        crate::link_prepared(graph, owner).expect("the original source owner links");
-    let activation_rows = fsl_package_read::protocol_activation::protocol_activation_relation(&package);
+    let package = crate::link_prepared(graph, owner).expect("the original source owner links");
+    let activation_rows =
+        fsl_package_read::protocol_activation::protocol_activation_relation(&package);
     let emission =
         super::temporal_clause::emit_selected(&package, &selections, crate::EmitLimits::fixture())
             .expect("the package emits");
@@ -162,12 +162,12 @@ fn fixture_over(text: &str) -> Fixture {
     evidence
         .insert_domain_package_document(package_identity(&document()[..]), &document()[..])
         .expect("a fresh evidence key");
-    let admitted = match filament_contract_model::read_checked_package(
+    let admitted = match filament_contract_model::CheckedPackage::read(
         emission.package().bytes(),
         filament_contract_model::CheckedPackageReadLimits::bounded(),
         &evidence,
     ) {
-        filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(admitted) => admitted,
+        filament_contract_model::CheckedPackageReadResult::Admitted(admitted) => admitted,
         other => panic!("IR admits the package: {other:?}"),
     };
     let Read::Verified {
@@ -196,7 +196,7 @@ fn fixture() -> Fixture {
     fixture_over(&source_text())
 }
 
-fn node<'p>(package: &'p CheckedPackageV2, id: &CheckedNodeId) -> &'p CheckedSemanticNodeV2 {
+fn node<'p>(package: &'p IrCheckedPackage, id: &CheckedNodeId) -> &'p CheckedSemanticNodeV2 {
     package
         .resolved_graph()
         .nodes
@@ -206,7 +206,7 @@ fn node<'p>(package: &'p CheckedPackageV2, id: &CheckedNodeId) -> &'p CheckedSem
 }
 
 /// The qualified name of the declared node `id`, as texts.
-fn name(package: &CheckedPackageV2, id: &CheckedNodeId) -> Vec<String> {
+fn name(package: &IrCheckedPackage, id: &CheckedNodeId) -> Vec<String> {
     node(package, id)
         .declaration
         .as_ref()
@@ -217,7 +217,7 @@ fn name(package: &CheckedPackageV2, id: &CheckedNodeId) -> Vec<String> {
         .collect()
 }
 
-fn clause(package: &CheckedPackageV2) -> &CheckedSemanticNodeV2 {
+fn clause(package: &IrCheckedPackage) -> &CheckedSemanticNodeV2 {
     package
         .resolved_graph()
         .nodes
@@ -286,7 +286,7 @@ fn in_process_pairs(protocol: &CheckedProtocol) -> BTreeSet<Pair> {
         .collect()
 }
 
-fn derived_pairs(package: &CheckedPackageV2) -> Vec<Pair> {
+fn derived_pairs(package: &IrCheckedPackage) -> Vec<Pair> {
     let clause = clause(package);
     causal_relation(package, &clause.node_id)
         .expect("the relation derives")
@@ -902,7 +902,7 @@ fn an_unknown_or_non_clause_node_refuses_without_a_partial_result() {
     );
 }
 
-fn by_name<'p>(package: &'p CheckedPackageV2, last: &str) -> &'p CheckedSemanticNodeV2 {
+fn by_name<'p>(package: &'p IrCheckedPackage, last: &str) -> &'p CheckedSemanticNodeV2 {
     package
         .resolved_graph()
         .nodes
@@ -1601,20 +1601,20 @@ fn the_dependency_graph_holds_no_filament_protocol_and_the_views_read_no_bytes()
         "from_slice",
         "from_str",
         "filament_canonical",
-        "CheckedPackageV2::read",
+        "IrCheckedPackage::read",
     ] {
         assert!(!text.contains(reader), "protocol_view.rs names {reader}");
     }
 }
 
 /// FR-519-AC-10 (TC-1314): `protocol_view`, `causal_relation` and `binder` each
-/// take `&CheckedPackageV2`, and the node references they return are
+/// take `&IrCheckedPackage`, and the node references they return are
 /// `CheckedNodeId`s.
 #[trace("FR-519-AC-10", "TC-1314")]
 #[test]
 fn the_package_views_take_the_admitted_package_and_return_node_ids() {
     let fixture = fixture();
-    let package: &CheckedPackageV2 = &fixture.admitted;
+    let package: &IrCheckedPackage = &fixture.admitted;
     let clause_id: &CheckedNodeId = &clause(package).node_id;
     let view = protocol_view(package, clause_id).unwrap();
     let _: &CheckedNodeId = view.clause();
@@ -1630,7 +1630,7 @@ fn the_package_views_take_the_admitted_package_and_return_node_ids() {
 /// FR-519-AC-11 (TC-1314 row 11), over the protocol_view fixture (the TC-134
 /// workflow plus an invariant over the signed-64 extrema): the `semantic_type` nodes and the literal
 /// and reference terms that stand for the retired `Type`, `Value` and `Number`
-/// records are read through `CheckedPackageV2::term` and equal the values the
+/// records are read through `IrCheckedPackage::term` and equal the values the
 /// emitter built in memory, with each number in the FR-322 encoding (a decimal
 /// text, never a JSON number). The workflow gains an invariant over the
 /// signed-64 extrema so that the numbers reach the extremes of the encoding.
@@ -1759,7 +1759,7 @@ fn fixture_with_attempts(count: &str) -> Fixture {
 /// The graph nodes of `package` with the `maximum` member of the compensation
 /// `id`'s `attempts` group replaced by `replacement` (removed when `None`).
 fn nodes_with_maximum(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     id: &CheckedNodeId,
     replacement: Option<&dyn Fn(&mut CheckedTerm)>,
 ) -> Vec<CheckedSemanticNodeV2> {

@@ -4,8 +4,8 @@
 //! name, and a source compile refuses an import of the root's name.
 
 use filament_contract_model::{
-    encode_checked_package_v2, CheckedDependencySelection, CheckedPackageRefusalCause,
-    CheckedPackageSidecarsRef, CheckedPackageSourceCorrespondenceRef, CheckedPackageV2,
+    encode_checked_package, CheckedDependencySelection, CheckedPackageRefusalCause,
+    CheckedPackageSidecarsRef, CheckedPackageSourceCorrespondenceRef, CheckedPackage as IrCheckedPackage,
     NativeJoinBudget,
 };
 use filament_exact::{NodeKey, PathSegment, ScalarLimits};
@@ -98,7 +98,7 @@ fn artifact_of(name: &str, source: &str) -> DependencyArtifact {
         &fsl_package::EmitRequest::new(EmitLimits::fixture()),
     )
     .expect("the unit emits");
-    let admitted: CheckedPackageV2 = fsl_package::admit_checked_package(
+    let admitted: IrCheckedPackage = fsl_package::admit_checked_package(
         emission.package().bytes(),
         &fsl_semantics::model::intake::ModelPackageInput::new(),
         read_limits(),
@@ -513,7 +513,7 @@ fn selecting(artifact: &DependencyArtifact, selected: &[&str]) -> Vec<u8> {
             identity: (*identity).into(),
         });
     }
-    encode_checked_package_v2(
+    encode_checked_package(
         package.name(),
         &lock,
         &package.graph().to_owned_wire(),
@@ -540,8 +540,8 @@ fn selecting(artifact: &DependencyArtifact, selected: &[&str]) -> Vec<u8> {
 /// Strict admission of `bytes` with `supplied` packages by identity.
 fn read(
     bytes: &[u8],
-    supplied: &[(&str, &Arc<CheckedPackageV2>)],
-) -> Result<CheckedPackageV2, fsl_package::PackageAdmissionRefusal> {
+    supplied: &[(&str, &Arc<IrCheckedPackage>)],
+) -> Result<IrCheckedPackage, fsl_package::PackageAdmissionRefusal> {
     let dependencies = supplied
         .iter()
         .map(|(identity, package)| ((*identity).to_owned(), Arc::clone(package)))
@@ -558,8 +558,8 @@ fn read(
 fn library_selecting(
     name: &str,
     selected: &[&str],
-    supplied: &[(&str, &Arc<CheckedPackageV2>)],
-) -> Arc<CheckedPackageV2> {
+    supplied: &[(&str, &Arc<IrCheckedPackage>)],
+) -> Arc<IrCheckedPackage> {
     let plain = artifact_of(
         name,
         &format!("{HEADER}dimension Beat;\nunit beat : Beat = rational(1, 1);\n"),
@@ -570,7 +570,7 @@ fn library_selecting(
 
 /// `outcome` refuses `invalid_package`/`definition-cycle` at `pointer`.
 fn assert_cycle(
-    outcome: Result<CheckedPackageV2, fsl_package::PackageAdmissionRefusal>,
+    outcome: Result<IrCheckedPackage, fsl_package::PackageAdmissionRefusal>,
     pointer: &str,
     case: &str,
 ) {

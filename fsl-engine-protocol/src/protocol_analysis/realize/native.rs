@@ -11,7 +11,7 @@ use crate::protocol_analysis::{
     replay_realizability_counterexample, AssessedRoot, AssessedRootDraft, ProtocolPremises,
     RealizabilityCounterexample, RealizabilityDisagreement, RealizabilityWitness, RunBudget,
 };
-use filament_contract_model::CheckedPackageV2;
+use filament_contract_model::CheckedPackage as IrCheckedPackage;
 use filament_exact::Cancel;
 use fsl_foundation::budget::OutputAdmission;
 use fsl_replay_base::result::SeparatingWitnessRecord;
@@ -54,7 +54,7 @@ impl RealizabilityOperations for ProtocolRealizabilityOperations<'_> {
     #[implements("FR-571-AC-4")]
     fn premises(
         &self,
-        package: &CheckedPackageV2,
+        package: &IrCheckedPackage,
         protocol: &filament_contract_model::CheckedNodeId,
     ) -> Result<ProtocolPremises, RealizabilityRefusal> {
         self.route
@@ -65,7 +65,7 @@ impl RealizabilityOperations for ProtocolRealizabilityOperations<'_> {
     #[implements("FR-571-AC-4")]
     fn arena_names(
         &self,
-        package: &CheckedPackageV2,
+        package: &IrCheckedPackage,
         protocol: &filament_contract_model::CheckedNodeId,
         premises: &ProtocolPremises,
     ) -> Result<ArenaNames, RealizabilityRefusal> {
@@ -221,7 +221,7 @@ impl RealizabilityOperations for ProtocolRealizabilityOperations<'_> {
 /// Retains the engine's admission and cancellation refusals.
 #[implements("FR-276-AC-7")]
 pub fn realize(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     request: RealizabilityRequest<'_>,
     cancel: &Cancel,
     output_admission: &mut OutputAdmission,
@@ -239,7 +239,7 @@ pub fn realize(
 #[implements("FR-621-AC-37")]
 #[implements("FR-276-AC-7")]
 pub(super) fn realize_accounted(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     request: RealizabilityRequest<'_>,
     cancel: &Cancel,
     capture: &mut dyn FnMut(RunBudget),
@@ -263,7 +263,7 @@ pub(super) fn realize_accounted(
 /// Retains the engine's admission and replay refusals.
 #[cfg(feature = "test-support")]
 pub fn realize_tampered(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     request: RealizabilityRequest<'_>,
     edit: &dyn Fn(&mut RealizabilityCounterexample),
     output_admission: &mut OutputAdmission,
@@ -284,7 +284,7 @@ pub fn realize_tampered(
 ///
 /// Retains the engine's admission and replay refusals.
 pub fn replay_counterexample(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     request: RealizabilityRequest<'_>,
     counterexample: &RealizabilityCounterexample,
     output_admission: &mut OutputAdmission,
@@ -302,7 +302,7 @@ pub fn replay_counterexample(
 /// Replay a strategy witness over the request's analyzer-owned arena.
 #[implements("FSpec-FR-331-AC-87")]
 pub fn replay_strategy(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     request: RealizabilityRequest<'_>,
     witness: &RealizabilityWitness,
     output_admission: &mut OutputAdmission,

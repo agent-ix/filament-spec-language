@@ -4,13 +4,12 @@
 #[cfg(test)]
 mod tests {
 
-
-    use fsl_package_base::wire_id::WireGraphPreparationError;
     use filament_exact::{
         Charge, ChargePoint, Integer, IntegerDecimalBudget, Reservation, ReservationDenied,
         ScalarLimits,
     };
     use fsl_foundation::budget::{BudgetStop, DiagnosticBudget};
+    use fsl_package_base::wire_id::WireGraphPreparationError;
     use ix_trace_rs::trace;
 
     struct Caller<'a> {
@@ -60,21 +59,22 @@ mod tests {
                 &crate::EmitRequest::new(fsl_package_base::EmitLimits::new(1 << 20)),
             )
             .unwrap();
-            let admitted = match filament_contract_model::read_checked_package(
+            let admitted = match filament_contract_model::CheckedPackage::read(
                 emission.package().bytes(),
                 fsl_package_base::V2ReadLimits::fixture().for_ir(),
                 emission.evidence(),
             ) {
-                filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(package) => {
-                    package
-                }
+                filament_contract_model::CheckedPackageReadResult::Admitted(package) => package,
                 other => panic!("emitted function is admitted: {other:?}"),
             };
             let mut input_budget =
                 filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000);
-            let identities =
-                fsl_package_read::source_read::identity_rows::identity_rows(&emission, &admitted, &mut input_budget)
-                    .unwrap();
+            let identities = fsl_package_read::source_read::identity_rows::identity_rows(
+                &emission,
+                &admitted,
+                &mut input_budget,
+            )
+            .unwrap();
             let package = fsl_package_read::BarePackage::new(&admitted)
                 .with_supply(
                     fsl_package_read::BareSupply {
@@ -124,12 +124,12 @@ mod tests {
             &crate::EmitRequest::new(fsl_package_base::EmitLimits::new(1 << 20)),
         )
         .unwrap();
-        let admitted = match filament_contract_model::read_checked_package(
+        let admitted = match filament_contract_model::CheckedPackage::read(
             emission.package().bytes(),
             fsl_package_base::V2ReadLimits::fixture().for_ir(),
             emission.evidence(),
         ) {
-            filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(package) => package,
+            filament_contract_model::CheckedPackageReadResult::Admitted(package) => package,
             other => panic!("authentic emitted function is admitted: {other:?}"),
         };
         // Fixture input preparation has its original explicit native join
@@ -137,9 +137,12 @@ mod tests {
         // this is not a claim that whole package preparation is diagnostic-paid.
         let mut input_budget =
             filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000);
-        let identities =
-            fsl_package_read::source_read::identity_rows::identity_rows(&emission, &admitted, &mut input_budget)
-                .unwrap();
+        let identities = fsl_package_read::source_read::identity_rows::identity_rows(
+            &emission,
+            &admitted,
+            &mut input_budget,
+        )
+        .unwrap();
         let package = fsl_package_read::BarePackage::new(&admitted)
             .with_supply(
                 fsl_package_read::BareSupply {

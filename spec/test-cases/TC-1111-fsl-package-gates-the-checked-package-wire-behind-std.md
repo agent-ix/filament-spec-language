@@ -1,17 +1,17 @@
 ---
 id: TC-1111
-title: "fsl-package keeps the checked-IR path no_std and the v2 wire behind std"
+title: "fsl-package keeps the checked-IR path no_std and the v3 wire behind std"
 type: TC
 relationships:
   - target: ix://agent-ix/filament-spec-language/NFR-015
     type: verifies
 ---
-# TC-1111: fsl-package keeps the checked-IR path no_std and the v2 wire behind std
+# TC-1111: fsl-package keeps the checked-IR path no_std and the v3 wire behind std
 
 ## Description
 
 Verify the crate-tier row for `fsl-package`: the in-memory checked closure
-builds with `std` disabled, the `filament.checked-package/v2` emitter and I2
+builds with `std` disabled, the `filament.checked-package/v3` emitter and I2
 reader are behind `std`, and default-feature output is unchanged. Scope:
 NFR-015-AC-4 to NFR-015-AC-7, NFR-015-AC-9 and NFR-015-AC-10.
 

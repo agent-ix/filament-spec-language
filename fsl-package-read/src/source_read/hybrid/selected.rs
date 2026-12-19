@@ -94,7 +94,7 @@ pub enum SelectedHybridReadError {
 
 /// The selected hybrid input reader for one invocation over one bare package.
 pub struct PackageHybridReader<'p> {
-    package: &'p CheckedPackageV2,
+    package: &'p IrCheckedPackage,
     wire: OnceCell<WireGraph>,
 }
 

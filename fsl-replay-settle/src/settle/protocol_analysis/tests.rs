@@ -46,7 +46,7 @@ impl fsl_engine_protocol::protocol_analysis::realize::RealizabilityRoutePreparat
 {
     fn premises(
         &self,
-        package: &CheckedPackageV2,
+        package: &IrCheckedPackage,
         protocol: &filament_contract_model::CheckedNodeId,
     ) -> Result<
         fsl_replay_base::proof_result::protocol_key::ProtocolPremises,
@@ -57,7 +57,7 @@ impl fsl_engine_protocol::protocol_analysis::realize::RealizabilityRoutePreparat
 
     fn arena_names(
         &self,
-        package: &CheckedPackageV2,
+        package: &IrCheckedPackage,
         protocol: &filament_contract_model::CheckedNodeId,
         premises: &fsl_replay_base::proof_result::protocol_key::ProtocolPremises,
     ) -> Result<
@@ -69,7 +69,7 @@ impl fsl_engine_protocol::protocol_analysis::realize::RealizabilityRoutePreparat
 }
 
 fn project_native<'r, 'p>(
-    package: &'p CheckedPackageV2,
+    package: &'p IrCheckedPackage,
     request: &'r ProjectionRequest,
     cancel: &'r Cancel,
     owner: &mut OutputAdmission,
@@ -95,7 +95,7 @@ fn project_native<'r, 'p>(
 }
 
 fn realize_native<'r, 'p>(
-    package: &'p CheckedPackageV2,
+    package: &'p IrCheckedPackage,
     request: &'r RealizabilityRequest<'p>,
     cancel: &'r Cancel,
     owner: &mut OutputAdmission,
@@ -122,7 +122,7 @@ fn realize_native<'r, 'p>(
 fn settle_protocol_projection<'p>(
     index: RequestIndex,
     backend: BackendId,
-    package: &'p CheckedPackageV2,
+    package: &'p IrCheckedPackage,
     request: &ProjectionRequest,
     cancel: &Cancel,
     owner: &mut OutputAdmission,
@@ -140,7 +140,7 @@ fn settle_protocol_projection<'p>(
 fn settle_protocol_realizability<'p>(
     index: RequestIndex,
     backend: BackendId,
-    package: &'p CheckedPackageV2,
+    package: &'p IrCheckedPackage,
     request: &RealizabilityRequest<'p>,
     cancel: &Cancel,
     owner: &mut OutputAdmission,
@@ -172,13 +172,13 @@ fn same_subject<'a>(subject: &ProtocolSubject<'a>) -> ProtocolSubject<'a> {
     }
 }
 
-fn both_routes(check: impl FnMut(&str, &CheckedPackageV2, ProtocolSubject<'_>, &ObjectReference)) {
+fn both_routes(check: impl FnMut(&str, &IrCheckedPackage, ProtocolSubject<'_>, &ObjectReference)) {
     both_routes_with(PROTOCOL, check)
 }
 
 fn both_routes_with(
     protocol: &str,
-    mut check: impl FnMut(&str, &CheckedPackageV2, ProtocolSubject<'_>, &ObjectReference),
+    mut check: impl FnMut(&str, &IrCheckedPackage, ProtocolSubject<'_>, &ObjectReference),
 ) {
     let document = counter::document(false);
     let checked = counter::package_with_profiles(
@@ -275,7 +275,7 @@ fn both_routes_with(
     );
 }
 
-fn selected(package: &CheckedPackageV2, name: &str) -> filament_contract_model::CheckedNodeId {
+fn selected(package: &IrCheckedPackage, name: &str) -> filament_contract_model::CheckedNodeId {
     package
         .resolved_graph()
         .nodes
@@ -304,7 +304,7 @@ fn root(object: &ObjectReference) -> AssessedRootDraft {
 }
 
 fn projection(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     object: &ObjectReference,
     budget: RunBudget,
 ) -> ProjectionRequest {
@@ -323,7 +323,7 @@ fn projection(
 }
 
 fn realizability<'a>(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     subject: ProtocolSubject<'a>,
     object: &ObjectReference,
     budget: RunBudget,

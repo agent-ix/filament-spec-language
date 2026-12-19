@@ -2,14 +2,14 @@
 //! ADR-036 PA-3, PA-9: the global event structure of a checked protocol,
 //! read from a checked package only through `fsl_package::protocol_view`.
 //! It sits in `spine`, the checked route, because it takes a
-//! `CheckedPackageV2` (ADR-032 CK-3).
+//! `IrCheckedPackage` (ADR-032 CK-3).
 
 use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 
 use filament_checked::model::protocol::{EdgeKind, Port};
 use filament_contract_model::{
-    CheckedNodeId, CheckedPackageV2, CheckedSemanticNodeV2, CheckedTerm, LiteralKind,
+    CheckedNodeId, CheckedPackage as IrCheckedPackage, CheckedSemanticNodeV2, CheckedTerm, LiteralKind,
 };
 use filament_exact::Cancel;
 use fsl_package::protocol_view::{
@@ -27,7 +27,7 @@ use crate::protocol_analysis::{
 };
 
 struct Reader<'p> {
-    package: &'p CheckedPackageV2,
+    package: &'p IrCheckedPackage,
     receives: Vec<(CheckedNodeId, CheckedNodeId)>,
     input: StructureInput,
 }
@@ -474,7 +474,7 @@ impl GlobalStructure {
     /// [`StructureError`] when a view function refuses, a node is absent, or
     /// `budget` stops the build.
     pub fn from_package(
-        package: &CheckedPackageV2,
+        package: &IrCheckedPackage,
         protocol: &CheckedNodeId,
         budget: RunBudget,
     ) -> Result<Self, StructureError> {
@@ -490,7 +490,7 @@ impl GlobalStructure {
     /// run limit stops the build, or the caller cancels a charged edge.
     #[implements("FR-276-AC-7")]
     pub fn from_package_with_cancel(
-        package: &CheckedPackageV2,
+        package: &IrCheckedPackage,
         protocol: &CheckedNodeId,
         budget: RunBudget,
         cancel: &Cancel,
@@ -499,7 +499,7 @@ impl GlobalStructure {
     }
 
     fn from_package_inner(
-        package: &CheckedPackageV2,
+        package: &IrCheckedPackage,
         protocol: &CheckedNodeId,
         budget: RunBudget,
         cancel: Option<&Cancel>,
@@ -612,7 +612,7 @@ pub enum ProtocolReplayRefusal {
 /// [`ProtocolReplayRefusal`] when the source is another arm or the graph
 /// does not build.
 pub fn replay_protocol_analysis(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     protocol: &CheckedNodeId,
     source: &fsl_replay_base::result::ReplaySource,
     budget: RunBudget,
@@ -654,7 +654,7 @@ pub fn replay_protocol_analysis(
 /// [`ViewRefusal`] when a protocol read refuses.
 #[implements("FR-571-AC-4", "FR-578-AC-7")]
 pub fn arena_names(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     protocol: &CheckedNodeId,
     premises: &crate::protocol_analysis::ProtocolPremises,
 ) -> Result<crate::protocol_analysis::arena::vocabulary::ArenaNames, ViewRefusal> {

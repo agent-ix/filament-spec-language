@@ -58,7 +58,7 @@ fn decimal_parity_fixture() -> TempDir {
     )
     .expect("decimal call");
     let corpus = serde_json::json!({
-        "contract_version":"filament.conformance-corpus/v1",
+        "contract_version":"filament.conformance-corpus/v2",
         "vectors":[{
             "id":"rounding-run",
             "capability_id":"V1-TOOL-004",

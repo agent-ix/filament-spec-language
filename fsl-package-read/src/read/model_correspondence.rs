@@ -2,7 +2,7 @@
 //! Typed projection of FR-081 model-correspondence flat terms (FR-400-AC-14).
 
 use filament_contract_model::{
-    CheckedModelCorrespondenceMember, CheckedNodeKind, CheckedNodeTag, CheckedPackageV2,
+    CheckedModelCorrespondenceMember, CheckedNodeKind, CheckedNodeTag, CheckedPackage as IrCheckedPackage,
     CheckedTerm, LiteralKind, ScalarTypeForm,
 };
 use filament_exact::{EffectiveId, OriginalDeclarationKey};
@@ -19,7 +19,7 @@ use ix_trace_rs::implements;
 /// Only admitted model-correspondence nodes are considered.
 #[ix_trace_rs::string_edge]
 #[implements("FR-400-AC-14", "FSpec-FR-322-AC-553")]
-pub(super) fn read(package: &CheckedPackageV2) -> Result<Vec<EffectiveDeclarationPreimage>, ()> {
+pub(super) fn read(package: &IrCheckedPackage) -> Result<Vec<EffectiveDeclarationPreimage>, ()> {
     let mut rows = Vec::new();
     for node in package.graph().nodes() {
         if node.node_tag().as_ref() != CheckedNodeTag::Correspondence.as_wire()

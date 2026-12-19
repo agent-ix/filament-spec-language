@@ -137,7 +137,7 @@ site from text.
 
 - A `CallSite` on success: `package_id` (`LibraryName`, the exact identity
   from the emitted checked package's `name` member), `package` (`Vec<u8>`,
-  the compiled package's `filament.checked-package/v2` bytes exactly as the
+  the compiled package's `filament.checked-package/v3` bytes exactly as the
   S4 emitter wrote them), and
   `site`, whose type the selection decides:
   - for a `QualifiedName`, a `FunctionSite`: `function` (`WireNodeId`,
@@ -163,7 +163,7 @@ site from text.
   - for an `ImportedFunctionName`, an `ImportedFunctionSite`: `library`
     (`LibraryName`, the selected library), `package_id` (`LibraryName`, the
     exact identity from the emitted library package's `name` member),
-    `package` (`Vec<u8>`, the library's `filament.checked-package/v2` bytes
+    `package` (`Vec<u8>`, the library's `filament.checked-package/v3` bytes
     exactly as the S4 emitter wrote them in the unit's compile), and
     `function` (`FunctionSite`, the members above, located in the
     library's checked package); the `CallSite`'s own `package_id` and
@@ -379,7 +379,7 @@ site from text.
   with the library's `package_id`; its code is `ill_typed`, cause
   `operator-ineligible`, as D-5 refuses such a use.
 - For an imported-function selection, `call_site` SHALL return the
-  library's `package_id` and v2 `package` bytes from the unit's own
+  library's `package_id` and v3 `package` bytes from the unit's own
   compile, and the function's `FunctionSite` located in that package by
   the same derivation a function selection uses: equal, member for member,
   to the `FunctionSite` `call_site` returns for a one-segment

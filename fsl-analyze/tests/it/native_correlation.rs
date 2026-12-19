@@ -4,7 +4,7 @@
 use crate::shared_world::ModelDocuments;
 use std::collections::BTreeMap;
 
-use filament_contract_model::{CheckedPackageDispatchResult, CheckedPackageReadLimits};
+use filament_contract_model::{CheckedPackageReadLimits, CheckedPackageReadResult};
 use filament_semantic_value::memory::MemoryModelName;
 use fsl_eval::model_subject::ProtocolSubject;
 use fsl_eval::simulation::model::{ModelSystem, PackageModelInput};
@@ -195,12 +195,12 @@ impl Fixture {
                 .remove("protocol_correlation_occurrences");
         }
         let bytes = serde_json::to_vec(&wire).expect("package bytes");
-        let admitted = match filament_contract_model::read_checked_package(
+        let admitted = match filament_contract_model::CheckedPackage::read(
             &bytes,
             CheckedPackageReadLimits::bounded(),
             &evidence,
         ) {
-            CheckedPackageDispatchResult::AdmittedV2(package) => package,
+            CheckedPackageReadResult::Admitted(package) => package,
             other => panic!("strict package read: {other:?}"),
         };
         let identities = fsl_package::identity_rows(
@@ -558,8 +558,7 @@ fn package_protocol_forms_weak_results_and_replays_survive_poisoned_source_and_d
             let source = analyze(&path);
             let source_document = source.document();
             assert_eq!(
-                source_document["items"][0]["record"]["result"],
-                "refuted",
+                source_document["items"][0]["record"]["result"], "refuted",
                 "{model}/{position}: exit {} {source_document}",
                 source.exit
             );
@@ -993,12 +992,12 @@ fn missing_authored_carrier_is_typed_unavailable_but_empty_legacy_group_executes
     malformed["protocol_correlation_occurrences"][0]["canonical_index"] = json!(999);
     assert!(
         !matches!(
-            filament_contract_model::read_checked_package(
+            filament_contract_model::CheckedPackage::read(
                 &serde_json::to_vec(&malformed).expect("bytes"),
                 CheckedPackageReadLimits::bounded(),
                 &evidence,
             ),
-            CheckedPackageDispatchResult::AdmittedV2(_)
+            CheckedPackageReadResult::Admitted(_)
         ),
         "malformed carrier remains a strict reader refusal"
     );

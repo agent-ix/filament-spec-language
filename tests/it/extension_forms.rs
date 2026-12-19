@@ -996,8 +996,8 @@ fn an_extension_keyword_equal_to_a_core_leading_keyword_refuses_conflicting_defi
 #[test]
 fn the_package_reads_back_under_admission_evidence_and_not_without_the_definition() {
     use filament_contract_model::{
-        read_checked_package, CheckedPackageDispatchResult, CheckedPackageEvidence,
-        CheckedPackageReadLimits, CheckedPackageRefusalCode,
+        CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageReadResult,
+        CheckedPackageRefusalCode,
     };
     let (models, checked, emitted) =
         compile_parts(&held("retention"), &format!("{HEADER}{FORM}\n")).expect("the unit compiles");
@@ -1010,9 +1010,13 @@ fn the_package_reads_back_under_admission_evidence_and_not_without_the_definitio
         fsl_package::EmitLimits::fixture(),
     )
     .expect("the admission evidence assembles");
-    let read = read_checked_package(bytes, CheckedPackageReadLimits::bounded(), &evidence);
+    let read = filament_contract_model::CheckedPackage::read(
+        bytes,
+        CheckedPackageReadLimits::bounded(),
+        &evidence,
+    );
     assert!(
-        matches!(read, CheckedPackageDispatchResult::AdmittedV2(_)),
+        matches!(read, CheckedPackageReadResult::Admitted(_)),
         "{read:?}"
     );
 
@@ -1023,9 +1027,11 @@ fn the_package_reads_back_under_admission_evidence_and_not_without_the_definitio
         bare.support_feature(feature.as_str().unwrap());
     }
     let before = bytes.to_vec();
-    let CheckedPackageDispatchResult::Refused(refusal) =
-        read_checked_package(bytes, CheckedPackageReadLimits::bounded(), &bare)
-    else {
+    let CheckedPackageReadResult::Refused(refusal) = filament_contract_model::CheckedPackage::read(
+        bytes,
+        CheckedPackageReadLimits::bounded(),
+        &bare,
+    ) else {
         panic!("an extension node whose definition the reader does not hold is refused");
     };
     assert_eq!(

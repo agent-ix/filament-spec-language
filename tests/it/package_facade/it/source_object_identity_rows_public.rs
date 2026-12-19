@@ -3,7 +3,7 @@
 
 
 use filament_contract_model::{
-    CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2, CheckedPackageV2ReadResult,
+    CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackage as IrCheckedPackage, CheckedPackageReadResult,
     NativeJoinBudget,
 };
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
@@ -27,7 +27,7 @@ const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\
 
 fn checked_source_object(
     source: &[u8],
-) -> (CheckedPackage, filament_contract_model::CheckedPackageV2) {
+) -> (CheckedPackage, filament_contract_model::CheckedPackage) {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let parsed = fsl_cst::parse(
         &qsl3309_parser_context,
@@ -76,12 +76,12 @@ fn checked_source_object(
     for feature in wire["lock"]["required_features"].as_array().unwrap() {
         evidence.support_feature(feature.as_str().unwrap());
     }
-    let read = CheckedPackageV2::read(
+    let read = IrCheckedPackage::read(
         emission.package().bytes(),
         CheckedPackageReadLimits::bounded(),
         &evidence,
     );
-    let CheckedPackageV2ReadResult::Admitted(checked) = read else {
+    let CheckedPackageReadResult::Admitted(checked) = read else {
         panic!("the emitted package is admitted: {read:?}");
     };
     (package, *checked)

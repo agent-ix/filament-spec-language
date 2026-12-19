@@ -7,32 +7,45 @@ use ix_trace_rs::implements;
 // The concrete type stays private to the operations that perform emission.
 // A different writer, even of the same library name, has no access to this slot.
 #[derive(Default)]
-struct LatestEmission(RwLock<Option<Arc<Emission>>>);
+struct RememberedEmissions(RwLock<Option<Arc<Emission>>>);
 
 #[implements("FR-640-AC-16")]
 fn remember_emission(package: &CheckedPackage, emission: &Emission) {
-    let cache = checked_data::writer_state::<LatestEmission>(package);
-    *cache.0.write().unwrap_or_else(std::sync::PoisonError::into_inner) =
-        Some(Arc::new(emission.clone()));
+    let cache = checked_data::writer_state::<RememberedEmissions>(package);
+    let mut history = cache
+        .0
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    *history = Some(Arc::new(emission.clone()));
 }
 
-/// The last emission the writer recorded on this checked graph.
+/// The last emission the writer recorded for this graph.
 #[implements("FR-640-AC-16", "FR-640-AC-17")]
 pub fn remembered_emission(package: &CheckedPackage) -> Option<Arc<Emission>> {
-    let cache = checked_data::writer_state::<LatestEmission>(package);
-    let held = cache.0.read().unwrap_or_else(std::sync::PoisonError::into_inner);
-    held.clone()
+    let cache = checked_data::writer_state::<RememberedEmissions>(package);
+    let history = cache
+        .0
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    history.clone()
 }
 
 /// The declared package name when this graph has a remembered emission.
 #[implements("FR-640-AC-16")]
 pub fn emitted_package_name(package: &CheckedPackage) -> Option<&str> {
-    remembered_emission(package).map(|_| package.checked().package_name())
+    let cache = checked_data::writer_state::<RememberedEmissions>(package);
+    let history = cache
+        .0
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    history.as_ref().map(|_| package.checked().package_name())
 }
 
 // Constructed only by link_with after unifying the selected graphs. An
 // arbitrary map supplied to base lacks this type, even with identical keys.
-pub(super) struct LinkSnapshot(pub(super) BTreeMap<LibraryName, Arc<Emission>>);
+pub(super) struct LinkSnapshot {
+    pub(super) emissions: BTreeMap<LibraryName, Arc<Emission>>,
+}
 
 /// The exact emission selected by this importer, independent of later emits.
 #[implements("FR-640-AC-17")]
@@ -40,7 +53,10 @@ pub fn dependency_emission<'a>(
     package: &'a CheckedPackage,
     identity: &LibraryName,
 ) -> Option<&'a Emission> {
-    checked_data::link_snapshot::<LinkSnapshot>(package)?.0.get(identity).map(AsRef::as_ref)
+    checked_data::link_snapshot::<LinkSnapshot>(package)?
+        .emissions
+        .get(identity)
+        .map(AsRef::as_ref)
 }
 
 /// Places each occurrence `check` recorded at a source region.
@@ -91,7 +107,7 @@ pub struct EmitRequest<'a, P = Package<'a>> {
     pub through_original_operation: bool,
 }
 
-/// The package's `filament.checked-package/v2` bytes. [`emit`] returns
+/// The package's canonical checked-package bytes. [`emit`] returns
 /// `Result<Emission, EmitRefusal>`.
 #[derive(Clone, Copy, Default)]
 pub struct Package<'a> {
@@ -293,7 +309,6 @@ impl<'a, P> EmitRequest<'a, P> {
 }
 
 pub(super) mod purpose {
-    #[cfg(any(test, feature = "test-support"))]
     use super::EmitRefusal;
     use super::{CheckedPackage, EmitRequest, SourceEmissionOperation};
 
@@ -312,14 +327,13 @@ pub(super) mod purpose {
             operation: &mut SourceEmissionOperation<'p>,
         ) -> Self::Output<'p>;
         /// `refusal` as this purpose reports it.
-        #[cfg(any(test, feature = "test-support"))]
         fn refused<'p>(refusal: EmitRefusal) -> Self::Output<'p>;
     }
 }
 
 /// A purpose of an [`EmitRequest`]: [`Package`], [`Dependency`], [`Linked`],
 /// [`Analysis`] or [`ProtocolResults`].
-pub trait EmitPurpose: purpose::Run {}
+pub trait EmitPurpose: purpose::Run + Copy {}
 
 impl EmitPurpose for Package<'_> {}
 impl EmitPurpose for Dependency {}
@@ -468,7 +482,6 @@ impl purpose::Run for Package<'_> {
         Ok(emission)
     }
 
-    #[cfg(any(test, feature = "test-support"))]
     fn refused<'p>(refusal: EmitRefusal) -> Self::Output<'p> {
         Err(refusal)
     }
@@ -499,7 +512,6 @@ impl purpose::Run for Dependency {
         Ok(emission)
     }
 
-    #[cfg(any(test, feature = "test-support"))]
     fn refused<'p>(refusal: EmitRefusal) -> Self::Output<'p> {
         Err(refusal)
     }
@@ -524,7 +536,6 @@ impl purpose::Run for Linked<'_> {
         Self::over(request, operation.package)
     }
 
-    #[cfg(any(test, feature = "test-support"))]
     fn refused<'p>(refusal: EmitRefusal) -> Self::Output<'p> {
         Some(Err(refusal))
     }
@@ -571,7 +582,6 @@ impl purpose::Run for Analysis {
         )
     }
 
-    #[cfg(any(test, feature = "test-support"))]
     fn refused<'p>(refusal: EmitRefusal) -> Self::Output<'p> {
         fsl_package_base::AnalysisEmission::Refused(refusal)
     }
@@ -629,7 +639,6 @@ impl purpose::Run for ProtocolResults {
         emit_protocol_pass(package, request, &cancel, Some(operation.budget()))
     }
 
-    #[cfg(any(test, feature = "test-support"))]
     fn refused<'p>(refusal: EmitRefusal) -> Self::Output<'p> {
         Err(refusal)
     }

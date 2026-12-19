@@ -129,7 +129,7 @@ impl Work<'_> {
     #[implements("FR-1051-AC-43")]
     fn key(
         &mut self,
-        owner: &filament_contract_model::CheckedPackageV2,
+        owner: &filament_contract_model::CheckedPackage,
         node: &filament_contract_model::CheckedNodeId,
         keys: &mut StructuralKeys,
     ) -> Result<NodeKey, PackageMismatchRefusal> {
@@ -234,7 +234,7 @@ pub(super) fn check(
 }
 
 pub(in crate::settle) struct ComponentFacts<'a> {
-    pub(in crate::settle) owner: &'a filament_contract_model::CheckedPackageV2,
+    pub(in crate::settle) owner: &'a filament_contract_model::CheckedPackage,
     pub(in crate::settle) node: NodeKey,
 }
 

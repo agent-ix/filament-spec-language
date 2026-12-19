@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! ADR-036 PA-3, PA-6: the premises of a protocol analysis, read from a
 //! checked package. This sits in `spine`, the checked route, because it
-//! takes a `CheckedPackageV2`; a replay stage entry outside `spine`
+//! takes a `IrCheckedPackage`; a replay stage entry outside `spine`
 //! may not name that type (ADR-032 CK-3, `arch-lint checked-input`).
 
-use filament_contract_model::{CheckedNodeId, CheckedPackageV2, CheckedSemanticNodeV2};
+use filament_contract_model::{CheckedNodeId, CheckedPackage as IrCheckedPackage, CheckedSemanticNodeV2};
 use fsl_package::protocol_view::protocol_view;
 
 use crate::protocol_analysis::{choice_premises, pair_channels, PremiseRefusal, ProtocolPremises};
@@ -21,7 +21,7 @@ mod tests;
 /// [`PremiseRefusal`] when a view function refuses, a queue and a channel
 /// do not pair, or a node is not in the package.
 pub fn protocol_premises_from_view(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     protocol: &CheckedNodeId,
 ) -> Result<ProtocolPremises, PremiseRefusal> {
     let view = protocol_view(package, protocol)?;
@@ -43,7 +43,7 @@ pub fn protocol_premises_from_view(
 }
 
 fn node_of<'p>(
-    package: &'p CheckedPackageV2,
+    package: &'p IrCheckedPackage,
     id: &CheckedNodeId,
 ) -> Result<&'p CheckedSemanticNodeV2, PremiseRefusal> {
     package

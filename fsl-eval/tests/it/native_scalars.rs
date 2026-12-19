@@ -436,7 +436,7 @@ fn with_routes<T>(
         fsl_package::EmitLimits::fixture(),
         fsl_package::SourceWitnessSupplier::new(&emission),
     )
-    .expect("strict checked-package/v2 admission accepts the native literals");
+    .expect("strict checked-package/v3 admission accepts the native literals");
     let admitted = read.admitted();
     let budget = || fsl_package::V2ReadLimits::fixture().native_join_budget();
     let identities =
@@ -575,7 +575,7 @@ fn json_object_admits_every_canonical_root_and_compares_by_value() {
 }
 
 /// FR-091-AC-56, FR-091-AC-78, FR-093-AC-78, FR-940-AC-70, TC-1231 step 6: the
-/// source route and the strict checked-package/v2 route give the same result
+/// source route and the strict checked-package/v3 route give the same result
 /// for every Bytes and JsonObject literal, comparison, length and concat.
 #[trace("TC-1231", "FR-091-AC-56", "FR-093-AC-78", "FR-940-AC-70")]
 #[test]

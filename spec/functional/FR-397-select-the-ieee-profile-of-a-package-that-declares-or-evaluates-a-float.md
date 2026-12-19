@@ -344,7 +344,7 @@ into a float. A float model member of a selected domain package (a field, an ope
     with no bits, no flags, no Boolean and no rational. A conversion that
     builds no node (an operand already of the target type, or a same-width
     mode change) charges nothing.
-- **Strict admission.** The V2 reader (`filament.checked-package/v2`) SHALL admit the
+- **Strict admission.** The V2 reader (`filament.checked-package/v3`) SHALL admit the
   package emitted for a unit whose float forms are any of those above.
 - **Clauses.** A state clause may hold the float forms above. Its
   evaluation yields the completed Boolean, `Undefined` or `Refused` outcome

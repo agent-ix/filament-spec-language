@@ -42,12 +42,12 @@ pub(super) mod tests {
             &crate::EmitRequest::new(fsl_package_base::EmitLimits::new(1 << 20)),
         )
         .unwrap();
-        let admitted = match filament_contract_model::read_checked_package(
+        let admitted = match filament_contract_model::CheckedPackage::read(
             emission.package().bytes(),
             fsl_package_base::V2ReadLimits::fixture().for_ir(),
             emission.evidence(),
         ) {
-            filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(package) => package,
+            filament_contract_model::CheckedPackageReadResult::Admitted(package) => package,
             other => panic!("authentic emitted equality is admitted: {other:?}"),
         };
         let mut input_budget =

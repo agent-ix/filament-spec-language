@@ -15,7 +15,7 @@ use filament_semantic_value::checking::CheckMode;
 use super::temporal_clause::{emit_selected, node_with, target};
 use super::*;
 use crate::emit::EmitRefusal;
-use crate::read::{read_checked_package_v2, V2ReadRefusal};
+use crate::read::{read_checked_package_fixture, V2ReadRefusal};
 
 const TIMED: &str = "filament.temporal.timed/v1";
 const SOURCE: &str = "time Config dense unit ms;\n";
@@ -199,7 +199,7 @@ fn a_timed_clause_over_a_model_joins_the_timed_model_root_and_time_source() {
     );
     let subject = node_with(&wire, &node_with(&wire, over)["semantic_type"]);
     assert_eq!(subject["body"]["members"][0]["target"], *model, "{subject}");
-    let read = read_checked_package_v2(
+    let read = read_checked_package_fixture(
         emission.package().bytes(),
         library(),
         V2ReadLimits::fixture(),
@@ -304,7 +304,7 @@ fn the_reader_refuses_a_supplied_row_for_a_timed_clause_at_the_row() {
         refusal.loci[0].path.as_ref().map(|path| path.as_str()),
         Some("/temporal_bindings/0")
     );
-    assert!(read_checked_package_v2(
+    assert!(read_checked_package_fixture(
         emission.package().bytes(),
         library(),
         V2ReadLimits::fixture(),

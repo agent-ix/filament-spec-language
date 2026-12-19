@@ -21,7 +21,7 @@ relationships:
 The check mode is part of what a run produced (FR-098 "Check mode of the
 recompile"), so the checked package SHALL carry it. FSL SHALL write and
 read the closed member `check_mode` on every checked `function` node of a
-`filament.checked-package/v2` package, as FSpec FR-322 and FR-770 define
+`filament.checked-package/v3` package, as FSpec FR-322 and FR-770 define
 it: `linked` or `kernel`. The member is identity-bearing. It is part of the
 node's content, so two packages that differ only in one function's mode are
 two packages.
@@ -49,7 +49,7 @@ check.
 ## Inputs
 
 - The check mode of each body (FR-495).
-- A v2 package's bytes, for the reader.
+- A v3 package's bytes, for the reader.
 
 ## Outputs
 
@@ -62,7 +62,7 @@ check.
   for a function body checked under `Kernel`, `linked` for a function body
   checked under `Linked`, and `linked` for every `invariant`,
   `precondition` or `reward` clause function.
-- **Read.** FSL's v2 reader SHALL admit the member as FSpec FR-770 states
+- **Read.** FSL's v3 reader SHALL admit the member as FSpec FR-770 states
   and SHALL apply its refusals. The admitted package exposes each
   function's mode to the replay lifecycle.
 - **Replay.** The replay recompile SHALL check each function body under the
@@ -102,7 +102,7 @@ check.
 | FR-952-AC-1 | `fsl compile` of `function g using v(x: Int[0, 9], y: Int[1, 9]): Integer pure { x mod y }` (checked under `CheckMode::Linked`) writes a package in which every `function` node carries `"check_mode": "linked"`; the same unit checked under `CheckMode::Kernel` with `function r using v(x: Int[0, 9]): Integer pure { 10 mod x }` added writes `"check_mode": "kernel"` on `g`'s and `r`'s nodes, and `"linked"` on a `precondition` clause function of the same unit; and the two packages are unequal. | Test (TC-2662) |
 | FR-952-AC-2 | Over the second package of AC-1, a replay request at `r`'s `10 mod x` record's occurrence with `x = 0` recompiles `r` under `Kernel` and settles `reproduced-without-witness`, never a `Recompile` refusal carrying `unproved-nonzero` and never `ReplayRefused(UndefinedExpression)`; FR-098-AC-34 holds. | Test (TC-2662) |
 | FR-952-AC-3 | Under a probabilistic world built with `CheckMode::Kernel`, a target predicate that calls `function z using v(p: Int[0, 2]): Boolean pure { 1 mod p = 0 }` checks, and an evaluation of `z` at `p = 0` reached on the probability path is `Undefined::DivisionByZero`, not a check refusal `Unproved(Nonzero)`; the same `1 mod x.phase = 0` written directly in the declared `probabilistic` clause still refuses `undefined_expression`/`unproved-nonzero` at S3 under that world. | Test (TC-2662) |
-| FR-952-AC-4 | Negative: the FSL v2 reader refuses a package whose `function` node lacks `check_mode`, or carries `"strict"`, with `malformed_wire` at `/semantic_graph/nodes/{i}/check_mode`, and refuses `"kernel"` on an `invariant` clause function with `invalid_package`/`invalid-value` at that pointer. A unit holding `Service`'s reward `duration`, compiled with `check_mode` `kernel`, writes `"linked"` on the reward's clause function, and the reader refuses that function rewritten to `"kernel"` the same way. | Test (TC-2662) |
+| FR-952-AC-4 | Negative: the FSL v3 reader refuses a package whose `function` node lacks `check_mode`, or carries `"strict"`, with `malformed_wire` at `/semantic_graph/nodes/{i}/check_mode`, and refuses `"kernel"` on an `invariant` clause function with `invalid_package`/`invalid-value` at that pointer. A unit holding `Service`'s reward `duration`, compiled with `check_mode` `kernel`, writes `"linked"` on the reward's clause function, and the reader refuses that function rewritten to `"kernel"` the same way. | Test (TC-2662) |
 | FR-952-AC-5 | A `native-compile/1` request for the unit with `g` and `r` (`10 mod x`) carrying `"check_mode": "kernel"` and a `handoff` exits 0 and writes `"check_mode": "kernel"` on `g`'s and `r`'s nodes and `"linked"` on the `precondition` clause function, in the package the handoff holds and in the `output` file; the same request with no `check_mode` or with `"check_mode": "linked"` refuses `r` `undefined_expression`/`unproved-nonzero` and writes no package, and over the unit without `r` writes `"linked"` on `g`; `"check_mode": "Kernel"`, `"check_mode": 1` and `"check_mode": null` each refuse `invalid-request` at stage `request`, exit 20, naming `check_mode`; and a replay at `r`'s `10 mod x` record over the Kernel handoff settles as FR-098-AC-34 states. | Test (TC-2975) |
 
 ## Dependencies

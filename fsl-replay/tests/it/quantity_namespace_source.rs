@@ -2,7 +2,7 @@
 //! Genuine source controls for independent quantity-name lookup domains.
 
 use filament_contract_model::{
-    CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2, CheckedPackageV2ReadResult,
+    CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackage as IrCheckedPackage, CheckedPackageReadResult,
 };
 use fsl_replay::{compile_admitted, DependencyInput, ReplayLimits, SourceIdentity, StageLimits};
 use ix_trace_rs::trace;
@@ -31,12 +31,12 @@ fn assert_admitted(source: &str) {
     for feature in wire["lock"]["required_features"].as_array().unwrap() {
         evidence.support_feature(feature.as_str().unwrap());
     }
-    let read = CheckedPackageV2::read(
+    let read = IrCheckedPackage::read(
         compiled.package().bytes(),
         CheckedPackageReadLimits::bounded(),
         &evidence,
     );
-    let CheckedPackageV2ReadResult::Admitted(package) = read else {
+    let CheckedPackageReadResult::Admitted(package) = read else {
         panic!("strict IR admission failed for {source}: {read:?}");
     };
     assert_eq!(

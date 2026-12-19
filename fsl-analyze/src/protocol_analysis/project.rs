@@ -11,7 +11,7 @@ use ix_trace_rs::implements;
 /// Project the selected protocol after analyzer-owned premise preparation.
 #[implements("FR-276-AC-7")]
 pub fn project(
-    package: &filament_contract_model::CheckedPackageV2,
+    package: &filament_contract_model::CheckedPackage,
     request: ProjectionRequest,
     cancel: &Cancel,
 ) -> Result<ProjectionOutcome, ProjectionRefusal> {

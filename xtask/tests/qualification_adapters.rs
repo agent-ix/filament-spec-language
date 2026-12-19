@@ -385,7 +385,7 @@ impl Fixture {
             consumer_types.push("tool");
         }
         let mut value = json!({
-            "contract_version":"filament.conformance-corpus/v1",
+            "contract_version":"filament.conformance-corpus/v2",
             "vectors":[{"id":"V1-TOOL-004-operation", "capability_id":"V1-TOOL-004", "class":"positive", "subject":{"consumer_type":subject,"operation":operation}, "applicability":{"consumer_types":[subject]}, "input":{"files":[{"kind":"source","path":"inputs/unit.native"}]}, "expected":expected}],
             "results":[], "coverage":{"primary":[{"capability_id":"V1-TOOL-004","applicability":{"consumer_types":consumer_types,"semantic_profiles":["filament.value.complete/v1"]}}],"criteria_rollups":[],"consumer_rollups":[]}
         });

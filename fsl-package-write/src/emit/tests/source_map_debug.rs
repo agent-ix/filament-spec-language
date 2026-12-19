@@ -244,7 +244,7 @@ fn the_indexed_v2_read_debug_output_grows_linearly_with_depth() {
                     let started = Instant::now();
                     write!(&mut retained_bytes, "{retained:?}").unwrap();
                     let retained_time = started.elapsed();
-                    let read = crate::read::read_checked_package_v2(
+                    let read = crate::read::read_checked_package_fixture(
                         emission.package().bytes(),
                         library(),
                         V2ReadLimits::fixture(),

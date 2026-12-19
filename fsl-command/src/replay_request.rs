@@ -1428,6 +1428,33 @@ mod tests {
         assert!(closed_members(MEMBERS.iter().copied()).is_ok());
     }
 
+    #[trace("FSpec-FR-336-AC-7")]
+    #[test]
+    fn replay_request_refuses_the_retired_accounting_policy_member() {
+        use serde_json::{json, Value};
+
+        let example = crate::command::request_example("native-replay/1", None).unwrap();
+        let mut envelope: Value = serde_json::from_str(&example).unwrap();
+        let members = envelope["request"].as_object_mut().unwrap();
+        assert!(!members.contains_key("accounting_policy"));
+        assert!(members.contains_key("accounting_limits"));
+        members.insert(
+            "accounting_policy".to_owned(),
+            json!("filament.value.accounting/v2"),
+        );
+        let bytes = serde_json::to_vec(&members).unwrap();
+        let defect = super::read::<super::RequestDefect>(
+            &bytes,
+            0,
+            |_, _| panic!("the retired member refuses before provision"),
+            Vec::new(),
+        )
+        .err()
+        .expect("the retired request member must refuse");
+        assert_eq!(defect.pointer(), "/accounting_policy");
+        assert_eq!(defect.message(), "unknown replay request member");
+    }
+
     #[trace("FR-071-AC-33")]
     #[test]
     fn invocation_reference_requires_exact_nonempty_labels() {

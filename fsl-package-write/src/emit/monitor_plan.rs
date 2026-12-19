@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FSpec FR-487 and FR-322-AC-308/309: the tick-monitor plan root and its
-//! four state-passing entries on the checked-package/v2 wire.
+//! four state-passing entries on the checked-package/v3 wire.
 //!
 //! The entries are ordinary checked functions of the unit the producer
 //! generated (FSL FR-251 "Transitions"); this writer makes them the plan's
@@ -30,8 +30,8 @@ use super::body_locations::written_kind;
 use super::{
     own_evidence, read_index_segments, write_index_segments, CheckedNodeId, CheckedOccurrence,
     CheckedOccurrenceRole, CheckedPackageSidecarsRef, CheckedPackageSourceCorrespondenceRef,
-    CheckedPackageV2, CheckedSemanticGraphV2, CheckedSourceMapEntry, Emission, EmitRefusal,
-    ForeignNodes, OmittedNode, StructuralIds, GRAPH_V2,
+    CheckedSemanticGraphV2, CheckedSourceMapEntry, Emission, EmitRefusal, ForeignNodes,
+    IrCheckedPackage, OmittedNode, StructuralIds, GRAPH_V2,
 };
 
 /// What the writer needs of one plan.
@@ -357,7 +357,7 @@ pub fn emit_monitor_plan_over(
     limits: fsl_package_base::V2ReadLimits,
     emit: crate::checked::EmitLimits,
 ) -> Result<Emission, EmitRefusal> {
-    let read = crate::read::read_checked_package_v2_at(
+    let read = crate::read::read_checked_package_at(
         fsl_package_base::EmittedPackage::bytes(fsl_package_base::Emission::package(retained)),
         identity,
         fsl_package_base::Emission::artifact_identity(retained).clone(),
@@ -396,7 +396,7 @@ pub fn emit_monitor_plan_over(
 /// Write the plan root and entries onto the admitted package `base`.
 #[implements("FSpec-FR-322-AC-308", "FSpec-FR-322-AC-309")]
 fn emit_monitor_plan(
-    base: &CheckedPackageV2,
+    base: &IrCheckedPackage,
     retained: &Emission,
     plan: &MonitorPlanWire<'_>,
     limits: crate::checked::EmitLimits,
@@ -1377,8 +1377,9 @@ pub(super) struct PlanGraph {
 }
 
 #[implements("FSpec-FR-322-AC-309")]
+#[implements("FR-096-AC-27")]
 pub(super) fn finish(
-    base: &CheckedPackageV2,
+    base: &IrCheckedPackage,
     retained: &Emission,
     changes: &[(CheckedNodeId, CheckedNodeId)],
     graph: PlanGraph,
@@ -1469,7 +1470,7 @@ pub(super) fn finish(
         super::protocol_requirements::rekey(rows, changes, use_budget)?;
     }
     let package = fsl_package_base::internal::emitted_package(base.name(), &lock, |name| {
-        filament_contract_model::encode_checked_package_v2_with_protocol_requirement_occurrences(
+        filament_contract_model::encode_checked_package_with_protocol_requirement_occurrences(
             name,
             &lock,
             &semantic_graph,
@@ -1591,8 +1592,8 @@ fn binding_reference<'t>(term: &'t CheckedTerm, name: &str) -> Option<&'t Checke
 mod tests {
     use super::*;
     use filament_contract_model::{
-        read_checked_package, CheckedBodyLocationOrigin, CheckedDeclaration,
-        CheckedPackageDispatchResult, CheckedPackageRefusalCause, CheckedPackageRefusalCode,
+        CheckedBodyLocationOrigin, CheckedDeclaration, CheckedPackageReadResult,
+        CheckedPackageRefusalCause, CheckedPackageRefusalCode,
     };
 
     /// The production final writer rekeys body origins with all four entries,
@@ -1612,12 +1613,12 @@ mod tests {
         let retained = super::super::emit(&checked, &crate::EmitRequest::new(limits))
             .expect("scalar functions emit");
         let read_limits = fsl_package_base::V2ReadLimits::fixture().for_ir();
-        let base = match read_checked_package(
+        let base = match filament_contract_model::CheckedPackage::read(
             retained.package().bytes(),
             read_limits,
             retained.evidence(),
         ) {
-            CheckedPackageDispatchResult::AdmittedV2(package) => package,
+            CheckedPackageReadResult::Admitted(package) => package,
             other => panic!("the authentic scalar base must read: {other:?}"),
         };
         let mut nodes = base.resolved_graph().nodes.clone();
@@ -1664,12 +1665,12 @@ mod tests {
             &mut UseEmissionBudget::new(limits, &filament_exact::Cancel::new()),
         )
         .expect("the actual final writer emits rekeyed scalar functions");
-        let final_package = match read_checked_package(
+        let final_package = match filament_contract_model::CheckedPackage::read(
             final_emission.package().bytes(),
             read_limits,
             final_emission.evidence(),
         ) {
-            CheckedPackageDispatchResult::AdmittedV2(package) => package,
+            CheckedPackageReadResult::Admitted(package) => package,
             other => panic!("the final writer's body origins must read: {other:?}"),
         };
         let before = base.checked_term_data().expect("authentic body locations");
@@ -1709,11 +1710,14 @@ mod tests {
         stale["checked_term_data"]["body_locations"][row_index]["location"]["origin"]["function"] =
             serde_json::to_value(old_function).unwrap();
         let stale_bytes = serde_json::to_vec(&stale).unwrap();
-        let refusal =
-            match read_checked_package(&stale_bytes, read_limits, final_emission.evidence()) {
-                CheckedPackageDispatchResult::Refused(refusal) => refusal,
-                other => panic!("the stale function origin must be refused: {other:?}"),
-            };
+        let refusal = match filament_contract_model::CheckedPackage::read(
+            &stale_bytes,
+            read_limits,
+            final_emission.evidence(),
+        ) {
+            CheckedPackageReadResult::Refused(refusal) => refusal,
+            other => panic!("the stale function origin must be refused: {other:?}"),
+        };
         assert_eq!(
             refusal.code,
             CheckedPackageRefusalCode::InvalidPackage,
@@ -1740,8 +1744,8 @@ mod tests {
     /// The base package of `text`, read strictly, and the final writer's
     /// package after the four monitor entries are rekeyed, read strictly.
     struct Rekeyed {
-        base: filament_contract_model::CheckedPackageV2,
-        final_package: filament_contract_model::CheckedPackageV2,
+        base: filament_contract_model::CheckedPackage,
+        final_package: filament_contract_model::CheckedPackage,
         final_bytes: Vec<u8>,
         evidence: filament_contract_model::CheckedPackageEvidence,
         changes: Vec<(CheckedNodeId, CheckedNodeId)>,
@@ -1753,12 +1757,12 @@ mod tests {
         let retained = super::super::emit(&checked, &crate::EmitRequest::new(limits))
             .expect("scalar functions emit");
         let read_limits = fsl_package_base::V2ReadLimits::fixture().for_ir();
-        let base = match read_checked_package(
+        let base = match IrCheckedPackage::read(
             retained.package().bytes(),
             read_limits,
             retained.evidence(),
         ) {
-            CheckedPackageDispatchResult::AdmittedV2(package) => package,
+            filament_contract_model::CheckedPackageReadResult::Admitted(package) => package,
             other => panic!("the scalar base must read: {other:?}"),
         };
         let mut nodes = base.resolved_graph().nodes.clone();
@@ -1804,12 +1808,12 @@ mod tests {
             &mut UseEmissionBudget::new(limits, &filament_exact::Cancel::new()),
         )
         .expect("the final writer emits rekeyed scalar functions");
-        let final_package = match read_checked_package(
+        let final_package = match IrCheckedPackage::read(
             final_emission.package().bytes(),
             read_limits,
             final_emission.evidence(),
         ) {
-            CheckedPackageDispatchResult::AdmittedV2(package) => package,
+            filament_contract_model::CheckedPackageReadResult::Admitted(package) => package,
             other => panic!("the final writer's value-validity rows must read: {other:?}"),
         };
         Rekeyed {
@@ -1819,6 +1823,27 @@ mod tests {
             evidence: final_emission.evidence().clone(),
             changes,
         }
+    }
+
+    #[trace("FSpec-FR-322-AC-309", "FR-096-AC-27")]
+    #[test]
+    fn accounting_identity_survives_monitor_entry_rekey() {
+        let changed = rekeyed_final(
+            "function init using v(x: Integer): Integer pure { x + 1 }\n\
+             function on_event using v(x: Integer): Integer pure { x + 2 }\n\
+             function on_watermark using v(x: Integer): Integer pure { x + 3 }\n\
+             function on_gap using v(x: Integer): Integer pure { x + 4 }\n",
+        );
+        assert!(changed.changes.iter().all(|(old, new)| old != new));
+        assert_eq!(changed.base.lock(), changed.final_package.lock());
+        assert_eq!(
+            changed.final_package.contract_version(),
+            "filament.checked-package/v3"
+        );
+        assert_eq!(
+            changed.final_package.accounting_identity(),
+            filament_contract_model::ACCOUNTING_IDENTITY
+        );
     }
 
     /// The guards from the outermost to frame `at`, as (guard, holds, region of
@@ -2042,8 +2067,12 @@ mod tests {
             .expect("the final package carries requirement_items");
         let stripped = serde_json::to_vec(&stripped).unwrap();
         let read_limits = fsl_package_base::V2ReadLimits::fixture().for_ir();
-        let refusal = match read_checked_package(&stripped, read_limits, &rekeyed.evidence) {
-            CheckedPackageDispatchResult::Refused(refusal) => refusal,
+        let refusal = match filament_contract_model::CheckedPackage::read(
+            &stripped,
+            read_limits,
+            &rekeyed.evidence,
+        ) {
+            CheckedPackageReadResult::Refused(refusal) => refusal,
             other => panic!("record nodes without rows must be refused: {other:?}"),
         };
         assert_eq!(refusal.code, CheckedPackageRefusalCode::InvalidPackage);
@@ -2109,7 +2138,7 @@ mod tests {
 
     /// The claims of `owner`'s records, in the package's row order.
     fn owner_claims(
-        package: &filament_contract_model::CheckedPackageV2,
+        package: &filament_contract_model::CheckedPackage,
         owner: &CheckedNodeId,
     ) -> Vec<CheckedNodeId> {
         package

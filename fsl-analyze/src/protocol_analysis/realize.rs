@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Analyzer integration for independent realizability counterexample replay.
 
-use filament_contract_model::{CheckedNodeId, CheckedPackageV2};
+use filament_contract_model::{CheckedNodeId, CheckedPackage as IrCheckedPackage};
 use filament_exact::Cancel;
 use fsl_engine_protocol::protocol_analysis::realize::RealizabilityRoutePreparation;
 use fsl_replay::{
@@ -18,7 +18,7 @@ pub(crate) struct AnalyzerRoutePreparation;
 impl RealizabilityRoutePreparation for AnalyzerRoutePreparation {
     fn premises(
         &self,
-        package: &CheckedPackageV2,
+        package: &IrCheckedPackage,
         protocol: &CheckedNodeId,
     ) -> Result<ProtocolPremises, fsl_replay_base::protocol_analysis::vocabulary::PremiseRefusal>
     {
@@ -27,7 +27,7 @@ impl RealizabilityRoutePreparation for AnalyzerRoutePreparation {
 
     fn arena_names(
         &self,
-        package: &CheckedPackageV2,
+        package: &IrCheckedPackage,
         protocol: &CheckedNodeId,
         premises: &ProtocolPremises,
     ) -> Result<
@@ -40,7 +40,7 @@ impl RealizabilityRoutePreparation for AnalyzerRoutePreparation {
 
 /// Run the native realizability algorithm using analyzer-owned route preparation.
 pub fn realize(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     request: RealizabilityRequest<'_>,
     cancel: &Cancel,
     output: &mut fsl_foundation::budget::OutputAdmission,
@@ -56,7 +56,7 @@ pub fn realize(
 
 /// Replay a counterexample under the analyzer-owned route preparation.
 pub fn replay_counterexample(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     request: RealizabilityRequest<'_>,
     counterexample: &RealizabilityCounterexample,
     output: &mut fsl_foundation::budget::OutputAdmission,
@@ -80,7 +80,7 @@ pub fn replay_counterexample(
 
 /// Replay a strategy witness under the analyzer-owned route preparation.
 pub fn replay_strategy(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     request: RealizabilityRequest<'_>,
     witness: &RealizabilityWitness,
     output: &mut fsl_foundation::budget::OutputAdmission,
@@ -97,7 +97,7 @@ pub fn replay_strategy(
 /// Run a test-only edited counterexample using analyzer-owned route preparation.
 #[cfg(feature = "test-support")]
 pub fn realize_tampered(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     request: RealizabilityRequest<'_>,
     edit: &dyn Fn(&mut RealizabilityCounterexample),
     output: &mut fsl_foundation::budget::OutputAdmission,
@@ -115,7 +115,7 @@ pub fn realize_tampered(
 /// bound: `activation on each`, then each replicated role.
 #[implements("FR-578-AC-3")]
 fn dynamic_constructs(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     protocol: &filament_contract_model::CheckedNodeId,
 ) -> Result<Vec<fsl_replay::UnsteppedConstruct>, fsl_package::protocol_view::ViewRefusal> {
     use fsl_package::protocol_view::{
@@ -156,7 +156,7 @@ fn dynamic_constructs(
     "FR-578-AC-7"
 )]
 pub fn protocol_step_view(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     protocol: &filament_contract_model::CheckedNodeId,
     subject: &fsl_eval::model_subject::ProtocolSubject<'_>,
     max_states: usize,
@@ -176,7 +176,7 @@ pub fn protocol_step_view(
 /// Returns the exact view's refusals, counting FR-205 classes for the limit.
 #[implements("FR-578-AC-8")]
 pub fn protocol_refinement_view<'a>(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     protocol: &filament_contract_model::CheckedNodeId,
     subject: &fsl_eval::model_subject::ProtocolSubject<'a>,
     visible_channels: &[filament_contract_model::CheckedNodeId],

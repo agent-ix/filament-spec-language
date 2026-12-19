@@ -49,7 +49,7 @@ impl Corpus {
         refusal["id"] = json!("V1-TOOL-011-case-refusal");
         refusal["class"] = json!("refusal");
         let value = json!({
-            "contract_version": "filament.conformance-corpus/v1",
+            "contract_version": "filament.conformance-corpus/v2",
             "vectors": [positive, refusal],
             "results": [],
             "coverage": {

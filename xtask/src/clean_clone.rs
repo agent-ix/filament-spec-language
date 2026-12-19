@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 use filament_contract_model::{
-    CheckedPackageBudgetedDispatchResult, CheckedPackageEvidenceInsertionError,
+    CheckedPackageBudgetedReadResult, CheckedPackageEvidenceInsertionError,
     CheckedPackageRefusalCode,
 };
 use ix_trace_rs::implements;
@@ -121,7 +121,7 @@ enum CloneError {
     #[error("FSL I2 reader refused emitted switch package: {0:?}")]
     ReaderRefused(CheckedPackageRefusalCode),
     #[error("FSL I2 reader did not admit emitted switch package: {0:?}")]
-    ReaderNotAdmitted(Box<CheckedPackageBudgetedDispatchResult>),
+    ReaderNotAdmitted(Box<CheckedPackageBudgetedReadResult>),
 }
 
 /// Why a test temporary directory could not be created.
@@ -758,7 +758,7 @@ fn run_examples(clone: &Path, home: &Path, target: &Path) -> Result<String, Clon
 #[implements("NFR-017-AC-2")]
 fn read_back_switch_package(bytes: &[u8], model_path: &Path) -> Result<(), CloneError> {
     use filament_contract_model::{
-        CheckedPackageBudgetedDispatchResult as Read, CheckedPackageEvidence, NativeJoinBudget,
+        CheckedPackageBudgetedReadResult as Read, CheckedPackageEvidence, NativeJoinBudget,
     };
 
     let model = std::fs::read(model_path).map_err(|source| CloneError::ReadSwitchModel {
@@ -790,7 +790,7 @@ fn read_back_switch_package(bytes: &[u8], model_path: &Path) -> Result<(), Clone
         fsl_package::V2ReadLimits::bounded(1 << 24),
         &mut budget,
     ) {
-        Read::AdmittedV2(_) => Ok(()),
+        Read::Admitted(_) => Ok(()),
         Read::Refused(refusal) => Err(CloneError::ReaderRefused(refusal.code)),
         outcome => Err(CloneError::ReaderNotAdmitted(Box::new(outcome))),
     }

@@ -12,7 +12,7 @@ use crate::{mangle, module_name, Disposition, Mapped, Record, Unlowered};
 use crate::{ExportError, MapSelection, Result, Target};
 use filament_contract_model::{
     CheckedBindingNameKind, CheckedNodeId, CheckedNodeOwner, CheckedNodePathSegment,
-    CheckedPackageV2, CheckedTerm, LiteralKind,
+    CheckedPackage as IrCheckedPackage, CheckedTerm, LiteralKind,
 };
 use filament_exact::NodeKey;
 use fsl_foundation::setting::Setting;
@@ -104,7 +104,7 @@ impl PopulationBound {
 /// Resolve export obligations from the admitted V2 package's name rows.
 /// No source program is read or compiled on this route.
 #[implements("FSpec-FR-121-AC-1")]
-pub fn package_clauses(package: &CheckedPackageV2) -> Result<Vec<ClauseFact>> {
+pub fn package_clauses(package: &IrCheckedPackage) -> Result<Vec<ClauseFact>> {
     let nodes = &package.resolved_graph().nodes;
     let wire = WireGraph::new(nodes.iter().map(|node| &node.node_id))
         .map_err(|_| internal("the package's node identities do not rebuild"))?;
@@ -389,13 +389,13 @@ impl Meter<'_> {
 
 /// The package as the classification reads it.
 pub(super) struct Graph<'a> {
-    pub package: &'a CheckedPackageV2,
+    pub package: &'a IrCheckedPackage,
     by_key: BTreeMap<NodeKey, usize>,
     by_id: BTreeMap<String, usize>,
 }
 
 impl<'a> Graph<'a> {
-    pub(super) fn new(package: &'a CheckedPackageV2) -> Result<Self> {
+    pub(super) fn new(package: &'a IrCheckedPackage) -> Result<Self> {
         let nodes = &package.resolved_graph().nodes;
         let wire = WireGraph::new(nodes.iter().map(|node| &node.node_id))
             .map_err(|_| internal("the package's node identities do not rebuild"))?;
@@ -561,7 +561,7 @@ impl<'a> Graph<'a> {
 #[implements("FSpec-FR-121-AC-1", "FSpec-FR-121-AC-3", "FSpec-FR-811-AC-7")]
 #[implements("FSpec-FR-813-AC-24")]
 pub fn map_package(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     identity: &str,
     clauses: &[ClauseFact],
     models: &[Vec<u8>],
@@ -1254,7 +1254,7 @@ mod tests {
             serde_json::to_value(&nodes[97].node_id).unwrap()["path"][2],
             "ix://acme/orders/Gadget"
         );
-        let mapped_for = |package: &CheckedPackageV2, name: &str| {
+        let mapped_for = |package: &IrCheckedPackage, name: &str| {
             let clauses = package_clauses(package).unwrap();
             let names = vec![name.to_owned()];
             let selection = MapSelection::new(target, &names, &[], false);
@@ -1328,8 +1328,8 @@ mod tests {
     fn assert_same_family_mapping(
         left: &Mapped,
         right: &Mapped,
-        left_package: &CheckedPackageV2,
-        right_package: &CheckedPackageV2,
+        left_package: &IrCheckedPackage,
+        right_package: &IrCheckedPackage,
     ) {
         let (
             Mapped::Assembled {
@@ -1383,7 +1383,7 @@ mod tests {
         assert!(lu.detail.contains("outside the supported infinite-trace"));
     }
 
-    fn gadget_clause_key(package: &CheckedPackageV2, native_node: &str) -> NodeKey {
+    fn gadget_clause_key(package: &IrCheckedPackage, native_node: &str) -> NodeKey {
         let graph = Graph::new(package).unwrap();
         let id: Value = serde_json::from_str(native_node).unwrap();
         let position = graph

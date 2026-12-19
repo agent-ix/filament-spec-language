@@ -13,7 +13,7 @@
 //! node id, a named operation's anchor, frame and state clause identities,
 //! or a named state clause's identities, or a named state field's or
 //! population's domain key (ADR-012 §15.4, §15.7). It also returns the compiled package's own
-//! `filament.checked-package/v2` bytes. Every node id is the same
+//! `filament.checked-package/v3` bytes. Every node id is the same
 //! `NodeKey` a `CanonicalAssignment`, a witness transcript or a
 //! counterexample names, joined by declared identity, never by position (ADR-013 O-25).
 //! It builds no [`crate::execute::replay`] call and no
@@ -187,7 +187,7 @@ pub struct CallSite<S> {
     /// FSpec FR-322 package identity, copied exactly from the checked
     /// package's `name` member.
     pub package_id: LibraryName,
-    /// The compiled package's `filament.checked-package/v2` bytes, exactly as
+    /// The compiled package's `filament.checked-package/v3` bytes, exactly as
     /// the S4 emitter wrote them.
     pub package: Vec<u8>,
     /// The located function or operation.
@@ -292,7 +292,7 @@ pub struct ImportedFunctionSite {
     pub library: LibraryName,
     /// Identity of the declaring checked package.
     pub package_id: LibraryName,
-    /// The library's `filament.checked-package/v2` bytes exactly as the S4
+    /// The library's `filament.checked-package/v3` bytes exactly as the S4
     /// emitter wrote them in the unit's compile.
     pub package: Vec<u8>,
     /// The function located in the library's package, derived as a

@@ -4,7 +4,7 @@
 use ix_trace_rs::implements;
 
 use super::{dependency_manifest::Manifest, Intake, Result, RunCause};
-use filament_contract_model::CheckedPackageV2;
+use filament_contract_model::CheckedPackage as IrCheckedPackage;
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Component, Path},
@@ -12,7 +12,7 @@ use std::{
 };
 
 pub(super) struct Admitted {
-    pub(super) package: CheckedPackageV2,
+    pub(super) package: IrCheckedPackage,
     pub(super) identities: fsl_package::ReadIdentityRows,
     pub(super) equality: Option<fsl_package::ReadEqualityRows>,
     pub(super) budget: filament_contract_model::NativeJoinBudget,
@@ -195,7 +195,7 @@ fn package_failure(file: &str, error: fsl_package::PackageAdmissionRefusal) -> R
 
 fn identities(
     bytes: &[u8],
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     budget: &mut filament_contract_model::NativeJoinBudget,
     file: &str,
 ) -> Result<fsl_package::ReadIdentityRows> {

@@ -429,7 +429,7 @@ fn selected_tuple_rows_match_emitted_model_nodes_and_skip_absent_nodes() {
 /// IR refuses the same tuple when its producer witness is omitted.
 #[test]
 fn selected_tuple_row_projects_the_admitted_type_and_missing_row_refuses() {
-    use crate::read::read_checked_package_v2;
+    use crate::read::read_checked_package_fixture;
     use crate::V2ReadLimits;
     use filament_contract_model::ExactTypeProjectionErrorCode;
 
@@ -438,7 +438,7 @@ fn selected_tuple_row_projects_the_admitted_type_and_missing_row_refuses() {
     evidence
         .insert_domain_package_document(package_identity(&document), document.clone())
         .expect("the selected model document is evidence for admission");
-    let read = read_checked_package_v2(
+    let read = read_checked_package_fixture(
         emission.package().bytes(),
         library(),
         V2ReadLimits::fixture(),
@@ -498,7 +498,7 @@ fn model_tuple_and_union_rows_round_trip_and_project_their_exact_identities() {
     evidence
         .insert_domain_package_document(package_identity(&document), document.clone())
         .expect("the selected model document is evidence for admission");
-    let read_package = crate::read::read_checked_package_v2(
+    let read_package = crate::read::read_checked_package_fixture(
         emission.package().bytes(),
         library(),
         crate::V2ReadLimits::fixture(),

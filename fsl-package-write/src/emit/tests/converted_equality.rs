@@ -2,7 +2,7 @@
 //! FR-093-AC-31 and FR-093-AC-32 (TC-415): an equality operand the checker converts
 //! (`convert<T>(e) = x`) lowers as a typed `numeric.convert` node, and the
 //! equality takes its operator family from the converted type, so IR's
-//! checked-package/v2 reader admits the package.
+//! checked-package/v3 reader admits the package.
 
 use super::*;
 use filament_semantic_value::checking::CheckMode;

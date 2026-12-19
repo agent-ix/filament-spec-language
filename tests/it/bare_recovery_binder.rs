@@ -35,7 +35,7 @@ fn int(value: i64) -> Value {
 /// The recipe R handoff files and the key of its compensation `name`.
 struct Recipe {
     _holder: tempfile::TempDir,
-    package: Box<filament_contract_model::CheckedPackageV2>,
+    package: Box<filament_contract_model::CheckedPackage>,
     identities: fsl_package::ReadIdentityRows,
     equality: fsl_package::ReadEqualityRows,
 }

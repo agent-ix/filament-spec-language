@@ -405,7 +405,7 @@ impl<'r> PackageBytes<'r> {
         }
     }
 
-    /// The package's `filament.checked-package/v2` bytes.
+    /// The package's `filament.checked-package/v3` bytes.
     pub const fn bytes(&self) -> &'r [u8] {
         self.bytes
     }

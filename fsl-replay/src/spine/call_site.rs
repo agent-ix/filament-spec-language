@@ -259,14 +259,14 @@ mod tests {
     }
 
     /// FR-121-AC-12: a `CallSite` carries the compiled package's
-    /// `filament.checked-package/v2` bytes, exactly the S4 emitter's.
+    /// `filament.checked-package/v3` bytes, exactly the S4 emitter's.
     #[trace("TC-516", "FR-121-AC-12")]
     #[test]
     fn call_site_returns_the_checked_package_bytes() {
         let site = function_site(UNIT.as_bytes(), "f").expect("f is a declared function");
         let wire: serde_json::Value =
             serde_json::from_slice(&site.package).expect("the package bytes are JSON");
-        assert_eq!(wire["contract_version"], "filament.checked-package/v2");
+        assert_eq!(wire["contract_version"], "filament.checked-package/v3");
     }
 }
 

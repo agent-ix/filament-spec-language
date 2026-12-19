@@ -534,7 +534,7 @@ fn probability_constraints_preserve_over_slots_and_collection_boundaries() {
     );
 }
 
-fn package() -> Arc<CheckedPackageV2> {
+fn package() -> Arc<IrCheckedPackage> {
     let directory = crate::read::tests::fspec_directory();
     let fixture = "fixtures/positive-timed-clause-nodes.json";
     let path = directory
@@ -635,7 +635,7 @@ fn guard_families_projection_preserves_exact_work_storage_and_cancellation() {
 }
 
 fn keys(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     preparation: &mut InputPreparation<'_>,
 ) -> fsl_package_base::wire_id::WireGraph {
     let graph = package.resolved_graph();
@@ -648,7 +648,7 @@ fn keys(
 }
 
 fn projection(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     preparation: &mut InputPreparation<'_>,
 ) -> Result<Vec<TimedModelNodes>, TimedModelReadFailure> {
     TimedModelNodes::from_admitted_funded(package, preparation)

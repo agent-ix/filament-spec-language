@@ -473,7 +473,7 @@ fn recompile_input<W: SourceWriter, C: ParseCallCounter>(
     temporal_selections: &[fsl_package_base::TemporalClockSelection],
     parse_calls: &mut C,
     cancel: &Cancel,
-) -> Result<(Recompiled, Box<filament_contract_model::CheckedPackageV2>), ReplayRefusal> {
+) -> Result<(Recompiled, Box<filament_contract_model::CheckedPackage>), ReplayRefusal> {
     // Rule 1: strictly ascending identities, before anything is built.
     for (index, pair) in request.dependencies().windows(2).enumerate() {
         crate::model_check::replay::poll_cancel(cancel)?;

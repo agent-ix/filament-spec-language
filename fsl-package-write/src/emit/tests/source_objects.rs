@@ -6,7 +6,7 @@ mod retained_bytes;
 use super::*;
 use dispatch::order_candidates;
 use filament_contract_model::{
-    CheckedPackageReadLimits, CheckedPackageV2, CheckedPackageV2ReadResult,
+    CheckedPackageReadLimits, CheckedPackage as IrCheckedPackage, CheckedPackageReadResult,
 };
 use filament_semantic_value::checking::CheckMode;
 
@@ -133,13 +133,13 @@ fn fixtures_s_s_r_and_s_p_emit_source_objects() {
                     }),
                 "V4 has its complete consuming channel"
             );
-            let read = CheckedPackageV2::read(
+            let read = IrCheckedPackage::read(
                 emission.package().bytes(),
                 CheckedPackageReadLimits::bounded(),
                 emission.evidence(),
             );
             assert!(
-                matches!(&read, CheckedPackageV2ReadResult::Admitted(_)),
+                matches!(&read, CheckedPackageReadResult::Admitted(_)),
                 "original strict admission: {read:?}"
             );
             drop(read);
@@ -414,7 +414,7 @@ pub(super) fn read_correspondence(
     evidence
         .insert_domain_package_document(package_identity(document), document.to_vec())
         .expect("the selected TC-195 model document is reader evidence");
-    let read = crate::read::read_checked_package_v2(
+    let read = crate::read::read_checked_package_fixture(
         emission.package().bytes(),
         library(),
         crate::V2ReadLimits::fixture(),
@@ -884,7 +884,7 @@ fn a_source_object_package_reads_back_only_the_selected_models_rows() {
 
     let (source_only, _) = correspondence_unit(false, WIDGET);
     source_object_node(&wire(&source_only), "Widget");
-    let read = crate::read::read_checked_package_v2(
+    let read = crate::read::read_checked_package_fixture(
         source_only.package().bytes(),
         library(),
         crate::V2ReadLimits::fixture(),
@@ -1245,12 +1245,12 @@ fn source_object_identity_rows_roundtrip_through_qc30_intake() {
     for feature in wire["lock"]["required_features"].as_array().unwrap() {
         evidence.support_feature(feature.as_str().unwrap());
     }
-    let read = CheckedPackageV2::read(
+    let read = IrCheckedPackage::read(
         emission.package().bytes(),
         CheckedPackageReadLimits::bounded(),
         &evidence,
     );
-    let CheckedPackageV2ReadResult::Admitted(package) = read else {
+    let CheckedPackageReadResult::Admitted(package) = read else {
         panic!("QC-30 intake admits source object package: {read:?}");
     };
     let rows = crate::emit::identity_rows::identity_rows(
@@ -1413,12 +1413,12 @@ fn source_object_operations_roundtrip_through_qc30_intake() {
     for feature in wire["lock"]["required_features"].as_array().unwrap() {
         evidence.support_feature(feature.as_str().unwrap());
     }
-    let read = CheckedPackageV2::read(
+    let read = IrCheckedPackage::read(
         emission.package().bytes(),
         CheckedPackageReadLimits::bounded(),
         &evidence,
     );
-    let CheckedPackageV2ReadResult::Admitted(package) = read else {
+    let CheckedPackageReadResult::Admitted(package) = read else {
         panic!("QC-30 intake admits source object package: {read:?}");
     };
     let rows = crate::emit::identity_rows::identity_rows(
@@ -2353,7 +2353,7 @@ fn a_forged_source_operation_body_row_refuses() {
 
 /// The emitted wire, the strictly read package and the `identities.json` bytes
 /// S4 writes for `unit`.
-fn admitted_identity_file(unit: &str) -> (Value, CheckedPackageV2, Vec<u8>) {
+fn admitted_identity_file(unit: &str) -> (Value, IrCheckedPackage, Vec<u8>) {
     let text = format!("{HEADER}{unit}");
     let packages = fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).unwrap();
     let declarations =
@@ -2406,13 +2406,13 @@ pub(super) fn assert_published_checked_package_schema(bytes: &[u8]) {
 }
 
 /// The strict read of `bytes`, which must admit them with no identity row.
-fn strict_read(bytes: &[u8], wire: &Value) -> CheckedPackageV2 {
+fn strict_read(bytes: &[u8], wire: &Value) -> IrCheckedPackage {
     let mut evidence = CheckedPackageEvidence::new();
     for feature in wire["lock"]["required_features"].as_array().unwrap() {
         evidence.support_feature(feature.as_str().unwrap());
     }
-    let read = CheckedPackageV2::read(bytes, CheckedPackageReadLimits::bounded(), &evidence);
-    let CheckedPackageV2ReadResult::Admitted(package) = read else {
+    let read = IrCheckedPackage::read(bytes, CheckedPackageReadLimits::bounded(), &evidence);
+    let CheckedPackageReadResult::Admitted(package) = read else {
         panic!("the strict read admits the package with no identity row: {read:?}");
     };
     *package
@@ -2421,7 +2421,7 @@ fn strict_read(bytes: &[u8], wire: &Value) -> CheckedPackageV2 {
 /// The identity-file read of `file` over `package`.
 fn read_identity_file(
     file: &Value,
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
 ) -> Result<crate::ReadIdentityRows, crate::IdentityFileRefusal> {
     let mut text = serde_json::to_vec_pretty(file).expect("identity JSON writes");
     text.push(b'\n');
@@ -2879,7 +2879,7 @@ fn an_optional_clock_is_rendered_once_in_every_member_entry() {
 /// function it names, so the rows moved with their uses.
 /// The functions the body-location rows of `application` at `occurrence` name.
 fn data_rows(
-    admitted: &filament_contract_model::CheckedPackageV2,
+    admitted: &filament_contract_model::CheckedPackage,
     application: &CheckedNodeId,
     occurrence: u64,
 ) -> Vec<CheckedNodeId> {
@@ -2901,16 +2901,16 @@ fn data_rows(
 fn fixture_s_regions_and_rows_follow_the_owner_walk_numbering() {
     use filament_contract_model::{
         CheckedBodyLocationOrigin, CheckedOccurrenceRole as Role, CheckedPackageReadLimits,
-        CheckedPackageV2, CheckedPackageV2ReadResult,
+        CheckedPackage as IrCheckedPackage, CheckedPackageReadResult,
     };
     let package = fixture_s_package();
     let emission = emit_checked(&package).expect("S4 emits fixture S");
-    let admitted = match CheckedPackageV2::read(
+    let admitted = match IrCheckedPackage::read(
         emission.package().bytes(),
         CheckedPackageReadLimits::bounded(),
         emission.evidence(),
     ) {
-        CheckedPackageV2ReadResult::Admitted(admitted) => admitted,
+        CheckedPackageReadResult::Admitted(admitted) => admitted,
         failure => panic!("the strict reader admits fixture S: {failure:?}"),
     };
     let region = |node: &CheckedNodeId, role: Role, ordinal: u64| {
@@ -3082,13 +3082,13 @@ fn source_population_declaration_retains_its_defining_unit_and_original_name_onc
             &later[start..end],
             "body C using P on Order::measure(n) { n }"
         );
-        let read = CheckedPackageV2::read(
+        let read = IrCheckedPackage::read(
             emission.package().bytes(),
             CheckedPackageReadLimits::bounded(),
             emission.evidence(),
         );
         assert!(
-            matches!(&read, CheckedPackageV2ReadResult::Admitted(_)),
+            matches!(&read, CheckedPackageReadResult::Admitted(_)),
             "original strict admission: {read:?}"
         );
         drop(read);
@@ -3147,12 +3147,12 @@ fn source_population_declaration_retains_its_defining_unit_and_original_name_onc
         .unwrap();
         assert!(
             matches!(
-                CheckedPackageV2::read(
+                IrCheckedPackage::read(
                     &bytes,
                     CheckedPackageReadLimits::bounded(),
                     emission.evidence()
                 ),
-                CheckedPackageV2ReadResult::Refused(_)
+                CheckedPackageReadResult::Refused(_)
             ),
             "a real declaration occurrence requires its declaration"
         );

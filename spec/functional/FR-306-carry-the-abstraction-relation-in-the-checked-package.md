@@ -28,7 +28,7 @@ relationships:
 
 When the S4 emitter writes a checked package whose unit declares an
 abstraction relation, the emitter SHALL write the `CheckedAbstractionRelation`
-as one `filament.checked-package/v2` node, so the relation is part of the
+as one `filament.checked-package/v3` node, so the relation is part of the
 checked package's value, and the checked package SHALL be the relation's only
 authority.
 
@@ -86,7 +86,7 @@ through S6a (ADR-012 §8; ADR-017 AR-5).
 
 | ID | Criteria | Verification |
 | --- | --- | --- |
-| FR-306-AC-1 | A unit with FR-304-AC-1's relation emits one relation node, and reading the emitted v2 bytes yields the same three keys and binding values that the in-process `CheckedAbstractionRelation` holds. | Test (TC-804) |
+| FR-306-AC-1 | A unit with FR-304-AC-1's relation emits one relation node, and reading the emitted v3 bytes yields the same three keys and binding values that the in-process `CheckedAbstractionRelation` holds. | Test (TC-804) |
 | FR-306-AC-2 | Recompiling the unit unchanged gives an equal relation node id and body. Changing one `ObjectBinding` field's `RustField` gives a relation node with an equal node id and an unequal body, whose `objects` entry for that type holds the new `RustField` in `fields` where the first holds the old one, and the changed package reads back. | Test (TC-804) |
 | FR-306-AC-3 | The unit's requirement records and their `route` results are equal with and without its relation declaration. | Test (TC-805) |
 | FR-306-AC-4 | A clause run of the unit's ConfigVersion clauses through the spine run entry gives the same disposition with and without its relation declaration. | Test (TC-805) |

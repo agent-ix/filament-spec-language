@@ -2,7 +2,7 @@
 //! The original native allowance measures one authentic protocol input graph.
 
 use filament_contract_model::{
-    CheckedNativeTraversalBudget, CheckedPackageV2, CheckedTraversalBudget,
+    CheckedNativeTraversalBudget, CheckedPackage as IrCheckedPackage, CheckedTraversalBudget,
     CheckedTraversalBudgetError, CheckedTraversalCharge, NativeJoinBudget, NativeJoinCharge,
     NativeJoinChargeKind, NativeJoinDeniedCharge, NativeJoinLocus, NativeJoinLocusSource,
 };
@@ -15,7 +15,7 @@ use ix_trace_rs::trace;
 
 fn with_protocol(
     check: impl FnOnce(
-        &CheckedPackageV2,
+        &IrCheckedPackage,
         &fsl_package::BarePackage<'_>,
         &fsl_semantics::model::intake::ModelPackageInput,
         &[u8],
@@ -110,7 +110,7 @@ fn prior(original: &mut NativeJoinBudget) {
 }
 
 fn run(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     original: &mut NativeJoinBudget,
     cancel: &Cancel,
 ) -> (
@@ -279,7 +279,7 @@ struct ProtocolBytes<'a> {
 }
 
 impl<'a> ProtocolBytes<'a> {
-    fn of(package: &CheckedPackageV2, supplied: &BarePackage<'_>, bytes: &'a [u8]) -> Self {
+    fn of(package: &IrCheckedPackage, supplied: &BarePackage<'_>, bytes: &'a [u8]) -> Self {
         let supply = supplied.supply().expect("original authenticated supply");
         Self {
             package: bytes,

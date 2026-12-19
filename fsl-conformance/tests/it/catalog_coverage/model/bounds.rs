@@ -73,7 +73,7 @@ invariant Both using v on M::Order at current {{
             evidence.insert_domain_package_document(identity.as_str(), document.to_json_bytes().into_boxed_slice()).unwrap();
         }
         let bytes = serde_json::to_vec(&wire).unwrap();
-        let CheckedPackageDispatchResult::AdmittedV2(reordered) = read_checked_package(&bytes, limits.for_ir(), &evidence) else {
+        let CheckedPackageReadResult::Admitted(reordered) = filament_contract_model::CheckedPackage::read(&bytes, limits.for_ir(), &evidence) else {
             panic!("the same bounds must admit in reversed carrier order");
         };
         let mut supply_budget = limits.native_join_budget();

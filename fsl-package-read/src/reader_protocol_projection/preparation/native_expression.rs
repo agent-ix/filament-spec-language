@@ -420,7 +420,7 @@ impl ReaderProvision for NativeExpressionCaller<'_, '_, '_> {
     #[implements("FR-940-AC-67")]
     fn object_fields<'a>(
         &self,
-        package: &'a filament_contract_model::CheckedPackageV2,
+        package: &'a filament_contract_model::CheckedPackage,
         id: &CheckedNodeId,
     ) -> Result<filament_contract_model::CheckedBorrowedModelObjectFields<'a>, AdmissionStopped>
     {
@@ -436,7 +436,7 @@ impl ReaderProvision for NativeExpressionCaller<'_, '_, '_> {
     #[implements("FR-940-AC-67")]
     fn record_fields<'a>(
         &self,
-        package: &'a filament_contract_model::CheckedPackageV2,
+        package: &'a filament_contract_model::CheckedPackage,
         id: &CheckedNodeId,
     ) -> Result<filament_contract_model::CheckedBorrowedModelRecordFields<'a>, AdmissionStopped>
     {
@@ -466,7 +466,7 @@ impl ReaderProvision for NativeExpressionCaller<'_, '_, '_> {
     #[implements("FR-940-AC-67")]
     fn node_kind(
         &self,
-        package: &filament_contract_model::CheckedPackageV2,
+        package: &filament_contract_model::CheckedPackage,
         id: &CheckedNodeId,
     ) -> Result<Option<filament_contract_model::CheckedNodeKind>, AdmissionStopped> {
         let locus = filament_contract_model::NativeJoinLocus {
@@ -519,7 +519,7 @@ impl ReaderProvision for NativeExpressionCaller<'_, '_, '_> {
     #[implements("FR-940-AC-67")]
     fn declaration_index(
         &self,
-        package: &filament_contract_model::CheckedPackageV2,
+        package: &filament_contract_model::CheckedPackage,
         node: &CheckedNodeId,
         form: &str,
     ) -> Result<Option<usize>, AdmissionStopped> {
@@ -529,7 +529,7 @@ impl ReaderProvision for NativeExpressionCaller<'_, '_, '_> {
     #[implements("FR-940-AC-67")]
     fn structural_key<'a>(
         &self,
-        package: &'a filament_contract_model::CheckedPackageV2,
+        package: &'a filament_contract_model::CheckedPackage,
         id: &CheckedNodeId,
     ) -> Result<Option<&'a CheckedNodeId>, AdmissionStopped> {
         let locus = filament_contract_model::NativeJoinLocus {
@@ -573,7 +573,7 @@ impl ReaderProvision for NativeExpressionCaller<'_, '_, '_> {
     #[implements("FR-940-AC-67")]
     fn binders<'a>(
         &self,
-        admitted: &'a filament_contract_model::CheckedPackageV2,
+        admitted: &'a filament_contract_model::CheckedPackage,
         scope: &filament_contract_model::CheckedTerm,
         name: Option<&str>,
     ) -> Result<Vec<&'a filament_contract_model::CheckedSemanticNodeV2>, AdmissionStopped> {

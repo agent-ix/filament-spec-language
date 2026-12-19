@@ -5,7 +5,7 @@ use super::*;
 use filament_checked::node::{Arithmetic, NodeKind};
 use filament_contract_model::{
     with_native_budget_observer, CheckedBodyLocationOrigin, CheckedKeyOrdinal,
-    CheckedPackageReadLimits, CheckedPackageV2, CheckedPackageV2BudgetedReadResult,
+    CheckedPackageReadLimits, CheckedPackage as IrCheckedPackage, CheckedPackageBudgetedReadResult,
     NativeBudgetEvent, NativeBudgetResource, NativeJoinBudget, NativeJoinLocusSource,
     PackageReadStage,
 };
@@ -332,26 +332,26 @@ fn qualify(family: Family, count: usize, require_default_denial: bool) {
     };
     rss(family, count, "before-read");
     let admitted =
-        match CheckedPackageV2::read_with_budget(wire.bytes(), read_limits, &evidence, &mut budget)
+        match IrCheckedPackage::read_with_budget(wire.bytes(), read_limits, &evidence, &mut budget)
         {
-            CheckedPackageV2BudgetedReadResult::Admitted(package) => package,
-            CheckedPackageV2BudgetedReadResult::Refused(refusal) => panic!(
+            CheckedPackageBudgetedReadResult::Admitted(package) => package,
+            CheckedPackageBudgetedReadResult::Refused(refusal) => panic!(
                 "{family:?}: strict read refused code={:?} cause={:?}",
                 refusal.code, refusal.cause
             ),
-            CheckedPackageV2BudgetedReadResult::Incomplete(failure) => {
+            CheckedPackageBudgetedReadResult::Incomplete(failure) => {
                 panic!("{family:?}: strict read incomplete {failure:?}")
             }
-            CheckedPackageV2BudgetedReadResult::BudgetIncomplete(failure) => {
+            CheckedPackageBudgetedReadResult::BudgetIncomplete(failure) => {
                 panic!("{family:?}: strict read budget {failure:?}")
             }
-            CheckedPackageV2BudgetedReadResult::Exhausted(failure) => {
+            CheckedPackageBudgetedReadResult::Exhausted(failure) => {
                 panic!("{family:?}: strict read exhausted {failure:?}")
             }
-            CheckedPackageV2BudgetedReadResult::CatalogUnavailable(_) => {
+            CheckedPackageBudgetedReadResult::CatalogUnavailable(_) => {
                 panic!("{family:?}: catalog unavailable")
             }
-            CheckedPackageV2BudgetedReadResult::HostAllocationFailed(failure) => {
+            CheckedPackageBudgetedReadResult::HostAllocationFailed(failure) => {
                 panic!("{family:?}: host allocation failed {failure:?}")
             }
         };
@@ -483,13 +483,13 @@ fn row_preflight_names_the_first_unpaid_byte_and_legacy_whole_path_refuses() {
     location.remove("down");
     location.insert("path".to_owned(), json!([]));
     let bytes = super::super::wire_bytes(&wire).unwrap();
-    let result = CheckedPackageV2::read_with_budget(
+    let result = IrCheckedPackage::read_with_budget(
         &bytes,
         CheckedPackageReadLimits::bounded(),
         emitted.evidence(),
         &mut NativeJoinBudget::new(100_000_000, 100_000_000).with_read_storage_limit(100_000_000),
     );
-    let CheckedPackageV2BudgetedReadResult::Refused(refusal) = result else {
+    let CheckedPackageBudgetedReadResult::Refused(refusal) = result else {
         panic!("legacy whole path must refuse")
     };
     assert_eq!(
@@ -613,13 +613,13 @@ fn read_heap_while_fsl_objects_are_live(family: Family, count: usize) -> ReadHea
             let measured = allocation_counter::measure(|| {
                 std::hint::black_box((&text, &package, &emission, &wire, &evidence));
                 admitted = Some(with_native_budget_observer(observe_read_storage, || {
-                    match CheckedPackageV2::read_with_budget(
+                    match IrCheckedPackage::read_with_budget(
                         wire.bytes(),
                         read_limits,
                         &evidence,
                         &mut budget,
                     ) {
-                        CheckedPackageV2BudgetedReadResult::Admitted(package) => package,
+                        CheckedPackageBudgetedReadResult::Admitted(package) => package,
                         other => panic!("{family:?}: strict read did not admit: {other:?}"),
                     }
                 }));

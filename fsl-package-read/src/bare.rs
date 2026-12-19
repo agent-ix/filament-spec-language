@@ -2,7 +2,7 @@
 //! FR-531: the evaluation entry over a checked package read from its bytes
 //! alone.
 //!
-//! A [`BarePackage`] borrows the [`CheckedPackageV2`] that Contract IR's
+//! A [`BarePackage`] borrows the [`IrCheckedPackage`] that Contract IR's
 //! `read_checked_package` returned. It has no other constructor, so no value
 //! of the source side (`CheckedPackage`, `Emission`, `AdmittedPackageRead`)
 //! can reach the evaluation code that takes it. The identity rows a protocol
@@ -14,7 +14,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_contract_model::{
-    CheckedNodeId, CheckedNodeKind, CheckedPackageV2, ExactTypeProjection,
+    CheckedNodeId, CheckedNodeKind, CheckedPackage as IrCheckedPackage, ExactTypeProjection,
     ExactTypeProjectionError, FunctionForm, NativeJoinBudget, RequirementItemRow, ScalarTypeForm,
     SelectedExactDeclarationForm, SelectedExactDeclarationRow, SelectedExactFieldRow,
     SelectedExactIdentities, SelectedExactIdentity, SelectedSourceObjectRow, SelectedSourceObjects,
@@ -53,7 +53,7 @@ pub const IDENTITIES_FORMAT: &str =
 /// ```
 ///
 /// ```compile_fail,E0599
-/// fn forge(graph: filament_contract_model::CheckedPackageV2) {
+/// fn forge(graph: filament_contract_model::CheckedPackage) {
 ///     use fsl_package_read::BarePackage;
 ///     let _ = BarePackage::from_graph(&graph);
 /// }
@@ -74,7 +74,7 @@ pub const IDENTITIES_FORMAT: &str =
 #[derive(Debug)]
 pub struct BarePackage<'p> {
     dependency_views: Vec<BarePackage<'p>>,
-    package: &'p CheckedPackageV2,
+    package: &'p IrCheckedPackage,
     /// The exact bytes that admitted `package`, when this value was built
     /// from a reader-backed handoff. A bare package made directly from a
     /// checked object has no byte witness.
@@ -377,7 +377,7 @@ impl<'p> BarePackage<'p> {
 
     /// The bare package over `package`, with no supply.
     #[implements("FR-940-AC-30")]
-    pub fn new(package: &'p CheckedPackageV2) -> Self {
+    pub fn new(package: &'p IrCheckedPackage) -> Self {
         Self {
             dependency_views: Vec::new(),
             identity: fsl_semantics::library::LibraryName::of_package(package),
@@ -418,7 +418,7 @@ impl<'p> BarePackage<'p> {
         // would define the same keys.
         let mut names: BTreeSet<&str> = std::iter::once(self.package)
             .chain(self.dependency_views.iter().map(|view| view.package))
-            .map(CheckedPackageV2::name)
+            .map(IrCheckedPackage::name)
             .collect();
         if let Some(artifact) = artifacts
             .iter()
@@ -478,7 +478,7 @@ impl<'p> BarePackage<'p> {
         }
         let names_this_package = serde_json::from_slice::<Head<'_>>(bytes).is_ok_and(|head| {
             head.name == Some(self.package.name())
-                && head.contract_version == Some(crate::CHECKED_PACKAGE_V2)
+                && head.contract_version == Some(crate::CHECKED_PACKAGE)
         });
         if names_this_package {
             self.canonical_bytes = Some(bytes);
@@ -1121,7 +1121,7 @@ impl<'p> BarePackage<'p> {
     }
 
     /// The package.
-    pub fn package(&self) -> &'p CheckedPackageV2 {
+    pub fn package(&self) -> &'p IrCheckedPackage {
         self.package
     }
 
@@ -1268,7 +1268,7 @@ impl<'p> BarePackage<'p> {
     /// two parents retain is one retained value and is listed once; two
     /// distinct values that share a name are both listed. The root package is
     /// not listed.
-    pub fn dependencies(&self) -> Vec<&'p CheckedPackageV2> {
+    pub fn dependencies(&self) -> Vec<&'p IrCheckedPackage> {
         crate::analysis_view::closure(self.package)
     }
 }
@@ -2136,7 +2136,7 @@ fn form_of(spelling: &str) -> Option<SelectedExactDeclarationForm> {
 
 /// The package's nodes by structural key, for writing a key as the node
 /// reference the wire spells it with.
-fn node_references(package: &CheckedPackageV2) -> Option<BTreeMap<NodeKey, CheckedNodeId>> {
+fn node_references(package: &IrCheckedPackage) -> Option<BTreeMap<NodeKey, CheckedNodeId>> {
     let graph = wire_graph(package).ok()?;
     package
         .resolved_graph()
@@ -2187,7 +2187,7 @@ impl ReadIdentityRows {
 
     pub(crate) fn source_operation_validation_work_bound(
         &self,
-        package: &CheckedPackageV2,
+        package: &IrCheckedPackage,
     ) -> u128 {
         let effects = package.operation_effect_rows().map_or(0, <[_]>::len) as u128;
         let rows = self.source_operations.len() as u128;
@@ -2221,7 +2221,7 @@ impl ReadIdentityRows {
     /// runs out, which says nothing about the rows.
     pub fn selected(
         &self,
-        package: &CheckedPackageV2,
+        package: &IrCheckedPackage,
         budget: &mut NativeJoinBudget,
     ) -> Result<SelectedExactIdentities, IdentityJoinFailure> {
         if self.package != package.name() {
@@ -2252,7 +2252,7 @@ impl ReadIdentityRows {
 
     fn source_enum_coverage(
         &self,
-        package: &CheckedPackageV2,
+        package: &IrCheckedPackage,
         budget: &mut NativeJoinBudget,
     ) -> Result<(), crate::NativeRowError> {
         let locus = crate::native_row::start(budget, "source_enum_coverage")?;
@@ -2282,7 +2282,7 @@ impl ReadIdentityRows {
 
     fn join(
         &self,
-        package: &CheckedPackageV2,
+        package: &IrCheckedPackage,
         budget: &mut NativeJoinBudget,
     ) -> Result<SelectedExactIdentities, IdentityRowsJoinError> {
         let source_enums = source_enum::copy_rows(&self.source_enums, budget)?;
@@ -2397,7 +2397,7 @@ impl ReadIdentityRows {
     /// Validate source-object rows against this package's admitted nodes.
     pub fn selected_source_objects<'a>(
         &self,
-        package: &'a CheckedPackageV2,
+        package: &'a IrCheckedPackage,
     ) -> Result<SelectedSourceObjects<'a>, filament_contract_model::SelectedSourceObjectError> {
         SelectedSourceObjects::from_stage_rows(
             package,
@@ -2413,7 +2413,7 @@ impl ReadIdentityRows {
     /// Validate source-operation rows against this package under `work_limit`.
     pub fn selected_source_operations<'a>(
         &self,
-        package: &'a CheckedPackageV2,
+        package: &'a IrCheckedPackage,
         work_limit: u64,
     ) -> Result<SelectedSourceOperations<'a>, filament_contract_model::SelectedOperationMemberError>
     {
@@ -2440,7 +2440,7 @@ impl ReadIdentityRows {
     #[implements("FR-531-AC-84")]
     pub fn read(
         identities_json: &[u8],
-        package: &CheckedPackageV2,
+        package: &IrCheckedPackage,
         budget: &mut NativeJoinBudget,
     ) -> Result<Self, IdentityFileRefusal> {
         let malformed = |member: IdentityMember| IdentityFileRefusal::Malformed { member };
@@ -2652,7 +2652,7 @@ impl ReadIdentityRows {
 
     /// The rows of the in-process unit, for a package it was emitted as.
     pub fn of_rows(
-        package: &CheckedPackageV2,
+        package: &IrCheckedPackage,
         declarations: Vec<SelectedExactDeclarationRow>,
         fields: Vec<SelectedExactFieldRow>,
         source_records: Vec<SelectedSourceRecordRow>,
@@ -2683,7 +2683,7 @@ impl ReadIdentityRows {
         reason = "mirrors the existing wide signature; a parameter struct is a separate refactor"
     )]
     pub fn of_rows_with_source_rows(
-        package: &CheckedPackageV2,
+        package: &IrCheckedPackage,
         declarations: Vec<SelectedExactDeclarationRow>,
         fields: Vec<SelectedExactFieldRow>,
         source_records: Vec<SelectedSourceRecordRow>,
@@ -2767,7 +2767,7 @@ impl ReadIdentityRows {
     ///
     /// [`IdentityFileRefusal::Malformed`] for a compound unit, which is no
     /// selected declaration, and for a key the package does not hold.
-    pub fn to_bytes(&self, package: &CheckedPackageV2) -> Result<Vec<u8>, IdentityFileRefusal> {
+    pub fn to_bytes(&self, package: &IrCheckedPackage) -> Result<Vec<u8>, IdentityFileRefusal> {
         let malformed = |member: IdentityMember| IdentityFileRefusal::Malformed { member };
         self.selected_source_objects(package)?;
         let work_bound = self.source_operation_validation_work_bound(package);

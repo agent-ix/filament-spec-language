@@ -8,7 +8,7 @@
 //! for [`BarePackage`] (a package admitted from bytes), and for no other
 //! type: in particular not for [`crate::CheckedPackage`], so nothing read from
 //! bytes becomes a checked package (FR-087 R-10). Both implementations read
-//! the admitted [`CheckedPackageV2`], never a source-side value, so they
+//! the admitted [`IrCheckedPackage`], never a source-side value, so they
 //! return equal values for a package and the bytes it was written to.
 //!
 //! Each engine family ports onto this trait by adding the accessor for the
@@ -21,7 +21,7 @@ use std::collections::{BTreeSet, VecDeque};
 
 use filament_checked::model::domain_package::DomainPackageRef;
 use filament_contract_model::{
-    CheckedNodeId, CheckedNodeKind, CheckedPackageV2, ClaimNameRow, FunctionForm, ProtocolForm,
+    CheckedNodeId, CheckedNodeKind, CheckedPackage as IrCheckedPackage, ClaimNameRow, FunctionForm, ProtocolForm,
     StateForm, TemporalClauseName,
 };
 use fsl_semantics::library::LibraryName;
@@ -32,7 +32,7 @@ use ix_trace_rs::implements;
 
 /// The packages a view's package depends on, each once, nearest first, in
 /// lock-selection order. The root package is not listed.
-pub type DependencyClosure<'p> = Vec<&'p CheckedPackageV2>;
+pub type DependencyClosure<'p> = Vec<&'p IrCheckedPackage>;
 
 mod sealed {
     /// Private to `fsl_package`: no other type implements the view.
@@ -48,7 +48,7 @@ mod sealed {
 /// use fsl_package_read::analysis_view::AnalysisView;
 /// struct Local;
 /// impl AnalysisView for Local {
-///     fn package(&self) -> &filament_contract_model::CheckedPackageV2 {
+///     fn package(&self) -> &filament_contract_model::CheckedPackage {
 ///         unreachable!()
 ///     }
 ///     fn identity(&self) -> &fsl_semantics::library::LibraryName {
@@ -69,7 +69,7 @@ mod sealed {
 /// ```
 pub trait AnalysisView: sealed::Sealed {
     /// The admitted package every other accessor reads.
-    fn package(&self) -> &CheckedPackageV2;
+    fn package(&self) -> &IrCheckedPackage;
 
     /// The package's admitted abstraction rows, keyed by their typed model identities.
     #[implements("FR-940-AC-53")]
@@ -562,7 +562,7 @@ pub trait AnalysisView: sealed::Sealed {
 /// The checked induction roles are also needed when replay calls the base
 /// and step predicates by name. No unrelated predicate enters that route.
 #[implements("FSpec-FR-347-AC-1")]
-pub(crate) fn selectable_function(package: &CheckedPackageV2, id: &CheckedNodeId) -> bool {
+pub(crate) fn selectable_function(package: &IrCheckedPackage, id: &CheckedNodeId) -> bool {
     match package.node_kind(id) {
         Some(CheckedNodeKind::Function(FunctionForm::PureFunction)) => true,
         Some(CheckedNodeKind::Function(FunctionForm::Predicate)) => package
@@ -687,10 +687,10 @@ pub(crate) fn own_claim_row(rows: &[ClaimNameRow], name: &str) -> Option<ClaimOc
 }
 
 /// Walk each retained package once, preserving nearest-first lock order.
-pub(crate) fn closure(package: &CheckedPackageV2) -> DependencyClosure<'_> {
+pub(crate) fn closure(package: &IrCheckedPackage) -> DependencyClosure<'_> {
     let mut closure: DependencyClosure<'_> = Vec::new();
     let mut seen = std::collections::HashSet::new();
-    let mut queue: VecDeque<&CheckedPackageV2> = package.direct_dependencies().collect();
+    let mut queue: VecDeque<&IrCheckedPackage> = package.direct_dependencies().collect();
     while let Some(next) = queue.pop_front() {
         if !seen.insert(std::ptr::from_ref(next)) {
             continue;
@@ -705,7 +705,7 @@ impl sealed::Sealed for AdmittedPackageRead<'_> {}
 impl sealed::Sealed for BarePackage<'_> {}
 
 impl AnalysisView for AdmittedPackageRead<'_> {
-    fn package(&self) -> &CheckedPackageV2 {
+    fn package(&self) -> &IrCheckedPackage {
         self.admitted()
     }
 
@@ -715,7 +715,7 @@ impl AnalysisView for AdmittedPackageRead<'_> {
 }
 
 impl AnalysisView for BarePackage<'_> {
-    fn package(&self) -> &CheckedPackageV2 {
+    fn package(&self) -> &IrCheckedPackage {
         BarePackage::package(self)
     }
 

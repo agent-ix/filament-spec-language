@@ -4,7 +4,7 @@
 //! admitted through FSL's I2 read; each expectation is read by the test from
 //! FR-045's table, from the view, or from the package's lock.
 
-use filament_contract_model::{CheckedNodeId, CheckedPackageV2, CheckedSelectionRole};
+use filament_contract_model::{CheckedNodeId, CheckedPackage as IrCheckedPackage, CheckedSelectionRole};
 
 use super::temporal_clause::{
     admit, compile, declared, declared_on, evidence, unit, EVENT, INFINITE,
@@ -32,7 +32,7 @@ const MIXED: &str =
 const NONE: &str = "holds(c.versionNumber = 1)";
 
 /// The clause ids of `package`, in graph order.
-fn clauses(package: &CheckedPackageV2) -> Vec<CheckedNodeId> {
+fn clauses(package: &IrCheckedPackage) -> Vec<CheckedNodeId> {
     use filament_contract_model::{CheckedNodeKind, TemporalForm};
     package
         .resolved_graph()
@@ -45,11 +45,11 @@ fn clauses(package: &CheckedPackageV2) -> Vec<CheckedNodeId> {
 }
 
 /// The package of the one named clause with `body` under `profile`.
-fn package_of_named(profile: &str, name: &str, body: &str) -> std::sync::Arc<CheckedPackageV2> {
+fn package_of_named(profile: &str, name: &str, body: &str) -> std::sync::Arc<IrCheckedPackage> {
     admit(&compile(&unit(profile, &declared(name, body))))
 }
 
-fn package_of(profile: &str, body: &str) -> std::sync::Arc<CheckedPackageV2> {
+fn package_of(profile: &str, body: &str) -> std::sync::Arc<IrCheckedPackage> {
     package_of_named(profile, "Due", body)
 }
 
@@ -510,7 +510,7 @@ fn the_closure_changes_only_the_future_rows_target() {
 
 /// The lock's `profile_selections` row of `profile`, read by the test.
 fn lock_row(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     profile: &str,
 ) -> filament_contract_model::CheckedSelection {
     let rows: Vec<_> = package

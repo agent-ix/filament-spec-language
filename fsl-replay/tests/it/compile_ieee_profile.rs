@@ -2,7 +2,7 @@
 //! Genuine complete-V1 IEEE source routes, lock evidence and strict IR admission.
 
 use filament_contract_model::{
-    CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2, CheckedPackageV2ReadResult,
+    CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackage as IrCheckedPackage, CheckedPackageReadResult,
 };
 use fsl_replay::{
     compile_admitted, AdmittedContext, AdmittedRefusal, Code, DependencyInput, EmittedUnit,
@@ -197,12 +197,12 @@ fn strict_ir_reader_admits_the_genuine_float_source_packages() {
         for feature in wire["lock"]["required_features"].as_array().unwrap() {
             evidence.support_feature(feature.as_str().unwrap());
         }
-        let read = CheckedPackageV2::read(
+        let read = IrCheckedPackage::read(
             compiled.package().bytes(),
             CheckedPackageReadLimits::bounded(),
             &evidence,
         );
-        let CheckedPackageV2ReadResult::Admitted(package) = read else {
+        let CheckedPackageReadResult::Admitted(package) = read else {
             panic!("strict IR admission failed: {read:?}");
         };
         assert_eq!(
@@ -243,12 +243,12 @@ fn strict_ir_reader_admits_fma_relations_and_float_orderings() {
             for feature in wire["lock"]["required_features"].as_array().unwrap() {
                 evidence.support_feature(feature.as_str().unwrap());
             }
-            let read = CheckedPackageV2::read(
+            let read = IrCheckedPackage::read(
                 compiled.package().bytes(),
                 CheckedPackageReadLimits::bounded(),
                 &evidence,
             );
-            let CheckedPackageV2ReadResult::Admitted(package) = read else {
+            let CheckedPackageReadResult::Admitted(package) = read else {
                 panic!("strict IR admission failed for {source}: {read:?}");
             };
             assert_eq!(
@@ -1149,9 +1149,9 @@ fn strict_read(wire: &Value) -> Result<(), (String, String)> {
     for feature in wire["lock"]["required_features"].as_array().unwrap() {
         evidence.support_feature(feature.as_str().unwrap());
     }
-    match CheckedPackageV2::read(&bytes, CheckedPackageReadLimits::bounded(), &evidence) {
-        CheckedPackageV2ReadResult::Admitted(_) => Ok(()),
-        CheckedPackageV2ReadResult::Refused(refusal) => {
+    match IrCheckedPackage::read(&bytes, CheckedPackageReadLimits::bounded(), &evidence) {
+        CheckedPackageReadResult::Admitted(_) => Ok(()),
+        CheckedPackageReadResult::Refused(refusal) => {
             let tag = |value: Value| value.as_str().unwrap_or_default().to_owned();
             Err((
                 tag(serde_json::to_value(refusal.code).unwrap()),

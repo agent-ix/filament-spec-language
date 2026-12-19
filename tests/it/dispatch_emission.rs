@@ -4,8 +4,8 @@
 
 use filament_contract_model::{
     CheckedEffectiveId, CheckedOccurrence, CheckedPackageEvidence, CheckedPackageReadLimits,
-    CheckedPackageRefusalCause, CheckedPackageRefusalCode, CheckedPackageV2,
-    CheckedPackageV2ReadResult,
+    CheckedPackageRefusalCause, CheckedPackageRefusalCode, CheckedPackage as IrCheckedPackage,
+    CheckedPackageReadResult,
 };
 use filament_exact::{Cancel, EffectiveId, NodeKey};
 use fsl_foundation::SourceIdentity;
@@ -256,7 +256,7 @@ fn checked_effective_id(identity: &EffectiveId) -> CheckedEffectiveId {
 
 fn assert_captured_decisions(
     bytes: &[u8],
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     captured: &[CapturedDecision],
 ) {
     let wire: Value = serde_json::from_slice(bytes).unwrap();
@@ -350,10 +350,10 @@ fn evidence(wire: &Value) -> CheckedPackageEvidence {
     evidence
 }
 
-fn admitted(bytes: &[u8]) -> CheckedPackageV2 {
+fn admitted(bytes: &[u8]) -> IrCheckedPackage {
     let wire: Value = serde_json::from_slice(bytes).expect("emitted JSON");
-    match CheckedPackageV2::read(bytes, CheckedPackageReadLimits::bounded(), &evidence(&wire)) {
-        CheckedPackageV2ReadResult::Admitted(package) => *package,
+    match IrCheckedPackage::read(bytes, CheckedPackageReadLimits::bounded(), &evidence(&wire)) {
+        CheckedPackageReadResult::Admitted(package) => *package,
         other => panic!("typed IR reader rejected emitted dispatch data: {other:?}"),
     }
 }
@@ -434,12 +434,12 @@ fn producer_dispatch_table_reads_with_ordered_candidate_witnesses() {
         .as_object_mut()
         .unwrap()
         .remove("selected_operation");
-    let refusal = match CheckedPackageV2::read(
+    let refusal = match IrCheckedPackage::read(
         &serde_json::to_vec(&missing).unwrap(),
         CheckedPackageReadLimits::bounded(),
         &evidence(&missing),
     ) {
-        CheckedPackageV2ReadResult::Refused(refusal) => refusal,
+        CheckedPackageReadResult::Refused(refusal) => refusal,
         other => panic!("missing candidate witness must refuse: {other:?}"),
     };
     assert_eq!(
@@ -469,12 +469,12 @@ fn producer_dispatch_table_reads_with_ordered_candidate_witnesses() {
     let without_carrier_bytes = serde_json::to_vec(&without_carrier).unwrap();
     // The authored rootCall precondition requires state_condition use rows,
     // independently of the callee functions' body_locations.
-    let refusal = match CheckedPackageV2::read(
+    let refusal = match IrCheckedPackage::read(
         &without_carrier_bytes,
         CheckedPackageReadLimits::bounded(),
         &evidence(&without_carrier),
     ) {
-        CheckedPackageV2ReadResult::Refused(refusal) => refusal,
+        CheckedPackageReadResult::Refused(refusal) => refusal,
         other => panic!("missing authored consuming-use coverage must refuse: {other:?}"),
     };
     assert_eq!(refusal.code, CheckedPackageRefusalCode::InvalidPackage);
@@ -710,12 +710,12 @@ fn dispatch_candidate_witness_substitution_refuses_at_candidate_locus() {
     let candidate = &mut rows[root_index];
     let candidates = candidate["candidates"].as_array_mut().unwrap();
     candidates[0]["selected_operation"] = other_operation;
-    let refusal = match CheckedPackageV2::read(
+    let refusal = match IrCheckedPackage::read(
         &serde_json::to_vec(&wire).unwrap(),
         CheckedPackageReadLimits::bounded(),
         &evidence(&wire),
     ) {
-        CheckedPackageV2ReadResult::Refused(refusal) => refusal,
+        CheckedPackageReadResult::Refused(refusal) => refusal,
         other => panic!("substituted candidate witness must refuse: {other:?}"),
     };
     assert_eq!(
@@ -834,12 +834,12 @@ fn a_clause_function_body_carries_its_location_rows() {
         "the rows locate a clause function: {function_node}"
     );
 
-    let refused_at = |wire: &Value| match CheckedPackageV2::read(
+    let refused_at = |wire: &Value| match IrCheckedPackage::read(
         &serde_json::to_vec(wire).unwrap(),
         CheckedPackageReadLimits::bounded(),
         &evidence(wire),
     ) {
-        CheckedPackageV2ReadResult::Refused(refusal) => refusal.loci[0]
+        CheckedPackageReadResult::Refused(refusal) => refusal.loci[0]
             .path
             .as_ref()
             .map(ToString::to_string)

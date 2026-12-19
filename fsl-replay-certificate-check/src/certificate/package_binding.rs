@@ -10,7 +10,7 @@
 
 use filament_checked::model::hyper::CheckedHyperClause;
 use filament_checked::model::state_graph::CheckedStateGraphClaim;
-use filament_contract_model::CheckedPackageV2;
+use filament_contract_model::CheckedPackage as IrCheckedPackage;
 use filament_exact::Cancel;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::diagnostic::StageFailure;
@@ -67,7 +67,7 @@ pub(crate) fn admitted_clause_occurrence(
     Ok(resolve_clause_root(package, &triple)?.occurrence().clone())
 }
 
-/// Whether the package's emitted `filament.checked-package/v2` bytes carry the
+/// Whether the package's emitted `filament.checked-package/v3` bytes carry the
 /// state-graph claim at `expected`, the occurrence the replayed envelope
 /// names: the checked claim holds that occurrence, and the I2 state-graph
 /// lookup of `expected` finds a root at it. The occurrence under test is the
@@ -160,7 +160,7 @@ enum Read {
 }
 
 enum Lookup<'a> {
-    Admitted(&'a CheckedPackageV2),
+    Admitted(&'a IrCheckedPackage),
     Retained,
 }
 

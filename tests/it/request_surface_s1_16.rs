@@ -4874,7 +4874,7 @@ fn assert_window_support(window: &fsl_replay::spine::FiniteWindowReportView, lab
 /// The byte-only adapter retains actual loci and obeys caller source and
 /// finite progress/work boundaries, independently of command file intake.
 fn package_window_adapter_controls(
-    package: &filament_contract_model::CheckedPackageV2,
+    package: &filament_contract_model::CheckedPackage,
     directory: &Path,
     unit: &str,
     body: &str,

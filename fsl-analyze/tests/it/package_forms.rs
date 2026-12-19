@@ -543,7 +543,7 @@ const CLAUSES: &str = "temporal Bounded using t0 over (c: M::Counter) clock \"mo
 /// "Admission" reads them.
 struct Handoff {
     compiled: fsl_command::checked_handoff::CompiledHandoff,
-    admitted: filament_contract_model::CheckedPackageV2,
+    admitted: filament_contract_model::CheckedPackage,
     identities: ReadIdentityRows,
     equality: Option<ReadEqualityRows>,
 }

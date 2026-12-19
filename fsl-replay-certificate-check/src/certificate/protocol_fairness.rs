@@ -282,7 +282,7 @@ enum ProtocolRoute<'a> {
     Source(&'a CheckedProtocol),
     Package {
         view: &'a ProtocolExecutionView<'a>,
-        admitted: Option<&'a filament_contract_model::CheckedPackageV2>,
+        admitted: Option<&'a filament_contract_model::CheckedPackage>,
     },
 }
 

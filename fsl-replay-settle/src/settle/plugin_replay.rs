@@ -390,7 +390,7 @@ impl PluginReplayContext {
 // not admit it or infer an absent list from its semantic graph.
 fn dependency_lock(
     bytes: &[u8],
-) -> Result<filament_contract_model::CheckedPackageLockV2, PluginReplayRefusal> {
+) -> Result<filament_contract_model::CheckedPackageLock, PluginReplayRefusal> {
     let invalid = || {
         PluginReplayRefusal::Fault(InternalFault::new(
             "plugin-replay",
@@ -400,7 +400,7 @@ fn dependency_lock(
     let fields: BTreeMap<&str, &serde_json::value::RawValue> =
         serde_json::from_slice(bytes).map_err(|_| invalid())?;
     let lock = fields.get("lock").ok_or_else(invalid)?;
-    let lock: filament_contract_model::CheckedPackageLockV2 =
+    let lock: filament_contract_model::CheckedPackageLock =
         serde_json::from_str(lock.get()).map_err(|_| invalid())?;
     Ok(lock)
 }

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! A runnable `filament.checked-package/v2` producer for downstream readers.
+//! A runnable `filament.checked-package/v3` producer for downstream readers.
 //!
 //! [`emit`] reads a complete-V1 (`1-draft`) FSL source file, the domain
 //! package documents its `model` declarations select and the library sources
@@ -876,7 +876,7 @@ fn per_trace_clocks(checked: &CheckedUnit, clause: &str, span: fsl_foundation::S
 }
 
 #[cfg(feature = "test-support")]
-/// Emit the `filament.checked-package/v2` bytes of `request`'s source through
+/// Emit the `filament.checked-package/v3` bytes of `request`'s source through
 /// the spine's parse, select, check and package operations.
 pub fn emit(request: &Request) -> Result<Vec<u8>, Error> {
     let parser = fsl_cst::ParserContext::new();

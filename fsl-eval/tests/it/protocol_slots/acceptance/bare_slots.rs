@@ -13,7 +13,7 @@ use fsl_package::EmitLimits;
 /// template at the node's position in the id-sorted keys, so the bytes
 /// descriptor names the node whose declaration is the owner.
 fn bytes_slot(
-    v2: &fsl_package::CheckedPackageV2,
+    v2: &fsl_package::IrCheckedPackage,
     protocol: &str,
     owner: &str,
     wanted: &ProtocolSlot,
@@ -1111,7 +1111,7 @@ struct RetryCall<'p> {
 
 fn retry_call<'p>(
     package: &CheckedPackage,
-    v2: &'p fsl_package::CheckedPackageV2,
+    v2: &'p fsl_package::IrCheckedPackage,
     rows: &'p fsl_package::ReadIdentityRows,
     equality: &'p fsl_package::ReadEqualityRows,
 ) -> RetryCall<'p> {

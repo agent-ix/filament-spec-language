@@ -12,7 +12,7 @@ use std::sync::{
     Arc, OnceLock,
 };
 
-fn package() -> Arc<CheckedPackageV2> {
+fn package() -> Arc<IrCheckedPackage> {
     let directory = crate::read::test_support::fspec_directory().unwrap();
     let fixture = "fixtures/positive-timed-clause-nodes.json";
     let value = serde_json::from_slice(
@@ -40,7 +40,7 @@ fn stop(error: InputPreparationFailure) -> InputPreparationStop {
 }
 
 fn prepare(
-    admitted: &CheckedPackageV2,
+    admitted: &IrCheckedPackage,
     work: u64,
     storage: u64,
     cancel: &Cancel,

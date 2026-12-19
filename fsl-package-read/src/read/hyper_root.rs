@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-488 "Outputs" (TC-1266): the I2 lookup of a hyper clause's root from an
-//! admitted `filament.checked-package/v2`.
+//! admitted `filament.checked-package/v3`.
 //!
 //! Each `claim` occurrence of a `claim`/`hyperproperty` node is one
 //! declaration of the clause: its identity triple is `[node, "claim",
@@ -19,7 +19,7 @@ use ix_trace_rs::implements;
 use std::collections::BTreeSet;
 
 use filament_contract_model::{
-    CheckedNodeKind, CheckedNodeTag, CheckedOccurrenceRole, CheckedPackageV2,
+    CheckedNodeKind, CheckedNodeTag, CheckedOccurrenceRole, CheckedPackage as IrCheckedPackage,
     CheckedSemanticNodeV2, CheckedTerm, ClaimForm,
 };
 
@@ -121,7 +121,7 @@ pub(crate) fn emitted_identity(
 
 /// The node ids of the body wrappers of every hyper clause of `package`:
 /// `temporal`/`temporal_clause` nodes that are no clause of their own.
-pub(crate) fn wrappers(package: &CheckedPackageV2) -> BTreeSet<CheckedNodeId> {
+pub(crate) fn wrappers(package: &IrCheckedPackage) -> BTreeSet<CheckedNodeId> {
     package
         .resolved_graph()
         .nodes
@@ -143,7 +143,7 @@ fn root(node: &NodeKey, ordinal: u64, body: Option<NodeKey>) -> HyperRoot {
 
 /// Every declaration of every hyper clause of `package`: one [`HyperRoot`]
 /// per `claim` occurrence, in graph order and then occurrence order.
-pub fn hyper_roots(package: &CheckedPackageV2) -> Result<Vec<HyperRoot>, InternalFault> {
+pub fn hyper_roots(package: &IrCheckedPackage) -> Result<Vec<HyperRoot>, InternalFault> {
     let mut roots = Vec::new();
     let graph = super::wire_graph(package).map_err(|_| NODE_ID_FAULT)?;
     for (node, id) in package
@@ -167,7 +167,7 @@ pub fn hyper_roots(package: &CheckedPackageV2) -> Result<Vec<HyperRoot>, Interna
 /// Resolve the hyper root `triple` in `package`: the declaration it names,
 /// or [`HyperRootUnresolved`] at `triple`.
 pub fn resolve_hyper_root(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     triple: &OccurrenceKey,
 ) -> Result<HyperRoot, HyperRootUnresolved> {
     let unresolved = || HyperRootUnresolved {

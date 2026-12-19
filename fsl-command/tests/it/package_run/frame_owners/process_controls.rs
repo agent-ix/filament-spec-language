@@ -155,7 +155,7 @@ fn observations(dir: &Path, case: FlowCase) {
 
 fn admit_flow(
     dir: &Path,
-) -> (filament_contract_model::CheckedPackageV2, fsl_semantics::model::intake::ModelPackageInput) {
+) -> (filament_contract_model::CheckedPackage, fsl_semantics::model::intake::ModelPackageInput) {
     let bytes = std::fs::read(dir.join("handoff/checked-package.json")).unwrap();
     let model = std::fs::read(dir.join("spine-model.semantic-ir.json")).unwrap();
     let documents = fsl_model_intake::package_input([model.as_slice()]).unwrap();

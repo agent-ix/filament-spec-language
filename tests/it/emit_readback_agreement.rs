@@ -58,13 +58,13 @@ fn verdict(bytes: &[u8], document: &[u8]) -> Result<(), String> {
     evidence
         .insert_domain_package_document("acme/orders", document.to_vec().into_boxed_slice())
         .expect("strict reader evidence key");
-    match filament_contract_model::read_checked_package(
+    match filament_contract_model::CheckedPackage::read(
         bytes,
         filament_contract_model::CheckedPackageReadLimits::bounded(),
         &evidence,
     ) {
-        filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(_) => Ok(()),
-        filament_contract_model::CheckedPackageDispatchResult::Refused(refusal) => {
+        filament_contract_model::CheckedPackageReadResult::Admitted(_) => Ok(()),
+        filament_contract_model::CheckedPackageReadResult::Refused(refusal) => {
             Err(format!("{:?}", refusal.code))
         }
         other => Err(format!("{other:?}")),

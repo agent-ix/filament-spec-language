@@ -1592,7 +1592,7 @@ fn read_limit(
 #[ix_trace_rs::string_edge]
 #[implements("FR-1037-AC-3")]
 fn select_claim<'p>(
-    package: &'p filament_contract_model::CheckedPackageV2,
+    package: &'p filament_contract_model::CheckedPackage,
     requested: Option<&str>,
 ) -> super::Result<&'p filament_contract_model::ClaimNameRow> {
     let rows = package.claim_names().unwrap_or_default();

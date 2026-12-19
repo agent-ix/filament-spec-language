@@ -26,7 +26,7 @@ relationships:
 ---
 ## Description
 
-When a caller hands FSL's library operation `command` (FR-287) a native-compile/1 request file, `command` shall compile the selected program source by the edition its header declares. A `1-draft` source compiles through the spine (S1 to S4, ADR-011 §7.3 M-6a) into `filament.checked-package/v2` bytes. Every other declared edition, `0-draft` included, is one no compiler reads, and `command` refuses it with `unknown_edition`. A source that does not open with a `language "ix:native" edition` header goes to the spine, whose S1 refuses it.
+When a caller hands FSL's library operation `command` (FR-287) a native-compile/1 request file, `command` shall compile the selected program source by the edition its header declares. A `1-draft` source compiles through the spine (S1 to S4, ADR-011 §7.3 M-6a) into `filament.checked-package/v3` bytes. Every other declared edition, `0-draft` included, is one no compiler reads, and `command` refuses it with `unknown_edition`. A source that does not open with a `language "ix:native" edition` header goes to the spine, whose S1 refuses it.
 
 A `1-draft` request's `program` is one source selection or a non-empty array of source selections: the package unit list in request order (FR-480). Every unit of the list compiles into the one checked package.
 
@@ -70,7 +70,7 @@ its maximum and the option that raises it.
 ## Outputs
 
 For a `1-draft` program, the successful outcome's package artifact is exactly the
-`filament.checked-package/v2` bytes the FR-278 composition writes for that
+`filament.checked-package/v3` bytes the FR-278 composition writes for that
 source, with no command wrapper or extra newline; exit code 0. A `1-draft`
 program's `program` carries no `clauses` key at all -- any presence,
 including an empty array, refuses with `invalid-request` (FR-027-AC-7),
@@ -99,7 +99,7 @@ FR-026's `dependent_bytes` limit. A `1-draft` request
 with a library of an empty identity, or with a library object that has any
 member besides `identity`, `source`, `refinement_internals` and `integer_division` (a `version`, for one), refuses with `invalid-request`. A `1-draft` request may carry `integer_division`, the integer-division law name, at its top level for the program units and on each library object for that library ([FR-767](FR-767-supply-the-integer-division-law-from-a-command-option-or-request-member.md)). A `1-draft` request may carry `call_site`, an object of exactly `kind` `"imported-function"`, `library` (a library identity) and `function` (a function identifier), the `ImportedFunctionName` FR-121 selects by. When a `1-draft` request carrying `call_site` is admitted and its compile succeeds, the command shall locate that selection over the request's own checked package, as FR-121's `call_site` does over a checked unit, with no second compile pass and no stage limits other than the request's own; a located site changes nothing in the outcome. If the selection is refused, then the command shall refuse the compile, before it writes any `output` file or `handoff` directory and with no package bytes, with the one diagnostic `OutcomeDiagnostic::from_call_site_refusal` builds (its `code`, `cause`, `selection` and `hint`, FR-286 "Missing selections"), category `refusal`, exit 20 (FR-285), at stage I1, with the `message` naming the program source's `identity` label as the package. If `call_site` is not an object with exactly those three members, or its `library` is not a library identity, its `function` is not an identifier, the program source's `identity` is not a library identity, or the request's `program` is a model unit or an FR-480 array of more than one unit (an array of exactly one unit behaves as the single-object form, FR-665), then the command shall refuse `invalid-request` naming `call_site`. A `1-draft` compile validates the
 program selection's `document` and `formal_revision` but does not record them:
-the `filament.checked-package/v2` wire has no member for them, so two requests that
+the `filament.checked-package/v3` wire has no member for them, so two requests that
 differ only in those fields write identical bytes. A spine refusal uses the same
 command-error envelope, with the refusing spine stage (`source`, `forms`,
 `intake`, `assembly`, `check` or `emit`) as its stage and that stage's cause code as its

@@ -3,7 +3,7 @@
 
 use super::*;
 
-/// Compare a fresh ordinary emission with bytes from the preceding implementation.
+/// Compare a fresh ordinary emission with the current canonical fixture.
 /// A timed fixture exercises both internal time-source append helpers.
 pub(super) fn assert_checked_owner_bytes(package: &CheckedPackage, expected: &[u8]) {
     assert!(!crate::has_original_source_operation(package));
@@ -11,6 +11,8 @@ pub(super) fn assert_checked_owner_bytes(package: &CheckedPackage, expected: &[u
     let emission = crate::emit(package, &crate::EmitRequest::new(ceiling()))
         .expect("the ordinary entry emits");
     assert_eq!(emission.package().bytes(), expected);
+    let wire: Value = serde_json::from_slice(expected).unwrap();
+    assert!(!wire["lock"].to_string().contains("filament.value.accounting/"));
 }
 
 /// The entry with the fixture ceiling the caller must state. A package that

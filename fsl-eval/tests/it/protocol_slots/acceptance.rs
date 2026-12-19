@@ -4954,7 +4954,7 @@ fn observation_fault_is_preserved_without_charging_the_meter() {
 
 fn bare_rows(
     package: &CheckedPackage,
-    v2: &fsl_package::CheckedPackageV2,
+    v2: &fsl_package::IrCheckedPackage,
 ) -> fsl_package::ReadIdentityRows {
     fsl_package::identity_rows(
         &(fsl_package::emit(

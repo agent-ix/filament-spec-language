@@ -4,8 +4,8 @@
 //! reader.
 
 use filament_contract_model::{
-    read_checked_package, CheckedNodeId, CheckedPackageDispatchResult, CheckedPackageEvidence,
-    CheckedPackageReadLimits, CheckedPackageV2,
+    CheckedNodeId, CheckedPackage as IrCheckedPackage, CheckedPackageEvidence,
+    CheckedPackageReadLimits, CheckedPackageReadResult,
 };
 use filament_exact::{Cancel, Integer, Rational};
 use fsl_analyze::monitor_root::{emit_plan_root, PlanRoot, PlanRootRefusal, PlanRootRequest};
@@ -65,18 +65,18 @@ pub(crate) fn authored(shape: &str) -> String {
 
 /// The package read back through Contract IR's strict reader, with the domain
 /// package document its model selects supplied.
-pub(crate) fn read_back(bytes: &[u8], evidence: &CheckedPackageEvidence) -> Box<CheckedPackageV2> {
+pub(crate) fn read_back(bytes: &[u8], evidence: &CheckedPackageEvidence) -> Box<IrCheckedPackage> {
     let domain = Domain::config_version();
     let mut evidence = evidence.clone();
     // A document the evidence already holds is the same document.
     let _ = evidence.insert_domain_package_document(domain.package, domain.document.clone());
-    match read_checked_package(bytes, LIMITS, &evidence) {
-        CheckedPackageDispatchResult::AdmittedV2(package) => package,
+    match filament_contract_model::CheckedPackage::read(bytes, LIMITS, &evidence) {
+        CheckedPackageReadResult::Admitted(package) => package,
         other => panic!("the strict reader did not admit the plan root: {other:?}"),
     }
 }
 
-fn admitted(root: &PlanRoot) -> Box<CheckedPackageV2> {
+fn admitted(root: &PlanRoot) -> Box<IrCheckedPackage> {
     read_back(
         root.emission().package().bytes(),
         root.emission().evidence(),
@@ -126,12 +126,12 @@ fn monitor_body_locations_follow_entry_rekeys_and_preserve_helper_origins() {
         work: 1_000_000,
         ..LIMITS
     };
-    let package = match read_checked_package(
+    let package = match filament_contract_model::CheckedPackage::read(
         root.emission().package().bytes(),
         read_limits,
         root.emission().evidence(),
     ) {
-        CheckedPackageDispatchResult::AdmittedV2(package) => package,
+        CheckedPackageReadResult::Admitted(package) => package,
         other => panic!("the complete monitor must read within one million work units: {other:?}"),
     };
     let plan = package.monitor_plans().next().expect("one authentic plan");
@@ -279,8 +279,12 @@ fn monitor_body_locations_follow_entry_rekeys_and_preserve_helper_origins() {
     stale["checked_term_data"]["body_locations"][row_index]["location"]["origin"]["function"] =
         serde_json::to_value(old_function).unwrap();
     let stale_bytes = serde_json::to_vec(&stale).unwrap();
-    match read_checked_package(&stale_bytes, read_limits, root.emission().evidence()) {
-        CheckedPackageDispatchResult::Refused(refusal) => {
+    match filament_contract_model::CheckedPackage::read(
+        &stale_bytes,
+        read_limits,
+        root.emission().evidence(),
+    ) {
+        CheckedPackageReadResult::Refused(refusal) => {
             assert_eq!(
                 refusal.code,
                 filament_contract_model::CheckedPackageRefusalCode::InvalidPackage,
@@ -320,7 +324,7 @@ pub(crate) struct Keys {
     pub(crate) entries: [CheckedNodeId; 4],
 }
 
-pub(crate) fn keys(package: &CheckedPackageV2) -> Keys {
+pub(crate) fn keys(package: &IrCheckedPackage) -> Keys {
     assert_eq!(package.monitor_plans().len(), 1);
     let plan = package.monitor_plans().next().unwrap();
     Keys {
@@ -1630,11 +1634,14 @@ fn reach_model_type(reached: ReachedModelType) {
         limits.package.emit(),
     )
     .expect("genuine typed snapshot plan emits");
-    let package =
-        match read_checked_package(emission.package().bytes(), LIMITS, emission.evidence()) {
-            CheckedPackageDispatchResult::AdmittedV2(package) => package,
-            other => panic!("the genuine custom-domain plan root must read: {other:?}"),
-        };
+    let package = match filament_contract_model::CheckedPackage::read(
+        emission.package().bytes(),
+        LIMITS,
+        emission.evidence(),
+    ) {
+        CheckedPackageReadResult::Admitted(package) => package,
+        other => panic!("the genuine custom-domain plan root must read: {other:?}"),
+    };
     let mut budget = NativeJoinBudget::new(100_000_000, 100_000_000);
     let identities = fsl_package::identity_rows(&emission, &package, &mut budget)
         .expect("same-emission identity rows");

@@ -5,7 +5,7 @@
 //! the declared presence, the emitted type node and the checked field type.
 
 use filament_contract_model::{
-    CheckedPackageReadLimits, CheckedPackageV2, CheckedPackageV2ReadResult,
+    CheckedPackageReadLimits, CheckedPackage as IrCheckedPackage, CheckedPackageReadResult,
 };
 use filament_exact::Presence;
 
@@ -251,7 +251,7 @@ fn ir_admits_the_row_nodes_as_record_declarations_and_their_type_nodes() {
     for feature in wire["lock"]["required_features"].as_array().unwrap() {
         evidence.support_feature(feature.as_str().unwrap());
     }
-    let CheckedPackageV2ReadResult::Admitted(admitted) = CheckedPackageV2::read(
+    let CheckedPackageReadResult::Admitted(admitted) = IrCheckedPackage::read(
         emission.package().bytes(),
         CheckedPackageReadLimits::bounded(),
         &evidence,
@@ -286,7 +286,7 @@ fn required_identity_handoff_preserves_original_record_keys_and_native_views() {
     for feature in wire["lock"]["required_features"].as_array().unwrap() {
         evidence.support_feature(feature.as_str().unwrap());
     }
-    let CheckedPackageV2ReadResult::Admitted(package) = CheckedPackageV2::read(
+    let CheckedPackageReadResult::Admitted(package) = IrCheckedPackage::read(
         emission.package().bytes(),
         CheckedPackageReadLimits::bounded(),
         &evidence,
@@ -368,7 +368,7 @@ fn required_source_record_rows_refuse_missing_fields_and_stale_native_bindings()
     for feature in wire["lock"]["required_features"].as_array().unwrap() {
         evidence.support_feature(feature.as_str().unwrap());
     }
-    let CheckedPackageV2ReadResult::Admitted(package) = CheckedPackageV2::read(
+    let CheckedPackageReadResult::Admitted(package) = IrCheckedPackage::read(
         emission.package().bytes(),
         CheckedPackageReadLimits::bounded(),
         &evidence,
@@ -489,7 +489,7 @@ fn required_identity_handoff_refuses_deep_original_keys_without_stack_growth() {
     for feature in wire["lock"]["required_features"].as_array().unwrap() {
         evidence.support_feature(feature.as_str().unwrap());
     }
-    let CheckedPackageV2ReadResult::Admitted(package) = CheckedPackageV2::read(
+    let CheckedPackageReadResult::Admitted(package) = IrCheckedPackage::read(
         emission.package().bytes(),
         CheckedPackageReadLimits::bounded(),
         &evidence,

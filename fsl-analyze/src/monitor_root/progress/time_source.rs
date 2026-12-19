@@ -2,14 +2,14 @@
 //! Borrow the admitted clock; retain its exact IR rational only after payment.
 
 use filament_contract_model::{
-    CheckedMonitorClock, CheckedPackageV2, CheckedRational, CheckedTerm, LiteralKind,
+    CheckedMonitorClock, CheckedPackage as IrCheckedPackage, CheckedRational, CheckedTerm, LiteralKind,
 };
 use filament_observation::authority::progress;
 
 use super::{charge::Charge, PlanAuthorityRefusal, ProgressSelectionRefusalCode};
 
 pub(super) fn checked_period(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     clock: CheckedMonitorClock<'_>,
     row: &progress::AssociationRow,
     charge: &mut Charge<'_>,

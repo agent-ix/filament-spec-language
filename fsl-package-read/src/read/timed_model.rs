@@ -5,7 +5,7 @@ use std::str::FromStr;
 
 use filament_contract_model::{
     CheckedDeclaration, CheckedNodeId, CheckedNodeOwner, CheckedNodeTag, CheckedOccurrence,
-    CheckedPackageV2, CheckedSemanticNodeV2, CheckedTerm, LiteralKind, TimedModelForm,
+    CheckedPackage as IrCheckedPackage, CheckedSemanticNodeV2, CheckedTerm, LiteralKind, TimedModelForm,
 };
 use filament_exact::{Integer, Rational};
 use ix_trace_rs::implements;
@@ -628,7 +628,7 @@ impl TimedModelNodes {
     /// this projection nevertheless returns an error if its internal view no
     /// longer agrees with that admitted shape.
     #[implements("FSpec-FR-322-AC-568", "FSpec-FR-322-AC-570")]
-    pub fn from_admitted(package: &CheckedPackageV2) -> Result<Vec<Self>, TimedModelError> {
+    pub fn from_admitted(package: &IrCheckedPackage) -> Result<Vec<Self>, TimedModelError> {
         Self::project_admitted(
             package.resolved_graph().nodes.iter(),
             &funding::Funding::unfunded(),
@@ -639,7 +639,7 @@ impl TimedModelNodes {
     #[implements("FR-940-AC-39", "FR-940-AC-67")]
     #[cfg(feature = "test-support")]
     pub fn from_admitted_funded(
-        package: &CheckedPackageV2,
+        package: &IrCheckedPackage,
         preparation: &mut crate::input_preparation::InputPreparation<'_>,
     ) -> Result<Vec<Self>, TimedModelReadFailure> {
         Self::project_admitted_funded(package, preparation)
@@ -648,7 +648,7 @@ impl TimedModelNodes {
     #[implements("FR-940-AC-39", "FR-940-AC-67")]
     #[cfg(not(feature = "test-support"))]
     pub(crate) fn from_admitted_funded(
-        package: &CheckedPackageV2,
+        package: &IrCheckedPackage,
         preparation: &mut crate::input_preparation::InputPreparation<'_>,
     ) -> Result<Vec<Self>, TimedModelReadFailure> {
         Self::project_admitted_funded(package, preparation)
@@ -656,7 +656,7 @@ impl TimedModelNodes {
 
     #[implements("FR-940-AC-39", "FR-940-AC-67")]
     fn project_admitted_funded(
-        package: &CheckedPackageV2,
+        package: &IrCheckedPackage,
         preparation: &mut crate::input_preparation::InputPreparation<'_>,
     ) -> Result<Vec<Self>, TimedModelReadFailure> {
         let funding = funding::Funding::new(preparation);

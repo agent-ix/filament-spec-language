@@ -84,7 +84,7 @@ the equal-content, new-identity case of FR-944-AC-4.
   `filament_observation::authority::Limits` member as `setting`.
 - Step 3: `canonical_bytes()` equals the emitted and consumed bytes exactly
   on both routes; equal `package` selections (revision
-  `filament.checked-package/v2`, equal digest) and `Context` authorities;
+  `filament.checked-package/v3`, equal digest) and `Context` authorities;
   the non-canonical copy is refused `noncanonical_wire` and admits nothing;
   no document or file FSL writes carries the digest.
 - Step 4: the position under the new FR-106 identity is refused

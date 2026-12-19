@@ -28,7 +28,7 @@ macro_rules! test_support_api {
 #[implements("FR-531-AC-21")]
 pub fn identity_rows(
     emission: &Emission,
-    package: &filament_contract_model::CheckedPackageV2,
+    package: &filament_contract_model::CheckedPackage,
     budget: &mut NativeJoinBudget,
 ) -> Result<ReadIdentityRows, IdentityFileRefusal> {
     let (declarations, fields) = identity_input_rows(emission, budget)?;
@@ -79,7 +79,7 @@ test_support_api! {
 #[implements("FR-531-AC-84")]
 fn identity_output_rows(
     emission: &Emission,
-    package: &filament_contract_model::CheckedPackageV2,
+    package: &filament_contract_model::CheckedPackage,
     joined: &SelectedExactIdentities,
     budget: &mut NativeJoinBudget,
 ) -> Result<ReadIdentityRows, IdentityFileRefusal> {

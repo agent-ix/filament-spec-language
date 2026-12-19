@@ -42,7 +42,7 @@ AC-2, steps 3 to 5 AC-3, step 6 AC-13.
 ## Expected Results
 
 - Step 1: exit code 0; the outcome's package bytes are the
-  `filament.checked-package/v2` bytes with no wrapper or newline.
+  `filament.checked-package/v3` bytes with no wrapper or newline.
 - Step 2: the native-run/1 request refuses `invalid-request` at the request
   stage, exit code 20, with message exactly
   `invalid request: format native-run/1 is not read by compile; compile reads native-compile/1`

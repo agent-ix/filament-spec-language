@@ -959,7 +959,7 @@ fn correlation_identity(
 
 /// Read through BarePackage without retaining any Source-side supplied rows.
 fn correlation_group<'a>(
-    admitted: &'a CheckedPackageV2,
+    admitted: &'a IrCheckedPackage,
     control: &CheckedNodeId,
 ) -> ProtocolCorrelationGroup<'a> {
     let bare = crate::BarePackage::new(admitted);
@@ -982,7 +982,7 @@ fn correlation_group<'a>(
         .expect("the complete table has this authored group")
 }
 
-fn read_correlation(wire: &Value) -> std::sync::Arc<CheckedPackageV2> {
+fn read_correlation(wire: &Value) -> std::sync::Arc<IrCheckedPackage> {
     match read_protocol_over(wire, &correlation_document()) {
         Read::Verified { admitted, .. } => admitted,
         other => panic!("the strict I2 read admits the package: {other:?}"),
@@ -990,7 +990,7 @@ fn read_correlation(wire: &Value) -> std::sync::Arc<CheckedPackageV2> {
 }
 
 /// Exercise both production re-encoders on the same strictly admitted input.
-fn assert_correlation_reencodes(lowered: &Lowered, base: &CheckedPackageV2) {
+fn assert_correlation_reencodes(lowered: &Lowered, base: &IrCheckedPackage) {
     let limits = crate::checked::EmitLimits::fixture();
     let retained = emit_checked(&lowered.package).expect("the authentic source emits");
     let monitor = super::super::monitor_plan::finish(
@@ -1715,7 +1715,7 @@ fn admitted_config(declarations: &str) -> Value {
             domain_document().to_vec(),
         )
         .expect("a fresh evidence key");
-    crate::read::read_checked_package_v2(
+    crate::read::read_checked_package_fixture(
         emission.package().bytes(),
         library(),
         V2ReadLimits::fixture(),

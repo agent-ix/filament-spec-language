@@ -5,7 +5,7 @@
 //! temporal clause of an admitted checked package.
 
 use filament_contract_model::{
-    CheckedNodeId, CheckedNodeKind, CheckedPackageV2, CheckedSourceMapEntry, CheckedSourceRegion,
+    CheckedNodeId, CheckedNodeKind, CheckedPackage as IrCheckedPackage, CheckedSourceMapEntry, CheckedSourceRegion,
     ValueForm,
 };
 
@@ -44,7 +44,7 @@ pub struct PredicateSelection {
 ///
 /// ```compile_fail,E0451
 /// use fsl_package_read::checked_views::CheckedPredicateView;
-/// fn construct(package: &filament_contract_model::CheckedPackageV2) -> CheckedPredicateView<'_> {
+/// fn construct(package: &filament_contract_model::CheckedPackage) -> CheckedPredicateView<'_> {
 ///     CheckedPredicateView { package }
 /// }
 /// ```
@@ -149,7 +149,7 @@ impl<'p> CheckedPredicateView<'p> {
     }
 
     /// Whether `package` is the package this view was read from.
-    pub fn belongs_to(&self, package: &CheckedPackageV2) -> bool {
+    pub fn belongs_to(&self, package: &IrCheckedPackage) -> bool {
         self.subject.belongs_to(package)
     }
 }
@@ -162,7 +162,7 @@ impl<'p> CheckedPredicateView<'p> {
 /// term with no source map entry and [`ViewRefusal::LeafNotBoolean`] for a leaf
 /// the package does not type `boolean`; no refusal leaves a partial view.
 pub fn checked_predicate<'p>(
-    package: &'p CheckedPackageV2,
+    package: &'p IrCheckedPackage,
     selection: &PredicateSelection,
 ) -> Result<CheckedPredicateView<'p>, ViewRefusal> {
     read_predicate(package, package.source_map(), selection)
@@ -173,7 +173,7 @@ pub fn checked_predicate<'p>(
 /// that the [`ViewRefusal::LeafHasNoSource`] path can be read with a map that
 /// lacks one.
 pub fn read_predicate<'p>(
-    package: &'p CheckedPackageV2,
+    package: &'p IrCheckedPackage,
     sources: &'p [CheckedSourceMapEntry],
     selection: &PredicateSelection,
 ) -> Result<CheckedPredicateView<'p>, ViewRefusal> {

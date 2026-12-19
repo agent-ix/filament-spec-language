@@ -83,12 +83,13 @@ pub struct SourceObjectOperationFacts {
 }
 
 /// ADR-013 O-22: IR refused the artifact's contract version.
-/// `unknown_wire`/`unsupported-wire`, naming the version IR read and the one
-/// this reader admits.
+/// `unknown_wire`/`unsupported-wire`, naming the version IR read and the
+/// formats this reader admits.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct UnsupportedWire {
     /// The `contract_version` IR read.
     pub actual: Box<str>,
+    pub(crate) expected: &'static str,
 }
 
 impl CatalogCoded for UnsupportedWire {
@@ -101,10 +102,7 @@ impl CatalogCoded for UnsupportedWire {
     fn catalog_fields(&self) -> Option<BTreeMap<&'static str, String>> {
         Some(BTreeMap::from([
             ("actual", self.actual.to_string()),
-            (
-                "expected",
-                filament_contract_model::CHECKED_PACKAGE_V2.to_owned(),
-            ),
+            ("expected", self.expected.to_owned()),
         ]))
     }
 }
@@ -136,7 +134,7 @@ pub enum V2ReadRefusal {
         locus: Box<Locus>,
     },
     /// Strict checked-package admission refused the wire.
-    #[error("checked-package/v2 wire refused ({refusal:?})")]
+    #[error("checked-package/v3 wire refused ({refusal:?})")]
     Envelope {
         /// Shared reader refusal.
         refusal: Box<CheckedPackageRefusal>,
@@ -238,7 +236,7 @@ pub enum OmissionCause {
 pub enum EmitRefusal {
     /// No node of the package can be written, and FR-322 admits no empty
     /// semantic graph.
-    #[error("no node of the package can be written to a checked-package/v2 graph")]
+    #[error("no node of the package can be written to a checked-package/v3 graph")]
     NothingToEmit {
         /// Every node the wire would omit, with its cause.
         omitted: Vec<OmittedNode>,
@@ -276,7 +274,7 @@ pub enum EmitRefusal {
         role: String,
     },
     /// A node body or the wire could not be encoded.
-    #[error("the checked-package/v2 wire could not be encoded: {reason}")]
+    #[error("the checked-package/v3 wire could not be encoded: {reason}")]
     Encoding {
         /// The encoder's message.
         reason: String,
@@ -361,7 +359,7 @@ pub enum EmitRefusal {
     /// has no node for: the emitter refuses rather than write a package
     /// without them, naming the first such declaration in source order.
     #[error(
-        "{feature_name} `{declaration}` cannot be written to a checked-package/v2 graph yet",
+        "{feature_name} `{declaration}` cannot be written to a checked-package/v3 graph yet",
         feature_name = feature.display_name()
     )]
     ProbabilisticModelNotEmitted {
@@ -1730,9 +1728,11 @@ impl Emission {
     #[must_use]
     pub fn with_package_bytes(mut self, bytes: Vec<u8>) -> Self {
         let identity = self.package.identity().clone();
-        self.package = match EmittedPackage::new(&identity.name, &identity.lock, |_| {
-            Ok::<_, std::convert::Infallible>(bytes)
-        }) {
+        self.package = match EmittedPackage::new(
+            &identity.name,
+            &identity.lock,
+            |_| Ok::<_, std::convert::Infallible>(bytes),
+        ) {
             Ok(package) => package,
             Err(never) => match never {},
         };
@@ -1941,7 +1941,7 @@ impl Emission {
     /// Validates the selected model enum rows against this admitted package.
     pub fn selected_model_enums<'a>(
         &'a self,
-        package: &'a filament_contract_model::CheckedPackageV2,
+        package: &'a filament_contract_model::CheckedPackage,
         work_limit: u64,
     ) -> Result<
         filament_contract_model::SelectedModelEnums<'a>,
@@ -1959,7 +1959,7 @@ impl Emission {
     /// package, returning a typed refusal for any absent or mismatched row.
     pub fn selected_operation_members<'a>(
         &'a self,
-        package: &'a filament_contract_model::CheckedPackageV2,
+        package: &'a filament_contract_model::CheckedPackage,
         work_limit: u64,
     ) -> Result<
         filament_contract_model::SelectedOperationMembers<'a>,

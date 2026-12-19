@@ -7,9 +7,9 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use filament_contract_model::{
-    read_checked_package, CheckedNodeKind, CheckedPackageDispatchResult, CheckedPackageEvidence,
-    CheckedPackageReadLimits, CheckedPackageRefusal, CheckedPackageRefusalCause,
-    CheckedPackageRefusalCode, CheckedPackageV2, ClockConfiguration, ClockExactNumber,
+    CheckedNodeKind, CheckedPackage as IrCheckedPackage, CheckedPackageEvidence,
+    CheckedPackageReadLimits, CheckedPackageReadResult, CheckedPackageRefusal,
+    CheckedPackageRefusalCause, CheckedPackageRefusalCode, ClockConfiguration, ClockExactNumber,
     ProtocolForm, TemporalForm,
 };
 use fsl_command::checked_handoff::{
@@ -183,11 +183,11 @@ impl Environment for Double {
         bytes: &[u8],
         limits: CheckedPackageReadLimits,
         evidence: &CheckedPackageEvidence,
-    ) -> CheckedPackageDispatchResult {
+    ) -> CheckedPackageReadResult {
         let first = self.reads.get() == 0;
         self.reads.set(self.reads.get() + 1);
         if self.refuse_reads || (self.wrong_case_refusal && !first) {
-            return CheckedPackageDispatchResult::Refused(other_refusal());
+            return CheckedPackageReadResult::Refused(other_refusal());
         }
         if let (true, Some(substitute)) = (first, &self.substitute_first_read) {
             return RealEnvironment.read(substitute, limits, evidence);
@@ -198,7 +198,7 @@ impl Environment for Double {
     fn check(
         &self,
         selection: &CheckedHandoffSelection,
-        package: &CheckedPackageV2,
+        package: &IrCheckedPackage,
     ) -> Result<(), SelectionRefusal> {
         selection.check(package)
     }
@@ -225,9 +225,13 @@ fn written(kind: &str, corpus: Corpus, double: &Double) -> (tempfile::TempDir, P
     (holder, out)
 }
 
-pub(super) fn admitted(bytes: &[u8], evidence: &CheckedPackageEvidence) -> Box<CheckedPackageV2> {
-    match read_checked_package(bytes, CheckedPackageReadLimits::bounded(), evidence) {
-        CheckedPackageDispatchResult::AdmittedV2(package) => package,
+pub(super) fn admitted(bytes: &[u8], evidence: &CheckedPackageEvidence) -> Box<IrCheckedPackage> {
+    match filament_contract_model::CheckedPackage::read(
+        bytes,
+        CheckedPackageReadLimits::bounded(),
+        evidence,
+    ) {
+        CheckedPackageReadResult::Admitted(package) => package,
         other => panic!("the reader refused the package: {other:?}"),
     }
 }
@@ -1541,7 +1545,9 @@ fn a_changed_clock_value_is_admitted_by_the_reader_and_refused_by_the_sidecar() 
     // guarded the day it is added. The parses are those of bytes that are not
     // an admitted package: the corpus mutates its own bytes, selection and the
     // inventory join wire node ids and read their own sidecar files.
-    let mut files = vec![std::path::PathBuf::from("fsl-command/src/checked_handoff.rs")];
+    let mut files = vec![std::path::PathBuf::from(
+        "fsl-command/src/checked_handoff.rs",
+    )];
     let mut directories = vec![std::path::PathBuf::from("fsl-command/src/checked_handoff")];
     while let Some(directory) = directories.pop() {
         for entry in std::fs::read_dir(directory).unwrap() {
@@ -1558,8 +1564,8 @@ fn a_changed_clock_value_is_admitted_by_the_reader_and_refused_by_the_sidecar() 
     assert!(files.len() >= 7, "{files:?}");
     for file in files {
         let text = std::fs::read_to_string(&file).unwrap();
-        assert!(!text.contains("CheckedPackageV2::read"), "{file:?}");
-        assert!(!text.contains("read_checked_package_v2"), "{file:?}");
+        assert!(!text.contains("IrCheckedPackage::read"), "{file:?}");
+        assert!(!text.contains("read_checked_package_fixture"), "{file:?}");
         let parses = text.matches("serde_json::from_slice").count()
             + text.matches("WireGraph::read_package_bytes(").count();
         let name = file.file_name().unwrap().to_string_lossy();
@@ -1887,9 +1893,13 @@ fn every_case_gets_the_refusal_of_its_row() {
             let identity = case["identity"].as_str().unwrap();
             let row = table.iter().find(|row| row.identity == identity).unwrap();
             let bytes = &files[case["input"]["file"].as_str().unwrap()];
-            let result = read_checked_package(bytes, CheckedPackageReadLimits::bounded(), &held);
+            let result = filament_contract_model::CheckedPackage::read(
+                bytes,
+                CheckedPackageReadLimits::bounded(),
+                &held,
+            );
             match (row.stage, result) {
-                ("reader", CheckedPackageDispatchResult::Refused(refusal)) => {
+                ("reader", CheckedPackageReadResult::Refused(refusal)) => {
                     reader_cases += 1;
                     let code = serde_json::to_value(refusal.code).unwrap();
                     assert_eq!(code, row.code, "{identity}");
@@ -1919,7 +1929,7 @@ fn every_case_gets_the_refusal_of_its_row() {
                         assert_eq!(pointer, format!("/semantic_graph/nodes/{first}"));
                     }
                 }
-                ("selection", CheckedPackageDispatchResult::AdmittedV2(package)) => {
+                ("selection", CheckedPackageReadResult::Admitted(package)) => {
                     selection_cases += 1;
                     let refusal = selection.check(&package).unwrap_err();
                     assert_eq!(refusal.axis.name(), row.code, "{identity}");
@@ -1946,8 +1956,12 @@ fn protocol_package_is_independently_admitted_and_identity_mutations_refuse() {
 
     let refusal = |package: Value| {
         let bytes = serde_json::to_vec(&package).expect("mutated package is JSON");
-        match read_checked_package(&bytes, CheckedPackageReadLimits::bounded(), &held) {
-            CheckedPackageDispatchResult::Refused(refusal) => refusal,
+        match filament_contract_model::CheckedPackage::read(
+            &bytes,
+            CheckedPackageReadLimits::bounded(),
+            &held,
+        ) {
+            CheckedPackageReadResult::Refused(refusal) => refusal,
             other => panic!("mutated package was admitted: {other:?}"),
         }
     };
@@ -2063,11 +2077,14 @@ fn protocol_package_is_independently_admitted_and_identity_mutations_refuse() {
 
     let noncanonical = serde_json::to_vec_pretty(&serde_json::from_slice::<Value>(bytes).unwrap())
         .expect("the same package can be reserialized with whitespace");
-    let noncanonical_refusal =
-        match read_checked_package(&noncanonical, CheckedPackageReadLimits::bounded(), &held) {
-            CheckedPackageDispatchResult::Refused(refusal) => refusal,
-            other => panic!("noncanonical package bytes were admitted: {other:?}"),
-        };
+    let noncanonical_refusal = match filament_contract_model::CheckedPackage::read(
+        &noncanonical,
+        CheckedPackageReadLimits::bounded(),
+        &held,
+    ) {
+        CheckedPackageReadResult::Refused(refusal) => refusal,
+        other => panic!("noncanonical package bytes were admitted: {other:?}"),
+    };
     assert_eq!(
         noncanonical_refusal.code,
         CheckedPackageRefusalCode::NoncanonicalWire
@@ -2097,12 +2114,12 @@ fn the_definition_cases_are_refused_on_identity_and_authority() {
         let package = admitted(&files[&format!("mutations/{case}.json")], &held);
         assert_eq!(selection.check(&package).unwrap_err().axis, axis, "{case}");
     }
-    let revision = read_checked_package(
+    let revision = filament_contract_model::CheckedPackage::read(
         &files["mutations/definition-revision.json"],
         CheckedPackageReadLimits::bounded(),
         &held,
     );
-    let CheckedPackageDispatchResult::Refused(refusal) = revision else {
+    let CheckedPackageReadResult::Refused(refusal) = revision else {
         panic!("admitted")
     };
     assert_eq!(
@@ -2210,7 +2227,7 @@ fn files_and_cases_correspond_one_to_one() {
 
 /// The package and sidecar of the event-position handoff, with the sidecar as
 /// JSON, for tests that edit the sidecar.
-fn sidecar_fixture() -> (Value, Box<CheckedPackageV2>) {
+fn sidecar_fixture() -> (Value, Box<IrCheckedPackage>) {
     let (_holder, out) = written("event_position", Corpus::None, &Double::default());
     let files = tree(&out);
     let held = evidence(&request("event_position", Corpus::None)).unwrap();
@@ -2220,7 +2237,7 @@ fn sidecar_fixture() -> (Value, Box<CheckedPackageV2>) {
     )
 }
 
-fn axis_of(sidecar: &Value, package: &CheckedPackageV2) -> Option<SelectionAxis> {
+fn axis_of(sidecar: &Value, package: &IrCheckedPackage) -> Option<SelectionAxis> {
     let selection = CheckedHandoffSelection::read(&serde_json::to_vec(sidecar).unwrap())
         .expect("an edited sidecar still parses");
     selection.check(package).err().map(|refusal| refusal.axis)

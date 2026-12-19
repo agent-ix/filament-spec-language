@@ -237,7 +237,7 @@ pub fn admit_handoff_package(
     budget: &mut filament_contract_model::NativeJoinBudget,
 ) -> Result<
     (
-        filament_contract_model::CheckedPackageV2,
+        filament_contract_model::CheckedPackage,
         Vec<fsl_package_read::dependency_artifact::DependencyArtifact>,
     ),
     ReplayRefusal,
@@ -274,12 +274,12 @@ fn admit_handoff_package_with_reader(
         fsl_package_base::V2ReadLimits,
         &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<
-        filament_contract_model::CheckedPackageV2,
+        filament_contract_model::CheckedPackage,
         fsl_package_read::internal::package_admission::PackageAdmissionRefusal,
     >,
 ) -> Result<
     (
-        filament_contract_model::CheckedPackageV2,
+        filament_contract_model::CheckedPackage,
         Vec<fsl_package_read::dependency_artifact::DependencyArtifact>,
     ),
     ReplayRefusal,

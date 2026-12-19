@@ -420,7 +420,7 @@ fn duplicate_object_keys_refuse_before_a_report() {
     let source = String::from_utf8(bytes).unwrap();
     let duplicate = source.replacen(
         "\"contract_version\":",
-        "\"contract_version\":\"filament.conformance-corpus/v1\",\"contract_version\":",
+        "\"contract_version\":\"filament.conformance-corpus/v2\",\"contract_version\":",
         1,
     );
     fs::write(&corpus_file, duplicate).unwrap();

@@ -36,7 +36,7 @@ mod backend_agreement {
             let mut corpus = Self {
                 directory,
                 document: json!({
-                    "contract_version":"filament.conformance-corpus/v1",
+                    "contract_version":"filament.conformance-corpus/v2",
                     "vectors":[],"results":[],"coverage":{
                         "primary":[{"capability_id":"V1-TOOL-004","applicability":{
                             "consumer_types":["language"],"semantic_profiles":["filament.value.complete/v1"]}}],

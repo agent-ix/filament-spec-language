@@ -7,7 +7,7 @@ use crate::protocol_analysis::{
     ChoiceBasis, DecisionKind, GlobalEvent, GlobalEventKind, GlobalStructure, MissingMember,
     ProjectionCounterexample, RunBudget, RunLimit, WalkDisagreement,
 };
-use filament_contract_model::{CheckedNodeId, CheckedPackageV2};
+use filament_contract_model::{CheckedNodeId, CheckedPackage as IrCheckedPackage};
 use filament_exact::{Cancel, CancelCause};
 use fsl_package::protocol_view::PortRef;
 use fsl_replay_base::proof_result::protocol_key::ProtocolPremises;
@@ -26,7 +26,7 @@ use super::{ProjectionOutcome, ProjectionRefusal, ProjectionRequest};
 /// the caller cancels while the run is charging its work budget.
 #[implements("FR-276-AC-7")]
 pub fn project(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     request: ProjectionRequest,
     premises: Result<ProtocolPremises, PremiseRefusal>,
     cancel: &Cancel,
@@ -82,7 +82,7 @@ impl ProjectionOperations for NativeProjectionOperations {
 
     fn build_structure(
         &self,
-        package: &CheckedPackageV2,
+        package: &IrCheckedPackage,
         protocol: &CheckedNodeId,
         budget: RunBudget,
         cancel: &Cancel,

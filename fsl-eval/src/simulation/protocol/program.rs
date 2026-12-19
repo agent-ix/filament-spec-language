@@ -553,7 +553,7 @@ fn templates<'p>(
 #[implements("FR-1048-AC-3", "FR-1048-AC-5", "FR-940-AC-74")]
 pub(super) fn package_templates<'a>(
     package: &super::PackageProtocolProgram<'a>,
-    admitted: &filament_contract_model::CheckedPackageV2,
+    admitted: &filament_contract_model::CheckedPackage,
 ) -> Result<Vec<Template<'a>>, super::PackageProgramRefusal> {
     use super::package_program::member;
     use super::PackageProgramRefusal;

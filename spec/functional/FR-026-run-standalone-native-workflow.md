@@ -29,7 +29,7 @@ FR-027's edition reader. Only a `1-draft` program reaches a runner or a
 compiler: `run` calls a named function or runs a clause through the spine
 ([FR-100](FR-100-run-a-named-function-through-the-spine.md),
 [FR-312](FR-312-read-a-clause-run-request-and-run-it.md)), and `compile`
-returns `filament.checked-package/v2` bytes
+returns `filament.checked-package/v3` bytes
 ([FR-027](FR-027-export-compiled-native-package.md)). Every other declared
 edition, `0-draft` included, refuses `unknown_edition` (FR-027, FR-100).
 This requirement owns what the two requests share: the envelope, the

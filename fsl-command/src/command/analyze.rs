@@ -3166,7 +3166,7 @@ const PACKAGE_FILE: &str = "checked-package.json";
 /// reader admitted, its identity rows and its equality rows when present.
 struct AdmittedHandoff {
     dependencies: Vec<fsl_package::DependencyArtifact>,
-    package: filament_contract_model::CheckedPackageV2,
+    package: filament_contract_model::CheckedPackage,
     identities: fsl_package::ReadIdentityRows,
     equality: Option<fsl_package::ReadEqualityRows>,
     budget: filament_contract_model::NativeJoinBudget,

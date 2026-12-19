@@ -100,7 +100,7 @@ record the same way.
   FR-002).
 - The derivation SHALL NOT infer the origin of a connective from source
   locations or operand shape.
-- A package read from `filament.checked-package/v2` bytes carries no
+- A package read from `filament.checked-package/v3` bytes carries no
   connective origin (Contract IR IR-1276 added no wire marker), so the
   derivation runs over the native checked clause only.
 - The S6a evaluator SHALL report, beside the outcome and never inside a

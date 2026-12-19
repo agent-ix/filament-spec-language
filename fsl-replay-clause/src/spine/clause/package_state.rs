@@ -402,7 +402,7 @@ pub fn package_function_claim_refusal(
 pub fn package_function_claim_report(
     called: fsl_replay_spine::spine::package_call::PackageCallResult,
     admission: fsl_semantics::model::observation::AdmissionUsage,
-    package: &filament_contract_model::CheckedPackageV2,
+    package: &filament_contract_model::CheckedPackage,
 ) -> Box<ClauseRunReport> {
     use fsl_replay_spine::spine::call::{CallOutcome, CallValue};
     let disposition = match called.outcome {
@@ -437,7 +437,7 @@ pub fn package_function_claim_snapshot_refusal(
     failure: fsl_semantics::model::observation::AdmissionFailure,
     document: DocumentRef,
     path: Option<String>,
-    package: &filament_contract_model::CheckedPackageV2,
+    package: &filament_contract_model::CheckedPackage,
 ) -> Box<ClauseRunReport> {
     let mut report = undecided_report(ClauseDisposition::SnapshotAdmission {
         failure,

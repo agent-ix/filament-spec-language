@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use filament_contract_model::{
-    read_checked_package, CheckedPackageDispatchResult, CheckedPackageReadLimits, CheckedPackageV2,
+    CheckedPackage as IrCheckedPackage, CheckedPackageReadLimits, CheckedPackageReadResult,
     ClockConfiguration, ClockExactNumber,
 };
 use filament_exact::{Cancel, Integer, Rational};
@@ -749,7 +749,7 @@ fn try_compile_supplied_inspecting(
     source: &str,
     inputs: &ModelPackageInput,
     supplies: Supplies,
-    inspect: impl FnOnce(&CheckedPackageV2, &[u8]) -> Result<Value, Refusal>,
+    inspect: impl FnOnce(&IrCheckedPackage, &[u8]) -> Result<Value, Refusal>,
 ) -> Result<Value, Refusal> {
     if let Some(plan) = supplies.monitor_plan {
         if !supplies.clocks.is_empty()
@@ -776,7 +776,7 @@ fn with_checked_emission<T>(
     inspect: impl FnOnce(
         &fsl_package::CheckedPackage,
         &fsl_package::Emission,
-        &CheckedPackageV2,
+        &IrCheckedPackage,
     ) -> Result<T, Refusal>,
 ) -> Result<T, Refusal> {
     let limits = SpineLimits::default();
@@ -869,7 +869,7 @@ fn try_compile_plan_root(
     inputs: &ModelPackageInput,
     clause: &str,
     target: &MonitorTarget,
-    inspect: impl FnOnce(&CheckedPackageV2, &[u8]) -> Result<Value, Refusal>,
+    inspect: impl FnOnce(&IrCheckedPackage, &[u8]) -> Result<Value, Refusal>,
 ) -> Result<Value, Refusal> {
     let identity = SourceIdentity::new("catalog-source", name);
     let package_name = LibraryName::new("catalog-source").expect("package name");
@@ -915,8 +915,12 @@ fn try_compile_plan_root(
         diagnostics: 10_000,
         work: 1_000_000_000,
     };
-    match read_checked_package(emission.package().bytes(), limits, &evidence) {
-        CheckedPackageDispatchResult::AdmittedV2(admitted) => {
+    match filament_contract_model::CheckedPackage::read(
+        emission.package().bytes(),
+        limits,
+        &evidence,
+    ) {
+        CheckedPackageReadResult::Admitted(admitted) => {
             inspect(&admitted, emission.package().bytes())
         }
         other => Err(Refusal::new("admit", other)),
@@ -938,7 +942,7 @@ fn compile_and_read(case: &Case) -> Value {
     try_compile_case(case).unwrap_or_else(|refusal| panic!("{} is refused: {refusal:?}", case.name))
 }
 
-fn resolved_package_graph(admitted: &CheckedPackageV2, _: &[u8]) -> Result<Value, Refusal> {
+fn resolved_package_graph(admitted: &IrCheckedPackage, _: &[u8]) -> Result<Value, Refusal> {
     serde_json::to_value(admitted.resolved_graph())
         .map(|graph| serde_json::json!({"semantic_graph": graph}))
         .map_err(|error| Refusal::new("admit", error))

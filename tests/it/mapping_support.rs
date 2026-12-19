@@ -4,7 +4,7 @@
 //! package has the same semantic facts as the classification from the package
 //! read back with the reader, while each retains its own admission binding.
 
-use filament_contract_model::{CheckedNodeId, CheckedNodeKind, CheckedPackageV2, TemporalForm};
+use filament_contract_model::{CheckedNodeId, CheckedNodeKind, CheckedPackage as IrCheckedPackage, TemporalForm};
 use fsl_command::checked_handoff::{evidence, write, Corpus};
 use fsl_command::package_inputs;
 use fsl_package::checked_views::{
@@ -15,7 +15,7 @@ use ix_trace_rs::trace;
 use super::checked_handoff::{admitted, request, tree, KINDS};
 
 /// The temporal clauses of `package`, in graph order.
-fn clauses(package: &CheckedPackageV2) -> Vec<CheckedNodeId> {
+fn clauses(package: &IrCheckedPackage) -> Vec<CheckedNodeId> {
     package
         .resolved_graph()
         .nodes
@@ -27,7 +27,7 @@ fn clauses(package: &CheckedPackageV2) -> Vec<CheckedNodeId> {
 }
 
 /// Each clause of `package` classified under each closure.
-fn classified(package: &CheckedPackageV2) -> Vec<(Closure, Classification)> {
+fn classified(package: &IrCheckedPackage) -> Vec<(Closure, Classification)> {
     clauses(package)
         .iter()
         .flat_map(|id| {

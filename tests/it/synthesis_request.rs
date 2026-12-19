@@ -927,8 +927,8 @@ fn a_grammar_retyped_plan_candidate_refuses_at_its_binding() {
     let mutated = serde_json::to_vec(&wire).unwrap();
     let evidence = fsl_package::checked_package_evidence(&packages, &Default::default()).unwrap();
     let generic =
-        filament_contract_model::read_checked_package(&mutated, limits.for_ir(), &evidence);
-    let filament_contract_model::CheckedPackageDispatchResult::Refused(generic) = generic else {
+        filament_contract_model::CheckedPackage::read(&mutated, limits.for_ir(), &evidence);
+    let filament_contract_model::CheckedPackageReadResult::Refused(generic) = generic else {
         panic!("the generic reader must identify the parameter type defect");
     };
     assert_eq!(

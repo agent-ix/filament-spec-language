@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-093-AC-19 (TC-416 step 11): the emission-to-admission corpus. Every
-//! node family of IR's closed checked-package/v2 vocabulary
+//! node family of IR's closed checked-package/v3 vocabulary
 //! (`CheckedNodeKind::all()`) is classified exactly once: as a family the
 //! emitter or typed timed-model writer writes and IR admits (one or more
 //! rows), or as a kind FSL does not write ([`NOT_EMITTED_BY_QSL`], each with
 //! its reason).
 //!
 //! Every fixture is emitted and read back through FSL's I2 read
-//! (`read_checked_package_v2`, which runs IR's checked-package/v2 reader).
+//! (`read_checked_package_fixture`, which runs IR's checked-package/v3 reader).
 //! An admitted row asserts IR admits a node of its family in the emitted
 //! package. The families each fixture hands the emitter, decoded
 //! through IR's `CheckedNodeKind`, must all be row families, so a fixture
@@ -27,7 +27,7 @@ use fsl_forms::TypeFormHead;
 use super::super::extent_agreement::{package_declaring, records};
 use super::variant_types::fixture as variant_fixture;
 use super::*;
-use crate::read::{read_checked_package_v2, V2Read, V2ReadRefusal};
+use crate::read::{read_checked_package_fixture, V2Read, V2ReadRefusal};
 use fsl_foundation::diagnostic::{StageFailure, Staged};
 
 /// FR-108's ConfigVersion unit text and domain package (TC-469), the datum
@@ -277,7 +277,7 @@ const SYSTEMS_DOCUMENT: &[u8] =
     include_bytes!("../../../../tests/fixtures/systems-interface.semantic-ir.json");
 
 /// The domain package used to prove relationship model nodes are emitted and
-/// admitted through IR's checked-package/v2 reader.
+/// admitted through IR's checked-package/v3 reader.
 const RELATIONSHIP_MODEL_DOCUMENT: &[u8] =
     include_bytes!("../../../../tests/fixtures/spine-model-relationship.semantic-ir.json");
 
@@ -968,7 +968,7 @@ fn read_bytes(emitted: &Emitted, bytes: &[u8]) -> Result<V2Read, StageFailure<V2
             .insert_domain_package_document(package_identity(document), document.to_vec())
             .expect("a fresh evidence key");
     }
-    read_checked_package_v2(bytes, library(), V2ReadLimits::fixture(), &evidence)
+    read_checked_package_fixture(bytes, library(), V2ReadLimits::fixture(), &evidence)
         .map(Staged::into_value)
 }
 
@@ -1191,7 +1191,7 @@ fn check_fixture(fixture: Fixture, rows: &[Row], outcomes: &[Outcome], failures:
 
 /// FR-093-AC-19 (TC-416 step 11): every kind of IR's closed node-kind list
 /// is classified exactly once, as admitted or not written by FSL. Each
-/// row's fixture is admitted by IR's checked-package/v2 reader, through
+/// row's fixture is admitted by IR's checked-package/v3 reader, through
 /// FSL's I2 read, with a node of the row's
 /// family (the cyclic compared type's structural equality included), and
 /// no fixture emits a family without a row.
@@ -1406,10 +1406,7 @@ fn an_unmapped_abstract_clock_keeps_only_refinement_declaration_provenance() {
     let abstract_package = "example/refinement-abstract";
     let concrete_package = "example/refinement-concrete";
     let renamed = |package: &str| {
-        config_version_unit::DOMAIN_PACKAGE.replace(
-            config_version_unit::PACKAGE_IDENTITY,
-            package,
-        )
+        config_version_unit::DOMAIN_PACKAGE.replace(config_version_unit::PACKAGE_IDENTITY, package)
     };
     let mut abstract_document: Value =
         serde_json::from_str(&renamed(abstract_package)).expect("the abstract document is JSON");
@@ -2383,7 +2380,7 @@ fn a_protocol_refinement_selects_a_dependency_protocol_by_identity() {
     dependency_evidence
         .insert_domain_package_document(package_identity(&documents[0]), documents[0].clone())
         .expect("dependency domain evidence");
-    let dependency_read = crate::read::read_checked_package_v2(
+    let dependency_read = crate::read::read_checked_package_fixture(
         dependency_emission.package().bytes(),
         library.clone(),
         crate::V2ReadLimits::fixture(),
@@ -2401,7 +2398,7 @@ fn a_protocol_refinement_selects_a_dependency_protocol_by_identity() {
     root_evidence
         .insert_dependency_package(library.as_str(), dependency_read.clone())
         .expect("dependency package evidence");
-    crate::read::read_checked_package_v2(
+    crate::read::read_checked_package_fixture(
         root_emission.package().bytes(),
         fsl_semantics::library::LibraryName::new("test/root").unwrap(),
         crate::V2ReadLimits::fixture(),
@@ -3239,7 +3236,7 @@ const QUANTITY_OPERATIONS: &[(&str, &str, Option<&str>)] = &[
 
 /// FR-091-AC-44, FR-093 (QSL-946, IR-263): each operation over operands
 /// typed `Quantity<u>` in genuine source emits a package IR's strict
-/// checked-package/v2 reader admits, and the package
+/// checked-package/v3 reader admits, and the package
 /// applies the operation's `filament.op.quantity.*` identity.
 #[trace("FR-091-AC-44", "FR-093-AC-19", "TC-483", "TC-416")]
 #[test]
@@ -4226,15 +4223,13 @@ fn refinement_verdict(emitted: &Emitted, envelope: &Value, _position: usize) -> 
             .insert_domain_package_document(package_identity(document), document.to_vec())
             .expect("a fresh evidence key");
     }
-    match filament_contract_model::read_checked_package(
+    match filament_contract_model::CheckedPackage::read(
         &jcs(envelope),
         filament_contract_model::CheckedPackageReadLimits::bounded(),
         &evidence,
     ) {
-        filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(_) => {
-            "admitted".to_owned()
-        }
-        filament_contract_model::CheckedPackageDispatchResult::Refused(refusal) => format!(
+        filament_contract_model::CheckedPackageReadResult::Admitted(_) => "admitted".to_owned(),
+        filament_contract_model::CheckedPackageReadResult::Refused(refusal) => format!(
             "{:?} at {} ({:?})",
             refusal.code,
             refusal.loci[0]
@@ -4439,19 +4434,29 @@ fn recursive_fixture_canonical_bytes_are_stable() {
     let fixtures = [
         (
             Fixture::RecursiveF,
-            include_bytes!("../../../../fsl-package-write/tests/fixtures/scc-order/recursive-f.json").as_slice(),
+            include_bytes!(
+                "../../../../fsl-package-write/tests/fixtures/scc-order/recursive-f.json"
+            )
+            .as_slice(),
         ),
         (
             Fixture::Tree,
-            include_bytes!("../../../../fsl-package-write/tests/fixtures/scc-order/tree.json").as_slice(),
+            include_bytes!("../../../../fsl-package-write/tests/fixtures/scc-order/tree.json")
+                .as_slice(),
         ),
         (
             Fixture::ExtentRecords,
-            include_bytes!("../../../../fsl-package-write/tests/fixtures/scc-order/extent-records.json").as_slice(),
+            include_bytes!(
+                "../../../../fsl-package-write/tests/fixtures/scc-order/extent-records.json"
+            )
+            .as_slice(),
         ),
         (
             Fixture::CyclicEquality,
-            include_bytes!("../../../../fsl-package-write/tests/fixtures/scc-order/cyclic-equality.json").as_slice(),
+            include_bytes!(
+                "../../../../fsl-package-write/tests/fixtures/scc-order/cyclic-equality.json"
+            )
+            .as_slice(),
         ),
     ];
 

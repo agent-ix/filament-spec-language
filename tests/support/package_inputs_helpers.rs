@@ -6,16 +6,16 @@
 use std::path::Path;
 
 use filament_contract_model::{
-    CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2, CheckedPackageV2ReadResult,
+    CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackage as IrCheckedPackage, CheckedPackageReadResult,
 };
 use fsl_foundation::SourceIdentity;
 use fsl_replay::spine::DependencyInput;
 use serde_json::Value;
 
 /// IR's strict read of `bytes`, supplied `documents` as domain evidence.
-pub(crate) fn read_back(bytes: &[u8], documents: &[&[u8]]) -> CheckedPackageV2 {
+pub(crate) fn read_back(bytes: &[u8], documents: &[&[u8]]) -> IrCheckedPackage {
     let wire: Value = serde_json::from_slice(bytes).expect("the output is JSON");
-    assert_eq!(wire["contract_version"], "filament.checked-package/v2");
+    assert_eq!(wire["contract_version"], "filament.checked-package/v3");
     let mut evidence = CheckedPackageEvidence::new();
     for feature in wire["lock"]["required_features"].as_array().unwrap() {
         evidence.support_feature(feature.as_str().unwrap());
@@ -31,8 +31,8 @@ pub(crate) fn read_back(bytes: &[u8], documents: &[&[u8]]) -> CheckedPackageV2 {
             )
             .expect("a fresh evidence key");
     }
-    match CheckedPackageV2::read(bytes, CheckedPackageReadLimits::bounded(), &evidence) {
-        CheckedPackageV2ReadResult::Admitted(package) => *package,
+    match IrCheckedPackage::read(bytes, CheckedPackageReadLimits::bounded(), &evidence) {
+        CheckedPackageReadResult::Admitted(package) => *package,
         other => panic!("strict IR admission failed: {other:?}"),
     }
 }

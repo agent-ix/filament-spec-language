@@ -112,7 +112,7 @@ use filament_checked::model::task::ClockOp;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_checked::model::temporal::TemporalProfile;
 use filament_checked::model::temporal::TimedPropertyForm;
-use filament_contract_model::CheckedPackageV2;
+use filament_contract_model::CheckedPackage as IrCheckedPackage;
 use filament_exact::{Cancel, Integer, Meter, Rational, ValueType};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::automaton::{
@@ -568,7 +568,7 @@ pub enum ZoneCertificateRefusal<O> {
 
 #[implements("FR-1051-AC-4")]
 fn bind_refinement_artifact_identity(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     offered: &RawSourceRef,
 ) -> Result<(), fsl_replay_base::model_check::identity::PackageProvisionBindingRefusal> {
     // The source reference chooses the read's diagnostic locus. The lock and
@@ -1587,7 +1587,7 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
 
 #[implements("FR-245-AC-16")]
 fn bare_from_abstract_model_join_supply<'p, O>(
-    package: &'p filament_contract_model::CheckedPackageV2,
+    package: &'p filament_contract_model::CheckedPackage,
     supply: &'p AbstractModelJoinSupply,
     join_budget: &mut filament_contract_model::NativeJoinBudget,
 ) -> Result<BarePackage<'p>, ZoneCertificateRefusal<O>> {

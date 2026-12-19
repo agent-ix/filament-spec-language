@@ -24,7 +24,7 @@ impl ReaderProtocolProjection {
     #[implements("FR-390-AC-41", "FR-940-AC-86", "FR-226-AC-13")]
     pub(crate) fn bind_state_dispatch(
         &mut self,
-        package: &CheckedPackageV2,
+        package: &IrCheckedPackage,
         declaration: &CheckedNodeId,
         key: &NodeKey,
         name: &str,

@@ -5,7 +5,7 @@ use filament_contract_model::{
     CheckedComponentClause, CheckedCompositionComponent, CheckedCompositionPremise,
     CheckedEnvironmentEntry, CheckedEnvironmentSupplies, CheckedFairnessSupply, CheckedNodeId,
     CheckedNodePathSegment, CheckedOccurrence, CheckedOccurrenceRole, CheckedOperandEntry,
-    CheckedPackageV2, CheckedTerm, ClaimNameRow, HeldIn, NativeJoinBudget, NativeJoinLocus,
+    CheckedPackage as IrCheckedPackage, CheckedTerm, ClaimNameRow, HeldIn, NativeJoinBudget, NativeJoinLocus,
     TemporalClauseName,
 };
 use ix_trace_rs::implements;
@@ -113,14 +113,14 @@ impl<'a> ProjectionWork<'a> {
 /// Construction is private so an importing graph cannot become its owner.
 #[derive(Clone)]
 pub struct OwnedNodeRef<'p> {
-    owner: &'p CheckedPackageV2,
+    owner: &'p IrCheckedPackage,
     node: CheckedNodeId,
     name: Option<&'p TemporalClauseName>,
 }
 
 impl<'p> OwnedNodeRef<'p> {
     /// The exact retained owning package.
-    pub fn owner(&self) -> &'p CheckedPackageV2 {
+    pub fn owner(&self) -> &'p IrCheckedPackage {
         self.owner
     }
 
@@ -188,7 +188,7 @@ impl<'p> CompositionMember<'p> {
 
 /// A shallow read of one admitted composition, independent of source graphs.
 pub struct CompositionView<'p> {
-    package: &'p CheckedPackageV2,
+    package: &'p IrCheckedPackage,
     node: &'p CheckedNodeId,
     holder: usize,
     name: &'p ClaimNameRow,
@@ -205,7 +205,7 @@ pub struct CompositionView<'p> {
 
 impl<'p> CompositionView<'p> {
     /// The admitted package declaring this composition.
-    pub fn package(&self) -> &'p CheckedPackageV2 {
+    pub fn package(&self) -> &'p IrCheckedPackage {
         self.package
     }
 
@@ -612,14 +612,14 @@ impl<'p> CompositionView<'p> {
 }
 
 pub(crate) fn composition_view<'p>(
-    package: &'p CheckedPackageV2,
+    package: &'p IrCheckedPackage,
     selected: &CheckedNodeId,
 ) -> Result<CompositionView<'p>, CompositionViewRefusal> {
     composition_view_with_work(package, selected, &mut ProjectionWork::unmetered())
 }
 
 pub(crate) fn composition_view_with_budget<'p>(
-    package: &'p CheckedPackageV2,
+    package: &'p IrCheckedPackage,
     selected: &CheckedNodeId,
     budget: &mut NativeJoinBudget,
 ) -> Result<CompositionView<'p>, CompositionViewRefusal> {
@@ -628,7 +628,7 @@ pub(crate) fn composition_view_with_budget<'p>(
 
 #[implements("FR-530-AC-1", "FR-530-AC-11")]
 fn composition_view_with_work<'p>(
-    package: &'p CheckedPackageV2,
+    package: &'p IrCheckedPackage,
     selected: &CheckedNodeId,
     work: &mut ProjectionWork<'_>,
 ) -> Result<CompositionView<'p>, CompositionViewRefusal> {

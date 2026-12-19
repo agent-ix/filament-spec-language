@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 
 use filament_contract_model::{
-    CheckedNodeId, CheckedOccurrenceRole, CheckedPackageV2, CheckedSourceMapEntry, CheckedSourceRef,
+    CheckedNodeId, CheckedOccurrenceRole, CheckedPackage as IrCheckedPackage, CheckedSourceMapEntry, CheckedSourceRef,
 };
 use ix_trace_rs::implements;
 
@@ -71,8 +71,8 @@ fn same_sources(
 /// ignoring region coordinates only.
 #[implements("FR-665-AC-7")]
 pub(super) fn check_sources(
-    admitted: &CheckedPackageV2,
-    compiled: &CheckedPackageV2,
+    admitted: &IrCheckedPackage,
+    compiled: &IrCheckedPackage,
 ) -> Result<(), Error> {
     if same_sources(
         (&admitted.lock().sources, admitted.source_map()),

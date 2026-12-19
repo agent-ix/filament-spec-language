@@ -12,7 +12,7 @@ use filament_contract_model::nominal_reads::{
     NominalDeclarationRow, NominalIdentity, NominalReadCode,
 };
 use filament_contract_model::{
-    CheckedNodeOwner, CheckedPackageV2, CheckedRational, NativeJoinBudget, SelectedSourceUnitRow,
+    CheckedNodeOwner, CheckedPackage as IrCheckedPackage, CheckedRational, NativeJoinBudget, SelectedSourceUnitRow,
 };
 use filament_exact::{Integer, NodeKey, Rational};
 use filament_semantic_value::quantity::UnitTable;
@@ -67,7 +67,7 @@ impl UnitDefinitions {
     #[implements("FR-940-AC-29", "FR-940-AC-39")]
     pub(crate) fn direct_time_nodes(
         &self,
-        package: &CheckedPackageV2,
+        package: &IrCheckedPackage,
         unit: &NodeKey,
         dimension: &NodeKey,
     ) -> Option<(String, Vec<fsl_semantics::check::TimeNominalNode>)> {
@@ -265,7 +265,7 @@ fn name(declaration: Option<&filament_contract_model::CheckedDeclaration>) -> Op
 /// not a second implementation.
 #[doc(hidden)]
 pub fn read_unit_table(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     rows: &[SelectedSourceUnitRow],
     budget: &mut NativeJoinBudget,
 ) -> Result<UnitDefinitions, UnitDefinitionRefusal> {

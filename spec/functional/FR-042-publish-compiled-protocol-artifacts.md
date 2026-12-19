@@ -42,7 +42,7 @@ selected type, definedness and family admission.
 
 **M-6d disposition:** this native artifact-publishing and reader boundary is
 retired. Its constraints and acceptance criteria below are retained as migration history and
-are not active acceptance obligations. The checked-package/v2 spine owns
+are not active acceptance obligations. The checked-package/v3 spine owns
 current package publication and protocol nodes through FR-027, FR-264 and
 FR-383; TC-1061, TC-1062, TC-1063 and TC-1210 are the named spine package
 successor cases. The FR-043–FR-053 behaviors are independently dispositioned

@@ -7,13 +7,13 @@ use super::{BarePackage, BareSupply};
 use crate::bare_slot::BareSelectionFailure;
 use crate::bare_world::BareWorld;
 use crate::protocol_selection::SlotSelectionFailure;
-use filament_contract_model::{CheckedPackageV2, NativeJoinBudget};
+use filament_contract_model::{CheckedPackage as IrCheckedPackage, NativeJoinBudget};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_semantics::check::PackageDeclarations;
 use ix_trace_rs::trace;
 
 struct Owner {
-    package: CheckedPackageV2,
+    package: IrCheckedPackage,
     identities: crate::ReadIdentityRows,
     equality: crate::ReadEqualityRows,
 }

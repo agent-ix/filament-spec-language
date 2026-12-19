@@ -389,7 +389,7 @@ impl WireGraph {
     /// Preserves the original caller stop and structural or allocation failure.
     #[implements("FR-940-AC-67", "FR-940-AC-76")]
     pub fn try_of_admitted_package_native<B: CheckedTraversalBudget + ?Sized>(
-        package: &filament_contract_model::CheckedPackageV2,
+        package: &filament_contract_model::CheckedPackage,
         budget: &mut B,
     ) -> Result<Self, NativeWireGraphError<B::Error>> {
         let graph = package.resolved_graph();
@@ -404,7 +404,7 @@ impl WireGraph {
 
     /// Whether this graph was prepared from the package's original admission.
     #[implements("FR-940-AC-67")]
-    pub fn belongs_to(&self, package: &filament_contract_model::CheckedPackageV2) -> bool {
+    pub fn belongs_to(&self, package: &filament_contract_model::CheckedPackage) -> bool {
         self.admission
             .as_ref()
             .is_some_and(|binding| package.retains(binding))

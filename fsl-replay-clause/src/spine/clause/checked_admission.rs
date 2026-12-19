@@ -2,7 +2,7 @@
 //! Caller-bounded admission of the package used by a temporal clause run.
 
 use super::{ClauseDisposition, CompileRefusal};
-use filament_contract_model::{CheckedPackageEvidence, CheckedPackageV2};
+use filament_contract_model::{CheckedPackageEvidence, CheckedPackage as IrCheckedPackage};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_foundation::diagnostic::Locus;
 use fsl_foundation::source::provenance::RawSourceRef;
@@ -16,7 +16,7 @@ pub(super) fn read(
     evidence: &CheckedPackageEvidence,
     limits: V2ReadLimits,
     identity: &RawSourceRef,
-) -> Result<Box<CheckedPackageV2>, Box<ClauseDisposition>> {
+) -> Result<Box<IrCheckedPackage>, Box<ClauseDisposition>> {
     let mut budget = limits.native_join_budget();
     fsl_package::admit_checked_package_with_evidence(bytes, evidence, limits, &mut budget)
         .map(Box::new)

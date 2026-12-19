@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The strict `filament.checked-package/v2` admission a request that selects a
+//! The strict `filament.checked-package/v3` admission a request that selects a
 //! package by its bytes uses (FR-027, FR-850): the bytes are read by IR's
 //! reader with the request's supplied domain package documents as evidence,
 //! with no fallback to source compilation.
@@ -8,10 +8,10 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 #[cfg(any(test, feature = "test-support"))]
-use filament_contract_model::{read_checked_package, CheckedPackageDispatchResult};
+use filament_contract_model::CheckedPackageReadResult;
 use filament_contract_model::{
-    CheckedArtifactRef, CheckedPackageEvidence, CheckedPackageRefusal, CheckedPackageRefusalCause,
-    CheckedPackageRefusalCode, CheckedPackageV2,
+    CheckedArtifactRef, CheckedPackage as IrCheckedPackage, CheckedPackageEvidence,
+    CheckedPackageRefusal, CheckedPackageRefusalCause, CheckedPackageRefusalCode,
 };
 use fsl_foundation::diagnostic::{Code, StageFailure};
 use fsl_semantics::value::{DefinitionRole, ModelRole, TemporalRole};
@@ -49,7 +49,7 @@ pub fn admit_checked_package<D: PackageDocumentSource + ?Sized>(
     bytes: &[u8],
     documents: &D,
     limits: V2ReadLimits,
-) -> Result<CheckedPackageV2, PackageAdmissionRefusal> {
+) -> Result<IrCheckedPackage, PackageAdmissionRefusal> {
     admit_checked_package_with_dependencies(bytes, documents, &BTreeMap::new(), limits)
 }
 
@@ -58,9 +58,9 @@ pub fn admit_checked_package<D: PackageDocumentSource + ?Sized>(
 pub fn admit_checked_package_with_dependencies<D: PackageDocumentSource + ?Sized>(
     bytes: &[u8],
     documents: &D,
-    dependencies: &BTreeMap<String, Arc<CheckedPackageV2>>,
+    dependencies: &BTreeMap<String, Arc<IrCheckedPackage>>,
     limits: V2ReadLimits,
-) -> Result<CheckedPackageV2, PackageAdmissionRefusal> {
+) -> Result<IrCheckedPackage, PackageAdmissionRefusal> {
     admit_checked_package_with_dependencies_from_map(
         bytes,
         &documents.package_documents(),
@@ -75,10 +75,10 @@ pub fn admit_checked_package_with_dependencies<D: PackageDocumentSource + ?Sized
 pub fn admit_checked_package_with_budget<D: PackageDocumentSource + ?Sized>(
     bytes: &[u8],
     documents: &D,
-    dependencies: &BTreeMap<String, Arc<CheckedPackageV2>>,
+    dependencies: &BTreeMap<String, Arc<IrCheckedPackage>>,
     limits: V2ReadLimits,
     budget: &mut filament_contract_model::NativeJoinBudget,
-) -> Result<CheckedPackageV2, PackageAdmissionRefusal> {
+) -> Result<IrCheckedPackage, PackageAdmissionRefusal> {
     admit_checked_package_with_budget_from_map(
         bytes,
         &documents.package_documents(),
@@ -133,28 +133,26 @@ pub enum PackageAdmissionReaderFailure {
 pub(crate) fn admit_checked_package_with_dependencies_from_map(
     bytes: &[u8],
     documents: &BTreeMap<String, Vec<u8>>,
-    dependencies: &BTreeMap<String, Arc<CheckedPackageV2>>,
+    dependencies: &BTreeMap<String, Arc<IrCheckedPackage>>,
     limits: V2ReadLimits,
-) -> Result<CheckedPackageV2, PackageAdmissionRefusal> {
+) -> Result<IrCheckedPackage, PackageAdmissionRefusal> {
     let evidence = checked_package_evidence_for_tests(documents, dependencies)?;
-    match read_checked_package(bytes, limits.for_ir(), &evidence) {
-        CheckedPackageDispatchResult::AdmittedV2(package) => {
+    match filament_contract_model::CheckedPackage::read(bytes, limits.for_ir(), &evidence) {
+        CheckedPackageReadResult::Admitted(package) => {
             if let Some(refusal) = crate::internal::plan_candidate_refusal(&package) {
                 return Err(of_reader_refusal(&refusal));
             }
             Ok(*package)
         }
-        CheckedPackageDispatchResult::Refused(mut refusal) => {
+        CheckedPackageReadResult::Refused(mut refusal) => {
             crate::internal::locate_plan_candidate_refusal(bytes, &mut refusal);
             Err(of_reader_refusal(&refusal).naming_identity_in(Some(bytes)))
         }
-        CheckedPackageDispatchResult::Incomplete(incomplete) => {
-            Err(reader_ceiling_refusal(incomplete))
-        }
-        CheckedPackageDispatchResult::CatalogUnavailable(error) => {
+        CheckedPackageReadResult::Incomplete(incomplete) => Err(reader_ceiling_refusal(incomplete)),
+        CheckedPackageReadResult::CatalogUnavailable(error) => {
             Err(unavailable_catalog_refusal(error))
         }
-        CheckedPackageDispatchResult::HostAllocationFailed(failure) => {
+        CheckedPackageReadResult::HostAllocationFailed(failure) => {
             Err(host_allocation_failed(failure))
         }
     }
@@ -220,10 +218,10 @@ fn host_allocation_failed(
 pub(crate) fn admit_checked_package_with_budget_from_map(
     bytes: &[u8],
     documents: &BTreeMap<String, Vec<u8>>,
-    dependencies: &BTreeMap<String, Arc<CheckedPackageV2>>,
+    dependencies: &BTreeMap<String, Arc<IrCheckedPackage>>,
     limits: V2ReadLimits,
     budget: &mut filament_contract_model::NativeJoinBudget,
-) -> Result<CheckedPackageV2, PackageAdmissionRefusal> {
+) -> Result<IrCheckedPackage, PackageAdmissionRefusal> {
     let evidence = checked_package_evidence_for_tests(documents, dependencies)?;
     admit_checked_package_with_evidence(bytes, &evidence, limits, budget)
 }
@@ -240,15 +238,15 @@ pub fn admit_checked_package_with_evidence(
     evidence: &CheckedPackageEvidence,
     limits: V2ReadLimits,
     budget: &mut filament_contract_model::NativeJoinBudget,
-) -> Result<CheckedPackageV2, PackageAdmissionRefusal> {
-    use filament_contract_model::CheckedPackageBudgetedDispatchResult as Read;
-    match filament_contract_model::read_checked_package_with_budget(
+) -> Result<IrCheckedPackage, PackageAdmissionRefusal> {
+    use filament_contract_model::CheckedPackageBudgetedReadResult as Read;
+    match filament_contract_model::CheckedPackage::read_with_budget(
         bytes,
         limits.for_ir(),
         evidence,
         budget,
     ) {
-        Read::AdmittedV2(package) => {
+        Read::Admitted(package) => {
             if let Some(refusal) = crate::internal::plan_candidate_refusal(&package) {
                 return Err(of_reader_refusal(&refusal));
             }
@@ -275,19 +273,19 @@ pub fn read_checked_package_with_extensions(
     extensions: &fsl_semantics::library::bundle::DefinitionCatalog,
     limits: V2ReadLimits,
     budget: &mut filament_contract_model::NativeJoinBudget,
-) -> filament_contract_model::CheckedPackageBudgetedDispatchResult {
-    use filament_contract_model::CheckedPackageBudgetedDispatchResult as Read;
+) -> filament_contract_model::CheckedPackageBudgetedReadResult {
+    use filament_contract_model::CheckedPackageBudgetedReadResult as Read;
     let catalog = checked_package_definition_catalog(extensions);
-    match filament_contract_model::read_checked_package_with_catalog_and_budget(
+    match filament_contract_model::CheckedPackage::read_catalog_with_budget(
         bytes,
         limits.for_ir(),
         evidence,
         &catalog,
         budget,
     ) {
-        Read::AdmittedV2(package) => match crate::internal::plan_candidate_refusal(&package) {
+        Read::Admitted(package) => match crate::internal::plan_candidate_refusal(&package) {
             Some(refusal) => Read::Refused(refusal),
-            None => Read::AdmittedV2(package),
+            None => Read::Admitted(package),
         },
         Read::Refused(mut refusal) => {
             crate::internal::locate_plan_candidate_refusal(bytes, &mut refusal);
@@ -313,10 +311,10 @@ pub fn admit_checked_package_with_catalog(
     extensions: &fsl_semantics::library::bundle::DefinitionCatalog,
     limits: V2ReadLimits,
     budget: &mut filament_contract_model::NativeJoinBudget,
-) -> Result<CheckedPackageV2, PackageAdmissionRefusal> {
-    use filament_contract_model::CheckedPackageBudgetedDispatchResult as Read;
+) -> Result<IrCheckedPackage, PackageAdmissionRefusal> {
+    use filament_contract_model::CheckedPackageBudgetedReadResult as Read;
     match read_checked_package_with_extensions(bytes, evidence, extensions, limits, budget) {
-        Read::AdmittedV2(package) => Ok(*package),
+        Read::Admitted(package) => Ok(*package),
         Read::Refused(refusal) => Err(of_reader_refusal(&refusal).naming_identity_in(Some(bytes))),
         Read::BudgetIncomplete(incomplete) => Err(budget_incomplete_refusal(incomplete)),
         Read::Exhausted(exhausted) => Err(budget_exhausted_refusal(exhausted, budget)),
@@ -473,7 +471,7 @@ pub fn budget_exhausted_refusal(
 /// Refuses conflicting documents or library identities through IR's insertion API.
 pub fn checked_package_evidence(
     documents: &fsl_semantics::model::intake::ModelPackageInput,
-    dependencies: &BTreeMap<String, Arc<CheckedPackageV2>>,
+    dependencies: &BTreeMap<String, Arc<IrCheckedPackage>>,
 ) -> Result<CheckedPackageEvidence, PackageAdmissionRefusal> {
     checked_package_evidence_with_documents(
         |visit| {
@@ -490,7 +488,7 @@ pub fn checked_package_evidence(
 #[cfg(any(test, feature = "test-support"))]
 fn checked_package_evidence_for_tests(
     documents: &BTreeMap<String, Vec<u8>>,
-    dependencies: &BTreeMap<String, Arc<CheckedPackageV2>>,
+    dependencies: &BTreeMap<String, Arc<IrCheckedPackage>>,
 ) -> Result<CheckedPackageEvidence, PackageAdmissionRefusal> {
     checked_package_evidence_with_documents(
         |visit| {
@@ -506,7 +504,7 @@ fn checked_package_evidence_for_tests(
 
 fn checked_package_evidence_with_documents(
     visit_documents: impl FnOnce(&mut dyn FnMut(&str, &[u8]) -> bool),
-    dependencies: &BTreeMap<String, Arc<CheckedPackageV2>>,
+    dependencies: &BTreeMap<String, Arc<IrCheckedPackage>>,
 ) -> Result<CheckedPackageEvidence, PackageAdmissionRefusal> {
     let mut evidence = CheckedPackageEvidence::new();
     // The one feature FSL emits and so the one it reads: a package that

@@ -483,7 +483,7 @@ fn source_evaluation_view_preserves_the_equality_denial_and_exact_stage_limit() 
 
 /// The per-node projection that view creation charges after validation.
 fn project_every_node(
-    admitted: &filament_contract_model::CheckedPackageV2,
+    admitted: &filament_contract_model::CheckedPackage,
     identities: &filament_contract_model::SelectedExactIdentities,
     budget: &mut NativeJoinBudget,
 ) {

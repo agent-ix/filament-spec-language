@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use filament_contract_model::{CheckedPackageEvidence, CheckedPackageV2};
+use filament_contract_model::{CheckedPackageEvidence, CheckedPackage as IrCheckedPackage};
 use filament_exact::NodeKey;
 use filament_semantic_value::catalog::InternalFault;
 use fsl_foundation::diagnostic::{StageFailure, Staged};
@@ -22,7 +22,7 @@ pub mod tests;
 #[doc(hidden)]
 pub use crate::internal::read::{
     emitted_hyper_identity, emitted_hyper_wrapper, emitted_state_graph_identity, hyper_wrappers,
-    raw_source_ref, read_checked_package_v2_at, source_region, wire_graph, wire_graph_with, V2Read,
+    raw_source_ref, read_checked_package_at, source_region, wire_graph, wire_graph_with, V2Read,
 };
 pub(crate) use crate::read::V2ReadLimits;
 pub(crate) use crate::read::{
@@ -88,7 +88,7 @@ pub type ClockPlaces = std::collections::BTreeMap<
 
 #[implements("FR-226-AC-13", "FR-940-AC-67", "FR-940-AC-77")]
 pub(crate) fn compound_unit_with_native(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     id: &filament_contract_model::CheckedNodeId,
     graph: &fsl_package_base::wire_id::WireGraph,
     caller: Option<&dyn crate::reader_protocol_projection::ReaderProvision>,
@@ -259,7 +259,7 @@ pub trait EvaluationWitnessSupplier {
     /// [`WitnessSupplyFailure`] when the supplier cannot produce its witness.
     fn supply(
         &self,
-        admitted: &CheckedPackageV2,
+        admitted: &IrCheckedPackage,
         budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<EvaluationWitnesses, WitnessSupplyFailure>;
 }
@@ -282,7 +282,7 @@ impl SourceWitnessSupplier {
 impl EvaluationWitnessSupplier for SourceWitnessSupplier {
     fn supply(
         &self,
-        admitted: &CheckedPackageV2,
+        admitted: &IrCheckedPackage,
         budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<EvaluationWitnesses, WitnessSupplyFailure> {
         let exhausted = |error: filament_contract_model::ExactTypeProjectionError| {
@@ -380,7 +380,7 @@ pub fn read_evaluation_emission<'package>(
 #[derive(Clone, Copy)]
 pub struct SourceRead<'a> {
     source: &'a CheckedPackage,
-    admitted: &'a CheckedPackageV2,
+    admitted: &'a IrCheckedPackage,
     emitted_bytes: usize,
     domain_packages: &'a ModelPackageInput,
     selections: &'a [TemporalClockSelection],
@@ -413,7 +413,7 @@ impl<'a> SourceRead<'a> {
     }
 
     /// The admitted package.
-    pub fn admitted(&self) -> &'a CheckedPackageV2 {
+    pub fn admitted(&self) -> &'a IrCheckedPackage {
         self.admitted
     }
 
@@ -430,7 +430,7 @@ impl<'a> SourceRead<'a> {
         domain_packages: &ModelPackageInput,
         selections: &[TemporalClockSelection],
         emit: EmitLimits,
-    ) -> Option<&'a CheckedPackageV2> {
+    ) -> Option<&'a IrCheckedPackage> {
         let asked = fsl_package_base::internal::read_limits_with_storage(
             emit.read_limits(),
             fsl_package_base::internal::read_limit_values(&self.limits).1,
@@ -474,11 +474,11 @@ impl AdmittedPackageRead<'_> {
     }
 
     /// The admitted package the reader returned for these bytes.
-    pub fn admitted(&self) -> &CheckedPackageV2 {
+    pub fn admitted(&self) -> &IrCheckedPackage {
         &self.read.admitted
     }
 
-    /// The exact canonical checked-package/v2 bytes this reader admitted.
+    /// The exact canonical checked-package/v3 bytes this reader admitted.
     ///
     /// The bytes come from the retained emission used by the strict reader;
     /// callers cannot pair this read with a separately supplied byte slice.
@@ -490,7 +490,7 @@ impl AdmittedPackageRead<'_> {
     pub(crate) fn dependency_read(
         &self,
         identity: &LibraryName,
-    ) -> Option<(Arc<CheckedPackageV2>, &Emission)> {
+    ) -> Option<(Arc<IrCheckedPackage>, &Emission)> {
         let emission = self.dependency_emissions.get(identity)?;
         let package = self.dependencies.shared_package(identity)?;
         Some((package, emission))
@@ -703,7 +703,7 @@ impl AdmittedPackageRead<'_> {
 }
 
 fn reader_node_keys(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
 ) -> Result<std::collections::HashSet<NodeKey>, WireIdError> {
     let graph = wire_graph(package)?;
     package
@@ -760,7 +760,7 @@ fn hold_closure<'p>(
 struct ClosureReader<'p> {
     held: BTreeMap<LibraryName, &'p CheckedPackage>,
     domain_packages: &'p fsl_semantics::model::intake::ModelPackageInput,
-    admitted: BTreeMap<LibraryName, Arc<CheckedPackageV2>>,
+    admitted: BTreeMap<LibraryName, Arc<IrCheckedPackage>>,
     limits: V2ReadLimits,
     emissions: &'p BTreeMap<LibraryName, Emission>,
 }
@@ -790,7 +790,7 @@ impl ClosureReader<'_> {
                 })?;
         }
         self.supply(package, &mut evidence)?;
-        read_checked_package_v2_at(
+        read_checked_package_at(
             emission.package().bytes(),
             identity.clone(),
             package.checker_record().source().clone(),

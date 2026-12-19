@@ -4,7 +4,7 @@
 use super::use_locations::{heap_order, reserve_slot, UseProducerBudget};
 use super::{checked_occurrence, EmitRefusal, SourceCheckedGraph, UseEmissionBudget};
 use filament_contract_model::{
-    CheckedNodeId, CheckedPackageV2, NativeJoinChargeKind, ProtocolRequirementOccurrenceRow,
+    CheckedNodeId, CheckedPackage as IrCheckedPackage, NativeJoinChargeKind, ProtocolRequirementOccurrenceRow,
 };
 use filament_exact::NodeKey;
 use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
@@ -76,7 +76,7 @@ pub(super) fn rows(
 /// Preserve both legacy absence and admitted occurrence rows on re-emission.
 #[implements("FSpec-FR-464-AC-30")]
 pub(super) fn carried_rows(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     budget: &mut UseEmissionBudget,
 ) -> Result<Option<Vec<ProtocolRequirementOccurrenceRow>>, EmitRefusal> {
     let Ok(mut bindings) = package.protocol_requirement_occurrences() else {

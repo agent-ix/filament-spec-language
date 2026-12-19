@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 use filament_contract_model::{
-    CheckedNodeOwner, CheckedPackageV2, CheckedRational,
+    CheckedNodeOwner, CheckedPackage as IrCheckedPackage, CheckedRational,
 };
 use filament_exact::{Integer, NodeKey, Rational};
 use fsl_semantics::value::{
@@ -106,7 +106,7 @@ mod tests {
     fn admitted_units(
         name: &str,
         declarations: &str,
-    ) -> (fsl_package_base::Emission, std::sync::Arc<CheckedPackageV2>) {
+    ) -> (fsl_package_base::Emission, std::sync::Arc<IrCheckedPackage>) {
         use filament_contract_model::CheckedPackageEvidence;
         use filament_semantic_value::checking::{CheckMode, CheckingLimits};
         use fsl_semantics::check::PackageDeclarations;
@@ -208,7 +208,7 @@ mod tests {
     #[test]
     fn a_package_equivalence_resolves_its_admitted_direct_dependency() {
         use filament_contract_model::{
-            encode_checked_package_v2, CheckedDeclaredNodeId, CheckedDependencySelection,
+            encode_checked_package, CheckedDeclaredNodeId, CheckedDependencySelection,
             CheckedDimensionOperand, CheckedNodeId, CheckedNodeKind, CheckedNodePathSegment,
             CheckedOccurrence, CheckedOccurrenceRole, CheckedPackageEvidence,
             CheckedPackageNodeRef, CheckedPackageSidecarsRef,
@@ -225,7 +225,7 @@ mod tests {
             "importing-unit",
             "dimension Beat; unit beat : Beat = rational(1, 1);",
         );
-        let dimension = |package: &CheckedPackageV2| {
+        let dimension = |package: &IrCheckedPackage| {
             package
                 .resolved_graph()
                 .nodes
@@ -332,7 +332,7 @@ mod tests {
         lock.dependency_selections.push(CheckedDependencySelection {
             identity: dependency.name().into(),
         });
-        let bytes = encode_checked_package_v2(
+        let bytes = encode_checked_package(
             root.name(),
             &lock,
             &graph,
@@ -420,7 +420,7 @@ mod tests {
         bare.replace_units_for_test(read_unit_table(&admitted, root_equality.source_units(), &mut budget)
             .expect("the admitted local unit definitions"));
         let table = world_units(&bare).expect("the Package operand reconstructs the runtime graph");
-        let declared_unit = |package: &CheckedPackageV2| {
+        let declared_unit = |package: &IrCheckedPackage| {
             let node = package
                 .resolved_graph()
                 .nodes

@@ -16,7 +16,7 @@ pub(crate) mod native;
 mod owner {
     pub trait Sealed {}
     impl Sealed for fsl_package_base::CheckedPackage {}
-    impl Sealed for filament_contract_model::CheckedPackageV2 {}
+    impl Sealed for filament_contract_model::CheckedPackage {}
 }
 
 /// An admitted source or wire package whose exact name binds a plan.
@@ -31,7 +31,7 @@ impl VerificationPlanPackage for CheckedPackage {
     }
 }
 
-impl VerificationPlanPackage for filament_contract_model::CheckedPackageV2 {
+impl VerificationPlanPackage for filament_contract_model::CheckedPackage {
     fn verification_plan_package_name(&self) -> &str {
         self.name()
     }

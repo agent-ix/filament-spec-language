@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The S4 checked-package/v2 emitter (FSpec FR-322, ADR-011 T-8).
+//! The S4 checked-package/v3 emitter (FSpec FR-322, ADR-011 T-8).
 //!
 //! It writes the checked semantic graph with structural node identities
 //! `{package, path, ordinal}` and converts checked body terms into IR's typed
@@ -19,10 +19,10 @@ use std::{
 };
 
 use filament_contract_model::{
-    encode_checked_package_v2_with_protocol_requirement_occurrences, ApplicationOperator,
-    CheckedAbstractionField, CheckedAbstractionFrame, CheckedAbstractionIdentity,
-    CheckedAbstractionObject, CheckedAbstractionParameter, CheckedAbstractionPopulation,
-    CheckedAbstractionRelationship, CheckedArtifactRef,
+    encode_checked_package_with_protocol_requirement_occurrences,
+    ApplicationOperator, CheckedAbstractionField, CheckedAbstractionFrame,
+    CheckedAbstractionIdentity, CheckedAbstractionObject, CheckedAbstractionParameter,
+    CheckedAbstractionPopulation, CheckedAbstractionRelationship, CheckedArtifactRef,
     CheckedCapability, CheckedCapabilityDisposition, CheckedComponentClause,
     CheckedCompositionComponent, CheckedCompositionPremise, CheckedDeclaration,
     CheckedDeclaredNodeId, CheckedDependencyClockSelection, CheckedDependencyOperand,
@@ -32,14 +32,13 @@ use filament_contract_model::{
     CheckedGuaranteeMeasure, CheckedGuaranteeProgress, CheckedJson, CheckedNodeId, CheckedNodeKind,
     CheckedNodeOwner, CheckedNodeTag, CheckedOccurrence, CheckedOccurrenceRole,
     CheckedOperandEntry, CheckedOperationAnchorBody, CheckedOriginalDeclarationId,
-    CheckedPackageEvidence, CheckedPackageLockV2, CheckedPackageNodeRef, CheckedPackageSidecarsRef,
-    CheckedPackageSourceCorrespondenceRef, CheckedPackageV2, CheckedRational,
-    CheckedRefinementStepRowRegion, CheckedScopedDeletion, CheckedSelection, CheckedSelectionRole,
-    CheckedSemanticGraphV2, CheckedSemanticNodeV2, CheckedSourceMapEntry, CheckedSourceRef,
-    CheckedSourceRegion, CheckedTerm, DimensionTerm, LiteralKind, ModelForm, NominalBody,
-    ProtocolCorrelationProvenance, ProtocolCorrelationRow, ProtocolForm, ScalarTypeForm, StateForm,
-    TimedModelForm,
-    ValueForm,
+    CheckedPackage as IrCheckedPackage, CheckedPackageEvidence, CheckedPackageLock,
+    CheckedPackageNodeRef, CheckedPackageSidecarsRef, CheckedPackageSourceCorrespondenceRef,
+    CheckedRational, CheckedRefinementStepRowRegion, CheckedScopedDeletion, CheckedSelection,
+    CheckedSelectionRole, CheckedSemanticGraphV2, CheckedSemanticNodeV2, CheckedSourceMapEntry,
+    CheckedSourceRef, CheckedSourceRegion, CheckedTerm, DimensionTerm, LiteralKind, ModelForm,
+    NominalBody, ProtocolCorrelationProvenance, ProtocolCorrelationRow, ProtocolForm,
+    ScalarTypeForm, StateForm, TimedModelForm, ValueForm,
 };
 
 use crate::wire_id::{StructuralIds, StructuralKeys};
@@ -61,10 +60,10 @@ use fsl_package_base::internal::checked_package as checked_data;
 use fsl_semantics::check::quantity_spelling;
 use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{
-    AbstractionNodes, Binding, BindingValue, BodyTerm, DeclaringForm,
-    FrameDeletesScoped, FrameModifies, FrameScope, FrameTerm, GroupMember, GroupTerm, LawRole,
-    LeafTerm, LiteralValue, MeasureEntry, MemberTerm, NodeRef, NodeTag, OperationLaw, Owner,
-    SemanticNode, SuppliesEntry, TimeNominalForm, TimeNominalOrigin, TupleMember, TupleTerm,
+    AbstractionNodes, Binding, BindingValue, BodyTerm, DeclaringForm, FrameDeletesScoped,
+    FrameModifies, FrameScope, FrameTerm, GroupMember, GroupTerm, LawRole, LeafTerm, LiteralValue,
+    MeasureEntry, MemberTerm, NodeRef, NodeTag, OperationLaw, Owner, SemanticNode, SuppliesEntry,
+    TimeNominalForm, TimeNominalOrigin, TupleMember, TupleTerm,
 };
 use fsl_semantics::source::RefinementFacts;
 use fsl_semantics::value::nominal_payload::NominalPayload;
@@ -74,14 +73,14 @@ use fsl_semantics::value::{
 };
 use ix_trace_rs::string_edge;
 
-pub(crate) use super::TemporalClockSelection;
 use super::CheckedPackage;
+pub(crate) use super::TemporalClockSelection;
 use crate::checked::Import;
 use crate::operation_rows::{operation_body_rows, operation_effect_rows};
 use crate::read::{
-    AdmittedPackages, CheckedConstraintTarget, CheckedGuardPart,
-    CheckedResetTarget, ClockComparison, ClockConstraintNode, ClockGuardNode, ClockResetNode,
-    ImportViewRefusal, TimeInvariantNode, TimedModelNodes, TimedNodeMetadata, UrgencyNode,
+    AdmittedPackages, CheckedConstraintTarget, CheckedGuardPart, CheckedResetTarget,
+    ClockComparison, ClockConstraintNode, ClockGuardNode, ClockResetNode, ImportViewRefusal,
+    TimeInvariantNode, TimedModelNodes, TimedNodeMetadata, UrgencyNode,
 };
 use crate::refinement_body::refinement_body;
 #[cfg(feature = "test-support")]
@@ -187,7 +186,9 @@ pub fn link_with(
                     (
                         identity.clone(),
                         checked_data::via_selection(&import, resolved),
-                        dependency_emission(&import.package, identity).cloned().map(Arc::new),
+                        dependency_emission(&import.package, identity)
+                            .cloned()
+                            .map(Arc::new),
                     )
                 });
         let entries: Vec<_> = core::iter::once((import.identity.clone(), direct, Some(linked)))
@@ -208,7 +209,9 @@ pub fn link_with(
         graph,
         dependencies,
         selections,
-        request::LinkSnapshot(dependency_emissions),
+        request::LinkSnapshot {
+            emissions: dependency_emissions,
+        },
         direct_imports,
     ))
 }
@@ -243,20 +246,22 @@ fn check_dependency_emission(
     import: &Import,
     emit: EmitLimits,
 ) -> Result<Arc<Emission>, LinkRefusal> {
+    let dependency_refusal = |refusal| LinkRefusal::DependencyEmission {
+        identity: import.identity.clone(),
+        refusal: Some(Box::new(refusal)),
+    };
     let emission = match remembered_emission(&import.package) {
         Some(emission) => emission,
-        None => Arc::new(
-            if checked_data::source_use_owner(&import.package).is_some() {
+        None => {
+            let request = EmitRequest::new(emit).dependency();
+            let emission = if checked_data::source_use_owner(&import.package).is_some() {
                 original_source_operation(&import.package)
-                    .and_then(|mut operation| operation.emit(&crate::EmitRequest::new(emit)))
+                    .and_then(|mut operation| operation.emit(&request))
             } else {
-                crate::emit(&import.package, &crate::EmitRequest::new(emit))
-            }
-            .map_err(|refusal| LinkRefusal::DependencyEmission {
-                identity: import.identity.clone(),
-                refusal: Some(Box::new(refusal)),
-            })?,
-        ),
+                crate::emit(&import.package, &request)
+            };
+            Arc::new(emission.map_err(dependency_refusal)?)
+        }
     };
     if !emission.omitted().is_empty() {
         return Err(LinkRefusal::DependencyEmission {
@@ -2207,8 +2212,8 @@ fn wire_value_view(
         .checked_add(1)
         .ok_or(EmitRefusal::SourceMapInvariant)?;
     temporary_ids.insert(temporary_id.clone(), node_id(ids, type_node));
-    let type_id = serde_json::to_value(temporary_id)
-        .map_err(|_| EmitRefusal::SourceMapInvariant)?;
+    let type_id =
+        serde_json::to_value(temporary_id).map_err(|_| EmitRefusal::SourceMapInvariant)?;
     let members = view
         .members()
         .map(|(name, rust_name, nested)| {
@@ -2630,7 +2635,8 @@ fn source_artifact(source: &RawSourceRef) -> CheckedSourceRef {
 /// the catalog's edition; then the header-selected layers and every layer
 /// their `requires` closure names, in the lock's row order, and no layer
 /// that requires a selected layer; then the qualification-catalog rows
-/// FSpec FR-001 selects for those layers; then the complete-model and
+/// FSpec FR-001 selects for those layers, excluding edition;
+/// then the complete-model and
 /// complete-temporal lock rows when their layers are selected; then each law
 /// definition the bodies name that is not already selected; then each
 /// selected extension definition, ascending by `(authority, identity)`.
@@ -2638,6 +2644,7 @@ fn source_artifact(source: &RawSourceRef) -> CheckedSourceRef {
 /// A unit whose header selects no layer selects the `always` rows: the
 /// lock's `without_layer` rows are for a unit that selects layers none of
 /// which is `filament.value.complete/v1`.
+#[implements("FR-096-AC-33")]
 fn catalog_selections(
     layers: &[HeaderLayer],
     laws: &[DefinitionReference],
@@ -4752,7 +4759,9 @@ fn retain_clause_population_rows(
                 });
             }
         }
-        domains.sort_by(|left, right| (&left.model, &left.population).cmp(&(&right.model, &right.population)));
+        domains.sort_by(|left, right| {
+            (&left.model, &left.population).cmp(&(&right.model, &right.population))
+        });
         let bounds = CheckedClausePopulationBounds {
             clause: clause.clone(),
             occurrence: occurrence.clone(),
@@ -5635,9 +5644,11 @@ fn emit_checked_protocol_results_impl<'a>(
         |location| graph.region(location),
         |_| None,
         cancel,
-        &ir_decodes,
-        selections,
-        limits,
+        EmitPackagePlan {
+            decodes: &ir_decodes,
+            temporal_selections: selections,
+            limits,
+        },
         !graph.protocol_order().is_empty() || probe.repeated_read_index_rewrite(),
         None,
         probe,
@@ -5770,9 +5781,11 @@ fn emit_checked_for_analysis_impl(
         |location| graph.region(location),
         |_| None,
         cancel,
-        &ir_decodes,
-        selections,
-        limits,
+        EmitPackagePlan {
+            decodes: &ir_decodes,
+            temporal_selections: selections,
+            limits,
+        },
         false,
         Some(&mut retained),
         &mut NoopEmitProbe,
@@ -6464,8 +6477,12 @@ fn write_clauses(
                 predicate: node_id(ids, &part.predicate),
                 binders: part.binders.iter().map(|key| node_id(ids, key)).collect(),
                 quantifier: part.quantifier.map(|quantifier| match quantifier {
-                    fsl_semantics::check::QuantifierKind::Forall => crate::read::CheckedGuardQuantifier::Each,
-                    fsl_semantics::check::QuantifierKind::Exists => crate::read::CheckedGuardQuantifier::Some,
+                    fsl_semantics::check::QuantifierKind::Forall => {
+                        crate::read::CheckedGuardQuantifier::Each
+                    }
+                    fsl_semantics::check::QuantifierKind::Exists => {
+                        crate::read::CheckedGuardQuantifier::Some
+                    }
                 }),
                 families: Vec::new(),
                 constraints,
@@ -7815,10 +7832,16 @@ impl<'g> TimedModelRef<'g> {
 /// Derived timed-node identities are recomputed from their written bodies, dependent
 /// timed references and source-map entries are updated, and the package
 /// identity is recomputed before the IR encoder writes the package.
-#[implements("FR-093-CON-2", "FSpec-FR-322-AC-21", "FSpec-FR-322-AC-120", "FSpec-FR-415-AC-17")]
+#[implements(
+    "FR-093-CON-2",
+    "FSpec-FR-322-AC-21",
+    "FSpec-FR-322-AC-120",
+    "FSpec-FR-415-AC-17"
+)]
 #[implements("FSpec-FR-322-AC-568", "FSpec-FR-322-AC-570")]
+#[implements("FR-096-AC-26")]
 pub fn emit_timed_models(
-    base: &CheckedPackageV2,
+    base: &IrCheckedPackage,
     models: &[TimedModelNodes],
     limits: EmitLimits,
 ) -> Result<Emission, EmitRefusal> {
@@ -7977,7 +8000,7 @@ pub fn emit_timed_models(
     };
     let protocol_requirements = protocol_requirements::carried_rows(base, &mut use_budget)?;
     let package = fsl_package_base::internal::emitted_package(base.name(), &lock, |name| {
-        encode_checked_package_v2_with_protocol_requirement_occurrences(
+        encode_checked_package_with_protocol_requirement_occurrences(
             name,
             &lock,
             &semantic_graph,
@@ -8382,9 +8405,7 @@ fn emit_package_inner_with_probe(
         regions,
         fault,
         cancel,
-        plan.decodes,
-        plan.temporal_selections,
-        plan.limits,
+        plan,
         false,
         None,
         probe,
@@ -8411,9 +8432,11 @@ pub(crate) fn emitted_document_nodes(
         regions,
         |_| None,
         &source_emission_cancel(package, limits)?,
-        &ir_decodes,
-        &[],
-        limits,
+        EmitPackagePlan {
+            decodes: &ir_decodes,
+            temporal_selections: &[],
+            limits,
+        },
         true,
         None,
         &mut probe,
@@ -8462,19 +8485,23 @@ fn declared_forms_for_emission(graph: &SourceCheckedGraph) -> Vec<(SemanticNode,
 #[implements("FR-531-AC-84")]
 #[implements("FR-1064-AC-10", "FSpec-FR-322-AC-667")]
 #[implements("FSpec-FR-322-AC-120")]
+#[implements("FR-096-AC-26")]
 fn emit_package_nodes(
     package: &CheckedPackage,
     regions: impl Fn(&Location) -> Option<SourceRegion>,
     fault: impl Fn(&CheckedNodeId) -> Option<EmitRefusal>,
     cancel: &Cancel,
-    decodes: &dyn Fn(CheckedNodeTag, &str) -> bool,
-    temporal_selections: &[TemporalClockSelection],
-    limits: EmitLimits,
+    plan: EmitPackagePlan<'_>,
     keep_nodes: bool,
     mut retained_graph: Option<&mut AnalysisGraphCapture>,
     probe: &mut dyn EmitProbe,
     source_owner: Option<&mut UseEmissionBudget>,
 ) -> Result<(Emission, Vec<CheckedSemanticNodeV2>), EmitRefusal> {
+    let EmitPackagePlan {
+        decodes,
+        temporal_selections,
+        limits,
+    } = plan;
     let mut local_budget;
     let mut use_budget = if let Some(owner) = source_owner {
         if !owner.prepared_for(package.checker_record()) {
@@ -8755,7 +8782,7 @@ fn emit_package_nodes(
     let root = DefinitionRole::Root.identity();
     probe.event(EmitProbeEvent::PhaseFinished(S4Phase::PreLockGraphTemporal));
     probe.event(EmitProbeEvent::PhaseStarted(S4Phase::Lock));
-    let lock = CheckedPackageLockV2 {
+    let lock = CheckedPackageLock {
         sources: sources.into_iter().collect(),
         edition: edition.clone(),
         profile_selections: profile_selections.clone(),
@@ -9064,7 +9091,7 @@ fn emit_package_nodes(
         graph.checked().package_name(),
         &lock,
         |name| {
-            encode_checked_package_v2_with_protocol_requirement_occurrences(
+            encode_checked_package_with_protocol_requirement_occurrences(
                 name,
                 &lock,
                 &semantic_graph,
@@ -13877,26 +13904,26 @@ pub(crate) mod equality_reader;
 /// IR's `requires-bound` at the pinned IR revision.
 #[cfg(test)]
 mod extent_agreement;
+pub(crate) use fsl_package_base::internal::{IdentityRowSelection, RetainedNodes};
 pub use fsl_package_base::{
     clock_configuration_invalid_field, clock_kind, is_model_binding_name, profile_clock_kind,
 };
-pub(crate) use fsl_package_base::internal::{IdentityRowSelection, RetainedNodes};
 pub(crate) use fsl_package_base::{
     Emission, EqualityFactWitness, EqualityFactWitnessRow, EqualityOperandTypeRole,
-    EqualityProducerEmissionRow, EqualityUnitRole,
-    SelectedModelEnumShapeRow, SelectedSourceCollectionRow, SelectedSourceRecordMemberRow,
-    SelectedSourceRecordRow, TemporalBindingRows, TemporalClauseRef, TemporalRows,
+    EqualityProducerEmissionRow, EqualityUnitRole, SelectedModelEnumShapeRow,
+    SelectedSourceCollectionRow, SelectedSourceRecordMemberRow, SelectedSourceRecordRow,
+    TemporalBindingRows, TemporalClauseRef, TemporalRows,
 };
 pub(crate) use fsl_package_base::{EmitRefusal, OmissionCause, OmittedNode};
 pub(crate) mod body_locations;
 mod id_map;
 pub(crate) mod identity_rows;
 mod location_paths;
+mod model_aliases;
 mod original_roots;
 mod source_operation;
 mod timed_model;
 mod use_budget;
-mod model_aliases;
 pub use use_budget::UseEmissionBudget;
 
 /// Supply only the immutable dependency snapshots selected at link time.
@@ -13973,14 +14000,7 @@ pub fn read_import_view(
     limits: V2ReadLimits,
     emit: EmitLimits,
 ) -> Result<ImportView, ImportViewRefusal> {
-    if !emission.omitted().is_empty() {
-        return Err(ImportViewRefusal::Emission {
-            package: identity,
-            refusal: None,
-        });
-    }
-    let emissions = provide_closure_emissions(package, emit, Some(admitted))?;
-    let closure = fsl_package_base::ClosureProvision::new(emissions, emission.evidence().clone());
+    let closure = provision_import_view(package, emission, &identity, admitted, emit)?;
     fsl_package_read::read_import_view(
         emission.package(),
         package.checker_record().source().clone(),
@@ -13990,6 +14010,26 @@ pub fn read_import_view(
         limits,
         &closure,
     )
+}
+
+fn provision_import_view(
+    package: &CheckedPackage,
+    emission: &Emission,
+    identity: &LibraryName,
+    admitted: &AdmittedPackages,
+    emit: EmitLimits,
+) -> Result<fsl_package_base::ClosureProvision, ImportViewRefusal> {
+    if !emission.omitted().is_empty() {
+        return Err(ImportViewRefusal::Emission {
+            package: identity.clone(),
+            refusal: None,
+        });
+    }
+    let emissions = provide_closure_emissions(package, emit, Some(admitted))?;
+    Ok(fsl_package_base::ClosureProvision::new(
+        emissions,
+        emission.evidence().clone(),
+    ))
 }
 
 /// Produce the emitted dependency closure of `root` for a later byte-only I2
@@ -14098,12 +14138,12 @@ pub(crate) mod protocol_locations;
 pub use monitor_plan::{declaration_less_function_id, emit_monitor_plan_over, MonitorPlanWire};
 mod request;
 pub use request::{
-    dependency_emission, emit, emitted_package_name, remembered_emission, Analysis, Dependency, EmitPurpose,
-    EmitRequest, Linked, Package, ProtocolResults, RegionResolver,
+    dependency_emission, emit, emitted_package_name, remembered_emission, Analysis, Dependency,
+    EmitPurpose, EmitRequest, Linked, Package, ProtocolResults, RegionResolver,
 };
 use request::{emit_placed, purpose};
-mod reference_sets;
 mod protocol_requirements;
+mod reference_sets;
 mod time_source_lookup;
 mod time_source_nodes;
 mod timed_order;

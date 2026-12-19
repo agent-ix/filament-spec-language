@@ -4,7 +4,7 @@
 
 use super::admission_corpus::config_version_unit;
 use super::*;
-use crate::read::{read_checked_package_v2, TimedModelNodes};
+use crate::read::{read_checked_package_fixture, TimedModelNodes};
 use filament_contract_model::CheckedPackageEvidence;
 use filament_semantic_value::checking::CheckMode;
 
@@ -45,7 +45,7 @@ pub(super) fn package_units_document() -> Vec<u8> {
 }
 
 fn admitted_timed_root_fixture() -> (
-    std::sync::Arc<filament_contract_model::CheckedPackageV2>,
+    std::sync::Arc<filament_contract_model::CheckedPackage>,
     Vec<TimedModelNodes>,
     CheckedPackageEvidence,
 ) {
@@ -65,7 +65,7 @@ fn admitted_timed_root_fixture() -> (
     evidence
         .insert_domain_package_document(package_identity(&document), document)
         .expect("the fixture supplies its selected model document");
-    let base = read_checked_package_v2(
+    let base = read_checked_package_fixture(
         emission.package().bytes(),
         library(),
         V2ReadLimits::fixture(),
@@ -147,7 +147,7 @@ fn a_source_model_and_a_selected_model_keep_distinct_timed_roots() {
     evidence
         .insert_domain_package_document(package_identity(&document), document)
         .expect("the selected model document is available");
-    let admitted = read_checked_package_v2(
+    let admitted = read_checked_package_fixture(
         emission.package().bytes(),
         library(),
         V2ReadLimits::fixture(),
@@ -233,12 +233,13 @@ fn changing_only_the_source_alias_preserves_the_timed_package_bytes() {
 }
 
 #[trace("FR-093-CON-2", "FSpec-FR-322-AC-21", "FSpec-FR-322-AC-120")]
+#[trace("FR-096-AC-27")]
 #[test]
 fn public_timed_root_preserves_an_unchanged_admitted_typed_round_trip() {
     let (base, typed, evidence) = admitted_timed_root_fixture();
     let emission = crate::emit::emit_timed_models(&base, &typed, crate::EmitLimits::fixture())
         .expect("the unchanged admitted timed model emits");
-    let reread = read_checked_package_v2(
+    let reread = read_checked_package_fixture(
         emission.package().bytes(),
         library(),
         V2ReadLimits::fixture(),
@@ -247,6 +248,15 @@ fn public_timed_root_preserves_an_unchanged_admitted_typed_round_trip() {
     .expect("the unchanged timed model is admitted again")
     .into_value()
     .admitted;
+    assert_eq!(
+        reread.contract_version(),
+        filament_contract_model::CHECKED_PACKAGE
+    );
+    assert_eq!(
+        reread.accounting_identity(),
+        filament_contract_model::ACCOUNTING_IDENTITY
+    );
+    assert_eq!(reread.lock(), base.lock());
     assert_eq!(TimedModelNodes::from_admitted(&reread).unwrap(), typed);
 }
 
@@ -376,7 +386,7 @@ fn a_checked_time_source_emits_and_reads_back_its_resolved_nodes() {
     evidence
         .insert_domain_package_document(package_identity(&document), document.to_vec())
         .expect("a fresh evidence key");
-    let read = read_checked_package_v2(
+    let read = read_checked_package_fixture(
         emission.package().bytes(),
         library(),
         V2ReadLimits::fixture(),
@@ -565,7 +575,7 @@ fn a_package_dimension_a_function_names_is_written_model_owned() {
     evidence
         .insert_domain_package_document(package_identity(&document), document)
         .expect("a fresh evidence key");
-    read_checked_package_v2(
+    read_checked_package_fixture(
         emission.package().bytes(),
         library(),
         V2ReadLimits::fixture(),
@@ -621,7 +631,7 @@ fn a_package_owned_time_unit_emits_its_model_owned_nominal_nodes() {
     evidence
         .insert_domain_package_document(package_identity(&document), document)
         .expect("a fresh evidence key");
-    read_checked_package_v2(
+    read_checked_package_fixture(
         emission.package().bytes(),
         library(),
         V2ReadLimits::fixture(),
@@ -653,8 +663,8 @@ fn an_authentic_selected_model_unit_round_trips_in_required_identity_handoff() {
     evidence
         .insert_domain_package_document(package_identity(&document), document)
         .unwrap();
-    let filament_contract_model::CheckedPackageV2ReadResult::Admitted(package) =
-        filament_contract_model::CheckedPackageV2::read(
+    let filament_contract_model::CheckedPackageReadResult::Admitted(package) =
+        filament_contract_model::CheckedPackage::read(
             emission.package().bytes(),
             filament_contract_model::CheckedPackageReadLimits::bounded(),
             &evidence,
@@ -757,7 +767,7 @@ fn a_tick_time_source_emits_its_exact_period_and_operation_anchor() {
     evidence
         .insert_domain_package_document(package_identity(document), document.to_vec())
         .expect("a fresh evidence key");
-    let read = read_checked_package_v2(
+    let read = read_checked_package_fixture(
         emission.package().bytes(),
         library(),
         V2ReadLimits::fixture(),
@@ -917,9 +927,9 @@ fn the_timed_model_writer_carries_value_validity_rows_through_a_rename() {
         .expect("a fresh evidence key");
     let limits = V2ReadLimits::fixture().for_ir();
     let read =
-        |bytes: &[u8]| filament_contract_model::read_checked_package(bytes, limits, &evidence);
+        |bytes: &[u8]| filament_contract_model::CheckedPackage::read(bytes, limits, &evidence);
     let base = match read(emission.package().bytes()) {
-        filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(base) => base,
+        filament_contract_model::CheckedPackageReadResult::Admitted(base) => base,
         other => panic!("the base reads: {other:?}"),
     };
     assert!(
@@ -936,7 +946,7 @@ fn the_timed_model_writer_carries_value_validity_rows_through_a_rename() {
     let re_emitted = crate::emit::emit_timed_models(&base, &typed, crate::EmitLimits::fixture())
         .expect("the changed tick model re-emits");
     let reread = match read(re_emitted.package().bytes()) {
-        filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(reread) => reread,
+        filament_contract_model::CheckedPackageReadResult::Admitted(reread) => reread,
         other => panic!("the re-emitted value-validity rows read: {other:?}"),
     };
     // The reseal of a package with a timed selection carries the base's
@@ -949,7 +959,7 @@ fn the_timed_model_writer_carries_value_validity_rows_through_a_rename() {
         super::wire(&re_emitted)["type_invariant_forms"],
         wire["type_invariant_forms"]
     );
-    let source_id = |package: &filament_contract_model::CheckedPackageV2| {
+    let source_id = |package: &filament_contract_model::CheckedPackage| {
         package
             .resolved_graph()
             .nodes
@@ -989,7 +999,7 @@ fn the_timed_model_writer_carries_value_validity_rows_through_a_rename() {
         .expect("the re-emitted package carries requirement_items");
     let stripped = serde_json::to_vec(&stripped).unwrap();
     let refusal = match read(&stripped) {
-        filament_contract_model::CheckedPackageDispatchResult::Refused(refusal) => refusal,
+        filament_contract_model::CheckedPackageReadResult::Refused(refusal) => refusal,
         other => panic!("record nodes without rows are refused: {other:?}"),
     };
     assert_eq!(
@@ -1041,8 +1051,8 @@ fn a_declared_unit_reads_alike_on_the_reader_and_literal_routes() {
     evidence
         .insert_domain_package_document(package_identity(&document), document)
         .unwrap();
-    let filament_contract_model::CheckedPackageV2ReadResult::Admitted(package) =
-        filament_contract_model::CheckedPackageV2::read(
+    let filament_contract_model::CheckedPackageReadResult::Admitted(package) =
+        filament_contract_model::CheckedPackage::read(
             emission.package().bytes(),
             filament_contract_model::CheckedPackageReadLimits::bounded(),
             &evidence,

@@ -8,7 +8,7 @@ use std::fmt;
 use filament_checked::model::temporal::Activation;
 use filament_checked::model::temporal::TemporalProfile;
 use filament_contract_model::{
-    CheckedNodeId, CheckedNodeKind, CheckedPackageReadLimits, CheckedPackageV2, CheckedTerm,
+    CheckedNodeId, CheckedNodeKind, CheckedPackageReadLimits, CheckedPackage as IrCheckedPackage, CheckedTerm,
     ClaimForm, ClockConfiguration, ExecutionPoint, ProtocolForm, TemporalForm,
 };
 use ix_trace_rs::implements;
@@ -726,7 +726,7 @@ impl CheckedHandoffSelection {
         Ok(Self {
             format: text(SELECTION_FORMAT),
             package: PackageRows {
-                contract_version: text(filament_contract_model::CHECKED_PACKAGE_V2),
+                contract_version: text(filament_contract_model::CHECKED_PACKAGE),
                 package_name: text(&request.package_name),
                 unit: unit_file(&request.source, command_source_file)?,
                 unit_sha256: sha256_hex(&compiled.source),
@@ -824,7 +824,7 @@ impl CheckedHandoffSelection {
     }
 
     /// Compare an admitted package with the sidecar.
-    pub fn check(&self, package: &CheckedPackageV2) -> Result<(), SelectionRefusal> {
+    pub fn check(&self, package: &IrCheckedPackage) -> Result<(), SelectionRefusal> {
         let counts = form_counts(package);
         for (form, expected) in &self.package.node_counts {
             if counts.get(form.as_str()).copied().unwrap_or(0) != *expected {
@@ -873,7 +873,7 @@ fn refusal(axis: SelectionAxis, row: Option<&ClauseRow>) -> SelectionRefusal {
 }
 
 /// The package's node count for each form the sidecar counts.
-fn form_counts(package: &CheckedPackageV2) -> BTreeMap<&'static str, u64> {
+fn form_counts(package: &IrCheckedPackage) -> BTreeMap<&'static str, u64> {
     let mut counts = BTreeMap::new();
     for kind in package.node_kinds() {
         let form = match kind {
@@ -889,7 +889,7 @@ fn form_counts(package: &CheckedPackageV2) -> BTreeMap<&'static str, u64> {
 }
 
 /// The argument terms of a node whose body is an application.
-fn arguments<'a>(package: &'a CheckedPackageV2, id: &CheckedNodeId) -> Option<&'a [CheckedTerm]> {
+fn arguments<'a>(package: &'a IrCheckedPackage, id: &CheckedNodeId) -> Option<&'a [CheckedTerm]> {
     match package.term(id)? {
         CheckedTerm::Application { arguments, .. } => Some(arguments),
         _ => None,
@@ -938,7 +938,7 @@ fn has_binding(members: &[CheckedTerm], name: &str) -> bool {
 }
 
 #[ix_trace_rs::string_edge]
-fn check_await(row: &AwaitRow, package: &CheckedPackageV2) -> Result<(), SelectionRefusal> {
+fn check_await(row: &AwaitRow, package: &IrCheckedPackage) -> Result<(), SelectionRefusal> {
     let refused = |axis| SelectionRefusal {
         axis,
         clause: Some(row.name.clone()),
@@ -986,7 +986,7 @@ fn check_await(row: &AwaitRow, package: &CheckedPackageV2) -> Result<(), Selecti
     compare_binding(&row.name, row.binding.as_ref(), binding)
 }
 
-fn check_clause(row: &ClauseRow, package: &CheckedPackageV2) -> Result<(), SelectionRefusal> {
+fn check_clause(row: &ClauseRow, package: &IrCheckedPackage) -> Result<(), SelectionRefusal> {
     let node = package
         .resolved_graph()
         .nodes
@@ -1072,7 +1072,7 @@ fn check_profile(
 
 /// A hyper clause's rows: one per quantifier, keyed on its `hyperproperty`
 /// node with the quantifier's `trace`.
-fn check_hyper(row: &HyperRow, package: &CheckedPackageV2) -> Result<(), SelectionRefusal> {
+fn check_hyper(row: &HyperRow, package: &IrCheckedPackage) -> Result<(), SelectionRefusal> {
     for expected in &row.traces {
         let actual = package.temporal_bindings().and_then(|rows| {
             rows.iter().find(|held| {
@@ -1090,7 +1090,7 @@ fn check_binding(
     node: &CheckedNodeId,
     name: &str,
     binding: Option<&BindingRow>,
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
 ) -> Result<(), SelectionRefusal> {
     let actual = package
         .temporal_bindings()

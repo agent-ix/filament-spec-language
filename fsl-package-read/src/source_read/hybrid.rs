@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-447-AC-13, AC-16 (FSpec FR-481): the I2 read-back of the hybrid models
-//! and claims of an admitted `filament.checked-package/v2`.
+//! and claims of an admitted `filament.checked-package/v3`.
 //!
 //! IR's reader has already refused every FR-481 defect, so this reads the
 //! admitted nodes alone, with no source: the `hybrid` nodes give a
@@ -34,7 +34,7 @@ use crate::wire_id::WireGraph;
 use filament_contract_model::{
     BoundedDomainForm, CheckedFairnessGranularity, CheckedFairnessKind, CheckedFairnessTarget,
     CheckedIntervalEnd, CheckedLiteralValue, CheckedNodeId, CheckedNodeKind,
-    CheckedOperationInterval, CheckedOperationMember, CheckedPackageV2, CheckedSemanticNodeV2,
+    CheckedOperationInterval, CheckedOperationMember, CheckedPackage as IrCheckedPackage, CheckedSemanticNodeV2,
     CheckedSourceRegion, CheckedTerm, HybridForm, ScalarTypeForm, TemporalForm, ValueForm,
 };
 use filament_exact::{
@@ -183,7 +183,7 @@ fn shape<T>(found: Option<T>) -> Result<T, HybridReadError> {
 /// # Errors
 ///
 /// [`HybridReadError`].
-pub fn read_hybrids(package: &CheckedPackageV2, limit: u64) -> Result<HybridRead, HybridReadError> {
+pub fn read_hybrids(package: &IrCheckedPackage, limit: u64) -> Result<HybridRead, HybridReadError> {
     let graph = super::wire_graph(package).map_err(|_| HybridReadError::Fault(SHAPE))?;
     let reader = Reader::new(package, limit, &graph);
     let nodes = &package.resolved_graph().nodes;
@@ -241,7 +241,7 @@ pub fn read_hybrids(package: &CheckedPackageV2, limit: u64) -> Result<HybridRead
 /// graph order, as in the general source reader.
 #[implements("FR-447-AC-13", "FR-447-AC-20")]
 pub fn read_hybrid_items(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     wire: &WireGraph,
     selected: &[&CheckedNodeId],
     limit: u64,
@@ -417,7 +417,7 @@ struct Scope<'s> {
 }
 
 struct Reader<'p, 'i> {
-    package: &'p CheckedPackageV2,
+    package: &'p IrCheckedPackage,
     /// The package's graph, against which each id's index segments resolve.
     graph: &'p WireGraph,
     positions: BTreeMap<&'p CheckedNodeId, usize>,
@@ -428,7 +428,7 @@ struct Reader<'p, 'i> {
 }
 
 impl<'p> Reader<'p, '_> {
-    fn new(package: &'p CheckedPackageV2, limit: u64, graph: &'p WireGraph) -> Self {
+    fn new(package: &'p IrCheckedPackage, limit: u64, graph: &'p WireGraph) -> Self {
         let nodes = &package.resolved_graph().nodes;
         let kinds = package.node_kinds();
         let positions: BTreeMap<&CheckedNodeId, usize> = nodes
@@ -460,7 +460,7 @@ impl<'p> Reader<'p, '_> {
 #[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(not(feature = "test-support"), allow(unreachable_pub))]
 pub fn value_type_of(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     id: &CheckedNodeId,
 ) -> Result<ValueType, HybridReadError> {
     let graph = super::wire_graph(package).map_err(|_| HybridReadError::Fault(SHAPE))?;
@@ -578,7 +578,7 @@ fn is_text(text: &str, expected: &str) -> bool {
 /// The exact Decimal type declared by an admitted decimal-range node.
 #[implements("FR-226-AC-13")]
 pub(crate) fn decimal_range_type(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     id: &CheckedNodeId,
 ) -> Result<ValueType, InternalFault> {
     match decimal_range_type_using(package, id, None) {
@@ -593,7 +593,7 @@ pub(crate) fn decimal_range_type(
 /// Original Decimal-domain policy with the actual reader caller attached.
 #[implements("FR-226-AC-13")]
 pub(crate) fn decimal_range_type_using(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     id: &CheckedNodeId,
     caller: Option<&dyn crate::reader_protocol_projection::ReaderProvision>,
 ) -> Result<ValueType, crate::reader_protocol_projection::TypeError> {
@@ -602,7 +602,7 @@ pub(crate) fn decimal_range_type_using(
 
 #[implements("FR-226-AC-13", "FR-940-AC-67", "FR-940-AC-77")]
 pub(crate) fn float_rounding_type_with_native(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     id: &CheckedNodeId,
     caller: Option<&dyn crate::reader_protocol_projection::ReaderProvision>,
     native: Option<
@@ -614,7 +614,7 @@ pub(crate) fn float_rounding_type_with_native(
 
 #[implements("FR-226-AC-13", "FR-940-AC-67", "FR-940-AC-77")]
 pub(crate) fn decimal_range_type_with_native(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     id: &CheckedNodeId,
     caller: Option<&dyn crate::reader_protocol_projection::ReaderProvision>,
     native: Option<

@@ -1,6 +1,6 @@
 ---
 id: FR-105
-title: "Emit state clause, operation anchor and frame nodes in checked-package/v2"
+title: "Emit state clause, operation anchor and frame nodes in checked-package/v3"
 type: FR
 relationships:
   - target: ix://agent-ix/filament-spec-language/US-003
@@ -28,7 +28,7 @@ relationships:
   - target: ix://agent-ix/filament-specification/FR-341
     type: depends_on
 ---
-# FR-105: Emit state clause, operation anchor and frame nodes in checked-package/v2
+# FR-105: Emit state clause, operation anchor and frame nodes in checked-package/v3
 
 ## Description
 

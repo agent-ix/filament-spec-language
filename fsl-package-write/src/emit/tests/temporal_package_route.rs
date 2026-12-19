@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use filament_contract_model::{
-    CheckedNodeId, CheckedNodeKind, CheckedPackageV2, ClockConfiguration, TemporalForm,
+    CheckedNodeId, CheckedNodeKind, CheckedPackage as IrCheckedPackage, ClockConfiguration, TemporalForm,
 };
 
 use super::temporal_clause::{
@@ -17,8 +17,8 @@ use super::*;
 use crate::checked_views::{instance_bound_atoms, temporal_subject};
 
 /// FSL's I2 read of `bytes`, and IR's admitted package.
-fn admit_bytes(bytes: &[u8], wire: &Value) -> Arc<CheckedPackageV2> {
-    let read = crate::read::read_checked_package_v2(
+fn admit_bytes(bytes: &[u8], wire: &Value) -> Arc<IrCheckedPackage> {
+    let read = crate::read::read_checked_package_fixture(
         bytes,
         library(),
         V2ReadLimits::fixture(),
@@ -28,7 +28,7 @@ fn admit_bytes(bytes: &[u8], wire: &Value) -> Arc<CheckedPackageV2> {
     read.into_value().admitted
 }
 
-fn clause_ids(package: &CheckedPackageV2) -> Vec<CheckedNodeId> {
+fn clause_ids(package: &IrCheckedPackage) -> Vec<CheckedNodeId> {
     package
         .resolved_graph()
         .nodes
@@ -477,12 +477,12 @@ fn consuming_rows_are_required_by_strict_admission() {
         .pop()
         .is_some());
     let bytes = serde_json::to_vec(&wire).expect("one missing use row");
-    let result = filament_contract_model::CheckedPackageV2::read(
+    let result = filament_contract_model::CheckedPackage::read(
         &bytes,
         filament_contract_model::CheckedPackageReadLimits::bounded(),
         &evidence(&compiled.wire),
     );
-    let filament_contract_model::CheckedPackageV2ReadResult::Refused(refusal) = result else {
+    let filament_contract_model::CheckedPackageReadResult::Refused(refusal) = result else {
         panic!("missing producer row must refuse: {result:?}");
     };
     assert_eq!(
@@ -974,9 +974,11 @@ fn consuming_producer_has_one_exact_caller_allowance_for_all_roots() {
             |location| graph.region(location),
             |_| None,
             &cancel,
-            &ir_decodes,
-            &selections,
-            limits,
+            EmitPackagePlan {
+                decodes: &ir_decodes,
+                temporal_selections: &selections,
+                limits,
+            },
             false,
             None,
             probe,

@@ -29,7 +29,7 @@ FSL and its consumers share (FR-400). The other types are layer F's
 `SourceRegion` and `PackageSourceMap`, and `fsl_foundation::diagnostic`
 holds `Locus`. The
 layer-4 I2 reader builds the package source map from a verified
-`filament.checked-package/v2` wire's `source_map` (ADR-013 C-14).
+`filament.checked-package/v3` wire's `source_map` (ADR-013 C-14).
 
 ## Inputs
 
@@ -39,7 +39,7 @@ layer-4 I2 reader builds the package source map from a verified
   `SourceRegion` and `SourceMapEntry` schema definitions
   (`ix://agent-ix/filament-specification/FR-322`).
 - The kernel `filament_exact::{Origin, Location}` (ADR-013 S-1).
-- The `filament.checked-package/v2` wire a caller hands the I2 reader.
+- The `filament.checked-package/v3` wire a caller hands the I2 reader.
 
 ## Outputs
 
@@ -73,7 +73,7 @@ FR-322 does not define:
 
 ### The package source map is the wire's, keyed by occurrence
 
-When the I2 reader reads a `filament.checked-package/v2` wire, its outcome
+When the I2 reader reads a `filament.checked-package/v3` wire, its outcome
 SHALL carry FSL's package source map built from the wire's `source_map`.
 The reader SHALL preserve the entry-to-region association and wire order
 defined by FSpec FR-322, and SHALL refuse as `invalid_source_map` when the
@@ -136,7 +136,7 @@ locus's pointer SHALL be an RFC 6901 JSON pointer.
 | --- | --- | --- |
 | FR-095-AC-1 | FSL's occurrence-key, raw-source-reference and source-region types satisfy these rules: keys differing only in node id, role or ordinal are unequal; an empty authority or empty identity is refused with its own cause; and a region with start 5 and end 4 is refused while start 5 and end 5 is admitted. FSL's source-map production also gives every node of the semantic graph of a checked package holding a one-parameter function and a caller that calls it inside a conditional at least one source occurrence. | Test (TC-420) |
 | FR-095-AC-2 | FSL's source-region equality and ordering are: a region over authority `a`, identity `i`, start 4, end 9 equals and orders equal to a region with the same four members, and is unequal to regions that change only the authority, only the identity, only the start or only the end. | Test (TC-420) |
-| FR-095-AC-3 | A verified read of a wire holding two declarations, one of whose entries has two regions, carries a package source map conforming to FSpec FR-322: each entry's key maps to exactly its wire regions in wire order, each with the wire's authority and identity, and each node's occurrences are exactly its one entry. The map refuses an entry with no region and a key mapped twice. An entry with a reversed region or a non-hex node id refuses as `invalid_source_map`. Over FSpec's published positive `filament.checked-package/v2` fixtures, every `source_map` entry of each IR-admitted fixture looks up to exactly its wire regions and each node's occurrence count equals its entry count. | Test (TC-421) |
+| FR-095-AC-3 | A verified read of a wire holding two declarations, one of whose entries has two regions, carries a package source map conforming to FSpec FR-322: each entry's key maps to exactly its wire regions in wire order, each with the wire's authority and identity, and each node's occurrences are exactly its one entry. The map refuses an entry with no region and a key mapped twice. An entry with a reversed region or a non-hex node id refuses as `invalid_source_map`. Over FSpec's published positive `filament.checked-package/v3` fixtures, every `source_map` entry of each IR-admitted fixture looks up to exactly its wire regions and each node's occurrence count equals its entry count. | Test (TC-421) |
 | FR-095-AC-4 | A location tag of a mapped occurrence resolves to its regions; a tag naming a node the map does not hold refuses with the unknown-node cause, and one naming a mapped node at an unmapped ordinal with the unknown-occurrence cause. A wire whose `source_map` entry names a node absent from its semantic graph refuses at the read as `invalid_source_map`. | Test (TC-421) |
 | FR-095-AC-5 | A region locus denotes exactly its region; an occurrence locus denotes the two regions its mapped key holds, and an unmapped one refuses with the map's unknown-occurrence cause; an artifact locus refuses as naming no source region. | Test (TC-422) |
 | FR-095-AC-6 | `""`, `/`, `/source_map/0/regions` and `/a~1b/c~0d` parse as JSON pointers and keep their text; `source_map` refuses for a missing leading `/`, and `/a~2b` and `/a~` refuse for the `~` at byte 2. | Test (TC-422) |

@@ -3,7 +3,7 @@
 
 use filament_contract_model::{
     CheckedNodeOwner, CheckedOccurrenceRole, CheckedOperationEffect, CheckedOperationEffectOrigin,
-    CheckedPackageV2, ExactTypeProjectionErrorCode, SelectedExactIdentities, SelectedExactIdentity,
+    CheckedPackage as IrCheckedPackage, ExactTypeProjectionErrorCode, SelectedExactIdentities, SelectedExactIdentity,
     SelectedTypeDeclarations,
 };
 use filament_exact::{Presence, ValueType};
@@ -18,7 +18,7 @@ use super::checked_handoff::{admitted, tree};
 
 struct Fixture {
     _directory: tempfile::TempDir,
-    package: Box<CheckedPackageV2>,
+    package: Box<IrCheckedPackage>,
     rows: ReadIdentityRows,
 }
 

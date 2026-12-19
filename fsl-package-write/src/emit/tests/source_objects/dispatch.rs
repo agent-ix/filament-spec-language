@@ -71,7 +71,7 @@ fn dispatch_equality_precheck_precedes_a_missing_sibling_table() {
         .unwrap();
     tables.retain(|table| table["operation"]["operation"] != "tally");
     let limits = fsl_package_base::V2ReadLimits::fixture();
-    let CheckedPackageV2ReadResult::Admitted(package) = CheckedPackageV2::read(
+    let CheckedPackageReadResult::Admitted(package) = IrCheckedPackage::read(
         &serde_json::to_vec(&document).unwrap(),
         limits.for_ir(),
         emission.evidence(),
@@ -79,7 +79,7 @@ fn dispatch_equality_precheck_precedes_a_missing_sibling_table() {
         panic!("missing dispatch table is a view refusal")
     };
     let foreign_emission = emit_checked(&fixture_s_package()).unwrap();
-    let CheckedPackageV2ReadResult::Admitted(other) = CheckedPackageV2::read(
+    let CheckedPackageReadResult::Admitted(other) = IrCheckedPackage::read(
         foreign_emission.package().bytes(),
         limits.for_ir(),
         foreign_emission.evidence(),

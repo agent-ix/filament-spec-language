@@ -4,7 +4,8 @@
 
 use filament_checked::model::protocol::Port;
 use filament_contract_model::{
-    CheckedNodeId, CheckedPackageDispatchResult, CheckedPackageReadLimits, CheckedPackageV2,
+    CheckedNodeId, CheckedPackage as IrCheckedPackage, CheckedPackageReadLimits,
+    CheckedPackageReadResult,
 };
 use filament_exact::Cancel;
 use fsl_analyze::protocol_analysis::{
@@ -130,7 +131,7 @@ fn source(members: &str, run: &str) -> String {
     )
 }
 
-pub(crate) fn admitted_source(text: &str) -> Box<CheckedPackageV2> {
+pub(crate) fn admitted_source(text: &str) -> Box<IrCheckedPackage> {
     admitted(&package(text), PACKAGE, &document())
 }
 
@@ -140,9 +141,9 @@ pub(crate) fn admitted(
     checked: &fsl_package::CheckedPackage,
     domain: &str,
     document: &[u8],
-) -> Box<CheckedPackageV2> {
+) -> Box<IrCheckedPackage> {
     match checked_dispatch(checked, domain, document) {
-        CheckedPackageDispatchResult::AdmittedV2(admitted) => admitted,
+        CheckedPackageReadResult::Admitted(admitted) => admitted,
         other => panic!("IR admits the package: {other:?}"),
     }
 }
@@ -151,7 +152,7 @@ fn checked_dispatch(
     checked: &fsl_package::CheckedPackage,
     domain: &str,
     document: &[u8],
-) -> CheckedPackageDispatchResult {
+) -> CheckedPackageReadResult {
     let graph = checked.checker_record();
     let clock = fsl_package::ClockConfiguration::EventPosition {
         sequence_authority: "protocol-projection-events".into(),
@@ -251,18 +252,18 @@ fn checked_dispatch(
     evidence
         .insert_domain_package_document(domain, document)
         .expect("fresh domain evidence");
-    filament_contract_model::read_checked_package(
+    filament_contract_model::CheckedPackage::read(
         emission.package().bytes(),
         CheckedPackageReadLimits::bounded(),
         &evidence,
     )
 }
 
-fn flow(run: &str) -> Box<CheckedPackageV2> {
+fn flow(run: &str) -> Box<IrCheckedPackage> {
     admitted_source(&source(MEMBERS, run))
 }
 
-pub(crate) fn clause(package: &CheckedPackageV2) -> CheckedNodeId {
+pub(crate) fn clause(package: &IrCheckedPackage) -> CheckedNodeId {
     package
         .resolved_graph()
         .nodes
@@ -273,7 +274,7 @@ pub(crate) fn clause(package: &CheckedPackageV2) -> CheckedNodeId {
         .clone()
 }
 
-pub(crate) fn named(package: &CheckedPackageV2, last: &str) -> CheckedNodeId {
+pub(crate) fn named(package: &IrCheckedPackage, last: &str) -> CheckedNodeId {
     package
         .resolved_graph()
         .nodes
@@ -302,7 +303,7 @@ pub(crate) fn root() -> AssessedRootDraft {
     }
 }
 
-fn request(package: &CheckedPackageV2, role: &str) -> ProjectionRequest {
+fn request(package: &IrCheckedPackage, role: &str) -> ProjectionRequest {
     ProjectionRequest {
         protocol: clause(package),
         definition_key: Some(format!("ix://{}/Flow", clause(package).package)),
@@ -317,13 +318,13 @@ fn request(package: &CheckedPackageV2, role: &str) -> ProjectionRequest {
 }
 
 fn project(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     request: ProjectionRequest,
 ) -> Result<ProjectionOutcome, ProjectionRefusal> {
     project_with_cancel(package, request, &Cancel::new())
 }
 
-fn run(package: &CheckedPackageV2, role: &str) -> ProjectionOutcome {
+fn run(package: &IrCheckedPackage, role: &str) -> ProjectionOutcome {
     project(package, request(package, role)).expect("the request is admitted")
 }
 
@@ -370,7 +371,7 @@ pub(crate) fn cancel_after_polls(
 }
 
 /// `Buyer` places an order; `Seller` reads it and owns `ship | cancel`.
-fn worked(ship: &str, cancel: &str, before: &str) -> Box<CheckedPackageV2> {
+fn worked(ship: &str, cancel: &str, before: &str) -> Box<IrCheckedPackage> {
     flow(&format!(
         "sequence Main {{\n{before}\
          send Placed via Order as (placed: Ack) {{ true }};\n\
@@ -602,7 +603,7 @@ fn closure(witness: &ProjectionWitness) -> Vec<(u32, u32)> {
     }
 }
 
-fn parallel_flow(key: &str) -> Box<CheckedPackageV2> {
+fn parallel_flow(key: &str) -> Box<IrCheckedPackage> {
     let members = format!(
         "role Buyer on M::Cell;\nrole Seller on M::Cell;\nrole Warehouse on M::Cell;\n\
          channel Ch from Buyer to Seller carries Boolean ordering {key} \
@@ -1046,7 +1047,7 @@ fn a_choice_nested_in_a_branch_counts_toward_the_outer_merge() {
     assert_eq!(found.choice_side(1).unwrap().2, None);
 }
 
-fn two_senders(second: &str, guard_reads: &str) -> Box<CheckedPackageV2> {
+fn two_senders(second: &str, guard_reads: &str) -> Box<IrCheckedPackage> {
     flow(&format!(
         "sequence Main {{\n\
          send Rep via Report as (rep: Ack) {{ true }};\n\
@@ -1168,7 +1169,7 @@ fn a_timed_await_package_is_admitted_at_its_binding_row() {
             )),
     );
     let admitted = match checked_dispatch(&waiting, PACKAGE, &document()) {
-        CheckedPackageDispatchResult::AdmittedV2(admitted) => admitted,
+        CheckedPackageReadResult::Admitted(admitted) => admitted,
         other => panic!("await temporal binding must admit: {other:?}"),
     };
     assert_eq!(admitted.temporal_bindings().map(|rows| rows.len()), Some(1));
@@ -1367,7 +1368,7 @@ fn nested_alternatives_each_merge_with_the_other_branch() {
     assert_eq!(outer.merged.len(), 2, "each alternative pairs with pick3");
 }
 
-fn assert_graph_equals_structure(package: &CheckedPackageV2, roles: &[&str]) {
+fn assert_graph_equals_structure(package: &IrCheckedPackage, roles: &[&str]) {
     let structure =
         GlobalStructure::from_package(package, &clause(package), RunBudget::default()).unwrap();
     for role in roles {
@@ -1451,7 +1452,7 @@ fn comparing_nested_runs_is_charged_to_the_transition_limit() {
 }
 
 /// `request` under the profile `bounded` (FR-575, ADR-036 PA-26).
-fn bounded(package: &CheckedPackageV2, role: &str) -> ProjectionOutcome {
+fn bounded(package: &IrCheckedPackage, role: &str) -> ProjectionOutcome {
     let mut asked = request(package, role);
     asked.profile = Some("bounded".to_owned());
     project(package, asked).expect("the bounded profile is admitted")

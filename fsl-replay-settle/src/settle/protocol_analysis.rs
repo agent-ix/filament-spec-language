@@ -4,7 +4,7 @@
 use ix_trace_rs::implements;
 use std::sync::Arc;
 
-use filament_contract_model::CheckedPackageV2;
+use filament_contract_model::CheckedPackage as IrCheckedPackage;
 use filament_exact::{Cancel, ValueFundingError};
 use filament_semantic_value::value_path::{
     ObservationIdentity, RuntimeValuePath, ValuePathSubject,

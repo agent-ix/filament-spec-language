@@ -18,7 +18,7 @@ use filament_checked::model::hyper::CheckedHyperClause;
 use filament_checked::model::state_graph::CheckedStateGraphClaim;
 use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_checked::model::temporal::CheckedTemporalClauseNode;
-use filament_contract_model::CheckedPackageV2;
+use filament_contract_model::CheckedPackage as IrCheckedPackage;
 use filament_exact::NodeKey;
 use filament_exact::{Cancel, CancelCause};
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -123,7 +123,7 @@ impl ClauseIdentity {
     }
 
     /// The identity of `clause` in `package`, read from the package's
-    /// emitted `filament.checked-package/v2` bytes through the I2 lookup.
+    /// emitted `filament.checked-package/v3` bytes through the I2 lookup.
     /// `domain_packages` is FR-056's package input the read checks the
     /// package's model selections against. The emission does not run S3, so
     /// `package` was checked with the same `temporal_clock_selections`
@@ -272,7 +272,7 @@ impl ClauseIdentity {
 /// The strict read a root lookup runs on.
 enum IdentityRead<'a> {
     /// One the caller holds.
-    Held(&'a CheckedPackageV2),
+    Held(&'a IrCheckedPackage),
     /// This lookup's own read-back, with the library name it is recorded under.
     Own(AdmittedPackages, LibraryName),
     /// Final emitted declaration identity only, never an admitted view.
@@ -280,7 +280,7 @@ enum IdentityRead<'a> {
 }
 
 enum RootLookup<'a> {
-    Admitted(&'a CheckedPackageV2),
+    Admitted(&'a IrCheckedPackage),
     Retained(&'a EmissionIdentity),
 }
 
@@ -436,7 +436,7 @@ impl StateGraphIdentity {
     }
 
     /// The identity of `claim` in `package`, read from the package's emitted
-    /// `filament.checked-package/v2` bytes through the I2 state-graph lookup.
+    /// `filament.checked-package/v3` bytes through the I2 state-graph lookup.
     ///
     /// # Errors
     ///

@@ -253,7 +253,7 @@ impl SelectedModels {
     /// the caller's `budget`.
     pub fn exact_identities(
         &self,
-        package: &filament_contract_model::CheckedPackageV2,
+        package: &filament_contract_model::CheckedPackage,
         budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<SelectedExactIdentities, filament_contract_model::ExactTypeProjectionError> {
         self.rows.exact_identities(package, budget)
@@ -711,7 +711,7 @@ impl SelectedExactRows {
     /// the caller's `budget`.
     pub fn exact_identities(
         &self,
-        package: &filament_contract_model::CheckedPackageV2,
+        package: &filament_contract_model::CheckedPackage,
         budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<SelectedExactIdentities, filament_contract_model::ExactTypeProjectionError> {
         super::selected_exact_identities_from_rows(

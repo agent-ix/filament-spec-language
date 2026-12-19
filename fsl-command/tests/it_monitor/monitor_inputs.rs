@@ -1261,12 +1261,12 @@ fn domain_packages_the_strict_read_refuses_are_request_refusals() {
     );
     assert!(
         matches!(
-            filament_contract_model::CheckedPackageV2::read(
+            filament_contract_model::CheckedPackage::read(
                 emission.package().bytes(),
                 filament_contract_model::CheckedPackageReadLimits::bounded(),
                 emission.evidence(),
             ),
-            filament_contract_model::CheckedPackageV2ReadResult::Refused(_)
+            filament_contract_model::CheckedPackageReadResult::Refused(_)
         ),
         "the emitted model root must refuse direct strict admission without its domain document"
     );

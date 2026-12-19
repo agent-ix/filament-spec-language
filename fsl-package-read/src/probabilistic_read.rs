@@ -2,8 +2,8 @@
 //! FSL FR-740: the random parameters, workloads, delays and rewards of an admitted
 //! package, read from its `probabilistic` nodes.
 //!
-//! The IR's typed reads (such as [`CheckedPackageV2::random_parameters`] and
-//! [`CheckedPackageV2::workloads`]) are keyed by a model node and an
+//! The IR's typed reads (such as [`IrCheckedPackage::random_parameters`] and
+//! [`IrCheckedPackage::workloads`]) are keyed by a model node and an
 //! operation, so a reader that does not know either walks the nodes itself;
 //! this reads the admitted body of each random parameter, workload and
 //! delay distribution node. The result names nodes and spells
@@ -11,7 +11,7 @@
 //! joins it to the selected domain packages and rebuilds S3's records.
 
 use filament_contract_model::{
-    CheckedLiteralValue, CheckedNodeKind, CheckedPackageV2, CheckedTerm, LiteralKind,
+    CheckedLiteralValue, CheckedNodeKind, CheckedPackage as IrCheckedPackage, CheckedTerm, LiteralKind,
     ProbabilisticForm,
 };
 use filament_exact::{Integer, Rational};
@@ -103,7 +103,7 @@ impl BarePackage<'_> {
     }
 }
 
-fn read(package: &CheckedPackageV2) -> Result<PackageProbabilistic, ProbabilisticReadFault> {
+fn read(package: &IrCheckedPackage) -> Result<PackageProbabilistic, ProbabilisticReadFault> {
     let fault = ProbabilisticReadFault;
     let graph = wire_graph(package).map_err(|_| fault("node-ids-rebuild-structural-keys"))?;
     let key = |term: &CheckedTerm| match term {

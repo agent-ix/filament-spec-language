@@ -2004,7 +2004,7 @@ fn native_prefix_recording_number_hints_keep_canonical_causes_and_original_contr
     let read_limited = budget(WORK, STORAGE);
     {
         let mut ledger = read_limited.0.lock().expect("original IR reader ledger");
-        let _ = filament_contract_model::CheckedPackageV2::read_with_budget(
+        let _ = filament_contract_model::CheckedPackage::read_with_budget(
             b"{}",
             filament_contract_model::CheckedPackageReadLimits::bounded(),
             &filament_contract_model::CheckedPackageEvidence::new(),

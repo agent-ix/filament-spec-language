@@ -145,7 +145,7 @@ pub fn selected_exact_field_row_matches_node(
 /// IR's typed refusal, a budget denial (`ExhaustedWork` or
 /// `ExhaustedStorage`) included.
 pub fn selected_exact_identities_from_rows(
-    package: &filament_contract_model::CheckedPackageV2,
+    package: &filament_contract_model::CheckedPackage,
     declaration_rows: &[filament_contract_model::SelectedExactDeclarationRow],
     field_rows: &[filament_contract_model::SelectedExactFieldRow],
     budget: &mut filament_contract_model::NativeJoinBudget,

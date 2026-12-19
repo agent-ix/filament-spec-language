@@ -292,8 +292,11 @@ pub fn source_record_member_row(
 }
 
 /// Construct the refusal payload for a recognized but unsupported wire version.
-pub fn unsupported_wire(actual: alloc::boxed::Box<str>) -> crate::UnsupportedWire {
-    crate::UnsupportedWire { actual }
+pub fn unsupported_wire(
+    actual: alloc::boxed::Box<str>,
+    expected: &'static str,
+) -> crate::UnsupportedWire {
+    crate::UnsupportedWire { actual, expected }
 }
 
 /// Read one omitted node and its reason without exposing the carrier fields.
@@ -1342,7 +1345,7 @@ pub fn checked_package_refusal_code(
 /// Construct canonical package bytes from the package writer.
 pub fn emitted_package<E>(
     name: &str,
-    lock: &filament_contract_model::CheckedPackageLockV2,
+    lock: &filament_contract_model::CheckedPackageLock,
     encode: impl FnOnce(&str) -> Result<Vec<u8>, E>,
 ) -> Result<crate::EmittedPackage, E> {
     crate::EmittedPackage::new(name, lock, encode)

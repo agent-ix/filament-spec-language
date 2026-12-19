@@ -4,7 +4,7 @@
 use crate::replay_execution::{proved, small, spine, AUTHORITY, IDENTITY};
 use crate::replay_jobs::replay;
 use crate::{Code, ReplayLimits, ReplayRefusal};
-use filament_contract_model::{CheckedPackageDispatchResult, CheckedPackageReadLimits};
+use filament_contract_model::{CheckedPackageReadLimits, CheckedPackageReadResult};
 use fsl_replay_base::result::EvaluatedValue;
 use fsl_replay_base::result::ReplayResult;
 use fsl_replay_spine::spine::CompileRefusal;
@@ -61,12 +61,12 @@ fn native_package_fault_is_not_laundered_by_its_valid_name_and_sources() {
     wire.package = crate::package_mutation_fixture::mutate_raw_package(&wire.package, |package| {
         package["semantic_graph"]["nodes"][0]["node_tag"] = serde_json::json!("unknown_native_tag");
     });
-    let native = match filament_contract_model::read_checked_package(
+    let native = match filament_contract_model::CheckedPackage::read(
         wire.package.bytes(),
         CheckedPackageReadLimits::bounded(),
         emission.evidence(),
     ) {
-        CheckedPackageDispatchResult::Refused(refusal) => refusal,
+        CheckedPackageReadResult::Refused(refusal) => refusal,
         other => panic!("the native owner refuses this graph: {other:?}"),
     };
     let error = replay(wire, ReplayLimits::default()).unwrap_err();
@@ -313,8 +313,8 @@ fn a_missing_import_package_refusal_writes_the_package_reference_selection() {
     wire.package = crate::package_mutation_fixture::mutate_raw_package(&wire.package, |package| {
         package["semantic_graph"]["nodes"][0]["node_tag"] = serde_json::json!("unknown_native_tag");
     });
-    let CheckedPackageDispatchResult::Refused(mut native) =
-        filament_contract_model::read_checked_package(
+    let CheckedPackageReadResult::Refused(mut native) =
+        filament_contract_model::CheckedPackage::read(
             wire.package.bytes(),
             CheckedPackageReadLimits::bounded(),
             emission.evidence(),

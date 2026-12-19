@@ -54,7 +54,7 @@ the runner SHALL execute every vector whose applicability names an FSL
 subject through the FSL public entry point for that subject, and SHALL
 compare the typed result with the vector's expected disposition.
 
-FSpec FR-336 owns the corpus schema, vector vocabulary, applicability,
+FSpec FR-336 owns the current `filament.conformance-corpus/v2` schema, vector vocabulary, applicability,
 expected-value encoding and input adapters. This requirement specifies how
 FSL selects its applicable vectors, invokes its public operations and settles
 their outcomes against the corpus oracle.
@@ -447,8 +447,8 @@ requires every in-scope `replay` vector to run, and `xtask` decodes no
 
 The published `$defs.ReplayRequest` (the conformance-corpus `schema.json`) has
 14 required properties and is authoritative for the corpus encoding. Its
-`package` is the whole checked-package v2 document (`$ref
-urn:filament:checked-package:v2`), and its `dependencies` is a separate top-level
+`package` is the whole current checked-package document (FSpec FR-322), and
+its `dependencies` is a separate top-level
 array of `DependencyEntry` objects with `identity`, `sources` and optional
 `refinement_internals`.
 The adapter reads the request from those members and FR-071 stays unchanged:
@@ -459,7 +459,7 @@ The adapter reads the request from those members and FR-071 stays unchanged:
   items) and its optional internals are `package.lock.refinement_internals`;
 - each `dependencies` entry becomes a dependency entry with its `identity` and
   `sources`;
-- `package.contract_version` must be the constant `filament.checked-package/v2`
+- `package.contract_version` must be the constant `filament.checked-package/v3`
   the checked-package schema fixes; the complete package retains that value.
 
 A `replay-request` file without `package`, whose `package` is not a
@@ -837,7 +837,7 @@ retain the per-vector oracle settlements defined above.
 | FR-350-AC-13 | The adapter maps `object_environment` to the closed `{authority, identity}` identity and refuses a file whose `object_environment` identity carries any other member. | Test (TC-1325) |
 | FR-350-AC-14 | A `replay-request` file that does not match `$defs.ReplayRequest` (an unknown member, a missing required member such as a `sources` entry's `identity`, a wrong JSON kind) is that vector's `tool-failure` with cause `corpus-decode` naming the JSON pointer of the defect, and not an FSL refusal. | Test (TC-1325) |
 | FR-350-AC-15 | **RETIRED (source-byte integrity removed).** Withdrawn with no replacement. | Test (TC-1325), retired |
-| FR-350-AC-16 | A `replay-request` file whose `package` is the checked-package document named `orders` with `contract_version` `filament.checked-package/v2`, whose `lock.sources` holds the one `{authority, identity}` entry `("repo", "orders.fsl")`, and whose `dependencies` holds `{identity: "lib/money", sources: [("repo", "money.fsl")]}`, decodes to a request with package name `orders`, that one source and one dependency entry with `identity` `lib/money` and its one source, and no version member; the same file with `package` removed, with `package` set to the string `"orders"`, with `contract_version` set to `filament.checked-package/v1`, and with the dependency entry holding an extra `checked_package` member is each a `tool-failure` with cause `corpus-decode` and pointer `/package`, `/package`, `/package/contract_version` and `/dependencies/0` respectively. | Test (TC-1325) |
+| FR-350-AC-16 | A `replay-request` file whose `package` is the checked-package document named `orders` with `contract_version` `filament.checked-package/v3`, whose `lock.sources` holds the one `{authority, identity}` entry `("repo", "orders.fsl")`, and whose `dependencies` holds `{identity: "lib/money", sources: [("repo", "money.fsl")]}`, decodes to a request with package name `orders`, that one source and one dependency entry with `identity` `lib/money` and its one source, and no version member; the same file with `package` removed, with `package` set to the string `"orders"`, with `contract_version` set to `filament.checked-package/v1`, and with the dependency entry holding an extra `checked_package` member is each a `tool-failure` with cause `corpus-decode` and pointer `/package`, `/package`, `/package/contract_version` and `/dependencies/0` respectively. | Test (TC-1325) |
 | FR-350-AC-17 | A `byte_provision` row whose `bytes_path` is `missing.bin` (absent from the vector directory), `unlisted.bin` (present but not listed as `kind: bytes`), `/etc/hostname` (absolute) or `../x.bin` (parent-traversing) is a `tool-failure` with cause `corpus-decode` and pointer `/byte_provision/0/bytes_path`, and no request is constructed; a listed `kind: bytes` path is read as raw bytes. | Test (TC-1325) |
 | FR-350-AC-18 | A `stage_limits` map holding the key `depth` (no FR-255 setting of that name) is a `tool-failure` with cause `corpus-decode` and pointer `/stage_limits/depth`; the key `s1.input_bytes` with the value `"1024"` decodes to the entry `("s1.input_bytes", 1024)`. | Test (TC-1325) |
 | FR-350-AC-19 | A compile vector whose source selects its supplied `model` document passes and retains the public compiler's exact output bytes; removing that model gives the compiler's typed refusal rather than an adapter success. The runner exposes passed operation bytes separately from the FR-352 JSON report. | Test (TC-875) |

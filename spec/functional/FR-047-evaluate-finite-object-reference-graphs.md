@@ -158,7 +158,7 @@ merely to reuse `reaches`.
 [FR-036](FR-036-link-composed-native-packages.md) owns exact namespace and model
 binding, [FR-040](FR-040-check-composed-values.md) owns static
 type/definedness admission, and [FR-027](FR-027-export-compiled-native-package.md)
-emits the checked-package/v2 artifact that carries the admitted model graph.
+emits the checked-package/v3 artifact that carries the admitted model graph.
 The graph evaluator depends on that package and the FR-056 domain declaration
 identity, not on the retired native protocol-artifact path. [FR-049](FR-049-admit-composed-evaluation-inputs.md) owns
 the immutable storage/input admission boundary and

@@ -2,7 +2,7 @@
 //! FR-092-AC-27 (TC-413): a `Quantity<u, C>` type node's structural path is
 //! FSpec FR-322's `[scalar_type, carried_quantity, U, C, "rounding", T,
 //! mode]`, its decimal carrier's path keeps the repeated text of equal
-//! bounds, and IR's checked-package/v2 reader admits the package and refuses
+//! bounds, and IR's checked-package/v3 reader admits the package and refuses
 //! a truncated carried path.
 
 use super::converted_equality::emitted;

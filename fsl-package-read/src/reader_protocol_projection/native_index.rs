@@ -113,7 +113,7 @@ pub(crate) trait NativeLookup: NativeTypeProvision {
     ) -> Result<Option<filament_exact::JsonObject>, TypeError>;
     fn binders<'p>(
         &self,
-        package: &'p CheckedPackageV2,
+        package: &'p IrCheckedPackage,
         scope: &CheckedTerm,
         name: Option<&str>,
     ) -> Result<Vec<&'p CheckedSemanticNodeV2>, BuildError>;
@@ -137,17 +137,17 @@ pub(crate) trait NativeLookup: NativeTypeProvision {
     fn take_failure(&self) -> Option<InputPreparationFailure>;
     fn entries<'p>(
         &self,
-        admitted: &'p CheckedPackageV2,
+        admitted: &'p IrCheckedPackage,
         graph: &WireGraph,
     ) -> Result<Vec<(NodeKey, &'p CheckedNodeId)>, InputPreparationFailure>;
-    fn graph(&self, admitted: &CheckedPackageV2) -> Result<WireGraph, InputPreparationFailure>;
+    fn graph(&self, admitted: &IrCheckedPackage) -> Result<WireGraph, InputPreparationFailure>;
     fn dependency_room<'p>(
         &self,
         dependencies: &mut Vec<WireIndex<'p>>,
     ) -> Result<(), InputPreparationFailure>;
     fn lookup_node<'p>(
         &self,
-        admitted: &'p CheckedPackageV2,
+        admitted: &'p IrCheckedPackage,
         id: &CheckedNodeId,
     ) -> Option<&'p CheckedSemanticNodeV2>;
     fn id<'p>(
@@ -157,7 +157,7 @@ pub(crate) trait NativeLookup: NativeTypeProvision {
     ) -> Option<&'p CheckedNodeId>;
     fn function_named<'p>(
         &self,
-        admitted: &'p CheckedPackageV2,
+        admitted: &'p IrCheckedPackage,
         name: &str,
     ) -> Option<&'p CheckedSemanticNodeV2>;
 }
@@ -213,7 +213,7 @@ impl NativeLookup for LookupPreparation<'_, '_, '_> {
     #[implements("FR-752-AC-26")]
     fn binders<'p>(
         &self,
-        package: &'p CheckedPackageV2,
+        package: &'p IrCheckedPackage,
         scope: &CheckedTerm,
         name: Option<&str>,
     ) -> Result<Vec<&'p CheckedSemanticNodeV2>, BuildError> {
@@ -355,7 +355,7 @@ impl NativeLookup for LookupPreparation<'_, '_, '_> {
     #[implements("FR-940-AC-67", "FR-940-AC-39")]
     fn entries<'p>(
         &self,
-        admitted: &'p CheckedPackageV2,
+        admitted: &'p IrCheckedPackage,
         graph: &WireGraph,
     ) -> Result<Vec<(NodeKey, &'p CheckedNodeId)>, InputPreparationFailure> {
         // Keep each original raw-ID association and validate every original
@@ -374,7 +374,7 @@ impl NativeLookup for LookupPreparation<'_, '_, '_> {
     }
 
     #[implements("FR-940-AC-67", "FR-940-AC-39")]
-    fn graph(&self, admitted: &CheckedPackageV2) -> Result<WireGraph, InputPreparationFailure> {
+    fn graph(&self, admitted: &IrCheckedPackage) -> Result<WireGraph, InputPreparationFailure> {
         let original = admitted.resolved_graph();
         WireGraph::try_with_operand_rows_native(
             original.nodes.iter().map(|node| &node.node_id),
@@ -395,7 +395,7 @@ impl NativeLookup for LookupPreparation<'_, '_, '_> {
     #[implements("FR-940-AC-67", "FR-940-AC-39")]
     fn lookup_node<'p>(
         &self,
-        admitted: &'p CheckedPackageV2,
+        admitted: &'p IrCheckedPackage,
         id: &CheckedNodeId,
     ) -> Option<&'p CheckedSemanticNodeV2> {
         self.types()
@@ -449,7 +449,7 @@ impl NativeLookup for LookupPreparation<'_, '_, '_> {
     #[implements("FR-940-AC-67", "FR-940-AC-39")]
     fn function_named<'p>(
         &self,
-        admitted: &'p CheckedPackageV2,
+        admitted: &'p IrCheckedPackage,
         name: &str,
     ) -> Option<&'p CheckedSemanticNodeV2> {
         self.types()
@@ -536,7 +536,7 @@ impl NativeTypeProvision for LookupPreparation<'_, '_, '_> {
     #[implements("FR-940-AC-67", "FR-940-AC-39")]
     fn node<'p>(
         &self,
-        package: &'p CheckedPackageV2,
+        package: &'p IrCheckedPackage,
         id: &CheckedNodeId,
     ) -> Result<Option<&'p CheckedSemanticNodeV2>, TypeError> {
         let node = self.lookup_node(package, id);
@@ -591,7 +591,7 @@ impl NativeTypeProvision for LookupPreparation<'_, '_, '_> {
     #[implements("FR-940-AC-67", "FR-940-AC-39")]
     fn kind(
         &self,
-        package: &CheckedPackageV2,
+        package: &IrCheckedPackage,
         id: &CheckedNodeId,
     ) -> Result<Option<CheckedNodeKind>, TypeError> {
         self.types().kind(package, id)

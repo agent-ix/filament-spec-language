@@ -150,7 +150,7 @@ fn resolve<'p>(
         occurrence_key,
         subject: ResultSubject {
             package_identity: subject.package_identity.clone(),
-            package_version: filament_contract_model::CHECKED_PACKAGE_V2.to_owned(),
+            package_version: filament_contract_model::CHECKED_PACKAGE.to_owned(),
             clause: subject.declaration.clone(),
             occurrence: chosen.occurrence.clone(),
             source_map: chosen.source_map.clone(),

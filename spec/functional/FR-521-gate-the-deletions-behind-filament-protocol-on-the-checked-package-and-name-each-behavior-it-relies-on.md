@@ -75,7 +75,7 @@ consumer's build.
 | 12 | `Error`, `Invalid`, `Unsupported`, `Report`, the `v2.*` refusal code strings (matched by tc_011 and `handoff::reported_code`) | Contract IR's `CheckedPackageRefusalCode` and the FR-518 table codes | the `v2.*` vocabulary stays until QSL-1506's port is green and filament-protocol's tc_011 matches IR codes (FR-513 row for FR-050-AC-2, AC-3) | QSL-838 |
 | 13 | `fsl_foundation::ByteDigest`, `.digest()` of admitted packages, `ArtifactRef.digest`/`revision`, checksum and seal verifying lanes of IT-001 | FR-518 rows 12, 29 and 28m (the checksum and seal lanes' behavior); FR-516 (opaque `EvidenceRef` digests); an admitted package is identified by its canonical bytes (FR-056-AC-9), not a content digest (QSL-1270) | gate; row 28m needs the Contract IR source-byte integrity requirement (FR-518); QSL-1549 deletes those lanes after (owner ruling pending; this is the default) | none in FSL |
 | 14 | The legacy manifest format identity `filament.protocol.v2-mutations/1` | `filament.checked-handoff.mutations/1` (FR-518) | filament-protocol stops naming it in QSL-1549 | QSL-840 |
-| 15 | Format identity constants `filament.compiled-protocol/1` and `/2` | `filament.checked-package/v2` (Contract IR) | filament-protocol stops naming them in QSL-1549 | QSL-838 |
+| 15 | Format identity constants `filament.compiled-protocol/1` and `/2` | `filament.checked-package/v3` (Contract IR) | filament-protocol stops naming them in QSL-1549 | QSL-838 |
 
 ## Acceptance Criteria
 

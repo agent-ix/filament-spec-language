@@ -621,13 +621,12 @@ fn no_node_carries_the_schema_and_a_role_member_is_refused() {
         evidence
             .insert_domain_package_document(package_identity(&document), &*document)
             .unwrap();
-        let outcome = filament_contract_model::read_checked_package(
+        let outcome = filament_contract_model::CheckedPackage::read(
             &crate::emit::tests::wire_bytes(wire).unwrap(),
             filament_contract_model::CheckedPackageReadLimits::bounded(),
             &evidence,
         );
-        let filament_contract_model::CheckedPackageDispatchResult::Refused(refusal) = outcome
-        else {
+        let filament_contract_model::CheckedPackageReadResult::Refused(refusal) = outcome else {
             panic!("the reader must refuse");
         };
         refusal.code

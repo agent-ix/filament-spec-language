@@ -361,7 +361,7 @@ claim the run drove, in two top-level members:
 
 - `package_id` is the compiled package's identity as the structural
   `{"name", "lock"}` object: the checked package's `name` and complete lock,
-  in the checked-package/v2 reader's own `ContractSourceV1` type. It is not a
+  in the checked-package/v3 reader's own `ContractSourceV1` type. It is not a
   digest. A producer SHALL write it on every report of a run that compiled
   its unit, and SHALL omit it when compile did not complete.
 - `claim` is the FSpec FR-331 `{node, occurrence}` locus of the state clause

@@ -2,7 +2,8 @@
 
 use super::*;
 use filament_contract_model::{
-    CheckedBindingNameKind, CheckedNodeId, CheckedPackageV2, CheckedSemanticNodeV2, CheckedTerm,
+    CheckedBindingNameKind, CheckedNodeId, CheckedPackage as IrCheckedPackage,
+    CheckedSemanticNodeV2, CheckedTerm,
 };
 
 fn protocol_emission(model: &[u8]) -> fsl_package::Emission {
@@ -126,22 +127,22 @@ protocol Flow using p over (input: M::Widget) on origin {\n\
   finish End as (outcome: Boolean) { true };\n\
 }\n";
 
-fn checked_protocol() -> filament_contract_model::CheckedPackageV2 {
+fn checked_protocol() -> filament_contract_model::CheckedPackage {
     let model = super::code_generation::model_with_touch();
     let emitted = protocol_emission(&model);
     let evidence = evidence_for(emitted.package().bytes(), Some(("acme/orders", &model)));
-    match filament_contract_model::read_checked_package(
+    match filament_contract_model::CheckedPackage::read(
         emitted.package().bytes(),
         filament_contract_model::CheckedPackageReadLimits::bounded(),
         &evidence,
     ) {
-        filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(package) => *package,
+        filament_contract_model::CheckedPackageReadResult::Admitted(package) => *package,
         other => panic!("strict reader refused emitted package: {other:?}"),
     }
 }
 
-pub(super) fn package() -> &'static filament_contract_model::CheckedPackageV2 {
-    static PACKAGE: std::sync::OnceLock<filament_contract_model::CheckedPackageV2> =
+pub(super) fn package() -> &'static filament_contract_model::CheckedPackage {
+    static PACKAGE: std::sync::OnceLock<filament_contract_model::CheckedPackage> =
         std::sync::OnceLock::new();
     PACKAGE.get_or_init(checked_protocol)
 }
@@ -167,7 +168,7 @@ fn local_name(node: &CheckedSemanticNodeV2) -> Option<&str> {
         .map(AsRef::as_ref)
 }
 
-fn node_for_id<'a>(package: &'a CheckedPackageV2, id: &CheckedNodeId) -> &'a CheckedSemanticNodeV2 {
+fn node_for_id<'a>(package: &'a IrCheckedPackage, id: &CheckedNodeId) -> &'a CheckedSemanticNodeV2 {
     package
         .resolved_graph()
         .nodes
@@ -177,7 +178,7 @@ fn node_for_id<'a>(package: &'a CheckedPackageV2, id: &CheckedNodeId) -> &'a Che
 }
 
 fn id_named<'a>(
-    package: &'a CheckedPackageV2,
+    package: &'a IrCheckedPackage,
     ids: &[&'a CheckedNodeId],
     name: &str,
 ) -> &'a CheckedNodeId {
@@ -188,7 +189,7 @@ fn id_named<'a>(
 }
 
 fn control_named<'a>(
-    package: &'a CheckedPackageV2,
+    package: &'a IrCheckedPackage,
     operation: fsl_package::protocol_view::ControlOperation,
     name: &str,
 ) -> &'a CheckedSemanticNodeV2 {

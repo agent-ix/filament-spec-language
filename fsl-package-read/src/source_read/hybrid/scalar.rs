@@ -7,7 +7,7 @@ use crate::reader_protocol_projection::preparation::native_type::NativeTypeProvi
 use crate::reader_protocol_projection::{ReaderProvision, TypeError};
 
 struct Reader<'a> {
-    package: &'a CheckedPackageV2,
+    package: &'a IrCheckedPackage,
     caller: Option<&'a dyn ReaderProvision>,
     native: Option<&'a dyn NativeTypeProvision>,
 }
@@ -97,7 +97,7 @@ fn fault(invariant: &'static str) -> TypeError {
 
 #[implements("FR-226-AC-13", "FR-940-AC-67", "FR-940-AC-77")]
 pub(super) fn float_rounding_type(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     id: &CheckedNodeId,
     caller: Option<&dyn ReaderProvision>,
     native: Option<&dyn NativeTypeProvision>,
@@ -141,7 +141,7 @@ pub(super) fn float_rounding_type(
 
 #[implements("FR-226-AC-13", "FR-940-AC-67", "FR-940-AC-77")]
 pub(super) fn decimal_range_type(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     id: &CheckedNodeId,
     caller: Option<&dyn ReaderProvision>,
     native: Option<&dyn NativeTypeProvision>,

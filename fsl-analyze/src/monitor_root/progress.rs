@@ -155,10 +155,10 @@ pub(super) mod charge;
 mod time_source;
 
 use filament_contract_model::{
-    read_checked_package_with_budget, AdmissionBinding, CheckedMonitorClockReadError,
-    CheckedOccurrence, CheckedOccurrenceRole, CheckedPackageBudgetedDispatchResult,
-    CheckedPackageIncomplete, CheckedPackageReadLimits, CheckedPackageRefusal, CheckedPackageV2,
-    CheckedRational, NativeJoinBudget, NativeJoinCharge, NativeJoinDeniedCharge, NativeJoinLocus,
+    AdmissionBinding, CheckedMonitorClockReadError, CheckedOccurrence, CheckedOccurrenceRole,
+    CheckedPackage as IrCheckedPackage, CheckedPackageBudgetedReadResult, CheckedPackageIncomplete,
+    CheckedPackageReadLimits, CheckedPackageRefusal, CheckedRational, NativeJoinBudget,
+    NativeJoinCharge, NativeJoinDeniedCharge, NativeJoinLocus,
 };
 use fsl_foundation::SourceIdentity;
 use fsl_replay::MonitorSubject;
@@ -377,7 +377,7 @@ impl PlanAuthorityRefusal {
 #[derive(Debug)]
 pub struct AdmittedPlanAuthority {
     root: PlanRoot,
-    package: Box<CheckedPackageV2>,
+    package: Box<IrCheckedPackage>,
     order: ModelStepOrder,
     progress: progress::View,
     time_source_slot: usize,
@@ -391,7 +391,7 @@ impl AdmittedPlanAuthority {
     }
 
     /// The original IR admission of that final emission, retaining its instance binding.
-    pub fn admitted_package(&self) -> &CheckedPackageV2 {
+    pub fn admitted_package(&self) -> &IrCheckedPackage {
         &self.package
     }
 
@@ -545,29 +545,29 @@ impl PlanRoot {
         let declaration = declaration.ok_or(PlanAuthorityRefusal::FinalEmission)?;
         // The strict V2 read pays the caller's own shared native budget, so a
         // read denial is this refusal's `Budget`, never a free allocation.
-        let package = match read_checked_package_with_budget(
+        let package = match filament_contract_model::CheckedPackage::read_with_budget(
             self.emission().package().bytes(),
             validation.read,
             self.emission().evidence(),
             &mut *charge.budget,
         ) {
-            CheckedPackageBudgetedDispatchResult::AdmittedV2(package) => package,
-            CheckedPackageBudgetedDispatchResult::Refused(error) => {
+            CheckedPackageBudgetedReadResult::Admitted(package) => package,
+            CheckedPackageBudgetedReadResult::Refused(error) => {
                 return Err(PlanAuthorityRefusal::ReadRefused(error));
             }
-            CheckedPackageBudgetedDispatchResult::Incomplete(error) => {
+            CheckedPackageBudgetedReadResult::Incomplete(error) => {
                 return Err(PlanAuthorityRefusal::ReadIncomplete(error));
             }
-            CheckedPackageBudgetedDispatchResult::BudgetIncomplete(incomplete) => {
+            CheckedPackageBudgetedReadResult::BudgetIncomplete(incomplete) => {
                 return Err(PlanAuthorityRefusal::ReadBudgetIncomplete(incomplete));
             }
-            CheckedPackageBudgetedDispatchResult::Exhausted(exhausted) => {
+            CheckedPackageBudgetedReadResult::Exhausted(exhausted) => {
                 return Err(PlanAuthorityRefusal::ReadExhausted(exhausted));
             }
-            CheckedPackageBudgetedDispatchResult::CatalogUnavailable(error) => {
+            CheckedPackageBudgetedReadResult::CatalogUnavailable(error) => {
                 return Err(PlanAuthorityRefusal::ReadCatalogUnavailable(error));
             }
-            CheckedPackageBudgetedDispatchResult::HostAllocationFailed(failure) => {
+            CheckedPackageBudgetedReadResult::HostAllocationFailed(failure) => {
                 return Err(PlanAuthorityRefusal::ReadHostAllocationFailed(failure));
             }
         };

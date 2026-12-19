@@ -1740,7 +1740,7 @@ fn analyze_package_request_honors_model_format_without_content_sniffing() {
     std::fs::create_dir(&handoff).unwrap();
     std::fs::write(
         handoff.join("checked-package.json"),
-        r#"{"contract_version":"filament.checked-package/v2"}"#,
+        r#"{"contract_version":"filament.checked-package/v3"}"#,
     )
     .unwrap();
     for (format, file, reason) in format_cases(directory.path()) {
@@ -1766,7 +1766,7 @@ fn package_run_request_honors_model_format_without_content_sniffing() {
     let directory = tempfile::tempdir().unwrap();
     std::fs::write(
         directory.path().join("package.json"),
-        r#"{"contract_version":"filament.checked-package/v2"}"#,
+        r#"{"contract_version":"filament.checked-package/v3"}"#,
     )
     .unwrap();
     for (format, file, reason) in format_cases(directory.path()) {
@@ -1798,7 +1798,7 @@ fn analyze_duplicate_domain_packages_keep_the_typed_conflict_refusal() {
     std::fs::create_dir(&handoff).unwrap();
     std::fs::write(
         handoff.join("checked-package.json"),
-        r#"{"contract_version":"filament.checked-package/v2"}"#,
+        r#"{"contract_version":"filament.checked-package/v3"}"#,
     )
     .unwrap();
     let package = fsl_model_intake::package_input([SHOP.as_bytes()]).expect("the model compiles");

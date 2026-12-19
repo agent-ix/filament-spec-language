@@ -20,7 +20,7 @@ Scope: FR-104-AC-15; FR-105-AC-1, FR-105-AC-2, FR-105-AC-5, FR-105-AC-8 to FR-10
 ## Test Procedure
 
 1. Spine-compile FR-108's unit without `sameIdentity` against TC-458's
-   fixture package, and decode the emitted `filament.checked-package/v2` graph.
+   fixture package, and decode the emitted `filament.checked-package/v3` graph.
 2. For each `state` node, compare its `semantic_type`, `body`,
    `dependencies` and occurrences with FR-105's Outputs table.
 3. Walk `VersionAdvances`'s, `NoCycle`'s and `ParentOrder`'s condition

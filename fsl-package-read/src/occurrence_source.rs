@@ -11,7 +11,7 @@ use std::cmp::Ordering;
 
 use filament_contract_model::{
     CheckedBodyLocationOrigin, CheckedBodyLocationReadError, CheckedKeyOrdinal, CheckedNodeId,
-    CheckedOccurrence, CheckedPackageV2, NativeJoinBudget, NativeJoinLocus,
+    CheckedOccurrence, CheckedPackage as IrCheckedPackage, NativeJoinBudget, NativeJoinLocus,
 };
 use filament_exact::{NodeKey, Origin, Role};
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -225,7 +225,7 @@ impl<'p> AdmittedUseRows<'p> {
 /// Every row inspection belongs to the invocation's original allowance.
 #[implements("FR-531-AC-65", "FR-531-AC-69")]
 pub(crate) fn admitted_use_rows<'p, B: VisitFunding>(
-    package: &'p CheckedPackageV2,
+    package: &'p IrCheckedPackage,
     root: &filament_contract_model::CheckedUseLocationRoot,
     budget: &mut B,
 ) -> Result<AdmittedUseRows<'p>, B::Failure> {
@@ -233,7 +233,7 @@ pub(crate) fn admitted_use_rows<'p, B: VisitFunding>(
 }
 
 pub(crate) fn admitted_use_rows_native<'p>(
-    package: &'p CheckedPackageV2,
+    package: &'p IrCheckedPackage,
     declaration: &CheckedNodeId,
     occurrence: u64,
     slot: filament_contract_model::CheckedUseLocationSlot,
@@ -256,7 +256,7 @@ pub(crate) fn admitted_use_rows_native<'p>(
 }
 
 fn admitted_use_rows_using<'p, B: VisitFunding>(
-    package: &'p CheckedPackageV2,
+    package: &'p IrCheckedPackage,
     budget: &mut B,
     mut same_root: impl FnMut(&filament_contract_model::CheckedUseLocationRoot, &mut B) -> Result<bool, B::Failure>,
 ) -> Result<AdmittedUseRows<'p>, B::Failure> {
@@ -290,7 +290,7 @@ fn admitted_use_rows_using<'p, B: VisitFunding>(
 /// structural-key owner across every visit in a projection.
 #[implements("FR-531-AC-66", "FR-531-AC-69")]
 pub(crate) fn source_from_use_row<B: VisitFunding>(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     row: &filament_contract_model::CheckedUseSemanticLocation,
     keys: &mut impl VisitKeys<B>,
     budget: &mut B,
@@ -313,7 +313,7 @@ pub(crate) fn source_from_use_row<B: VisitFunding>(
 /// an opaque cursor setup whose failed paid prefix cannot be retained.
 #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
 pub fn use_source(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     coordinate: UseSourceCoordinate<'_>,
     budget: &mut NativeJoinBudget,
 ) -> Result<OccurrenceSource, UseSourceRefusal> {
@@ -432,7 +432,7 @@ impl UsePathState {
 /// admitted package. Multiple regions require `selected`; none is guessed.
 #[doc(hidden)]
 pub fn occurrence_source(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     application: &CheckedNodeId,
     occurrence: &CheckedOccurrence,
     selected: Option<&SourceRegion>,
@@ -501,7 +501,7 @@ impl SourceWork for Metered<'_> {
 /// Read an occurrence on a composition whose admitted declaration and
 /// structural key the caller already retained. No graph or body walk repeats.
 pub(crate) fn composition_occurrence_source(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     application: &CheckedNodeId,
     occurrence: &CheckedOccurrence,
     node: &NodeKey,
@@ -519,7 +519,7 @@ pub(crate) fn composition_occurrence_source(
 }
 
 fn source_for_key<W: SourceWork>(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     application: &CheckedNodeId,
     occurrence: &CheckedOccurrence,
     key: OccurrenceKey,
@@ -576,7 +576,7 @@ fn source_for_key<W: SourceWork>(
 /// Validate the explicit occurrence even when a consumer needs its identity
 /// alone, such as a captured function-body quantifier's witness.
 pub(crate) fn occurrence_key(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     application: &CheckedNodeId,
     occurrence: &CheckedOccurrence,
 ) -> Result<OccurrenceKey, OccurrenceSourceRefusal> {
@@ -607,7 +607,7 @@ pub(crate) fn occurrence_key(
 /// debit their shared allowance without resetting it between selections.
 #[doc(hidden)]
 pub fn body_source(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     coordinate: BodySourceCoordinate<'_>,
     selected: Option<&SourceRegion>,
     work_limit: u64,

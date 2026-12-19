@@ -291,7 +291,7 @@ pub(super) fn checked_body_locations(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use filament_contract_model::{read_checked_package, CheckedPackageDispatchResult};
+    use filament_contract_model::CheckedPackageReadResult;
     use filament_semantic_value::location::ExpressionLocation as Location;
     use ix_trace_rs::trace;
 
@@ -328,12 +328,12 @@ mod tests {
             &crate::EmitRequest::new(crate::checked::EmitLimits::new(1 << 20)),
         )
         .unwrap();
-        let package = match read_checked_package(
+        let package = match filament_contract_model::CheckedPackage::read(
             emission.package().bytes(),
             fsl_package_base::V2ReadLimits::fixture().for_ir(),
             emission.evidence(),
         ) {
-            CheckedPackageDispatchResult::AdmittedV2(package) => package,
+            CheckedPackageReadResult::Admitted(package) => package,
             other => panic!("shared IEEE ordering must admit: {other:?}"),
         };
         let rows = &package.checked_term_data().unwrap().body_locations;
@@ -382,12 +382,12 @@ mod tests {
             &crate::EmitRequest::new(crate::checked::EmitLimits::new(1 << 20)),
         )
         .unwrap();
-        let package = match read_checked_package(
+        let package = match filament_contract_model::CheckedPackage::read(
             emission.package().bytes(),
             fsl_package_base::V2ReadLimits::fixture().for_ir(),
             emission.evidence(),
         ) {
-            CheckedPackageDispatchResult::AdmittedV2(package) => package,
+            CheckedPackageReadResult::Admitted(package) => package,
             other => panic!("composite body must read with all reaches: {other:?}"),
         };
         let rows = &package.checked_term_data().unwrap().body_locations;
@@ -438,12 +438,12 @@ mod tests {
             &crate::EmitRequest::new(crate::checked::EmitLimits::new(1 << 20)),
         )
         .unwrap();
-        let package = match read_checked_package(
+        let package = match filament_contract_model::CheckedPackage::read(
             emission.package().bytes(),
             fsl_package_base::V2ReadLimits::fixture().for_ir(),
             emission.evidence(),
         ) {
-            CheckedPackageDispatchResult::AdmittedV2(package) => package,
+            CheckedPackageReadResult::Admitted(package) => package,
             other => panic!("nested composite bodies must retain both reaches: {other:?}"),
         };
         let rows = &package.checked_term_data().unwrap().body_locations;
@@ -508,12 +508,12 @@ mod tests {
             &crate::EmitRequest::new(crate::checked::EmitLimits::new(1 << 20)),
         )
         .unwrap();
-        let package = match read_checked_package(
+        let package = match filament_contract_model::CheckedPackage::read(
             emission.package().bytes(),
             fsl_package_base::V2ReadLimits::fixture().for_ir(),
             emission.evidence(),
         ) {
-            CheckedPackageDispatchResult::AdmittedV2(package) => package,
+            CheckedPackageReadResult::Admitted(package) => package,
             other => panic!("an option-value body root must read back: {other:?}"),
         };
         let nodes = &package.resolved_graph().nodes;
@@ -601,12 +601,12 @@ mod tests {
             &crate::EmitRequest::new(crate::checked::EmitLimits::new(1 << 20)),
         )
         .unwrap();
-        let package = match read_checked_package(
+        let package = match filament_contract_model::CheckedPackage::read(
             emission.package().bytes(),
             fsl_package_base::V2ReadLimits::fixture().for_ir(),
             emission.evidence(),
         ) {
-            CheckedPackageDispatchResult::AdmittedV2(package) => package,
+            CheckedPackageReadResult::Admitted(package) => package,
             other => panic!("the compact deep body must read: {other:?}"),
         };
         let rows = &package.checked_term_data().unwrap().body_locations;
@@ -666,12 +666,12 @@ mod tests {
                 &crate::EmitRequest::new(crate::checked::EmitLimits::new(1 << 20)),
             )
             .unwrap_or_else(|refusal| panic!("{case} emits: {refusal:?}"));
-            let package = match read_checked_package(
+            let package = match filament_contract_model::CheckedPackage::read(
                 emission.package().bytes(),
                 fsl_package_base::V2ReadLimits::fixture().for_ir(),
                 emission.evidence(),
             ) {
-                CheckedPackageDispatchResult::AdmittedV2(package) => package,
+                CheckedPackageReadResult::Admitted(package) => package,
                 other => panic!("{case} must read: {other:?}"),
             };
             let read = super::super::tests::read_back(&emission);

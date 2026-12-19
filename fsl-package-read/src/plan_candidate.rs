@@ -2,14 +2,14 @@
 //! Reader-side plan-candidate rule applied to admitted package bytes.
 
 use alloc::vec;
-use filament_contract_model::{CheckedNodeId, CheckedPackageV2, CheckedTerm};
+use filament_contract_model::{CheckedNodeId, CheckedPackage as IrCheckedPackage, CheckedTerm};
 
 /// The source-plan binder is a plan record, never its object grammar.
 /// Generic graph admission supplies identity and reference validity; this
 /// FSL declaration rule checks the parameter's admitted type family.
 #[ix_trace_rs::string_edge]
 pub fn plan_candidate_refusal(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
 ) -> Option<filament_contract_model::CheckedPackageRefusal> {
     use filament_contract_model::{
         CheckedNodeKind as Kind, CheckedPackageRefusalCause as Cause,

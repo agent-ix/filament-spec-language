@@ -1223,7 +1223,7 @@ pub fn package_selection(name: String, digest: [u8; 32]) -> PackageSelection {
     PackageSelection {
         format: NATIVE_LINKED_PACKAGE_FORMAT.to_owned(),
         identity: Identity::new(name),
-        revision: Identity::new("filament.checked-package/v2"),
+        revision: Identity::new("filament.checked-package/v3"),
         digest: Digest::new(digest),
     }
 }
@@ -1513,7 +1513,7 @@ mod tests {
         assert_eq!(request.package.identity.as_str(), "package-x");
         assert_eq!(
             request.package.revision.as_str(),
-            "filament.checked-package/v2"
+            "filament.checked-package/v3"
         );
         assert_eq!(request.package.digest.as_bytes(), &[7; 32]);
         assert_eq!(request.required_relationships.len(), 1);

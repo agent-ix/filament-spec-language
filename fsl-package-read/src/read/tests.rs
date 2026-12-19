@@ -1,20 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Behavioral tests for the I2 `filament.checked-package/v2` byte reader
+//! Behavioral tests for the I2 `filament.checked-package/v3` byte reader
 //! (ADR-011 §4, FSpec FR-322). Test bytes are built inline, following
 //! `tests/library_resolution.rs`'s own approach: no FSpec fixtures are
 //! vendored into this repo. Fixtures build a complete, minimal
-//! `filament.checked-package/v2` wire (one semantic-graph node, one locked
+//! `filament.checked-package/v3` wire (one semantic-graph node, one locked
 //! source, an edition and a diagnostics catalog) because IR's v2 reader
 //! validates the whole I04 contract unconditionally.
 
 use filament_contract_model::{
     CheckedArtifactRef, CheckedExtensionDefinition, CheckedPackageEvidence,
-    CheckedPackageRefusalCause, CheckedPackageRefusalCode, CHECKED_PACKAGE_V2,
+    CheckedPackageRefusalCause, CheckedPackageRefusalCode, CHECKED_PACKAGE,
 };
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
-use super::{fixture_artifact_identity, read_checked_package_v2, read_v2, Read, V2ReadRefusal};
+use super::{fixture_artifact_identity, read_checked_package_fixture, read_v2, Read, V2ReadRefusal};
 use crate::V2ReadLimits;
 use std::collections::BTreeMap;
 
@@ -132,11 +132,12 @@ fn jcs(value: &Value) -> Vec<u8> {
     serde_json::to_vec(&wire).unwrap()
 }
 
-/// A structurally valid `filament.checked-package/v2` envelope with one graph node.
+/// A structurally valid `filament.checked-package/v3` envelope with one graph node.
 fn valid_envelope(lock: &Value) -> Value {
     json!({
+        "accounting_identity": filament_contract_model::ACCOUNTING_IDENTITY,
         "capability_report": [],
-        "contract_version": CHECKED_PACKAGE_V2,
+        "contract_version": CHECKED_PACKAGE,
         "diagnostics": diagnostics(),
         "lock": lock,
         "name": "pkg",
@@ -416,7 +417,7 @@ fn refuses_duplicate_top_level_member() {
     let bytes = jcs(&valid_envelope(&lock));
     let mutated = inject_top_level_member(
         &bytes,
-        &format!("\"contract_version\":\"{CHECKED_PACKAGE_V2}\","),
+        &format!("\"contract_version\":\"{CHECKED_PACKAGE}\","),
     );
     // IR's own duplicate-member path is `serde_json`'s error text (the
     // member name plus its line/column), not a bare member name, so only
@@ -721,7 +722,7 @@ fn a_100000_node_v2_read_clones_compares_formats_and_drops_on_a_small_stack() {
     std::thread::Builder::new()
         .stack_size(512 * 1024)
         .spawn(move || {
-            let read = read_checked_package_v2(
+            let read = read_checked_package_fixture(
                 &bytes,
                 identity("pkg"),
                 limits,
@@ -1095,7 +1096,7 @@ fn supply_fspec_dependency_packages(evidence: &mut CheckedPackageEvidence, envel
         // domain packages of its selected models included.
         let library_fixture = published_fixture(path);
         let inner = fixture_evidence(Some(&library_fixture), &library, &library, &[]);
-        let admitted = read_checked_package_v2(
+        let admitted = read_checked_package_fixture(
             &fixture_wire_bytes(&library),
             identity(identity_text),
             V2ReadLimits::fixture(),
@@ -1259,9 +1260,9 @@ fn selected_domain_document(fixture: &str) -> Option<(String, Vec<u8>)> {
 pub(super) fn admitted_fixture(
     fixture: &str,
     envelope: &Value,
-) -> std::sync::Arc<filament_contract_model::CheckedPackageV2> {
+) -> std::sync::Arc<filament_contract_model::CheckedPackage> {
     let evidence = fixture_evidence(Some(fixture), envelope, envelope, &[]);
-    let read = read_checked_package_v2(
+    let read = read_checked_package_fixture(
         &fixture_wire_bytes(envelope),
         identity(envelope["name"].as_str().unwrap_or("pkg")),
         V2ReadLimits::fixture(),
@@ -1319,10 +1320,10 @@ pub(crate) fn admitted_fixture_graph(fixture: &str, patch: Option<&Value>) -> Fi
         .unwrap_or_else(|refusal| panic!("{fixture} is admitted: {refusal:?}"))
 }
 
-/// ADR-013 C-14 over FSpec's published positive `filament.checked-package/v2`
+/// ADR-013 C-14 over FSpec's published positive `filament.checked-package/v3`
 /// fixtures, read at run time from
 /// `the FSpec checkout/proposals/checked-package-v2/fixtures/positive-*.json`: FSL's
-/// whole I2 read (`read_checked_package_v2`) admits each fixture, and every
+/// whole I2 read (`read_checked_package_fixture`) admits each fixture, and every
 /// one of its `source_map` entries looks up in the verified read's package
 /// source map, by its occurrence key, to exactly its wire regions, while
 /// each node's occurrences number exactly its entries.
@@ -1428,8 +1429,8 @@ fn fspec_union_value_application_keys_are_admitted_by_i2() {
     }
 }
 
-/// FSL's whole I2 read (`read_checked_package_v2`) admits every
-/// published positive `filament.checked-package/v2` fixture under its name.
+/// FSL's whole I2 read (`read_checked_package_fixture`) admits every
+/// published positive `filament.checked-package/v3` fixture under its name.
 /// Graph order is independent of structural node identity. Each published
 /// structural mutation of `positive-all-families.json` still refuses with
 /// its expected cause.
@@ -1439,7 +1440,7 @@ fn fspec_union_value_application_keys_are_admitted_by_i2() {
 #[trace("TC-253", "FR-087-AC-3", "TC-1111", "NFR-015-AC-6")]
 #[test]
 fn conformance_i2_read_over_fspec_checked_package_v2_fixtures() {
-    let (_fspec, directory, paths) = fspec_v2_fixtures();
+    let (_fspec, _directory, paths) = fspec_v2_fixtures();
     let mut unsorted = 0_usize;
     for path in &paths {
         let envelope = read_fixture(path);
@@ -1465,7 +1466,12 @@ fn conformance_i2_read_over_fspec_checked_package_v2_fixtures() {
         "conformance: {} positive fixtures through FSL's full I2 read ({unsorted} in non-ascending node order)",
         paths.len()
     );
+}
 
+#[trace("TC-253", "FR-096-AC-29", "FR-096-AC-31", "FR-096-AC-32", "FSpec-FR-322-AC-684")]
+#[test]
+fn conformance_i2_refuses_fspec_checked_package_adverse_mutations() {
+    let (_fspec, directory, _) = fspec_v2_fixtures();
     let adverse = read_fixture(&directory.join("adverse.json"));
     let base = read_fixture(&directory.join("positive-all-families.json"));
     let mutations = adverse["structural_mutations"].as_array().unwrap();
@@ -1477,12 +1483,23 @@ fn conformance_i2_read_over_fspec_checked_package_v2_fixtures() {
             "refused:invalid_semantic_graph" => CheckedPackageRefusalCode::InvalidSemanticGraph,
             "refused:invalid_package" => CheckedPackageRefusalCode::InvalidPackage,
             "refused:malformed_wire" => CheckedPackageRefusalCode::MalformedWire,
+            "refused:unknown_member" => CheckedPackageRefusalCode::UnknownMember,
             other => panic!("{id}: unmapped adverse outcome {other}"),
         };
         let mut candidate = base.clone();
-        *candidate
-            .pointer_mut(mutation["pointer"].as_str().unwrap())
-            .unwrap_or_else(|| panic!("{id}: pointer exists")) = mutation["replacement"].clone();
+        let patch = match mutation.get("patch") {
+            Some(patch) => patch.clone(),
+            None => {
+                let pointer = mutation["pointer"].as_str().unwrap();
+                assert!(candidate.pointer(pointer).is_some(), "{id}: pointer exists");
+                if mutation["remove"] == true {
+                    json!([{"op":"remove", "path":pointer}])
+                } else {
+                    json!([{"op":"replace", "path":pointer, "value":mutation["replacement"]}])
+                }
+            }
+        };
+        apply_json_patch(&mut candidate, &patch);
         let (_, outcome) = read_fixture_wire(ALL_FAMILIES, &candidate);
         // FR-096: an unknown contract version is `unknown_wire`, located at
         // `/contract_version`; every other IR refusal keeps IR's code.
@@ -1500,12 +1517,83 @@ fn conformance_i2_read_over_fspec_checked_package_v2_fixtures() {
             refused_as_expected,
             "{id}: expected a refusal as {expected:?}, got {outcome:?}"
         );
+        let accounting_at = match id {
+            "missing-accounting-identity" | "foreign-accounting-identity" => {
+                Some("/accounting_identity".to_owned())
+            }
+            "former-root-accounting-policy-member" => Some("/accounting_policy".to_owned()),
+            "execution-accounting-lock-row" => Some(format!(
+                "/lock/profile_selections/{}/role",
+                base["lock"]["profile_selections"].as_array().unwrap().len()
+            )),
+            _ if mutation.get("patch").is_some() => mutation["pointer"].as_str().map(str::to_owned),
+            _ => None,
+        };
+        if let Some(expected_at) = accounting_at {
+            let Read::Refused(refusal) = &outcome else {
+                panic!("{id}: accounting mutation must refuse");
+            };
+            let Some(Locus::Artifact { pointer, .. }) = refusal.locus() else {
+                panic!("{id}: missing artifact locus");
+            };
+            assert_eq!(pointer.as_str(), expected_at, "{id}");
+        }
     }
     println!(
         "conformance: {} adverse mutations refused with their expected causes",
         mutations.len()
     );
     unknown_temporal_profile_is_unknown_profile(&base);
+}
+
+/// The abstraction relation in P2 includes both its model and parameter-type
+/// operands. Use the matching document-held source-map key in this focused
+/// control; the published fixture is also read unchanged by the corpus test.
+#[trace("FSpec-FR-322-AC-278", "FSpec-FR-322-AC-279")]
+#[test]
+fn conformance_p2_abstraction_relation_operand_slots() {
+    let (_fspec, directory, _) = fspec_v2_fixtures();
+    let fixture = "fixtures/positive-clause-operations.json";
+    let mut package = read_fixture(&directory.join("positive-clause-operations.json"));
+    assert_eq!(package["semantic_graph"]["operand_rows"][19], json!([10, 6]));
+    assert_eq!(
+        package["semantic_graph"]["nodes"][19]["node_id"]["path"][3],
+        json!({"operand":1})
+    );
+    let graph = WireGraph::of_package_value(&package).expect("valid graph operand rows");
+    let id: filament_contract_model::CheckedNodeId =
+        serde_json::from_value(package["semantic_graph"]["nodes"][19]["node_id"].clone()).unwrap();
+    assert_eq!(graph.key_in_row(19, &id).unwrap(), graph.keys()[19]);
+    package["source_map"][17]["node_id"]["path"] =
+        json!(["correspondence", "abstraction_relation", {"node":10}, {"node":6}]);
+    assert_eq!(
+        graph.key_of_value(&package["source_map"][17]["node_id"]).unwrap(),
+        graph.keys()[19]
+    );
+    let (_, valid) = read_fixture_wire(fixture, &package);
+    assert!(matches!(valid, Read::Verified { .. }), "valid operands: {valid:?}");
+
+    let path = "/semantic_graph/nodes/19/node_id/path/3";
+    for (operand, expected_at) in [
+        (json!("1"), "/semantic_graph/nodes/19/node_id/path"),
+        (json!(2), "/semantic_graph/nodes/19/node_id/path/3/operand"),
+    ] {
+        let mut invalid = package.clone();
+        *invalid.pointer_mut(path).unwrap() = json!({"operand": operand});
+        assert!(WireGraph::of_package_value(&invalid).is_err());
+        let (_, outcome) = read_fixture_wire(fixture, &invalid);
+        let Read::Refused(V2ReadRefusal::Envelope { refusal, .. }) = outcome else {
+            panic!("invalid operand {operand}: {outcome:?}");
+        };
+        assert_eq!(refusal.code, CheckedPackageRefusalCode::MalformedWire);
+        let actual = locus_pointer(&refusal).expect("invalid operand has an artifact locus");
+        if operand == json!(2) {
+            assert_eq!(refusal.cause, None);
+            assert_eq!(actual, expected_at);
+        } else {
+            assert!(actual.starts_with(expected_at), "{actual} within {expected_at}");
+        }
+    }
 }
 
 /// FR-447-AC-13 (FSpec FR-481): FSL's I2 read admits `positive-all-families.json`

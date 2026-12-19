@@ -1746,7 +1746,7 @@ struct CompiledClauseProgram {
     checked: fsl_replay_spine::spine::CheckedUnit,
     emitted: fsl_replay_spine::spine::EmittedUnit,
     sources: Vec<Source>,
-    temporal_package: Option<Box<filament_contract_model::CheckedPackageV2>>,
+    temporal_package: Option<Box<filament_contract_model::CheckedPackage>>,
     temporal_selections: std::sync::Arc<[fsl_package_base::TemporalClockSelection]>,
 }
 

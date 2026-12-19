@@ -26,7 +26,7 @@ fn assert_policy(error: ProbabilityReadFailure, claim: &OccurrenceKey, keys: &Wi
     assert_eq!(keys.key(node).unwrap(), *claim.node());
 }
 
-fn emitted(claims: &[&str], clocks: bool) -> (Arc<CheckedPackageV2>, Emission) {
+fn emitted(claims: &[&str], clocks: bool) -> (Arc<IrCheckedPackage>, Emission) {
     let (document, unit) = timed_claims_source_in("time Config dense unit ms;", claims);
     emitted_models(&unit, &[clock_document(&document, clocks)])
 }
@@ -124,7 +124,7 @@ fn clock_document(document: &[u8], clocks: bool) -> Vec<u8> {
     wire_bytes(&document).unwrap()
 }
 
-fn emitted_models(unit: &[u8], documents: &[Vec<u8>]) -> (Arc<CheckedPackageV2>, Emission) {
+fn emitted_models(unit: &[u8], documents: &[Vec<u8>]) -> (Arc<IrCheckedPackage>, Emission) {
     let packages = fsl_model_intake::package_input(documents.iter().map(Vec::as_slice)).unwrap();
     let package = check_linked_prepared(assemble_with_models(unit, &packages).unwrap())
         .unwrap_or_else(|refusals| panic!("the timed claims check: {refusals:?}"));
@@ -138,7 +138,7 @@ fn emitted_models(unit: &[u8], documents: &[Vec<u8>]) -> (Arc<CheckedPackageV2>,
     (admitted_of(read_with(&emission, &evidence)).0, emission)
 }
 
-fn two_models() -> (Arc<CheckedPackageV2>, Emission, Vec<Vec<u8>>) {
+fn two_models() -> (Arc<IrCheckedPackage>, Emission, Vec<Vec<u8>>) {
     let first = clock_document(
         &crate::emit::tests::timed_source::package_units_document(),
         true,
@@ -374,7 +374,7 @@ fn clock_policy_keeps_the_strict_foreign_place_refusal() {
 }
 
 fn prepared<R>(
-    admitted: &CheckedPackageV2,
+    admitted: &IrCheckedPackage,
     emission: &Emission,
     check: impl FnOnce(
         &crate::BarePackage<'_>,

@@ -5,7 +5,7 @@
 
 use filament_contract_model::{
     CheckedBindingNameKind, CheckedLiteralValue, CheckedNodeId, CheckedNodeKind,
-    CheckedOccurrenceRole, CheckedOperationInterval, CheckedPackageV2, CheckedTerm, ProtocolForm,
+    CheckedOccurrenceRole, CheckedOperationInterval, CheckedPackage as IrCheckedPackage, CheckedTerm, ProtocolForm,
     ValueForm,
 };
 use fsl_command::checked_handoff::{evidence, write, Corpus};
@@ -20,7 +20,7 @@ use super::checked_handoff::{admitted, request, tree, KINDS};
 
 /// The package of `kind` and its selection sidecar, as the handoff writer
 /// wrote them and the reader admits them.
-pub(super) fn recipe_package(kind: &str) -> (Box<CheckedPackageV2>, Value) {
+pub(super) fn recipe_package(kind: &str) -> (Box<IrCheckedPackage>, Value) {
     let holder = tempfile::tempdir().expect("temporary directory");
     let out = holder.path().join("handoff");
     write(&request(kind, Corpus::None), &out).expect("the handoff is written");
@@ -42,7 +42,7 @@ fn id_of(value: &Value) -> CheckedNodeId {
 
 /// The protocol clauses whose `requirements` aggregate references `clause`,
 /// read from the protocol clause terms.
-fn requiring(package: &CheckedPackageV2, clause: &CheckedNodeId) -> Vec<CheckedNodeId> {
+fn requiring(package: &IrCheckedPackage, clause: &CheckedNodeId) -> Vec<CheckedNodeId> {
     package
         .resolved_graph()
         .nodes
@@ -193,7 +193,7 @@ fn every_clause_of_each_recipe_package_reads_its_node_facts() {
 }
 
 /// The `value`/`parameter` node named `name` in `package`, read from its term.
-fn parameter_named(package: &CheckedPackageV2, name: &str) -> CheckedNodeId {
+fn parameter_named(package: &IrCheckedPackage, name: &str) -> CheckedNodeId {
     let found: Vec<_> = package
         .resolved_graph()
         .nodes

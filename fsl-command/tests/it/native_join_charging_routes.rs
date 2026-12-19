@@ -251,7 +251,7 @@ struct ObserveSupply<'a> {
 impl fsl_package::EvaluationWitnessSupplier for ObserveSupply<'_> {
     fn supply(
         &self,
-        admitted: &filament_contract_model::CheckedPackageV2,
+        admitted: &filament_contract_model::CheckedPackage,
         budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<fsl_package::EvaluationWitnesses, fsl_package::WitnessSupplyFailure> {
         let supplied = self.source.supply(admitted, budget)?;

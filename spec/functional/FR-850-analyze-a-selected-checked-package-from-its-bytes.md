@@ -35,7 +35,7 @@ relationships:
 ## Description
 
 A `native-analyze/1` request MAY select an existing
-`filament.checked-package/v2` artifact through its `package` member instead
+`filament.checked-package/v3` artifact through its `package` member instead
 of a `program` source (FSpec FR-520). The selection names the FR-517 handoff
 directory that holds the package. When it does, FSL SHALL admit the
 directory's `checked-package.json` with the strict checked-package reader,
@@ -63,7 +63,7 @@ A caller who already holds a checked package, such as a lane that receives a
 handoff directory or a CI step that compiled once and analyzes many times,
 has the package and may not have the source. Recompiling a provisioned
 source and comparing bytes would make the source mandatory, and would make
-the package selection a second spelling of the program selection. The root v2
+the package selection a second spelling of the program selection. The root v3
 package carries its own analysis facts: the package identity,
 the formula graph, the total source map, each named declaration's
 `declaration.qualified_name`, the `temporal_clause_names` rows, the profile
@@ -329,7 +329,7 @@ serves the complete write, not one fresh budget per dependency.
   `stage_limit_exceeded`, naming its setting `i2.work_units` or
   `i2.native_join_storage` (FR-531 "The native join budget"), exit 20,
   before any engine runs.
-- Bytes that are not JSON, are not a `filament.checked-package/v2` document,
+- Bytes that are not JSON, are not a `filament.checked-package/v3` document,
   or that the reader refuses (a foreign `format`, an unknown member, a broken
   graph or source-map invariant) SHALL refuse the whole request at the
   request stage with category refusal, code `invalid_package`, the reader's
@@ -553,7 +553,7 @@ a duplicate root charge without moving an existing decode phase.
 
 - FR-620 owns the request document and its other members; this requirement
   states its `package` selection.
-- FR-027 owns the strict checked-package reader; FSpec FR-322 owns the v2
+- FR-027 owns the strict checked-package reader; FSpec FR-322 owns the v3
   package and its rows.
 - FR-281 owns analysis, negotiation, settlement and replay over the built
   package.

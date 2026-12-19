@@ -34,7 +34,7 @@ relationships:
 
 ## Description
 
-A `native-run/1` request MAY select an existing `filament.checked-package/v2`
+A `native-run/1` request MAY select an existing `filament.checked-package/v3`
 artifact through its `package` member in place of a `program`. FSL SHALL
 then admit the package with the strict checked-package reader, take every
 selection a source run reads from its header and bindings from the
@@ -62,7 +62,7 @@ request member that would restate one of them (a `program`, `libraries`,
 ## Inputs
 
 - `package`: exactly one of `{"file": P}` or `{"file": P, "equality": E}`,
-  `P` the path of a checked-package v2 file (FR-945) and `E` the path of
+  `P` the path of a checked-package v3 file (FR-945) and `E` the path of
   that package's equality witness file (an FR-531 equality file, the
   `equality.json` an FR-517 handoff writes), or `{"directory": D}`, the
   path of an FR-517 handoff directory holding `checked-package.json`,
@@ -286,7 +286,7 @@ none falls back to source:
 | `equality` beside `directory`, or not a string | `invalid-request` | names `package.equality`; refused before any selected file is opened |
 | `ReadEqualityRows::read` refuses the `equality` file (`Malformed`, `Format` or `Unjoined`) | `invalid_package`, cause `refused-file`, retaining the `EqualityFileRefusal` variant and its first row (FR-850) | names `package.equality` and the path |
 | no `equality` on the file form over a package that holds an equality application | `invalid_package`, cause `missing-file` (FR-850) | `/request/package/equality` |
-| `contract_version` is not `filament.checked-package/v2` | `unknown_wire`/`unsupported-wire`, `actual` the version read, `expected` `filament.checked-package/v2` | `/request/package/contract_version` |
+| `contract_version` is not `filament.checked-package/v3` | `unknown_wire`/`unsupported-wire`, `actual` the version read, `expected` `filament.checked-package/v3` | `/request/package/contract_version` |
 | the strict reader refuses the bytes | `invalid_package` with the reader's cause | the reader's pointer, under `/request/package` |
 | the `lock` edition is not `1-draft` | `unknown_edition` (stage `profile`) | names the package and the edition |
 | a recorded model selection has no matching `models` entry | `missing_import`/`missing-selection` | `/request/models`, naming the identity |

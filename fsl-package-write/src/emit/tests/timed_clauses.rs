@@ -318,10 +318,10 @@ fn guards_resets_and_invariants_emit_clause_nodes() {
     assert_declared_order(&graph);
 }
 
-#[trace("FR-093-CON-2", "FR-230-AC-50", "FR-230-AC-54")]
+#[trace("FR-093-CON-2", "FR-230-AC-50", "FR-230-AC-54", "FR-096-AC-33")]
 #[test]
 fn timed_clauses_preserve_checked_owner_bytes() {
-    mod old {
+    mod fixture {
         include!("checked_owner_bytes/timed_clauses.rs");
     }
     let (_, graph) = checked(
@@ -333,7 +333,7 @@ fn timed_clauses_preserve_checked_owner_bytes() {
          urgent Always when { true };\n",
     );
     let package = CheckedPackage::link(graph.expect("the timed clauses check"));
-    super::emission::assert_checked_owner_bytes(&package, old::BYTES);
+    super::emission::assert_checked_owner_bytes(&package, fixture::BYTES);
 }
 
 /// FSpec FR-322 "Clause nodes": the comparison `eq` is a guard's, and a
@@ -2027,7 +2027,7 @@ fn read_presence_package(
     document: &[u8],
     bytes: &[u8],
     wire: &Value,
-) -> Result<Arc<filament_contract_model::CheckedPackageV2>, String> {
+) -> Result<Arc<filament_contract_model::CheckedPackage>, String> {
     let mut evidence = CheckedPackageEvidence::new();
     for feature in wire["lock"]["required_features"]
         .as_array()

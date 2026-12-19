@@ -6,7 +6,7 @@
 
 use std::collections::BTreeMap;
 
-use filament_contract_model::CheckedPackageV2;
+use filament_contract_model::CheckedPackage as IrCheckedPackage;
 use filament_exact::NodeKey;
 use fsl_command::checked_handoff::{evidence, write, CheckedHandoffRequest, Corpus};
 use fsl_package::{
@@ -24,12 +24,12 @@ pub(super) use helpers::{fixture_request, handoff, tree};
 #[path = "../../fsl-semantics/tests/support/tc1070.rs"]
 pub(super) mod tc1070;
 
-fn read(request: &CheckedHandoffRequest, bytes: &[u8]) -> Box<CheckedPackageV2> {
+fn read(request: &CheckedHandoffRequest, bytes: &[u8]) -> Box<IrCheckedPackage> {
     admitted(bytes, &evidence(request).expect("evidence"))
 }
 
 /// The key of the protocol node `first ... last` declares.
-fn node_key(package: &CheckedPackageV2, first: &str, last: &str) -> NodeKey {
+fn node_key(package: &IrCheckedPackage, first: &str, last: &str) -> NodeKey {
     let ids = fsl_package::wire_id::WireGraph::new(
         package
             .resolved_graph()
@@ -54,7 +54,7 @@ fn node_key(package: &CheckedPackageV2, first: &str, last: &str) -> NodeKey {
 }
 
 fn select(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     identities: &ReadIdentityRows,
     equality: Option<&ReadEqualityRows>,
     node: NodeKey,
@@ -276,7 +276,7 @@ fn edited(
     request: &CheckedHandoffRequest,
     files: &BTreeMap<String, Vec<u8>>,
     edit: impl FnOnce(&mut Vec<Value>),
-) -> Box<CheckedPackageV2> {
+) -> Box<IrCheckedPackage> {
     let mut wire: Value = serde_json::from_slice(&files["checked-package.json"]).expect("package");
     let rows = wire["checked_term_data"]["protocol_locations"]
         .as_array_mut()
@@ -292,7 +292,7 @@ fn origin_name(row: &Value) -> &str {
 }
 
 /// The origins of `Decide`'s decision family, in the order of their names.
-fn decision_origins(package: &CheckedPackageV2) -> Vec<String> {
+fn decision_origins(package: &IrCheckedPackage) -> Vec<String> {
     let mut names: Vec<String> =
         package
             .checked_term_data()
@@ -312,7 +312,7 @@ fn decision_origins(package: &CheckedPackageV2) -> Vec<String> {
 }
 
 fn decide_origin(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     files: &BTreeMap<String, Vec<u8>>,
     member: &str,
     index: usize,
@@ -334,7 +334,7 @@ const CASE: &str = "protocol Pipeline run Main Decide case ";
 /// `control`, which is where a missing `protocol_locations` row under the
 /// slot's origin is found (FR-533-AC-14); `None` when it projects.
 fn projection_refusal(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     files: &BTreeMap<String, Vec<u8>>,
     control: &str,
     member: &str,

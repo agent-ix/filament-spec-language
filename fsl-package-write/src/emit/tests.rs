@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Behavioural tests of the S4 v2 emission arm (TC-416, FR-093; FR-065-AC-2
 //! through FSL's full I2 read). Every emitted package is read back through
-//! `read_checked_package_v2`, which runs IR's v2 reader, and the checks
+//! `read_checked_package_fixture`, which runs IR's v2 reader, and the checks
 //! below are made on the bytes it admitted.
 
 use filament_checked::model::domain_package::OperationEffect;
@@ -113,6 +113,7 @@ use crate::read::{read_v2, Read};
 use crate::V2ReadLimits;
 
 mod abstraction;
+mod accounting_identity;
 use emission::{
     emit_checked, emit_checked_with_limits, emit_checked_with_typed_graph, emit_package,
     protocol_results,
@@ -143,6 +144,7 @@ mod guarantee;
 mod hybrid;
 mod hyper_clause;
 mod identity_budget;
+mod imported_operation_clauses;
 mod index_identity;
 mod inventory_ceilings;
 mod large_cycle;
@@ -180,7 +182,6 @@ mod protocol_terminal;
 mod protocol_view;
 mod reachability;
 mod receiver_frames;
-mod imported_operation_clauses;
 mod reference_sets;
 mod refinement_rows;
 mod refused_package;
@@ -453,12 +454,12 @@ pub(super) fn raw_wire(emission: &Emission) -> Value {
 /// each node-held operand resolved to its document index: the nodes the bytes
 /// were encoded from (an emission does not retain them).
 pub(crate) fn typed_nodes(emission: &Emission) -> Vec<CheckedSemanticNodeV2> {
-    match filament_contract_model::CheckedPackageV2::read(
+    match filament_contract_model::CheckedPackage::read(
         emission.package().bytes(),
         filament_contract_model::CheckedPackageReadLimits::bounded(),
         emission.evidence(),
     ) {
-        filament_contract_model::CheckedPackageV2ReadResult::Admitted(package) => {
+        filament_contract_model::CheckedPackageReadResult::Admitted(package) => {
             package.resolved_graph().nodes.clone()
         }
         other => panic!("IR admits the emitted package: {other:?}"),
@@ -1121,7 +1122,7 @@ fn a_function_identity_survives_emission_and_the_i2_read() {
 /// `{agent-ix, filament.native.diagnostics/v1}` and no other member; each
 /// source row and each source-map region keep the caller's source reference;
 /// and IR's reader admits the package.
-#[trace("TC-416", "FR-093-AC-7", "FR-093-AC-17", "FR-093-AC-20")]
+#[trace("TC-416", "FR-093-AC-7", "FR-093-AC-17", "FR-093-AC-20", "FR-096-AC-33")]
 #[test]
 fn the_lock_selects_the_catalog_definitions() {
     let emission = emit(&package(vec![t()]));
@@ -1141,7 +1142,11 @@ fn the_lock_selects_the_catalog_definitions() {
         .map(|role| row(*role))
         .collect();
     assert_eq!(wire["lock"]["definition_selections"], json!(expected));
-    assert_eq!(wire["lock"]["profile_selections"], json!([]));
+    assert!(!wire["lock"].to_string().contains("filament.value.accounting/"));
+    assert_eq!(
+        wire["lock"]["profile_selections"],
+        json!([])
+    );
     assert_eq!(wire["lock"]["dependency_selections"], json!([]));
     let source = json!({
         "authority": "a",
@@ -2242,9 +2247,9 @@ fn emit_checked_never_returns_incomplete_across_the_fixture_set() {
             Err(EmitRefusal::UnresolvedClaimReward { .. }) => {
                 panic!("emission emits every recorded reward a claim reads")
             }
-            Err(EmitRefusal::TimedModelWriterInvariant(_) | EmitRefusal::DuplicateTimedRoot { .. }) => {
-                Seen::TimedModelWriterInvariant
-            }
+            Err(
+                EmitRefusal::TimedModelWriterInvariant(_) | EmitRefusal::DuplicateTimedRoot { .. },
+            ) => Seen::TimedModelWriterInvariant,
             Err(EmitRefusal::MonitorPlanInvariant(_)) => Seen::MonitorPlanInvariant,
             Err(EmitRefusal::RequirementRowCarry(_)) => {
                 panic!(
@@ -2606,7 +2611,7 @@ fn call_identity_and_location(
 }
 
 /// FR-065-AC-3: the call's own source occurrence resolves to the
-/// same byte span through a real `filament.checked-package/v2` emit/decode
+/// same byte span through a real `filament.checked-package/v3` emit/decode
 /// round trip -- a leg `fsl-eval`'s own minimal `filament.checked-function-
 /// package/v2` encoding (deleted with fsl-eval's second v2 producer) never
 /// could exercise, since that encoding carried no source map at all (only a declared function's
@@ -3656,12 +3661,12 @@ fn a_recursion_group_deref_keeps_its_body_location_row() {
             SPINE_MODEL_DOCUMENT,
         )
         .expect("a fresh evidence key");
-    let admitted = match filament_contract_model::read_checked_package(
+    let admitted = match filament_contract_model::CheckedPackage::read(
         emission.package().bytes(),
         V2ReadLimits::fixture().for_ir(),
         &evidence,
     ) {
-        filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(package) => package,
+        filament_contract_model::CheckedPackageReadResult::Admitted(package) => package,
         other => panic!("the strict reader admits the package: {other:?}"),
     };
     let rows = &admitted
@@ -3994,8 +3999,7 @@ fn fresh_dependency_chain_emission_reuses_every_publicly_linked_snapshot() {
                 ceiling(),
             )
             .expect("the fresh dependency emits during linking");
-            let linked = crate::dependency_emission(&package, &identity)
-                .expect("link snapshot");
+            let linked = crate::dependency_emission(&package, &identity).expect("link snapshot");
             let remembered = crate::remembered_emission(&dependency).expect("link emitted it");
             assert_eq!(linked.package().bytes(), remembered.package().bytes());
             assert_eq!(package.dependency_selections().len(), level + 1);
@@ -5214,8 +5218,7 @@ fn a_package_remembers_its_emission_and_link_with_reuses_it() {
     let shared = Arc::new(dependency("test/units"));
     assert!(crate::remembered_emission(&shared).is_none());
     let first = emit_checked(&shared).expect("the dependency emits");
-    let remembered = crate::remembered_emission(&shared)
-        .expect("the emit remembers its emission");
+    let remembered = crate::remembered_emission(&shared).expect("the emit remembers its emission");
     assert_eq!(remembered.package(), first.package());
     let again = emit_checked(&shared).expect("a repeat emit");
     assert_eq!(again.package(), first.package());
@@ -5681,8 +5684,8 @@ fn flow_millisecond_dimension_equivalence_fixture(include_negative_controls: boo
             }
             evidence
         };
-        let filament_contract_model::CheckedPackageV2ReadResult::Refused(refusal) =
-            filament_contract_model::CheckedPackageV2::read(
+        let filament_contract_model::CheckedPackageReadResult::Refused(refusal) =
+            filament_contract_model::CheckedPackage::read(
                 &bytes,
                 filament_contract_model::CheckedPackageReadLimits::bounded(),
                 &evidence,
@@ -5732,8 +5735,8 @@ fn flow_millisecond_dimension_equivalence_fixture(include_negative_controls: boo
             )
             .expect("selected evidence is unique");
     }
-    let filament_contract_model::CheckedPackageV2ReadResult::Refused(refusal) =
-        filament_contract_model::CheckedPackageV2::read(
+    let filament_contract_model::CheckedPackageReadResult::Refused(refusal) =
+        filament_contract_model::CheckedPackage::read(
             &bytes,
             filament_contract_model::CheckedPackageReadLimits::bounded(),
             &evidence,
@@ -5771,8 +5774,8 @@ fn flow_millisecond_dimension_equivalence_fixture(include_negative_controls: boo
             )
             .expect("selected evidence is unique");
     }
-    let filament_contract_model::CheckedPackageV2ReadResult::Refused(refusal) =
-        filament_contract_model::CheckedPackageV2::read(
+    let filament_contract_model::CheckedPackageReadResult::Refused(refusal) =
+        filament_contract_model::CheckedPackage::read(
             &bytes,
             filament_contract_model::CheckedPackageReadLimits::bounded(),
             &evidence,

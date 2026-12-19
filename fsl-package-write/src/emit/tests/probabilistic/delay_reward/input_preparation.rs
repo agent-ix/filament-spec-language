@@ -17,7 +17,7 @@ use std::sync::{
 };
 
 fn read_repeated(
-    admitted: &filament_contract_model::CheckedPackageV2,
+    admitted: &filament_contract_model::CheckedPackage,
     emission: &Emission,
     claim: &OccurrenceKey,
     original: &mut NativeJoinBudget,

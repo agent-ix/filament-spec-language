@@ -6,7 +6,7 @@
 use super::admission_corpus::config_version_unit;
 use super::*;
 use crate::emit::timed_models_of;
-use crate::read::{read_checked_package_v2, TimedModelNodes};
+use crate::read::{read_checked_package_fixture, TimedModelNodes};
 use filament_contract_model::CheckedPackageEvidence;
 use filament_semantic_value::checking::CheckMode;
 
@@ -327,7 +327,7 @@ fn source_and_bare_clock_templates_preserve_optional_indexed_tuple_and_case_path
                 .insert_domain_package_document(identity.clone(), document.to_json_bytes())
                 .expect("the actual selected Model document is supplied once");
         }
-        let admitted = read_checked_package_v2(
+        let admitted = read_checked_package_fixture(
             emission.package().bytes(),
             library(),
             V2ReadLimits::fixture(),
@@ -595,7 +595,7 @@ fn read_back(document: &[u8]) -> Result<Vec<TimedModelNodes>, String> {
     evidence
         .insert_domain_package_document(package_identity(document), document.to_vec())
         .expect("a fresh evidence key");
-    let read = read_checked_package_v2(
+    let read = read_checked_package_fixture(
         emission.package().bytes(),
         library(),
         V2ReadLimits::fixture(),
@@ -780,7 +780,7 @@ fn clock_reference_field_readback(document: Vec<u8>, emission: Emission, wire: &
     evidence
         .insert_domain_package_document(package_identity(&document), document)
         .expect("evidence");
-    let admitted = read_checked_package_v2(
+    let admitted = read_checked_package_fixture(
         emission.package().bytes(),
         library(),
         V2ReadLimits::fixture(),
@@ -1116,7 +1116,7 @@ fn read_back_with(document: &[u8], body: &str) -> Result<Vec<TimedModelNodes>, S
     evidence
         .insert_domain_package_document(package_identity(document), document.to_vec())
         .expect("a fresh evidence key");
-    let read = read_checked_package_v2(
+    let read = read_checked_package_fixture(
         emission.package().bytes(),
         library(),
         V2ReadLimits::fixture(),
@@ -1630,10 +1630,10 @@ fn two_packages_timed_under_one_alias() -> fsl_semantics::check::SourceCheckedGr
     .unwrap_or_else(|refusals| panic!("each unit times its own package: {refusals:?}"))
 }
 
-#[trace("FR-093-CON-2", "FR-480-AC-22")]
+#[trace("FR-093-CON-2", "FR-480-AC-22", "FR-096-AC-33")]
 #[test]
 fn shared_alias_preserves_checked_owner_bytes() {
-    mod old {
+    mod fixture {
         include!("checked_owner_bytes/shared_alias.rs");
     }
     let graph = two_packages_timed_under_one_alias();
@@ -1650,7 +1650,7 @@ fn shared_alias_preserves_checked_owner_bytes() {
             ]
         );
     }
-    super::emission::assert_checked_owner_bytes(&CheckedPackage::link(graph), old::BYTES);
+    super::emission::assert_checked_owner_bytes(&CheckedPackage::link(graph), fixture::BYTES);
 }
 
 #[trace("FSpec-FR-322-AC-21")]
@@ -1666,7 +1666,7 @@ fn the_strict_reader_still_refuses_two_timed_roots_with_the_same_declared_name()
             .insert_domain_package_document(package_identity(&document), document)
             .expect("the distinct selected domain packages");
     }
-    read_checked_package_v2(
+    read_checked_package_fixture(
         emission.package().bytes(),
         library(),
         V2ReadLimits::fixture(),
@@ -1692,12 +1692,12 @@ fn the_strict_reader_still_refuses_two_timed_roots_with_the_same_declared_name()
         &serde_json::to_string(&duplicate).unwrap(),
     );
     let wire: Value = serde_json::from_str(&wire).expect("the replaced references decode");
-    let result = filament_contract_model::read_checked_package(
+    let result = filament_contract_model::CheckedPackage::read(
         &wire_bytes(&wire).expect("canonical duplicate fixture bytes"),
         V2ReadLimits::fixture().for_ir(),
         &evidence,
     );
-    let filament_contract_model::CheckedPackageDispatchResult::Refused(failure) = result else {
+    let filament_contract_model::CheckedPackageReadResult::Refused(failure) = result else {
         panic!("the repeated declaration name remains ambiguous");
     };
     assert_eq!(
@@ -1887,7 +1887,7 @@ fn two_time_declarations_of_equal_content_are_one_source_with_two_occurrences() 
     evidence
         .insert_domain_package_document(package_identity(&document), document.clone())
         .expect("a fresh evidence key");
-    let read = read_checked_package_v2(
+    let read = read_checked_package_fixture(
         emission.package().bytes(),
         library(),
         V2ReadLimits::fixture(),
@@ -2003,7 +2003,7 @@ fn renamed_timed_nodes_are_sorted_again_in_the_dependencies_of_a_holder() {
     evidence
         .insert_domain_package_document(package_identity(&document), document.clone())
         .expect("a fresh evidence key");
-    let admitted = read_checked_package_v2(
+    let admitted = read_checked_package_fixture(
         emission.package().bytes(),
         library(),
         V2ReadLimits::fixture(),

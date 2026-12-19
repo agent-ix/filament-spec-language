@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! FR-519: the protocol read surface of an admitted `filament.checked-package/v2`.
+//! FR-519: the protocol read surface of an admitted `filament.checked-package/v3`.
 //!
 //! The protocol is carried by `protocol` nodes alone (FSpec FR-464 to
 //! FR-466); the causal relation is carried by no node and is derived here from
 //! the control tree and the cross-references by FSpec FR-464 "Derived causal
-//! relation". This module reads the borrowed [`CheckedPackageV2`] Contract IR
+//! relation". This module reads the borrowed [`IrCheckedPackage`] Contract IR
 //! has already admitted; it never reads package bytes and wraps no reader.
 //!
 //! The records FSL's record-to-node map marks Ended (FR-519-AC-9) name nothing here: an
@@ -52,7 +52,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use filament_contract_model::{
     CheckedArtifactRef, CheckedDependencySelection, CheckedNodeId, CheckedNodeKind,
-    CheckedOperationMember, CheckedPackageLockV2, CheckedPackageV2, CheckedProtocolActivationRow,
+    CheckedOperationMember, CheckedPackageLock, CheckedPackage as IrCheckedPackage, CheckedProtocolActivationRow,
     CheckedSelectionRole, CheckedSemanticNodeV2, CheckedSourceMapEntry, CheckedSourceRef,
     CheckedTerm, LiteralKind, ProtocolForm, TemporalBinding,
 };
@@ -330,7 +330,7 @@ pub struct ProtocolExecutionView<'p> {
 /// is absent. Source files are not read.
 #[implements("FR-212-AC-3", "FR-940-AC-74")]
 pub fn compensation_declarations<'p>(
-    package: &'p CheckedPackageV2,
+    package: &'p IrCheckedPackage,
     view: &ProtocolExecutionView<'_>,
 ) -> Result<Vec<&'p CheckedSemanticNodeV2>, ViewRefusal> {
     let mut declarations = Vec::with_capacity(view.protocol.compensations().len());
@@ -451,11 +451,11 @@ impl<'p> ProtocolView<'p> {
 
 struct Index<'p> {
     nodes: BTreeMap<&'p CheckedNodeId, &'p Node>,
-    package: &'p CheckedPackageV2,
+    package: &'p IrCheckedPackage,
 }
 
 impl<'p> Index<'p> {
-    fn new(package: &'p CheckedPackageV2) -> Self {
+    fn new(package: &'p IrCheckedPackage) -> Self {
         Self::with_nodes(package, &package.resolved_graph().nodes)
     }
 
@@ -464,7 +464,7 @@ impl<'p> Index<'p> {
         self.package.node_kind(&node.node_id)
     }
 
-    fn with_nodes(package: &'p CheckedPackageV2, nodes: &'p [Node]) -> Self {
+    fn with_nodes(package: &'p IrCheckedPackage, nodes: &'p [Node]) -> Self {
         Self {
             nodes: nodes.iter().map(|node| (&node.node_id, node)).collect(),
             package,
@@ -713,7 +713,7 @@ fn children(node: &Node) -> Result<Vec<&CheckedNodeId>, ViewRefusal> {
 /// one.
 #[implements("FR-226-AC-9")]
 pub fn protocol_view<'p>(
-    package: &'p CheckedPackageV2,
+    package: &'p IrCheckedPackage,
     protocol: &CheckedNodeId,
 ) -> Result<ProtocolView<'p>, ViewRefusal> {
     let index = Index::new(package);
@@ -756,7 +756,7 @@ pub fn protocol_view<'p>(
 
 /// The package-native execution structure of `protocol`, derived from its
 /// admitted protocol nodes and relations. This accessor is deliberately over
-/// `CheckedPackageV2`: callers do not need, and cannot accidentally supply, a
+/// `IrCheckedPackage`: callers do not need, and cannot accidentally supply, a
 /// source `CheckedProtocol`.
 ///
 /// # Errors
@@ -764,7 +764,7 @@ pub fn protocol_view<'p>(
 /// [`ViewRefusal`] as [`protocol_view`] or [`control_body`].
 #[implements("FR-1048-AC-2", "FR-1048-AC-4", "FR-1048-AC-8")]
 pub fn protocol_execution_view<'p>(
-    package: &'p CheckedPackageV2,
+    package: &'p IrCheckedPackage,
     protocol: &CheckedNodeId,
 ) -> Result<ProtocolExecutionView<'p>, ViewRefusal> {
     let view = protocol_view(package, protocol)?;
@@ -874,7 +874,7 @@ pub fn protocol_execution_view<'p>(
 /// or checked source representation participate in this projection.
 #[implements("FR-1048-AC-4")]
 fn declaration_ordinals(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     view: &ProtocolView<'_>,
     nodes: &BTreeMap<&CheckedNodeId, &Node>,
 ) -> Result<BTreeMap<CheckedNodeId, ProtocolNodeId>, ViewRefusal> {
@@ -941,7 +941,7 @@ fn declaration_ordinals(
 #[implements("FR-1048-AC-2", "FR-1048-AC-4", "FR-1048-AC-8")]
 #[implements("FR-226-AC-13")]
 pub(crate) fn control_site_path(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     protocol: &str,
     control: &CheckedNodeId,
 ) -> Result<Vec<String>, ViewRefusal> {
@@ -954,7 +954,7 @@ pub(crate) fn control_site_path(
 #[ix_trace_rs::string_edge]
 #[implements("FR-1048-AC-2", "FR-1048-AC-4", "FR-1048-AC-8")]
 fn control_site_paths(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     protocol: &str,
     locus: &CheckedNodeId,
 ) -> Result<BTreeMap<CheckedNodeId, Vec<String>>, ViewRefusal> {
@@ -970,7 +970,7 @@ fn control_site_paths(
 /// The original control ancestry under the actual preparation owner.
 #[implements("FR-226-AC-13")]
 pub(crate) fn control_site_path_with(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     protocol: &str,
     control: &CheckedNodeId,
     caller: &dyn crate::reader_protocol_projection::ReaderProvision,
@@ -1034,7 +1034,7 @@ fn optional_text<'n>(node: &'n Node, name: &'static str) -> Result<Option<&'n st
 /// when the group lacks it, [`ViewRefusal::MalformedMember`] naming
 /// `attempts.maximum` when it is not an integer or is zero.
 pub fn attempts_maximum(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     compensation: &CheckedNodeId,
 ) -> Result<u64, ViewRefusal> {
     attempts_over(package, &package.resolved_graph().nodes, compensation)
@@ -1042,7 +1042,7 @@ pub fn attempts_maximum(
 
 /// [`attempts_maximum`] over the graph nodes themselves.
 fn attempts_over_impl(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     nodes: &[CheckedSemanticNodeV2],
     compensation: &CheckedNodeId,
 ) -> Result<u64, ViewRefusal> {
@@ -1067,7 +1067,7 @@ fn attempts_over_impl(
 
 #[cfg(not(feature = "test-support"))]
 pub(crate) fn attempts_over(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     nodes: &[CheckedSemanticNodeV2],
     compensation: &CheckedNodeId,
 ) -> Result<u64, ViewRefusal> {
@@ -1077,7 +1077,7 @@ pub(crate) fn attempts_over(
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub fn attempts_over(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     nodes: &[CheckedSemanticNodeV2],
     compensation: &CheckedNodeId,
 ) -> Result<u64, ViewRefusal> {
@@ -1092,7 +1092,7 @@ pub fn attempts_over(
 ///
 /// As [`protocol_view`].
 pub fn causal_relation(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     protocol: &CheckedNodeId,
 ) -> Result<CausalRelation, ViewRefusal> {
     relation_over(package, &package.resolved_graph().nodes, protocol)
@@ -1100,7 +1100,7 @@ pub fn causal_relation(
 
 /// [`causal_relation`] over the graph nodes themselves.
 fn relation_over_impl(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     nodes: &[CheckedSemanticNodeV2],
     protocol: &CheckedNodeId,
 ) -> Result<CausalRelation, ViewRefusal> {
@@ -1121,7 +1121,7 @@ fn relation_over_impl(
 
 #[cfg(not(feature = "test-support"))]
 pub(crate) fn relation_over(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     nodes: &[CheckedSemanticNodeV2],
     protocol: &CheckedNodeId,
 ) -> Result<CausalRelation, ViewRefusal> {
@@ -1131,7 +1131,7 @@ pub(crate) fn relation_over(
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub fn relation_over(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     nodes: &[CheckedSemanticNodeV2],
     protocol: &CheckedNodeId,
 ) -> Result<CausalRelation, ViewRefusal> {
@@ -1569,7 +1569,7 @@ pub fn clause_activation(clause: &CheckedSemanticNodeV2) -> Result<ClauseActivat
 /// [`ViewRefusal`] when the clause is unknown or its checked activation is
 /// malformed.
 pub fn clause_activation_trigger(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     clause: &CheckedNodeId,
 ) -> Result<Option<CheckedNodeId>, ViewRefusal> {
     let index = Index::new(package);
@@ -2060,7 +2060,7 @@ fn ordering_word(
 /// [`ViewRefusal`] as [`choice_visibility`]; [`ViewRefusal::MissingMember`]
 /// naming `visible` when a listed expression is absent from the package.
 pub fn decision_reads(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     choice: &CheckedSemanticNodeV2,
 ) -> Result<BTreeSet<CheckedNodeId>, ViewRefusal> {
     let visible = choice_visibility(choice)?.visible;
@@ -2077,7 +2077,7 @@ pub fn decision_reads(
 /// naming `operator` when the node is no `repeat`;
 /// [`ViewRefusal::MissingMember`] naming `visible` when the node lacks it.
 pub fn repeat_decision_reads(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     node: &CheckedSemanticNodeV2,
 ) -> Result<BTreeSet<CheckedNodeId>, ViewRefusal> {
     if control_operation(node)? != ControlOperation::Repeat {
@@ -2110,7 +2110,7 @@ pub fn repeat_owner(node: &CheckedSemanticNodeV2) -> Result<&CheckedNodeId, View
 /// [`ViewRefusal`] as [`fifo_key`]; [`ViewRefusal::MissingMember`] naming
 /// `ordering` when the key node is absent from the package.
 pub fn fifo_key_reads_message(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     channel: &CheckedSemanticNodeV2,
 ) -> Result<bool, ViewRefusal> {
     let FifoKey { binder, key } = fifo_key(channel)?;
@@ -2177,7 +2177,7 @@ pub struct Binder<'p> {
 /// or its target is absent, [`ViewRefusal::MalformedMember`] when the target
 /// body is no `name`/`level` aggregate.
 pub fn binder<'p>(
-    package: &'p CheckedPackageV2,
+    package: &'p IrCheckedPackage,
     control: &'p CheckedSemanticNodeV2,
 ) -> Result<Binder<'p>, ViewRefusal> {
     let target = single(control, "binder")?;
@@ -2243,7 +2243,7 @@ pub fn locus<'p>(
 }
 
 /// The clock binding row of the temporal clause `clause` among the package's
-/// `temporal_bindings` rows (`CheckedPackageV2::temporal_bindings`).
+/// `temporal_bindings` rows (`IrCheckedPackage::temporal_bindings`).
 ///
 /// # Errors
 ///
@@ -2264,7 +2264,7 @@ pub fn temporal_binding<'p>(
 ///
 /// [`ViewRefusal::MissingSelection`] naming `dependency_selections`.
 pub fn dependency<'l>(
-    lock: &'l CheckedPackageLockV2,
+    lock: &'l CheckedPackageLock,
     identity: &str,
 ) -> Result<&'l CheckedDependencySelection, ViewRefusal> {
     lock.dependency_selections
@@ -2282,7 +2282,7 @@ pub fn dependency<'l>(
 ///
 /// [`ViewRefusal::MissingSelection`] naming `sources`.
 pub fn source<'l>(
-    lock: &'l CheckedPackageLockV2,
+    lock: &'l CheckedPackageLock,
     identity: &str,
 ) -> Result<&'l CheckedSourceRef, ViewRefusal> {
     lock.sources
@@ -2301,7 +2301,7 @@ pub fn source<'l>(
 ///
 /// [`ViewRefusal::MissingSelection`] naming `profile_selections`.
 pub fn selection(
-    lock: &CheckedPackageLockV2,
+    lock: &CheckedPackageLock,
     role: CheckedSelectionRole,
 ) -> Result<&CheckedArtifactRef, ViewRefusal> {
     lock.profile_selections
@@ -2326,7 +2326,7 @@ fn malformed(node: &CheckedNodeId, member: &'static str) -> ViewRefusal {
 /// execution view. The position in this list is the protocol index a step
 /// read and a step position share on the package route.
 #[implements("FSpec-FR-828-AC-3")]
-fn protocol_views(package: &CheckedPackageV2) -> impl Iterator<Item = ProtocolExecutionView<'_>> {
+fn protocol_views(package: &IrCheckedPackage) -> impl Iterator<Item = ProtocolExecutionView<'_>> {
     package
         .resolved_graph()
         .nodes
@@ -2347,7 +2347,7 @@ fn protocol_views(package: &CheckedPackageV2) -> impl Iterator<Item = ProtocolEx
 #[must_use]
 #[implements("FSpec-FR-828-AC-3")]
 pub fn step_read_site(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     target: &CheckedNodeId,
 ) -> Option<(usize, ProtocolNodeId)> {
     protocol_views(package)
@@ -2364,7 +2364,7 @@ pub fn step_read_site(
 /// the protocol index of its step positions.
 #[must_use]
 #[implements("FSpec-FR-828-AC-3")]
-pub fn protocol_index(package: &CheckedPackageV2, name: &str) -> Option<usize> {
+pub fn protocol_index(package: &IrCheckedPackage, name: &str) -> Option<usize> {
     protocol_views(package).position(|view| view.name == name)
 }
 

@@ -3315,7 +3315,7 @@ pub enum AnchorSite {
 /// construct with its own refusal causes (FR-113), so it is a typed
 /// subnode, not a string kept inside the construct's form. It is
 /// represented only inside S2 and S3: it has no `CheckedClauseKind`
-/// variant and no checked-package/v2 node. S2 records the reference and
+/// variant and no checked-package/v3 node. S2 records the reference and
 /// where it was written; it resolves nothing (FR-113 is S3's job).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ScopedAnchorForm {

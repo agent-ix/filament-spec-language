@@ -184,15 +184,15 @@ pub use fsl_package_read::source_read::{
 pub use fsl_package_read::ImportedClauseFailure;
 #[cfg(feature = "std")]
 pub use fsl_package_read::{
-    checked_package_refusal_code, hyper_roots, resolve_hyper_root, resolve_schedulability_root,
-    resolve_state_graph_root, schedulability_roots, state_graph_roots, AdmittedPackages,
-    CheckedClockPlace, CheckedConstraintTarget, CheckedGuardFamily, CheckedGuardPart,
-    CheckedGuardQuantifier, CheckedResetTarget, CheckedTimeSource, CheckedTimeSourceKind,
-    ClauseRootUnresolved, ClockComparison, ClockConstraintNode, ClockGuardNode, ClockPathStep,
-    ClockResetNode, HyperRoot, HyperRootUnresolved, ImportViewRefusal, ResolvedClockPathStep,
-    SchedulabilityRoot, SourceMapDefect, StateGraphKind, StateGraphRoot, TimeInvariantNode,
-    TimedLiteralTypes, TimedModelError, TimedModelNodes, TimedModelReadFailure, TimedNodeMetadata,
-    UnsupportedWire, UrgencyNode, V2ReadRefusal,
+    checked_package_refusal_code, hyper_roots, read_checked_package_at, resolve_hyper_root,
+    resolve_schedulability_root, resolve_state_graph_root, schedulability_roots, state_graph_roots,
+    AdmittedPackages, CheckedClockPlace, CheckedConstraintTarget, CheckedGuardFamily,
+    CheckedGuardPart, CheckedGuardQuantifier, CheckedResetTarget, CheckedTimeSource,
+    CheckedTimeSourceKind, ClauseRootUnresolved, ClockComparison, ClockConstraintNode,
+    ClockGuardNode, ClockPathStep, ClockResetNode, HyperRoot, HyperRootUnresolved,
+    ImportViewRefusal, ResolvedClockPathStep, SchedulabilityRoot, SourceMapDefect, StateGraphKind,
+    StateGraphRoot, TimeInvariantNode, TimedLiteralTypes, TimedModelError, TimedModelNodes,
+    TimedModelReadFailure, TimedNodeMetadata, UnsupportedWire, UrgencyNode, V2ReadRefusal,
 };
 #[cfg(feature = "std")]
 pub use fsl_package_write::emit::emit;
@@ -267,12 +267,12 @@ pub use fsl_package_write::{
 #[cfg(feature = "std")]
 pub use filament_contract_model::{
     CheckedArtifactRef, CheckedIntervalEnd, CheckedNodeId, CheckedNodeOwner, CheckedOccurrence,
-    CheckedOccurrenceRole, CheckedOperationInterval, CheckedOperationRational, CheckedPackageV2,
-    CheckedSelection, CheckedSourceMapEntry, ClockConfiguration, ClockExactNumber,
-    ExactTypeProjection, ExactTypeProjectionError, ExactTypeProjectionErrorCode, NativeJoinBudget,
-    ProtocolCorrelationReadError, ProtocolCorrelationRow, SelectedExactIdentities,
-    SelectedModelUnionPayload, SelectedModelUnionRow, TemporalBinding,
-    UnavailableCorrelationProvenance, CHECKED_PACKAGE_V2,
+    CheckedOccurrenceRole, CheckedOperationInterval, CheckedOperationRational,
+    CheckedPackage as IrCheckedPackage, CheckedSelection, CheckedSourceMapEntry,
+    ClockConfiguration, ClockExactNumber, ExactTypeProjection, ExactTypeProjectionError,
+    ExactTypeProjectionErrorCode, NativeJoinBudget, ProtocolCorrelationReadError,
+    ProtocolCorrelationRow, SelectedExactIdentities, SelectedModelUnionPayload,
+    SelectedModelUnionRow, TemporalBinding, UnavailableCorrelationProvenance, CHECKED_PACKAGE,
 };
 
 /// Fault-injection seam used by dependent crate tests.

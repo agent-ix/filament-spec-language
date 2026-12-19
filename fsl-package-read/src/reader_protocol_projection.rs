@@ -35,7 +35,7 @@ use filament_checked::node::{
 #[cfg(any(test, feature = "test-support"))]
 use filament_contract_model::CheckedBodyLocationOrigin;
 use filament_contract_model::{
-    BoundedDomainForm, CheckedNodeId, CheckedNodeKind, CheckedNodeOwner, CheckedNodeTag, CheckedPackageV2,
+    BoundedDomainForm, CheckedNodeId, CheckedNodeKind, CheckedNodeOwner, CheckedNodeTag, CheckedPackage as IrCheckedPackage,
     CheckedSemanticNodeV2, CheckedTerm, CompositeTypeForm, FunctionForm, ModelForm,
     OperationModeKind, ScalarTypeForm, ValueForm,
 };
@@ -95,7 +95,7 @@ impl ReaderProtocolProjection {
     #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69", "FR-531-AC-71")]
     pub(crate) fn pair_use(
         &mut self,
-        package: &CheckedPackageV2,
+        package: &IrCheckedPackage,
         root: &filament_contract_model::CheckedUseLocationRoot,
         budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<(), crate::bare_term::BareUseProjectionRefusal> {
@@ -117,7 +117,7 @@ impl ReaderProtocolProjection {
     )]
     pub(crate) fn pair_visits<B: crate::occurrence_source::VisitFunding>(
         &mut self,
-        package: &CheckedPackageV2,
+        package: &IrCheckedPackage,
         root: &filament_contract_model::CheckedUseLocationRoot,
         budget: &mut B,
         owner: Origin,
@@ -725,7 +725,7 @@ impl ReaderProtocolProjection {
     #[doc(hidden)]
     pub fn locate_function_bodies(
         &mut self,
-        admitted: &CheckedPackageV2,
+        admitted: &IrCheckedPackage,
     ) -> Result<(), InternalFault> {
         match preparation::body::locate(self, admitted, None) {
             Ok(()) => Ok(()),
@@ -741,7 +741,7 @@ impl ReaderProtocolProjection {
     #[implements("FSpec-FR-322-AC-678", "FR-390-AC-41")]
     fn locate_function_bodies_using(
         &mut self,
-        admitted: &CheckedPackageV2,
+        admitted: &IrCheckedPackage,
         caller: Option<MapFunding<'_>>,
     ) -> Result<(), BuildError> {
         preparation::body::locate(self, admitted, caller)
@@ -1306,12 +1306,12 @@ pub(crate) struct SlotRequest {
 /// entry joined once under the pass's native budget, and pair each projected slot's walk with
 /// its origin's `protocol_locations` rows (FR-390 view creation).
 pub(crate) fn project_package(
-    admitted: &CheckedPackageV2,
+    admitted: &IrCheckedPackage,
     emission: &fsl_package_base::Emission,
     package: &str,
     requests: Vec<SlotRequest>,
     identities: filament_contract_model::SelectedExactIdentities,
-    dependencies: &[(&CheckedPackageV2, &fsl_package_base::Emission)],
+    dependencies: &[(&IrCheckedPackage, &fsl_package_base::Emission)],
     budget: &mut filament_contract_model::NativeJoinBudget,
 ) -> Result<ReaderProtocolSlots, PackageRefusal> {
     use crate::source_read::EvaluationWitnessSupplier;
@@ -1345,7 +1345,7 @@ pub(crate) fn project_package(
 }
 
 fn source_index<'wire>(
-    admitted: &'wire CheckedPackageV2,
+    admitted: &'wire IrCheckedPackage,
     emission: &fsl_package_base::Emission,
     identities: filament_contract_model::SelectedExactIdentities,
     budget: &mut filament_contract_model::NativeJoinBudget,
@@ -1375,7 +1375,7 @@ fn source_index<'wire>(
 #[implements("FR-226-AC-13")]
 fn project_index(
     index: &WireIndex<'_>,
-    admitted: &CheckedPackageV2,
+    admitted: &IrCheckedPackage,
     package: &str,
     requests: Vec<SlotRequest>,
 ) -> Result<ReaderProtocolSlots, PackageRefusal> {
@@ -1559,7 +1559,7 @@ pub type EqualityDecisions = BTreeMap<
 >;
 
 fn admit_equality_decisions_impl(
-    admitted: &CheckedPackageV2,
+    admitted: &IrCheckedPackage,
     source: ProjectionSource<'_>,
     budget: &mut filament_contract_model::NativeJoinBudget,
 ) -> Result<EqualityDecisions, fsl_package_base::NativeJoinFailure> {
@@ -1616,7 +1616,7 @@ fn admit_equality_decisions_impl(
 
 #[cfg(not(feature = "test-support"))]
 pub(crate) fn admit_equality_decisions(
-    admitted: &CheckedPackageV2,
+    admitted: &IrCheckedPackage,
     source: ProjectionSource<'_>,
     budget: &mut filament_contract_model::NativeJoinBudget,
 ) -> Result<EqualityDecisions, fsl_package_base::NativeJoinFailure> {
@@ -1626,7 +1626,7 @@ pub(crate) fn admit_equality_decisions(
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub fn admit_equality_decisions(
-    admitted: &CheckedPackageV2,
+    admitted: &IrCheckedPackage,
     source: ProjectionSource<'_>,
     budget: &mut filament_contract_model::NativeJoinBudget,
 ) -> Result<EqualityDecisions, fsl_package_base::NativeJoinFailure> {
@@ -1641,7 +1641,7 @@ pub struct WireIndex<'wire> {
     equality: std::borrow::Cow<'wire, EqualityDecisions>,
     projections: std::borrow::Cow<'wire, ExactProjections>,
     projection_rows: Option<Vec<ProjectionRow<'wire>>>,
-    admitted: &'wire CheckedPackageV2,
+    admitted: &'wire IrCheckedPackage,
     nodes: BTreeMap<&'wire CheckedNodeId, &'wire CheckedSemanticNodeV2>,
     ids: std::collections::HashMap<NodeKey, &'wire CheckedNodeId>,
     native: Option<&'wire dyn native_index::NativeLookup>,
@@ -1693,7 +1693,7 @@ impl<'wire> WireIndex<'wire> {
     fn new(
         equality: std::borrow::Cow<'wire, EqualityDecisions>,
         identities: std::borrow::Cow<'wire, filament_contract_model::SelectedExactIdentities>,
-        admitted: &'wire CheckedPackageV2,
+        admitted: &'wire IrCheckedPackage,
         projections: std::borrow::Cow<'wire, ExactProjections>,
     ) -> Result<Self, InternalFault> {
         let graph = crate::read::wire_graph(admitted)
@@ -1716,7 +1716,7 @@ impl<'wire> WireIndex<'wire> {
     fn new_with(
         equality: std::borrow::Cow<'wire, EqualityDecisions>,
         identities: std::borrow::Cow<'wire, filament_contract_model::SelectedExactIdentities>,
-        admitted: &'wire CheckedPackageV2,
+        admitted: &'wire IrCheckedPackage,
         projections: std::borrow::Cow<'wire, ExactProjections>,
         budget: &mut dyn fsl_foundation::budget::DiagnosticPreparationBudget,
     ) -> Result<Self, crate::wire_id::WireGraphPreparationError> {
@@ -1742,7 +1742,7 @@ impl<'wire> WireIndex<'wire> {
     fn from_graph(
         equality: std::borrow::Cow<'wire, EqualityDecisions>,
         identities: std::borrow::Cow<'wire, filament_contract_model::SelectedExactIdentities>,
-        admitted: &'wire CheckedPackageV2,
+        admitted: &'wire IrCheckedPackage,
         projections: std::borrow::Cow<'wire, ExactProjections>,
         graph: std::borrow::Cow<'wire, WireGraph>,
         mut budget: Option<&mut dyn fsl_foundation::budget::DiagnosticPreparationBudget>,
@@ -2390,7 +2390,7 @@ impl<'wire> BareWalker<'wire> {
     }
 
     pub fn new(
-        admitted: &'wire CheckedPackageV2,
+        admitted: &'wire IrCheckedPackage,
         identities: &'wire filament_contract_model::SelectedExactIdentities,
         equality: &'wire EqualityDecisions,
         projections: &'wire ExactProjections,
@@ -2419,7 +2419,7 @@ impl<'wire> BareWalker<'wire> {
     /// Reuse the invocation's funded structural projection in the same reader.
     #[implements("FR-940-AC-67", "FR-940-AC-39")]
     pub(crate) fn new_with_retained_graph(
-        admitted: &'wire CheckedPackageV2,
+        admitted: &'wire IrCheckedPackage,
         identities: &'wire filament_contract_model::SelectedExactIdentities,
         equality: &'wire EqualityDecisions,
         projections: &'wire ExactProjections,
@@ -2462,7 +2462,7 @@ impl<'wire> BareWalker<'wire> {
     /// order. This owns no world, cache, invocation meter or new allowance.
     #[implements("FR-226-AC-13")]
     pub(crate) fn new_with(
-        admitted: &'wire CheckedPackageV2,
+        admitted: &'wire IrCheckedPackage,
         identities: &'wire filament_contract_model::SelectedExactIdentities,
         equality: &'wire EqualityDecisions,
         projections: &'wire ExactProjections,
@@ -3637,7 +3637,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
         }
     }
 
-    fn admitted(&self) -> &'wire CheckedPackageV2 {
+    fn admitted(&self) -> &'wire IrCheckedPackage {
         self.index.admitted
     }
 
@@ -5984,7 +5984,7 @@ impl From<InternalFault> for TypeError {
 /// What reading the exact type of an admitted node needs: the package, the
 /// selected identity witness, the nodes by id and the structural keys.
 pub(crate) struct TypeReader<'a> {
-    pub(crate) admitted: &'a CheckedPackageV2,
+    pub(crate) admitted: &'a IrCheckedPackage,
     pub(crate) identities: &'a filament_contract_model::SelectedExactIdentities,
     pub(crate) nodes: Option<&'a BTreeMap<&'a CheckedNodeId, &'a CheckedSemanticNodeV2>>,
     pub(crate) graph: &'a WireGraph,
@@ -6002,7 +6002,7 @@ pub(crate) struct TypeReader<'a> {
 
 impl<'projection> TypeReader<'projection> {
     pub(crate) fn new(
-        admitted: &'projection CheckedPackageV2,
+        admitted: &'projection IrCheckedPackage,
         identities: &'projection filament_contract_model::SelectedExactIdentities,
         nodes: Option<&'projection BTreeMap<&'projection CheckedNodeId, &'projection CheckedSemanticNodeV2>>,
         graph: &'projection WireGraph,
@@ -7208,7 +7208,7 @@ fn refused_kind(form: Option<&str>) -> Option<CheckedNodeKind> {
 
 /// Whether `package` admitted `node` as `kind`.
 fn has_kind(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     node: &CheckedSemanticNodeV2,
     kind: CheckedNodeKind,
 ) -> bool {
@@ -7593,7 +7593,7 @@ pub struct CapturedBodyLocation {
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
 pub fn reconstructed_body_locations(
-    admitted: &CheckedPackageV2,
+    admitted: &IrCheckedPackage,
     function: &CheckedNodeId,
     work_limit: u64,
 ) -> Result<BTreeMap<CheckedNodeId, Vec<CapturedBodyLocation>>, InternalFault> {
@@ -7622,7 +7622,7 @@ pub fn reconstructed_body_locations(
 /// are rebuilt to establish the allowance. Overflow or a cycle is a fault.
 #[doc(hidden)]
 pub fn body_location_allowance(
-    admitted: &CheckedPackageV2,
+    admitted: &IrCheckedPackage,
     function: &CheckedNodeId,
 ) -> Option<u64> {
     let nodes: BTreeMap<_, _> = admitted
@@ -8148,7 +8148,7 @@ fn project_literal_type_using(
 /// other and against the hybrid route.
 #[cfg(any(test, feature = "test-support"))]
 pub fn route_types_of(
-    admitted: &CheckedPackageV2,
+    admitted: &IrCheckedPackage,
     emission: &fsl_package_base::Emission,
     identities: filament_contract_model::SelectedExactIdentities,
     id: &CheckedNodeId,
@@ -8371,7 +8371,7 @@ mod order_tests {
     }
 
     fn index_with_projections<'wire>(
-        admitted: &'wire CheckedPackageV2,
+        admitted: &'wire IrCheckedPackage,
         projections: ExactProjections,
     ) -> WireIndex<'wire> {
         WireIndex::new(
@@ -8385,7 +8385,7 @@ mod order_tests {
         .expect("fixture has a structural graph")
     }
 
-    fn empty_index<'wire>(admitted: &'wire CheckedPackageV2) -> WireIndex<'wire> {
+    fn empty_index<'wire>(admitted: &'wire IrCheckedPackage) -> WireIndex<'wire> {
         index_with_projections(admitted, ExactProjections::default())
     }
 

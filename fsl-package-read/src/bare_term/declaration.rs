@@ -12,7 +12,7 @@ use ix_trace_rs::implements;
 /// The original declaration rank is outside the supported index range.
 #[implements("FR-226-AC-13")]
 pub(crate) fn declaration_index(
-    package: &filament_contract_model::CheckedPackageV2,
+    package: &filament_contract_model::CheckedPackage,
     node: &CheckedNodeId,
     form: &str,
 ) -> Result<Option<usize>, crate::wire_id::WireGraphPreparationError> {
@@ -26,7 +26,7 @@ pub(crate) fn declaration_index(
 #[implements("FR-226-AC-13")]
 #[implements("FR-940-AC-67")]
 pub(crate) fn declaration_index_with(
-    package: &filament_contract_model::CheckedPackageV2,
+    package: &filament_contract_model::CheckedPackage,
     node: &CheckedNodeId,
     form: &str,
     budget: &mut dyn filament_exact::IntegerDecimalBudget,
@@ -37,7 +37,7 @@ pub(crate) fn declaration_index_with(
 #[implements("FR-226-AC-13")]
 #[implements("FR-940-AC-67")]
 fn declaration_index_using(
-    package: &filament_contract_model::CheckedPackageV2,
+    package: &filament_contract_model::CheckedPackage,
     node: &CheckedNodeId,
     form: &str,
     mut budget: Option<&mut dyn filament_exact::IntegerDecimalBudget>,
@@ -68,7 +68,7 @@ fn declaration_index_using(
         }
     }
     fn admitted_claim(
-        package: &filament_contract_model::CheckedPackageV2,
+        package: &filament_contract_model::CheckedPackage,
         entry: &filament_contract_model::CheckedSourceMapEntry,
         form: &str,
         budget: &mut Option<&mut dyn filament_exact::IntegerDecimalBudget>,

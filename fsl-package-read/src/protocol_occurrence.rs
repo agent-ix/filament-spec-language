@@ -16,7 +16,7 @@ use std::marker::PhantomData;
 
 use crate::wire_id::WireIdError;
 use filament_contract_model::{
-    CheckedNodeKind, CheckedNodeTag, CheckedPackageV2, CheckedTerm, LiteralKind, ProtocolForm,
+    CheckedNodeKind, CheckedNodeTag, CheckedPackage as IrCheckedPackage, CheckedTerm, LiteralKind, ProtocolForm,
 };
 use filament_exact::{Integer, NodeKey};
 use fsl_foundation::ident::PopulationName;
@@ -731,7 +731,7 @@ fn read_term(
     }
 }
 
-fn read_nodes(package: &CheckedPackageV2) -> Result<Vec<Raw>, OccurrenceRefusal> {
+fn read_nodes(package: &IrCheckedPackage) -> Result<Vec<Raw>, OccurrenceRefusal> {
     let graph = wire_graph(package).map_err(OccurrenceRefusal::Identity)?;
     let mut nodes = Vec::new();
     for node in &package.resolved_graph().nodes {
@@ -1100,7 +1100,7 @@ pub fn protocol_occurrence_schemas(
 /// Derives the same result from a package IR's reader admitted (FR-384-AC-3):
 /// the schema and requirements equal those of the in-process package.
 pub fn protocol_occurrence_schemas_from_read(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
 ) -> Result<Vec<ProtocolOccurrence>, OccurrenceRefusal> {
     derive(&read_nodes(package)?)
 }

@@ -16,10 +16,10 @@ Scope: FR-760-AC-4.
 
 ## Test Procedure
 
-Read the pinned standard's `positive-control-operations.json`, replace `contract_version` with `filament.checked-package/v3` and read the bytes through `filament_contract_model::read_checked_package` with bounded limits and empty evidence.
+Emit a current S4 package and admit it through `filament_contract_model::CheckedPackage::read` with bounded limits and its producer evidence. Replace `contract_version` with `filament.checked-package/v2` and read the mutated bytes with the same limits and evidence.
 
 Tag the tests `#[trace("TC-2142", "FR-760-AC-4")]`.
 
 ## Expected Results
 
-- The result is `Refused` with code `UnknownContractVersion` and `contract_version` `filament.checked-package/v3`; no package is admitted.
+- The result is `Refused` with code `UnknownContractVersion` and `contract_version` `filament.checked-package/v2` at `/contract_version`; no package is admitted.

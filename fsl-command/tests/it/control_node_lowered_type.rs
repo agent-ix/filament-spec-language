@@ -4,7 +4,7 @@
 //! binder bound to such a node is narrowed when it is read into `Int[..]`.
 
 use filament_contract_model::{
-    CapabilityKind, CheckedNodeId, CheckedPackageV2, CheckedSemanticNodeV2, CheckedTerm,
+    CapabilityKind, CheckedNodeId, CheckedPackage as IrCheckedPackage, CheckedSemanticNodeV2, CheckedTerm,
     RequirementRecord,
 };
 use ix_trace_rs::trace;
@@ -20,13 +20,13 @@ fn operation_identity(node: &filament_contract_model::CheckedSemanticNodeV2) -> 
     }
 }
 
-fn resolved(package: &Value) -> CheckedPackageV2 {
+fn resolved(package: &Value) -> IrCheckedPackage {
     let bytes = serde_json::to_vec(package).expect("the package remains JSON");
     crate::package_inputs_helpers::read_back(&bytes, &[])
 }
 
 fn applications_resolved<'a>(
-    package: &'a CheckedPackageV2,
+    package: &'a IrCheckedPackage,
     identity: &str,
 ) -> Vec<&'a CheckedSemanticNodeV2> {
     package
@@ -38,7 +38,7 @@ fn applications_resolved<'a>(
 }
 
 fn the_one_resolved<'a>(
-    package: &'a CheckedPackageV2,
+    package: &'a IrCheckedPackage,
     identity: &str,
 ) -> &'a CheckedSemanticNodeV2 {
     let found = applications_resolved(package, identity);
@@ -56,7 +56,7 @@ fn result_type(node: &CheckedSemanticNodeV2) -> &CheckedNodeId {
 }
 
 fn type_node<'a>(
-    package: &'a CheckedPackageV2,
+    package: &'a IrCheckedPackage,
     identity: &CheckedNodeId,
 ) -> &'a CheckedSemanticNodeV2 {
     package
@@ -69,7 +69,7 @@ fn type_node<'a>(
 
 fn assert_integer_range(
     wire: &Value,
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     identity: &CheckedNodeId,
     lower: &str,
     upper: &str,
@@ -220,7 +220,7 @@ fn result_type_by_node(package: &Value, application: &Value) -> Value {
 }
 
 fn direct_narrow_over<'a>(
-    package: &'a CheckedPackageV2,
+    package: &'a IrCheckedPackage,
     operation: &str,
 ) -> (&'a CheckedSemanticNodeV2, &'a CheckedSemanticNodeV2) {
     let nodes = &package.resolved_graph().nodes;

@@ -38,7 +38,7 @@ pub fn check<'a>(
 /// Map the selected semantic occurrence with the same producer as emission.
 #[implements("FR-367-AC-5")]
 pub fn bind_scalar_operands(
-    admitted: &filament_contract_model::CheckedPackageV2,
+    admitted: &filament_contract_model::CheckedPackage,
     models: &AdmittedModels,
     checked: &CheckedUnit,
     call: &spine::Call,

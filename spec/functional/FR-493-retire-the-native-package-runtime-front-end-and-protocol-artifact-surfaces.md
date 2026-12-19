@@ -46,12 +46,12 @@ this requirement says it has none:
 
 | Retired path | Replacement |
 | --- | --- |
-| A `NativePackage` and the `native-linked-package/1` document | `filament.checked-package/v2`, produced by [FR-027](FR-027-export-compiled-native-package.md) and read by FSL's I2 reader ([FR-264](FR-264-emit-and-read-v2-packages-at-schema-fixed-depth.md)) |
+| A `NativePackage` and the `native-linked-package/1` document | `filament.checked-package/v3`, produced by [FR-027](FR-027-export-compiled-native-package.md) and read by FSL's I2 reader ([FR-264](FR-264-emit-and-read-v2-packages-at-schema-fixed-depth.md)) |
 | Native runtime-input artifacts (`native-state-input/1`) and their construction, byte intake and validation | Snapshot and invocation admission by [FR-106](FR-106-admit-snapshots-and-invocations.md), and the clause environment of [FR-107](FR-107-evaluate-state-clauses-at-s6a.md) |
 | Native selected-package execution and `runtime::execute` | The spine clause run of [FR-109](FR-109-run-a-state-clause-through-the-spine.md) and function run of [FR-100](FR-100-run-a-named-function-through-the-spine.md) |
 | Native `compile` of a `0-draft` source | None. The `0-draft` edition and the native rule-model authoring profile are retired as a whole; a `0-draft` source refuses `unknown_edition` ([FR-027-AC-7](FR-027-export-compiled-native-package.md), [FR-100-AC-2](FR-100-run-a-named-function-through-the-spine.md)) |
 | The `0-draft` parser, native syntax arena, `linking::native`, native `checking`, `model_source` and `located_json` | The CST parser, S2 forms, S3 checker and S4 emission of the spine ([FR-362](FR-362-produce-the-checked-graph-and-the-type-report-from-one-source.md)) |
-| The compiled-protocol v1, v2 and v3 read side (`protocol_artifact::{read, v2, v3, wire, validate}`) | Protocol nodes of `filament.checked-package/v2`, emitted by [FR-383](FR-383-emit-a-checked-protocol-as-v2-protocol-nodes.md) and read by I2 |
+| The compiled-protocol v1, v2 and v3 read side (`protocol_artifact::{read, v2, v3, wire, validate}`) | Protocol nodes of `filament.checked-package/v3`, emitted by [FR-383](FR-383-emit-a-checked-protocol-as-v2-protocol-nodes.md) and read by I2 |
 
 ## Behavior
 
@@ -132,7 +132,7 @@ The slice that deletes the path changes the citation in the same change.
 
 | Retained | Cites | Change |
 | --- | --- | --- |
-| FR-100, FR-031, FR-026 | FR-028 and the run request `package` member's `native-linked-package/1` target | The `package` member stays live: it selects a `filament.checked-package/v2` artifact that FR-027's strict reader admits and FR-945 runs (FR-100 Inputs). Only its native-package target is removed. FR-031's `extraction-package-conflict` and FR-100-AC-3's package-bearing refusal stay, produced by the FR-312 request reader. |
+| FR-100, FR-031, FR-026 | FR-028 and the run request `package` member's `native-linked-package/1` target | The `package` member stays live: it selects a `filament.checked-package/v3` artifact that FR-027's strict reader admits and FR-945 runs (FR-100 Inputs). Only its native-package target is removed. FR-031's `extraction-package-conflict` and FR-100-AC-3's package-bearing refusal stay, produced by the FR-312 request reader. |
 | FR-277, NFR-008, NFR-009 | NFR-006 as the historical native accounting contract | Delete the clause; NFR-009 and FR-255 are the accounting contract. |
 | NFR-003, IT-002, US-003, StR-001 | FR-007, FR-008 and FR-018 as obligations | Cite FR-106, FR-107 and NFR-009. |
 | FR-365 | FR-008-AC-16 | Cites FR-049-AC-7 (done in this change). |

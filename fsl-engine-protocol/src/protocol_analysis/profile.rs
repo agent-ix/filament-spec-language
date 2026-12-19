@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-575: profile admission for `bounded-static` and `bounded`.
 
-use filament_contract_model::{CheckedNodeId, CheckedPackageV2, CheckedSemanticNodeV2};
+use filament_contract_model::{CheckedNodeId, CheckedPackage as IrCheckedPackage, CheckedSemanticNodeV2};
 use fsl_package::protocol_view::{
     clause_activation, control_body, control_operation, protocol_view, queue_capacity,
     role_is_replicated, ClauseActivation, ControlBody, ControlOperation, ParallelJoinPolicy,
@@ -33,7 +33,7 @@ impl Profile {
 }
 
 fn node<'p>(
-    package: &'p CheckedPackageV2,
+    package: &'p IrCheckedPackage,
     id: &CheckedNodeId,
 ) -> Result<&'p CheckedSemanticNodeV2, ViewRefusal> {
     package
@@ -60,7 +60,7 @@ fn cause(slug: UnsupportedSlug, node: &CheckedNodeId, detail: Option<&str>) -> U
 ///
 /// [`ViewRefusal`] when a view function refuses.
 pub fn unsupported_construct(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     protocol: &CheckedNodeId,
 ) -> Result<Option<UnsupportedCause>, ViewRefusal> {
     unsupported_construct_for_profile(package, protocol, Profile::BoundedStatic)
@@ -73,7 +73,7 @@ pub fn unsupported_construct(
 ///
 /// [`ViewRefusal`] when a view function refuses.
 pub(super) fn unsupported_construct_for_profile(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     protocol: &CheckedNodeId,
     profile: Profile,
 ) -> Result<Option<UnsupportedCause>, ViewRefusal> {

@@ -6,7 +6,7 @@
 
 use filament_contract_model::{
     CheckedNodeId, CheckedNodeKind, CheckedOccurrenceRole, CheckedOperationInterval,
-    CheckedPackageV2, ClockConfiguration, ClockExactNumber, TemporalForm,
+    CheckedPackage as IrCheckedPackage, ClockConfiguration, ClockExactNumber, TemporalForm,
 };
 
 use super::protocol_graph::{flow_over, model};
@@ -49,7 +49,7 @@ fn clause(name: &str, profile: &str, activation: &str, body: &str) -> String {
 }
 
 /// The `temporal`/`temporal_clause` node ids of `package`, in graph order.
-fn clause_ids(package: &CheckedPackageV2) -> Vec<CheckedNodeId> {
+fn clause_ids(package: &IrCheckedPackage) -> Vec<CheckedNodeId> {
     package
         .resolved_graph()
         .nodes
@@ -61,7 +61,7 @@ fn clause_ids(package: &CheckedPackageV2) -> Vec<CheckedNodeId> {
 }
 
 /// The only clause of `package`.
-fn only_clause(package: &CheckedPackageV2) -> CheckedNodeId {
+fn only_clause(package: &IrCheckedPackage) -> CheckedNodeId {
     let [id] = clause_ids(package).try_into().expect("one clause");
     id
 }
@@ -372,7 +372,7 @@ fn the_activation_and_its_guard_are_read_from_the_clause() {
 }
 
 /// The right-hand literal of the comparison `leaf`.
-fn compared_literal(package: &CheckedPackageV2, leaf: &CheckedNodeId) -> String {
+fn compared_literal(package: &IrCheckedPackage, leaf: &CheckedNodeId) -> String {
     let filament_contract_model::CheckedTerm::Application { arguments, .. } =
         package.term(leaf).expect("the leaf node")
     else {
@@ -733,7 +733,7 @@ fn a_protocol_clause_is_no_temporal_clause_and_requirements_name_it() {
         "role Buyer on M::Order;\nrequires temporal Due;",
     );
     let lowered = lower_with(model(), PROFILES, &format!("{temporal}\n{protocol}"));
-    let package: &CheckedPackageV2 = lowered.ir.as_ref().expect("the package is admitted");
+    let package: &IrCheckedPackage = lowered.ir.as_ref().expect("the package is admitted");
     let protocol_ids: Vec<CheckedNodeId> = package
         .resolved_graph()
         .nodes
@@ -872,7 +872,7 @@ fn equal_clauses_share_a_node_and_an_interval_or_comment_decides_identity() {
         with_comment.structural_key(&commented_id)
     );
     // The comment moved the source region the leaf is read at, not its id.
-    let leaf_span = |package: &CheckedPackageV2, id: &CheckedNodeId, leaf: &CheckedNodeId| {
+    let leaf_span = |package: &IrCheckedPackage, id: &CheckedNodeId, leaf: &CheckedNodeId| {
         checked_predicate(
             package,
             &PredicateSelection {
@@ -1160,7 +1160,7 @@ const SHARED_OPERAND: &str = "c.versionNumber <= 1";
 
 /// The source regions of the formula root node of `clause`.
 fn formula_regions(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     clause: &CheckedNodeId,
 ) -> Vec<filament_contract_model::CheckedSourceRegion> {
     let filament_contract_model::CheckedTerm::Application { arguments, .. } =

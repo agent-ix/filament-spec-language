@@ -259,7 +259,7 @@ fn a_step_relation_emits_and_reads_back_its_execution_body() {
     evidence
         .insert_domain_package_document(package_identity(document()), document().to_vec())
         .expect("the fixture evidence is unique");
-    let admitted = crate::read::read_checked_package_v2(
+    let admitted = crate::read::read_checked_package_fixture(
         emission.package().bytes(),
         library(),
         V2ReadLimits::fixture(),
@@ -401,7 +401,7 @@ fn one_step_relation_claim_occurrence_is_admitted_by_ir() {
     evidence
         .insert_domain_package_document(package_identity(document()), document().to_vec())
         .expect("the fixture evidence is unique");
-    let admitted = crate::read::read_checked_package_v2(
+    let admitted = crate::read::read_checked_package_fixture(
         emission.package().bytes(),
         library(),
         V2ReadLimits::fixture(),
@@ -604,7 +604,7 @@ fn refuse_relation_mutation(
         .insert_domain_package_document(package_identity(document()), document().to_vec())
         .expect("the fixture evidence is unique");
     let read =
-        crate::read::read_checked_package_v2(&bytes, library(), V2ReadLimits::fixture(), &evidence);
+        crate::read::read_checked_package_fixture(&bytes, library(), V2ReadLimits::fixture(), &evidence);
     let Err(fsl_foundation::diagnostic::StageFailure::Refused(refusal)) = read else {
         panic!("the I2 reader refuses the TC-962 mutation");
     };

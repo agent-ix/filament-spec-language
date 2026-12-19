@@ -123,7 +123,7 @@ impl SlotAdmission<'_> {
     #[implements("FR-226-AC-13")]
     pub(crate) fn lookup<'a>(
         &self,
-        package: &'a filament_contract_model::CheckedPackageV2,
+        package: &'a filament_contract_model::CheckedPackage,
         id: &filament_contract_model::CheckedNodeId,
     ) -> Result<Option<&'a filament_contract_model::CheckedSemanticNodeV2>, SlotFailure> {
         for node in &package.resolved_graph().nodes {
@@ -313,7 +313,7 @@ impl SlotAdmission<'_> {
     #[implements("FR-226-AC-13")]
     pub(crate) fn control_path(
         &self,
-        package: &filament_contract_model::CheckedPackageV2,
+        package: &filament_contract_model::CheckedPackage,
         protocol: &str,
         id: &filament_contract_model::CheckedNodeId,
         descriptor: &crate::protocol_selection::ProtocolSlotDescriptor,

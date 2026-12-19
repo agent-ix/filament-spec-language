@@ -6,7 +6,7 @@ use crate::{IdentityFileRefusal, NativeRowError, NativeRowErrorCode, ReadIdentit
 use filament_contract_model::{NativeJoinBudget, NativeJoinChargeKind, SelectedExactIdentities};
 use filament_semantic_value::checking::CheckMode;
 
-fn fixture() -> (Emission, Arc<filament_contract_model::CheckedPackageV2>) {
+fn fixture() -> (Emission, Arc<filament_contract_model::CheckedPackage>) {
     let text = format!(
         "{}\n{}\n{}",
         child_composite::UNIT,

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-337 "Outputs" and "Behavior", FR-337-AC-5 (TC-1079): the I2 lookup of
-//! a temporal clause's root from an admitted `filament.checked-package/v2`.
+//! a temporal clause's root from an admitted `filament.checked-package/v3`.
 //!
 //! Each `claim` occurrence of a `temporal`/`temporal_clause` node is one
 //! declaration of the clause: its identity triple is `[node, "claim",
@@ -18,7 +18,7 @@
 use ix_trace_rs::implements;
 
 use filament_contract_model::{
-    CheckedNodeKind, CheckedNodeTag, CheckedOccurrence, CheckedOccurrenceRole, CheckedPackageV2,
+    CheckedNodeKind, CheckedNodeTag, CheckedOccurrence, CheckedOccurrenceRole, CheckedPackage as IrCheckedPackage,
     CheckedSemanticNodeV2, CheckedTerm, TemporalForm,
 };
 
@@ -60,7 +60,7 @@ impl ClauseRoot {
 /// Those views expand node-held operand slots before following references.
 #[implements("FR-338-AC-27")]
 fn capture_parameters(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     declaration: &filament_contract_model::CheckedNodeId,
 ) -> Result<Vec<Option<NodeKey>>, InternalFault> {
     use crate::checked_views::temporal_subject;
@@ -248,7 +248,7 @@ fn root(
 /// Every declaration of every temporal clause of `package`: one
 /// [`ClauseRoot`] per `claim` occurrence, in graph order and then
 /// occurrence order.
-pub fn clause_roots(package: &CheckedPackageV2) -> Result<Vec<ClauseRoot>, InternalFault> {
+pub fn clause_roots(package: &IrCheckedPackage) -> Result<Vec<ClauseRoot>, InternalFault> {
     let mut roots = Vec::new();
     // A hyper clause's body wrapper is a `temporal_clause` node that is no
     // clause root of its own (FR-488 "Outputs").
@@ -276,7 +276,7 @@ pub fn clause_roots(package: &CheckedPackageV2) -> Result<Vec<ClauseRoot>, Inter
 /// Resolve the clause root `triple` in `package`: the declaration it names,
 /// or [`ClauseRootUnresolved`] at `triple`.
 pub(crate) fn resolve_clause_root_base(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     triple: &OccurrenceKey,
 ) -> Result<ClauseRoot, ClauseRootUnresolved> {
     let unresolved = || ClauseRootUnresolved {
@@ -322,7 +322,7 @@ pub(crate) fn resolve_clause_root_base(
 /// keeping capture projection from recursively resolving the same view.
 #[implements("FR-338-AC-27")]
 pub fn resolve_clause_root(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     triple: &OccurrenceKey,
 ) -> Result<ClauseRoot, ClauseRootUnresolved> {
     let mut root = resolve_clause_root_base(package, triple)?;
