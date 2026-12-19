@@ -407,6 +407,7 @@ pub fn to_kernel_value_type(
 
 #[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
+    use crate::check::test_exact::{bounds, exact, identifier, node_key_of, storage};
     use filament_exact::{Integer, IntegerInterval, Origin, Value};
     use ix_trace_rs::trace;
 
@@ -419,16 +420,29 @@ mod tests {
     use std::collections::BTreeMap;
 
     fn node_key(fill: u8) -> NodeKey {
-        NodeKey::new(
-            "test-package".to_owned(),
+        node_key_of(
+            "test-package",
             vec![filament_exact::PathSegment::Text(format!("node-{fill}"))],
             0,
         )
         .expect("a nonempty structural fixture key")
     }
 
-    fn identifier(name: &str) -> Identifier {
-        Identifier::new(name).unwrap()
+    /// The kernel value type of `type_node`, under the roomy context.
+    fn kernel_type(type_node: &CheckedTypeNode) -> ValueType {
+        to_kernel_value_type(type_node, bounds(), storage()).expect("within the fixture limits")
+    }
+
+    /// The variant identity of `case` under `declaration`.
+    fn variant_of(declaration: NodeKey, case: &str) -> filament_exact::VariantId {
+        mint_variant_id(declaration, case, bounds(), storage()).expect("a nonempty case")
+    }
+
+    /// The rank of `variant` in `shape`.
+    fn rank_of(shape: &EnumShape, variant: &filament_exact::VariantId) -> Option<u32> {
+        shape
+            .checked_rank(variant, bounds(), storage())
+            .expect("within the fixture limits")
     }
 
     // -- O-04: model correspondence (FR-303) -----------------------------
@@ -681,8 +695,12 @@ mod tests {
     fn clause_occurrence_keys_disambiguate_structurally_identical_clauses() {
         let clause_node = node_key(9);
         let mut occurrences: DeclarationOccurrences<()> = DeclarationOccurrences::default();
-        let first = occurrences.record(clause_node.clone(), OccurrenceRole::Claim, ());
-        let second = occurrences.record(clause_node.clone(), OccurrenceRole::Claim, ());
+        let first = occurrences
+            .record(clause_node.clone(), OccurrenceRole::Claim, (), exact())
+            .unwrap();
+        let second = occurrences
+            .record(clause_node.clone(), OccurrenceRole::Claim, (), exact())
+            .unwrap();
 
         // Step 3: equal node ids (both occurrences of the one clause),
         // distinct occurrence keys.
@@ -733,12 +751,12 @@ mod tests {
     #[test]
     fn mint_variant_id_carries_declaration_and_case() {
         let sum = node_key(7);
-        let variant_id = mint_variant_id(sum.clone(), "Active").unwrap();
+        let variant_id = variant_of(sum.clone(), "Active");
         assert_eq!(variant_id.owner(), &sum);
         assert_eq!(variant_id.case(), "Active");
         // A different case or declaration is a different identity.
-        assert_ne!(variant_id, mint_variant_id(sum, "Closed").unwrap());
-        assert_ne!(variant_id, mint_variant_id(node_key(8), "Active").unwrap());
+        assert_ne!(variant_id, variant_of(sum, "Closed"));
+        assert_ne!(variant_id, variant_of(node_key(8), "Active"));
     }
 
     /// TC-252 (FR-088-AC-9): every non-sum checked type-node form converts
@@ -750,7 +768,7 @@ mod tests {
             node_key(1),
             ScalarShape::Boolean,
         );
-        assert_eq!(to_kernel_value_type(&scalar), ValueType::Boolean);
+        assert_eq!(kernel_type(&scalar), ValueType::Boolean);
 
         let composite = filament_checked::construct::checked_type_node_composite(
             node_key(2),
@@ -758,16 +776,17 @@ mod tests {
             CompositeForm::Record,
         );
         assert_eq!(
-            to_kernel_value_type(&composite),
+            kernel_type(&composite),
             ValueType::Composite(node_key(3))
         );
 
-        let bound = IntegerInterval::new(Integer::zero(), Integer::from(10_i64)).unwrap();
+        let bound = IntegerInterval::construct(Integer::zero(), Integer::from(10_i64), bounds(), storage())
+            .unwrap();
         let bounded = filament_checked::construct::checked_type_node_bounded_domain(
             node_key(3),
-            bound.clone(),
+            bound.checked_copy(bounds(), storage()).unwrap(),
         );
-        assert_eq!(to_kernel_value_type(&bounded), ValueType::Int(bound));
+        assert_eq!(kernel_type(&bounded), ValueType::Int(bound));
     }
 
     /// TC-252 (FR-088-AC-10): the sum form's own node id is unaffected by
@@ -792,7 +811,7 @@ mod tests {
             admit_sum_variants(vec![active.clone(), closed.clone()], false).unwrap(),
         );
 
-        let converted = to_kernel_value_type(&sum);
+        let converted = kernel_type(&sum);
 
         // The source node's own id is unchanged by conversion.
         assert_eq!(sum.node(), sum_node);
@@ -800,23 +819,29 @@ mod tests {
         let ValueType::Enum(shape) = &converted else {
             panic!("sum form must convert to ValueType::Enum: {converted:?}");
         };
-        let active_id = mint_variant_id(sum_node.clone(), active.name()).unwrap();
-        let closed_id = mint_variant_id(sum_node, closed.name()).unwrap();
-        assert!(shape.contains(&active_id));
-        assert!(shape.contains(&closed_id));
+        let active_id = variant_of(sum_node.clone(), active.name());
+        let closed_id = variant_of(sum_node, closed.name());
+        assert!(rank_of(shape, &active_id).is_some());
+        assert!(rank_of(shape, &closed_id).is_some());
 
         // A sum value carries its (VariantId, rank) pair, at the rank the
         // (already case-sorted, unordered) shape assigns it -- never a bare
         // index of its own choosing.
-        assert_eq!(shape.rank(&active_id), Some(0));
-        assert_eq!(shape.rank(&closed_id), Some(1));
-        assert!(
-            converted.admits(&Value::Enum(filament_exact::EnumMember::new(
-                active_id.clone(),
-                0
-            )))
-        );
-        assert!(!converted.admits(&Value::Enum(filament_exact::EnumMember::new(active_id, 1))));
+        assert_eq!(rank_of(shape, &active_id), Some(0));
+        assert_eq!(rank_of(shape, &closed_id), Some(1));
+        let member = |variant: filament_exact::VariantId, rank: u32| {
+            Value::Enum(
+                filament_exact::EnumMember::construct(variant, rank, bounds(), storage())
+                    .expect("within the fixture limits"),
+            )
+        };
+        let admits = |value: &Value| {
+            converted
+                .admits(value, bounds(), storage())
+                .expect("within the fixture limits")
+        };
+        assert!(admits(&member(active_id.clone(), 0)));
+        assert!(!admits(&member(active_id, 1)));
     }
 
     /// ADR-013 O-14/OQ-D (mutation proof): identity (`VariantId`) never
@@ -845,25 +870,25 @@ mod tests {
             admit_sum_variants(vec![closed, active], true).unwrap(),
         );
 
-        let ValueType::Enum(ref declared_shape) = to_kernel_value_type(&declared) else {
+        let ValueType::Enum(ref declared_shape) = kernel_type(&declared) else {
             panic!("sum form must convert to ValueType::Enum");
         };
-        let ValueType::Enum(ref reversed_shape) = to_kernel_value_type(&reversed) else {
+        let ValueType::Enum(ref reversed_shape) = kernel_type(&reversed) else {
             panic!("sum form must convert to ValueType::Enum");
         };
 
-        let active_id = mint_variant_id(sum_node.clone(), "Active").unwrap();
-        let closed_id = mint_variant_id(sum_node, "Closed").unwrap();
+        let active_id = variant_of(sum_node.clone(), "Active");
+        let closed_id = variant_of(sum_node, "Closed");
 
         // Identity never depends on declared order.
-        assert!(declared_shape.contains(&active_id) && reversed_shape.contains(&active_id));
-        assert!(declared_shape.contains(&closed_id) && reversed_shape.contains(&closed_id));
+        assert!(rank_of(declared_shape, &active_id).is_some() && rank_of(reversed_shape, &active_id).is_some());
+        assert!(rank_of(declared_shape, &closed_id).is_some() && rank_of(reversed_shape, &closed_id).is_some());
 
         // Rank does, for an ordered sum.
-        assert_eq!(declared_shape.rank(&active_id), Some(0));
-        assert_eq!(declared_shape.rank(&closed_id), Some(1));
-        assert_eq!(reversed_shape.rank(&closed_id), Some(0));
-        assert_eq!(reversed_shape.rank(&active_id), Some(1));
+        assert_eq!(rank_of(declared_shape, &active_id), Some(0));
+        assert_eq!(rank_of(declared_shape, &closed_id), Some(1));
+        assert_eq!(rank_of(reversed_shape, &closed_id), Some(0));
+        assert_eq!(rank_of(reversed_shape, &active_id), Some(1));
         assert_ne!(declared_shape, reversed_shape);
     }
 
@@ -917,17 +942,17 @@ mod tests {
             filament_checked::construct::checked_type_node_sum(original_node.clone(), variants());
         let renamed =
             filament_checked::construct::checked_type_node_sum(renamed_node.clone(), variants());
-        let ValueType::Enum(ref original_shape) = to_kernel_value_type(&original) else {
+        let ValueType::Enum(ref original_shape) = kernel_type(&original) else {
             panic!("sum form must convert to ValueType::Enum");
         };
-        let ValueType::Enum(ref renamed_shape) = to_kernel_value_type(&renamed) else {
+        let ValueType::Enum(ref renamed_shape) = kernel_type(&renamed) else {
             panic!("sum form must convert to ValueType::Enum");
         };
 
-        let original_active = mint_variant_id(original_node.clone(), "Active").unwrap();
-        let renamed_active = mint_variant_id(renamed_node.clone(), "Active").unwrap();
-        let original_closed = mint_variant_id(original_node, "Closed").unwrap();
-        let renamed_closed = mint_variant_id(renamed_node, "Closed").unwrap();
+        let original_active = variant_of(original_node.clone(), "Active");
+        let renamed_active = variant_of(renamed_node.clone(), "Active");
+        let original_closed = variant_of(original_node, "Closed");
+        let renamed_closed = variant_of(renamed_node, "Closed");
 
         // Every VariantId changes with the declaration's own identity.
         assert_ne!(original_active, renamed_active);
@@ -935,10 +960,10 @@ mod tests {
 
         // Ranks and canonical order do not: both shapes still rank "Active"
         // 0 and "Closed" 1, the same declared order in both.
-        assert_eq!(original_shape.rank(&original_active), Some(0));
-        assert_eq!(original_shape.rank(&original_closed), Some(1));
-        assert_eq!(renamed_shape.rank(&renamed_active), Some(0));
-        assert_eq!(renamed_shape.rank(&renamed_closed), Some(1));
+        assert_eq!(rank_of(original_shape, &original_active), Some(0));
+        assert_eq!(rank_of(original_shape, &original_closed), Some(1));
+        assert_eq!(rank_of(renamed_shape, &renamed_active), Some(0));
+        assert_eq!(rank_of(renamed_shape, &renamed_closed), Some(1));
     }
 
     /// PR #300 review finding 6: two variants sharing one declared name
