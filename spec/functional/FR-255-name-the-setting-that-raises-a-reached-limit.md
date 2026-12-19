@@ -776,6 +776,16 @@ a `StopRecord`. Provider-local timeouts such as `hybrid.max_solver_time` and
 `smt.max_solver_time` retain their typed engine timeout outcomes; they do not
 add aliases to `StopRecord.cause`.
 
+The three wall-clock rows (`export_evidence.max_wall_time`,
+`hybrid.max_solver_time`, `smt.max_solver_time`) are elapsed-time bounds in
+whole seconds and are clipped to the time the route's root deadline
+(`evaluation.deadline_ms`) has left. When the row is the earlier bound, its own
+expiry is reported: `hybrid.max_solver_time` as `TimedOut`, `smt.max_solver_time`
+as `LimitReached` naming itself, `export_evidence.max_wall_time` as the run
+end. When the deadline is the earlier bound, the expiry is the `deadline` stop
+naming `evaluation.deadline_ms`, never `LimitReached` or `TimedOut` of the row;
+when the two are equal the row is the bound.
+
    Each stop record carries `cause`, `setting`, `bound` and `needed`, plus
    location, call stack and route position when available. No stop exposes
    extra usage or denied-charge members. A `model.*` or `admission.*`

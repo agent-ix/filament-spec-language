@@ -182,7 +182,7 @@ settings! {
     ExportWorkUnits => "export.work_units", "export", WorkBudget, Some(16_777_216);
     GenerateOutputBytes => "generate.output_bytes", "generate artifact output", InputBytes, Some(16_777_216);
     GenerateWorkUnits => "generate.work_units", "generate item-target dispatch", WorkBudget, Some(16_777_216);
-    ExportEvidenceMaxWallTime => "export_evidence.max_wall_time", "export_evidence", WorkBudget, Some(120);
+    ExportEvidenceMaxWallTime => "export_evidence.max_wall_time", "export_evidence", ElapsedTime, Some(120);
     ExportEvidenceMaxMemory => "export_evidence.max_memory", "export_evidence", InputBytes, Some(2_147_483_648);
     ExportEvidenceMaxOutput => "export_evidence.max_output", "export_evidence", InputBytes, Some(4_194_304);
     ExportEvidenceMaxArtifact => "export_evidence.max_artifact", "export_evidence", InputBytes, Some(16_777_216);
@@ -238,7 +238,7 @@ settings! {
     CertificateCheckMaxRank => "certificate_check.max_rank", "exact reachability document writer", NodeCount, Some(9_007_199_254_740_991);
     ScheduleMaxDemandPoints => "schedule.max_demand_points", "schedulability analysis", NodeCount, Some(1_048_576);
     HybridMaxSolverSteps => "hybrid.max_solver_steps", "hybrid provider", WorkBudget, Some(1_000_000);
-    HybridMaxSolverTime => "hybrid.max_solver_time", "hybrid provider", WorkBudget, Some(60);
+    HybridMaxSolverTime => "hybrid.max_solver_time", "hybrid provider", ElapsedTime, Some(60);
     SmtEncodingMaxConstants => "smt_encoding.max_constants", "SMT proof-query encoding", NodeCount, Some(1_048_576);
     SmtEncodingMaxApplications => "smt_encoding.max_applications", "SMT proof-query encoding", NodeCount, Some(65_536);
     SmtEncodingMaxMonitorAtoms => "smt_encoding.max_monitor_atoms", "SMT proof-query encoding", NodeCount, Some(8);
@@ -246,7 +246,7 @@ settings! {
     SmtEncodingMaxCandidates => "smt_encoding.max_candidates", "SMT proof-query encoding", NodeCount, Some(65_536);
     SmtEncodingMaxScriptBytes => "smt_encoding.max_script_bytes", "SMT proof-query encoding", InputBytes, Some(268_435_456);
     SmtMaxSolverSteps => "smt.max_solver_steps", "SMT backend", WorkBudget, Some(100_000_000);
-    SmtMaxSolverTime => "smt.max_solver_time", "SMT backend", WorkBudget, Some(60);
+    SmtMaxSolverTime => "smt.max_solver_time", "SMT backend", ElapsedTime, Some(60);
     PlanSearchMaxStates => "plan_search.max_states", "plan search", NodeCount, Some(10_000_000);
     PlanSearchMaxWork => "plan_search.max_work", "plan search", WorkBudget, Some(100_000_000);
     PlanSearchMaxCertificateEntries => "plan_search.max_certificate_entries", "plan search", NodeCount, Some(16_777_216);

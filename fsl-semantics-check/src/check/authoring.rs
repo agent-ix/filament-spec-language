@@ -639,7 +639,10 @@ impl AuthoringObservation {
                 .get(body)
                 .is_none_or(|bindings| !bindings.contains_key(&namespace));
             if new_namespace
-                && !state.charge(0, size_of::<(HyperNamespace, BTreeMap<String, HyperRole>)>())
+                && !state.charge(
+                    0,
+                    size_of::<(HyperNamespace, BTreeMap<String, HyperRole>)>(),
+                )
             {
                 return;
             }

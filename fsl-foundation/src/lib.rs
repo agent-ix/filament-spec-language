@@ -64,6 +64,7 @@ pub mod tally;
 pub mod task_transition;
 #[cfg(test)]
 pub(crate) mod test_context;
+pub mod timeout;
 pub mod walk;
 pub mod wire_format;
 
