@@ -2462,9 +2462,7 @@ fn lower_declarations(
     .map_err(|stop| {
         crate::check::stage_exec::stop_refusal(
             &Location::root(Origin::Expression),
-            &stop,
-            "declared-units",
-        )
+            &stop)
     });
     if let Err(refusal) =
         declared_units.and_then(|units| lowering.model_type_unit_nodes(&units))

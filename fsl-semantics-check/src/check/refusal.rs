@@ -3230,6 +3230,12 @@ pub enum CheckCause {
     /// The owner's declared-type traversal could not acquire or represent
     /// its storage.
     TypeCheckStorage(filament_exact::PhysicalStop),
+    /// The bounded kernel stopped an operation the checker ran:
+    /// cancellation, a value limit the checker does not configure, a storage
+    /// bound or a failed reservation, or a semantic stop no checker input
+    /// reaches. The configured `s3.rational_bits` limit is
+    /// [`Self::ResourceExhausted`] instead.
+    Stopped(filament_exact::Stop),
     /// A value operator prohibited by the declaration's selected profile.
     ProfileProhibitedOperator(fsl_forms::BinaryOperator),
     /// A typed equality whose operand families exceed its selected layer.
@@ -4304,7 +4310,9 @@ impl CheckCause {
         let mut current = self;
         loop {
             current = match current {
-                Self::TypeCheckStorage(_) => return Some(current),
+                Self::TypeCheckStorage(_) | Self::Stopped(filament_exact::Stop::Physical(_)) => {
+                    return Some(current)
+                }
                 Self::StateModel(refusal) => &refusal.cause,
                 Self::TypeInvariant(refusal) => &refusal.cause,
                 Self::Terminal(refusal) => &refusal.cause,
@@ -4341,19 +4349,24 @@ impl CheckCause {
         self.type_check_failure().map(|_| CheckingStage::Typing)
     }
 
-    /// Catalog fields for an owner's declared-type storage failure: the
-    /// bytes of a denied allocation or the unrepresentable request of a size
-    /// overflow; these requests are not configured limits.
+    /// Catalog fields for an owner's declared-type storage failure or a
+    /// kernel storage stop in the checker: the bytes of a denied allocation
+    /// or the unrepresentable request of a size overflow; these requests are
+    /// not configured limits.
     pub fn type_check_fields(&self) -> Option<std::collections::BTreeMap<&'static str, String>> {
         use filament_exact::PhysicalStop;
         match self.type_check_failure()? {
-            Self::TypeCheckStorage(PhysicalStop::Allocation { requested_bytes }) => {
+            Self::TypeCheckStorage(PhysicalStop::Allocation { requested_bytes })
+            | Self::Stopped(filament_exact::Stop::Physical(PhysicalStop::Allocation {
+                requested_bytes,
+            })) => {
                 Some(std::collections::BTreeMap::from([(
                     "requested",
                     format!("bytes:{requested_bytes}"),
                 )]))
             }
-            Self::TypeCheckStorage(PhysicalStop::Capacity { requested }) => {
+            Self::TypeCheckStorage(PhysicalStop::Capacity { requested })
+            | Self::Stopped(filament_exact::Stop::Physical(PhysicalStop::Capacity { requested })) => {
                 Some(std::collections::BTreeMap::from([(
                     "upstream",
                     format!("{requested:?}"),
@@ -4524,6 +4537,10 @@ impl CheckCause {
             Self::TypeAdmission { code, .. } => *code,
             Self::EmptyPackage { .. } => Code::MissingDeclaration,
             Self::TypeCheckStorage(_) => Code::ResourceExhausted,
+            Self::Stopped(filament_exact::Stop::Cancelled { .. }) => Code::Cancelled,
+            Self::Stopped(filament_exact::Stop::ValueLimit { .. }) => Code::StageLimitExceeded,
+            Self::Stopped(filament_exact::Stop::Physical(_)) => Code::ResourceExhausted,
+            Self::Stopped(filament_exact::Stop::Semantic(_)) => Code::RuntimeInvariant,
             Self::IllTyped(_)
             | Self::StepReadTargetKind { .. }
             | Self::DuplicateMapKey
@@ -4639,6 +4656,22 @@ impl CheckCause {
             }
             Self::TypeCheckStorage(filament_exact::PhysicalStop::WorkspaceLimit { .. }) => {
                 Some("insufficient-next-charge")
+            }
+            Self::Stopped(filament_exact::Stop::Physical(
+                filament_exact::PhysicalStop::Allocation { .. },
+            )) => Some("allocation-failed"),
+            Self::Stopped(filament_exact::Stop::Physical(
+                filament_exact::PhysicalStop::Capacity { .. },
+            )) => Some("reservation-size-overflow"),
+            Self::Stopped(
+                filament_exact::Stop::ValueLimit { .. }
+                | filament_exact::Stop::Physical(
+                    filament_exact::PhysicalStop::WorkspaceLimit { .. },
+                ),
+            ) => Some("insufficient-next-charge"),
+            Self::Stopped(filament_exact::Stop::Cancelled { .. }) => Some("cancelled"),
+            Self::Stopped(filament_exact::Stop::Semantic(_)) => {
+                Some("established-invariant-broken")
             }
             Self::IllTyped(cause) => cause.tag(),
             Self::StepReadTargetKind { .. } => Some("operator-ineligible"),

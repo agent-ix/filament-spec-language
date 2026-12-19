@@ -8,12 +8,11 @@
 //! by the value limits and the storage budget.
 
 use super::refusal::{
-    CheckCause, CheckingLimitKind, CheckingStage, KeyFault, SemanticCheckRefusal, StageLimitCause,
+    CheckCause, CheckingLimitKind, CheckingStage, SemanticCheckRefusal, StageLimitCause,
 };
 use filament_exact::{
     Bounds, Cancel, LimitKind, Needed, Stop, StorageBudget, StorageClass, ValueLimits,
 };
-use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::location::ExpressionLocation;
 
@@ -147,39 +146,33 @@ impl StageExec {
 
 /// The refusal of a kernel operation the checker ran and the kernel stopped.
 ///
-/// An integer-size stop is the checker's `s3.rational_bits` limit; a
-/// cancellation is reported by the owner of the handle; any other stop is
-/// not a limit of the checker, so it is a fault of `invariant`.
+/// An integer-size stop is the checker's `s3.rational_bits` limit; every
+/// other stop (a cancellation, a value limit the checker does not configure,
+/// a storage bound, a semantic stop) is reported as the stop it is.
 pub(crate) fn stop_refusal(
     location: &ExpressionLocation,
     stop: &Stop,
-    invariant: &'static str,
 ) -> SemanticCheckRefusal {
-    match stop {
+    let cause = match stop {
         Stop::ValueLimit {
             limit: LimitKind::IntegerBits,
             bound,
             needed,
-        } => SemanticCheckRefusal {
-            location: location.clone(),
-            cause: Box::new(CheckCause::ResourceExhausted(Box::new(StageLimitCause {
-                stage: CheckingStage::Typing,
-                kind: CheckingLimitKind::RationalBits,
-                limit: *bound,
-                actual: match needed {
-                    Needed::Exact(size) | Needed::AtLeast(size) => u128::from(*size),
-                    Needed::Unrepresentable => u128::MAX,
-                },
-                region: None,
-            }))),
-        },
-        Stop::Cancelled { .. } => super::check::cancelled_refusal(location),
-        _ => SemanticCheckRefusal {
-            location: location.clone(),
-            cause: Box::new(CheckCause::InternalFault(Box::new(KeyFault::StageFault(
-                InternalFault::new("S3", invariant),
-            )))),
-        },
+        } => CheckCause::ResourceExhausted(Box::new(StageLimitCause {
+            stage: CheckingStage::Typing,
+            kind: CheckingLimitKind::RationalBits,
+            limit: *bound,
+            actual: match needed {
+                Needed::Exact(size) | Needed::AtLeast(size) => u128::from(*size),
+                Needed::Unrepresentable => u128::MAX,
+            },
+            region: None,
+        })),
+        _ => CheckCause::Stopped(stop.clone()),
+    };
+    SemanticCheckRefusal {
+        location: location.clone(),
+        cause: Box::new(cause),
     }
 }
 

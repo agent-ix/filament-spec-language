@@ -111,9 +111,7 @@ pub(in crate::check) fn check_claims(
                 checked.refusals.extend(stops.into_iter().map(into_refusal));
                 checked.refusals.push(stop_refusal(
                     &Location::root(Origin::Expression),
-                    &stop,
-                    "hybrid-claim-interval-or-horizon",
-                ));
+                    &stop));
                 break;
             }
         };

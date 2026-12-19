@@ -3113,20 +3113,22 @@ fn refuse(location: &Location, cause: CheckCause) -> SemanticCheckRefusal {
     }
 }
 
-/// The refusal a charge returns when it saw a cancelled [`Cancel`]. It is a
-/// stand-in for the denial: the operation that owns the handle reports the
-/// cancellation, not this refusal.
-pub(crate) fn cancelled_refusal(location: &Location) -> SemanticCheckRefusal {
-    refuse(
-        location,
-        CheckCause::ResourceExhausted(Box::new(StageLimitCause {
-            stage: CheckingStage::Typing,
-            kind: CheckingLimitKind::WorkBudget,
-            limit: 0,
-            actual: 0,
-            region: None,
-        })),
-    )
+/// One poll of `cancel` at `location`: the refusal of the cancellation the
+/// poll saw, if it saw one.
+pub(crate) fn poll_cancel(
+    cancel: Option<&Cancel>,
+    location: &Location,
+) -> Result<(), SemanticCheckRefusal> {
+    match cancel {
+        Some(cancel) if cancel.poll() => match cancel.tripped() {
+            Some(cause) => Err(refuse(
+                location,
+                CheckCause::Stopped(filament_exact::Stop::Cancelled { cause }),
+            )),
+            None => Ok(()),
+        },
+        _ => Ok(()),
+    }
 }
 
 /// Grow a declared-type walk's worklist by `additional` entries, refusing a
@@ -3732,8 +3734,7 @@ impl<'a> Typer<'a> {
     }
 
     /// This pass polling `cancel` at every node charge (FR-276). A cancelled
-    /// handle refuses the next node as a reached work budget; the caller
-    /// that owns the handle reads [`Cancel::tripped`] to tell the two apart.
+    /// handle refuses the next node with the cancellation the poll saw.
     #[must_use]
     pub(crate) fn with_cancel(mut self, cancel: Option<&'a Cancel>) -> Self {
         self.cancel = cancel;
@@ -3752,7 +3753,7 @@ impl<'a> Typer<'a> {
     ) -> Result<ValueType, SemanticCheckRefusal> {
         value_type
             .checked_copy(self.exec.bounds(), self.exec.storage())
-            .map_err(|stop| super::stage_exec::stop_refusal(location, &stop, "typer-copy"))
+            .map_err(|stop| super::stage_exec::stop_refusal(location, &stop))
     }
 
     /// The value limits and cancellation this pass's kernel operations run under.
@@ -3772,7 +3773,7 @@ impl<'a> Typer<'a> {
         location: &Location,
         stop: &filament_exact::Stop,
     ) -> SemanticCheckRefusal {
-        super::stage_exec::stop_refusal(location, stop, "typer-stop")
+        super::stage_exec::stop_refusal(location, stop)
     }
 
     /// The value of a kernel operation this pass ran, or its stop refused
@@ -4244,9 +4245,7 @@ impl<'a> Typer<'a> {
                 })),
             )
         };
-        if self.cancel.is_some_and(Cancel::poll) {
-            return Err(cancelled_refusal(location));
-        }
+        poll_cancel(self.cancel, location)?;
         if *self.nodes >= self.limits.nodes() {
             return Err(exhausted(
                 CheckingLimitKind::Nodes,

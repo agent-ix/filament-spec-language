@@ -2480,7 +2480,7 @@ impl<'a> Lowering<'a> {
         }
         self.graph
             .rank(self.exec.bounds(), self.exec.storage())
-            .map_err(|stop| super::stage_exec::stop_refusal(root, &stop, "node ranking"))?;
+            .map_err(|stop| super::stage_exec::stop_refusal(root, &stop))?;
         let enclosing = enclosing_declarations(&self.graph, self.occurrences);
         for key in self.graph.nodes.keys() {
             if !self.occurrences.has(key.clone()) {
@@ -2635,7 +2635,7 @@ impl<'a> Lowering<'a> {
             self.exec.bounds(),
             self.exec.storage(),
         )
-        .map_err(|stop| super::stage_exec::stop_refusal(root, &stop, "composite ranking"))?
+        .map_err(|stop| super::stage_exec::stop_refusal(root, &stop))?
         .into_iter()
         .collect();
         self.graph.composite_nodes = composites.clone();

@@ -425,7 +425,7 @@ pub(crate) fn check_forms(
                     .scope
                     .seal_plan_union(handle, settled, sealing_exec.bounds(), sealing_exec.storage())
                     .map_err(|stop| {
-                        vec![super::stage_exec::stop_refusal(&location, &stop, "plan-union-seal")]
+                        vec![super::stage_exec::stop_refusal(&location, &stop)]
                     })?
                     .ok_or_else(|| {
                         vec![SemanticCheckRefusal {

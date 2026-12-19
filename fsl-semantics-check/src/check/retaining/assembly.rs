@@ -173,9 +173,7 @@ pub(in crate::check) fn assemble(
             .map_err(|stop| {
                 vec![super::super::stage_exec::stop_refusal(
                     &Location::root(Origin::Expression),
-                    &stop,
-                    "type node ranking",
-                )]
+                    &stop)]
             })?
             .into_iter()
             .collect(),

@@ -3573,9 +3573,7 @@ impl<'a> Typer<'a> {
             dividend_range,
             divisor_range,
             || {
-                if self.cancel.is_some_and(Cancel::poll) {
-                    return Err(super::cancelled_refusal(location));
-                }
+                super::poll_cancel(self.cancel, location)?;
                 if let Some(context) = self.context.as_mut() {
                     if let Err(denied) = context.exec.charge_work(1) {
                         return Err(SemanticCheckRefusal {
@@ -4857,9 +4855,7 @@ impl<'a> Typer<'a> {
                                 let dividend = self.static_range(&left);
                                 let divisor = self.static_range(&right);
                                 let mut charge = || {
-                                    if self.cancel.is_some_and(filament_exact::Cancel::poll) {
-                                        return Err(super::cancelled_refusal(&location));
-                                    }
+                                    super::poll_cancel(self.cancel, &location)?;
                                     let denied = if let Some(context) = &mut self.context {
                                         context
                                             .exec

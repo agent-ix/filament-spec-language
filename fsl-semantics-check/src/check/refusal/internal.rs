@@ -17,7 +17,7 @@ impl SemanticCheckRefusal {
             TypeCheckError::Refused(refusal) => return Self::from_ill_typed(location, refusal),
             TypeCheckError::Stopped(Stop::Physical(stop)) => CheckCause::TypeCheckStorage(stop),
             TypeCheckError::Stopped(stop) => {
-                return crate::check::stage_exec::stop_refusal(location, &stop, "type-check-stop")
+                return crate::check::stage_exec::stop_refusal(location, &stop)
             }
         };
         Self {

@@ -445,9 +445,7 @@ fn encode_expression(
     let mut pending = vec![root.root()];
     while let Some(expr) = pending.pop() {
         // One poll per measured node: the measure pass's own work charge.
-        if targets.cancel.is_some_and(filament_exact::Cancel::poll) {
-            return Err(super::check::cancelled_refusal(targets.location));
-        }
+        super::check::poll_cancel(targets.cancel, targets.location)?;
         // The node's sub-expressions in source order; pushed reversed below
         // so the first is visited next.
         let first = pending.len();
