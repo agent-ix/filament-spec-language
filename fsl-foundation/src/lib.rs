@@ -31,6 +31,7 @@ pub mod budget;
 pub mod canonical_json;
 pub mod consequent;
 pub mod diagnostic;
+pub mod exec;
 pub mod ident;
 pub mod identifier_mangling;
 pub mod identity_limits;
@@ -55,6 +56,7 @@ pub mod setting;
 pub mod significant_content;
 pub mod source;
 pub mod source_map;
+pub mod stop_record;
 /// Gated on 64-bit atomics: the total is a `u64` that a shared reference adds
 /// to, which targets without them (such as `thumbv7em-none-eabi`) cannot hold.
 #[cfg(target_has_atomic = "64")]
