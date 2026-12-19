@@ -32,9 +32,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
 use filament_exact::{
     Bounds, CardinalityBound, CarriedQuantityType, CollectionKind, CollectionType, EffectiveId,
-    EnumShape, FloatType, IeeeWidth, Integer, IntegerInterval, LimitKind, Needed,
-    NodeKey, PhysicalStop, Presence, QuantityCarrier, RoundingMode, Stop, StorageBox,
-    StorageBudget, ValueType,
+    EnumShape, FloatType, IeeeWidth, Integer, IntegerInterval, LimitKind, Needed, NodeKey,
+    PhysicalStop, Presence, QuantityCarrier, RoundingMode, Stop, StorageBox, StorageBudget,
+    ValueType,
 };
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::identity_limits::IdentityLimits;
@@ -5778,8 +5778,7 @@ impl PackageDeclarations {
                 .with_alias(&selection.alias);
             selected.push((admitted, selection.span));
         }
-        let imported = units::Imported::new(&selected, exact)
-        .map_err(|stop| {
+        let imported = units::Imported::new(&selected, exact).map_err(|stop| {
             let span = stage_0
                 .selections
                 .models

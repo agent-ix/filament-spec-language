@@ -1305,7 +1305,11 @@ impl AdmittedModel {
             }
             .into());
         }
-        Ok(Self::assemble(domain_package, view, Exact::new(bounds, storage))?)
+        Ok(Self::assemble(
+            domain_package,
+            view,
+            Exact::new(bounds, storage),
+        )?)
     }
 
     /// `view`'s own domain package, admitted with `view`: the package the

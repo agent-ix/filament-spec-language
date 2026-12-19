@@ -1048,7 +1048,8 @@ pub(crate) fn checked_dispatch_core(
 ) -> Result<PackageDeclarations, DispatchBridgeRefusal> {
     let mut steps = FamilySteps::new(&root.key, meter.limits().family_steps);
     let domain_package = view.domain_package();
-    let model = AdmittedModel::from_view(view, exact.bounds(), exact.storage()).map_err(DispatchBridgeRefusal::Stopped)?;
+    let model = AdmittedModel::from_view(view, exact.bounds(), exact.storage())
+        .map_err(DispatchBridgeRefusal::Stopped)?;
     let outcome = link_dispatch_counted(view, &root.key, root.closure, meter, &mut steps);
     let type_identities = view.type_identities();
     let table = match outcome {

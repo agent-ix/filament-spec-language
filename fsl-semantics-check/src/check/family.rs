@@ -2199,7 +2199,9 @@ fn occurrences_of<'m, S>(
     identity: &'m NodeKey,
     roles: &'m Roles<S>,
 ) -> impl Iterator<Item = (NodeKey, Origin, &'m S)> + 'm {
-    roles.values().flat_map(|spans| role_occurrences(identity, spans))
+    roles
+        .values()
+        .flat_map(|spans| role_occurrences(identity, spans))
 }
 
 /// `identity`'s `role` occurrences in ordinal order.
@@ -2757,11 +2759,11 @@ pub(crate) mod checking_tests {
         empty_scope, fill_key, limits, measure_resolved, root_location,
     };
     use super::*;
-    use fsl_foundation::Setting;
     use crate::check::stage_exec::StageExec;
     use crate::family::{
         CheckContext, DiagnosticSink, FamilyContract, FamilyContractStageLimits, ScopeStack,
     };
+    use fsl_foundation::Setting;
     use ix_trace_rs::trace;
 
     fn check_declaration_body(

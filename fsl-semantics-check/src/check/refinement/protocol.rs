@@ -32,10 +32,10 @@ use super::{
     StepRowDraft, StepTargetDraft, UnsupportedFeature,
 };
 use crate::check::check::ScopedHistory;
+use crate::check::exact_ops::Exact;
 use crate::check::lowering::AdmittedModel;
 use crate::check::protocol_clause::{BoundAttempt, ProtocolDraft};
 use crate::check::refusal::{CheckCause, SemanticCheckRefusal};
-use crate::check::exact_ops::Exact;
 use crate::check::state_clause::ClauseDeclarations;
 use crate::family::CheckContext;
 use filament_checked::key::DeclarationKey;

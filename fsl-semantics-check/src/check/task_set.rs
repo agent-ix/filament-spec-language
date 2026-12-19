@@ -483,14 +483,15 @@ fn analyse<'f>(
                 budget.span,
             )),
             (CriticalityForm::Hi, Some(_), Some(lo), Some(hi))
-                if exact.rational_less(hi, lo)? => {
-                    findings.push(invalid(
-                        set,
-                        &[name],
-                        TaskSetDefect::BudgetOrder,
-                        task.wcet.span,
-                    ));
-                }
+                if exact.rational_less(hi, lo)? =>
+            {
+                findings.push(invalid(
+                    set,
+                    &[name],
+                    TaskSetDefect::BudgetOrder,
+                    task.wcet.span,
+                ));
+            }
             _ => {}
         }
         if let Some(bcet) = &bcet {

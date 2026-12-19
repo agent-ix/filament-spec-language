@@ -427,12 +427,8 @@ pub(crate) fn check_type_invariant<'a>(
     let view = invariant
         .view(cx.exec.bounds(), cx.exec.storage())
         .map_err(|stop| super::stage_exec::stop_refusal(declarations.location, &stop))?;
-    let typed = check_clause(
-        &view,
-        declarations,
-        &mut cx.reborrow(declarations.scope),
-    )
-    .map_err(|refusal| invariant.refusal(refusal))?;
+    let typed = check_clause(&view, declarations, &mut cx.reborrow(declarations.scope))
+        .map_err(|refusal| invariant.refusal(refusal))?;
     // A record or event value is evaluated with no object universe (FR-366
     // "Evaluation per reachable value"), so a read of an object, a
     // relationship or a population has nothing to observe.
