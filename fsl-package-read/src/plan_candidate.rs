@@ -128,7 +128,7 @@ pub fn locate_plan_candidate_refusal(
     let Ok(mut wire) = serde_json::from_slice::<serde_json::Value>(bytes) else {
         return Ok(refusal);
     };
-    let mut graph = match crate::wire_id::WireGraph::of_package_value(
+    let graph = match crate::wire_id::WireGraph::of_package_value(
         &wire,
         native.bounds(),
         native.storage(),
