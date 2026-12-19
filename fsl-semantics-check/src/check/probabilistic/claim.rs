@@ -1637,7 +1637,7 @@ impl Pass<'_, '_> {
                 .iter()
                 .find(|item| item.key == key)
                 .ok_or_else(|| broken("confidence-states-every-parameter"))?;
-            self.exact(claim, &item.value)
+            self.written_value(claim, &item.value)
         };
         Ok(Some(admit_confidence(
             value(Alpha)?,
@@ -1647,14 +1647,14 @@ impl Pass<'_, '_> {
     }
 
     /// `value` reduced under the written-value bound (FR-185 "Exact values").
-    fn exact(
+    fn written_value(
         &self,
         claim: &ClaimCx<'_>,
         value: &ExactValueForm,
     ) -> Result<Rational, SemanticCheckRefusal> {
         let location = claim.exact_location(value)?;
         let ceiling = self.input.limits.rational_bits();
-        exact::value(value, ceiling)
+        exact::value(value, ceiling, self.exact())
             .map_err(|fault| exact_refusal(fault, ceiling, value.span, location))
     }
 
@@ -1674,7 +1674,7 @@ impl Pass<'_, '_> {
                 event,
             } => {
                 let bound =
-                    keep(refusals, self.exact(claim, threshold)).map(|bound| bound_of(*op, bound));
+                    keep(refusals, self.written_value(claim, threshold)).map(|bound| bound_of(*op, bound));
                 if let (EventForm::Temporal(formula), true) = (event, is_infinite(profile)) {
                     if let Some(shape) = reach_shape(formula) {
                         let target = self.reach(claim, formula, shape, cx, nodes, refusals);
@@ -1696,7 +1696,7 @@ impl Pass<'_, '_> {
                 op,
                 threshold,
             } => {
-                let q = keep(refusals, self.exact(claim, level));
+                let q = keep(refusals, self.written_value(claim, level));
                 let measured = keep(refusals, self.measure(claim, measure, cx, nodes));
                 let (measure, measured) = measured?;
                 let threshold = keep(
@@ -1716,7 +1716,7 @@ impl Pass<'_, '_> {
                 threshold,
             } => {
                 let bound =
-                    keep(refusals, self.exact(claim, threshold)).map(|bound| bound_of(*op, bound));
+                    keep(refusals, self.written_value(claim, threshold)).map(|bound| bound_of(*op, bound));
                 let fraction = keep(refusals, self.fraction(claim, fraction, cx, nodes));
                 Some(ProbFormDraft::MeanOfFraction {
                     bound: bound?,
@@ -1730,7 +1730,7 @@ impl Pass<'_, '_> {
                 threshold,
             } => {
                 let bound =
-                    keep(refusals, self.exact(claim, threshold)).map(|bound| bound_of(*op, bound));
+                    keep(refusals, self.written_value(claim, threshold)).map(|bound| bound_of(*op, bound));
                 let predicate = keep(refusals, self.predicate(claim, predicate, cx, nodes));
                 let weight = keep(refusals, self.weight(claim, weighting.as_ref()));
                 Some(ProbFormDraft::LongRunFraction {
