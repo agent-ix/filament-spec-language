@@ -1666,6 +1666,7 @@ impl<'p> BarePackage<'p> {
                 }
                 WalkFailure::Equality(refusal) => BareSelectionFailure::Equality(refusal),
                 WalkFailure::Fault(failure) => SlotSelectionFailure::Fault(failure).into(),
+                WalkFailure::Stopped(stop) => BareSelectionFailure::stopped("bare-walk")(stop),
             })?;
         let world = self.world(bounds, storage)?;
         if projection
@@ -1951,6 +1952,7 @@ impl<'p> BarePackage<'p> {
                     }
                     WalkFailure::Equality(refusal) => BareSelectionFailure::Equality(refusal),
                     WalkFailure::Fault(failure) => SlotSelectionFailure::Fault(failure).into(),
+                    WalkFailure::Stopped(stop) => BareSelectionFailure::stopped("bare-walk")(stop),
                 })?
         {
             let world = world()?;
@@ -1978,6 +1980,7 @@ impl<'p> BarePackage<'p> {
                 }
                 WalkFailure::Equality(refusal) => BareSelectionFailure::Equality(refusal),
                 WalkFailure::Fault(failure) => SlotSelectionFailure::Fault(failure).into(),
+                WalkFailure::Stopped(stop) => BareSelectionFailure::stopped("bare-walk")(stop),
             })?;
         let Some(projection) = projection else {
             return Ok(None);
@@ -2028,6 +2031,7 @@ fn walk_selection_failure(original: WalkFailure) -> BareSelectionFailure {
         | WalkFailure::FunctionResultType { view, .. } => BareSelectionFailure::Unsupported(view),
         WalkFailure::Equality(original) => BareSelectionFailure::Equality(original),
         WalkFailure::Fault(original) => SlotSelectionFailure::Fault(original).into(),
+        WalkFailure::Stopped(stop) => BareSelectionFailure::stopped("bare-walk")(stop),
     }
 }
 const ROWS_POINTER_BYTES: usize = "/checked_term_data/protocol_locations".len();

@@ -120,6 +120,7 @@ impl BareWalker<'_> {
             }
             let selection = match original {
                 BuildError::Fault(original) => SlotSelectionFailure::Fault(original).into(),
+                BuildError::Stopped(stop) => BareSelectionFailure::stopped("callable-read")(stop),
                 BuildError::Equality(original) => BareSelectionFailure::Equality(original),
                 BuildError::Preparation => {
                     SlotSelectionFailure::Fault(fault("callable-body-read-retains-original-stop"))
@@ -268,6 +269,7 @@ impl BareWalker<'_> {
                 })
             }
             BuildError::Fault(original) => Ok(SlotSelectionFailure::Fault(original).into()),
+            BuildError::Stopped(stop) => Ok(BareSelectionFailure::stopped("callable-read")(stop)),
             BuildError::Preparation => Err(BuildError::Preparation),
             BuildError::Suspended => {
                 Err(fault("reader-function-projection-resolves-its-suspensions").into())

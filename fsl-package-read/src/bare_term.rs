@@ -172,6 +172,7 @@ pub(crate) fn walk_failure(failure: WalkFailure) -> BareSelectionFailure {
         | WalkFailure::FunctionResultType { view, .. } => BareSelectionFailure::Unsupported(view),
         WalkFailure::Equality(refusal) => BareSelectionFailure::Equality(refusal),
         WalkFailure::Fault(failure) => SlotSelectionFailure::Fault(failure).into(),
+        WalkFailure::Stopped(stop) => BareSelectionFailure::stopped("bare-walk")(stop),
     }
 }
 

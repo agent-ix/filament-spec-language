@@ -1406,6 +1406,13 @@ fn project_index(
                 ReaderSlot::Unsupported(unsupported)
             }
             Err(BuildError::Fault(fault)) => return Err(PackageRefusal::Fault(fault)),
+            Err(BuildError::Stopped(stop)) => {
+                return Err(PackageRefusal::Exhausted(
+                    fsl_package_base::NativeJoinFailure::Rows(crate::row_ledger::stopped(
+                        "reader-projection",
+                    )(stop)),
+                ));
+            }
             Err(BuildError::Equality(_)) => {
                 return Err(PackageRefusal::Fault(self::fault(
                     "source-route-equality-has-producer-rows",
@@ -2198,6 +2205,8 @@ pub(crate) enum WalkFailure {
     Equality(EqualityWitnessRefusal),
     /// The admitted package broke a projection invariant.
     Fault(InternalFault),
+    /// The caller's bounds, cancellation or storage owner stopped the walk.
+    Stopped(filament_exact::Stop),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -2294,6 +2303,7 @@ impl<'wire> BareWalker<'wire> {
         result.map_err(|original| {
             Failure::Selection(match original {
                 BuildError::Fault(original) => crate::SlotSelectionFailure::Fault(original).into(),
+                BuildError::Stopped(stop) => crate::BareSelectionFailure::stopped("reader-walk")(stop),
                 BuildError::Equality(original) => crate::BareSelectionFailure::Equality(original),
                 BuildError::Unsupported { reason, node } => match self.index.key(&node) {
                     Ok(key) => {
@@ -2575,6 +2585,7 @@ impl<'wire> BareWalker<'wire> {
             BuildError::Fault(original) => {
                 Error::Selection(crate::SlotSelectionFailure::Fault(original).into())
             }
+            BuildError::Stopped(stop) => Error::Selection(Selection::stopped("reader-preparation")(stop)),
             BuildError::Unsupported { reason, node } => {
                 let retained = (|| {
                     caller.storage(256)?;
@@ -2916,6 +2927,7 @@ impl<'wire> BareWalker<'wire> {
                 }
             }
             BuildError::Fault(fault) => Err(WalkFailure::Fault(fault)),
+            BuildError::Stopped(stop) => Err(WalkFailure::Stopped(stop)),
             BuildError::Preparation => {
                 unreachable!("the ordinary projection has no diagnostic caller")
             }
@@ -2980,6 +2992,7 @@ impl<'wire> BareWalker<'wire> {
                 }))
             }
             BuildError::Fault(fault) => Err(WalkFailure::Fault(fault)),
+            BuildError::Stopped(stop) => Err(WalkFailure::Stopped(stop)),
             BuildError::Preparation => {
                 unreachable!("the ordinary projection has no diagnostic caller")
             }
