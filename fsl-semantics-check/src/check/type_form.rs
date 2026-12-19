@@ -1740,7 +1740,7 @@ mod tests {
         for (numerator, denominator) in [(1, 4), (-3, 1), (0, 1), (7, 12)] {
             assert!(
                 crate::check::test_exact::exact()
-                    .contains_rational(&domain, &value(numerator, denominator))
+                    .contains_rational(domain, &value(numerator, denominator))
                     .expect("within the fixture limits"),
                 "{numerator}/{denominator} is a member"
             );
@@ -1748,7 +1748,7 @@ mod tests {
         for (numerator, denominator) in [(8, 1), (-4, 1), (1, 13), (127, 5000)] {
             assert!(
                 !crate::check::test_exact::exact()
-                    .contains_rational(&domain, &value(numerator, denominator))
+                    .contains_rational(domain, &value(numerator, denominator))
                     .expect("within the fixture limits"),
                 "{numerator}/{denominator} is not a member"
             );

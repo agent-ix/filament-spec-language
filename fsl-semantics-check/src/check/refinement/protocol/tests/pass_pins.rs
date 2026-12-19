@@ -100,7 +100,6 @@ fn reported(text: &str, entry: Entry) -> Vec<String> {
     }
 }
 
-const FUNCTION: &str = "function steady using v(): Boolean pure { true }\n";
 const BAD_FUNCTION: &str = "function skewed using v(): Boolean pure { 1 }\n";
 const INVARIANT: &str = "invariant Held using v on M::Node at current { true }\n";
 const BAD_INVARIANT: &str = "invariant Invalid using v on M::Node at current { self.total }\n";
@@ -134,20 +133,6 @@ fn bad_rows() -> String {
         "step M::Node::step -> A::Acc::add(self);",
         "step M::Node::step -> A::Acc::add(self, 1);",
     )
-}
-
-/// A unit with work for every stage of the pass.
-fn whole_unit() -> String {
-    [
-        &header(true),
-        FUNCTION,
-        INVARIANT,
-        PRECONDITION,
-        TEMPORAL,
-        &fill(""),
-        &refinement(ROWS),
-    ]
-    .concat()
 }
 
 /// Units with defects in different stages: each of the three policies

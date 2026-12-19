@@ -612,7 +612,7 @@ mod stack_safe_tests {
     use super::super::NodeContent;
     use super::*;
     use crate::small_stack::on_small_stack;
-    use filament_exact::{Identifier, PathSegment};
+    use filament_exact::PathSegment;
     use ix_trace_rs::trace;
 
     fn key(label: &str) -> NodeKey {

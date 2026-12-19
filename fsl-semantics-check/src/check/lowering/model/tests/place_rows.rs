@@ -155,7 +155,7 @@ fn a_map_slot_selector_is_the_key_node_of_the_map_type() {
     use crate::model::normalize::{normalize, NormalizeOutcome};
     use filament_exact::{MapType, Presence, ValueType};
     use filament_semantic_value::declaration::{
-        FieldDeclaration, ObjectTypeDeclaration, TypeEnvironment,
+        FieldDeclaration, ObjectTypeDeclaration,
     };
 
     let keyed = [

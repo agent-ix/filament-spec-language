@@ -55,6 +55,7 @@ fn clock_place_type_recursive(
 }
 
 /// The old recursive `model_value_type`.
+#[allow(clippy::too_many_arguments)]
 fn model_value_type_recursive(
     value_type: &ValueTypeRef,
     multiplicity: Multiplicity,

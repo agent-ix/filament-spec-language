@@ -1461,7 +1461,7 @@ mod tests {
     fn ranks_agree_with_node_key_order() {
         let mut input = keys(400);
         // Rebuild some keys independently so equal keys need not share storage.
-        let rebuilt: Vec<NodeKey> = input.iter().step_by(7).map(|key| key.clone()).collect();
+        let rebuilt: Vec<NodeKey> = input.iter().step_by(7).cloned().collect();
         input.extend(rebuilt);
         input.reverse();
         let mut expected = input.clone();
