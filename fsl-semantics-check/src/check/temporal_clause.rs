@@ -71,7 +71,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::check::fault::temporal_clause as fault;
 use filament_contract_model::{NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource};
 use filament_exact::NodeKey;
-use filament_exact::{Integer, Rational, Stop, StorageLease, ValueType};
+use filament_exact::{Integer, Needed, Rational, Stop, StorageLease, ValueType};
 use filament_semantic_value::bound::{
     DomainKey, TemporalInterval, TemporalUpper, TimedInterval, TimedIntervalError,
 };
@@ -622,7 +622,19 @@ fn aggregate_duration_bound(
         .timed
         .units
         .convert(&magnitude, &quantity.unit.name, target, exact)
-        .map_err(|cause| window_bound_refusal(cause, quantity.unit.span))?;
+        .map_err(|cause| match cause {
+            // The kernel's integer-size limit is `s3.rational_bits`.
+            TimeUnitCause::Stopped(Stop::ValueLimit {
+                limit: filament_exact::LimitKind::IntegerBits,
+                bound,
+                needed: Needed::Exact(size) | Needed::AtLeast(size),
+            }) => located(
+                LimitExceeded::new(Setting::S3RationalBits, bound, u128::from(size)),
+                declarations,
+                quantity.span,
+            ),
+            cause => window_bound_refusal(cause, quantity.unit.span),
+        })?;
     // The converted value is the emitted literal: the ceiling bounds it too.
     let bits = converted
         .numerator()

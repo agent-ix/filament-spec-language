@@ -3499,13 +3499,15 @@ pub(crate) mod checking_tests {
         let mut findings = Vec::new();
         for file in &files {
             let text = std::fs::read_to_string(file).expect("source reads");
-            // The one per-unit accumulator behind `Scope` (FR-400): it is
-            // owned by one scope and its clones, never reachable from a
+            // The per-unit accumulator behind `Scope` (FR-400) and the
+            // query-local state of one authoring request: each is
+            // owned by one scope or request and its clones, never reachable from a
             // static, and the checked graph that holds the scope must be
             // `Send + Sync`.
-            let per_unit_accumulator = file.ends_with("check/source_facts.rs");
+            let per_unit_accumulator = file.ends_with("check/source_facts.rs")
+                || file.ends_with("check/authoring.rs");
             for finding in global_state_findings(&text) {
-                if per_unit_accumulator && finding == "type Mutex" {
+                if per_unit_accumulator && (finding == "type Mutex" || finding == "use Mutex") {
                     continue;
                 }
                 findings.push(format!("{}: {finding}", file.display()));
@@ -3569,6 +3571,10 @@ pub(crate) mod checking_tests {
     /// own text does not carry the attribute, so it is left out by name. A
     /// `tests` directory is left out only when its parent module declares it
     /// that way; otherwise the walk panics.
+    /// Modules `check` declares under `cfg(test)` or the `test-support` feature
+    /// only: fixtures that never reach a shipped build.
+    const TEST_ONLY_MODULES: [&str; 3] = ["test_exact", "depth_forms", "union_fixture"];
+
     fn collect_sources(directory: &std::path::Path, files: &mut Vec<std::path::PathBuf>) {
         for entry in std::fs::read_dir(directory).expect("directory reads") {
             let path = entry.expect("entry reads").path();
@@ -3594,7 +3600,10 @@ pub(crate) mod checking_tests {
                 && !path
                     .file_stem()
                     .and_then(|stem| stem.to_str())
-                    .is_some_and(|stem| stem.contains("tests"))
+                    .is_some_and(|stem| {
+                        stem.contains("tests")
+                            || TEST_ONLY_MODULES.contains(&stem)
+                    })
             {
                 files.push(path);
             }

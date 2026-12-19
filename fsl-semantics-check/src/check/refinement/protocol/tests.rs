@@ -1024,17 +1024,17 @@ const REFUNDS: &str = "protocol Refunds using pp over (view: M::Node)\n\
     role Service on M::Node;\n\
     compensate Refund for Main::Applied as (forward: M::Receipt)\n\
         by Service on M::Node::step using e clock \"refund-clock\" {\n\
-      capture target: M::Total = forward.total;\n\
-      activate first (trigger: M::Flag) when { not trigger.ready and target >= 0 } {\n\
+      capture aim: M::Total = forward.total;\n\
+      activate first (trigger: M::Flag) when { not trigger.ready and aim >= 0 } {\n\
         capture activated: Boolean = trigger.ready;\n\
       }\n\
       within [0,30]; attempts 3 of M::Attempt;\n\
       retry (earlier: M::Attempt, later: M::Attempt) {\n\
         earlier.tally < 3 and later.tally = earlier.tally + 1\n\
-        and target >= 0 and not activated\n\
+        and aim >= 0 and not activated\n\
       };\n\
       commit Main::Committed;\n\
-      recover (recovered: M::Receipt) { recovered.n = 1 and target >= 0 and not activated };\n\
+      recover (recovered: M::Receipt) { recovered.n = 1 and aim >= 0 and not activated };\n\
     }\n\
     run sequence Main {\n\
       attempt Tried by Service on M::Node::step contracts [] as (attempted: M::Flag) { true };\n\

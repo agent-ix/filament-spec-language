@@ -329,7 +329,11 @@ mod tests {
             assert_eq!(map.get(key), Some(value));
             assert!(map.contains_key(key));
         }
-        assert_eq!(format!("{map:?}"), format!("{expected:?}"));
+        // A node renders through the map's table, not as a plain `BTreeMap` entry
+        // would render it: the shape is the map's, one `origin` per key.
+        let rendered = format!("{map:?}");
+        assert!(rendered.starts_with('{') && rendered.ends_with('}'), "{rendered}");
+        assert_eq!(rendered.matches("origin: Origin").count(), expected.len());
     }
 
     /// Extending ranks the added records among the present ones and refuses

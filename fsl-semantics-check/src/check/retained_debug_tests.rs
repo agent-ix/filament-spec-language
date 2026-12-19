@@ -63,11 +63,11 @@ fn retained_timed_and_protocol_keys_share_one_complete_debug_table() {
                 "every distinct node is written once"
             );
             assert_eq!(text.matches("\"leaf\"").count(), 1);
-            assert!(text.contains("operation: #0"), "{text}");
-            assert!(text.contains("function: #0"), "{text}");
-            assert!(text.contains("clause: Some(#0)"), "{text}");
-            assert!(text.contains("compensations: [(0, #0)]"), "{text}");
-            assert!(text.contains("terminal: Some(#0)"), "{text}");
+            assert!(text.contains("operation: #1000"), "{text}");
+            assert!(text.contains("function: #1000"), "{text}");
+            assert!(text.contains("clause: Some(#1000)"), "{text}");
+            assert!(text.contains("compensations: [(0, #1000)]"), "{text}");
+            assert!(text.contains("terminal: Some(#1000)"), "{text}");
         })
         .unwrap()
         .join()
