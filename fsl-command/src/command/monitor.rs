@@ -656,7 +656,7 @@ fn read_record(
 /// FR-644 "Provider-routed items": the request's `items` with the
 /// `subject`, `documents` and `deadline_ms` beside them, each read as FR-620
 /// reads it in a `native-analyze/1` request; `None` for a request without
-/// `items`, which carries none of the three; `require_certified` is read the
+/// `items`, which carries neither subject nor documents; `require_certified` is read the
 /// same way (FR-1052).
 #[implements("FR-1052-AC-14")]
 fn read_routed(
@@ -674,7 +674,6 @@ fn read_routed(
         let beside = [
             ("subject", request.subject.is_some()),
             ("documents", !request.documents.is_empty()),
-            ("deadline_ms", request.deadline_ms.is_some()),
             ("require_certified", request.require_certified.is_some()),
         ];
         return match beside.iter().find(|(_, present)| *present) {
@@ -687,7 +686,9 @@ fn read_routed(
     }
     let mut limits = super::analyze::analyze_limits(
         &wire::AnalyzeRequestLimitOverrides::default(),
-        request.deadline_ms,
+        Some(request.deadline_ms.map_or(caller.deadline_ms(), |given| {
+            given.min(caller.deadline_ms())
+        })),
     );
     caller.apply_to_analyze(&mut limits);
     super::analyze::refuse_engine_conflict(Some(&items), &limits)?;
@@ -1046,11 +1047,10 @@ fn drive(
                 Some(state) => MonitorSession::resume(package, state, open(), &limits, under),
                 None => MonitorSession::open(package, open(), &limits, under),
             };
-            // FR-853: a tripped handle still opens the session, so an `open`
-            // or `resume` refusal wins over the cancellation; the stream then
-            // reads no record and returns the cancelled summary.
+            // Open or resume uses the route's original cancellation handle.
             let session = start(cancel).map_err(cause_of)?;
             let record_window = opening.map(RouteDeadline::finish_window);
+            super::poll_cancel(cancel)?;
             stream(
                 directory,
                 session,
@@ -1113,7 +1113,13 @@ fn stream(
             }
             read += 1;
             let position = observed.checked_sub(1);
-            let record = match read_record(&line, &inputs.snapshots, inputs.kind) {
+            let decoded = read_record(&line, &inputs.snapshots, inputs.kind);
+            if let Some(cause) = cancel.cause() {
+                read -= 1;
+                stopped = Some(cause);
+                return Ok(false);
+            }
+            let record = match decoded {
                 Ok(record) => record,
                 Err(LocatedReason { at: member, reason }) => {
                     refused += 1;
@@ -1125,11 +1131,19 @@ fn stream(
                 Record::End => return Ok(false),
                 Record::Checkpoint(path) => {
                     let target = directory.join(&path);
-                    std::fs::write(&target, session.checkpoint().map_err(cause_of)?.as_bytes())
-                        .map_err(|error| RunCause::Io {
-                            path: target,
-                            error,
-                        })?;
+                    let checkpoint = session.checkpoint().map_err(cause_of)?;
+                    match super::output_file::replace_checkpoint(
+                        &target,
+                        checkpoint.as_bytes(),
+                        cancel,
+                    ) {
+                        Err(_) if cancel.cause().is_some() => {
+                            read -= 1;
+                            stopped = cancel.cause();
+                            return Ok(false);
+                        }
+                        outcome => outcome?,
+                    }
                     return Ok(true);
                 }
                 Record::Progress(progress) => session.assert_progress(progress, cancel),
@@ -1188,12 +1202,15 @@ fn stream(
     // This is the terminal cancellation decision. finish consumes the
     // session, so a second read of the live handle there could discard all
     // admitted records and settlements instead of reporting the prefix.
-    let stopped = stopped.or_else(|| cancel.cause());
-    let outcome = match stopped {
-        Some(cause) => session.cancelled(cause),
-        None => session.finish(&Cancel::new()),
-    }
+    let (outcome, terminal_stop) = deadline::with_deadline(cancel, record_window, || {
+        if let Some(cause) = stopped {
+            session.cancelled(cause).map(|result| (result, Some(cause)))
+        } else {
+            session.finish_or_cancelled(cancel)
+        }
+    })
     .map_err(cause_of)?;
+    let stopped = terminal_stop;
     let mut clauses = Vec::new();
     let mut codes = Vec::new();
     for (name, (record, settlement)) in names
@@ -1431,7 +1448,9 @@ where
 {
     deadline::with_route_deadline(
         execution.cancel,
-        std::time::Duration::from_millis(execution.caller.deadline_ms()),
+        std::time::Duration::from_millis(
+            execution.limits.deadline_ms(execution.caller.deadline_ms()),
+        ),
         |opening| monitor_open(execution, opening),
     )
 }

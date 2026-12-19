@@ -1856,8 +1856,7 @@ fn a_deadline_cancellation_keeps_settled_clauses() {
     assert_eq!(open.exit_code, 22);
 }
 
-/// FR-853-AC-3 (TC-2413): a handle already cancelled reads no record and
-/// hands the sink no event; every clause is cancelled at step 0.
+/// FR-853-AC-3 (TC-2413): an already cancelled handle stops before opening.
 #[test]
 #[trace("TC-2413", "FR-853-AC-3")]
 fn an_already_cancelled_stream_reads_no_record() {
@@ -1869,30 +1868,25 @@ fn an_already_cancelled_stream_reads_no_record() {
         None,
         &cancel,
     );
-    let summary = summary.expect("a cancelled stream returns its summary");
-    let value = summary.as_value();
+    let error = summary.expect_err("a cancelled request cannot open a stream");
+    let value = error.value().unwrap();
     assert_eq!(pulled, 0, "{value}");
     assert!(seen.is_empty(), "{seen:?}");
-    assert_eq!(value["records"], 0, "{value}");
-    assert_eq!(
-        value["clauses"][0]["settlement"],
-        json!({"step": "0", "trigger": "cancelled", "cause": "requested"}),
-        "{value}"
-    );
-    assert_eq!(value["cancelled"], "requested", "{value}");
-    assert_eq!(summary.exit_code, 22);
+    assert_eq!(value["code"], "cancelled", "{value}");
+    assert!(value.to_string().contains("requested"), "{value}");
+    assert_eq!(error.category().exit_code(), 22);
 
-    // FR-644-AC-4's refusal still wins over the tripped handle.
+    // Intake does not look up a selected clause after cancellation.
     let (seen, refused, pulled) = monitor_records(
         json!([{"name": "Absent"}]),
         observations(&[0, 1]),
         None,
         &cancel,
     );
-    let error = refused.expect_err("an unknown clause refuses");
-    assert_eq!(error.category().exit_code(), 20);
+    let error = refused.expect_err("the cancelled open stops first");
+    assert_eq!(error.category().exit_code(), 22);
     let envelope = error.value().expect("a refusal envelope");
-    assert!(envelope.to_string().contains("Absent"), "{envelope}");
+    assert_eq!(envelope["code"], "cancelled", "{envelope}");
     assert_eq!((seen.len(), pulled), (0, 0));
 }
 
@@ -2746,15 +2740,14 @@ fn command_monitor_settles_unknown_backends_and_unknown_answers() {
 }
 
 /// FR-644-AC-11 (TC-2984), library half: `cancel` fired before `monitor` is
-/// called settles the item `incomplete` `cancelled{requested}` and sends no
-/// provider request.
+/// called stops opening with the direct cause and sends no provider request.
 #[test]
 #[trace("TC-2984", "FR-644-AC-11")]
-fn a_cancelled_monitor_settles_its_items_incomplete() {
+fn a_cancelled_monitor_stops_before_provider_items() {
     let cancel = filament_exact::Cancel::new();
     cancel.cancel(filament_exact::CancelCause::Requested);
     let recorded = Recorded::new();
-    let (summary, _) = monitor_with_items(
+    let (summary, events) = monitor_with_items(
         json!([{"name": "Reaches"}, {"name": "Never"}]),
         Some(json!([{"claim": "Even", "kind": "value-validity", "backend": RECORDING}])),
         vec![recorded.provider(fsl_analyze::provider::ProviderVerdict::Proved)],
@@ -2763,37 +2756,19 @@ fn a_cancelled_monitor_settles_its_items_incomplete() {
     );
     assert_eq!(recorded.calls(), 0);
     assert_eq!(recorded.items(), 0, "no item reaches a provider");
-    let summary = summary.expect("a cancelled stream returns its summary");
-    let value = summary.as_value();
-    assert!(
-        !value["items"].as_array().expect("items").is_empty(),
-        "{value}"
-    );
-    assert_eq!(summary.exit_code, 22, "{value}");
-    for item in value["items"].as_array().expect("items") {
-        assert_eq!(item["category"], "incomplete", "{item}");
-        assert!(item.to_string().contains("requested"), "{item}");
-    }
+    let error = summary.expect_err("a cancelled open cannot produce a session");
+    assert_eq!(error.category().exit_code(), 22);
+    let value = error.value().unwrap();
+    assert_eq!(value["code"], "cancelled", "{value}");
+    assert!(value.to_string().contains("requested"));
+    assert!(events.is_empty());
 }
 
-/// FR-644 "Provider-routed items" (TC-2984): the items' `deadline_ms` stops
-/// the items alone. With `deadline_ms` 0 every item settles `incomplete`,
-/// cancelled by its deadline, no provider request is sent, and the events and
-/// clause entries equal the stream's without `items`.
+/// FR-644-AC-37: deadline zero stops the open window even with routed items.
 #[test]
-#[trace("TC-2984", "FR-644-AC-8")]
-fn an_expired_items_deadline_leaves_the_stream_unchanged() {
+#[trace("FR-644-AC-37")]
+fn an_expired_open_deadline_sends_no_provider_request_or_event() {
     let clauses = json!([{"name": "Reaches"}, {"name": "Never"}]);
-    let plain = Recorded::new();
-    let (without, events_without) = monitor_with_items(
-        clauses.clone(),
-        None,
-        Vec::new(),
-        &plain,
-        &filament_exact::Cancel::new(),
-    );
-    let without = without.expect("the stream runs without items");
-
     let recorded = Recorded::new();
     let (summary, seen) = monitor_with_members(
         clauses,
@@ -2803,38 +2778,20 @@ fn an_expired_items_deadline_leaves_the_stream_unchanged() {
         &recorded,
         &filament_exact::Cancel::new(),
     );
-    let summary = summary.expect("an expired items deadline still streams");
-    let value = summary.as_value();
+    let error = summary.expect_err("deadline expiry stops the whole open window");
+    let value = error.value().unwrap();
     assert_eq!(recorded.calls(), 0, "{value}");
-    assert_eq!(seen, events_without);
-    assert_eq!(clause_summary(value), *without.as_value());
-    let items = value["items"].as_array().expect("items");
-    assert!(!items.is_empty(), "{value}");
-    for item in items {
-        assert_eq!(item["category"], "incomplete", "{item}");
-        assert!(item.to_string().contains("deadline"), "{item}");
-    }
-    // FR-285-AC-2: an incomplete item (22) outranks the violation (10).
-    assert_eq!(summary.exit_code, 22);
+    assert!(seen.is_empty());
+    assert_eq!(value["code"], "cancelled", "{value}");
+    assert!(value.to_string().contains("deadline"), "{value}");
+    assert_eq!(error.category().exit_code(), 22);
 }
 
-/// FR-644 "Provider-routed items" (TC-2984): a short items deadline that
-/// runs out while the provider is answering stops the items alone; the
-/// stream still gives the events and clause entries of the stream without
-/// `items`.
+/// FR-644-AC-37: a deadline while a provider is answering stops opening.
 #[test]
-#[trace("TC-2984", "FR-644-AC-8")]
-fn an_items_deadline_expiring_mid_settlement_leaves_the_stream_unchanged() {
+#[trace("FR-644-AC-37")]
+fn a_deadline_expiring_mid_settlement_stops_opening() {
     let clauses = json!([{"name": "Reaches"}, {"name": "Never"}]);
-    let plain = Recorded::new();
-    let (without, events_without) = monitor_with_items(
-        clauses.clone(),
-        None,
-        Vec::new(),
-        &plain,
-        &filament_exact::Cancel::new(),
-    );
-    let without = without.expect("the stream runs without items");
 
     let recorded = Recorded::new();
     let (entered, in_flight) = std::sync::mpsc::sync_channel(1);
@@ -2897,16 +2854,13 @@ fn an_items_deadline_expiring_mid_settlement_leaves_the_stream_unchanged() {
         }
     }
     let (summary, seen) = run.join().expect("the monitor thread completes");
-    let summary = summary.expect("an items deadline expiring mid-settlement still streams");
-    let value = summary.as_value();
+    let error = summary.expect_err("deadline expiry during settlement stops opening");
+    let value = error.value().unwrap();
     assert_eq!(recorded.calls(), 1, "the provider request was in flight");
-    assert_eq!(seen, events_without);
-    assert_eq!(clause_summary(value), *without.as_value());
-    let items = value["items"].as_array().expect("settled items");
-    assert_eq!(items.len(), 1, "{value}");
-    assert_eq!(items[0]["category"], "incomplete", "{}", items[0]);
-    assert!(items[0].to_string().contains("deadline"), "{}", items[0]);
-    assert_eq!(summary.exit_code, 22, "{value}");
+    assert!(seen.is_empty());
+    assert_eq!(value["code"], "cancelled", "{value}");
+    assert!(value.to_string().contains("deadline"), "{value}");
+    assert_eq!(error.category().exit_code(), 22);
 }
 
 fn release_blocked_provider(

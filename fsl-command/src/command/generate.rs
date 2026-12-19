@@ -3386,7 +3386,7 @@ pub fn generate_bytes<E: GenerateExecutor>(
 ) -> Result<GenerateResult, GenerateRunFailure> {
     with_route_deadline(
         cancel,
-        Duration::from_millis(caller_limits.deadline_ms()),
+        Duration::from_millis(read_limits.deadline_ms(caller_limits.deadline_ms())),
         |deadline| {
             generate_bytes_under_deadline(
                 directory,
@@ -3485,7 +3485,7 @@ pub fn generate_from_path<E: GenerateExecutor>(
 ) -> Result<GenerateResult, GenerateRunFailure> {
     with_route_deadline(
         cancel,
-        Duration::from_millis(caller_limits.deadline_ms()),
+        Duration::from_millis(read_limits.deadline_ms(caller_limits.deadline_ms())),
         |deadline| {
             let bytes =
                 super::read_file_with_cancel(request_path, read_limits.request_bytes, cancel)
@@ -3840,6 +3840,44 @@ mod tests {
         temporal Unused using ep over (s: Sample) clock \"events\" on origin { always[0, 1] holds(s.ok) }\n";
 
     const PACKAGE_REQUEST: &str = r#"{"format":"native-generate/1","request":{"models":[],"package":{"directory":"handoff"},"items":[{"claim":"Unused","kind":"temporal-satisfaction","target":"aot-crate"},{"claim":"Unused","kind":"temporal-satisfaction","target":"runtime-monitor"}]}}"#;
+
+    #[test]
+    #[trace("FR-276-AC-7", "FR-280-AC-12")]
+    fn fake_clock_deadline_stops_generation_before_preparation() {
+        let directory = tempfile::tempdir().unwrap();
+        let target = directory.path().join("artifacts");
+        let mut document: Value = serde_json::from_str(PACKAGE_REQUEST).unwrap();
+        document["request"]["deadline_ms"] = json!(1);
+        let bytes = serde_json::to_vec(&document).unwrap();
+        let cancel = Cancel::new();
+        let mut executor = FakeExecutor {
+            cancel_in_callback: None,
+            calls: 0,
+        };
+        let result =
+            super::super::analyze::deadline::with_fake_elapsed(Duration::from_millis(2), || {
+                generate_bytes(
+                    directory.path(),
+                    &bytes,
+                    &mut executor,
+                    &super::super::CommandLimits::generate(),
+                    RunLimits::default(),
+                    Some(&target),
+                    &cancel,
+                )
+            })
+            .expect("expired intake produces the typed stopped result");
+        assert_eq!(result.outcome.category(), "incomplete");
+        assert_eq!(cancel.cause(), Some(CancelCause::Deadline));
+        assert_eq!(executor.calls, 0);
+        assert!(!target.exists());
+        assert_eq!(result.outcome.items().len(), 2);
+        for item in result.outcome.items() {
+            assert_eq!(item["result"], "incomplete");
+            assert!(item.to_string().contains("deadline"), "{item}");
+            assert!(item["artifacts"].as_array().unwrap().is_empty());
+        }
+    }
 
     struct FakePrepared(filament_contract_model::CheckedPackageV2);
 

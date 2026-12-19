@@ -1361,6 +1361,7 @@ pub(crate) fn run_clause_with_function_modes(
         false,
         Some(function_modes),
         None,
+        None,
     )
 }
 
@@ -1375,7 +1376,15 @@ pub(crate) fn run_clause_with_function_modes(
 pub fn run_temporal_valuation(
     request: ClauseRunRequest,
 ) -> Result<ClauseRunReport, ClauseRunRefusal> {
-    run_clause_reading(request, &[], true, None, None)
+    run_clause_reading(request, &[], true, None, None, None)
+}
+
+/// Read the temporal valuation under the route's cancellation handle.
+pub fn run_temporal_valuation_with_cancel(
+    request: ClauseRunRequest,
+    cancel: &Cancel,
+) -> Result<ClauseRunReport, ClauseRunRefusal> {
+    run_clause_reading(request, &[], true, None, None, Some(cancel))
 }
 
 /// FR-931 `cross_evaluate.initial`: compile the unit as [`run_temporal_valuation`]
@@ -1389,7 +1398,24 @@ pub fn run_temporal_behaviours(
     initial: &DocumentRef,
     max_steps: usize,
 ) -> Result<ClauseRunReport, ClauseRunRefusal> {
-    run_clause_reading(request, &[], true, None, Some((initial, max_steps)))
+    run_clause_reading(request, &[], true, None, Some((initial, max_steps)), None)
+}
+
+/// Read model behaviours under the route's cancellation handle.
+pub fn run_temporal_behaviours_with_cancel(
+    request: ClauseRunRequest,
+    initial: &DocumentRef,
+    max_steps: usize,
+    cancel: &Cancel,
+) -> Result<ClauseRunReport, ClauseRunRefusal> {
+    run_clause_reading(
+        request,
+        &[],
+        true,
+        None,
+        Some((initial, max_steps)),
+        Some(cancel),
+    )
 }
 
 fn run_clause_reading(
@@ -1398,6 +1424,7 @@ fn run_clause_reading(
     valuation: bool,
     function_modes: Option<&BTreeMap<String, filament_semantic_value::checking::CheckMode>>,
     behaviours: Option<(&DocumentRef, usize)>,
+    cancel: Option<&Cancel>,
 ) -> Result<ClauseRunReport, ClauseRunRefusal> {
     let mut binding = None;
     let mut report = run_compiling(
@@ -1406,7 +1433,7 @@ fn run_clause_reading(
         valuation,
         function_modes,
         behaviours,
-        None,
+        cancel,
         ClauseObservers {
             retain_source_map: None,
             consequent_limits: None,

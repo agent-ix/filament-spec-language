@@ -908,9 +908,10 @@ pub(super) fn run_bytes(
     run_limits: super::RunLimits,
     overrides: &super::RequestOverrides<'_>,
     settle: &super::settle::Settle<'_>,
+    deadline: &super::analyze::deadline::RouteDeadline<'_>,
     #[cfg(feature = "test-support")] plan_fault: Option<&fsl_analyze::plan_search::PlanFault>,
 ) -> super::Result<Option<super::RunResult>> {
-    let started = Instant::now();
+    let started = deadline.started();
     let mut document: Value = serde_json::from_slice(bytes).map_err(super::RunCause::Json)?;
     if document.get("format").and_then(Value::as_str)
         != Some(fsl_foundation::wire_format::WireFormat::RunRequest.as_str())
@@ -1029,9 +1030,13 @@ pub(super) fn run_bytes(
             limits: spine,
         },
         requested.declaration.as_deref(),
+        settle.cancel,
     )
     .map_err(|error| match error {
         crate::package_inputs::Error::Producer(producer) => match *producer {
+            fsl_replay::ReplayRefusal::Cancelled(cause) => {
+                super::RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Cancelled(cause)))
+            }
             fsl_replay::ReplayRefusal::Recompile { refusal, .. } => {
                 super::spine_run_failure(&source, library_sources.iter(), *refusal)
             }
@@ -1113,6 +1118,7 @@ pub(super) fn run_bytes(
                 spine,
                 settle,
                 started,
+                deadline_ms: deadline.milliseconds(),
             })?;
         return Ok(Some(result));
     }
@@ -1164,7 +1170,7 @@ pub(super) fn run_bytes(
                 intake: &mut intake,
             },
             overrides,
-            requested.started,
+            deadline,
             #[cfg(feature = "test-support")]
             plan_fault,
         )?;
@@ -1335,6 +1341,7 @@ fn run_package_synthesis(
         &[],
         &spine,
         None,
+        cancel,
     )?;
     let mut budget = admitted.budget;
     let identities = admitted.identities.unwrap_or_else(|| {
@@ -1370,7 +1377,6 @@ fn run_package_synthesis(
             budget,
             &mut intake,
             overrides,
-            requested.started,
             cancel,
             #[cfg(feature = "test-support")]
             plan_fault,

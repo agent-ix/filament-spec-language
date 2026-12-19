@@ -18,6 +18,8 @@ use std::sync::Arc;
 use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::{Cancel, Value, ValueType};
 use filament_semantic_value::catalog::InternalFault;
+use fsl_eval::temporal::evidence::TraceBinding;
+use fsl_eval::temporal::ProgressLedger;
 use fsl_foundation::diagnostic::{Code, LimitExceeded, StageFailure};
 use fsl_foundation::node_wire::node_key_to_text;
 use fsl_foundation::progress::{
@@ -30,17 +32,14 @@ use fsl_package::CheckedPackage;
 use fsl_package_base::number::ExactRational;
 use fsl_replay::spine::{
     assertion_json, assertion_of, authenticate_emission, authenticate_package_trace,
-    incomplete_json, incomplete_of, pending_report, AdmittedPosition,
-    AdmittedValue, ClauseDisposition, ClauseRefusal,
-    ClauseTraceKind, PackageAuthentication, ProgressLimitReached,
+    incomplete_json, incomplete_of, pending_report, AdmittedPosition, AdmittedValue,
+    ClauseDisposition, ClauseRefusal, ClauseTraceKind, PackageAuthentication, ProgressLimitReached,
     ProgressLowerBoundary, ProgressRefusal, SpineLimits, TemporalVerdict, TimestampedCover,
     TimestampedMissingValuation, TimestampedObservation, TimestampedOrderKey,
 };
-use fsl_replay_spine::spine::{read_ledger, write_ledger, TimestampedWindow, TraceInput};
-use fsl_replay_clause::spine::clause::{ClauseMark, ClauseOpen, ClauseProgress, ClauseState};
-use fsl_eval::temporal::evidence::TraceBinding;
-use fsl_eval::temporal::ProgressLedger;
 use fsl_replay_clause::spine::clause::ClauseRunReport;
+use fsl_replay_clause::spine::clause::{ClauseMark, ClauseOpen, ClauseProgress, ClauseState};
+use fsl_replay_spine::spine::{read_ledger, write_ledger, TimestampedWindow, TraceInput};
 
 use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{
@@ -459,14 +458,19 @@ fn clause_failure(refusal: ClauseRefusal) -> Failure {
             let Ok(position) = usize::try_from(position) else {
                 return state_fault("population-refusal-position-fits");
             };
-            let Some(record) = fsl_foundation::diagnostic::kernel_refusal_record(&refusal, None) else {
+            let Some(record) = fsl_foundation::diagnostic::kernel_refusal_record(&refusal, None)
+            else {
                 return state_fault("population-refusal-has-a-catalog-record");
             };
             let mut fields = record.fields().clone();
             fields.insert("position", position.to_string());
             StageFailure::Refused(MonitorRefusal::Admission {
                 position,
-                failure: Box::new(refused(Code::CardinalityOutOfBound, record.code().cause(), fields)),
+                failure: Box::new(refused(
+                    Code::CardinalityOutOfBound,
+                    record.code().cause(),
+                    fields,
+                )),
             })
         }
         ClauseRefusal::NativeConstruction(outcome) => {
@@ -1458,30 +1462,67 @@ impl<'a> MonitorSession<'a> {
     ///
     /// A cancelled call.
     pub fn finish(self, cancel: &Cancel) -> Result<crate::monitor::MonitorOutcome, Failure> {
+        let (settlements, ledger) = self.prepare_finish(cancel)?;
+        Ok(crate::monitor::MonitorOutcome {
+            records: self.slots.into_iter().map(|slot| slot.record).collect(),
+            settlements,
+            ledger,
+        })
+    }
+
+    /// Finish a streaming route or report its previously admitted prefix if
+    /// the finish window is cancelled. Preserve the original slot records
+    /// until the finish publication decision is made.
+    #[implements("FR-644-AC-37")]
+    pub fn finish_or_cancelled(
+        self,
+        cancel: &Cancel,
+    ) -> Result<
+        (
+            crate::monitor::MonitorOutcome,
+            Option<filament_exact::CancelCause>,
+        ),
+        Failure,
+    > {
+        let (settlements, ledger) = match self.prepare_finish(cancel) {
+            Ok(finished) => finished,
+            Err(StageFailure::Cancelled(cause)) => {
+                return self.cancelled(cause).map(|result| (result, Some(cause)))
+            }
+            Err(failure) => return Err(failure),
+        };
+        Ok((
+            crate::monitor::MonitorOutcome {
+                records: self.slots.into_iter().map(|slot| slot.record).collect(),
+                settlements,
+                ledger,
+            },
+            None,
+        ))
+    }
+
+    fn prepare_finish(
+        &self,
+        cancel: &Cancel,
+    ) -> Result<(Vec<MonitorSettlement>, Option<ProgressLedger>), Failure> {
         cancelled(cancel)?;
-        let seen = self.calls;
-        let settlements = self
-            .slots
-            .iter()
-            .map(|slot| {
-                slot.settlement.clone().unwrap_or(MonitorSettlement {
-                    step: seen,
-                    trigger: SettleTrigger::Finish,
-                    reading: None,
-                })
-            })
-            .collect();
+        let mut settlements = Vec::with_capacity(self.slots.len());
+        for slot in &self.slots {
+            cancelled(cancel)?;
+            settlements.push(slot.settlement.clone().unwrap_or(MonitorSettlement {
+                step: self.calls,
+                trigger: SettleTrigger::Finish,
+                reading: None,
+            }));
+        }
         let ledger = self
             .request
             .kind
             .carries_progress()
             .then(|| self.ledger.clone())
             .flatten();
-        Ok(crate::monitor::MonitorOutcome {
-            records: self.slots.into_iter().map(|slot| slot.record).collect(),
-            settlements,
-            ledger,
-        })
+        cancelled(cancel)?;
+        Ok((settlements, ledger))
     }
 
     /// FR-853: end a session whose caller's handle tripped with `cause`,

@@ -170,6 +170,9 @@ pub struct RunLimits {
     pub request_bytes: usize,
     /// Maximum aggregate bytes in selected dependent files.
     pub dependent_bytes: usize,
+    /// A caller's optional shorter per-call time allowance in milliseconds.
+    /// Absence inherits the finite `evaluation.deadline_ms` setting.
+    pub deadline_ms: Option<u64>,
 }
 
 impl Default for RunLimits {
@@ -177,7 +180,15 @@ impl Default for RunLimits {
         Self {
             request_bytes: REQUEST_BYTES,
             dependent_bytes: TOTAL_BYTES,
+            deadline_ms: None,
         }
+    }
+}
+
+impl RunLimits {
+    fn deadline_ms(self, inherited: u64) -> u64 {
+        self.deadline_ms
+            .map_or(inherited, |given| given.min(inherited))
     }
 }
 
@@ -346,6 +357,8 @@ pub struct CheckInputs {
     pub integer_division: Option<fsl_replay::AdmittedIntegerDivision>,
     /// Check-stage limits.
     pub limits: fsl_replay::spine::SpineLimits,
+    /// Finite time allowance measured from check intake, in milliseconds.
+    pub deadline_ms: u64,
     /// Aggregate ceiling for the selected model, library and extension definition
     /// files; the checked source is bounded by `s1.input_bytes`, not this.
     pub dependent_bytes: usize,
@@ -359,6 +372,7 @@ impl Default for CheckInputs {
             extensions: Vec::new(),
             integer_division: None,
             limits: fsl_replay::spine::SpineLimits::default(),
+            deadline_ms: analyze::deadline::DEFAULT_DEADLINE_MS,
             dependent_bytes: TOTAL_BYTES,
         }
     }
@@ -423,6 +437,20 @@ pub fn check_outcome_with_source(
     overlays: &std::collections::BTreeMap<PathBuf, Vec<u8>>,
     cancel: &filament_exact::Cancel,
 ) -> CheckOutcome {
+    analyze::deadline::with_route_deadline(
+        cancel,
+        std::time::Duration::from_millis(inputs.deadline_ms),
+        |_| check_outcome_under_deadline(source_path, inputs, source_bytes, overlays, cancel),
+    )
+}
+
+fn check_outcome_under_deadline(
+    source_path: &Path,
+    inputs: &CheckInputs,
+    source_bytes: Option<&[u8]>,
+    overlays: &std::collections::BTreeMap<PathBuf, Vec<u8>>,
+    cancel: &filament_exact::Cancel,
+) -> CheckOutcome {
     let files = CheckFiles {
         source_bytes,
         overlays,
@@ -435,7 +463,7 @@ pub fn check_outcome_with_source(
             (Err(cause), sources)
         }
     };
-    settle_source_check(result, sources, cancel)
+    settle_source_check(result, sources)
 }
 
 /// Prepare the same configured source intake for one checked position before S3.
@@ -455,14 +483,11 @@ pub fn prepare_check_position(
         cancel,
     };
     let mut intake = check_intake(inputs)
-        .map_err(|cause| settle_source_check(Err(cause), crate::Sources::default(), cancel))?;
+        .map_err(|cause| settle_source_check(Err(cause), crate::Sources::default()))?
+        .with_cancel(cancel);
     let (source, prepared) = prepare_source_check(source_path, inputs, &files, &mut intake)
         .map_err(|cause| {
-            settle_source_check(
-                Err(cause),
-                crate::Sources::from_sources(intake.sources),
-                cancel,
-            )
+            settle_source_check(Err(cause), crate::Sources::from_sources(intake.sources))
         })?;
     let limits = fsl_foundation::budget::OutputAdmissionLimits {
         work_units: DEFAULT_WORK_UNITS,
@@ -502,18 +527,10 @@ pub fn prepare_check_position(
 fn settle_source_check(
     result: Result<fsl_replay::OutcomeDocument>,
     sources: crate::Sources,
-    cancel: &filament_exact::Cancel,
 ) -> CheckOutcome {
-    let _ = cancel.poll();
-    let document = if let Some(cause) = cancel.cause() {
-        fsl_replay::OutcomeDocument::from_check(&Err(
-            fsl_replay::spine::FrontEndFailure::Cancelled(cause),
-        ))
-    } else {
-        result.unwrap_or_else(|cause| {
-            RunError::new(fsl_replay::Operation::Check, cause, sources.clone()).outcome_document()
-        })
-    };
+    let document = result.unwrap_or_else(|cause| {
+        RunError::new(fsl_replay::Operation::Check, cause, sources.clone()).outcome_document()
+    });
     CheckOutcome { document, sources }
 }
 
@@ -585,8 +602,9 @@ fn check_outcome_inner(
     (fsl_replay::OutcomeDocument, crate::Sources),
     Box<(RunCause, crate::Sources)>,
 > {
-    let mut intake =
-        check_intake(inputs).map_err(|cause| Box::new((cause, crate::Sources::default())))?;
+    let mut intake = check_intake(inputs)
+        .map_err(|cause| Box::new((cause, crate::Sources::default())))?
+        .with_cancel(files.cancel);
     let run =
         prepare_source_check(source_path, inputs, files, &mut intake).map(|(source, prepared)| {
             match prepared {
@@ -3054,7 +3072,9 @@ pub fn run_trusted_local(
             let cancel = request.cancel.cloned().unwrap_or_default();
             analyze::deadline::with_route_deadline(
                 &cancel,
-                std::time::Duration::from_millis(milliseconds.min(request.overrides.deadline_ms())),
+                std::time::Duration::from_millis(
+                    milliseconds.min(request.limits.deadline_ms(request.overrides.deadline_ms())),
+                ),
                 |deadline| run_with_deadline(request, &cancel, deadline, false),
             )
         }
@@ -3066,9 +3086,16 @@ fn run_with_caller_deadline(
     trusted_unbounded: bool,
 ) -> std::result::Result<RunResult, Box<RunError>> {
     let cancel = request.cancel.cloned().unwrap_or_default();
+    let trusted_unbounded = trusted_unbounded
+        && request.limits.deadline_ms.is_none()
+        && request.overrides.limits.is_none_or(|limits| {
+            !limits.contains_key(&fsl_foundation::Setting::EvaluationDeadlineMs)
+        });
     analyze::deadline::with_route_deadline(
         &cancel,
-        std::time::Duration::from_millis(request.overrides.deadline_ms()),
+        std::time::Duration::from_millis(
+            request.limits.deadline_ms(request.overrides.deadline_ms()),
+        ),
         |deadline| run_with_deadline(request, &cancel, deadline, trusted_unbounded),
     )
 }
@@ -3287,7 +3314,7 @@ fn run_configured(
                 {
                     return Ok(result);
                 }
-                if let Some(result) = check_argv(directory, bytes, overrides, operation)? {
+                if let Some(result) = check_argv(directory, bytes, overrides, operation, cancel)? {
                     Ok(result)
                 } else if let Some(result) = synthesis::run_bytes(
                     directory,
@@ -3295,6 +3322,7 @@ fn run_configured(
                     limits,
                     overrides,
                     &settle,
+                    deadline,
                     #[cfg(feature = "test-support")]
                     plan_fault,
                 )? {
@@ -3416,6 +3444,7 @@ fn check_argv(
     bytes: &[u8],
     overrides: &RequestOverrides<'_>,
     operation: &mut fsl_replay::Operation,
+    cancel: &filament_exact::Cancel,
 ) -> Result<Option<RunResult>> {
     let value: serde_json::Value = match serde_json::from_slice(bytes) {
         Ok(value) => value,
@@ -3445,6 +3474,7 @@ fn check_argv(
     // point at which the command knows the selected verb.
     *operation = fsl_replay::Operation::Check;
     overrides::admit(overrides::RunRoute::CheckArgv, overrides)?;
+    poll_cancel(cancel)?;
     let mut markdown = false;
     let mut fences = false;
     let mut format = None;
@@ -3602,12 +3632,15 @@ fn check_argv(
     } else {
         directory.join(source_path)
     };
-    let outcome = check_outcome(
+    let outcome = check_outcome_under_deadline(
         &source_path,
         &CheckInputs {
             extensions,
             ..CheckInputs::default()
         },
+        None,
+        &std::collections::BTreeMap::new(),
+        cancel,
     );
     let exit_code = outcome.document().category().exit_code();
     let document = crate::outcome_format::outcome_document_value(outcome.document())
@@ -4071,7 +4104,9 @@ pub fn prepare_run(request: &RunRequest<'_>) -> std::result::Result<PreparedRun,
     let cancel = request.cancel.cloned().unwrap_or_default();
     analyze::deadline::with_route_deadline(
         &cancel,
-        std::time::Duration::from_millis(request.overrides.deadline_ms()),
+        std::time::Duration::from_millis(
+            request.limits.deadline_ms(request.overrides.deadline_ms()),
+        ),
         |deadline| {
             prepare_selected(
                 request.path,
@@ -4473,7 +4508,12 @@ pub fn compile_with_cancel(
     let mut probe = request.probe.map(std::cell::RefCell::borrow_mut);
     analyze::deadline::with_route_deadline(
         cancel,
-        std::time::Duration::from_millis(request.overrides.deadline_ms()),
+        std::time::Duration::from_millis(
+            request
+                .limits
+                .unwrap_or_default()
+                .deadline_ms(request.overrides.deadline_ms()),
+        ),
         |deadline| {
             compile_outcome_inner(
                 request.path,
@@ -6320,6 +6360,7 @@ fn prepare_run_bytes_with_sources(
             dependent_bytes,
             overrides,
             cache,
+            cancel,
         );
         poll_cancel(cancel)?;
         if let Ok(prepared) = &prepared {
@@ -6945,7 +6986,13 @@ pub fn execute_tl_lowering(
     prepared: PreparedLowering,
 ) -> std::result::Result<RunResult, Box<RunError>> {
     let sources = prepared.sources.clone();
-    execute_lowering(prepared).map_err(|cause| {
+    let cancel = filament_exact::Cancel::new();
+    analyze::deadline::with_route_deadline(
+        &cancel,
+        std::time::Duration::from_millis(analyze::deadline::DEFAULT_DEADLINE_MS),
+        |_| execute_lowering(prepared, &cancel),
+    )
+    .map_err(|cause| {
         Box::new(RunError::new(
             fsl_replay::Operation::Execute,
             cause,
@@ -6971,7 +7018,10 @@ pub fn execute_package_run(
 }
 
 #[implements("FR-931-AC-15")]
-fn execute_lowering(prepared: PreparedLowering) -> Result<RunResult> {
+fn execute_lowering(
+    prepared: PreparedLowering,
+    cancel: &filament_exact::Cancel,
+) -> Result<RunResult> {
     let PreparedLowering {
         request,
         lowering,
@@ -6983,15 +7033,16 @@ fn execute_lowering(prepared: PreparedLowering) -> Result<RunResult> {
     let selection = request.selection.clone();
     let work_units = request.accounting.work_units;
     let report = match &behaviours {
-        Some((initial, max_steps)) => {
-            fsl_replay::spine::run_temporal_behaviours(request, initial, *max_steps)
-        }
-        None => fsl_replay::spine::run_temporal_valuation(request),
+        Some((initial, max_steps)) => fsl_replay::spine::run_temporal_behaviours_with_cancel(
+            request, initial, *max_steps, cancel,
+        ),
+        None => fsl_replay::spine::run_temporal_valuation_with_cancel(request, cancel),
     }
     .map_err(|error| RunCause::ClauseRequest {
         member: "tl_lowering".to_owned(),
         reason: error.to_string(),
     })?;
+    poll_cancel(cancel)?;
     let valuation = match &report.disposition {
         fsl_replay::spine::ClauseDisposition::TemporalValuation(valuation) => valuation,
         fsl_replay::spine::ClauseDisposition::MissingName { name } => {
@@ -7023,6 +7074,7 @@ fn execute_lowering(prepared: PreparedLowering) -> Result<RunResult> {
         }
     };
     let record = tl::lower(valuation, &source, &lowering)?;
+    poll_cancel(cancel)?;
     Ok(RunResult {
         exit_code: record.exit_code,
         value: NativeResult::lowering_document(&tl::document(record.record))
@@ -7063,7 +7115,7 @@ fn execute_prepared(
     }
     let prepared = match prepared {
         PreparedRun::Function(prepared) => prepared,
-        PreparedRun::TlLowering(prepared) => return execute_lowering(*prepared),
+        PreparedRun::TlLowering(prepared) => return execute_lowering(*prepared, settle.cancel),
         PreparedRun::Package(prepared) => {
             return package_run::execute_with_settle(*prepared, settle);
         }

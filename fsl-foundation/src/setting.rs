@@ -726,6 +726,7 @@ mod tests {
             ("intake.input_bytes", Some(67108864)),
             ("identity.input_bytes", Some(16777216)),
             ("replay.input_bytes", Some(1048576)),
+            ("evaluation.deadline_ms", Some(600000)),
             ("format.output_bytes", Some(1048576)),
             ("render.output_bytes", Some(16777216)),
             ("generate.output_bytes", Some(16777216)),

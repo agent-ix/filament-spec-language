@@ -29,11 +29,19 @@ pub(in crate::command) fn request_milliseconds(bytes: &[u8]) -> super::super::Re
     // The command reader owns errors unrelated to the deadline (including
     // argv envelopes). Only inspect a deadline in an admitted request body.
     let value: serde_json::Value = serde_json::from_slice(bytes)?;
-    if value.pointer("/request/deadline_ms").is_none() {
-        return Ok(None);
-    }
-    let envelope: Envelope = serde_json::from_slice(bytes)?;
-    Ok(envelope.request.and_then(|body| body.deadline_ms))
+    let outer = if value.pointer("/request/deadline_ms").is_some() {
+        let envelope: Envelope = serde_json::from_slice(bytes)?;
+        envelope.request.and_then(|body| body.deadline_ms)
+    } else {
+        None
+    };
+    // Synthesis has an authored deadline member in its own selection. Its
+    // reader still owns invalid member values; a valid shorter deadline is
+    // inherited from intake just like the outer route's deadline.
+    let synthesis = value
+        .pointer("/request/synthesis/deadline_ms")
+        .and_then(serde_json::Value::as_u64);
+    Ok(outer.into_iter().chain(synthesis).min())
 }
 
 /// Run `work`, cancelling `cancel` with [`CancelCause::Deadline`] once
@@ -68,6 +76,48 @@ const ACTIVE: u8 = 0;
 const EXPIRED: u8 = 1;
 const FINISHED: u8 = 2;
 
+#[cfg(test)]
+thread_local! {
+    static FAKE_ELAPSED: Cell<Option<Duration>> = const { Cell::new(None) };
+}
+
+#[derive(Clone, Copy)]
+struct MonotonicClock {
+    started: Instant,
+    #[cfg(test)]
+    fake_elapsed: Option<Duration>,
+}
+
+impl MonotonicClock {
+    fn start() -> Self {
+        Self {
+            started: Instant::now(),
+            #[cfg(test)]
+            fake_elapsed: FAKE_ELAPSED.get(),
+        }
+    }
+
+    fn elapsed(self) -> Duration {
+        #[cfg(test)]
+        if let Some(elapsed) = self.fake_elapsed {
+            return elapsed;
+        }
+        self.started.elapsed()
+    }
+}
+
+#[cfg(test)]
+pub(in crate::command) fn with_fake_elapsed<T>(elapsed: Duration, work: impl FnOnce() -> T) -> T {
+    struct Restore(Option<Duration>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            FAKE_ELAPSED.set(self.0);
+        }
+    }
+    let _restore = Restore(FAKE_ELAPSED.replace(Some(elapsed)));
+    work()
+}
+
 fn expire(state: &AtomicU8, cancel: &Cancel) {
     let old = state.compare_exchange(ACTIVE, EXPIRED, Ordering::AcqRel, Ordering::Acquire);
     if old.is_ok() || old == Err(EXPIRED) {
@@ -78,7 +128,7 @@ fn expire(state: &AtomicU8, cancel: &Cancel) {
 /// The time allowance of one operation, measured from its intake. Learning
 /// a shorter request deadline changes the expiry of the existing timer.
 pub(in crate::command) struct RouteDeadline<'a> {
-    started: Instant,
+    clock: MonotonicClock,
     limit: Cell<Duration>,
     cancel: &'a Cancel,
     timer: Sender<TimerMessage>,
@@ -106,7 +156,15 @@ impl RouteDeadline<'_> {
     }
 
     pub(in crate::command) fn remaining(&self) -> Duration {
-        self.limit.get().saturating_sub(self.started.elapsed())
+        self.limit.get().saturating_sub(self.clock.elapsed())
+    }
+
+    pub(in crate::command) fn started(&self) -> Instant {
+        self.clock.started
+    }
+
+    pub(in crate::command) fn milliseconds(&self) -> u64 {
+        u64::try_from(self.limit.get().as_millis()).unwrap_or(u64::MAX)
     }
 
     /// Close a streaming monitor's open window before reading records.
@@ -138,12 +196,12 @@ pub(in crate::command) fn with_route_deadline<T>(
     limit: Duration,
     work: impl FnOnce(&RouteDeadline<'_>) -> T,
 ) -> T {
-    let started = Instant::now();
+    let clock = MonotonicClock::start();
     std::thread::scope(|scope| {
         let (timer, messages) = channel();
         let state = Arc::new(AtomicU8::new(ACTIVE));
         let deadline = RouteDeadline {
-            started,
+            clock,
             limit: Cell::new(limit),
             cancel,
             timer,
@@ -153,17 +211,14 @@ pub(in crate::command) fn with_route_deadline<T>(
         scope.spawn(move || {
             let mut limit = limit;
             loop {
-                let wait = limit.saturating_sub(started.elapsed());
+                let wait = limit.saturating_sub(clock.elapsed());
                 if wait.is_zero() {
                     expire(&state, &handle);
                     break;
                 }
                 match messages.recv_timeout(wait) {
                     Ok(TimerMessage::Shorten(earlier)) => limit = limit.min(earlier),
-                    Err(RecvTimeoutError::Timeout) => {
-                        expire(&state, &handle);
-                        break;
-                    }
+                    Err(RecvTimeoutError::Timeout) => continue,
                     Ok(TimerMessage::Finished) | Err(RecvTimeoutError::Disconnected) => break,
                 }
             }
@@ -219,7 +274,10 @@ mod tests {
         let (timer, _messages) = std::sync::mpsc::channel();
         // Model an intake that already consumed five seconds of its allowance.
         let deadline = super::RouteDeadline {
-            started: Instant::now() - Duration::from_secs(5),
+            clock: super::MonotonicClock {
+                started: Instant::now(),
+                fake_elapsed: Some(Duration::from_secs(5)),
+            },
             limit: std::cell::Cell::new(Duration::from_secs(10)),
             cancel: &cancel,
             timer,
@@ -230,6 +288,125 @@ mod tests {
         assert_eq!(cancel.cause(), None);
         deadline.shorten(Some(1_000));
         assert_eq!(cancel.cause(), Some(CancelCause::Deadline));
+    }
+
+    struct NoNegotiation;
+
+    impl fsl_analyze::analyze::document::Negotiate for NoNegotiation {
+        fn negotiate(
+            &self,
+            _: &fsl_analyze::analyze::ClaimItem,
+            _: &fsl_route::CandidateOutcome,
+        ) -> (
+            fsl_route::routing::RouteDisposition,
+            Option<fsl_analyze::analyze::DispositionDiagnostic>,
+        ) {
+            panic!("a stopped route must not reach negotiation")
+        }
+    }
+
+    fn assert_intake_stop(error: Box<crate::command::RunError>) {
+        let value = error.value().unwrap();
+        assert_eq!(error.category().exit_code(), 22, "{value}");
+        assert_eq!(value["code"], "cancelled", "{value}");
+        assert!(value.to_string().contains("deadline"), "{value}");
+        let outcome =
+            crate::outcome_format::outcome_document_value(&error.outcome_document()).unwrap();
+        assert!(outcome["last_stage"].is_null(), "{outcome}");
+        assert!(
+            outcome.get("result").is_none_or(serde_json::Value::is_null),
+            "{outcome}"
+        );
+    }
+
+    #[test]
+    #[trace("FR-276-AC-7", "FR-620-AC-6")]
+    fn fake_clock_stops_native_call_plan_and_export_at_intake() {
+        use crate::command::{self, RunRequest};
+        let directory = tempfile::tempdir().unwrap();
+        for member in [
+            serde_json::json!({"call":{"function":"add","arguments":[]}}),
+            serde_json::json!({"verification_plan":{"plan":"P","emit":true}}),
+            serde_json::json!({"export":{"profile":"filament.output.tla2/v1","obligations":["Bounded"],"output":{"file":"stopped.tla"}}}),
+        ] {
+            let mut request = serde_json::json!({"format":"native-run/1","request":{
+                "models":[], "program":{"source":{"file":"missing.native","authority":"test","identity":"test:unit","document":"Unit","formal_revision":1}},
+                "deadline_ms":1
+            }});
+            request["request"]
+                .as_object_mut()
+                .unwrap()
+                .extend(member.as_object().unwrap().clone());
+            let path = directory.path().join("request.json");
+            std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
+            let error = super::with_fake_elapsed(Duration::from_millis(2), || {
+                command::run(&RunRequest::new(&path, &NoNegotiation))
+            })
+            .expect_err("the authored deadline is measured from intake");
+            assert_intake_stop(error);
+            assert!(!directory.path().join("stopped.tla").exists());
+        }
+    }
+
+    #[test]
+    #[trace("FR-276-AC-7", "FR-620-AC-6")]
+    fn fake_clock_stops_analyze_replay_and_monitor_before_admission() {
+        use crate::command::{
+            self, CommandLimits, MonitorPreparationLimits, MonitorProviders, RunLimits,
+        };
+        use fsl_foundation::{Setting, SettingName};
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("unread.json");
+        let expire = |mut caller: CommandLimits| {
+            caller
+                .set(SettingName::Stage(Setting::EvaluationDeadlineMs), 1)
+                .unwrap();
+            caller
+        };
+        let cancel = Cancel::new();
+        let error = super::with_fake_elapsed(Duration::from_millis(2), || {
+            command::analyze_with_limits(
+                &path,
+                RunLimits::default(),
+                &expire(CommandLimits::analyze()),
+                &NoNegotiation,
+                &cancel,
+            )
+        })
+        .expect_err("analyze must stop before file intake");
+        assert_intake_stop(error);
+        let cancel = Cancel::new();
+        let error = super::with_fake_elapsed(Duration::from_millis(2), || {
+            command::replay_with_limits_and_cancel(
+                &path,
+                RunLimits::default(),
+                &expire(CommandLimits::replay()),
+                &cancel,
+            )
+        })
+        .expect_err("replay must stop before file intake");
+        assert_intake_stop(error);
+        let cancel = Cancel::new();
+        let error = super::with_fake_elapsed(Duration::from_millis(2), || {
+            command::monitor(
+                &path,
+                std::iter::empty(),
+                &mut |_| panic!("an expired open must not publish an event"),
+                MonitorProviders {
+                    negotiate: &NoNegotiation,
+                    providers: Vec::new(),
+                    options: &fsl_analyze::provider::ProviderOptions::default(),
+                },
+                RunLimits::default(),
+                &expire(CommandLimits::monitor(MonitorPreparationLimits {
+                    work: 1,
+                    storage: 1,
+                })),
+                &cancel,
+            )
+        })
+        .expect_err("monitor must stop before opening a session");
+        assert_intake_stop(error);
     }
 
     /// What one function body does that makes it a deadline timer.

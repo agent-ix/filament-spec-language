@@ -155,7 +155,7 @@ pub fn replay_with_limits_and_cancel(
     let operation = fsl_replay::Operation::Replay;
     with_route_deadline(
         cancel,
-        Duration::from_millis(caller.deadline_ms()),
+        Duration::from_millis(limits.deadline_ms(caller.deadline_ms())),
         |deadline| {
             super::with_request_limits(
                 operation,

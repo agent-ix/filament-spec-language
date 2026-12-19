@@ -4590,6 +4590,7 @@ fn package_remainder_caller_sources_share_intake_limits_at_the_boundary() {
     let limits = RunLimits {
         request_bytes: bytes.len(),
         dependent_bytes,
+        ..RunLimits::default()
     };
     prepare_run(&fsl_command::command::RunRequest {
         limits,

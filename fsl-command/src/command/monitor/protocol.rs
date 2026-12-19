@@ -361,8 +361,7 @@ fn stream_admitted(
         execution_instance: protocol.execution_instance.clone(),
         limits,
     };
-    // FR-853: a tripped handle still opens the stream, so an open refusal
-    // wins over the cancellation; no record is then read.
+    // A cancellation during open returns its original cause without a stream.
     let mut monitor = match ProtocolMonitor::open(input, request(), cancel) {
         Err(refusal)
             if matches!(
@@ -383,7 +382,8 @@ fn stream_admitted(
     }
     .map_err(|refusal| invalid("protocol", refusal.to_string()))?;
     let record_window = opening.map(RouteDeadline::finish_window);
-    let counts = stream(
+    crate::command::poll_cancel(cancel)?;
+    let mut counts = stream(
         &mut monitor,
         name,
         records,
@@ -395,12 +395,19 @@ fn stream_admitted(
     let summary = if monitor.summary().limit.is_some() || counts.stopped.is_some() {
         monitor.summary()
     } else {
-        let settled = admitted
-            .settle(monitor.recording())
-            .map_err(|failure| package_run_cause(failure, name))?;
-        monitor
-            .settled_summary(settled)
-            .ok_or(RunCause::AnalyzeFault)?
+        let settled = deadline::with_deadline(cancel, record_window, || {
+            admitted.settle(monitor.recording())
+        });
+        match (settled, cancel.cause()) {
+            (Ok(settled), _) => monitor
+                .settled_summary(settled)
+                .ok_or(RunCause::AnalyzeFault)?,
+            (Err(_), Some(cause)) => {
+                counts.stopped = Some(cause);
+                monitor.summary()
+            }
+            (Err(failure), None) => return Err(package_run_cause(failure, name)),
+        }
     };
     Ok(written(&summary, name, &counts))
 }
@@ -446,7 +453,12 @@ fn stream(
                 stopped = Some(cause);
                 return Ok(false);
             }
-            let record = match read_record(&line, bound) {
+            let decoded = read_record(&line, bound);
+            if let Some(cause) = cancel.cause() {
+                stopped = Some(cause);
+                return Ok(false);
+            }
+            let record = match decoded {
                 Ok(Record::End) => {
                     read = read.saturating_add(1);
                     return Ok(false);

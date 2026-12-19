@@ -657,6 +657,7 @@ impl SettingLimits for CommandLimits {
                         || self.stage.contains_key(&Setting::MonitorMaxActivations))
             })
             .collect();
+        bounds.push((Setting::EvaluationDeadlineMs, self.deadline_ms()));
         // `expansion.max_candidates` has no value until set, so the listing
         // names it at its published default, in one place either way.
         bounds.retain(|(setting, _)| *setting != Setting::ExpansionMaxCandidates);
@@ -722,6 +723,7 @@ mod tests {
     use super::*;
 
     const SOURCE_PACKAGE: &[&str] = &[
+        "evaluation.deadline_ms",
         "s1.input_bytes",
         "s1.tokens",
         "s1.nodes",
@@ -887,7 +889,11 @@ mod tests {
                 .is_ok();
             assert_eq!(
                 replay.exposes(setting),
-                on_request || setting == Setting::ReplayInputBytes,
+                on_request
+                    || matches!(
+                        setting,
+                        Setting::ReplayInputBytes | Setting::EvaluationDeadlineMs
+                    ),
                 "{setting}"
             );
         }

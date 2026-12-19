@@ -487,7 +487,7 @@ pub fn prepare_analyze(
     let cancel = Cancel::new();
     with_route_deadline(
         &cancel,
-        Duration::from_millis(deadline::DEFAULT_DEADLINE_MS),
+        Duration::from_millis(limits.deadline_ms(deadline::DEFAULT_DEADLINE_MS)),
         |deadline| {
             super::with_request_limits(
                 operation,
@@ -1723,7 +1723,7 @@ pub fn with_analyze_execution<R>(
     let operation = fsl_replay::Operation::Analyze;
     with_route_deadline(
         cancel,
-        Duration::from_millis(caller.deadline_ms()),
+        Duration::from_millis(limits.deadline_ms(caller.deadline_ms())),
         |deadline| {
             super::with_request_limits(
                 operation,
@@ -1910,7 +1910,7 @@ pub(super) fn run_prove(
     let operation = fsl_replay::Operation::Prove;
     with_route_deadline(
         cancel,
-        Duration::from_millis(caller.deadline_ms()),
+        Duration::from_millis(limits.deadline_ms(caller.deadline_ms())),
         |deadline| {
             super::with_request_limits(
                 operation,

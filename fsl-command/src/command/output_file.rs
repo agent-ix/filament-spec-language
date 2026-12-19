@@ -44,6 +44,30 @@ pub(super) fn write_new_file_cancellable(
     )
 }
 
+/// Replace a checkpoint atomically once the complete staged state has been
+/// written. Cancellation leaves any previous checkpoint intact.
+pub(super) fn replace_checkpoint(
+    path: &Path,
+    bytes: &[u8],
+    cancel: &filament_exact::Cancel,
+) -> Result<()> {
+    let io = |error| RunCause::Io {
+        path: path.to_owned(),
+        error,
+    };
+    super::poll_cancel(cancel)?;
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    let mut staged = tempfile::NamedTempFile::new_in(parent).map_err(io)?;
+    for block in bytes.chunks(64 * 1024) {
+        super::poll_cancel(cancel)?;
+        staged.write_all(block).map_err(io)?;
+    }
+    staged.as_file().sync_all().map_err(io)?;
+    super::poll_cancel(cancel)?;
+    staged.persist(path).map_err(|error| io(error.error))?;
+    Ok(())
+}
+
 /// [`write_new_file`] with the link and write steps injected. `write` puts the
 /// bytes in a file; they go first to a sibling temporary file. If staging
 /// them fails, the temporary file is removed and the failure reported before
@@ -286,6 +310,28 @@ mod tests {
             matches!(error, RunCause::SpineRun(refusal) if matches!(*refusal, fsl_replay::spine::RunRefusal::Cancelled(filament_exact::CancelCause::Deadline)))
         );
         assert!(directory_names(directory.path()).is_empty());
+    }
+
+    #[test]
+    #[ix_trace_rs::trace("FR-276-AC-7", "FR-810-AC-2")]
+    fn cancellation_after_publication_preserves_the_finished_file() {
+        let directory = tempfile::tempdir().unwrap();
+        let target = directory.path().join("out.json");
+        let cancel = filament_exact::Cancel::new();
+        write_new_file_with_cancel(
+            &target,
+            b"completed",
+            &cancel,
+            |temporary, target| {
+                std::fs::hard_link(temporary, target)?;
+                cancel.cancel(filament_exact::CancelCause::Requested);
+                Ok(())
+            },
+            plain_write,
+        )
+        .expect("publication already completed");
+        assert_eq!(std::fs::read(target).unwrap(), b"completed");
+        assert_eq!(directory_names(directory.path()), ["out.json"]);
     }
 
     /// FR-810: a failed staging write removes the temporary file, reports the

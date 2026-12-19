@@ -114,7 +114,9 @@ pub fn preflight_execution(
         let cancel = filament_exact::Cancel::new();
         let (bytes, operation) = super::analyze::deadline::with_route_deadline(
             &cancel,
-            std::time::Duration::from_millis(super::analyze::deadline::DEFAULT_DEADLINE_MS),
+            std::time::Duration::from_millis(
+                limits.deadline_ms(super::analyze::deadline::DEFAULT_DEADLINE_MS),
+            ),
             |_| {
                 read_run_input(
                     path,

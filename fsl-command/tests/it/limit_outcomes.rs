@@ -344,7 +344,11 @@ fn check() {
             let SettingName::Stage(setting) = name else {
                 panic!("unexpected accounting setting")
             };
-            assert!(inputs.limits.set_bound(setting, bound));
+            if setting == Setting::EvaluationDeadlineMs {
+                inputs.deadline_ms = bound;
+            } else {
+                assert!(inputs.limits.set_bound(setting, bound));
+            }
         }
         let check = command::check_outcome(&dir.path().join("unit.native"), &inputs);
         Outcome::document(check.document())

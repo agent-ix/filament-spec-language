@@ -196,6 +196,7 @@ fn run_document(
             limits.dependent_bytes,
             request.initial.as_deref(),
             &overrides.spine_limits(),
+            cancel,
         )?;
         super::poll_cancel(cancel)?;
         let clauses = fsl_export::package_clauses(&admitted.package).map_err(producer_error)?;

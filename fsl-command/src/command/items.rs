@@ -634,8 +634,13 @@ pub(super) fn run_bytes(
             // FR-651: the one compile's refusal is the whole request's,
             // at its refusing stage, as a single run reports it.
             fsl_replay::spine::ProgramBatchRefusal::Compile(report) => match report.disposition {
-                fsl_replay::spine::ClauseDisposition::ArgumentRefusal(refusal) => {
-                    RunCause::SpineRun(refusal)
+                fsl_replay::spine::ClauseDisposition::ArgumentRefusal(ref refusal) => {
+                    match refusal.as_ref() {
+                        fsl_replay::spine::RunRefusal::Cancelled(cause) => RunCause::SpineRun(
+                            Box::new(fsl_replay::spine::RunRefusal::Cancelled(*cause)),
+                        ),
+                        _ => RunCause::ItemsFault,
+                    }
                 }
                 fsl_replay::spine::ClauseDisposition::Compile(_) => report
                     .disposition
