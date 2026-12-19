@@ -98,10 +98,8 @@ place of `call`. `clause` is a closed object:
 - `observations`: an object mapping each key to the file of a
   `filament.state.snapshot/v1` or `filament.state.invocation/v1` document
   (FR-106);
-- `accounting`: optional, a closed object whose members are any subset of
-  the ten `filament.value.accounting/v1` counter names, each a JSON integer
-  from 0 to `u64::MAX`, with the same defaults as FR-100's
-  `call.accounting`; a counter supplied here overrides only that counter's
+- `bounds`: optional, the closed caller-bound object used by FR-100; each
+  supplied value, search, live-frame or storage limit overrides only that
   default. A direct `work_units` member of `clause` is not accepted;
 - `observation_limits`: optional, FR-106's `ObservationLimits` overrides.
 
@@ -233,7 +231,7 @@ settings operation refuses as an unknown setting.
 | FR-312-AC-3 | Observation files whose total size exceeds `dependent_bytes` stop at the intake limit and settle `incomplete` with `resource_exhausted` (FR-026 Outputs), and the same request with the limit raised to their size runs. | Test |
 | FR-312-AC-4 | A `function` selection of `sameIdentity` with object arguments, and a `frame` selection, each give the report FR-109 and FR-115 give for the same `ClauseRunRequest` built directly in code. | Test |
 | FR-312-AC-5 | A current clause request with `self` and `anchor` constructs FR-106 `Current` and checks the supplied anchor against the snapshot; a pre clause request with `parameters` and, for an object receiver, `self` constructs `PreCall`; a current or pre request without `self` constructs the selection with no `self`, and admission refuses it as `wrong-observation` at stage `admit` when the receiver is an object; a pre request without `self` for a state machine's precondition admits, and a state machine's invariant selected by `Current` is refused by FR-106-AC-46 (it is selected by `Context`); an invocation clause request constructs `Invocation` and reads `self` from that document. Omitting `anchor` from a current request or `parameters` from a pre request, or adding a role-forbidden member, refuses `invalid-request` at stage `request`, naming that member, before `run_clause`. Selecting a post snapshot or a document with an unrecognized format or observation role refuses `invalid-request` at stage `request`, naming `observation`. | Test |
-| FR-312-AC-6 | A clause request's `accounting` object accepts all ten counter names and passes their values unchanged to `ClauseRunRequest.accounting`; omitted `accounting` uses the FR-100 defaults. A direct `work_units` member of `clause` refuses `invalid-request` at stage `request`, exit 20, no result document. | Test (TC-891) |
+| FR-312-AC-6 | A clause request's `bounds` object accepts the caller's closed value, search, live-frame and storage bound members and passes them unchanged to `ClauseRunRequest`; omitted `bounds` uses FR-100 defaults. Unknown bound members and a direct `work_units` member of `clause` refuse `invalid-request` at stage `request`, exit 20, no result document. | Test (TC-891) |
 | FR-312-AC-7 | Through `run`, a request selecting `{"temporal": {"name": "Reaches", "trace": {"lasso": {"prefix": [], "loop": ["s0", "s1"]}}, "over": {"reference": {"population": P, "key": "c1"}}}}` over FR-330-AC-2's `Counter` snapshots `s0` (`c.value` 0), `s1` (1) and `s2` (2) returns the `/2` document FR-267-AC-13 states, exit 10; with loop `["s0", "s1", "s2"]` it returns `success`, exit 0, byte-identical to the report of the same `ClauseRunRequest` built in process. A trace key naming an invocation document or a pre snapshot, a `trace` of `{"model": {}}`, a `trace` holding both `finite` and `lasso`, and an unknown member in `temporal` each refuse `invalid-request` at stage `request`, exit 20, no result document, naming `trace` or the member. A `finite` array of zero keys reaches FR-330 and reports stage `evaluate`, `refusal`, `invalid_runtime_input`/`invalid-value`. | Test (TC-1160) |
 | FR-312-AC-8 | Through `run`, a request whose `temporal.trace` is `{"timestamped": {}}` refuses `invalid-request` at stage `request`, exit 20, naming the missing `observations` member of `trace.timestamped`, and no result document is written; a complete `timestamped` trace is read as FR-641 states (FR-641-AC-1). | Test (TC-1160) |
 | FR-312-AC-9 | Through `run`, FR-108's healthy-parent clause-run request whose snapshot file is `n` bytes, with `clause.observation_limits.document_bytes` `n - 1` and a `dependent_bytes` above `n`, exits 22 with one clause item settled `incomplete` whose cause is `stage_limit_exceeded` with `kind` `input bytes`, `bound` `n - 1`, `actual` `n` and `setting` `observation.input_bytes`; the document carries no `resource_exhausted` diagnostic and no refusal envelope; the rendered hint contains `--limit observation.input_bytes=` and not `observation.document_bytes`; at `document_bytes` `n` the clause runs and exits 0. | Test (TC-2982) |
@@ -271,9 +269,8 @@ not replace the existing trace tags.
 ## Status
 
 QSL-665's typed-call clarification is proposed; its consumer qualification
-is UNRUN. The accounting setting member is owned by QSL-656; this
-clarification does not duplicate that contract or define a compatibility
-member.
+is UNRUN. Caller bounds are defined by FR-100; this clarification does not
+duplicate that contract or define a compatibility member.
 
 The deletion of native `run` (ADR-031 R-1) also removes the per-file content
 checks the native-v1 request selections carry (FR-026,

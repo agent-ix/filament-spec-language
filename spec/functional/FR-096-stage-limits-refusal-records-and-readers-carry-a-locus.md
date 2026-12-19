@@ -60,7 +60,7 @@ no record.
 - FSpec FR-044 (a bounded integer or `Rational[..]` arithmetic result's
   membership at evaluation), FR-140, FR-141, FR-142 (an integer-target unit
   conversion), FR-145 (`sum` as a fold whose every running total lies in
-  `N`'s domain), FR-147, FR-148 and `filament.value.accounting/v1`.
+  `N`'s domain), FR-147 and FR-148.
 - [FR-001](FR-001-read-exact-source.md): the unit's `RawSourceRef`.
 - [FR-091](FR-091-produce-value-forms-and-assemble-package-declarations.md)
   AC-1 and AC-10: every `Value` parsed form carries its declaration's span,
@@ -249,7 +249,7 @@ names the catalog payload item beside it (`filament.native.diagnostics/v1`):
 | `ProtocolClauseSnapshot` | `wrong_snapshot` / `forbidden-pre-read` | `read`: the exact prohibited read |
 | `ModelQueryRefusal` | `invalid_runtime_input` / `absent-key` | `binding`: the population binding; `key`: the requested key |
 | `ModelQueryRefusal` | `foreign_reference` / `foreign-universe` | `required`: the required object universe (the binding's), as lowercase hex; `supplied`: the supplied object universe, as lowercase hex |
-| `ModelQueryRefusal` | `resource_exhausted` / `insufficient-next-charge` (a model walk ceiling, `ancestor_steps` or `family_steps`) | `setting`: the setting that raises the limit; `limit`: the effective limit; `actual`: the limit plus the denied edge; `stage`, `accounting_contract`: the budget's owner; `limit_kind`: the counter (`ancestor_steps` or `family_steps`); `consumed`: the prior usage; `next_charge`: the denied amount (1); `charge_point`: the point that asked |
+| `ModelQueryRefusal` | `stage_limit_exceeded` / a model walk ceiling (`ancestor_steps` or `family_steps`) | the common stop record names the setting, bound and needed amount; the discrete stage counter remains `ancestor_steps` or `family_steps` |
 | `ModelQueryRefusal` | `resource_exhausted` / `intake-limit-exceeded` | `kind`: the exceeded limit kind's cause tag; `bound`: the configured bound; `actual`: the document's length; `setting`: `intake.input_bytes` |
 | `LimitExceeded` | `stage_limit_exceeded` / the kind's cause | `kind`: the exceeded limit kind's cause tag; `bound`: the configured bound; `actual`: the actual counter |
 | `BoundExceeded` (`replay`) | `stage_limit_exceeded` / `input-bytes-exceeded` | `kind`, `bound`, `actual`, as for `LimitExceeded` |
@@ -313,7 +313,7 @@ A `sum<N>` seed or running total outside `N`'s domain is none of the ten
 refusals. FSpec FR-145 defines `sum` as a fold whose every running total
 lies in `N`'s domain, so a running total outside it leaves the fold with no
 value in `N`, even when a later summand would bring the total back inside
-(FSpec FR-044, FR-140, FR-145 and `filament.value.accounting/v1`).
+(FSpec FR-044, FR-140 and FR-145).
 
 When S6a evaluates a `sum<N>` whose seed or running total is not a member
 of `N`'s domain, it SHALL return `Outcome::Undefined` with the kernel reason

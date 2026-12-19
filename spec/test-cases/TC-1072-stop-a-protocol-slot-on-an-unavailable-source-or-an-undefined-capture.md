@@ -1,24 +1,23 @@
 ---
 id: TC-1072
-title: "Stop a protocol slot on an unavailable source or an undefined capture"
+title: "Preserve unavailable-source stops and undefined captures"
 type: TC
 relationships:
   - target: ix://agent-ix/filament-spec-language/FR-390
     type: verifies
 ---
-# TC-1072: Stop a protocol slot on an unavailable source or an undefined capture
+# TC-1072: Preserve unavailable-source stops and undefined captures
 
 ## Description
 
 Verify that a source supplied as unavailable stops an evaluation only when the
-evaluation reads it, that the stop names the binder and the read and keeps the
-charges made, and that a capture whose initializer makes a call with a false
+evaluation reads it, that the stop names the binder and the read and retains the stop location and completed semantic context, and that a capture whose initializer makes a call with a false
 precondition gives the capture slot an undefined result with its cause. Scope:
 FR-390-AC-7, FR-390-AC-8 and FR-390-AC-64.
 
 Catches an unavailable source that becomes false, zero or an empty value, an
 unavailable source that stops a call whose short-circuit never reads it, a stop
-that discards the work done before it, and an undefined capture that completes
+that loses the evaluation location, and an undefined capture that completes
 as a Boolean.
 
 Fixture **E** and the observation of TC-1070. Fixture **U** is E with two
@@ -40,7 +39,7 @@ initializer.
 
 | # | Slot | Supply | Expected |
 | --- | --- | --- | --- |
-| 1 | `Refund.retry.relation` | `earlier = Attempt(tally 0)`, `later = Attempt(tally 1)`, `target = 5`, `activated` unavailable (`not-observed`) | `Unavailable`: binder `activated`, cause `not-observed`, the read of `activated` in `not activated`; the meter holds the charges of the work done before the stop (greater than zero) |
+| 1 | `Refund.retry.relation` | `earlier = Attempt(tally 0)`, `later = Attempt(tally 1)`, `target = 5`, `activated` unavailable (`not-observed`) | `Unavailable`: binder `activated`, cause `not-observed`, the read of `activated` in `not activated`; the stop identifies the unavailable binder, cause and read location |
 | 2 | `Refund.retry.relation` | as row 1 with `earlier = Attempt(tally 3)` | `Completed(false)`: the first operand decides it and the unavailable `activated` is never read |
 | 3 | `Refund.trigger.guard` | `target = 5`, `trigger` unavailable | `Unavailable`: binder `trigger`, the read `trigger.ready` in the guard |
 | 4 | `Refund.retry.relation` | `earlier = Attempt(tally 0)`, `later = Attempt(tally 1)`, `target` unavailable, `activated = false` | `Unavailable`: binder `target`, the read in `target >= 0` |
@@ -55,7 +54,7 @@ initializer.
 
 An unavailable source is data about what the supplier could not observe. It
 stops the evaluation at the read that needs it, naming the binder, the cause the
-supplier gave and the read, and the call keeps the charges it made; it never
+supplier gave and the read, and the stop retains its typed cause and location; it never
 becomes a value. A call that decides before reading the source completes. An
 undefined capture gives the capture slot an undefined result with the cause the
 family gives it.

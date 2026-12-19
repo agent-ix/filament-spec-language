@@ -25,5 +25,5 @@ the slot through both the in-process and reader-backed views.
 
 Each alias projects as its admitted target type and has the target's existing
 evaluator behavior. No alias wrapper or alias-name identity appears. Each
-reader-backed evaluation returns the same result and ordered charge log as the
+reader-backed evaluation returns the same semantic outcome and value as the
 in-process evaluation.

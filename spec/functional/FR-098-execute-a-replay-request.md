@@ -248,7 +248,7 @@ list.
   an owner-carrying request. The executor SHALL select the claim, convert the
   arguments, admit them and call the function against that library's package,
   and join the arguments by the parameter node ids that package derives. It
-  SHALL refuse, before any argument join or call and with no charge, a
+  SHALL refuse, before any argument join or call, a
   `function_owner` the recompiled unit does not import directly as
   `ReplayRefusal::UnknownOwner` (`missing_import`/`missing-selection` at
   `/replay/function_owner`), a name the library's package declares no function
@@ -300,8 +300,8 @@ list.
   naming the parameter's position and carrying the required and supplied
   universes as lowercase hex, before conformance is considered, so a reference
   that is both foreign-universe and nonconforming keeps this refusal. It SHALL
-  refuse `WrongValueKind`, naming the parameter's position, before the call
-  and with no charge, when:
+  refuse `WrongValueKind`, naming the parameter's position, before the call,
+  when:
   - a node's shape is not its declared type's kind (for example, a
     sequence for a `Set`, a record for an `Option`, a `float32` for a
     `Float64`, a decimal for a `Rational`, a String, UUID or Timestamp
@@ -349,26 +349,15 @@ list.
   profile, a decimal outside its declared range or scales, a rational
   outside its declared domain, and a float or quantity the declared type
   does not admit. Union arguments follow FR-321's admission.
-- The conversion SHALL stop at the request's limits, never at a depth. Before
-  the call, it SHALL count the occurrences of each converted argument
-  (`filament.value.accounting/v1` `occ`) against the request's accounting
-  limit `value_occurrences`, and the nodes it converts against
-  `work_units`. These are `filament.value.accounting/v1` accounting limits
-  (ADR-014 B-2), not stage limits. FR-255 names each by its setting,
-  `accounting.` and its counter name (`accounting.value_occurrences`,
-  `accounting.work_units`), and a `stage_limits` entry of that setting name
-  replaces the request's accounting-limits value for that counter (FR-255
-  Behavior 10). These checks, the call and every identity that binds the
-  request's limits use the resulting effective accounting limits. When
-  a count exceeds its limit, the replay SHALL settle, with no call, as
-  FR-277 settles a pre-call accounting limit: a phase-marked
-  `Incomplete`, naming conversion, the parameter, counter, configured value,
-  successful count and denied next amount, without claiming an evaluated
-  call. FR-098 settles this no-call outcome as
-  `inconclusive` with cause `NoValue`. By deliberate choice these checks
-  charge nothing to the call's meter. The call then consumes the same
-  charges it did in the proving run, so replay parity compares like with
-  like. The
+- The conversion SHALL obey the request's input bounds, never a depth. Before
+  the call, it SHALL count input-value occurrences and converted nodes against
+  their respective supplied bounds. These are pre-call input limits, separate
+  from evaluation bounds. When either count exceeds its bound, the replay SHALL
+  stop before the call with a conversion-phase stopped outcome naming the
+  parameter, bound and needed amount, without claiming an evaluated call.
+  FR-098 settles this no-call outcome as `inconclusive` with cause `NoValue`.
+  The call itself uses the replay request's evaluation bounds, and replay
+  compares its typed outcome with the claim.
   request's or envelope's bytes are bounded by `replay.input_bytes`, as
   [FR-263](FR-263-replay-at-any-depth-under-the-request-limits.md) states.
   The request's measured size counts each `Input` value tree at the byte
@@ -385,7 +374,7 @@ list.
   Conversion SHALL admit each helper step
   before its work, process iteratively and reserve storage fallibly
   before mutation, under FR-277's zero-ceiling/overflow/denied-step rules.
-  Helper units SHALL NOT become converted-node units or evaluation charges.
+  Helper units SHALL remain separate from converted-node units and evaluation.
 - A converted node SHALL contribute exactly one unit to its argument's
   node counter C. Declaration descriptors, type-expression nodes, cache
   lookups, comparison steps and scratch entries SHALL NOT be converted
@@ -406,7 +395,7 @@ list.
 
 Each delegated type-comparison unit SHALL be exactly ONE compared PAIR OF
 type-chain LINKS, including the initial expected/actual pair, with no extra
-expected-type-entry charge. Neither each individual link nor an entire
+expected-type-entry debit. Neither each individual link nor an entire
 chain replaces that unit. Each supplied-family path requires FR-277 AC-6's
 reviewed helper capability and typed integration before implementation
 qualification. Decimal positive replay remains mandatory once that owning
@@ -429,7 +418,7 @@ successful prefix, never a fictitious limit.
 | Witness preflight | Reading one witness node's discriminant and validating its local shape/arity | Before resolving its declared type or visiting children; first invalid node stops all later work |
 | Descriptor inspection | One logical descriptor query for a declaration header, member or field/position under FSV FR-109 | Header before selected member/positions; declaration order; preserve logical count on cache hits and count a delegated query only once |
 | Runtime type resolution | The actual logical compared-pair-of-type-chain-links or descriptor-query steps prescribed by FSV FR-109 for that resolution, including the initial expected/actual pair | No extra entry or facade-invocation debit for the same delegated step; independently bounded type/link/registry inputs constrain unhooked internal work under FR-277 |
-| Witness materialization | Constructing one converted kernel node after its children | Postorder; no semantic evaluation charge; the same completed node counts once in the separate per-argument C counter |
+| Witness materialization | Constructing one converted kernel node after its children | Postorder; no semantic evaluation step; the same completed node counts once in the separate per-argument C counter |
 
 Retrieving a descriptor is a descriptor event, not a second runtime-type
 resolution event for that same read. Resolving a type expression reached
@@ -444,10 +433,9 @@ helper owner before this contract is frozen; FSL prescribes no missing
 union descriptor signature. Semantic conversion-node counting SHALL remain
 one per converted node, independently of all such helper events.
 
-"With no charge" in this requirement's pre-call refusal rules means no
-semantic evaluation charge. Actual successful helper work before invalid
-input is discovered SHALL remain reported in its owner budget; it SHALL
-NOT produce a semantic ChargePoint or override the original refusal cause.
+Pre-call refusal rules do not enter semantic evaluation. Actual successful
+helper work before invalid input is discovered SHALL remain reported in its
+owner budget; it SHALL NOT change the original refusal cause.
 
 ### The object environment
 
@@ -461,7 +449,7 @@ reference spelling. An object record never travels in a witness or an `Input`
 assignment, so a record or any other value for a `Reference` parameter is a
 node whose shape is not its declared type's kind and refuses `WrongValueKind`
 as above. The executor SHALL decide the following in this order, each step
-before the next, with no charge to the call's meter:
+before the next, before semantic evaluation:
 
 1. **Unused environment.** If the request carries `object_environment` and no
    parameter of the selected function has a type that contains a `Reference`,
@@ -471,7 +459,7 @@ before the next, with no charge to the call's meter:
    It decides this after the argument join and before any conversion and
    before it reads the document. Such a function can dereference nothing.
 2. **Conversion.** Every argument converts as above, a conversion refusal or a
-   pre-call accounting settlement before step 3.
+   pre-call bounds stop before step 3.
 3. **Admission.** The executor SHALL admit the named document as FR-109's
    `Function` selection admits its current snapshot, reading it only from the
    byte provision by its document `identity`, under FR-106's default
@@ -511,7 +499,7 @@ before the next, with no charge to the call's meter:
    `dangling_reference`/`absent-target-in-complete-population`, and
    `undecidable` SHALL refuse it with `incomplete_population`/
    `incomplete-scope` as `Incomplete`; each names the parameter's position and
-   the reference. These are FR-364's names, and resolution decides no charge.
+   the reference. These are FR-364's names, and resolution precedes evaluation.
 5. **Call.** The executor SHALL call the function through S6a over the
    admitted environment, not over unresolved references. A `deref(r).f` of a
    held reference completes the field's stored value and the replay settles as
@@ -552,7 +540,7 @@ the first of these that holds:
    from the request. The function may declare any result type.
 3. **Otherwise** the executor SHALL refuse `ReplayRefusal::ClaimOccurrence`
    (`missing_declaration`/`missing-name`), naming the request's occurrence
-   key and the resolved function, before any call and with no charge. That
+   key and the resolved function, before any call. That
    covers a key whose node the recompiled package does not hold, another
    function's `declaration` occurrence, an occurrence that holds no record,
    a record of another kind, and a record another function owns. The
@@ -659,8 +647,8 @@ own evaluation of the site fails, as for a function that is not recursive.
   result), the replay settles `inconclusive` with cause `NoValue`, as for a
   predicate claim.
 
-The result carries the claim's Boolean as its evaluated value, the charges
-the call consumed up to its stop, and no FSpec FR-351 record, as for a
+The result carries the claim's Boolean as its evaluated value, the common
+stop record when evaluation stops, and no FSpec FR-351 record, as for a
 predicate claim (ADR-031 SW-7).
 
 ### Refusal and settlement
@@ -693,18 +681,18 @@ predicate claim (ADR-031 SW-7).
 | ID | Criteria | Verification |
 |----|----------|--------------|
 | FR-098-AC-1 | A request whose byte provision carries its one source and, under their package identities, the domain packages the source selects recompiles from those bytes alone and replays. A package reference naming a definition document refuses before any recompile; one naming a package's two source units in canonical unit order recompiles them as one unit list and replays (FR-480-AC-7). | Test (TC-444) |
-| FR-098-AC-2 | The selection resolves by `QualifiedName` in the recompiled package; `Input` assignments and `Witness` entries join the function's parameters by parameter node id, in declared parameter order (`Input` assignments in any order; transcript entries in FR-070's ascending node-id order), and a Boolean parameter takes a witness entry `0` or `1` and an `Input` assignment's `WitnessValue::Boolean` (an `Input` `WitnessValue::Integer` for it refuses `WrongValueKind`); the call runs through S6a, and an agreeing replay settles `reproduced-without-witness` (`Input`) or `reproduced-with-evaluated-witness` (`Witness`) with no FSpec FR-351 record, since a function call's result has no decisive occurrence (ADR-031 SW-7), carrying the call's charges. | Test (TC-444) |
+| FR-098-AC-2 | The selection resolves by `QualifiedName` in the recompiled package; `Input` assignments and `Witness` entries join the function's parameters by parameter node id, in declared parameter order (`Input` assignments in any order; transcript entries in FR-070's ascending node-id order), and a Boolean parameter takes a witness entry `0` or `1` and an `Input` assignment's `WitnessValue::Boolean` (an `Input` `WitnessValue::Integer` for it refuses `WrongValueKind`); the call runs through S6a under the request's evaluation bounds, and an agreeing replay settles `reproduced-without-witness` (`Input`) or `reproduced-with-evaluated-witness` (`Witness`) with no FSpec FR-351 record, since a function call's result has no decisive occurrence (ADR-031 SW-7). A stopped call carries the common stop record. | Test (TC-444) |
 | FR-098-AC-3 | **RETIRED (staleness check withdrawn).** Replay no longer compares a meaning-affecting source edit against a package identity or refuses `stale_dependency`/`content-mismatch` on that difference; no replacement behavior is owned by this FSL criterion. | Test (TC-444), retired |
-| FR-098-AC-4 | Each refusal in Behavior -- a missing input, a selection naming no function node, an arity mismatch, a type mismatch and a value outside the declared domain (each `WrongValueKind`), a limit above the reader limit, a recompile stage limit at S1 or S3, and a selection whose declared result is not `Boolean` (refused before any call, even with no accounting budget) -- refuses with its typed variant and no partial result. | Test (TC-444) |
+| FR-098-AC-4 | Each refusal in Behavior -- a missing input, a selection naming no function node, an arity mismatch, a type mismatch and a value outside the declared domain (each `WrongValueKind`), a limit above the reader limit, a recompile stage limit at S1 or S3, and a selection whose declared result is not `Boolean` (refused before any call, independent of evaluation bounds) -- refuses with its typed variant and no partial result. | Test (TC-444) |
 | FR-098-AC-5 | A replay that disagrees with the refuted property settles `inconclusive` with cause `Verdicts`, and one that completes no value with cause `NoValue`, each holding both verdicts; neither is repaired. | Test (TC-444) |
 | FR-098-AC-6 | A request for a proved package importing `test/units`, whose `dependencies` entry names `test/units` by its identity and its one source (the entry has no `package_id` member), replays from the byte provision alone. | Test (TC-444) |
 | FR-098-AC-7 | A request whose `dependencies` entries are swapped, or repeat one identity, refuses `ReplayRefusal::DependencySelections` (`invalid_package`/`invalid-value` at `/dependencies`) before any recompile; one carrying an extra entry no import reaches refuses `DependencySelections` after the recompile; two entries whose sources share one authority and identity refuse `ReplayRefusal::DependencyInput` (`invalid_package`/`conflicting-definition`); one lacking an entry refuses `ReplayRefusal::Recompile` carrying `missing_import`/`missing-selection` at the import; an entry naming two sources of one library recompiles them as one unit list (FR-480-AC-7), while an entry whose `sources` list is empty, repeats an owner, or names a definition document refuses `ReplayRefusal::DependencySources`, and a unit shared by two libraries refuses `ReplayRefusal::DependencyInput`. None yields a verdict. | Test (TC-444) |
-| FR-098-AC-8 | Over `record Inner { a: Int[0, 9]; b?: Boolean; }`, `union Shape { Circle(Int[0, 9]), Empty }` and `record Outer { i: Inner; o: Option<Int[0, 9]>; s: Sequence<Int[0, 9]>[0, 3]; u: Shape; }`, a predicate `p(x: Outer): Boolean` replays its counterexample from an `Input` assignment and from a `Witness` entry, and each settles as AC-2 states, with the replayed call evaluating the nested values. Each of these refuses `WrongValueKind` naming position 0, before the call and with no charge: a sequence given for `o`; an `Inner` whose `name` is `Outer`'s node id; a record missing `a`, and one with an undeclared field; an absent `a`; union member `Square`; `Circle` with no component; a leaf `12` for `a`; and four elements for `s`. Over `g(v): Boolean`, whose `v` is a `Set` of a `Decimal` type with scales 0 to 2, a set holding `1.0` and `1.00` (distinct value texts, numerically equal) refuses `WrongValueKind` the same way. | Test (TC-906) |
-| FR-098-AC-9 | For the AC-8 counterexample and TC-906's unchanged full Tree, with other bounds permitting progress, occurrence-count-minus-one and converted-node-count C-1 make no call and settle `inconclusive`/`NoValue` with conversion-phase `Incomplete` preserving the configured `value_occurrences` or `work_units` and denied count. Counts at the bound admit the argument; successful replay also requires sufficient evaluation allowance. C remains converted nodes per argument, not helper visits, and contributes zero to the evaluation Meter. Direct/replay evaluation charge sequences are equal. | Test (TC-906) |
+| FR-098-AC-8 | Over `record Inner { a: Int[0, 9]; b?: Boolean; }`, `union Shape { Circle(Int[0, 9]), Empty }` and `record Outer { i: Inner; o: Option<Int[0, 9]>; s: Sequence<Int[0, 9]>[0, 3]; u: Shape; }`, a predicate `p(x: Outer): Boolean` replays its counterexample from an `Input` assignment and from a `Witness` entry, and each settles as AC-2 states, with the replayed call evaluating the nested values. Each of these refuses `WrongValueKind` naming position 0 before the call: a sequence given for `o`; an `Inner` whose `name` is `Outer`'s node id; a record missing `a`, and one with an undeclared field; an absent `a`; union member `Square`; `Circle` with no component; a leaf `12` for `a`; and four elements for `s`. Over `g(v): Boolean`, whose `v` is a `Set` of a `Decimal` type with scales 0 to 2, a set holding `1.0` and `1.00` (distinct value texts, numerically equal) refuses `WrongValueKind` the same way. | Test (TC-906) |
+| FR-098-AC-9 | For the AC-8 counterexample and TC-906's unchanged full Tree, with other bounds permitting progress, occurrence-count-minus-one and converted-node-count C-1 make no call and settle `inconclusive`/`NoValue` with a conversion-phase stopped outcome naming the bound and needed amount. Counts at the bound admit the argument; successful replay also requires sufficient evaluation bounds. C remains converted nodes per argument, not helper visits. The call uses the same request bounds through direct and replay routes, and its semantic outcome is identical. | Test (TC-906) |
 | FR-098-AC-10 | One predicate per leaf family, each taking one parameter of that family (an enum `Color`, `Text[0, 8]`, `Rational`, a `Decimal` with scales `[0, 2]`, `Float64`, a quantity in a declared unit `m`, and a `Reference<T>`), replays its counterexample from a `Witness` entry in FR-070's witness value text and settles as AC-2 states; the reference predicate tests the reference for equality with itself and does not dereference it. Positive replay requires FR-277 AC-6's reviewed capability and typed integration for the invoked helpers: Decimal remains a mandatory positive family once IR-718's reviewed capability is enabled through IR-719 and its typed mapping is approved. Missing proof blocks implementation qualification, not a runtime unsupported/invalid/limit/storage outcome. Each of these refuses `WrongValueKind` naming position 0, before the call: an enum value naming another enum's declaration; a nine-scalar text; a decimal with scale 3; a `float32` for the `Float64`; a quantity in another unit; and a reference whose `object_type` is another type's. A predicate that dereferences its reference settles `inconclusive` with cause `NoValue` when the request carries no `object_environment`. | Test (TC-906) |
 | FR-098-AC-11 | A proved package whose one source declares `function wide using v(x: Int[0, 18446744073709551615]): Boolean pure { x <= 18446744073709551614 }` recompiles from its byte provision, and an `Input` assignment of `x` = 18446744073709551615, carried on the replay wire as the decimal string `"18446744073709551615"`, settles `reproduced-without-witness` with the call's result `false`. The same holds for `x: Int[0, 9223372036854775808]` with body `x <= 9223372036854775807` and `x` = `"9223372036854775808"`, for `x: Int[0, 18446744073709551616]` with body `x <= 18446744073709551615` and `x` = `"18446744073709551616"`, and for `x: Int[-170141183460469231731687303715884105728, 170141183460469231731687303715884105727]` with body `x > -170141183460469231731687303715884105728` and `x` = `"-170141183460469231731687303715884105728"`. As the FSL-source stand-in for QSL-642's CG wide-range model (the u64 range CG admits under IR-624 AC35), a unit declaring `record Meter { reading: Int[0, 18446744073709551615]; }` and `function meter_over using v(m: Meter): Boolean pure { m.reading <= 18446744073709551614 }` recompiles from its byte provision to the request's `package_id`. | Test (TC-913) |
-| FR-098-AC-12 | TC-906 counts the specified conversion helper events as H: H-1 denies its actual next event unspent, H permits conversion when other bounds fit. Across multiple arguments H is cumulative and independent of each argument's node C. Original Cancel, invalid input and storage/capacity failures retain their FR-277 typed phase causes and zero evaluation consumption. | Test (TC-906) |
-| FR-098-AC-13 | TC-1028 E1 to E5 replay through the real spine. A unit declaring `function eqs using v(a: String, b: String): Boolean pure { a = b }`, its `!=` counterpart and `function equ using v(a: UUID, b: UUID): Boolean pure { a = b }` is composed and replayed from `Input` assignments that carry String values (the String wire object, `{"kind":"string","text":...}`), and each replay completes with the Boolean TC-1028 states as its evaluated value (the proved verdict is `violation`, so a `true` result settles `inconclusive` with cause `Verdicts` and a `false` result settles `reproduced-without-witness`): `""` and `""` give `true`; `"abc"` and `"abc"` give `true`; U+00E9 and U+0065 U+0301 give `false`; `"A"` and `"a"` give `false`; the text `00112233-4455-6677-8899-aabbccddeeff` and itself give `true`; the `!=` function gives the negation of each. Before the call and with no charge, each of these refuses `WrongValueKind` (`invalid_runtime_input`) naming the parameter's position, from an `Input` assignment and from a `Witness` entry: the String object whose text is `00112233-4455-6677-8899-aabbccddeeff` at position 0 of `equ`; a UUID object at position 1 of `eqs`; a Timestamp object at position 0 of `eqs`; `{"type":"text","value":"abc"}` at position 0 of `eqs`; and a String object at position 0 of the Text-parameter predicate of FR-098-AC-10. | Test (TC-1028) |
+| FR-098-AC-12 | TC-906 counts the specified conversion helper events as H: H-1 denies its actual next event unspent, H permits conversion when other bounds fit. Across multiple arguments H is cumulative and independent of each argument's node C. Original Cancel, invalid input and storage/capacity failures retain their FR-277 typed phase causes; a pre-call stop produces no evaluated call. | Test (TC-906) |
+| FR-098-AC-13 | TC-1028 E1 to E5 replay through the real spine. A unit declaring `function eqs using v(a: String, b: String): Boolean pure { a = b }`, its `!=` counterpart and `function equ using v(a: UUID, b: UUID): Boolean pure { a = b }` is composed and replayed from `Input` assignments that carry String values (the String wire object, `{"kind":"string","text":...}`), and each replay completes with the Boolean TC-1028 states as its evaluated value (the proved verdict is `violation`, so a `true` result settles `inconclusive` with cause `Verdicts` and a `false` result settles `reproduced-without-witness`): `""` and `""` give `true`; `"abc"` and `"abc"` give `true`; U+00E9 and U+0065 U+0301 give `false`; `"A"` and `"a"` give `false`; the text `00112233-4455-6677-8899-aabbccddeeff` and itself give `true`; the `!=` function gives the negation of each. Before the call, each of these refuses `WrongValueKind` (`invalid_runtime_input`) naming the parameter's position, from an `Input` assignment and from a `Witness` entry: the String object whose text is `00112233-4455-6677-8899-aabbccddeeff` at position 0 of `equ`; a UUID object at position 1 of `eqs`; a Timestamp object at position 0 of `eqs`; `{"type":"text","value":"abc"}` at position 0 of `eqs`; and a String object at position 0 of the Text-parameter predicate of FR-098-AC-10. | Test (TC-1028) |
 | FR-098-AC-14 | Over the fixture of TC-1042 (`Node` with `items: Sequence<Int[0, 9]>[0, 3]`, `Hub` specializing `Node`, a complete population `G`) and the environment document S1, `function fa using v(n: Reference<M::Node>): Boolean pure { forall(x in deref(n).items: x < 5) }` replays a reference to `a` (items 3, 7) to `false` from an `Input` assignment (`reproduced-without-witness`) and from a `Witness` entry (`reproduced-with-evaluated-witness`); a reference to `b` (items 1, 2) completes `true` and settles `inconclusive` with cause `Verdicts`; a reference to the `Hub` object `h` (items 9), whose `object_type` is the proper subtype, completes `false`; a sequence of references to `b` then `a` completes `false` through two reference reads (`forall` stops at the first false); and a different `anchor` in S1 changes none of these. | Test (TC-1042) |
 | FR-098-AC-15 | With no `object_environment`, the call of `fa` over a reference to `a` settles `inconclusive` with cause `NoValue` (`unknown_required_feature`/`unsupported-feature`, construct `dereference`), while a predicate that only compares the reference with itself completes `true` and settles `Verdicts` with and without the environment. A `record` value for the `Reference` parameter refuses `WrongValueKind` naming position 0. | Test (TC-1042) |
 | FR-098-AC-16 | A reference of `Lone`'s universe for the `Node` parameter refuses `ForeignReference` (`foreign_reference`/`foreign-universe`) naming position 0, whether or not its `object_type` conforms; a `Node` reference for a `Reference<Hub>` parameter (same universe, no conformance), a reference whose `object_type` names no object type, one with the empty `identity`, and one with the identity byte `ff` each refuse `WrongValueKind` naming position 0, before the environment document is read. | Test (TC-1042) |
@@ -716,7 +704,7 @@ predicate claim (ADR-031 SW-7).
 | FR-098-AC-22 | Over a unit checked under `CheckMode::Kernel`, so its package records that mode and each replay recompiles under `Kernel`, declaring `function p using v(x: Int[0, 9]): Boolean pure { x > 3 }`, `function q using v(x: Int[0, 9]): Integer pure { x + 1 }` and `function r using v(x: Int[0, 9]): Integer pure { 10 mod x }`, each request carrying an `Input` assignment and an occurrence key read from the compiled package: `p` at its `declaration` occurrence with `x = 0` settles `reproduced-without-witness` with value `false` (the predicate claim); `p` at its `x > 3` record's occurrence with `x = 0` completes the application (`false`, a `Boolean`) and settles `inconclusive` with cause `Verdicts` (`violation`/`success`) and value `true`; `r` at its `10 mod x` record's occurrence with `x = 0` settles `reproduced-without-witness` with value `false`, the application being undefined there, and the same request from a `Witness` entry binding `x` to 0 settles `reproduced-with-evaluated-witness`; `r` there with `x = 3` (`1`) and `q` at its `x + 1` record's occurrence with `x = 9` (`10`, inside its result bound `Integer`) each settle `inconclusive` with cause `Verdicts` and value `true`. None carries an FSpec FR-351 record. A request for `p`'s `x > 3` claim whose `obligation_identity` was minted for `p`'s function contract settles the same way and carries that identity unchanged. | Test (TC-444) |
 | FR-098-AC-23 | Over a `CheckMode::Kernel` unit (recompiled under `Kernel`, AC-22) declaring `function s using v(x: Int[0, 9]): Integer pure { (if x > 0 then 10 mod x else 0) + 10 mod x }`, whose two `10 mod x` occurrences are two records of one node: the request at the `then` branch's occurrence with `x = 0` settles `inconclusive` with cause `NoValue`, because that occurrence is not evaluated and the call stops undefined at the other one; the request at the right operand's occurrence with `x = 0` settles `reproduced-without-witness` with value `false`; the request at the `then` branch's occurrence with `x = 3` settles `inconclusive` with cause `Verdicts`. | Test (TC-444) |
 | FR-098-AC-24 | Over a `CheckMode::Kernel` unit (recompiled under `Kernel`, AC-22) declaring `function b using v(t: Sequence<Int[0, 9]>[0, 3]): Boolean pure { forall(v in t: 10 mod v > 0) }` and `function u using v(x: Int[0, 9], y: Int[0, 9]): Integer pure { 10 mod x }`: `b` at its `10 mod v` record's occurrence with `t = [3, 0]` settles `reproduced-without-witness`, the second evaluation of the binder body being undefined, and with `t = [3]` settles `inconclusive` with cause `Verdicts`; the same `b` request with an assignment naming `v`'s binder node refuses `UnknownParameter`. `u` at its `10 mod x` record's occurrence with only `x = 0` assigned binds `y` to `0` and settles `reproduced-without-witness`; with only `y = 1` assigned it refuses `UnboundParameter` naming `x`, an extent root. | Test (TC-444) |
-| FR-098-AC-25 | Over AC-22's `CheckMode::Kernel` unit with `function inc using v(x: Int[0, 9]): Int[0, 10] pure { x + 1 }` added, each of these refuses `ClaimOccurrence` (`missing_declaration`/`missing-name`) naming the request's occurrence key and the selected function, before any call and with no charge: `p` with the occurrence of `r`'s `10 mod x` record (a record `r` owns); `p` with `r`'s `declaration` occurrence; `inc` with the `expression` occurrence of the narrow that wraps its `x + 1` (no record); and `p` with an occurrence key whose node is 64 `1` hex digits (no node of the package). `r` at its `declaration` occurrence refuses `NotAPredicate`, and `r` at its `10 mod x` record's occurrence with `x = 12` refuses `WrongValueKind` naming position 0. | Test (TC-444) |
+| FR-098-AC-25 | Over AC-22's `CheckMode::Kernel` unit with `function inc using v(x: Int[0, 9]): Int[0, 10] pure { x + 1 }` added, each of these refuses `ClaimOccurrence` (`missing_declaration`/`missing-name`) naming the request's occurrence key and the selected function, before any call: `p` with the occurrence of `r`'s `10 mod x` record (a record `r` owns); `p` with `r`'s `declaration` occurrence; `inc` with the `expression` occurrence of the narrow that wraps its `x + 1` (no record); and `p` with an occurrence key whose node is 64 `1` hex digits (no node of the package). `r` at its `declaration` occurrence refuses `NotAPredicate`, and `r` at its `10 mod x` record's occurrence with `x = 12` refuses `WrongValueKind` naming position 0. | Test (TC-444) |
 | FR-098-AC-26 | Refusal order: AC-25's request (over AC-22's `CheckMode::Kernel` unit) of `p` with `r`'s occurrence refuses `UnknownFunction` when its `function` names no declaration, rather than `ClaimOccurrence`; with an assignment naming a node that is no parameter of `p` added, it still refuses `ClaimOccurrence`, not `UnknownParameter`; AC-21's `frame_operation` request refuses at its target before the recompile and reads no occurrence key. | Test (TC-444) |
 | FR-098-AC-27 | Over a `CheckMode::Kernel` unit (recompiled under `Kernel`, AC-22; under `CheckMode::Linked` the unit is refused `unproved-nonzero` at check, FR-100-AC-20) declaring `function d using v(n: Int[0, 9]): Integer pure decreases(n) { if n = 0 then 0 else d(n - 1) + 10 mod (n - 1) }`, each request at the occurrence of its `10 mod (n - 1)` record, from an `Input` assignment: `n = 1` settles `reproduced-without-witness` with value `false`, the selected call's own evaluation of the site being undefined (`frame_depth` 0) after `d(0)` completes `0`; `n = 2` and `n = 3` settle `inconclusive` with cause `NoValue`, the call stopping undefined at the same `Location` inside a nested call (`frame_depth` 1 for `n = 2`, 2 for `n = 3`), which is no observation; `n = 0` evaluates the site on no path and settles `inconclusive` with cause `Verdicts` and value `true`. Calling `d` through S6a directly, the `Evaluation` of `d(1)` is undefined at that `Location` with `frame_depth` 0 and that of `d(3)` with `frame_depth` 2. | Test (TC-444) |
 | FR-098-AC-28 | An observed temporal request with a `state_clause` target and the typed `TemporalCounterexample::Observed` payload is dispatched to FR-331 through `fsl_replay::replay` and reaches observed-document admission. | Test (TC-847) |
@@ -724,7 +712,7 @@ predicate claim (ADR-031 SW-7).
 | FR-098-AC-30 | **RETIRED (source-byte integrity removed).** Replay's package references carry no source bytes whose integrity FSL can check; no FSL behavior remains for this criterion. | Test (TC-1324), retired |
 | FR-098-AC-31 | **RETIRED (source-byte integrity removed).** Replay's package references carry no source bytes whose integrity FSL can check; no FSL behavior remains for this criterion. | Test (TC-1324), retired |
 | FR-098-AC-32 | For TC-444 step 7's library `test/units` (here also declaring `function both using v(a: Int[0, 9], b: Int[0, 9]): Boolean pure { a < b }`) and unit `q`, a `function` request for `{owner test/units, big}` with `x = 3`, keyed by the `ImportedFunctionSite` of FR-121 and given the unit as its package with `test/units` as its one `dependencies` entry, settles `reproduced-without-witness` with value `false`, the value the in-process call of `big(3)` gives; `x = 7` settles value `true`. A request for `both` with `a = 1, b = 5` is `true` and with `a = 5, b = 1` is `false`, the arguments joined by the library's own parameter node ids in declared order. With the unit's own `function big using v(x: Int[0, 9]): Boolean pure { x < 2 }` added, the owner-carrying request for `big` with `x = 1` still settles `false` (`big` of the library, `x > 5`), and the same request without an owner settles `true` (`x < 2`, the unit's). | Test (TC-444) |
-| FR-098-AC-33 | A `function` request whose `function_owner` is `test/absent`, which the unit does not import, or, for a unit importing only `test/wrap` that itself imports `test/units`, `test/units`, which the request carries in `dependencies` but no `import` of the unit names, refuses `UnknownOwner` (`missing_import`/`missing-selection` at `/replay/function_owner`) naming the owner and the unit's package. For AC-32's library with `function pick using v(r: R): Boolean pure { true }` over a record `R` added, the owner-carrying request for `nope` refuses `UnknownFunction` paired with `test/units`, and the one for `pick` refuses `NotImportable` (`ill_typed`/`operator-ineligible`); each refuses before any call and with no charge, and none yields a result. An owner-carrying request that names an `object_environment` is checked against the owner's types: for `big`, which holds no reference parameter, it refuses `UnusedObjectEnvironment`, and the environment is admitted, when a function holds a reference, against the declaring package, never the unit's. | Test (TC-444) |
+| FR-098-AC-33 | A `function` request whose `function_owner` is `test/absent`, which the unit does not import, or, for a unit importing only `test/wrap` that itself imports `test/units`, `test/units`, which the request carries in `dependencies` but no `import` of the unit names, refuses `UnknownOwner` (`missing_import`/`missing-selection` at `/replay/function_owner`) naming the owner and the unit's package. For AC-32's library with `function pick using v(r: R): Boolean pure { true }` over a record `R` added, the owner-carrying request for `nope` refuses `UnknownFunction` paired with `test/units`, and the one for `pick` refuses `NotImportable` (`ill_typed`/`operator-ineligible`); each refuses before any call, and none yields a result. An owner-carrying request that names an `object_environment` is checked against the owner's types: for `big`, which holds no reference parameter, it refuses `UnusedObjectEnvironment`, and the environment is admitted, when a function holds a reference, against the declaring package, never the unit's. | Test (TC-444) |
 | FR-098-AC-34 | Replay keeps the recorded check mode. A unit declaring `function r using v(x: Int[0, 9]): Integer pure { 10 mod x }` checked under `CheckMode::Kernel` records `Kernel` with its package; a request at `r`'s `10 mod x` record's occurrence with `x = 0` recompiles under `Kernel` and settles `reproduced-without-witness`, never a `Recompile` refusal carrying `unproved-nonzero`. The same source checked under `CheckMode::Linked` is refused `unproved-nonzero` and yields no claim to replay; a `Linked` package (`function g using v(x: Int[0, 9], y: Int[1, 9]): Integer pure { x mod y }`) records `Linked`, and a request at its `x mod y` record recompiles under `Linked`, so a `Linked` claim is never re-checked under `Kernel` and a `Kernel` claim never under `Linked`. No request member changes the recompile's mode. A function node whose recorded `check_mode` differs from the mode its recompile records refuses `invalid_package`/`check-mode-mismatch` (`ReplayRequestRefusal::PackageMember`) at `/package/semantic_graph/nodes/{i}/check_mode`. | Test (TC-1784) |
 | FR-098-AC-35 | With `Delay` an alias of `ms` under `max` `3` and `function span using v(r: M::Span): Boolean pure { true }`, a replay from an `Input` assignment and from a witness whose `r.d` is `3 ms` runs, and one whose `r.d` is `4 ms` refuses `invalid_runtime_input`/`invalid-value` at argument position 0 and path `/record/fields/d`, naming the constraint, `max` and `3`, before the call. | Test (TC-906) |
 

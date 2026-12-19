@@ -9,20 +9,16 @@ relationships:
 
 ## Description
 
-Verify graph resource accounting, immutable retries and historical
+Verify graph bounds, immutable retries and historical
 ConfigVersion compatibility.
 
 ## Test Procedure
 
-Measure successful true and false depth-first traversals under
-`filament.value.accounting/v1`, then rerun each with zero, exact and one-step-
-insufficient `accounting.value_occurrences` (graph expansion),
-`accounting.work_units` (edge inspection) and `accounting.result_units` (result)
-while keeping other counters sufficient. Raise each setting above its FR-255
-default and run work past the default. Exercise a self-loop, a chain of 10,000
-objects on a thread with a 512 KiB stack, a duplicate edge, and exhaustion
-immediately before the next expansion, edge inspection and result retention.
-Retry from the unchanged package and environment.
+Measure successful true and false depth-first traversals under finite search
+and storage bounds. Exercise a self-loop, a chain of 10,000 objects on a thread
+with a 512 KiB stack, a duplicate edge, and a stop before the next bounded
+traversal step. Retry from the unchanged package and environment with sufficient
+bounds.
 
 Using otherwise identical offered objects, compare a target absent from a
 declared-complete domain with the same absence under unavailable membership or
@@ -37,10 +33,9 @@ truth value and catalog code of each result.
 
 ## Expected Results
 
-Exact and raised capacities complete; one-short capacities return the owning
-typed incomplete/resource-limit outcome before the next operation and no Boolean. Retrying starts fresh
-and repeats the same Boolean and deterministic usage; no run reports a path
-witness. The complete-domain absence refuses as dangling, unavailable membership
+Sufficient bounds complete; insufficient bounds return the owning typed stopped
+outcome and no Boolean. Retrying with sufficient bounds returns the same Boolean;
+no run reports a path witness. The complete-domain absence refuses as dangling, unavailable membership
 or closure remains incomplete, and the independently known foreign target
 refuses in either case. Historical fixtures retain their original selections
 and outcomes; the new graph profile neither widens nor silently upgrades them.

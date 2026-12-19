@@ -72,12 +72,10 @@ that fails its condition and every operation over `Rational`, `Decimal`,
 alone. Generated code never takes a fast path on a run-time test of the
 operand values, and never falls back to the kernel after a machine overflow.
 
-A fast-path operation charges the meter exactly as the kernel call it
-replaces: the same charge kind and amount at the same point, polling cancellation there through the meter. It replaces only the arithmetic. Every range obligation the
-interpreter checks at that operation, such as a result bound of the
-enclosing function, is checked at the same point with the same outcome.
-Boolean operators over `Boolean` operands are always machine operations, with
-the interpreter's charges.
+The fast path replaces only the arithmetic. Every range obligation the
+interpreter checks at that operation, such as a result bound of the enclosing
+function, is checked with the same outcome. Boolean operators over `Boolean`
+operands are always machine operations.
 
 ## Inputs
 
@@ -102,8 +100,6 @@ the run's outcome, equal to the interpreter's (FR-295).
   `prepare` shall generate a `KernelTable` call for it.
 - The JIT shall decide each fast path from checked types at `prepare`
   only.
-- A fast-path operation shall charge the meter with the kind, amount and
-  charge point of the kernel call it replaces.
 - A fast-path operation shall check each range obligation the interpreter
   checks at that operation, at the same point.
 
@@ -114,7 +110,7 @@ the run's outcome, equal to the interpreter's (FR-295).
 | FR-562-AC-1 | With a recording `KernelTable`, `f(a: Int[0, 4611686018427387903], b: Int[0, 4611686018427387904]): Integer { a + b }` (the largest sum is 2^63 - 1) records no kernel call, and `g(a: Int[0, 4611686018427387904], b: Int[0, 4611686018427387904]): Integer { a + b }` (the largest sum is 2^63) records one kernel `add` call for every call; each returns the interpreter's value at both range ends of each parameter. | Test (TC-1384) |
 | FR-562-AC-2 | `m(a: Int[-3037000499, 3037000499], b: Int[-3037000499, 3037000499]): Integer { a * b }` records no kernel call; the same function with both bounds at 3037000500 records one kernel `mul` call per call; `n(a: Int[-9223372036854775808, 0], b: Int[-1, -1]): Integer { a div b }` records one kernel `div` call; each returns the interpreter's value at the range ends. | Test (TC-1384) |
 | FR-562-AC-3 | `d(a: Int[0, 9], b: Int[1, 9]): Integer { a div b }` records no kernel call; `d0(a: Int[0, 9], b: Int[0, 9]): Integer { a div b }`, checked under `CheckMode::Kernel` (which records no nonzero obligation), records one kernel `div` call, and with `b` = 0 returns the interpreter's `Undefined`, cause `division-by-zero`, at the `div`'s `Location`. | Test (TC-1384) |
-| FR-562-AC-4 | For each function of AC-1 to AC-3, the recorded meter charge sequence (kind, amount and charge point) of each call equals the interpreter's for the same arguments; with `work_units` one below the interpreter's measured spend, each returns `Incomplete` naming the same limit at the same charge point as the interpreter. | Test (TC-1385) |
+| FR-562-AC-4 | For each function of AC-1 to AC-3, the fast path and interpreter return the same value or typed stopped outcome for the same arguments and caller bounds. | Test (TC-1385) |
 | FR-562-AC-5 | `r(a: Rational[-9, 9; 1, 9], b: Rational[-9, 9; 1, 9]): Rational[-162, 162; 1, 81] { a + b }` called with 1 and 2, `t(a: Text[0, 8; nfc], b: Text[0, 8; nfc]): Boolean { a = b }` called with two equal strings, and `u(a: Integer, b: Integer): Integer { a + b }` called with 1 and 2 each record one kernel call, although each value fits a machine word. | Test (TC-1384) |
 | FR-562-AC-6 | `s(a: Int[0, 9], b: Int[0, 9]): Int[0, 9] { a + b }` is refused `unproved-range` at the `+` under `CheckMode::Linked` (FR-495), because the addition's interval `[0, 18]` proves no bound, so no backend sees it. Checked under `CheckMode::Kernel`, supplied to `PackageDeclarations::check` as FR-495 Inputs state, so that the result bound is a run-time obligation, the JIT decides the addition from its result interval `[0, 18]`, computed from the operand intervals and inside the signed 64-bit range: it records no kernel call for the addition, and called with 5 and 5 it returns the interpreter's outcome, cause and `Location` for the result bound, checked at the point the interpreter checks it. | Test (TC-1384) |
 | FR-562-AC-7 | `s7(a: Int[0, 4], b: Int[0, 5]): Int[0, 9] { a + b }` checks under `CheckMode::Linked`, because the addition's interval `[0, 9]` proves the result bound; it records no kernel call and returns the interpreter's value at each pair of range ends. | Test (TC-1384) |

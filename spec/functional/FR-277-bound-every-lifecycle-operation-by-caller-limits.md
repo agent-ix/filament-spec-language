@@ -28,21 +28,20 @@ relationships:
 
 Every bound an FSL lifecycle operation (FR-275) enforces SHALL be a field of
 the limits value the caller passes, with a published default the caller can
-replace (ADR-029 LC-4). Reaching a bound SHALL return the operation's specified
-limit outcome naming the limit, its configured value and the limits field that
-raises it, and is never read as success. The formatter's output budget follows
-FR-003's `resource_exhausted` outcome and FR-255's `format.output_bytes` row.
-A limit is classified by the type that carries it (FR-255 Behavior 1): a
-stage's or reader's own limits type uses `LimitExceeded` (ADR-013 T-4), while
-a caller-budget ceiling refuses `resource_exhausted` wherever it is read. That
-covers `select`'s model-normalization ceilings, `intake.input_bytes`
-(FR-260-AC-4), observation admission's re-run of `model.*` walks and the
-`admission.*` budgets.
+replace (ADR-029 LC-4). A reached value, storage, live-frame or search limit
+returns the operation's specified limit or stopped outcome with its setting,
+bound and needed size or count; it is never read as success. A workspace
+reservation failure is distinct from a semantic value-limit refusal. The
+formatter's output budget follows FR-003's `resource_exhausted` outcome and
+FR-255's `format.output_bytes` row.
 
-Nesting depth is not a limit. Node, byte and work limits bound every stage,
-and no stage recurses on the native stack (ADR-030 D-1). ADR-030 owns the
-depth rule; this requirement states only that the lifecycle operations take
-their limits from the caller.
+Evaluation has no work fuel or shared charge budget. Recursion is bounded by
+live-frame admission, and elapsed effort by the finite monotonic deadline
+inherited from intake through publication. A trusted local run may explicitly
+disable its default deadline; external replay, independent checking, servers
+and third-party packages may not. Every fixpoint has a progress argument or
+an iteration cap. The step counter is diagnostic only under S1 below, never a
+semantic limit or verdict.
 
 ## Inputs
 
@@ -57,15 +56,12 @@ for example from FR-255's published defaults; its other fields keep their
 
 ## Outputs
 
-On reaching a bound, `StageFailure::Limit(LimitExceeded)`, or for `format`,
-FR-003's typed `resource_exhausted` diagnostic, or for a caller-budget
-ceiling, the `resource_exhausted` refusal FR-255 Behavior 1 gives it; for `execute`'s
-accounting limits, the evaluation outcome `Incomplete` naming the counter;
-for `analyze`, each open FR-331 item settled `incomplete` with the limit as
-its cause.
-`LimitExceeded` carries the limit kind, the configured value, the counter at
-the failed charge, the `Locus` where the producer knows one (FR-096), and the
-FR-255 setting that sets the bound.
+On reaching a bound, the operation returns its specified typed limit or stop
+record; FR-003 retains the typed `resource_exhausted` outcome for format.
+`LimitExceeded` and stop records carry the setting, bound and needed size or
+count, with the `Locus` where the producer knows one (FR-096). A deadline or
+cancellation yields a stopped/incomplete outcome, never a verdict. A checker
+stopped before completion establishes nothing.
 
 ## Behavior
 
@@ -75,18 +71,28 @@ FR-255 setting that sets the bound.
   settings operation shall route `format.output_bytes=<n>` to that field.
 - Each limits type shall give every field a published default that the
   caller replaces field by field.
-- Each non-format lifecycle operation that reaches a stage's or reader's own
-  bound shall return
-  `LimitExceeded` naming the limit kind, configured value, counter reached and
-  limits field that raises it.
+- Each lifecycle operation that reaches a value, storage, live-frame or
+  search bound shall return its typed limit or stop record with setting, bound
+  and needed size or count.
 - The format operation that reaches its output-byte bound shall return FR-003's
   `resource_exhausted`/`input-bytes-exceeded` diagnostic naming
   `format.output_bytes`, configured bound and emitted UTF-8 byte count, with no
   partial output.
 - A reached limit shall never produce a success outcome.
-- Each lifecycle operation shall process input at any nesting depth that
-  fits its node, byte and work limits, and shall not fail by exhausting the
-  native stack.
+- Each lifecycle operation shall admit nested evaluation through explicit
+  live frames and shall not rely on native stack depth as a resource limit.
+
+### Diagnostic step counter (S1)
+
+One `u64` counter is shared by an execution across nested evaluator loops,
+calls and resumes. It starts at 1 and increments once immediately before each
+evaluator task or node is dispatched. It may be shown in progress output and
+as build-specific diagnostic data, and may support an optional
+`--stop-at-step N` control. That control injects a stop before task N's
+effects; a stop observed inside a kernel operation replays from that
+operation's entry. The counter is diagnostic only: it is not a limit,
+contract, verdict input, parity requirement or stop-record field, and no
+other behavior may depend on its value.
 
 ## Supplied-value phase contract
 
@@ -98,19 +104,19 @@ counts; helper traversal events SHALL NOT redefine converted nodes.
 
 | Phase or counter | Unit and owner | Caller-visible bound | Aggregation |
 | --- | --- | --- | --- |
-| Admission helper work | FSV supplied-membership events, including runtime value visits and iterative type comparison, under the reviewed FSV FR-109 event contract | `supplied.admission_work_units` | One caller-owned cumulative traversal budget across all supplied arguments and admission helpers |
-| Conversion helper work | FSL witness preflight, descriptor inspection, runtime type resolution and witness materialization events defined by FR-098 | `supplied.conversion_work_units` | One caller-owned cumulative budget across all supplied arguments and conversion helpers |
-| Converted semantic nodes | FR-098 nodes converted, one unit per node | `work_units` | Each argument separately; neither helper traversal nor evaluation spend seeds this count |
-| Semantic value occurrences | `filament.value.accounting/v1` `occ` | `value_occurrences` | Each supplied argument separately |
-| Evaluation | Actual semantic charges at their existing charge points | `work_units` and other existing accounting fields | The existing evaluation Meter; pre-call counters contribute zero |
+| Admission helper events | Runtime-value visits and iterative type-comparison events under FSV FR-109 | `supplied.admission_events` | A discrete count owned by supplied-value admission across the request |
+| Conversion helper events | Witness preflight, descriptor inspection, type resolution and materialization events | `supplied.conversion_events` | A discrete count owned by conversion across the request |
+| Converted semantic nodes | FR-098 nodes converted | `supplied.converted_nodes` | Count each converted node once |
+| Semantic value size | One supplied value's occurrence count and payload size | FR-255 value-size settings | Bound one semantic value; independent of traversal counts |
+| Evaluation | Evaluator tasks dispatched | FR-277 evaluator step counter | Diagnostic only under S1; never a bound or outcome cause |
 
 - FSL SHALL expose a typed supplied-value limits value with independent
-  `admission_work_units` (A) and `conversion_work_units` (H) fields, and the
+  `admission_events` (A) and `conversion_events` (H) fields, and the
   magnitude bound `numeric_magnitude_bits` (B), on its public
   checked-call and replay limits where the phase applies. Their setting
-  names are `supplied.admission_work_units`,
-  `supplied.conversion_work_units` and `supplied.numeric_magnitude_bits`,
-  distinct from population admission's `admission.work_units`. They are not
+  names are `supplied.admission_events`,
+  `supplied.conversion_events` and `supplied.numeric_magnitude_bits`,
+  distinct from population admission's discrete visit count. They are not
   FR-255 setting-table rows: this requirement owns them, each a caller
   limits field with a published default (A and H 16777216 units, B 4096
   bits; FR-255 Behavior 1 names only their carrying type). The units of A and
@@ -171,7 +177,7 @@ counts; helper traversal events SHALL NOT redefine converted nodes.
   unavailable measurements SHALL NOT be invented. Reservation SHALL be
   fallible and precede mutation; no partial admitted value is success.
 - This outcome SHALL NOT be a declaration `EnvironmentFailure` or `Stop`,
-  an evaluator `ChargePoint::FunctionCall`, or an evaluation Meter debit.
+  or an evaluator step; it remains a typed pre-call phase outcome.
   Invalid kind/domain input SHALL retain `WrongValueKind` and its existing
   refusal boundary. Replay SHALL project a pre-call limit as
   `inconclusive`/`NoValue` with phase-marked FSL `Incomplete`, preserving the
@@ -184,15 +190,15 @@ counts; helper traversal events SHALL NOT redefine converted nodes.
   SHALL NOT substitute for that public contract. No union descriptor or
   private API signature is prescribed here.
 
-### Applicability of existing validation accounting
+### Supplied-value count ownership
 
-NFR-009 governs checked-term evaluation under the caller's
-`filament.value.accounting/v1` meter. The applicable counters, units, defaults and
-settings are FR-255's shared accounting table; FR-046/047/107/390 own their
-charge points. Snapshot/invocation document bytes, objects and values remain
-FR-106 admission limits, and model normalization remains FR-056's limits; these
-are not evaluation-meter charges. The retired `filament.state.evaluation-work/1` identity is not
-reinterpreted as `filament.value.accounting/v1` or as FSV membership.
+Checked-value admission counts only the discrete membership events its
+contract actually inspects. Conversion counts only conversion-owned visits.
+Snapshot and invocation document bytes, objects and values remain FR-106
+admission limits, and model normalization remains FR-056's own node, edge
+and candidate counts. None of these limits is derived from evaluator steps or
+kernel charges, and no retired work-accounting identity is reinterpreted as a
+membership event.
 
 The present settlement governs supplied-value admission to the S6a Value
 checked-call seam and replay witness conversion (FR-090/098/321/322). It
@@ -452,11 +458,11 @@ retain its original typed cause rather than becoming helper-unavailable.
 | --- | --- | --- |
 | FR-277-AC-1 | For each field of the limits types of all twelve operations (`parse`, `format`, `select`, `check`, `check_fences`, `package`, `execute`, `analyze`, `monitor`, `replay`, `inspect` and `render`), running the operation over its TC-755 step 6 input with that field set to one below the counter the input reaches names that field: `LimitExceeded` with the field's limit kind, configured value and limits-field name, except that `format.output_bytes` returns FR-003's typed `resource_exhausted` diagnostic and each model-normalization field of `select`'s limits refuses `resource_exhausted`/`insufficient-next-charge` with the denied-charge fields of FR-255 Behavior 1, and `intake.input_bytes` refuses `resource_exhausted`/`intake-limit-exceeded` with `kind`, `bound`, `actual` and `setting`; for `execute`, the outcome `Incomplete` naming that counter; for `analyze`, each open item `incomplete` with that limit as its cause. Setting the field to the counter reached succeeds. The supplied-value limits type is covered by AC-4 and AC-5. | Test (TC-758, TC-931) |
 | FR-277-AC-2 | On a thread with the platform's default stack, a source whose body is a 100,000-term sum checks successfully when the caller raises `s3.nodes` to fit it, and with `s3.nodes` one below its node count refuses with `LimitExceeded` naming `s3.nodes`; no outcome names a depth. | Test (TC-758) |
-| FR-277-AC-3 | `execute` over an input whose work, with `work_units` set to one below what it needs, is denied returns the outcome `Incomplete` carrying the limit kind, the configured value, the counter at the failed charge (the consumed value with the denied amount) and the `accounting` field name that raises it. | Test (TC-758) |
+| FR-277-AC-3 | `execute` stops at its configured value, storage, live-frame or search bound with the shared stop record carrying cause, setting, bound, needed size or count, location, call stack and route position. It does not expose a work counter or charge point. | Test (TC-758) |
 | FR-277-AC-4 | TC-830 and TC-906 distinguish admission/conversion limits, invalid input, caller cancellation, measured storage failure and capacity failure through the typed phase outcome above. Limits preserve the setting, configured ceiling, successful spend and denied event/amount without spending the denied step; all pre-call failures have zero evaluation consumption and no FunctionCall projection. Zero ceilings and checked overflow cannot admit a value. | Test (TC-830, TC-906) |
 | FR-277-AC-5 | Across multiple arguments and nested helpers, TC-906 retains the same original Cancel and cumulative admission/conversion budgets. No helper event is debited twice or seeded into converted-node counts; cancellation at a later argument remains cancellation, and a failed reservation precedes mutation with no partial success. | Test (TC-830, TC-906) |
 | FR-277-AC-6 | For each claimed supported supplied-family path, qualification identifies every required indivisible helper and its authoritative operation, actual finite bounds for all operands/inputs, finite work and peak temporary-storage proof, original-Cancel response boundary, actual fallible failure route where storage is required and reviewed typed consumer mapping. Omitting any premise blocks implementation qualification, not a fabricated runtime result. Decimal's tiny [0,100], 1@0, scale-2 allocation falsifier remains blocked until reviewed IR-718/implemented IR-719 capability and typed integration satisfy these premises; once enabled, FR-098 AC-10's positive Decimal replay remains mandatory. TC-906 steps 8-9 inspect this prerequisite and its missing-premise negative control. | Analysis (TC-906) |
-| FR-277-AC-7 | The typed supplied limits (`SuppliedLimits`) list `admission_work_units`, `conversion_work_units` and `numeric_magnitude_bits`, with defaults 16777216, 16777216 and 4096. For a parameter of the Integer interval `[0, 2^4096 - 1]` (both endpoints at most 4096 bits), at the default B a supplied value of 4096 bits admits and the 4097-bit value `2^4096` stops on operand `value` with the `limit` cause for `supplied.numeric_magnitude_bits` (zero counted as one bit); omitting B and stating 4096 are the same request and stating 4095 is not. TC-906's positive fixtures (`Int[0, 9]` fields, `r(v: Rational)`) replay with the default B. Type-link operand coverage is a norm pending the IR follow-up and is not claimed. | Test (TC-906) |
+| FR-277-AC-7 | Supplied-value admission enforces the finite `supplied.numeric_magnitude_bits` value bound; a value that fits the bound is admitted and one that exceeds it stops with exact needed bits and operand location. Helper traversal uses discrete admission and conversion event counts owned by their respective phases, independent of evaluation. | Test (TC-906) |
 | FR-277-AC-8 | On the 1,000-nested-`not` TC-3242 source, `check`/lower succeeds with `s3.nodes` at the entered node count; one below returns `LimitExceeded` with kind node count, bound one below the count, that count as the refused count, and setting `s3.nodes`. No outcome names a depth (FR-277-AC-1/2). | Test (TC-3242) |
 | FR-277-AC-9 | On TC-3242's left-associated sum of exactly 10,000 integer terms, `check`/lower succeeds when the caller raises `s3.nodes` to the entered-node count; one below returns `LimitExceeded` naming `s3.nodes`, with the configured bound and refused count. | Test (TC-3242) |
 | FR-277-AC-10 | Checking/lowering TC-3242's fixture of exactly 1,000 real enum type declarations, each with two variants, admits `model.declaration_records=1000`. Each type adds one declaration-record charge; its nested variants do not add charges, as FR-506-AC-1 specifies. All 1,000 types and their 2,000 variants are retained. At bound 999 it returns the model intake result `resource_exhausted`/`insufficient-next-charge`, naming `model.declaration_records`, bound 999 and denied count 1000, before S3. A separate `s3.nodes` stop uses `LimitExceeded{s3.nodes}` and does not use the model result. | Test (TC-3242) |
@@ -480,7 +486,7 @@ retain its original typed cause rather than becoming helper-unavailable.
 - [ADR-014](../decisions/ADR-014-temporal-trace-and-boundedness-architecture.md):
   B-2 carrying-type classification of the supplied-value limits type.
 - [NFR-009](../non-functional/NFR-009-bound-composed-evaluation.md): its
-  separately scoped evaluation accounting remains binding.
+  value and storage limits remain binding.
 - [FR-090](FR-090-return-a-family-outcome-or-a-typed-family-refusal.md) and
   [FR-096](FR-096-stage-limits-refusal-records-and-readers-carry-a-locus.md):
   the carrier and context mapping the supplied-phase failure arm extends.

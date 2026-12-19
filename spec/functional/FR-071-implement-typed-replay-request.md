@@ -27,8 +27,8 @@ relationships:
 FSL SHALL implement a typed replay request, defined in the layer-6 `replay`
 module and part of its public API (ADR-011 §2.1 E9, §6.1; ADR-013 O-26),
 that is the ADR-013 O-25 counterexample packet plus the FR-070
-envelope's members — the state environment, the `filament.value.accounting/v1`
-limits, the S1-to-S4 stage limits copied from the proving run, and the
+envelope's members — the state environment, the caller's value, search,
+live-frame and storage bounds, the S1-to-S4 stage limits copied from the proving run, and the
 optional object environment below — and nothing else. For observed temporal
 replay, the request SHALL additionally carry the typed common
 `WitnessEnvelope` and the observed-arm `TemporalCounterexample` payload
@@ -85,7 +85,7 @@ request.
 ## Inputs
 
 - An ADR-013 O-25 counterexample packet.
-- The FR-070 envelope's state environment, accounting limits, and S1-to-S4
+- The FR-070 envelope's state environment, evaluation bounds, and S1-to-S4
   stage limits copied from the proving run.
 - Optionally, the object environment of a replay whose function takes a
   `Reference`: the reference to one `filament.state.snapshot/v1` document
@@ -310,7 +310,7 @@ before measurement and through measured rows, retaining its original cause.
 
 | ID | Criteria | Verification |
 |----|----------|--------------|
-| FR-071-AC-1 | A function, frame or state-clause request carries exactly its O-26 members; an observed temporal request additionally carries its typed counterexample arm. Construct → encode → decode preserves the applicable package reference, replay members, byte provision and limits. | Test (TC-185) |
+| FR-071-AC-1 | A function, frame or state-clause request carries exactly its O-26 members; an observed temporal request additionally carries its typed counterexample arm. Construct → encode → decode preserves the applicable package reference, replay members, byte provision and bounds. | Test (TC-185) |
 | FR-071-AC-2 | The request type has no path-, environment-variable-, or search-location-typed field or accessor; a byte-provision entry keyed by anything other than a source label pair, a package identity or a document `identity` label set refuses at decode, and two entries under one source label pair or package identity refuse `invalid_package`/`conflicting-definition`. | Test (TC-186) |
 | FR-071-AC-3 | No public constructor or decoder of the request accepts a bare `&str` or `String` for function selection, and no implicit conversion from a string to `QualifiedName` exists; an attempted call site passing a string literal in that position fails to compile. | Test (TC-187) |
 | FR-071-AC-5 | A request whose package reference names a source (authority, identity) with no matching byte-provision entry refuses at construction with `missing_import`/`missing-selection`, naming the source labels and where the package reference names it; no incomplete request is returned for a later consumer to discover the gap. | Test (TC-186) |

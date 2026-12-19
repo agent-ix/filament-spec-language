@@ -76,7 +76,7 @@ located refusal; at run, the length of `c`.
 ### Evaluation
 
 - S6a SHALL evaluate `size<N>(c)` exactly as `size(c)` (FSpec FR-145's bound
-  count, with the same charges) and return the length as a member of `N`.
+  count) and return the length as a member of `N`.
 - `size(c)` with no type argument is unchanged.
 
 ## Acceptance Criteria

@@ -32,6 +32,6 @@ String equality compares Unicode scalar sequences exactly; UUID equality
 compares canonical 128-bit payloads; Timestamp equality compares signed
 128-bit nanosecond counts. Equal pairs return true and unequal pairs return
 false, including when nested in records. Each reader-backed evaluation has the
-same result and ordered charge log as its in-process evaluation. Cross-kind
+same semantic outcome and value as its in-process evaluation. Cross-kind
 equality and ordering of these native kinds are refused during type checking,
-before an evaluator view or meter charge is produced.
+before evaluation.

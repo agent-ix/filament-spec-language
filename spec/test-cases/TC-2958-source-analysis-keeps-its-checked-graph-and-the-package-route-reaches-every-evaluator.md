@@ -62,7 +62,7 @@ family as the source route does. Scope: FR-940-AC-4 to FR-940-AC-6, FR-940-AC-18
    `union Outcome { FromTuple(Slot), Empty }`. Analyze the invariant and
    state-graph claims that read separate tuple positions through `FromTuple`
    from source and from the handoff package. Compare item records, witnesses or
-   counterexamples, replay data and charge logs. Remove only `model_tuples` from
+   counterexamples and replay data. Remove only `model_tuples` from
    the handoff and verify package admission refuses before any item runs and
    never reads source.
    Bind the test `#[trace("TC-2958", "FR-940-AC-30")]`.
@@ -75,7 +75,7 @@ family as the source route does. Scope: FR-940-AC-4 to FR-940-AC-6, FR-940-AC-18
     function with a `Shape` parameter whose case returns the `Circle` Boolean
     payload or `false` for `Empty`. Invoke `isCircle` through the source and
     package run-call routes with `Circle(true)` and with `Empty`. Compare the
-    argument values, Boolean results and semantic charge logs. Bind the test
+    argument values and Boolean results. Bind the test
     `#[trace("TC-2958", "FR-940-AC-32")]`.
 12. Over the `Link` unit, model and `LINK_START` snapshot, submit the
     every-scheduler eventual claim `TooLikely` with
@@ -160,13 +160,13 @@ named `operation_contract_package_route_matches_source` case for step 7.
   same exact guard and reset amounts and presence condition; the package route
   does not create `Value::Clock`.
 - Step 9: both routes return equal item records, witnesses or counterexamples,
-  replay data and charge logs. Missing `model_tuples` refuses the whole package
+  replay data. Missing `model_tuples` refuses the whole package
   before item execution, with no source fallback.
 - Step 10: both routes settle the source-union invariant and state-graph items
   `proved` with equal records and process exits; neither package item is
   `unsupported` for the payload-bearing source union.
 - Step 11: both routes return `true` for `Circle(true)` and `false` for
-  `Empty`, with equal argument values, results and charge logs. The package
+  `Empty`, with equal argument values and results. The package
   run-call does not refuse or settle `unsupported` for the union parameter.
 - Step 12: all source/package pairs have equal complete outcome documents and
   exit codes. Each `>= 99/100` claim and the weak-whole `<= 98/100` claim is

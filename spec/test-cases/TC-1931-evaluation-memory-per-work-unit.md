@@ -1,21 +1,21 @@
 ---
 id: TC-1931
-title: "Evaluation memory per work unit"
+title: "Evaluation storage respects the configured bound"
 type: TC
 relationships:
   - target: ix://agent-ix/filament-spec-language/NFR-130
     type: verifies
 ---
-# TC-1931: Evaluation memory per work unit
+# TC-1931: Evaluation storage respects the configured bound
 
 ## Description
 
-Verify NFR-130-AC-2: evaluation memory stays within 1 KiB per charged work unit.
+Verify NFR-130-AC-1: retained evaluator storage stays within its configured byte bound and a denied reservation does not mutate the retained value.
 
 ## Test Procedure
 
-Call `d` of NFR-130-AC-1 with `n = 1000000` on an unlimited meter, measuring the growth of the peak resident set across the call, and divide by the consumed `work_units` and by the largest live-occurrence count reached (both limits unlimited). Test: `fsl-eval/tests/it/evaluation_rulings.rs`, run alone on Linux, measuring the growth of the process peak resident set (`VmHWM`).
+Exercise a checked-term evaluation that builds and retains a collection result. Set its owning storage limit to admit the exact retained result, then repeat with a bound one byte below the required reservation. Inspect the retained value and typed stop. Test: `fsl-eval/tests/it/evaluation_rulings.rs`.
 
 ## Expected Results
 
-Both ratios are at most 1 KiB.
+At the exact bound the result completes and retained bytes do not exceed the configured limit. Below the required reservation, evaluation returns a storage-limit stop naming the owner, bound, required amount and location, with no partial result retained.

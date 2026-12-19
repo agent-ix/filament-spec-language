@@ -40,10 +40,10 @@ provider, each returning a scripted entry with a scripted `HybridTrace`.
    `fair Up;`.
 7. Replay the `loop_to` 0 point lasso from AC-6 against
    `eventually [999999, 1000000] holds(h.x = 2)` from a provider's `refuted`
-   entry with `work_units` 100000.
+   entry with `search` 100000.
 8. Statically replay the `Up`-to-`Down` point trace over AC-8's `Bounce`
    variant, after S3 admits `descending(x)` as a hybrid guard call, first with
-   `work_units` 100 and then with `work_units` `u64::MAX`.
+   `search` 100 and then with `search` `u64::MAX`.
 9. Over `Braking` with `Moving`'s flow `v' = -v`, submit AC-2's point trace
    as a provider's `refuted` entry.
 10. For a process provider's `refuted` entry on the hybrid `Braking` claim,
@@ -62,7 +62,7 @@ provider, each returning a scripted entry with a scripted `HybridTrace`.
 15. Over FSpec FR-652-AC-3's `Grow`, submit its point trace as a provider's
     `refuted` entry with the nine-step witness claiming kind `Formula`, then
     claiming `UndefinedEvaluation`, then claiming `Formula` under a
-    `work_units` bound that lets replay finish but stops the witness check;
+    `search` bound that lets replay finish but stops the witness check;
     then submit FSpec FR-193-AC-17's reproducing `Braking` trace as a
     `refuted` entry carrying a structurally valid witness FR-751 would reject.
 
@@ -91,19 +91,19 @@ Tag the tests `#[trace("TC-1221", "FR-450-AC-n")]`.
   trace; the `loop_to` 2 trace refused at `/loop`.
 - Step 7: the 2-second lasso requires at least 500,000 `ClaimSegment`s to
   reach the interval's upper endpoint at 1,000,000 seconds. At
-  `work_units` 100000, the meter cannot cover all segment charges and
+  `search` 100000, the caller bounds do not permit all segment expansions and
   exhausts before deciding the formula; replay therefore returns
-  `HybridReplayRefusal::ResourceExhausted{counter: WorkUnits}` and the item
-  settles `incomplete`, `LimitReached{limit: work_units, value: 100000,
-  setting: accounting.work_units}`, with no verdict or counterexample.
+  `HybridReplayRefusal::Stopped{stop: StopRecord}` and the item
+  settles `incomplete` with `StopRecord{setting: search, bound: 100000,
+  needed: 100001}`, with no verdict or counterexample.
 - Step 8: S3 admits the hybrid guard call `descending(x)` because the call
   boundary takes a rational argument and `descending` has a rational
   parameter; the wrapper's body calls `descend(20000)`, so the recursive
-  integer call remains outside the hybrid-term boundary. At `work_units` 100,
+  integer call remains outside the hybrid-term boundary. At `search` 100,
   static replay returns
-  `HybridReplayRefusal::ResourceExhausted{counter: WorkUnits}` and the item
-  settles `incomplete`, `LimitReached{limit: work_units, value: 100,
-  setting: accounting.work_units}`, with no verdict or counterexample; under
+  `HybridReplayRefusal::Stopped{stop: StopRecord}` and the item
+  settles `incomplete` with `StopRecord{setting: search, bound: 100,
+  needed: 101}`, with no verdict or counterexample; under
   `u64::MAX`, FSpec FR-146 admits the `Int[0, 20000]` measure, the call takes
   20,000 recursive edges (20,001 recursive `descend` calls plus the one
   `descending` wrapper call) and completes on the explicit stack,
@@ -126,5 +126,5 @@ Tag the tests `#[trace("TC-1221", "FR-450-AC-n")]`.
   `inconclusive`, `ReplayParity(HybridTrace(NotExact))`, with no
   `counterexamples` entry.
 - Step 14: never `NotExact`; the capture claim `Reproduced`, `UndefinedEvaluation`, `outside-capture-range`, `where.position` 0, `where.time` `[1/2, 1/2]`, the `[1/2, 1/2]` entry `refuted` and the `[3/4, 3/4]` entry `NotReproduced` at check 5; `historically` `Reproduced` with kind `Formula` and `once` `NotReproduced` at check 5; the `not once` body `Reproduced` with kind `Formula`; the nested `once` claim decided over the prefix and three periods, `Reproduced` with kind `Formula`, the item `refuted`.
-- Step 15: `refuted` through `HybridVerdict::Refuted` with one `counterexamples` entry and `reproduced-with-validated-witness`; `inconclusive`, `ReplayParity(HybridTrace(NotExact))`, no `counterexamples` entry; `incomplete`, `LimitReached{work_units}`, with `certificate-rejected{work-limit}`; `refuted` by exact replay, the witness unchecked.
+- Step 15: `refuted` through `HybridVerdict::Refuted` with one `counterexamples` entry and `reproduced-with-validated-witness`; `inconclusive`, `ReplayParity(HybridTrace(NotExact))`, no `counterexamples` entry; `incomplete`, `StopRecord{setting: search, bound, needed}`, with `certificate-rejected{limit}`; `refuted` by exact replay, the witness unchecked.
 - Both fixture providers give the same outcomes.

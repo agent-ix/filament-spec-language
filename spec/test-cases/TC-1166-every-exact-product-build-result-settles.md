@@ -14,7 +14,7 @@ relationships:
 
 Verify that EN-5 settles each FR-196 `ProductRefusal` member by FR-203's
 "Build refusals and stops" table, including a refused predicate, a
-translation error, an expansion stop naming a limit and the request
+translation error, an expansion stop naming a search limit and the request
 refusals that return no terminal record, and that EN-4 settles a refused
 predicate by FR-192's matching rows.
 
@@ -23,14 +23,14 @@ Scope: FR-203-AC-7, FR-192-AC-7.
 ## Test Procedure
 
 1. Over TC-638's subject, build the product with `max_candidates` 2.
-2. Over a subject whose successor expansion charges the evaluation meter
-   before the claim reads any predicate, build under a `work_units` bound
-   `B` its first expansion exceeds; assert the build's `ProductRefusal` is
-   `Expansion(stop)` naming `EvaluationMeter`, then settle it.
+2. Over a subject whose successor expansion exceeds its candidate-visit
+   bound before the claim reads any predicate, assert the build's
+   `ProductRefusal` is `Expansion(stop)` carrying that setting and position,
+   then settle it.
 3. Build a claim whose predicate refuses `integer_out_of_domain` at a
-   reachable state, and one under a `work_units` bound `B` the expansion
-   fits whose predicate read's charge is the first one denied; assert the
-   latter's `ProductRefusal` is `PredicateRefused(Incomplete(_))`.
+   reachable state, and one whose predicate visit exceeds its own search
+   bound after expansion fits; assert the latter's `ProductRefusal` is
+   `PredicateRefused(Incomplete(_))`.
 4. Settle constructed `PredicateRefused(NotBoolean)`,
    `PredicateRefused(KernelRefused(CheckedInvariant))` and `Translation`
    results.
@@ -47,9 +47,8 @@ Tag the tests `#[trace("TC-1166", "<criterion>")]`.
 
 - Step 1: `Incomplete(LimitReached{max_candidates, 2,
   expansion.max_candidates})`.
-- Step 2: `Incomplete(LimitReached{work_units, B, accounting.work_units})`:
-  the exhausted counter, `B` and the setting `accounting.work_units` by
-  FR-255 Behavior 9's rule.
+- Step 2: a search-limit stop carrying its setting, bound, needed count and
+  product position.
 - Step 3: `failed` with `integer_out_of_domain`/`outside-domain`; the same
   Behavior 9 `LimitReached` for the predicate's counter.
 - Step 4: each `failed`, `runtime_invariant`/`established-invariant-broken`.

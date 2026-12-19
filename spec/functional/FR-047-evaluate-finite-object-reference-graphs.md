@@ -107,27 +107,19 @@ occurrence order and test each discovered endpoint before suppressing repeated
 expansion.
 
 The evaluator SHALL expand each complete object storage identity at most once
-per reachability request while preserving and charging repeated edge
-occurrences as input.
+per reachability request while preserving repeated edge occurrences as input.
 
 The evaluator SHALL return true for a self-loop or cycle that reaches its start
 again. It SHALL return false only after deterministic traversal finds no target
 in the selected declared-complete snapshot domain; an isolated start in such a
 domain is false.
 
-The evaluator SHALL use the caller's `filament.value.accounting/v1` meter and the
-charge-before-work depth-first-search rules in
-[NFR-009](../non-functional/NFR-009-bound-composed-evaluation.md), over an
-explicit stack of entered storage keys rather than native recursion. Graph
-expansion charges `accounting.value_occurrences`, each graph edge inspection
-charges `accounting.work_units`, and the Boolean result uses
-`accounting.result_units`, with settings and defaults owned by FR-255 and FSpec
-FR-323. Endpoint testing is included in the edge charge; there is no separate
-graph-comparison counter. If the next charge exceeds the caller's limit,
-evaluation SHALL return the owning typed incomplete/resource-limit result
-without a Boolean value.
+The evaluator SHALL use the caller's finite search and storage bounds over an
+explicit stack of entered storage keys rather than native recursion. A bound
+stop returns the owning typed stopped outcome without a Boolean value. The
+selected edge order and endpoint-testing semantics remain deterministic.
 
-The evaluator SHALL start a retry with fresh work accounting over the unchanged
+The evaluator SHALL start a retry under the supplied bounds over the unchanged
 admitted package and immutable graph input.
 
 The pipeline SHALL preserve historical definitions and the original
@@ -148,9 +140,9 @@ merely to reuse `reaches`.
 | FR-047-AC-2 | A duplicate full storage key and a dangling target in a declared-complete domain refuse, while the same logical object at distinct pre/post anchors is admitted. Foreign models/universes, wrong object/reference types, wrong edge owners and incompatible endpoint observations refuse; missing membership or closure is incomplete and cannot turn an absent offered target into a dangling or empty-graph judgment. | Test (TC-129, TC-131) |
 | FR-047-AC-3 | Dereference reads only the exact qualified environment and retains pre/post observation identity across the returned object. | Test (TC-129) |
 | FR-047-AC-4 | Reachability is positive-length: an isolated `a` does not reach itself, while `a→a` and `a→b→a` do; a direct or longer path to another target succeeds. | Test (TC-130) |
-| FR-047-AC-5 | Deterministic depth-first search expands each full storage identity at most once, visits sibling edges in authored occurrence order and charges duplicate edges independently without changing Boolean reachability. | Test (TC-130) |
+| FR-047-AC-5 | Deterministic depth-first search expands each full storage identity at most once and visits sibling edges in authored occurrence order; duplicate edges remain distinct input occurrences and do not change Boolean reachability. | Test (TC-130) |
 | FR-047-AC-6 | In the field-edge form `reaches(a, b, field)`, an absent optional slot and an empty edge sequence have no outgoing edge, and a sequence edge has one edge per element in order; only `Ref(T)`, `Option(Ref(T))` and ordered `Seq(Ref(T),N)` edges are admitted by this profile, and a set, bag, optional sequence or scalar edge refuses `ill_typed`/`operator-ineligible` at the `reaches`. | Test (TC-130) |
-| FR-047-AC-7 | Zero, exact, one-step-insufficient and above-default requests under `filament.value.accounting/v1` exercise `accounting.value_occurrences` for graph expansion, `accounting.work_units` for edge inspection and `accounting.result_units` for the result, using FR-255's settings; they distinguish completed true/false results from the owning typed resource-limit outcome, and a sufficient retry starts fresh and returns the same Boolean with deterministic usage. | Test (TC-131) |
+| FR-047-AC-7 | Finite search or storage bounds stop traversal with the owning typed stopped outcome and no Boolean result; when bounds suffice, a retry over the unchanged package and graph returns the same Boolean. | Test (TC-131) |
 | FR-047-AC-8 | On the checked route, the ConfigVersion fixtures keep their original source and model identities, with no finite numeric maximum, replacement parent relation or graph selection added, and give the `parent` member no graph semantics: an update that keeps the child's `parent` evaluates true; an update that rewrites it is refused at admission with `frame_violation`, because the frame forbids the write; a `parent` naming no row is refused at admission with `dangling_reference`. Each refusal reports the stage `Admit` and the catalog code, gives no Boolean and is not an evaluation outcome. | Test (TC-131) |
 
 ## Dependencies

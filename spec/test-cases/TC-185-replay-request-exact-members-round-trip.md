@@ -12,7 +12,7 @@ relationships:
 
 Verify that the typed replay request carries exactly the ADR-013 O-26
 members (the O-25 packet plus the FR-070 envelope's state environment,
-accounting limits, and S1-to-S4 stage limits), plus the conditional function
+evaluation bounds, and S1-to-S4 stage limits), plus the conditional function
 invocation and independently selected observation identities, and
 that a construct → serialize → read round trip preserves the package
 reference, replay members, byte provision and limits exactly. A wrong
@@ -31,8 +31,8 @@ Scope: FR-071-AC-1, FR-071-AC-14, FR-071-AC-15, FR-071-AC-33.
 3. Serialize the request and read it back.
 4. Compare every member (package reference, `ReplaySource`, `QualifiedName`,
    arguments keyed by parameter node id, profile selections, proof bounds
-   and domains, trace position, `backend`, state environment, accounting
-   limits, stage limits, byte provision) field by field against the values
+   and domains, trace position, `backend`, state environment, evaluation
+   bounds, stage limits, byte provision) field by field against the values
    from step 1.
 5. Build a second request identical to the first except for one stage
    limit, and confirm the two requests' identities (RFC 8785 encoding of

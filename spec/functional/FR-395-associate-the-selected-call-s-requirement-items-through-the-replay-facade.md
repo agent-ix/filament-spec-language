@@ -171,7 +171,7 @@ functions have none.
 | FR-395-AC-2 | Over K, each member's request index is the position of its key in the four-record package order, and the items `items_from_requirements` writes over K's records, at indices 0 to 3, have the members' keys; each of the four items is a member of exactly one of the calls of `inc` and `sq`. | Test (TC-1089) |
 | FR-395-AC-3 | Over K, `id` and `two` return an empty member list and outcome `completed`; the `inc` record is not a member of `two`, which calls `inc`. | Test (TC-1089) |
 | FR-395-AC-4 | Over K, `sq` with `x = 0` and with `x = 9` return equal member lists; `sq` with a Boolean `x` refuses `WrongValueKind` at position 0 with no `CallRequirements`. | Test (TC-1089) |
-| FR-395-AC-5 | Over K, `sq` with `x = 3` under accounting `work_units = 0` returns outcome `incomplete` on `work_units` and the same three members as the unlimited call. | Test (TC-1089) |
+| FR-395-AC-5 | Over K, `sq` with `x = 3` under a caller value bound that stops the multiplication returns a stopped outcome with the common stop record and the same three members as the call with sufficient bounds. | Test (TC-1089) |
 | FR-395-AC-6 | For the calls of AC-1, AC-3 and AC-5 over K, the returned `package_id` equals the `package_id` of `run` and of `compile_package` over the same source, models, libraries and limits, and the returned outcome equals `run`'s outcome. | Test (TC-1089) |
 | FR-395-AC-7 | The function `nope`, the empty name, `inc.x` and `1inc` refuse `MissingDeclaration` with code `missing_declaration`; a source that does not parse refuses `Compile`; none returns a member. | Test (TC-1089) |
 | FR-395-AC-8 | A cancelled handle refuses `Cancelled` with no members. | Test (TC-1089) |

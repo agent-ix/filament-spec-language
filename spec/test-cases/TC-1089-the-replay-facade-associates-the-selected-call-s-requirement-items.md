@@ -32,7 +32,8 @@ their owners, and the items `items_from_requirements` writes) is read through
    package's records.
 2. Call `id` and `two` with their arguments; call `sq` with `x = 0` and
    `x = 9`; call `sq` with a Boolean `x`.
-3. Call `sq` with `x = 3` and `work_units = 0`.
+3. Call `sq` with `x = 3` and finite value/storage limits that stop the
+   evaluation, retaining the stop record.
 4. Call `run` and `compile_package` over the same inputs for the calls of
    steps 1 to 3 and compare.
 5. Call `nope`, the empty name, `inc.x` and `1inc`; call a source that does
@@ -56,7 +57,8 @@ their owners, and the items `items_from_requirements` writes) is read through
 2. `id` and `two` have no members and complete; the `sq` calls with `x = 0` and `x = 9` have equal
    members; the Boolean argument refuses `WrongValueKind` at position 0 with
    no members.
-3. `incomplete` on `work_units` with the same three members.
+3. A typed value or storage stop naming its setting, bound, needed amount and
+   location, with the same three requirement members as the completed call.
 4. Equal `package_id` and outcome for each.
 5. `MissingDeclaration` four times, `Compile`, `Cancelled`; no members.
 6. One owner per `value-validity` record, the function's name; none for the

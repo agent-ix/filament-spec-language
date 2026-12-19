@@ -37,8 +37,8 @@ do not depend on it.
    `post C { self.b * 1 > 0 }`, reading each charge and comparing each
    successor set with the enumeration's.
 4. `self.a = pre(self.succ())` from `a` 3, `b` 5, where the query `succ()`'s
-   precondition `self.b != 5` is false, and the meter budget `work_units` 0 case,
-   each against its `(...) = true` reference form.
+   precondition `self.b != 5` is false, and the zero candidate-visit bound
+   case, each against its `(...) = true` reference form.
 5. The `mc/frame_candidates` axis's smallest-size test over both forms.
 6. FR-120-AC-43: the `fsl-eval` lib test
    `the_solver_evaluation_is_charged_to_the_shared_evaluation_meter` (the
@@ -63,8 +63,8 @@ Tag each test `#[trace("TC-1418", "FR-120-AC-n")]`.
 - Step 3: each ineligible form stops with `MaxCandidates`; the out-of-domain
   value gives no successor, no finding and charge 1.
 - Step 4: each result equals its reference form's: the `ContractUndetermined`
-  finding with the same charge, and the `EvaluationMeter` stop naming
-  `work_units`.
+  finding with the same candidate-visit count, and the search-limit stop with
+  its setting and position.
 - Step 5: charges 2 and 101 solved, 10,001 enumerated for each, and equal
   successor sets; no timing is asserted.
 - Step 6: one successor (0.75) from 0.50; no successor and no finding from

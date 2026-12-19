@@ -28,8 +28,10 @@ the repository `agent-ix/filament-eval`, beside the interface
 [FR-401](FR-401-host-the-evaluation-interface-in-the-filament-eval-leaf.md)
 hosts there; `fsl-eval` consumes it. The suite compares FSL's existing std
 evaluation path with the `filament-eval` implementation until that std path is
-retired. The two implementations must agree
-on outcome, refusal, location, losses and accounting for shared inputs, and
+retired. The two implementations must agree on completed semantics and
+deterministic value-limit and search-limit results for shared inputs. Deadline
+and cancellation positions, diagnostic steps and implementation work are not
+compared, and
 the reference may be switched out only once the second implementation passes
 the shared differential suite. This requirement defines that suite: which
 inputs it runs, the record it compares, how an input bundle is encoded,
@@ -38,9 +40,8 @@ as a failure.
 
 The suite runs one corpus of evaluator cases. A case is one checked
 application: an FSL source unit and its library dependencies, a function of
-that unit, completed arguments and limits. Each case runs through both
-implementations with a fresh meter, and the two compared records must be
-equal.
+that unit, completed arguments and value/search limits. Each case runs through
+both implementations and its result records are compared as specified below.
 
 The case record, its loader and the compared record live beside the
 evaluation interface, in the crate `filament-eval-corpus` in the repository
@@ -78,9 +79,8 @@ The crate `filament-eval-corpus` SHALL live in the repository
 is a `std` crate and forbids unsafe code. Its `[dependencies]` SHALL be drawn
 only from `filament-eval`, `filament-semantic-value`, `filament-exact`,
 `filament-canonical`, `serde` and `serde_json`, and SHALL name no crate of the
-FSL repository. It SHALL evaluate nothing. Its feature `charge-log` enables
-`filament-exact`'s `test-support` feature and nothing else, and, like that
-feature, only a dev-dependency enables it.
+FSL repository. It SHALL evaluate nothing and SHALL not enable test-only instrumentation
+or kernel test-support features.
 
 It SHALL hold:
 
@@ -90,15 +90,15 @@ It SHALL hold:
 - the trait `CaseAdmission`, whose implementation turns a `CaseRecord` into
   that implementation's checked input (the type FR-401 lets an
   implementation supply) or an `AdmissionRefusal`;
-- `ComparedRecord`, built from a run's `Result<Evaluation, CallFailure>`
-  and its `filament_exact::Meter`, with its JCS text and the comparison below.
+- `ComparedRecord`, built from a run's `Result<Evaluation, CallFailure>`, with
+  its JCS text and the comparison below.
 
 ### JSON encoding
 
 Every JSON text this requirement defines SHALL be produced by
 `filament-canonical`, the one RFC 8785 (JCS) encoder (ADR-013 §2). Every
-integer that is a `u64`, a `usize` or a kernel `Integer` (limits, counters,
-charge sizes, `Incomplete` amounts, parameter indices, path steps, integer
+integer that is a `u64`, a `usize` or a kernel `Integer` (limits, needed
+amounts, parameter indices, path steps, integer
 values) SHALL be written as a JSON string holding its canonical decimal form
 (no leading `+`, no leading zeros, `-` only for a negative value), so no JSON
 number above 2^53 occurs.
@@ -128,7 +128,7 @@ A case record SHALL be a JSON object with exactly these members:
 | `function` | the declared name of a function of the unit that is callable by name |
 | `arguments` | an array of FR-071 `WitnessValue`s in their wire shape, one per declared parameter, in declared parameter order |
 | `object_environment` | `null` or a JSON object |
-| `limits` | an object mapping `filament.value.accounting/v1` counter names to canonical decimal strings; a counter with no entry runs at its published default |
+| `limits` | an object mapping named value and search settings to canonical decimal strings; a setting with no entry runs at its published default |
 | `generated_bodies` | an array of declared function names of the unit, strictly ascending and unique: the callables whose generated bodies were registered when `expected` was recorded; empty when none were |
 | `expected` | `null`, or a compared record |
 
@@ -216,8 +216,8 @@ record is a divergence.
 ### The compared record
 
 The compared record of one run SHALL be a JSON object with exactly the
-members `result`, `consumed` and `charges`, built from the run's
-`Result<Evaluation, CallFailure>` (the `filament-eval` types) and its meter.
+members `result` and `stop`, built from the run's
+`Result<Evaluation, CallFailure>` (the `filament-eval` types).
 Each form below is defined from the public members of the named types;
 where a type has no public member this record names, the record carries no
 payload for it, as stated.
@@ -236,17 +236,15 @@ payload for it, as stated.
   evaluator returns (FR-401); `admission`, `body`, `limit`, `cancelled`,
   `supplied` and `unsupported_helper` carry no payload member (the record is
   the arm name alone, because their payload types have no public member this
-  record names). `cancelled` is only a
-  pre-charge Begin failure. A charge that a cancelled handle denies is
-  recorded as the evaluation it returns, the `incomplete` outcome at that
-  charge (FR-262).
+  record names). Cancellation outcomes may be recorded for diagnostics, but
+  are outside the differential parity comparison.
 
 `<outcome>` SHALL be one of:
 
 | Arm | Members besides `arm` | Source |
 | --- | --- | --- |
 | `completed` | `value`: `{"boolean": <true or false>}` for a `Value::Boolean` and `{"integer": <decimal string>}` for a `Value::Integer` | `Outcome::Completed` |
-| `incomplete` | `limit_kind`, `charge_point` (their `as_str` names), `limit`, `consumed`, `next_charge` | `Outcome::Incomplete`'s `Incomplete` |
+| `incomplete` | `cause`, `setting`, `bound`, `needed`, `location`, `position`, `steps` | the execution stop record; steps are diagnostic only |
 | `refused` | `code`, `cause`: the kernel `Refusal`'s `code()` and `cause()`, each `null` where it returns none | `Outcome::Refused` |
 | `undefined` | `reason`: the kernel `Undefined` variant in snake case | `Outcome::Undefined` |
 | `family_refused` | `code`, `cause`: the `CatalogCoded` cause's `catalog_code()` code and cause | `FamilyResult::Refused` |
@@ -271,24 +269,12 @@ snake case>}` (`decimal`, `ieee_exact` or `ieee_flags`). Version 1 compares a
 loss's kind and location, not its payload, because no encoding of the loss
 payloads exists.
 
-`consumed` SHALL map each of the ten `filament.value.accounting/v1` counter
-names (`integer_bits`, `decimal_digits`, `scale_expansion`,
-`text_input_bytes`, `text_scalars`, `normalized_scalars`, `unit_edges`,
-`value_occurrences`, `work_units`, `result_units`) to `Meter::consumed` for
-that counter after the run.
-
-`charges` SHALL be the run's ordered charge log or `null`. The kernel meter
-keeps a charge log only under `filament-exact`'s `test-support` feature, which
-`filament-eval-corpus`'s `charge-log` feature forwards and only a
-dev-dependency enables, and holds at most its capacity of 4096 admitted
-charges (`CHARGE_LOG_CAPACITY`). Where the run's meter keeps a log and the
-log is not truncated, `charges` is the list of admitted charges in order,
-each `{"point": <charge-point name>, "sizes": {<counter>: <amount>, ...}}`,
-with one `sizes` member for each size counter `AdmittedCharge` records for
-that charge. Otherwise `charges` is `null`: in a build without the log, and
-in a run whose log was truncated. A case of more than 4096 charges, such as
-FR-262-AC-1's 100,000 calls, is therefore compared on `result` and
-`consumed` only.
+`stop` SHALL be `null` for completed results and otherwise carry the typed
+stop cause and available fields. Value-limit stops include setting, bound,
+needed amount and location. Search-limit stops include setting, bound, needed
+count and route position. Deadline and cancellation stops preserve their cause
+but their positions are excluded from equality; diagnostic step counts and
+internal implementation work are also excluded.
 
 Two compared records SHALL be equal exactly when their JCS bytes are equal.
 A difference SHALL be reported as the RFC 6901 JSON pointer of the first
@@ -303,15 +289,14 @@ The FSL-owned corpus SHALL be:
    holding exactly these cases (each a `function` call; a vector written as
    an expression becomes a nullary function whose body is that expression),
    each with `expected` `null`:
-   - `fr262/ac1/count-100000`, `fr262/ac1/count-100000-short` and
-     `fr262/ac1/count-100000-exact`: FR-262-AC-1's program (the function `tally`; `count` is a reserved word) called with
-     `100000`, at a `work_units` limit that fits, at one unit below the
-     reference spend and at exactly the reference spend;
+   - `fr262/ac1/count-100000` and `fr262/ac1/count-100000-limited`:
+     FR-262-AC-1's program called with `100000`, at the default bound and
+     at a named search bound below its needed count;
    - `fr262/ac5/two-arguments` and `fr262/ac5/literal`: FR-262-AC-5's source
      call with two argument applications, and a standalone literal;
-   - `fr402/count-3`, `fr402/count-3-short` and `fr402/count-3-boolean`: the
-     `tally` program called with `3` at default limits, at one unit below
-     its reference spend, and with the argument `WitnessValue::Boolean(true)`;
+   - `fr402/count-3` and `fr402/count-3-boolean`: the `tally` program called
+     with `3` at default limits and with the argument
+     `WitnessValue::Boolean(true)`;
    - `tc069/01` to `tc069/14`: TC-069's fourteen signed `div`, `rem`, `+`,
      `-`, `*` and negation vectors, in this order, each a nullary function
      returning the expression's `Integer` value: `7 div 3`, `-7 div 3`,
@@ -324,11 +309,6 @@ The FSL-owned corpus SHALL be:
      functions use the `v` profile. Under that law the quotient rounds toward
      zero and the remainder takes the dividend's sign, so the values are
      2, -2, -2, 2, 1, -1, 1, -1, 0, 0, 10, -10, -10 and 10.
-   - The `limits` of the `-short` and `-exact` cases are the reference
-     spend `w` of the unlimited case (`work_units`) and `w - 1`, derived by
-     hand from the kernel charge table, never read back from either
-     implementation's record; `count-100000` runs at a `work_units` limit
-     well above `w`.
    A case joins the corpus by adding its record to this file, in `case_id`
    order.
 2. The generated cases, from FSL's own deterministic generator (no
@@ -347,8 +327,8 @@ The FSL-owned corpus SHALL be:
    expression. A call's argument to an `Int[-1000, 1000]` parameter is a
    parameter of that type or a literal in its domain, and to a `Boolean`
    parameter a `Boolean` parameter or literal. The case calls `f0` with
-   arguments drawn from its parameters' domains; its `limits` is empty for an
-   even `i` and sets `work_units` to a draw from 0 to 2000 for an odd `i`.
+   arguments drawn from its parameters' domains; its value and search limits
+   are either defaulted or drawn from a finite named range.
    A unit that uses `div` or `rem` carries the truncating-law header line above. Its source identity labels are `authority` `fsl`, `identity`
    `generated/<i>`, `revision_namespace` `none` and `revision` `0`, and it has
    no dependencies. The same seed and count SHALL yield byte-identical case
@@ -373,26 +353,25 @@ must be `Boolean` or `Integer`, and a case registers no FSL-side body and
 cancels nothing. The suite compares them by running those criteria's tests
 against both implementations: each test SHALL pass against the std reference and
 against the `no_std` implementation, and each asserts the reference's result
-and charge sequence.
+and implementation work.
 
 ### The harness and its pass criterion
 
 The std reference and the `no_std` implementation SHALL run in one test
 build of the harness's runner; `filament-eval` has no `std` feature, so one
 build holds both. The runner evaluates every admitted case once with each
-implementation, each run on its own thread with a 512 KiB stack and a fresh
-meter at the case's limits, with every callable interpreted, and writes one
+implementation, each run on its own thread with a 512 KiB stack and the same
+case bounds, with every callable interpreted, and writes one
 compared record per key and implementation. The runner is a Cargo test
-target, so its build is a test build in which the dev-dependency on
-`filament-eval-corpus` enables `charge-log`, and both runs keep the kernel
-charge log. The comparator then pairs the records by key. That `filament-eval`
+target, so its build is a test build with the corpus crate's ordinary
+dependencies only. The comparator pairs semantic result and stop records by
+key. That `filament-eval`
 builds without `std` is FR-401-AC-1's `thumbv7em-none-eabi` gate, not this
 run.
 
 A case diverges when its two records differ, when either implementation produced no
 record for it, or when its `expected` is not `null` and the std record
-differs from it in `result` or `consumed`, or in `charges` when neither is
-`null`. A run that panics, overflows the host stack or refuses
+differs from it in `result` or `stop`. A run that panics, overflows the host stack or refuses
 `unencodable_value` in either implementation's run produces no record for
 that implementation.
 
@@ -432,12 +411,12 @@ compared record stay, the harness runs one implementation as
 `evaluator-regression` (FR-405 "The corpus after the switch"), and the
 criteria that name the std implementation hold in this form:
 
-- AC-6: the records are `filament-eval`'s, each equal to the case's recorded
-  `expected`, with the same values.
+- AC-6: the records are `filament-eval`'s, each matching the case's recorded
+  completed semantics and deterministic stop fields.
 - AC-7: the pair is `expected/filament-eval`, and a case with `expected`
-  `null` reports `missing_expected`. A comparator fed expectations and a
-  `filament-eval` record set that differ only in one `charges` entry's `sizes`
-  reports pair `expected/filament-eval` and a pointer under `/charges`; a
+  `null` reports `missing_expected`. A comparator fed an expected semantic
+  result that differs from the `filament-eval` result reports pair
+  `expected/filament-eval` and the differing result pointer; a
   record set missing one `case_id` reports that case and that `filament-eval`
   produced no record (FR-405-AC-8).
 - AC-9: `make ci` runs `evaluator-regression` over the FSL-owned corpus with
@@ -464,21 +443,21 @@ std reference.
 
 | ID | Criteria | Verification |
 | --- | --- | --- |
-| FR-402-AC-1 | `filament-eval-corpus`'s manifest names no crate of the FSL repository in any dependency table, its normal dependencies are drawn only from the stated list, and its `charge-log` feature enables `filament-exact/test-support` and nothing else. | Inspection |
+| FR-402-AC-1 | `filament-eval-corpus`'s manifest names no crate of the FSL repository in any dependency table, and its normal dependencies are drawn only from the stated list. | Inspection |
 | FR-402-AC-2 | A `CaseRecord` for `fr402/count-3` (FR-262-AC-1's `count`, argument `3`, default limits, no dependencies, `package_id` from `compile_package`) has a `line()` that is its `filament-canonical` text followed by `\n`, and `load` of a bundle holding that line returns the record unchanged. FSL's std admission admits it; the same record with a changed `source.identity.authority`, or a changed `source.identity.identity`, and the old `package_id` refuses `package_mismatch`; the same record with a changed `source.identity.revision` and the old `package_id` admits. | Test (TC-1112) |
 | FR-402-AC-3 | A case whose `source` imports a library supplied in `dependencies`, with `compile_package`'s `package_id`, loads and admits; with the dependency entry removed, admission refuses `compile_refused` carrying `missing_import`; with two entries out of `identity` order, `load` refuses `dependency_order`. | Test (TC-1112) |
-| FR-402-AC-4 | Each bundle below makes `load` refuse the whole bundle with the stated code. Bundle refusals, naming no line: no `cases.jsonl` (`missing_bundle`); a zero-byte file (`empty_bundle`). Line refusals at line 1 with no pointer: a file holding only `\n`, and AC-2's line without its `\n` (`malformed_line`); AC-2's line with members reordered (`noncanonical_line`). Member refusals at line 1 naming the pointer, each one mutation of AC-2's record: `format` `filament.evaluator-case/v2` (`unknown_format`, `/format`); an extra member `note` (`member_set`, `/note`); `object_environment` `true` (`member_set`, `/object_environment`); `case_id` `A` (`invalid_case_id`, `/case_id`); `limits` `{"depth": "1"}` and `limits` `{"work_units": "-1"}` (`invalid_limit`, `/limits/depth` and `/limits/work_units`); `object_environment` `{}` (`unsupported_member`, `/object_environment`); `generated_bodies` `["b", "a"]` (`dependency_order`, `/generated_bodies`); `package_id` `{"name": "x"}` (`invalid_package_id`, `/package_id`); `expected` `{}` (`malformed_expected`, `/expected`). A two-line bundle repeating AC-2's line refuses `case_order` at line 2. | Test (TC-1112) |
+| FR-402-AC-4 | Each malformed bundle is rejected for missing or empty `cases.jsonl`, malformed/noncanonical lines, unknown limit setting, malformed bound, unsupported member, invalid case id, dependency ordering, package identity and case ordering. | Test (TC-1112) |
 | FR-402-AC-5 | FSL's std admission refuses each bundle below whole, before any case is evaluated, naming the bundle, `case_id` and pointer: a source that does not parse (`compile_refused`, `/source`, with the compile's catalog code); one changed character of `package_id`'s `version` (`package_mismatch`, `/package_id`); `function` `nope` (`unknown_function`, `/function`); `generated_bodies` `["nope"]` (`unknown_generated_body`, `/generated_bodies/0`); an argument `{"nope": 1}` (`malformed_argument`, `/arguments/0`). | Test (TC-1112) |
-| FR-402-AC-6 | The std implementation's compared record for `fr402/count-3` has `result.outcome` `completed` with `value` `{"integer": "3"}`, a `charges` list with exactly four entries whose `point` is `function.call`, and `consumed` with all ten counters as decimal strings. For `fr402/count-3-short` it has `outcome` `incomplete` with `limit_kind` `work_units` and no `charges` entry for the denied charge. For `fr402/count-3-boolean` it has `result.kind` `call_failure`, `arm` `input` and the `WrongValueKind` code. For `fr262/ac1/count-100000` it has `charges` `null` and value `{"integer": "100000"}`. A run completing with a `Value::Text` is refused `unencodable_value` naming the kind `text`. | Test (TC-1112) |
-| FR-402-AC-7 | A harness run over a bundle holding `fr402/count-3` with an `expected` whose `consumed.work_units` is one less than the std implementation's record's fails, reports that `case_id` with pair `expected/std` and pointer `/consumed/work_units`, and still runs and reports every other case; with the std implementation's own record as `expected` that case passes; with `expected` `null` it is compared `std/no_std` only. A comparator fed two record sets that differ only in one `charges` entry's `sizes` reports pair `std/no_std` and a pointer under `/charges`; a record set missing one `case_id` reports that case and the implementation that produced no record. | Test (TC-1112) |
+| FR-402-AC-6 | The compared record for `fr402/count-3` has completed integer value `3`. Its stop is null. A value-limit case records the named setting, bound, needed amount and location; a search-limit case records the setting, bound, needed count and position. A completed value outside the corpus value encoding is refused `unencodable_value` naming its kind. | Test (TC-1112) |
+| FR-402-AC-7 | A harness run with an expected record whose completed value differs from the std result reports the case and `/result/outcome/value`, and still runs all other cases. A comparator reports completed-semantic and deterministic value/search-stop mismatches at the differing result path; deadline and cancellation results are outside parity comparison. A record set missing one `case_id` still reports that case and the implementation with no record. | Test (TC-1112) |
 | FR-402-AC-8 | The checked-in bundle loads, admits and holds exactly the `case_id`s the corpus list names; the generator, run twice for count 256, produces byte-identical lines with `case_id`s `gen/000` to `gen/255` that all load and admit; a run whose external bundle reuses the `case_id` `fr402/count-3` runs, pairs and reports it as a second case, keyed by bundle `external`; and the FSL workspace's `Cargo.lock` gains no random-number or property-testing crate for the generator. | Test (TC-1112) |
-| FR-402-AC-9 | `make ci` runs `evaluator-differential` over the FSL-owned corpus; the command runs the runner's test build, which admits every case once and produces a std and a `no_std` record for every admitted case, both records carry non-null `charges` for `fr402/count-3`, and the run reports zero divergences; a comparator fed a `no_std` record set that lacks an admitted case reports that case as a divergence; FR-262-AC-2, AC-3, AC-4, AC-6, AC-7 and AC-8's tests pass against both implementations; and the harness's command line, environment and configuration offer no setting that tolerates, skips or excludes a case. | Test (TC-1112) and Inspection |
+| FR-402-AC-9 | `make ci` runs `evaluator-differential` over the FSL-owned corpus and produces a std and no_std result for every admitted case. Completed semantics and deterministic value/search-limit outcomes agree; a missing admitted case or any deterministic divergence fails the command. No setting tolerates, skips or excludes a case. | Test (TC-1112) and Inspection |
 | FR-402-AC-10 | Given a bundle that CG's `make evaluator-corpus` writes, `make evaluator-differential EVALUATOR_CORPUS_DIR=<dir>` loads and admits every record and reports zero divergences, and every record whose `expected` is non-null passes its `expected/std` check. | Test (TC-1112) |
 
 ## Dependencies
 
 - [FR-262](FR-262-evaluate-values-and-calls-at-any-depth.md): the interface
-  both implementations serve, its charge rules and its programs.
+  both implementations serve, its limit semantics and its programs.
 - [FR-401](FR-401-host-the-evaluation-interface-in-the-filament-eval-leaf.md):
   `filament-eval`, its repository, `Evaluation`, `CallFailure` and the
   implementation-supplied checked input.

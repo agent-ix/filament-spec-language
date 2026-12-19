@@ -11,7 +11,7 @@ relationships:
 ## Description
 
 Verify the truth values of the ConfigVersion clauses, observation-qualified
-reads under `pre`, and `reaches` semantics and its exact charge log.
+reads under `pre`, and `reaches` semantics under caller bounds.
 
 Scope: FR-107-AC-1, FR-107-AC-2, FR-107-AC-3.
 
@@ -32,22 +32,17 @@ default meter.
    `pre ReachesTarget using v on Config::ConfigVersion::probe { reaches(self, target, parent) }`.
    Snapshot `chain` holds `a`, `b`, `c` with `a.parent = b`, `b.parent = c`,
    `c.parent` absent; snapshot `loop` holds `a` with `a.parent = a`. Each
-   invocation uses the same snapshot as pre and post. Evaluate with a
-   charge-logging meter:
+   invocation uses the same snapshot as pre and post:
    a. `self` `a`, `target` `c`, over `chain`;
    b. `self` `a`, `target` `a`, over `chain`;
    c. `self` `c`, `target` `a`, over `chain`;
    d. `self` `a`, `target` `a`, over `loop`;
-   e. case (a) five times more, each with a meter that denies the 1st, 2nd,
-      3rd, 4th or 5th charge of the `reaches` node.
+   e. case (a) with sufficient and insufficient search bounds.
 
 Tag the tests `#[trace("TC-466", "FR-107-AC-n")]`.
 
-The tests read evaluation's `Incomplete` directly. Its
-`resource_exhausted` code is attached by `run_clause`'s outcome conversion,
-which FR-107 fixes for every denial. Each of the five denials is checked
-at its own charge point with the admitted prefix before it; a sixth denial
-that the walk never reaches completes `true`.
+The tests read evaluation's typed stopped outcome directly. The Boolean is
+absent when a search bound stops traversal.
 
 ## Expected Results
 
@@ -55,8 +50,6 @@ that the walk never reaches completes `true`.
   `Completed(true)`, `Completed(false)`, `Completed(false)`;
   `Completed(true)`, `Completed(true)`, `Completed(false)`.
 - Step 2: all three `Completed(true)`.
-- Step 3: (a) `Completed(true)`, and the `reaches` node's charge log is
-  exactly `graph.expand`, `graph.edge`, `graph.expand`, `graph.edge`,
-  `graph.result-retain` (2 expansions); (b) `Completed(false)`; (c)
-  `Completed(false)`; (d) `Completed(true)`; (e) `Incomplete` with
-  `resource_exhausted` each time.
+- Step 3: (a) `Completed(true)`; (b) `Completed(false)`; (c)
+  `Completed(false)`; (d) `Completed(true)`; (e) sufficient bounds complete
+  as (a), while insufficient bounds return `Incomplete` with no Boolean.

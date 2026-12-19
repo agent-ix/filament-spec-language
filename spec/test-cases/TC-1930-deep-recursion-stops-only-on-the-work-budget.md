@@ -1,21 +1,21 @@
 ---
 id: TC-1930
-title: "Deep recursion stops on the work budget, never on depth"
+title: "Deep recursion stops at the live-frame bound, never on depth"
 type: TC
 relationships:
   - target: ix://agent-ix/filament-spec-language/NFR-130
     type: verifies
 ---
-# TC-1930: Deep recursion stops on the work budget, never on depth
+# TC-1930: Deep recursion stops at the live-frame bound, never on depth
 
 ## Description
 
-Verify NFR-130-AC-1: a deep recursion completes or stops `incomplete` at the work budget, with no depth or memory refusal.
+Verify NFR-130-AC-3: recursive evaluation admits calls at the configured live-frame bound and stops before the next frame would exceed it, with no separate depth limit.
 
 ## Test Procedure
 
-Call `d` of NFR-130-AC-1 with `n = 200000` on a meter with unlimited `work_units` and the default `evaluation.live_occurrences`, and on a short one. Test: `fsl-eval/tests/it/evaluation_rulings.rs`.
+Call `d` of NFR-130 with `n = 200000` using a live-frame bound that admits the complete recursion, then repeat with a bound one frame below the required peak. Test: `fsl-eval/tests/it/evaluation_rulings.rs`.
 
 ## Expected Results
 
-The unlimited call returns `0`; the short call returns `Incomplete` naming `work_units`; no outcome names depth, frames or memory.
+The first call returns `0`. The second returns a typed live-frame stop before pushing the next frame, naming `evaluation.live_frames`, its bound, needed amount and call location. No outcome names an independent recursion-depth limit.

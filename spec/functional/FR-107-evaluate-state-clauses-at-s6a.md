@@ -47,7 +47,7 @@ object environment.
 
 - A `CheckedPackage` holding the clause, and the clause's `QualifiedName`.
 - `AdmittedObservations` for that clause (FR-106).
-- A `Meter`.
+- Caller-supplied value, search and storage bounds.
 
 ## Outputs
 
@@ -107,7 +107,7 @@ Event conversion SHALL draw on the same remaining byte/work allowance.
 Observation code SHALL check arithmetic and use fallible growth. Exhaustion,
 representation overflow or allocation failure SHALL discard the whole
 expanded stream with a typed observation refusal and disable further
-observation. It SHALL NOT change native charges, usage, outcome, first stop,
+observation. It SHALL NOT change native outcome or first stop,
 claim-level decisions, reads, comparisons or separating witness.
 
 The checked-source and admitted-package routes SHALL use this one recorder
@@ -119,16 +119,15 @@ no Boolean, the observer SHALL supply no completed consequent stream.
   one call to the `ProtocolClause` `evaluate` hook. The hook serves a state
   clause (this requirement) and the expression slot of a protocol node of a
   checked package ([FR-390](FR-390-evaluate-a-protocol-node-expression-from-a-checked-package.md)),
-  which share the arm, the `Meter` and the charges of an expression's nodes.
+  which share the arm and the invocation's bounds.
 - `CheckedPackageEvaluation` SHALL gain `evaluate_clause(&self, clause:
-  &QualifiedName, observations: &AdmittedObservations, meter: &mut Meter)
+  &QualifiedName, observations: &AdmittedObservations, bounds: &EvaluationBounds)
   -> Result<ClauseEvaluation, CallFailure>`.
 - If the name resolves to no state clause, then `evaluate_clause` SHALL
-  return `CallFailure::Input(InputRefusal::UnknownClause)` without charging
-  the meter. If the observations were admitted for another clause, then
+  return `CallFailure::Input(InputRefusal::UnknownClause)`. If the observations
+  were admitted for another clause, then
   `evaluate_clause` SHALL return
-  `CallFailure::Input(InputRefusal::ObservationsMismatch)` without charging
-  the meter.
+  `CallFailure::Input(InputRefusal::ObservationsMismatch)`.
 - The `ProtocolClause` evaluator SHALL read each model read in the
   observation S3 gave it (FR-104 "Observations of reads"): `current` for an
   invariant, `pre` for a precondition, `post` for a postcondition, and `pre`
@@ -145,39 +144,28 @@ no Boolean, the observer SHALL supply no completed consequent stream.
 - The evaluator SHALL evaluate `allInstances<T>(P)` and `lookup<T>(P, r)` whose
   operand names a domain-package population ([FR-391](FR-391-name-a-population-in-a-state-clause.md))
   by reading that population's row from the snapshot of the read's
-  observation and charging as FR-084 and `value-accounting.md` state; the
+  observation under the caller's bounds; the
   clause evaluator no longer refuses them as unsupported in a state clause.
 - The evaluator SHALL compare references by (universe, object type, key),
   ignoring the observation, so a pre and a post reference to one object are
   equal.
-- The evaluator SHALL evaluate `reaches(a, b, edge)` and charge it exactly as
-  FSpec `value-accounting.md` ("Model and graph evaluation") states: it
-  evaluates `a` and `b`, charges `graph.expand` for `a` and enqueues it; for
-  each dequeued node in discovery order and each target `t` of `edge` in the
-  edge's own order (sequence order for a sequence edge), it charges one
-  `graph.edge`, returns `true` when `t` is `b`, and otherwise charges
-  `graph.expand` for an undiscovered `t` and enqueues it; an empty queue
-  gives `false`; then it charges `graph.result-retain`. An absent optional
-  edge or an empty sequence has no target. So an isolated `a` does not reach
-  itself, and a self-loop or a cycle back to `a` does.
-- The evaluator SHALL charge `model.deref` for each `deref(...)` and
-  `model.navigate` for each field read, as `value-accounting.md` states.
-  `filament-exact`'s `ChargePoint` has no `graph.*` or `model.*` charge point
-  today, so this requirement adds them there.
+- The evaluator SHALL evaluate `reaches(a, b, edge)` by deterministic
+  traversal of the named relationship or field edge under finite search and
+  storage bounds. An absent optional edge or an empty sequence has no target.
+  An isolated `a` does not reach itself, and a self-loop or cycle back to `a`
+  does.
 - The evaluator SHALL skip the right operand of `and`, `or` and `implies`
   when the left decides the result, as `Value` does today.
-- If the meter denies a charge, then the evaluator SHALL return
-  `Outcome::Incomplete`, category incomplete, code `resource_exhausted`/
-  `insufficient-next-charge`, and no truth value. A new call starts with the
-  caller's fresh meter; no state survives a call.
+- If a value, search or storage bound stops evaluation, then the evaluator
+  SHALL return its typed stopped outcome and no truth value. A new call starts
+  with fresh evaluation state.
 - If a `pre(e)` is reached in a postcondition whose observations carry no pre
   observation, then the evaluator SHALL return `FamilyResult::Refused` with
   `wrong_snapshot`/`wrong-anchor` (FR-090, ADR-013 T-6). Admission makes this
   unreachable for a well-formed selection; the arm exists so the case has a
   typed result.
 - The evaluator SHALL be deterministic: the same package, clause,
-  observations and meter budget give the same `Evaluation` and the same
-  charge log.
+  observations and caller bounds give the same `Evaluation`.
 
 ### The receiver path
 
@@ -223,10 +211,10 @@ location of its selection node and the FR-207 runtime value path of the value
 the selection read, or none.
 
 - The evaluator SHALL record one entry for each evaluation of a selection
-  node that is charged `model.navigate` as a field read: a node evaluated
+  node that reads a field: a node evaluated
   once per element of a quantifier records one entry per element; a node on
-  a branch a short-circuit skips records none; a read whose charge the meter
-  denies records none. The operand is evaluated, and so recorded, before the
+  a branch a short-circuit skips records none. The operand is evaluated, and
+  so recorded, before the
   selection that consumes it, and a left operand before a right one.
 - The root observation of an entry SHALL be the observation the read took
   place in (FR-104 "Observations of reads"): the clause's own observation, or
@@ -262,11 +250,11 @@ the selection read, or none.
 ### Clause sets
 
 `CheckedPackageEvaluation` SHALL gain `evaluate_clause_set(&self, clauses:
-&[(QualifiedName, &AdmittedObservations)], limits: ScalarLimits) ->
+&[(QualifiedName, &AdmittedObservations)], bounds: EvaluationBounds) ->
 Result<ClauseSetEvaluation, CallFailure>`, the one place a set of clauses of
 one invocation, one object or one state is evaluated and combined (FR-120's
 conjunctions use it). Each clause is evaluated as `evaluate_clause` evaluates
-it, with a fresh meter built from `limits` (FR-120).
+it under the supplied bounds (FR-120).
 
 - The result SHALL be `ClauseSetEvaluation { results: Vec<ClauseSetEntry>,
   outcome: ClauseSetOutcome }`. A `ClauseSetEntry` holds the clause's name
@@ -318,10 +306,10 @@ it, with a fresh meter built from `limits` (FR-120).
 |----|----------|--------------|
 | FR-107-AC-1 | Over admitted observations of the FR-108 corpus: `ParentOrder` is `Completed(true)` for healthy-parent and absent-parent and `Completed(false)` for violating-parent; `NoCycle` is `Completed(false)` for cycle and self-loop and `Completed(true)` for healthy-parent; `VersionAdvances` is `Completed(true)` for unchanged-version and advanced-version and `Completed(false)` for changed-version. | Test (TC-466) |
 | FR-107-AC-2 | In changed-version, `pre(self.versionNumber)` evaluates to 2, `self.versionNumber` to 4 and `pre(self.versionNumber) + 1` to the `Integer` 3; a postcondition `pre(present(self.parent) implies deref(value(self.parent)).versionNumber = 1)` over the same invocation is `Completed(true)`. | Test (TC-466) |
-| FR-107-AC-3 | For the precondition `reaches(self, target, parent)` over the chain `a → b → c` (`c.parent` absent): with `self` `a` and `target` `c` it is `Completed(true)` and the `reaches` node's charge log is exactly `graph.expand` (a), `graph.edge` (a→b), `graph.expand` (b), `graph.edge` (b→c), `graph.result-retain`, that is 2 expansions; with `target` `a` and with `self` `c`, `target` `a` it is `Completed(false)`; over the self-loop `a → a` with `target` `a` it is `Completed(true)`. A meter that denies any one of the five charges of the first case makes it `Incomplete` with `resource_exhausted`. | Test (TC-466) |
-| FR-107-AC-4 | healthy-parent with a meter budget of zero is `Incomplete` with `resource_exhausted`/`insufficient-next-charge` and no truth value; the next call with the default budget is `Completed(true)`. | Test (TC-467) |
-| FR-107-AC-5 | `evaluate_clause` with a name that is a function, not a state clause, returns `CallFailure::Input(InputRefusal::UnknownClause)`; with observations admitted for `ParentOrder` but the name `NoCycle`, it returns `CallFailure::Input(InputRefusal::ObservationsMismatch)`; neither reaches S6a (the meter is uncharged). | Test (TC-467) |
-| FR-107-AC-6 | Evaluating each corpus case twice gives equal `Evaluation`s and equal charge logs. With the S6a probe variant added, the build fails with E0004 at exactly the checked-in S6a seam list, whose `evaluate_declaration` match now has the `ProtocolClause` arm (FR-063). | Test (TC-467) |
+| FR-107-AC-3 | For the precondition `reaches(self, target, parent)` over the chain `a → b → c` (`c.parent` absent): with `self` `a` and `target` `c` it is `Completed(true)`; with `target` `a` and with `self` `c`, `target` `a` it is `Completed(false)`; over the self-loop `a → a` with `target` `a` it is `Completed(true)`. Insufficient search or storage bounds stop without a truth value. | Test (TC-466) |
+| FR-107-AC-4 | healthy-parent with a zero search bound returns the owning typed stopped outcome and no truth value; the next call with sufficient bounds is `Completed(true)`. | Test (TC-467) |
+| FR-107-AC-5 | `evaluate_clause` with a name that is a function, not a state clause, returns `CallFailure::Input(InputRefusal::UnknownClause)`; with observations admitted for `ParentOrder` but the name `NoCycle`, it returns `CallFailure::Input(InputRefusal::ObservationsMismatch)`; neither enters evaluation. | Test (TC-467) |
+| FR-107-AC-6 | Evaluating each corpus case twice gives equal `Evaluation`s. With the S6a probe variant added, the build fails with E0004 at exactly the checked-in S6a seam list, whose `evaluate_declaration` match now has the `ProtocolClause` arm (FR-063). | Test (TC-467) |
 | FR-107-AC-7 | `receiver_path()` of `ParentOrder` over healthy-parent is rooted at the observation `ix://example/config-version/current/healthy-parent` and the declared object identity of `child`, with no steps; of the state machine invariant `Consistent` over an invocation `i1` it is rooted at `q1` and `i1`'s receiver binding, with no steps; of `PlaceRequires` over a pre-call observation it is none. | Test (TC-1040) |
 | FR-107-AC-8 | `reads()` of `ParentOrder` over healthy-parent holds four entries in this order: the two `self.parent` selections, `deref(value(self.parent)).versionNumber`, `self.versionNumber`; over absent-parent it holds the one `self.parent` entry, and with a work budget of zero it is empty. | Test (TC-1040) |
 | FR-107-AC-9 | The paths of those four entries are: `[member parent]` twice, `[member parent, option_value, reference root, member versionNumber]` and `[member versionNumber]`, all rooted at the declared object identity of `child`; and `VersionAdvances` over changed-version has two entries, both `[member versionNumber]` of `child`, the first rooted at the post observation and the second, read under `pre`, at the pre observation. | Test (TC-1040) |
@@ -330,15 +318,15 @@ it, with a fresh meter built from `limits` (FR-120).
 | FR-107-AC-12 | The elements of the list `[value(self.parent), self]` built inside `GuardedAll` are read at the built-list subject with the steps `[index 0, reference root, member versionNumber]` and `[index 1, reference mid, member versionNumber]`. | Test (TC-1040) |
 | FR-107-AC-13 | `evaluate_clause_set` over `UpdateAllowed` and `UpdateRaises` gives two results, both `Completed(true)` and outcome `True`, for a call from version 1 to 2, and exactly one result, `UpdateAllowed` `Completed(false)`, and outcome `False` for a call from version 3 to 4; the slice order does not change a result. | Test (TC-1039) |
 | FR-107-AC-14 | With `UpdateNotMax` added, the call from 3 to 4 gives the one result `UpdateAllowed` `Completed(false)`, and no result for `UpdateNotMax` or `UpdateRaises`; with the invariant `NoCycle` over its own observation added instead, the results are `NoCycle` `Completed(true)` then `UpdateAllowed` `Completed(false)`, and still none for `UpdateRaises`. | Test (TC-1039) |
-| FR-107-AC-15 | With `limits` whose work budget is zero the call from 1 to 2 gives one result, `UpdateAllowed` `Incomplete`, and outcome `Incomplete`; an empty set gives no result and outcome `True`; the same set evaluated twice gives equal results. | Test (TC-1039) |
+| FR-107-AC-15 | With `limits` whose search bound is zero the call from 1 to 2 gives one result, `UpdateAllowed` `Incomplete`, and outcome `Incomplete`; an empty set gives no result and outcome `True`; the same set evaluated twice gives equal results. | Test (TC-1039) |
 | FR-107-AC-16 | A set naming `UpdateAllowed` twice is refused `InputRefusal::DuplicateClause`; a set naming the function `sameIdentity` is refused `InputRefusal::UnknownClause`; a set pairing `UpdateAllowed`'s name with observations admitted for `UpdateRaises` is refused `InputRefusal::ObservationsMismatch`; none returns a result. | Test (TC-1039) |
 | FR-107-AC-17 | A selection on `self.home`, a relationship navigation, is located at the declared object identity of the tank `t1` with the step `[member level]` and the navigation records no entry. This criterion depends on clause-level navigation evaluation (FR-364) and is built when that lands. | Test (TC-1040) |
 | FR-107-AC-18 | The combination of a set's verdicts gives `True` for an empty set and for {true, true}; `False` for {true, false} and {false, X}; `Undecided` for {true, X}, {X} and {X, X}; `Incomplete` for {true, incomplete}, {false, incomplete} and {X, incomplete}. X stands in turn for a kernel `Undefined` and a kernel `Refused`, and the result is the same for each. | Test (TC-1039) |
 | FR-107-AC-19 | With a model `M`, an object type `A` and a query operation `ready` of `A` whose effective precondition is `false` for the receiver `r1`, the clause `F` (`pre F using v on M::A::ready { self.ready() }`) evaluates to `FamilyResult::Undefined` with reason `precondition-false`; `evaluate_clause_set` over {`F`} gives one entry, that result, and outcome `Undecided`; over {`G`, `F`}, `G` being `pre G using v on M::A::ready { true }`, it gives exactly one entry, `F` with that result, outcome `Undecided`, and no entry for `G`: `F` sorts first and the preconditions stop at it; with the effective precondition `true`, {`F`} gives `F` `Completed(true)` and outcome `True`. | Test (TC-1039) |
 | FR-107-AC-20 | Over the AC-19 model and an invocation of `ready` with receiver `r1`, the set {`H`, `F`}, `H` being `post H using v on M::A::ready { true }`, gives exactly one entry, `F` with the AC-19 result, outcome `Undecided`, and no entry for `H`: a precondition that is not `Completed(true)` skips the postconditions. | Test (TC-1039) |
 | FR-107-AC-21 | Observed clauses containing forall, exists, map/filter comprehension, fold and seq report native Entered/Skipped decisions per actual element context, including nested binders and repeated equal values; empty domains and quantifier early exit create no later contexts. Root `decision`, stop, read and comparison reports equal the ordinary evaluation's reports. | Test |
-| FR-107-AC-22 | Two calls to one function, calls inside binders, nested calls, an imported body and a selected dispatch precondition/body have distinct parent-linked actual contexts naming native call and body occurrences. A skipped call creates no context. Source and admitted-package evaluations over the same natively evaluated checked unit give equal occurrence/context/state records and semantic charges. An admitted route that natively refuses an operation retains its genuine typed refusal. | Test |
-| FR-107-AC-23 | With explicit zero, exact-bound and one-short observation byte/work limits, the recorder admits only within both allowances; exhaustion, checked representation overflow and unavailable attribution produce a typed whole-observation refusal with no partial stream. Native truth, charges, first stop and legacy trail equal unobserved evaluation. A large skipped subtree exhausts observation work before its remaining nodes are walked. | Test |
+| FR-107-AC-22 | Two calls to one function, calls inside binders, nested calls, an imported body and a selected dispatch precondition/body have distinct parent-linked actual contexts naming native call and body occurrences. A skipped call creates no context. Source and admitted-package evaluations over the same checked unit give equal occurrence/context/state records and typed outcomes. An admitted route that refuses an operation retains its genuine typed refusal. | Test |
+| FR-107-AC-23 | With explicit zero, exact-bound and one-short observation byte/work limits, the recorder admits only within both allowances; exhaustion, checked representation overflow and unavailable attribution produce a typed whole-observation refusal with no partial stream. Native truth, stop outcome and legacy trail equal unobserved evaluation. A large skipped subtree exhausts observation work before its remaining nodes are walked. | Test |
 
 ## Dependencies
 

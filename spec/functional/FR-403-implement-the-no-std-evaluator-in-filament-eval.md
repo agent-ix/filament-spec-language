@@ -48,13 +48,14 @@ the object environment only through an environment contract that
 `fsl-eval` keeps the std reference evaluator and the std reference adapter;
 it keeps the clause and model engines and an implementation of the environment contract over
 `fsl-semantics`' `ObjectEnvironment`, and stays a `std` crate. The two
-implementations agree on every result, refusal, location, loss and charge,
+implementations agree on completed semantics, refusal records and deterministic
+value/search-limit outcomes,
 which [FR-402](FR-402-differentially-test-the-no-std-evaluator-against-the-std-reference.md)'s
 differential suite checks while both exist.
 
 This requirement also states which `fsl-semantics` code the evaluator needs
 (slice S4, IR-588) and where each part goes. Code and vocabulary that need
-only the meter and K, SV and C values move into `filament-eval` or SV, so each
+only K, SV and C values move into `filament-eval` or SV, so each
 has one definition that both evaluators use. The model reads over an
 admitted environment stay in `fsl-semantics` and reach the leaf only through
 the environment contract.
@@ -67,15 +68,15 @@ the environment contract.
   `filament_checked::CheckedExpression` with completed parameter values.
 - An environment: a value of a type that implements the environment
   contract.
-- One `filament_exact::Meter`, whose installed `filament_exact::Cancel` handle,
-  if it has one, is the session's handle (FR-262), and optionally a
-  supplied-value run (`SuppliedRun`) carrying FR-277's budgets.
+- The caller's finite value, storage, live-frame and search limits, deadline
+  and cancellation context (FR-255, FR-262), and optionally a supplied-value
+  run (`SuppliedRun`) carrying FR-277's admission limits.
 - For a registered generated body, the FR-262 body factory.
 
 ## Outputs
 
-- A terminal `filament_eval::Evaluation` or `filament_eval::CallFailure` from the
-  FR-262 session, with the meter's spend.
+- A terminal `filament_eval::Evaluation` or `filament_eval::CallFailure` from
+  the FR-262 session, with its typed result or stop record.
 - Reads reported to the environment through the contract.
 
 ## Behavior
@@ -90,7 +91,7 @@ the environment contract.
    `filament-canonical`, `thiserror` and `ix-trace-rs`, each without `std`). It SHALL take `filament-checked`
    without its `construct` feature: the evaluator reads checked terms and
    never builds one (ADR-011 FB-14). A collection whose iteration order
-   reaches an evaluation, a refusal, a loss list, a charge or a reported
+   reaches an evaluation, a refusal, a loss list, a stop record or a reported
    read SHALL be ordered (`BTreeMap`, `BTreeSet`, or a `Vec` in a stated
    order).
 3. The evaluator SHALL be one implementation of FR-401's closure contract:
@@ -136,7 +137,7 @@ entry built it, so an expression from `check_postcondition_expression` that
 contains no `pre(...)` evaluates normally. Begin over a checked expression
 that contains one of the four node kinds SHALL return `CallFailure::Fault`
 with an `InternalFault` whose stage is `filament-eval` and whose invariant is
-`outside-value-family`, with no charge and no body invocation. A function
+`outside-value-family`, with no evaluation and no body invocation. A function
 body cannot contain them, so no callable application reaches that fault.
 The reference evaluates the four kinds, so FR-402 and this requirement
 compare the two evaluators only on inputs without them.
@@ -193,19 +194,17 @@ backend from enabling `filament-checked`'s `construct` feature.
 
 The `Value`-family scope is what RT's ported function application covered:
 checked function application over `Value`-family expression bodies,
-argument planning before any charge (RT's `plan_call` and
+argument planning before evaluation (RT's `plan_call` and
 `plan_evaluation`), resumable bodies whose calls run on explicit call
 frames (RT's `Frame` and `Body`, FR-262's session, body contract and child
-request), and the `work_units` charge sequence with its ordered admitted
-charges. RT and CG evaluate no state clause, operation frame or other
+request). RT and CG evaluate no state clause, operation frame or other
 clause, so they use only the `Value`-family entry. FR-406's clause entry
 is compiled into a binary only when the binary begins it.
 
 ### Argument admission
 
 `filament-eval` SHALL admit a callable's completed arguments, and a checked
-expression's completed parameter values, before the application's first
-charge, taking the session's meter but charging it nothing. Both evaluators run this one admission: the
+expression's completed parameter values before evaluation. Both evaluators run this one admission: the
 reference evaluator calls it in place of its own. For the declared
 parameter `ValueType`s of the callee, in order, it decides:
 
@@ -218,31 +217,26 @@ parameter `ValueType`s of the callee, in order, it decides:
 3. **Membership.** Every other argument is admitted against its parameter's
    `ValueType` in the type environment of the checked graph's scope view, by
    the supplied-value run's admission phase (`SuppliedRun::admit`, FR-277).
-   That phase charges the run's admission budget, not the meter.
+   That phase uses the supplied-value admission limits, separate from
+   expression evaluation limits.
 4. **References.** Unless the environment marks its references unresolved,
    every object reference inside an argument that the environment's object
    closure does not contain refuses `InputRefusal::DanglingReference`
    naming the parameter.
-5. **Cancellation.** Begin's own argument admission runs a supplied-value run
-   over a fresh `Cancel` that no caller holds, so a handle the meter carries
-   never ends Begin: Begin admits over the fresh handle and returns a session
-   whenever the arguments are admitted. The meter's installed handle is first
-   polled at the application's `function.call` charge, so a handle that is
-   already cancelled gives that charge's located `Incomplete`
-   (`limit_kind: work_units`, `limit` equal to `consumed`, no admitted charge),
-   as FR-262-AC-10 and FR-403-AC-4 state. Only a caller-supplied run
-   (`SuppliedRun`) polls its own handle at FR-277's poll points during
-   admission, and a handle cancelled there is the pre-charge
-   `CallFailure::Cancelled`.
+5. **Cancellation.** Begin's argument admission uses the cancellation context
+   supplied for that admission. Cancellation observed during admission
+   returns `CallFailure::Cancelled`; cancellation or deadline observed during
+   execution retains its direct cause and stop information. The interface
+   does not prescribe interpreter-work polling points.
 
-A failure is a pre-charge Begin failure: `CallFailure::Input`,
+A failure is a Begin failure: `CallFailure::Input`,
 `CallFailure::Cancelled`, `CallFailure::Supplied`,
 `CallFailure::UnsupportedHelper` or `CallFailure::Fault`, from the run's
-`SuppliedFailure` conversion (FR-401), with no charge and no body
+`SuppliedFailure` conversion (FR-401), with no body
 invocation. Begin takes no caller run: it admits through a run of its own
-at `SuppliedLimits::default()` over the meter's installed handle, or over a
-handle no caller holds when the meter has none. A caller that holds its own
-run admits under it and begins pre-admitted, as FR-262 states.
+at `SuppliedLimits::default()` under the request's execution context. A caller
+that supplies its own run admits under it and begins pre-admitted, as FR-262
+states.
 
 The supplied-value run (`SuppliedRun`, `SuppliedLimits`, and the private
 event and storage helpers FR-401 places with them) SHALL move from
@@ -252,7 +246,7 @@ vocabulary FR-401 moves to SV. Its test-only reservation permit is behind
 SV's `test-support` feature, which only a `[dev-dependencies]` entry
 enables. No `fsl_semantics::` path to it remains. The conversion phase that
 turns supplied JSON values into kernel values (FR-098) stays in FSL and
-charges the same run before admission.
+applies the same value and storage bounds before admission.
 
 ### The environment contract
 
@@ -275,9 +269,9 @@ for `Value`-family inputs:
 6. for a `PopulationId`, whether a binding is recorded and its declared
    maximum;
 7. an `allInstances` query over a recorded `PopulationId`, answered under
-   the session meter, with the members in ascending reference-key order;
+   the session limits, with the members in ascending reference-key order;
 8. a `lookup` query over a recorded `PopulationId`, answered under the
-   session meter;
+   session limits;
 9. a report of each field read and population-membership read, with the
     object, owning effective type and attribute name, or the population's
     declaration key and the one object looked up.
@@ -299,7 +293,7 @@ naming the parameter, as in the reference.
 `fsl-eval` SHALL implement the contract over `fsl-semantics`'
 `ObjectEnvironment`. Items 7 and 8 SHALL call `fsl-semantics`'
 `value::model_query` (`evaluate_lookup`, `evaluate_all_instances`) with the
-session meter, so their charges and their order are the reference's. A
+finite session limits and observation context. A
 `ModelRefusal` they return reaches the leaf boxed as the `StateModel`
 model-query refusal `ModelQueryRefusal`, which stays in `fsl-eval`. Item 9 records an `ObservedRead`
 in the environment's `ReadLog` when one is attached, under the observation
@@ -319,7 +313,7 @@ dispositions:
 | Code | Disposition |
 | --- | --- |
 | The checked terms, `DeclarationKey`, `Observation` and the other values FR-400 lists | In C (FR-400); no S4 change |
-| `value::definition::divide` and `value::definition::modulo`, which need only an `AdmittedIntegerDivision` (C), K's integers and the meter | Move to `filament-eval`. Both evaluators call them there |
+| `value::definition::divide` and `value::definition::modulo`, which need only an `AdmittedIntegerDivision` (C) and K's integers | Move to `filament-eval`. Both evaluators call them there |
 | `model::refusal::render_identity`, the rendering of member identity bytes | Moves to SV's `catalog` module. Its `fsl-semantics` callers (population lookup) and both evaluators call it there |
 | The `StateModel` catalog prefix (`"state-model"`, which `FamilyKind::StateModel.catalog_code_prefix()` returns) | The string moves to SV's `catalog` module as a constant. `FamilyKind`, which stays in `fsl-semantics` (FR-401), returns that constant for `StateModel`, and the causes in `filament-eval` prefix with it |
 | `fsl-eval`'s `Value`-family runtime causes: `PreconditionFailure`, `StateModelUndefined` (`PreconditionFalse`, `AbsentKey`, `IncompleteClosure`, `OnlyNotOne`), `NavigationRefusal`, `ReferenceUnresolved` and `ProtocolReferenceUnsupported` | Move to `filament-eval`. Both evaluators raise them there, so each catalog code, prefix, field set and rendering has one definition |
@@ -338,7 +332,7 @@ built during `admit_binding`) is read by key only. The admission walks
 refusal, and admission refuses the same member for the same document on
 every run. It is admission code, which stays `std`.
 
-### Results, refusals and accounting
+### Results, refusals and stops
 
 For every `Value`-family checked input (an admitted callable's application,
 or a checked expression from the body entry), the `no_std` evaluator SHALL
@@ -355,12 +349,10 @@ return the reference's results:
 3. **Refusal record.** `fsl-eval`'s refusal-record function (FR-400 Source
    locations) over the two evaluations and the same region resolver SHALL
    return equal FR-096 records.
-4. **Accounting.** The same consumed counters, the same ordered sequence of
-   admitted charges (`Meter::admitted_charges` under `filament-exact`'s
-   `test-support` feature), and, for a denied charge, the same
-   `Incomplete` at the same charge point with the denied charge unrecorded.
-   Cancellation is observed only at a charge, and a charge the handle denies
-   gives that charge's located `Incomplete`, as FR-262 states.
+4. **Bounds.** Completed semantics and deterministic value/search-limit
+   outcomes agree. Each stop preserves its setting, bound, needed amount or
+   count and expression location. Deadline and cancellation positions are not
+   compared across evaluators.
 5. **Depth.** No depth setting, depth refusal or native recursion whose
    depth grows with the input (FR-262 Behavior 1, ADR-030).
 
@@ -423,19 +415,19 @@ the switch, and FR-405-AC-4 states what holds after it.
 | ID | Criteria | Verification |
 | --- | --- | --- |
 | FR-403-AC-1 | `filament-eval`'s manifest names only `filament-checked`, `filament-semantic-value`, `filament-exact`, `filament-walk`, `filament-canonical`, `thiserror` and `ix-trace-rs` as normal dependencies, with default features off, and `cargo tree -p filament-eval -e normal,features -i filament-checked` in `agent-ix/filament-eval`'s gate shows no `construct` feature (a dev-dependency of `filament-eval` may enable `construct` for its tests; the check lists normal edges only). It declares no feature that adds or removes the evaluator. | Test (TC-1121) |
-| FR-403-AC-2 | `fsl_semantics::value::divide`, `fsl_semantics::value::modulo`, `fsl_semantics::model::refusal::render_identity` and `fsl_semantics::value::supplied::SuppliedRun` fail to compile from another crate, and each resolves at its new path. With a package's admitted integer division law, `-7 div 2` and `-7 mod 2` evaluated through each evaluator return the value and admitted charges that `filament_exact::divide` and `filament_exact::modulo`, called directly with that law's profile and a fresh meter, return. | Test (TC-1121) |
+| FR-403-AC-2 | `fsl_semantics::value::divide`, `fsl_semantics::value::modulo`, `fsl_semantics::model::refusal::render_identity` and `fsl_semantics::value::supplied::SuppliedRun` fail to compile from another crate, and each resolves at its new path. With a package's admitted integer division law, `-7 div 2` and `-7 mod 2` evaluated through each evaluator return the values of `filament_exact::divide` and `filament_exact::modulo` called directly with that law's profile. | Test (TC-1121) |
 | FR-403-AC-3 | Over FR-401-AC-5's fixture (a package with `f(x: Int[0, 9]): Boolean`, an FR-151 dispatched member call, and a dependency with `g(): Integer`), a registry the `no_std` evaluator creates from the package's checked graph returns `Accepted`, `SignatureMismatch`, `Accepted`, `CallableNotAdmitted` and `CallableNotAdmitted` for the five registrations FR-401-AC-5 lists, equal to the reference adapter's results. | Test (TC-1121) |
-| FR-403-AC-4 | For each vector, the `no_std` evaluator and the reference return equal results, equal FR-096 refusal records, equal consumed counters and equal ordered admitted charges. `count(3)` completes with `3`, with four `function.call` charges among its admitted charges. `function d(x: Int[0, 9]): Integer pure { 10 div x }` called with `0` returns the reference's non-completed outcome, located at the `div` node. `f` called with `10` returns `CallFailure::Input` from `filament-eval`'s argument admission, with no charge. `f` called with two arguments returns `CallFailure::Input(InputRefusal::Arity)`, with no charge. `f` called with `3` over a meter whose installed handle is already cancelled returns the located `Incomplete` at its `function.call` charge, with `limit_kind` `work_units`, `limit` equal to `consumed` and no admitted charge; called with a supplied-value run whose handle is already cancelled, it returns `CallFailure::Cancelled` from argument admission, with no charge. `count(3)` with `work_units` one below its measured spend returns `Incomplete` naming `work_units` at the reference's denied charge point, with that charge unrecorded and the earlier spend kept. | Test (TC-1121) |
-| FR-403-AC-5 | Over an `ObjectEnvironment` with one population of three recorded members and an attached `ReadLog`, a function whose body is an `allInstances` over its `Population` parameter, evaluated through the `no_std` evaluator with `fsl-eval`'s environment implementation, returns the members in the reference's order, with the reference's charges, and leaves the same `ObservedRead` set in the `ReadLog`. | Test (TC-1121) |
-| FR-403-AC-6 | Over `filament-eval`'s closure-only environment, a call of a function with a `Population` parameter, given a `Population` value whose `PopulationId` is not recorded, returns `CallFailure::Input(InputRefusal::WrongValueKind)` naming parameter `0`, with no charge. The reference over `ObjectEnvironment::new` of the same closure returns the same result. | Test (TC-1121) |
+| FR-403-AC-4 | For each parity vector, the `no_std` evaluator and the reference return equal completed semantics and equal FR-096 refusal records. `count(3)` completes with `3`. `function d(x: Int[0, 9]): Integer pure { 10 div x }` called with `0` returns the same non-completed result at the `div` node. `f` called with `10` returns `CallFailure::Input` from argument admission, and `f` called with two arguments returns `CallFailure::Input(InputRefusal::Arity)`. At a value or search bound, both return the same named stop details. Cancellation and deadline positions are exercised for their own causes but are outside parity comparison. | Test (TC-1121) |
+| FR-403-AC-5 | Over an `ObjectEnvironment` with one population of three recorded members and an attached `ReadLog`, a function whose body is an `allInstances` over its `Population` parameter returns the same ordered members and `ObservedRead` set through both evaluators. | Test (TC-1121) |
+| FR-403-AC-6 | Over `filament-eval`'s closure-only environment, a call of a function with a `Population` parameter, given a `Population` value whose `PopulationId` is not recorded, returns `CallFailure::Input(InputRefusal::WrongValueKind)` naming parameter `0`. The reference over `ObjectEnvironment::new` of the same closure returns the same result. | Test (TC-1121) |
 | FR-403-AC-7 | FR-262-AC-1 to FR-262-AC-8, AC-10 and AC-11 each pass a second time with the `no_std` evaluator as the implementation, through `fsl-eval`'s `filament-eval` entry, with the reference's expected values. The AC-1 and AC-2 runs use a thread with a 512 KiB stack and observe no depth refusal and no stack overflow. | Test (TC-1121) |
 | FR-403-AC-8 | Admitting a population document whose three members are listed in two different orders, with a subsetting violation on two of them, refuses both times naming the violating member with the lowest reference key, on each of ten runs. | Test (TC-1121) |
 | FR-403-AC-9 | `fsl-eval`'s manifest declares no `std` feature. Until FR-405's switch, `CheckedPackageEvaluation::call` and `evaluate` run the reference evaluator. `fsl-eval` re-exports no `filament-eval` item and defines no argument admission of its own. `filament-eval`'s source contains no name resolution, FR-098 conversion phase, model admission or simulation, and no frame check, clause-set combination, separation-check orchestration or value-invariant collection; its only entry besides the `Value`-family entry is FR-406's clause entry. | Inspection (TC-1121) |
 | FR-403-AC-10 | On each of ten runs, the `no_std` evaluator's results equal the reference's in order: the members of AC-5's `allInstances` over a population recorded with its members in descending reference-key order, which both return ascending; and the loss list of FR-262-AC-8's kernel-loss case. | Test (TC-1121) |
 | FR-403-AC-11 | The `StateModel` undefined result of a `lookup<T>(p, r) absent undefined` with an absent key, raised by each evaluator, has the catalog code prefix `state-model` and the `binding` and `key` fields `render_identity` gives. `FamilyKind::StateModel.catalog_code_prefix()` returns SV's constant, and `fsl-eval`'s source defines no `StateModelUndefined`, `PreconditionFailure`, `NavigationRefusal`, `ReferenceUnresolved` or `ProtocolReferenceUnsupported`. | Test (TC-1121) |
-| FR-403-AC-12 | Through each evaluator, a checked expression `x + 1` with one parameter `x: Int[0, 9]`, given `10`, returns `CallFailure::Input` from argument admission with no charge; given `3`, it completes with `4` and no `function.call` among its admitted charges. A chain of three functions with no parameters, whose bodies call the next or, for the last, return a literal, admits exactly three `function.call` charges with `work_units` spend `3`; with `work_units` `2` it returns `Incomplete` naming `work_units` at the third `function.call`, with two calls in the counter and the log. | Test (TC-1121) |
-| FR-403-AC-13 | A checked expression built by `check_postcondition_expression` with a parameter `p: Population<T>[3]` and body `pre(allInstances<T>(p))`, begun on the `no_std` evaluator, returns `CallFailure::Fault` with stage `filament-eval` and invariant `outside-value-family`, with no charge and no body invocation. Over an `ObjectEnvironment` that records `p`'s population with three members, the same expression without `pre(...)` gives equal results from both evaluators: once built by `check_expression`, and once by `check_postcondition_expression`. | Test (TC-1121) |
-| FR-403-AC-14 | `function refers(): Boolean pure { protocol Fill }`, in a unit that declares the protocol `Fill`, called through each evaluator, returns `FamilyResult::Refused` with catalog code `unknown_required_feature`/`unsupported-feature`, field `construct` = `protocol`, and the protocol reference's location, with equal FR-096 records and equal admitted charges. | Test (TC-1121) |
+| FR-403-AC-12 | Through each evaluator, a checked expression `x + 1` with `x: Int[0, 9]` returns `CallFailure::Input` for argument `10` and completes with `4` for argument `3`. A chain of three calls completes within its configured live-frame bound; a bound below the needed live frames returns the named live-frame stop without a partial value. | Test (TC-1121) |
+| FR-403-AC-13 | A checked expression built by `check_postcondition_expression` with `p: Population<T>[3]` and body `pre(allInstances<T>(p))` returns `CallFailure::Fault` with stage `filament-eval` and invariant `outside-value-family`, with no body invocation. Over an `ObjectEnvironment` that records three members, the same expression without `pre(...)` gives equal completed results from both evaluators whether built by `check_expression` or `check_postcondition_expression`. | Test (TC-1121) |
+| FR-403-AC-14 | `function refers(): Boolean pure { protocol Fill }`, in a unit that declares `Fill`, returns `FamilyResult::Refused` with catalog code `unknown_required_feature`/`unsupported-feature`, field `construct` = `protocol`, and the protocol reference's location through each evaluator. Their refusal records agree. | Test (TC-1121) |
 
 ## Dependencies
 

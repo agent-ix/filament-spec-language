@@ -35,7 +35,7 @@ whose declared result is a record) and `seven(): Digit { 7 }`.
    `corner` with the step 1 record.
 6. Run a `1-draft` source with a syntax error; run a `1-draft` source
    declaring `inv(x: Digit): Boolean { 1 / x > 0 }`.
-7. Run `seven` with `call.accounting` `{"work_units": 0}`.
+7. Run `seven` with a value bound below its result size.
 
 Tag the tests `#[trace("TC-451", "FR-100-AC-4")]` (steps 1 to 4),
 `#[trace("TC-451", "FR-100-AC-5")]` (steps 5 and 6) and
@@ -64,4 +64,5 @@ record-result function is named `corner`, not `origin`, in
 - Step 6: the syntax error refuses `invalid_syntax` at stage `source`; `inv`
   refuses `ill_typed` at stage `check` (integer `/` with no `Rational`
   expected type); each has exit code 20 and no result document.
-- Step 7: outcome `{"kind": "incomplete", "limit": "work_units", "value": "0", "setting": "accounting.work_units"}`, exit 22.
+- Step 7: outcome is stopped with cause `value-limit`, naming the setting,
+  bound, exact needed size, operation location and call stack; exit 22.

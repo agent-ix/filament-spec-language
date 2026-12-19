@@ -90,9 +90,9 @@ A `ModelSimulationRequest` (`fsl_eval::simulation::model`):
   declaration key and its finite key set `keys: Vec<String>`;
 - `ObservationLimits` (FR-106);
 - `ExpansionLimits { max_candidates: u64 }`;
-- the evaluation meter budget. Each clause evaluation gets a fresh `Meter`
-  with that budget (FR-107), except for the cumulative `work_units`
-  allowance of an EN-4 or EN-5 model-subject run below.
+- the value, storage, live-frame and engine search bounds. Clause evaluation
+  shares the run's finite deadline and cancellation handle; no work meter is
+  carried or replenished.
 
 ## Outputs
 
@@ -336,8 +336,8 @@ caller's live meter and existing policy, including any consumed prefix.
 
 The original final output sink SHALL invoke emitted-result admission for each
 actual ready byte chunk before appending it or growing its output, including
-an append within spare capacity. The callback SHALL retain its caller's declared
-units and charge point; no universal capacity-to-result tariff is implied.
+an append within spare capacity. The callback SHALL retain its caller's byte
+bound and measured needed size; no universal capacity-to-result tariff is implied.
 Temporary ordering keys, projection arenas, native reader/writer scratch and
 restoration's canonical-comparison bytes SHALL NOT invoke this callback.
 Restoration SHALL choose temporary output explicitly for its comparison key
@@ -721,13 +721,10 @@ ascending name order (UTF-8 bytes):
 
 - An `Incomplete` result stops the expansion with `resource_exhausted`/
   `insufficient-next-charge` at once: the successor set is not known. The stop
-  names the limit `EvaluationMeter` whichever counter of the evaluation ran out,
-  the counter limits of the exact kernel included (FR-149 relies on this
-  label), and carries that counter: the `filament.value.accounting/v1` counter
-  the `Incomplete` names as exhausted
-  (`ExpansionLimit::EvaluationMeter { counter }`). A settlement reads it to
-  name the counter's FR-255 accounting setting and the counter's configured
-  bound in the meter budget (FR-192, FR-203); the stop carries no bound.
+  carries the shared stop record's cause, setting, bound, needed count,
+  location, call stack and current search position. A value or search limit
+  is deterministic; a deadline or cancellation is not. The stop never carries
+  a kernel counter or charge point.
 - A `CallFailure` stops the expansion with `runtime_invariant`/
   `established-invariant-broken` at once: the simulator built the
   observations itself, so a refused selection is a broken internal
@@ -810,35 +807,15 @@ expansion the same way. When the count would exceed `max_candidates`, the expans
 stops with `resource_exhausted`/`insufficient-next-charge`, naming the limit
 `MaxCandidates` and no counter.
 
-**Cumulative probabilistic work.** For an EN-4 or EN-5 model-subject run,
-the simulator SHALL charge one `work_units` unit for each argument vector,
-candidate and evaluated (candidate, result) pair counted above, in addition
-to the evaluation work already charged by the clauses. The run SHALL own
-one `accounting.work_units` allowance shared by every expansion and every
-clause evaluation, including claim predicates, across all its initial
-states, bindings and statistical tests. Starting another expansion,
-clause, sample or test SHALL NOT replenish that allowance. An individual
-native analyze probability item is one run; a separate item starts a
-separate allowance. The caller's configured accounting bound SHALL remain
-the bound, with the published default of 1,000,000 when omitted
-([FR-255](FR-255-name-the-setting-that-raises-a-reached-limit.md)). Other
-accounting counters retain their existing scope and charge rules.
-
-Before performing a candidate unit or clause work charge that would
-exceed the cumulative allowance, the simulator SHALL stop with the
-existing `EvaluationMeter` limit naming counter `work_units`; settlement
-SHALL name `work_units`, the configured bound and
-`accounting.work_units` under
-[FR-192](FR-192-settle-a-statistical-result-on-the-measured-axis.md) or
-[FR-203](FR-203-bound-an-exact-run-and-settle-its-verdict.md). Candidate
-generation SHALL retain cancellation polling at its charge points. The
-independent local `max_candidates` count above SHALL still reset per
-expansion and stop with `MaxCandidates`, naming
-`expansion.max_candidates`; it SHALL NOT supply a fresh cumulative work
-allowance. If a candidate unit would exceed both bounds, the local
-`MaxCandidates` check SHALL precede its cumulative work charge, so the
-reported bound is deterministic. A cumulative stop SHALL NOT return a
-partial successor set as a completed expansion.
+**Discrete engine counts.** An EN-4 or EN-5 run SHALL count attempted
+argument vectors, trials and clause invocations against the owning engine's
+stage-local search bounds. Each bound counts only the discrete work of its
+stage; it is never derived from kernel charges, shared across unrelated
+stages, or replenished from evaluation activity. A candidate generation
+checks its local `max_candidates` before admitting the candidate and stops
+with the shared search-limit record when that count is reached. Candidate
+generation polls cancellation directly. No partial successor set is a
+completed expansion, and no stopped run returns a verdict.
 
 **Directly solved assignments.** An operation that writes several fields
 has a candidate set that is the product of their domains (two `Int[0, 99]`
@@ -921,13 +898,11 @@ keep every result the enumeration would give:
   rest keep their relative order in the enumeration's order of "Post-states"
   and "Bounds"), with the same transition identities, `StepEffect`s and
   results, and records the same findings and the same `ExpansionStop` as
-  the enumeration, whenever the run reaches no limit. The charges this
-  requirement and FR-851 define, `max_candidates` counts and evaluation
-  meter charges alike, are normative and are counted on the solved or
-  narrowed generation: a skipped candidate charges nothing, and a limit
-  outcome (`MaxCandidates`, or `EvaluationMeter` with its counter) is
-  defined against that charge model, not against unsolved enumeration's
-  work. Exactness covers every result that is not a limit stop. The
+  the enumeration, whenever the run reaches no limit. The discrete counts
+  this requirement and FR-851 define, including `max_candidates`, are counted
+  on solved or narrowed generation: a skipped candidate adds no visit, and a
+  search-limit outcome is defined against those counts, not against unsolved
+  enumeration. Exactness covers every result that is not a limit stop. The
   order of exploration is still FR-101's, by state-key bytes, not the
   candidate order. A run the enumeration completes under `max_candidates`
   completes under it with a solved assignment and returns the same
@@ -1054,7 +1029,7 @@ identity text of operation `op`.
 | FR-120-AC-18 | A state key, transition identity or step effect that would hold a value of a population type refuses `EncodingRefusal` naming the population-typed field, receiver, argument or result: `explore_model` returns `NotSimulated::KeyEncoding`, and `replay` of a trace through it returns `ReplayError::KeyEncoding`, each with `invalid_runtime_input`/`invalid-value`, and neither panics nor records a state for that value. | Test (TC-1195) |
 | FR-120-AC-19 | FSpec TC-196 D10's `B/size` clauses split across two linked source units (FR-480-AC-1), in both link orders and with either clause in either unit, give D10's one-unit results, with equal outcome and charges: `view_clauses` and the expansion read the member's own clauses from both units in ascending clause name. | Test (TC-472) |
 | FR-120-AC-20 | D10's `absent-key` form: with `pre PB1 using V on M::B::size { (lookup<M::A>(M::PX, self) absent undefined) = self }` and `pre PB2 using V on M::B::size { false }` over a closed population `PX` with no runtime members, a call of `size` for `d1` is `undefined` with reason `absent-key` after `dispatch.select` and `PB1`'s charges, with no `function.call`, and `PB2` and `PA` are not evaluated. With the two bodies' names swapped it is `undefined` with reason `precondition-false` after the false clause's and then `PA`'s charges, the lookup clause neither evaluated nor charged. | Test (TC-472) |
-| FR-120-AC-21 | FR-120-AC-6's runs with `CanInc`: under a meter budget whose `work_units` is 0 and every other counter at its default, the `Stopped` outcome's `ExpansionStop` names `EvaluationMeter` with counter `work_units`, the counter whose next charge was denied; with `max_candidates` 2 and `increment` with no clause, it names `MaxCandidates` and carries no counter. | Test (TC-472) |
+| FR-120-AC-21 | FR-120-AC-6's runs with `CanInc`: when the engine's candidate-visit bound is exhausted, `Stopped` carries the search-limit setting and position; with `max_candidates` 2 and `increment` with no clause, it names `expansion.max_candidates`. Cancellation retains its direct cause. | Test (TC-472) |
 | FR-120-AC-22 | Over a model whose object type `Cell` (population `cells`, universe `{k1}`) declares `cfg: Cfg` (record `Cfg { on: Boolean, n: Int[0, 2] }`), `pr: Pr` (tuple `Pr(Boolean, Int[0, 1])`) and `w: Wrap` (record `Wrap { c: Cfg, o: Option<Boolean> }`), with an operation `put()` whose frame is `modifies cfg, pr, w` and no clause, each field's domain is finite and `domains()` lists no unbounded root for them. `cfg` has 6 values, ordered `on` first: (`false`, 0), (`false`, 1), (`false`, 2), (`true`, 0), (`true`, 1), (`true`, 2). `pr` has 4: (`false`, 0), (`false`, 1), (`true`, 0), (`true`, 1). `w` has 6 × 3 = 18 values, `c` first in `Cfg` order, `o` absent, then `false`, then `true`. An application of `put` from a state holding `k1` has 6 × 4 × 18 = 432 candidates, each counted against `max_candidates`. In a separate model, a granted field `oc: Option<Cfg>` has 7 values, and so has `sq: Sequence<Cfg>[0, 1]` (the empty sequence, then the 6 one-element sequences); a two-component record `R1 { c: Cfg, a: Boolean }` has 6 × 2 = 12. | Test (TC-1270) |
 | FR-120-AC-23 | Over an enum `Color` (`red`, `blue`, `green`): an operation parameter `c: Color`, an operation result of type `Color` and a granted field `col: Color` are each a finite domain of 3 values in declaration order, and `domains()` lists no unbounded root for them. A record `Pick { col: Color, on: Boolean }` has 6 values, `col` most significant. A presence-optional field `note?: Boolean` of a record `Note { note?: Boolean, n: Int[0, 1] }` gives 3 × 2 = 6 values, `note` absent first. | Test (TC-1270) |
 | FR-120-AC-24 | Over a model declared `time dense unit ms` (FR-230; a `Clock` field is refused `invalid_timed_model`/`clock-without-dense-time` otherwise), with `ck: Timer` (record `Timer { x: Clock, n: Int[0, 3] }`) `sw: Stopwatch` (record `Stopwatch { x: Clock, y: Clock }`) and `mx: Mix` (record `Mix { t: Timer, b: Boolean }`) on `Cell`, and an operation `retime()` with frame `modifies ck, sw, mx` and postcondition `self.ck = Timer { x: 0 ms, n: 3 }` (FR-230-AC-11): `domains()` lists a root for each of `ck`, `sw` and `mx` and none is unbounded. `Timer`'s domain is the 4 values of `n` ascending, `x` contributing no factor; `Stopwatch` has exactly one value; `mx` has 4 × 2 = 8 values, `t` most significant. A successor of `retime` holds `ck.n` 3 and `x` reset, and `sw` keeps its pre-state clocks. With no postcondition, a candidate keeps each clock at its pre-state value. No candidate ranges over a value of `x`. A granted field of `Sequence<Timer>[0, 1]` or `Sequence<Clock>[0, 1]` is bounded (FR-120-AC-26). | Test (TC-1270) |
@@ -1065,11 +1040,11 @@ identity text of operation `op`.
 | FR-120-AC-29 | Over a model whose object type `Cell` (population `cells`, universe `{k1}`) declares `a: Int[0, 99]` and `b: Int[0, 99]` and whose one operation is `swap()` with frame `modifies a, b` and the clauses `post A { self.a = pre(self.b) }` and `post B { self.b = pre(self.a) }`, from the state with `a` 3 and `b` 5, the expansion has one successor, with `a` 5 and `b` 3. The `max_candidates` budget is one count for a whole expansion, over every operation and object, so each case below has one operation. The charge of an expansion is observed as the smallest `max_candidates` under which it completes: it is 2 here, one argument vector and one candidate, since `swap` declares no result and so charges no pair. The expansion completes with `max_candidates` 2 and stops with `resource_exhausted`/`insufficient-next-charge` naming `MaxCandidates` and no counter with 1. | Test (TC-1418) |
 | FR-120-AC-30 | Over AC-29's `Cell` with one operation `step()` (frame `modifies a, b`) and the one clause `post A { self.a = pre(self.a) + 1 }`, from the state with `a` 3, the application has 100 candidates, one per value of `b`, in ascending `b` candidate order, and 100 successors, each with `a` 4. Its charge is 101: one argument vector and 100 candidates. The same model with the reference clause `post A { (self.a = pre(self.a) + 1) = true }`, a comparison of the conjunction with `true` that is neither an equation nor a bound and so solves no field, so both fields are enumerated, charges 10,001 and has the same 100 successors as a set of state keys, with equal transition identities, equal `StepEffect`s and the same findings. Exploring both forms to depth 3 returns equal `Exploration` values. With `max_candidates` 300 the solved form completes and the enumerated form stops with `MaxCandidates`. The successors are compared as keyed sets, because exploration orders them by state-key bytes (FR-101), in which `b` 10 precedes `b` 2. | Test (TC-1418) |
 | FR-120-AC-31 | Over AC-29's `Cell`, each of these models holds the one operation named and is ineligible, so it charges the 10^4 candidates of its enumeration and stops with `MaxCandidates` at `max_candidates` 1,000: `post A { self.a = self.b }` (reads the post-state); two clauses `post A { self.a = 1 }` and `post B { self.a = 2 }` (the same field); a frame `modifies a, b` and `deletes Cell` with `post A { self.a = pre(self.b) }`; and a clause that names `result` on an operation that declares a result. Separately, in a model whose one operation is `post A { self.a = pre(self.b) + 1 }`, the state with `b` 99 gives an eligible equation whose value 100 equals no value of `a`: the expansion has no successor and no finding, as the enumeration has no successor and no finding, and charges 1, the argument vector. A second clause does not by itself make an application ineligible: a clause is read as its conjuncts, so `post A { self.a = pre(self.b) }` with a second clause `post C { self.b > 0 }` solves `a` and narrows `b` to 1 to 99 by the FR-851 bound `C`, charges 100 (one argument vector and 99 candidates) and completes under `max_candidates` 1,000 with its enumeration's successor set; with `C` written `post C { self.b * 1 > 0 }`, which is no bound, `a` is still solved and `b` enumerated, charging 101. | Test (TC-1418) |
-| FR-120-AC-32 | Over AC-29's `Cell`, in a model where `Cell` also declares the query operation `succ(): Int[0, 100]`, whose body is `self.a + 1` and whose precondition is `self.b != 5`, and whose one other operation has the equation clause `post A { self.a = pre(self.succ()) }`, from the state with `a` 3 and `b` 5, where the dispatched call's precondition is false and so `e` is `Undefined` with reason `precondition-false` (FR-301-AC-2; the `succ` application itself is not enabled and charges its one argument vector in both forms), and in one whose equation evaluation is `Incomplete` under a meter budget whose `work_units` is 0, the application is not solved. Each gives the result of its enumerated reference form (`(self.a = ...) = true`, as in AC-30): the `Undefined` case records `ContractUndetermined` for `A` with the candidate's state key and the same charge, and the `Incomplete` case stops with `resource_exhausted`/`insufficient-next-charge` naming `EvaluationMeter` with counter `work_units`. | Test (TC-1418) |
+| FR-120-AC-32 | Over AC-29's `Cell`, the false precondition remains `Undefined` and the application is not solved. If equation evaluation stops at its own search bound, the enumerated reference form records `ContractUndetermined` at the candidate state and the run returns the search-limit stop with its position. | Test (TC-1418) |
 | FR-120-AC-33 | The `mc/frame_candidates` axis of `fsl-bench`, which QSL-1906 creates and which does not exist before it, builds AC-29's `swap` and AC-30's `step` models, each with its one operation, in a solved form and in the ineligible reference form. Its smallest-size test asserts, for the same state, the charges of AC-29 and AC-30 (2 and 101 solved, 10,001 enumerated for each) and equal successor sets of state keys; it asserts charges, not times. A speed claim rests on the A/B comparison of BENCHMARKING.md, and no stored figure is a threshold. | Test (TC-1418) |
 | FR-120-AC-34 | A `Cell` with a `Float64` field `a` and an operation whose frame is `modifies a` and whose clause is `post F { self.a = e }` has, as the solved candidates of `a`: the one candidate `3ff0000000000000` for `e` `float64(bits: 0x3ff0000000000000)`; the two candidates `0000000000000000` then `8000000000000000` for `e` `float64(bits: 0x8000000000000000)` or `float64(bits: 0x0000000000000000)`; and none for `e` `float64(bits: 0x7ff8000000000000)`, an application with no successor and no finding. Each count equals the enumeration's for the same application, and the enumerated domain of `a` is never generated. A field typed by a record holding a `Float64` member is enumerated. | Test (TC-3006) |
-| FR-120-AC-35 | In one EN-4 or EN-5 model-subject run with local `max_candidates` above each expansion's charge, two expansions that each fit `accounting.work_units = B` alone but whose combined candidate and clause work exceeds B stop at the first unpaid cumulative charge with `EvaluationMeter { counter: work_units }`; starting the second expansion does not reset the allowance. The same holds for two clause evaluations that fit separately but exceed B together, and for an expansion followed by a claim predicate. A separate run starts at zero; other accounting counters retain their existing scopes. | Test |
-| FR-120-AC-36 | For an argument vector, candidate and evaluated result pair, a metered fixture observes exactly one additional cumulative work unit apiece, beyond its existing clause work; an operation with no result adds no pair charge. A local `max_candidates` denial remains `MaxCandidates` even when the same candidate unit would also exceed cumulative work; a cumulative denial with local capacity remaining names `EvaluationMeter { counter: work_units }`. Cancellation during candidate generation returns the existing cancelled stop before another candidate is generated, and no stopped expansion supplies a completed partial successor set. | Test |
+| FR-120-AC-35 | A model-subject run enforces stage-local counts for expansions, clause invocations, samples and tests. Each stage stops at its own bound and a later stage does not inherit or replenish another stage's count. A separate run starts fresh. | Test |
+| FR-120-AC-36 | Argument vectors, candidates, evaluated result pairs and clause invocations each increment their owning stage's discrete count exactly once; an operation with no result adds no result-pair visit. Candidate bounds take precedence when simultaneous with another stage limit. Cancellation is polled directly, and no stopped expansion supplies a completed partial successor set. | Test |
 | FR-120-AC-37 | For package `test/no-initial`, whose successful `NoInitial` model declares only population `cells` of object type `ix://test/no-initial/Cell` with `value: Int[0,1]`, the Cell declaration's model node key is `{package:"test/no-initial",path:["model","object_type","ix://test/no-initial/Cell"],ordinal:0}` by FR-322. A current `universe_snapshot` with `cells` complete and keys `{c1,c2}`, and an empty initial-snapshot list, defines exactly the four complete initial states `((c1,0),(c2,0))`, `((c1,0),(c2,1))`, `((c1,1),(c2,0))` and `((c1,1),(c2,1))`; it creates no other key or population. | Test (TC-3018) |
 | FR-120-AC-38 | In a separate `test/no-initial` refusal fixture whose model declares `cells` of object type `ix://test/no-initial/Cell` followed by `unbounded_cells` of distinct object type `ix://test/no-initial/UnboundedCell`, both with `value: Int[0,1]`, a current snapshot with `cells` complete for `{c1,c2}` and `unbounded_cells` `complete: false` leaves only the latter root as `Population(None)`. Its declaration node id is `{package:"test/no-initial",path:["relation","population","ix://test/no-initial/unbounded_cells"],ordinal:0}` and its `DomainKey::Population` is `{member_type:{package:"test/no-initial",path:["model","object_type","ix://test/no-initial/UnboundedCell"],ordinal:0},ordinal:1}`. `explore_model` and `sample_model` return `NotSimulated::RequiresBound` naming that key before any state is expanded. | Test (TC-3018) |
 | FR-120-AC-39 | Each reader of an operation string that has no checked package (the observed model step of a clause request, the certificate source-transition reader and the native run result's model arm), and the reference codec's transition restore and the temporal counterexample reader over no package, read an `operation` string spelled `true`, `false`, `null`, `1`, `[1]` or `ix://a/b/C/d` as a name, with that string's JCS text as the identity text; each refuses an empty string, the string `""` (quotes included), and a boolean, number, array or object member. Each also refuses a transition that lacks `receiver` or `arguments`, or whose `receiver` is neither `null` nor an object. | Test (TC-471) |

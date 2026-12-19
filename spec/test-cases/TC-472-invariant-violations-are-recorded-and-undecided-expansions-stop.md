@@ -22,17 +22,17 @@ Scope: FR-120-AC-5, FR-120-AC-6, FR-120-AC-7, FR-120-AC-8, FR-120-AC-9, FR-120-A
 
 Integration tests in `fsl-eval/tests/it/` through `ModelSystem::new`,
 `explore_model`, `sample_model` and FR-101's `replay`, with TC-471's package
-and compile path. Unless a step says otherwise, the meter budget is the
-FR-100 default, `max_candidates` is 1,000, FR-101's `Limits` are 100 each,
+and compile path. Unless a step says otherwise, value and storage bounds use
+their finite defaults, `max_candidates` is 1,000, FR-101's `Limits` are 100 each,
 and the sampler is the `filament.simulation.sampler/v1`
 `DefinitionRef`.
 
 1. `increment` with `pre CanInc { self.value < 2 }`, `post Inc` and
    `invariant Small … at current { self.value < 2 }`: explore. Then add
    `reset()` (frame `modifies value`, post `self.value = 0`) and explore.
-2. `increment` and `Small`, no `pre` or `post` clause, meter budget 0:
-   explore. Then add `CanInc`, budget 0 (`work_units` 0, every other counter
-   at its default): explore and read the `ExpansionStop`. Then `increment`
+2. `increment` and `Small`, no `pre` or `post` clause: explore. Then add
+   `CanInc`, set the engine candidate-visit bound to zero: explore and read
+   the `ExpansionStop`. Then `increment`
    with no clause and `max_candidates` 2: explore and read the
    `ExpansionStop`.
 3. `ModelSystem::new` with, in turn: an initial snapshot whose
@@ -77,8 +77,8 @@ Tag the tests `#[trace("TC-472", "FR-120-AC-n")]`.
   `{initialization, start}` and `v1`'s and `v2`'s is `{handler,
   <increment>}`. Second, `Outcome::Stopped` with cause `resource_exhausted`/
   `insufficient-next-charge`, frontier `[<s0's state key>]`, category
-  incomplete, its `ExpansionStop` naming `EvaluationMeter` with counter
-  `work_units`. Third, `Stopped` with the same cause, its `ExpansionStop`
+  incomplete, its `ExpansionStop` naming the configured search-limit setting
+  and position. Third, `Stopped` with the same cause, its `ExpansionStop`
   naming `MaxCandidates` and no counter (FR-120-AC-21).
 - Step 3: `wrong_snapshot`/`wrong-observation`; `wrong_snapshot`/
   `wrong-anchor`; `invalid_runtime_input`/`wrong-value-kind` with field

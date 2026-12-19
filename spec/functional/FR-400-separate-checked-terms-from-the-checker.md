@@ -467,7 +467,7 @@ input into the descriptor; this SHALL NOT mint evidence or change identity.
 An in-process read SHALL project its stored `NodeKind` into this same generic
 enum, and a reader-backed read SHALL project retained typed admitted data
 into it. The evaluator SHALL match this single enum for both reads, with
-unchanged operation execution and charge points.
+unchanged semantic operations and outcomes under caller bounds.
 Every cost-relevant metadata field SHALL survive this projection unchanged,
 including `NodeKind::Attribute.derefed`: a borrowed operation SHALL distinguish
 an explicit dereference from a bare field read with the same result. If the

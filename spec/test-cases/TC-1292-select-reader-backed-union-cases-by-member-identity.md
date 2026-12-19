@@ -34,4 +34,4 @@ evaluates only the arm for that exact member and binds only its payload; same
 spelling or shape in the other Union never selects the arm. Nullary members
 carry no payload. A value of the second declaration is refused as the wrong
 value kind before evaluation. The reader-backed and in-process runs return the
-same value, outcome and ordered charge log.
+same value and semantic outcome.

@@ -193,6 +193,11 @@ FR-298) and takes FR-285's exit code.
   `--provider-limit` before any stage runs and before any plugin starts,
   and pass the resolved limits with the started providers as
   `ProviderOptions.provider_limits`. FSL's entries parse no option. Analyze
+  and run routes SHALL also inherit a finite monotonic execution deadline
+  from intake through publication, as FR-620 requires. External replay,
+  independent checking and third-party packages cannot disable it; only an
+  explicitly trusted local run may opt out of its default deadline. A caller
+  may shorten, but not remove, the inherited deadline on all other routes.
   writes the limits into every `ProviderRequest` it builds (FR-635), and
   `ProcessProvider` enforces the transport limits of the request it carries. An argument with no `=`, an unknown name, a
   name given twice, or a value that is empty, zero, signed, has a leading
@@ -206,7 +211,7 @@ FR-298) and takes FR-285's exit code.
 | ID | Criteria | Verification |
 | --- | --- | --- |
 | FR-287-AC-1 | `cargo metadata --no-deps --format-version 1` in the FSL repository lists a `bin` target only in the developer-tool packages (`xtask`, the packages whose manifest directory is under `tools/`, `fsl-string-edge` and `fsl-bench`); the root package `filament-spec-language` has no `bin` target and no `default_run`; and no workspace member outside those packages lists one of them as a normal or build dependency. | Test (TC-771) |
-| FR-287-AC-2 | `command` called in process with FR-027's compile request over `tests/fixtures/spine-compile.native` returns a typed success outcome whose FR-285 exit code is 0, and with FR-100-AC-6's `call.accounting` `{"work_units": 0}` run request a typed incomplete outcome whose exit code is 22; neither call writes a byte to stdout or stderr. | Test (TC-771) |
+| FR-287-AC-2 | `command` called in process with FR-027's compile request over `tests/fixtures/spine-compile.native` returns a typed success outcome whose FR-285 exit code is 0, and with FR-100-AC-6's value-limited run request a typed stopped outcome whose exit code is 22; neither call writes a byte to stdout or stderr. | Test (TC-771) |
 | FR-287-AC-3 | `quire run` and `quire compile` with a missing request-file operand, and with an extra operand, exit 20 and write the selected verb's usage to stderr before any file is read: a request path that does not exist is never opened, and no stdout byte is written. `quire parse` and `quire format` with the two labels and no file, and with one extra operand, exit 20 the same way. A `parse` or `format` call with a blank label and a missing file exits 20 with `invalid_source_identity`, cause `blank-label`, the blank label's name in `label`, not a file error. | Test (TC-1262) |
 | FR-287-AC-4 | `--request-bytes` and `--dependent-bytes` set `command`'s `request_bytes` and `dependent_bytes` settings for `quire run` (defaults 1 MiB and 8 MiB per FR-026), have no ceiling, and a reached run limit settles `incomplete` with `resource_exhausted` (FR-026 Outputs), naming the limit, its configured value and the option that raises it. A run request one byte over each setting settles `incomplete`, exit 22, naming it, and the same request with the option set to its size runs. `quire compile` takes the same two options with the same defaults, and its over-limit outcome names the setting, its maximum and the option (FR-869). | Test (TC-1262) |
 | FR-287-AC-5 | An invalid invocation of `parse`, `format`, `run` or `compile` (an unknown option, a missing or extra operand, a malformed option value) exits 20 with no panic, and the same verb run over a valid invocation after it runs normally. | Test (TC-1262) |
