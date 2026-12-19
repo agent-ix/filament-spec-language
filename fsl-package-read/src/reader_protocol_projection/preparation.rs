@@ -20,20 +20,7 @@ pub(super) mod node_map;
 pub(super) mod protocol_rows;
 #[doc(hidden)]
 pub mod rational;
-pub(super) mod text;
-
-#[cfg(test)]
-#[path = "preparation/text_support.rs"]
-mod text_support;
 pub(super) mod unit_copy;
-
-/// The original reserved-decimal parser's complete digit/limb work bound.
-#[implements("FR-226-AC-13", "FR-940-AC-67", "FR-940-AC-77")]
-pub(crate) fn integer_parse_work(length: usize) -> Option<usize> {
-    let digits = length as u128;
-    let limbs = digits.checked_mul(10)?.div_ceil(3).div_ceil(32).max(1);
-    usize::try_from(digits.checked_mul(limbs)?).ok()
-}
 
 use crate::wire_id::WireGraphPreparationError;
 use caller::AdmissionStopped;

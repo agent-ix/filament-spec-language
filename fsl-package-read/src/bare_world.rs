@@ -42,6 +42,8 @@ pub enum BareStateObjectFailure {
     Admission(fsl_semantics::model::observation::AdmissionFailure),
     /// S3 could not assemble the declarations.
     Assembly(fsl_semantics::source::AssemblyRefusal),
+    /// The caller's bounds, cancellation or storage owner stopped the read.
+    Stopped(filament_exact::Stop),
 }
 
 impl From<fsl_semantics::check::StateObjectTypesFailure> for BareStateObjectFailure {
@@ -53,6 +55,7 @@ impl From<fsl_semantics::check::StateObjectTypesFailure> for BareStateObjectFail
             fsl_semantics::check::StateObjectTypesFailure::Assembly(failure) => {
                 Self::Assembly(failure)
             }
+            fsl_semantics::check::StateObjectTypesFailure::Stopped(stop) => Self::Stopped(stop),
         }
     }
 }
@@ -87,7 +90,9 @@ impl BareWorld {
     pub(crate) fn with_model_object(
         mut self,
         declaration: filament_semantic_value::declaration::ObjectTypeDeclaration,
-    ) -> Result<Self, ()> {
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, BareSelectionFailure> {
         let key = declaration.key();
         let mut objects: Vec<_> = self
             .types
@@ -97,8 +102,7 @@ impl BareWorld {
             .collect();
         objects.push(declaration);
         self.types = std::sync::Arc::new(
-            admit_world_types(self.types.composites().cloned().collect(), objects, None)
-                .map_err(|_| ())?
+            admit_world_types(self.types.composites().cloned().collect(), objects, bounds, storage)?
                 .with_units(self.types.units().clone()),
         );
         Ok(self)
@@ -113,24 +117,16 @@ impl BareWorld {
         model: &mut fsl_semantics::model::state::StateModel,
         sources: &[fsl_semantics::source::ModelTimeSource],
         units: &BTreeMap<String, filament_exact::UnitId>,
-        cancel: &filament_exact::Cancel,
-        budget: Option<&mut filament_contract_model::NativeJoinBudget>,
+        budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<(), BareStateObjectFailure> {
-        let declarations =
-            fsl_semantics::check::StateModelAssembly::dense_data_declaration_count(model, sources)?;
-        if let Some(budget) = budget {
-            if declarations > 0 {
-                let charged = crate::native_row::start(budget, "dense-model-data-environment")
-                    .and_then(|locus| crate::native_row::work(budget, locus, declarations as u128));
-                if let Err(error) = charged {
-                    return Err(BareStateObjectFailure::Native(
-                        fsl_package_base::NativeJoinFailure::Rows(error).with_budget(budget),
-                    ));
-                }
-            }
-        }
-        self.types =
-            std::sync::Arc::new(model.read_dense_data_types(sources, units, cancel)?.clone());
+        use filament_contract_model::CheckedTraversalBudget;
+        let (bounds, storage) = (budget.bounds(), budget.storage());
+        let types = model.read_dense_data_types(sources, units, bounds, storage)?;
+        self.types = std::sync::Arc::new(
+            types
+                .checked_copy(bounds, storage)
+                .map_err(BareStateObjectFailure::Stopped)?,
+        );
         Ok(())
     }
 
@@ -139,45 +135,33 @@ impl BareWorld {
     /// Contract IR's selected projection declares object types only, so
     /// without this a snapshot naming a lifecycle or process has no checked
     /// attributes. The model's retained owners pay for the declarations from
-    /// their original allowance, `cancel` stops the read, and with a caller
-    /// `budget` each declaration is also charged to that cumulative native
-    /// ledger before it is admitted, as the world's own type environment is
+    /// their original allowance, and the caller's `budget` lends the bounds,
+    /// cancellation handle and storage owner the read and its copy run under
     /// (FR-1044-AC-16).
     /// On success, also returns the S3 operation table for the same model
     /// selections and units.
     ///
     /// # Errors
     ///
-    /// [`BareStateObjectFailure::Native`] when the ledger denies the charge;
-    /// otherwise the model's own admission or assembly refusal.
+    /// [`BareStateObjectFailure::Stopped`] when the caller's bounds stop the
+    /// read; otherwise the model's own admission or assembly refusal.
     #[implements("FR-940-AC-66", "FR-940-AC-67", "FR-940-AC-77", "FR-1044-AC-16")]
     pub fn read_state_object_types(
         &mut self,
         model: &mut fsl_semantics::model::state::StateModel,
         units: &BTreeMap<String, filament_exact::UnitId>,
-        cancel: &filament_exact::Cancel,
-        budget: Option<&mut filament_contract_model::NativeJoinBudget>,
+        budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<filament_checked::model::operation::OperationTable, BareStateObjectFailure> {
-        if let Some(budget) = budget {
-            let declarations = model.state_object_declaration_count();
-            if declarations > 0 {
-                let charged = crate::native_row::start(budget, "state-object-type-environment")
-                    .and_then(|locus| crate::native_row::work(budget, locus, declarations as u128));
-                if let Err(error) = charged {
-                    return Err(BareStateObjectFailure::Native(
-                        fsl_package_base::NativeJoinFailure::Rows(error).with_budget(budget),
-                    ));
-                }
-            }
-        }
+        use filament_contract_model::CheckedTraversalBudget;
+        let (bounds, storage) = (budget.bounds(), budget.storage());
+        let types = model.read_state_object_types(units, bounds, storage)?;
         self.types = std::sync::Arc::new(
-            model
-                .read_state_object_types(units, cancel)
-                .map_err(BareStateObjectFailure::from)?
-                .clone(),
+            types
+                .checked_copy(bounds, storage)
+                .map_err(BareStateObjectFailure::Stopped)?,
         );
         model
-            .operation_table(units)
+            .operation_table(units, bounds, storage)
             .map_err(BareStateObjectFailure::Assembly)
     }
 
@@ -274,62 +258,32 @@ fn fault(invariant: &'static str) -> BareSelectionFailure {
 fn admit_world_types(
     composites: Vec<CompositeDeclaration>,
     objects: impl IntoIterator<Item = filament_semantic_value::declaration::ObjectTypeDeclaration>,
-    mut budget: Option<&mut filament_contract_model::NativeJoinBudget>,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<TypeEnvironment, BareSelectionFailure> {
-    use crate::native_row as charge;
-    use filament_semantic_value::declaration::AdmissionWorkError;
+    use filament_semantic_value::declaration::EnvironmentError;
 
-    let environment = |_| fault("bare-composites-are-a-closed-environment");
-    let native = |error, budget: &filament_contract_model::NativeJoinBudget| {
-        BareSelectionFailure::NativeJoin(
-            fsl_package_base::NativeJoinFailure::Rows(error).with_budget(budget),
-        )
-    };
     fsl_semantics::check::admit_with_original_union_keys(
         composites,
-        None,
-        &mut budget,
-        |budget, declaration, members| {
-            let Some(budget) = budget.as_deref_mut() else { return Ok(()) };
-            let mut fund = || {
-                let locus = charge::start(budget, "bare-world-original-union-key")?;
-                charge::items(budget, locus, 1)?;
-                charge::items(budget, locus, members.len())?;
-                charge::items(budget, locus, members.len())?;
-                charge::text(budget, locus, declaration.name())?;
-                for member in members {
-                    charge::work(budget, locus, 1)?;
-                    charge::text(budget, locus, member.identifier())?;
-                    if let Some(binding) = member.member() {
-                        charge::text(budget, locus, binding.identifier())?;
-                        charge::text(budget, locus, binding.variant().case())?;
-                    }
-                    charge::items(budget, locus, member.positions().len())?;
-                    for payload in member.positions() {
-                        charge::value_type(budget, locus, payload)?;
-                    }
-                }
-                Ok(())
-            };
-            fund().map_err(|error| native(error, budget))
+        bounds,
+        storage,
+        |composites| {
+            TypeEnvironment::bounded(
+                composites,
+                objects,
+                TypeEnvironmentLimits::default(),
+                bounds,
+                storage,
+            )
         },
-        |budget, composites| {
-            let Some(budget) = budget.as_deref_mut() else {
-                return TypeEnvironment::new(composites, objects).map_err(environment);
-            };
-            TypeEnvironment::bounded_with_work(
-                composites, objects, TypeEnvironmentLimits::default(), |units| {
-                    let locus = charge::start(budget, "bare-world-type-environment")?;
-                    charge::work(budget, locus, units as u128)
-                },
-            ).map_err(|failure| match failure {
-                AdmissionWorkError::Caller(error) => native(error, budget),
-                AdmissionWorkError::Environment(error) => environment(error),
-            })
-        },
-    ).map_err(|failure| match failure {
-        AdmissionWorkError::Caller(failure) => failure,
-        AdmissionWorkError::Environment(failure) => environment(failure),
+    )
+    .map_err(|failure: EnvironmentError| match failure {
+        EnvironmentError::Stopped(stop) => BareSelectionFailure::NativeJoin(
+            fsl_package_base::NativeJoinFailure::Rows(crate::row_ledger::stopped(
+                "bare-world-type-environment",
+            )(stop)),
+        ),
+        EnvironmentError::Failure(_) => fault("bare-composites-are-a-closed-environment"),
     })
 }
 
@@ -454,8 +408,12 @@ impl BarePackage<'_> {
     /// identity witness; a fault when the projected composites are not a closed
     /// environment.
     #[ix_trace_rs::string_edge]
-    pub fn world(&self) -> Result<BareWorld, BareSelectionFailure> {
-        self.world_of(false, true, None)
+    pub fn world(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<BareWorld, BareSelectionFailure> {
+        self.world_of(false, true, bounds, storage)
     }
 
     /// Construct the same package world while charging every actual native
@@ -467,7 +425,8 @@ impl BarePackage<'_> {
         &self,
         budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<BareWorld, BareSelectionFailure> {
-        self.world_of(false, true, Some(budget))
+        use filament_contract_model::CheckedTraversalBudget;
+        self.world_of(false, true, budget.bounds(), budget.storage())
     }
 
     /// [`Self::world`] with the object types of the package's source-object
@@ -479,8 +438,12 @@ impl BarePackage<'_> {
     /// As [`Self::world`]; a fault when the source-object rows do not declare
     /// a closed set of types.
     #[ix_trace_rs::string_edge]
-    pub fn world_with_source_objects(&self) -> Result<BareWorld, BareSelectionFailure> {
-        self.world_of(true, true, None)
+    pub fn world_with_source_objects(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<BareWorld, BareSelectionFailure> {
+        self.world_of(true, true, bounds, storage)
     }
 
     /// [`Self::world_with_native_budget`] with the package's source-object
@@ -491,7 +454,8 @@ impl BarePackage<'_> {
         &self,
         budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<BareWorld, BareSelectionFailure> {
-        self.world_of(true, true, Some(budget))
+        use filament_contract_model::CheckedTraversalBudget;
+        self.world_of(true, true, budget.bounds(), budget.storage())
     }
 
     #[implements("FR-531-AC-62", "FR-106-AC-72")]
@@ -504,7 +468,8 @@ impl BarePackage<'_> {
         &self,
         source_objects: bool,
         include_units: bool,
-        mut budget: Option<&mut filament_contract_model::NativeJoinBudget>,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<BareWorld, BareSelectionFailure> {
         let package = self.package();
         let (_supply, identities) = self.witness()?;
@@ -755,7 +720,7 @@ impl BarePackage<'_> {
             filament_semantic_value::quantity::UnitTable::default()
         };
         for dependency in self.dependency_views() {
-            let world = dependency.world_of(source_objects, false, budget.as_deref_mut())?;
+            let world = dependency.world_of(source_objects, false, bounds, storage)?;
             for declaration in world.types.composites() {
                 if composites
                     .get(&declaration.key())
@@ -780,7 +745,7 @@ impl BarePackage<'_> {
             }
         }
         let types = admit_world_types(
-            composites.into_values().collect(), objects.into_values(), budget,
+            composites.into_values().collect(), objects.into_values(), bounds, storage,
         )?
         .with_units(units);
         let ieee = fsl_semantics::value::DefinitionRole::IeeeProfile.identity();
@@ -800,8 +765,7 @@ impl BarePackage<'_> {
         };
         match &self.call_model {
             Some(call) => world
-                .with_model_object(call.clone())
-                .map_err(|_| fault("bare-composites-are-a-closed-environment")),
+                .with_model_object(call.clone(), bounds, storage),
             None => Ok(world),
         }
     }
