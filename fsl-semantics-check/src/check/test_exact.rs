@@ -1,17 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Shared test fixtures: one roomy execution context per test thread, and the
-//! bounded constructors tests build kernel values through.
+//! kernel values tests build under it through the kernel's public bounded
+//! constructors. Append-only; add a helper here only when no module already
+//! has it.
+
+use filament_exact::{
+    Bounds, CarriedQuantityType, CollectionType, Identifier, Integer, MapType, NodeKey,
+    PathSegment, Rational, Stop, StorageBox, StorageBudget, ValueType,
+};
 
 use crate::check::exact_ops::Exact;
 use crate::check::stage_exec::StageExec;
-use filament_exact::{
-    Bounds, CarriedQuantityType, CollectionType, Identifier, Integer, MapType, NodeKey,
-    PathSegment, Rational, StorageBox, StorageBudget, ValueType,
-};
 
 thread_local! {
-    /// One roomy execution context per test thread, which the fixtures below
-    /// borrow for every bounded construction.
     static EXEC: &'static StageExec = Box::leak(Box::new(StageExec::roomy()));
 }
 
@@ -36,6 +37,19 @@ pub(crate) fn storage() -> &'static StorageBudget {
     exec().storage()
 }
 
+/// The identifier `name`, admitted under the roomy context.
+pub(crate) fn identifier(name: &str) -> Identifier {
+    Identifier::construct(name.to_owned(), bounds(), storage()).expect("an admissible fixture identifier")
+}
+
+/// The node key `(package, path, ordinal)`, admitted under the roomy context.
+pub(crate) fn node_key_of(
+    package: &str,
+    path: Vec<PathSegment>,
+    ordinal: u64,
+) -> Result<NodeKey, Stop> {
+    NodeKey::construct(package.to_owned(), path, ordinal, bounds(), storage())
+}
 /// The collection type `collection`, formed under the roomy context.
 pub(crate) fn collection_of(collection: CollectionType) -> ValueType {
     ValueType::collection(collection, bounds(), storage()).expect("within the fixture limits")
@@ -54,20 +68,6 @@ pub(crate) fn map_of(map: MapType) -> ValueType {
 /// The carried quantity type `quantity`, formed under the roomy context.
 pub(crate) fn carried_quantity_of(quantity: CarriedQuantityType) -> ValueType {
     ValueType::carried_quantity(quantity, bounds(), storage()).expect("within the fixture limits")
-}
-
-/// The node key `(package, path, ordinal)`, admitted under the roomy context.
-pub(crate) fn node_key(
-    package: &str,
-    path: Vec<PathSegment>,
-    ordinal: u64,
-) -> Result<NodeKey, filament_exact::Stop> {
-    NodeKey::construct(package.to_owned(), path, ordinal, bounds(), storage())
-}
-
-/// The identifier `text`, admitted under the roomy context.
-pub(crate) fn identifier(text: &str) -> Identifier {
-    Identifier::construct(text.to_owned(), bounds(), storage()).expect("a fixture identifier")
 }
 
 /// A copy of `value_type` under the roomy context.
