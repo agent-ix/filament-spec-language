@@ -508,13 +508,14 @@ impl<'a> MonitorSession<'a> {
     /// A refusal for an unknown clause, a clause whose subject does not fit
     /// the others, a kind its profile does not read (FR-645
     /// `trace-kind-mismatch`), or a missing binding or selection.
-    #[implements("FR-643-AC-10")]
+    #[implements("FR-643-AC-10", "FR-643-AC-15")]
     pub fn open(
         package: &'a CheckedPackage,
         request: MonitorOpen<'a>,
         limits: &MonitorLimits,
         cancel: &Cancel,
     ) -> Result<Self, Failure> {
+        cancelled(cancel)?;
         if request.clauses.is_empty() {
             return Err(observation("clauses", "invalid-value"));
         }
@@ -526,6 +527,7 @@ impl<'a> MonitorSession<'a> {
         }
         let mut samples = None;
         for clause in &request.clauses {
+            cancelled(cancel)?;
             let Some(node) = Self::node_in(package, &clause.name) else {
                 return Err(StageFailure::Refused(MonitorRefusal::UnknownClause {
                     name: clause.name.clone(),
@@ -586,7 +588,8 @@ impl<'a> MonitorSession<'a> {
             calls: 0,
         };
         session.check_kind()?;
-        session.slots = session.fresh_slots()?;
+        session.slots = session.fresh_slots(cancel)?;
+        cancelled(cancel)?;
         Ok(session)
     }
 
@@ -743,11 +746,12 @@ impl<'a> MonitorSession<'a> {
         }
     }
 
-    fn fresh_slots(&self) -> Result<Vec<Slot<'a>>, Failure> {
+    fn fresh_slots(&self, cancel: &Cancel) -> Result<Vec<Slot<'a>>, Failure> {
         self.request
             .clauses
             .iter()
             .map(|clause| {
+                cancelled(cancel)?;
                 let node = self.node(&clause.name)?;
                 let state = ClauseState::open(self.package, node, &self.clause_open(clause))
                     .map_err(clause_failure)?;
@@ -898,11 +902,21 @@ impl<'a> MonitorSession<'a> {
     /// # Errors
     ///
     /// A refusal of the observation (order, form, admission) or of a clause.
-    #[implements("FR-643-AC-10", "FR-643-AC-4")]
+    #[implements("FR-643-AC-10", "FR-643-AC-4", "FR-643-AC-15")]
     pub fn step(
         &mut self,
         observation: MonitorObservation<'_>,
         cancel: &Cancel,
+    ) -> Result<MonitorStep, Failure> {
+        self.step_with_checkpoint(observation, cancel, &|| {})
+    }
+
+    /// Take an observation, sampling the caller's clock before committing it.
+    pub fn step_with_checkpoint(
+        &mut self,
+        observation: MonitorObservation<'_>,
+        cancel: &Cancel,
+        checkpoint: &dyn Fn(),
     ) -> Result<MonitorStep, Failure> {
         cancelled(cancel)?;
         let timed_stamp = self.timed_stamp(observation.stamp.as_ref())?;
@@ -921,6 +935,7 @@ impl<'a> MonitorSession<'a> {
             false,
             Some(&position),
             cancel,
+            checkpoint,
             |state, cancel| match timed_stamp {
                 Some(stamp) => state.advance_timed(position.clone(), stamp, cancel),
                 None => state.advance(position.clone(), cancel),
@@ -944,11 +959,21 @@ impl<'a> MonitorSession<'a> {
     /// # Errors
     ///
     /// A non-timed kind, a regressing boundary, or a cancelled call.
-    #[implements("FR-643-AC-10", "FR-643-AC-4")]
+    #[implements("FR-643-AC-10", "FR-643-AC-4", "FR-643-AC-15")]
     pub fn assert_through(
         &mut self,
         through: ExactRational,
         cancel: &Cancel,
+    ) -> Result<MonitorStep, Failure> {
+        self.assert_through_with_checkpoint(through, cancel, &|| {})
+    }
+
+    /// Assert a timed boundary, sampling the caller's clock before commit.
+    pub fn assert_through_with_checkpoint(
+        &mut self,
+        through: ExactRational,
+        cancel: &Cancel,
+        checkpoint: &dyn Fn(),
     ) -> Result<MonitorStep, Failure> {
         cancelled(cancel)?;
         if self.request.kind != MonitorTraceKind::Timed {
@@ -988,9 +1013,15 @@ impl<'a> MonitorSession<'a> {
         }
         let previous = self.through;
         self.through = Some(through);
-        match self.advance(self.seen, None, false, None, cancel, |state, cancel| {
-            state.assert_through(through, cancel)
-        }) {
+        match self.advance(
+            self.seen,
+            None,
+            false,
+            None,
+            cancel,
+            checkpoint,
+            |state, cancel| state.assert_through(through, cancel),
+        ) {
             Ok((priors, ledger)) => self.commit(priors, ledger),
             Err(failure) => {
                 self.through = previous;
@@ -1005,10 +1036,21 @@ impl<'a> MonitorSession<'a> {
     ///
     /// A refusal for a kind that carries no progress, or the contradiction
     /// FR-502 finds; the session is unchanged.
+    #[implements("FR-643-AC-15")]
     pub fn assert_progress(
         &mut self,
         progress: ProgressAssertion,
         cancel: &Cancel,
+    ) -> Result<MonitorStep, Failure> {
+        self.assert_progress_with_checkpoint(progress, cancel, &|| {})
+    }
+
+    /// Assert progress, sampling the caller's clock before commit.
+    pub fn assert_progress_with_checkpoint(
+        &mut self,
+        progress: ProgressAssertion,
+        cancel: &Cancel,
+        checkpoint: &dyn Fn(),
     ) -> Result<MonitorStep, Failure> {
         cancelled(cancel)?;
         if !self.request.kind.carries_progress() {
@@ -1025,6 +1067,7 @@ impl<'a> MonitorSession<'a> {
             true,
             None,
             cancel,
+            checkpoint,
             |state, cancel| state.assert_progress(&progress, cancel),
         )?;
         self.assertion = Some(progress);
@@ -1043,6 +1086,7 @@ impl<'a> MonitorSession<'a> {
         retain_ledger: bool,
         position: Option<&AdmittedPosition<'_>>,
         cancel: &Cancel,
+        checkpoint: &dyn Fn(),
         call: F,
     ) -> Result<(Vec<Prior<'a>>, Option<ProgressLedger>), Failure>
     where
@@ -1050,14 +1094,20 @@ impl<'a> MonitorSession<'a> {
     {
         let mut priors = Vec::with_capacity(self.slots.len());
         let mut ledger = self.ledger.clone();
-        match self.advance_slots(
-            (seen, assertion, retain_ledger),
-            cancel,
-            &call,
-            position,
-            &mut priors,
-            &mut ledger,
-        ) {
+        let advanced = self
+            .advance_slots(
+                (seen, assertion, retain_ledger),
+                cancel,
+                &call,
+                position,
+                &mut priors,
+                &mut ledger,
+            )
+            .and_then(|_| {
+                checkpoint();
+                cancelled(cancel)
+            });
+        match advanced {
             Ok(()) => Ok((priors, ledger)),
             Err(failure) => {
                 self.rollback(priors);
@@ -1461,6 +1511,7 @@ impl<'a> MonitorSession<'a> {
     /// # Errors
     ///
     /// A cancelled call.
+    #[implements("FR-643-AC-15")]
     pub fn finish(self, cancel: &Cancel) -> Result<crate::monitor::MonitorOutcome, Failure> {
         let (settlements, ledger) = self.prepare_finish(cancel)?;
         Ok(crate::monitor::MonitorOutcome {
@@ -1473,10 +1524,25 @@ impl<'a> MonitorSession<'a> {
     /// Finish a streaming route or report its previously admitted prefix if
     /// the finish window is cancelled. Preserve the original slot records
     /// until the finish publication decision is made.
-    #[implements("FR-644-AC-37")]
+    #[implements("FR-644-AC-37", "FR-643-AC-15")]
     pub fn finish_or_cancelled(
         self,
         cancel: &Cancel,
+    ) -> Result<
+        (
+            crate::monitor::MonitorOutcome,
+            Option<filament_exact::CancelCause>,
+        ),
+        Failure,
+    > {
+        self.finish_or_cancelled_with_checkpoint(cancel, &|| {})
+    }
+
+    /// Sample the caller's clock before publishing the terminal monitor result.
+    pub fn finish_or_cancelled_with_checkpoint(
+        self,
+        cancel: &Cancel,
+        checkpoint: &dyn Fn(),
     ) -> Result<
         (
             crate::monitor::MonitorOutcome,
@@ -1491,6 +1557,10 @@ impl<'a> MonitorSession<'a> {
             }
             Err(failure) => return Err(failure),
         };
+        checkpoint();
+        if let Some(cause) = cancel.cause() {
+            return self.cancelled(cause).map(|result| (result, Some(cause)));
+        }
         Ok((
             crate::monitor::MonitorOutcome {
                 records: self.slots.into_iter().map(|slot| slot.record).collect(),
@@ -1721,7 +1791,7 @@ impl<'a> MonitorSession<'a> {
     /// `filament.monitor-state/1`, or whose package, clause selections, kind
     /// or binding differ from `package` and `request`.
     #[ix_trace_rs::string_edge]
-    #[implements("FR-643-AC-4")]
+    #[implements("FR-643-AC-4", "FR-643-AC-15")]
     pub fn resume(
         package: &'a CheckedPackage,
         state: &MonitorState,
@@ -1731,6 +1801,7 @@ impl<'a> MonitorSession<'a> {
     ) -> Result<Self, Failure> {
         let mut session = Self::open(package, request, limits, cancel)?;
         let document: Json = serde_json::from_slice(&state.0).map_err(|_| state_mismatch())?;
+        cancelled(cancel)?;
         let object = document.as_object().ok_or_else(state_mismatch)?;
         const MEMBERS: [&str; 12] = [
             "format",
@@ -1802,6 +1873,7 @@ impl<'a> MonitorSession<'a> {
             return Err(state_mismatch());
         }
         for (index, saved) in clauses.iter().enumerate() {
+            cancelled(cancel)?;
             let clause = session.request.clauses[index].clone();
             let node = session.node(&clause.name)?;
             let open = session.clause_open(&clause);
@@ -1957,6 +2029,7 @@ impl<'a> MonitorSession<'a> {
                     .map_err(clause_failure)?;
             }
         }
+        cancelled(cancel)?;
         Ok(session)
     }
 }

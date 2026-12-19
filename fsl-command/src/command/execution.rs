@@ -9,7 +9,9 @@ use fsl_replay::ExecutionBackendChoice;
 use ix_trace_rs::implements;
 
 use super::analyze::deadline::{self, RouteDeadline};
-use super::{request_shape, IntakeLimitKind, Result, RunCause, RunError, RunLimits};
+use super::{
+    request_shape, IntakeLimitKind, RequestOverrides, Result, RunCause, RunError, RunLimits,
+};
 
 struct AdmittedInput {
     path: PathBuf,
@@ -106,6 +108,19 @@ pub fn preflight_execution<'a>(
     limits: RunLimits,
     cancel: &'a Cancel,
 ) -> std::result::Result<LinkedExecution<'a>, Box<RunError>> {
+    preflight_execution_with_overrides(backend, path, limits, &RequestOverrides::default(), cancel)
+}
+
+/// Select a linked backend with the operation's configured finite default.
+/// Use the same overrides for the subsequent run so preflight inherits the
+/// caller's selected deadline before it admits inputs or starts providers.
+pub fn preflight_execution_with_overrides<'a>(
+    backend: ExecutionBackendChoice,
+    path: &Path,
+    limits: RunLimits,
+    overrides: &RequestOverrides<'_>,
+    cancel: &'a Cancel,
+) -> std::result::Result<LinkedExecution<'a>, Box<RunError>> {
     let mut linked = LinkedExecution {
         backend,
         implementations: SuppliedBackends {
@@ -115,9 +130,11 @@ pub fn preflight_execution<'a>(
         input: None,
         deadline: RouteDeadline::start(
             cancel,
-            Duration::from_millis(limits.deadline_ms(deadline::DEFAULT_DEADLINE_MS)),
+            Duration::from_millis(limits.deadline_ms(overrides.deadline_ms())),
         ),
     };
+    linked.deadline.poll();
+    super::poll_input_cancel(cancel, path).map_err(before_admission)?;
     linked
         .execution()
         .check_supply()
@@ -142,6 +159,7 @@ pub fn preflight_execution<'a>(
             bytes,
         });
     }
+    linked.deadline.poll();
     super::poll_input_cancel(cancel, path).map_err(before_admission)?;
     Ok(linked)
 }

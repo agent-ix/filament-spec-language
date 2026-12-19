@@ -3001,7 +3001,9 @@ pub enum ExportSelection {
     Evidence,
 }
 
-pub use execution::{preflight_execution, LinkedExecution, RunExecution};
+pub use execution::{
+    preflight_execution, preflight_execution_with_overrides, LinkedExecution, RunExecution,
+};
 
 /// One `native-run/1` job: the request file, what the caller supplies beside
 /// it, and how its requirement items are settled (FR-961).
@@ -3220,6 +3222,8 @@ fn run_with_deadline(
         fsl_replay::Operation::Execute
     };
     let unlocated = |cause| RunError::unlocated(entry, cause);
+    deadline.poll();
+    poll_input_cancel(cancel, path).map_err(unlocated)?;
     if trusted_unbounded && export.is_some() {
         return Err(unlocated(RunCause::ClauseRequest {
             member: "deadline_ms".to_owned(),
@@ -3240,7 +3244,15 @@ fn run_with_deadline(
             |directory, bytes| {
                 deadline.shorten(analyze::deadline::request_milliseconds(bytes)?);
                 poll_input_cancel(cancel, path)?;
-                export::run_selected_bytes(directory, bytes, selection, limits, overrides, cancel)
+                export::run_selected_bytes(
+                    directory,
+                    bytes,
+                    selection,
+                    limits,
+                    overrides,
+                    cancel,
+                    &|| deadline.poll(),
+                )
             },
         );
     }
@@ -3364,6 +3376,7 @@ fn run_configured(
                     limits.dependent_bytes,
                     &caller,
                     cancel,
+                    deadline,
                 )
             } else {
                 // FR-1045 closes the relationship selection. Check duplicate
@@ -3379,7 +3392,9 @@ fn run_configured(
                     });
                 }
                 if let Some(result) =
-                    export::run_bytes(directory, bytes, limits, overrides, cancel)?
+                    export::run_bytes(directory, bytes, limits, overrides, cancel, &|| {
+                        deadline.poll()
+                    })?
                 {
                     return Ok(result);
                 }
@@ -6134,7 +6149,6 @@ impl RequestOverrides<'_> {
             .and_then(|limits| limits.get(&fsl_foundation::Setting::EvaluationDeadlineMs))
             .copied()
             .unwrap_or(analyze::deadline::DEFAULT_DEADLINE_MS)
-            .min(analyze::deadline::DEFAULT_DEADLINE_MS)
     }
     /// The published stage limits with each stage setting the caller names.
     fn spine_limits(&self) -> fsl_replay::spine::SpineLimits {

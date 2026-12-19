@@ -37,6 +37,10 @@ mod tests {
     #[trace("FR-276-AC-7")]
     fn a_replay_deadline_before_admission_is_not_a_verdict() {
         let cancel = Cancel::new();
+        let deadline = super::super::analyze::deadline::RouteDeadline::start(
+            &cancel,
+            std::time::Duration::from_secs(60),
+        );
         cancel.cancel(CancelCause::Deadline);
         let failure = run_bytes(
             Path::new("."),
@@ -45,6 +49,7 @@ mod tests {
             1024,
             &CommandLimits::replay(),
             &cancel,
+            &deadline,
         );
         assert!(
             matches!(failure, Err(RunCause::Replay(failure)) if matches!(failure.refusal, fsl_replay::ReplayRefusal::Cancelled(CancelCause::Deadline)))
@@ -183,6 +188,7 @@ pub fn replay_with_limits_and_cancel(
                         limits.dependent_bytes,
                         caller,
                         cancel,
+                        deadline,
                     )
                 },
             )
@@ -219,13 +225,17 @@ pub(super) fn run_bytes(
     dependent_bytes: usize,
     caller: &CommandLimits,
     cancel: &Cancel,
+    deadline: &super::analyze::deadline::RouteDeadline<'_>,
 ) -> Result<RunResult> {
     let cancelled = |cause| {
         let refusal = fsl_replay::ReplayRefusal::Cancelled(cause);
         let outcome = fsl_replay::OutcomeDocument::from_replay_refusal_at(&refusal, request_path);
         RunCause::Replay(Box::new(ReplayFailure { refusal, outcome }))
     };
-    let poll = || cancel.cause().map_or(Ok(()), |cause| Err(cancelled(cause)));
+    let poll = || {
+        deadline.poll();
+        cancel.cause().map_or(Ok(()), |cause| Err(cancelled(cause)))
+    };
     poll()?;
     let Object(envelope): Object<wire::Envelope<'_>> = serde_json::from_slice(bytes)?;
     let limits = fsl_replay::ReplayLimits::default().with_input_bytes(caller.replay_input_bytes());

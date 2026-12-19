@@ -10,7 +10,6 @@ use serde_json::Value;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::time::{Duration, Instant};
 
 use super::overrides::{admit, effective_limits, refuse_request_clocks, RequestLimits, RunRoute};
 
@@ -19,11 +18,11 @@ const DEFAULT_MAX_WORK: u64 = 100_000_000;
 
 /// The two independent limits applied while enumerating a bounded candidate
 /// domain. Each candidate consumes one unit from each counter.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(super) struct SearchLimits {
     pub(super) max_candidates: Option<u64>,
     pub(super) max_work: Option<u64>,
-    deadline: Option<Instant>,
+    cancel: Option<filament_exact::Cancel>,
 }
 
 impl Default for SearchLimits {
@@ -31,15 +30,17 @@ impl Default for SearchLimits {
         Self {
             max_candidates: Some(DEFAULT_MAX_CANDIDATES),
             max_work: Some(DEFAULT_MAX_WORK),
-            deadline: None,
+            cancel: None,
         }
     }
 }
 
 impl SearchLimits {
-    fn deadline_passed(&self) -> bool {
-        self.deadline
-            .is_some_and(|deadline| Instant::now() >= deadline)
+    fn cancellation(&self) -> Option<StopCause> {
+        self.cancel
+            .as_ref()
+            .and_then(filament_exact::Cancel::cause)
+            .map(StopCause::Cancelled)
     }
 
     /// The limit that stops the run once `work` units are spent, before any
@@ -48,11 +49,14 @@ impl SearchLimits {
         if let Some(maximum) = self.max_work.filter(|maximum| work >= *maximum) {
             return Some(StopCause::Work(maximum));
         }
-        self.deadline_passed().then_some(StopCause::Deadline)
+        None
     }
 
     /// The limit that stops the search before the next candidate is evaluated.
     fn stop_before(&self, visited: u64, work: u64) -> Option<StopCause> {
+        if let Some(cause) = self.cancellation() {
+            return Some(cause);
+        }
         if let Some(maximum) = self.max_candidates.filter(|maximum| visited >= *maximum) {
             return Some(StopCause::Candidates(maximum));
         }
@@ -67,8 +71,8 @@ pub(super) enum StopCause {
     Candidates(u64),
     /// `synthesis.max_work` evaluations were spent.
     Work(u64),
-    /// The request deadline passed.
-    Deadline,
+    /// The caller-owned route was cancelled.
+    Cancelled(filament_exact::CancelCause),
     /// A counter of the request's `accounting` meter ran out.
     Accounting { limit: &'static str, value: u64 },
 }
@@ -91,7 +95,10 @@ impl StopCause {
                 "synthesis.max_candidates".to_owned(),
             ),
             Self::Work(value) => limit_reached("max_work", value, "synthesis.max_work".to_owned()),
-            Self::Deadline => serde_json::json!({"kind": "deadline"}),
+            Self::Cancelled(cause) => serde_json::json!({
+                "kind": "cancelled",
+                "cause": super::cancel_cause_name(cause),
+            }),
             Self::Accounting { limit, value } => {
                 limit_reached(limit, value, format!("accounting.{limit}"))
             }
@@ -401,7 +408,11 @@ fn search_domain(
         if let Some(cause) = stop.as_ref().filter(|_| order.size_hint().0 > 0) {
             return result(SearchDisposition::Incomplete(cause.clone()), visited);
         }
-        let Some(candidate) = order.next() else {
+        let candidate = order.next();
+        if let Some(cause) = limits.cancellation() {
+            return result(SearchDisposition::Incomplete(cause), visited);
+        }
+        let Some(candidate) = candidate else {
             break;
         };
         if let Some(cause) = stop {
@@ -412,18 +423,16 @@ fn search_domain(
             Err(Halt::Stop(cause)) => return result(SearchDisposition::Incomplete(cause), visited),
             Err(Halt::Refuse(refusal)) => return Err(*refusal),
         };
-        if limits.deadline_passed() {
-            return result(SearchDisposition::Incomplete(StopCause::Deadline), visited);
-        }
         visited = visited.saturating_add(1);
-        let accepted = match satisfies(&candidate) {
+        let evaluated = satisfies(&candidate);
+        if let Some(cause) = limits.cancellation() {
+            return result(SearchDisposition::Incomplete(cause), visited);
+        }
+        let accepted = match evaluated {
             Ok(accepted) => accepted,
             Err(Halt::Stop(cause)) => return result(SearchDisposition::Incomplete(cause), visited),
             Err(Halt::Refuse(refusal)) => return Err(*refusal),
         };
-        if limits.deadline_passed() {
-            return result(SearchDisposition::Incomplete(StopCause::Deadline), visited);
-        }
         if accepted {
             return result(SearchDisposition::Candidate(candidate, objective), visited);
         }
@@ -464,7 +473,11 @@ fn rank_by_objective(
                 work: done,
             });
         }
-        let Some(candidate) = domain.next() else {
+        let candidate = domain.next();
+        if let Some(cause) = limits.cancellation() {
+            return Ok(Ranking::Stopped { cause, work: done });
+        }
+        let Some(candidate) = candidate else {
             break;
         };
         if let Some(cause) = stop {
@@ -475,13 +488,14 @@ fn rank_by_objective(
             Err(Halt::Stop(cause)) => return Ok(Ranking::Stopped { cause, work: done }),
             Err(Halt::Refuse(refusal)) => return Err(*refusal),
         };
-        if limits.deadline_passed() {
+        let evaluated = evaluator.objective(&candidate);
+        if let Some(cause) = limits.cancellation() {
             return Ok(Ranking::Stopped {
-                cause: StopCause::Deadline,
-                work: done,
+                cause,
+                work: done.saturating_add(1),
             });
         }
-        match evaluator.objective(&candidate) {
+        match evaluated {
             Ok(filament_exact::Value::Integer(key)) => ranked.push(Ranked { candidate, key }),
             Ok(other) => {
                 return Err(not_routed(
@@ -600,7 +614,7 @@ fn run_value_synthesis(
     searcher: &mut impl CandidateEvaluator,
     checker: &mut impl CandidateEvaluator,
 ) -> super::Result<(SynthesisOutcomeDocument, u8)> {
-    let limits = run.limits;
+    let limits = run.limits.clone();
     let mut document = SynthesisOutcomeDocument::new(
         run.package,
         run.declaration,
@@ -614,7 +628,12 @@ fn run_value_synthesis(
         document.status = "incomplete".to_owned();
         return Ok((document.with_cause(cause.into_value()), 22));
     }
-    let candidates = match run.candidates() {
+    let candidates = run.candidates();
+    if let Some(cause) = limits.cancellation() {
+        document.status = "incomplete".to_owned();
+        return Ok((document.with_cause(cause.into_value()), 22));
+    }
+    let candidates = match candidates {
         Ok(candidates) => candidates,
         Err(Halt::Stop(cause)) => {
             document.status = "incomplete".to_owned();
@@ -624,7 +643,7 @@ fn run_value_synthesis(
     };
     let (order, spent): (CandidateOrder<'_>, _) = match &run.objective {
         Some(objective) if objective.needs_ranking() => {
-            match rank_by_objective(candidates, objective.direction, limits, searcher)? {
+            match rank_by_objective(candidates, objective.direction, limits.clone(), searcher)? {
                 Ranking::Ordered(ranked) => {
                     let spent = u64::try_from(ranked.len()).unwrap_or(u64::MAX);
                     let order = ranked
@@ -642,7 +661,7 @@ fn run_value_synthesis(
         }
         _ => (candidates, 0),
     };
-    let result = search_domain(order, limits, spent, |candidate| {
+    let result = search_domain(order, limits.clone(), spent, |candidate| {
         match searcher.block(candidate)? {
             filament_exact::Value::Boolean(holds) => Ok(holds),
             other => Err(Halt::from(refused(
@@ -702,16 +721,17 @@ fn run_value_synthesis(
             "value": integer_value(key),
         }));
     }
-    if limits.deadline_passed() {
-        return Ok(unchecked(document, StopCause::Deadline));
+    if let Some(cause) = limits.cancellation() {
+        return Ok(unchecked(document, cause));
     }
-    let verdict = match check_candidate(checker, &value, searched_objective) {
+    let checked = check_candidate(checker, &value, searched_objective);
+    if let Some(cause) = limits.cancellation() {
+        return Ok(unchecked(document, cause));
+    }
+    let verdict = match checked {
         Ok(verdict) => verdict,
         Err(cause) => return Ok(unchecked(document, cause)),
     };
-    if limits.deadline_passed() {
-        return Ok(unchecked(document, StopCause::Deadline));
-    }
     match verdict {
         Verdict::Agrees => {
             document.check = Some("validated".to_owned());
@@ -824,11 +844,10 @@ struct Requested {
     /// The `i2.work_units` bound a plan request states (FSpec FR-805-AC-13).
     i2_work_units: Option<std::num::NonZeroU64>,
     member: Value,
-    started: Instant,
 }
 
 impl Requested {
-    fn read(member: Value, started: Instant) -> super::Result<Self> {
+    fn read(member: Value) -> super::Result<Self> {
         let Some(object) = member.as_object() else {
             return Err(wrong_kind("/request/synthesis", "an object"));
         };
@@ -837,7 +856,6 @@ impl Requested {
             declaration,
             i2_work_units: None,
             member,
-            started,
         };
         // Validate the closed union of request members before source intake.
         // The checked declaration, never the presence of a file member,
@@ -876,14 +894,10 @@ impl Requested {
         }
     }
 
-    /// The members of a value synthesis, with its deadline counted from the
-    /// start of the run.
-    fn value(&self) -> super::Result<Selection> {
-        let (mut selection, deadline_ms) = read_selection(self.member.clone())?;
-        selection.limits.deadline = deadline_ms.and_then(|milliseconds| {
-            self.started
-                .checked_add(Duration::from_millis(milliseconds))
-        });
+    /// The members of a value synthesis under the original route handle.
+    fn value(&self, cancel: &filament_exact::Cancel) -> super::Result<Selection> {
+        let (mut selection, _) = read_selection(self.member.clone())?;
+        selection.limits.cancel = Some(cancel.clone());
         Ok(selection)
     }
 }
@@ -911,7 +925,6 @@ pub(super) fn run_bytes(
     deadline: &super::analyze::deadline::RouteDeadline<'_>,
     #[cfg(feature = "test-support")] plan_fault: Option<&fsl_analyze::plan_search::PlanFault>,
 ) -> super::Result<Option<super::RunResult>> {
-    let started = deadline.started();
     let mut document: Value = serde_json::from_slice(bytes).map_err(super::RunCause::Json)?;
     if document.get("format").and_then(Value::as_str)
         != Some(fsl_foundation::wire_format::WireFormat::RunRequest.as_str())
@@ -924,7 +937,7 @@ pub(super) fn run_bytes(
     let Some(member) = body.remove("synthesis") else {
         return Ok(None);
     };
-    let requested = Requested::read(member, started)?;
+    let requested = Requested::read(member)?;
     let request_bytes = serde_json::to_vec(&document).map_err(super::RunCause::Output)?;
     // The synthesis member is removed above, so this reads the rest of the
     // request, refusing clocks given by both before any file is read.
@@ -1117,7 +1130,7 @@ pub(super) fn run_bytes(
                 libraries: &library_sources,
                 spine,
                 settle,
-                started,
+                started: deadline.started(),
                 deadline_ms: deadline.milliseconds(),
             })?;
         return Ok(Some(result));
@@ -1184,7 +1197,7 @@ pub(super) fn run_bytes(
             sources: crate::Sources::from_sources(intake.sources.iter().cloned()),
         }));
     }
-    let selection = requested.value().map_err(after_package_read)?;
+    let selection = requested.value(settle.cancel).map_err(after_package_read)?;
     let accounting = effective_limits(
         RunRoute::ValueSynthesis,
         value_limits(&selection),
@@ -1221,8 +1234,10 @@ pub(super) fn run_bytes(
         })?;
     let (check_world, check_projected) = read_value_synthesis(&bare, &claim.declaration)?;
     let objective = ObjectiveSpec::read(&check_projected)?;
-    let meter = RefCell::new(filament_exact::Meter::new(accounting));
-    let check_meter = RefCell::new(filament_exact::Meter::new(accounting));
+    let meter =
+        RefCell::new(filament_exact::Meter::new(accounting).with_cancel(settle.cancel.clone()));
+    let check_meter =
+        RefCell::new(filament_exact::Meter::new(accounting).with_cancel(settle.cancel.clone()));
     let mut searcher = SourceEvaluator {
         package: compiled.checked.package(),
         checked,
@@ -1391,7 +1406,7 @@ fn run_package_synthesis(
             sources: crate::Sources::from_sources(admitted.models),
         });
     }
-    let selection = requested.value().map_err(after_package_read)?;
+    let selection = requested.value(cancel).map_err(after_package_read)?;
     let accounting = effective_limits(
         RunRoute::PackageSynthesis,
         value_limits(&selection),
@@ -1404,8 +1419,9 @@ fn run_package_synthesis(
     let package_name = admitted.package.name().to_owned();
     let node = serde_json::to_value(&claim.declaration).map_err(super::RunCause::Output)?;
     let objective = ObjectiveSpec::read(&projected)?;
-    let meter = RefCell::new(filament_exact::Meter::new(accounting));
-    let check_meter = RefCell::new(filament_exact::Meter::new(accounting));
+    let meter = RefCell::new(filament_exact::Meter::new(accounting).with_cancel(cancel.clone()));
+    let check_meter =
+        RefCell::new(filament_exact::Meter::new(accounting).with_cancel(cancel.clone()));
     let mut searcher = PackageEvaluator {
         world: &world,
         projected: &projected,
@@ -1803,7 +1819,9 @@ mod tests {
         Direction, Halt, ObjectiveSpec, SearchDisposition, SearchLimits, SearchResult, StopCause,
         SynthesisOutcomeDocument, ValueRun,
     };
-    use filament_exact::{Integer, IntegerInterval, Value as ExactValue, ValueType};
+    use filament_exact::{
+        Cancel, CancelCause, Integer, IntegerInterval, Value as ExactValue, ValueType,
+    };
     use ix_trace_rs::trace;
     use serde_json::Value;
     use std::cell::RefCell;
@@ -1903,7 +1921,7 @@ mod tests {
             SearchLimits {
                 max_candidates: Some(3),
                 max_work: None,
-                deadline: None,
+                cancel: None,
             },
             |_| Ok(false),
         );
@@ -1919,16 +1937,18 @@ mod tests {
     #[test]
     #[trace("FSpec-TC-2038", "FSpec-FR-823-AC-2")]
     fn elapsed_deadline_stops_before_the_first_candidate() {
+        let cancel = Cancel::new();
+        cancel.cancel(CancelCause::Deadline);
         let result = search(
             SearchLimits {
-                deadline: Some(std::time::Instant::now() - std::time::Duration::from_millis(1)),
+                cancel: Some(cancel),
                 ..SearchLimits::default()
             },
             |_| panic!("no candidate is evaluated after the deadline"),
         );
         assert!(matches!(
             result.disposition,
-            SearchDisposition::Incomplete(StopCause::Deadline)
+            SearchDisposition::Incomplete(StopCause::Cancelled(CancelCause::Deadline))
         ));
         assert_eq!(result.visited, 0);
         assert_eq!(result.work, 0);
@@ -1939,19 +1959,20 @@ mod tests {
     #[test]
     #[trace("FSpec-TC-2038", "FSpec-FR-823-AC-2")]
     fn deadline_expiring_during_evaluation_reports_consumed_work() {
+        let cancel = Cancel::new();
         let result = search(
             SearchLimits {
-                deadline: Some(std::time::Instant::now() + std::time::Duration::from_millis(1)),
+                cancel: Some(cancel.clone()),
                 ..SearchLimits::default()
             },
             |_| {
-                std::thread::sleep(std::time::Duration::from_millis(10));
+                cancel.cancel(CancelCause::Deadline);
                 Ok(true)
             },
         );
         assert!(matches!(
             result.disposition,
-            SearchDisposition::Incomplete(StopCause::Deadline)
+            SearchDisposition::Incomplete(StopCause::Cancelled(CancelCause::Deadline))
         ));
         assert_eq!(result.visited, 1);
         assert_eq!(result.work, 1);

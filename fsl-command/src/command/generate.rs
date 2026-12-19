@@ -3116,7 +3116,7 @@ pub fn generate<E: GenerateExecutor>(
         |deadline| {
             let request = GenerateRequest::admit(document)?;
             deadline.shorten(request.deadline_ms);
-            generate_admitted(request, inputs, executor, limits, output, cancel)
+            generate_admitted(request, inputs, executor, limits, output, cancel, deadline)
         },
     )
 }
@@ -3136,6 +3136,7 @@ fn generate_admitted<E: GenerateExecutor>(
     limits: GenerateLimits,
     output: Option<&Path>,
     cancel: &Cancel,
+    deadline: &super::analyze::deadline::RouteDeadline<'_>,
 ) -> Result<GenerateResult, GenerateRunFailure> {
     if cancel.poll() {
         return cancelled_before_generation(&request, cancel);
@@ -3325,10 +3326,12 @@ fn generate_admitted<E: GenerateExecutor>(
         };
         items.push(settlement);
     }
+    deadline.poll();
     if cancel.poll() {
         return cancelled_result(&request, items, registry, cancel);
     }
     let result = strict_result(items.clone(), registry.clone(), Vec::new())?;
+    deadline.poll();
     if cancel.poll() {
         return cancelled_result(&request, items, registry, cancel);
     }
@@ -3340,7 +3343,7 @@ fn generate_admitted<E: GenerateExecutor>(
                 "incomplete" | "refusal" | "internal-failure"
             )
         {
-            if let Err(source) = publish_artifacts(path, &output_files, cancel) {
+            if let Err(source) = publish_artifacts(path, &output_files, cancel, deadline) {
                 if cancel.poll() {
                     return cancelled_result(&request, items, registry, cancel);
                 }
@@ -3468,6 +3471,7 @@ fn generate_bytes_under_deadline<E: GenerateExecutor>(
         limits,
         resolved_output.as_deref(),
         cancel,
+        deadline,
     )
 }
 
@@ -3524,8 +3528,10 @@ fn publish_artifacts(
     path: &Path,
     files: &[(usize, usize, Vec<u8>)],
     cancel: &Cancel,
+    deadline: &super::analyze::deadline::RouteDeadline<'_>,
 ) -> std::io::Result<()> {
     let poll = || {
+        deadline.poll();
         if cancel.poll() {
             Err(std::io::Error::from(std::io::ErrorKind::Interrupted))
         } else {

@@ -17,7 +17,7 @@ const TEMPORARY_ATTEMPTS: usize = 64;
 /// Create `path` holding `bytes`, never replacing what is there.
 #[cfg(test)]
 pub(super) fn write_new_file(path: &Path, bytes: &[u8]) -> Result<()> {
-    write_new_file_cancellable(path, bytes, &filament_exact::Cancel::new())
+    write_new_file_cancellable(path, bytes, &filament_exact::Cancel::new(), &|| {})
 }
 
 /// Stage the whole output, check the route's cancellation handle before
@@ -26,14 +26,17 @@ pub(super) fn write_new_file_cancellable(
     path: &Path,
     bytes: &[u8],
     cancel: &filament_exact::Cancel,
+    checkpoint: &dyn Fn(),
 ) -> Result<()> {
     write_new_file_with_cancel(
         path,
         bytes,
         cancel,
+        checkpoint,
         |temporary, target| std::fs::hard_link(temporary, target),
         |file, bytes| {
             for block in bytes.chunks(64 * 1024) {
+                checkpoint();
                 if cancel.cause().is_some() {
                     return Err(io::Error::from(io::ErrorKind::Interrupted));
                 }
@@ -122,6 +125,7 @@ pub(super) fn replace_checkpoint(
     path: &Path,
     bytes: &[u8],
     cancel: &filament_exact::Cancel,
+    checkpoint: &dyn Fn(),
 ) -> Result<()> {
     let io = |error| RunCause::Io {
         path: path.to_owned(),
@@ -135,6 +139,7 @@ pub(super) fn replace_checkpoint(
         staged.write_all(block).map_err(io)?;
     }
     staged.as_file().sync_all().map_err(io)?;
+    checkpoint();
     super::poll_cancel(cancel)?;
     staged.persist(path).map_err(|error| io(error.error))?;
     Ok(())
@@ -155,13 +160,21 @@ fn write_new_file_with(
     link: impl FnOnce(&Path, &Path) -> io::Result<()>,
     write: impl Fn(&mut std::fs::File, &[u8]) -> io::Result<()>,
 ) -> Result<()> {
-    write_new_file_with_cancel(path, bytes, &filament_exact::Cancel::new(), link, write)
+    write_new_file_with_cancel(
+        path,
+        bytes,
+        &filament_exact::Cancel::new(),
+        &|| {},
+        link,
+        write,
+    )
 }
 
 fn write_new_file_with_cancel(
     path: &Path,
     bytes: &[u8],
     cancel: &filament_exact::Cancel,
+    checkpoint: &dyn Fn(),
     link: impl FnOnce(&Path, &Path) -> io::Result<()>,
     write: impl Fn(&mut std::fs::File, &[u8]) -> io::Result<()>,
 ) -> Result<()> {
@@ -186,6 +199,7 @@ fn write_new_file_with_cancel(
     // This call created `temporary`, so it alone removes it, on every path.
     let staged = write(&mut file, bytes);
     drop(file);
+    checkpoint();
     // Cancellation before the publish decision leaves no target or temporary
     // output. Cancellation after the link succeeds leaves the finished file.
     if let Err(cause) = super::poll_cancel(cancel) {
@@ -370,6 +384,7 @@ mod tests {
             &target,
             b"bytes",
             &cancel,
+            &|| {},
             |_, _| panic!("cancelled output cannot be published"),
             |file, bytes| {
                 plain_write(file, bytes)?;
@@ -394,6 +409,7 @@ mod tests {
             &target,
             b"completed",
             &cancel,
+            &|| {},
             |temporary, target| {
                 std::fs::hard_link(temporary, target)?;
                 cancel.cancel(filament_exact::CancelCause::Requested);

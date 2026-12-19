@@ -332,6 +332,7 @@ mod tests {
                 RunLimits::default(),
                 overrides,
                 &filament_exact::Cancel::new(),
+                &|| {},
             )
         }
 

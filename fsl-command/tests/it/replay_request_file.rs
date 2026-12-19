@@ -862,6 +862,47 @@ fn a_replay_outcome_carries_and_renders_its_results() {
     assert_eq!(document["result"]["results"], rows, "{document}");
 }
 
+#[test]
+#[trace("FR-287-AC-15", "FR-276-AC-7")]
+fn injected_deadline_stops_replay_after_admitting_real_source_and_event_inputs() {
+    use filament_exact::{Cancel, CancelCause};
+    use fsl_command::command::{run, RunRequest};
+    use std::sync::{Arc, Weak};
+    let fixture = Fixture::compile(OWN_VALUE, LIBRARY_HEAD, None);
+    let path = fixture.request_file(&fixture.package);
+    let control = run(&RunRequest::new(&path, &crate::negotiation::Fr290)).unwrap();
+    assert_eq!(control.exit_code, 0, "{}", control.value);
+    let cancel: Arc<Cancel> = Arc::new_cyclic(|handle: &Weak<Cancel>| {
+        let handle = handle.clone();
+        Cancel::observing(move || {
+            handle.upgrade().unwrap().cancel(CancelCause::Deadline);
+        })
+    });
+    let error = run(&RunRequest {
+        cancel: Some(&cancel),
+        ..RunRequest::new(&path, &crate::negotiation::Fr290)
+    })
+    .expect_err("a cancelled replay cannot publish a reproduced verdict");
+    assert_eq!(cancel.cause(), Some(CancelCause::Deadline));
+    assert_eq!(error.category().exit_code(), 22);
+    let envelope = error.value().unwrap();
+    assert_eq!(envelope["code"], "cancelled", "{envelope}");
+    assert_eq!(envelope["cause"], "deadline", "{envelope}");
+    assert!(envelope["stage"].is_string(), "{envelope}");
+    let document: Value = serde_json::from_slice(
+        &fsl_command::outcome_format::outcome_document_bytes(&error.outcome_document()).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(document["operation"], "replay", "{document}");
+    assert_eq!(document["category"], "incomplete", "{document}");
+    assert_eq!(
+        document["diagnostics"][0]["cause"], "deadline",
+        "{document}"
+    );
+    assert!(document["result"].is_null(), "{document}");
+    assert_eq!(document["items"], json!([]), "{document}");
+}
+
 /// FR-267-AC-27 (TC-3081): a replay package member refusal from
 /// `command::run` is located in the caller's request document.
 #[test]

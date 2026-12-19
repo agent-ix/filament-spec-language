@@ -59,6 +59,22 @@ pub(in crate::command) fn with_deadline<T>(
     }
 }
 
+/// A standalone monitor record gets a window measured from its arrival.
+/// A record-file batch uses its existing intake-to-publication deadline.
+pub(in crate::command) fn with_monitor_window<T>(
+    root: &RouteDeadline<'_>,
+    record_window: Option<Duration>,
+    work: impl FnOnce(&RouteDeadline<'_>) -> T,
+) -> T {
+    match record_window {
+        Some(window) => with_route_deadline(root.cancel(), window, work),
+        None => {
+            root.poll();
+            work(root)
+        }
+    }
+}
+
 /// Provisional finite command deadline until the measured default is published.
 /// It uses the existing ten-minute provider default as a finite ceiling.
 pub(in crate::command) const DEFAULT_DEADLINE_MS: u64 =
@@ -396,6 +412,107 @@ mod tests {
             .expect_err("the authored deadline is measured from intake");
             assert_intake_stop(error, &path, operation);
             assert!(!directory.path().join("stopped.tla").exists());
+        }
+    }
+
+    #[test]
+    #[trace("FR-287-AC-15", "FR-276-AC-7")]
+    fn fake_clock_preflight_inherits_configured_default_and_original_intake() {
+        use crate::command::{self, CommandLimits, RequestOverrides, RunRequest};
+        use fsl_foundation::{Setting, SettingName};
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("run.json");
+        std::fs::write(&path, serde_json::json!({"format":"native-run/1","request":{
+            "models":[], "program":{"source":{"file":"missing.native","authority":"test","identity":"test:unit","document":"Unit","formal_revision":1}},
+            "call":{"function":"add","arguments":[]}
+        }}).to_string()).unwrap();
+        let configured = super::DEFAULT_DEADLINE_MS + 100;
+        let mut caller = CommandLimits::analyze();
+        caller
+            .set(
+                SettingName::Stage(Setting::EvaluationDeadlineMs),
+                configured,
+            )
+            .unwrap();
+        assert_eq!(caller.deadline_ms(), configured);
+        let limits =
+            std::collections::BTreeMap::from([(Setting::EvaluationDeadlineMs, configured)]);
+        let overrides = RequestOverrides {
+            limits: Some(&limits),
+            ..RequestOverrides::default()
+        };
+        let cancel = Cancel::new();
+        let mut run = RunRequest::new(&path, &NoNegotiation);
+        run.overrides = overrides;
+        let selection = super::with_fake_elapsed(
+            Duration::from_millis(super::DEFAULT_DEADLINE_MS + 1),
+            || {
+                command::preflight_execution_with_overrides(
+                    filament_eval::ExecutionBackendChoice::Jit,
+                    &path,
+                    run.limits,
+                    &overrides,
+                    &cancel,
+                )
+            },
+        )
+        .expect("the configured finite default remains in force");
+        assert_eq!(cancel.cause(), None);
+        run.execution = Some(selection.execution());
+        run.cancel = Some(&cancel);
+        run.limits.deadline_ms = Some(1);
+        let error = command::run(&run).unwrap_err();
+        assert_intake_stop(error, &path, "execute");
+        assert_eq!(cancel.cause(), Some(CancelCause::Deadline));
+    }
+
+    #[test]
+    #[trace("FR-620-AC-6")]
+    fn trusted_local_opt_out_applies_only_to_local_source_evaluation() {
+        use crate::command::{self, RunRequest};
+        use fsl_analyze::analyze::DeadlineSupply;
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("run.json");
+        std::fs::write(
+            directory.path().join("unit.native"),
+            "language \"ix:native\" edition \"1-draft\";\n\
+             profile v = \"filament.value.complete/v1\";\n\
+             function add using v(a: Integer, b: Integer): Integer pure { a + b }\n",
+        )
+        .unwrap();
+        let mut request = serde_json::json!({"format":"native-run/1","request":{
+            "models":[], "program":{"source":{"file":"unit.native","authority":"test","identity":"test:unit","document":"Unit","formal_revision":1}},
+            "call":{"function":"add","arguments":[
+                {"parameter":"a","value":{"type":"integer","value":"1"}},
+                {"parameter":"b","value":{"type":"integer","value":"2"}}]}
+        }});
+        std::fs::write(&path, request.to_string()).unwrap();
+        let control = command::run_trusted_local(
+            &RunRequest::new(&path, &NoNegotiation),
+            DeadlineSupply::Unbounded,
+        )
+        .unwrap();
+        assert_eq!(control.exit_code, 0);
+        request["request"]["deadline_ms"] = serde_json::json!(0);
+        std::fs::write(&path, request.to_string()).unwrap();
+        let error = command::run_trusted_local(
+            &RunRequest::new(&path, &NoNegotiation),
+            DeadlineSupply::Unbounded,
+        )
+        .unwrap_err();
+        assert_intake_stop(error, &path, "execute");
+        for external in [
+            serde_json::json!({"format":"native-run/1","request":{"models":[],"package":{"file":"missing"},"call":{"function":"add","arguments":[]}}}),
+            serde_json::json!({"format":"native-replay/1","request":{}}),
+        ] {
+            std::fs::write(&path, external.to_string()).unwrap();
+            let error = command::run_trusted_local(
+                &RunRequest::new(&path, &NoNegotiation),
+                DeadlineSupply::Unbounded,
+            )
+            .unwrap_err();
+            assert_eq!(error.category().exit_code(), 20, "{error:?}");
+            assert!(error.value().unwrap().to_string().contains("deadline_ms"));
         }
     }
 

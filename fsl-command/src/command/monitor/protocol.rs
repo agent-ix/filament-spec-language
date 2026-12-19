@@ -256,7 +256,8 @@ pub(super) fn run(
     records: Box<dyn Iterator<Item = Result<Vec<u8>>> + '_>,
     sink: &mut dyn FnMut(&MonitorEvent),
     cancel: &Cancel,
-    opening: Option<&RouteDeadline<'_>>,
+    root: &RouteDeadline<'_>,
+    standalone: bool,
 ) -> Result<MonitorSummary> {
     let Open {
         protocol,
@@ -316,7 +317,8 @@ pub(super) fn run(
                         records,
                         sink,
                         cancel,
-                        opening,
+                        root,
+                        standalone,
                     )
                 },
             );
@@ -347,7 +349,8 @@ fn stream_admitted(
     records: Box<dyn Iterator<Item = Result<Vec<u8>>> + '_>,
     sink: &mut dyn FnMut(&MonitorEvent),
     cancel: &Cancel,
-    opening: Option<&RouteDeadline<'_>>,
+    root: &RouteDeadline<'_>,
+    standalone: bool,
 ) -> Result<MonitorSummary> {
     let name = protocol.name.as_str();
     let input = admitted.input().ok_or_else(|| {
@@ -381,7 +384,8 @@ fn stream_admitted(
         opened => opened,
     }
     .map_err(|refusal| invalid("protocol", refusal.to_string()))?;
-    let record_window = opening.map(RouteDeadline::finish_window);
+    root.poll();
+    let record_window = standalone.then(|| root.finish_window());
     crate::command::poll_cancel(cancel)?;
     let mut counts = stream(
         &mut monitor,
@@ -390,12 +394,14 @@ fn stream_admitted(
         sink,
         cancel,
         limits.observation_input_bytes,
+        root,
         record_window,
     )?;
     let summary = if monitor.summary().limit.is_some() || counts.stopped.is_some() {
         monitor.summary()
     } else {
-        let settled = deadline::with_deadline(cancel, record_window, || {
+        let settled = deadline::with_monitor_window(root, record_window, |window| {
+            window.poll();
             admitted.settle(monitor.recording())
         });
         match (settled, cancel.cause()) {
@@ -428,6 +434,7 @@ fn stream(
     sink: &mut dyn FnMut(&MonitorEvent),
     cancel: &Cancel,
     bound: u64,
+    root: &RouteDeadline<'_>,
     record_window: Option<std::time::Duration>,
 ) -> Result<Counts> {
     let mut emit = |value: Value| sink(&MonitorEvent { value });
@@ -446,107 +453,109 @@ fn stream(
         };
         // An unreadable record is an I/O failure of the stream, not a refusal.
         let line = line?;
-        let keep_reading = deadline::with_deadline(cancel, record_window, || -> Result<bool> {
-            // FR-853: a record fetched after the handle fired is neither stepped
-            // nor refused.
-            if let Some(cause) = cancel.cause() {
-                stopped = Some(cause);
-                return Ok(false);
-            }
-            let decoded = read_record(&line, bound);
-            if let Some(cause) = cancel.cause() {
-                stopped = Some(cause);
-                return Ok(false);
-            }
-            let record = match decoded {
-                Ok(Record::End) => {
-                    read = read.saturating_add(1);
+        let keep_reading =
+            deadline::with_monitor_window(root, record_window, |window| -> Result<bool> {
+                // FR-853: a record fetched after the handle fired is neither stepped
+                // nor refused.
+                if let Some(cause) = cancel.cause() {
+                    stopped = Some(cause);
                     return Ok(false);
                 }
-                Ok(Record::Observation {
-                    observation,
-                    correlates,
-                }) => ProtocolRecord::Observation {
-                    observation,
-                    correlates,
-                },
-                Ok(Record::Closure { closure, lifecycle }) => {
-                    ProtocolRecord::Closure { closure, lifecycle }
+                let decoded = read_record(&line, bound);
+                window.poll();
+                if let Some(cause) = cancel.cause() {
+                    stopped = Some(cause);
+                    return Ok(false);
                 }
-                Err(declined) => {
-                    read = read.saturating_add(1);
-                    refused = refused.saturating_add(1);
-                    emit(event(
-                        index,
-                        name,
-                        false,
-                        ("refusal", declined_body(declined)),
-                    ));
-                    return Ok(true);
-                }
-            };
-            match monitor.step(record) {
-                Ok(events) => {
-                    read = read.saturating_add(1);
-                    // FR-895-AC-69: the retention limit settles the stream; the
-                    // command reads no later record.
-                    let settled = events
-                        .iter()
-                        .any(|changed| matches!(changed, ProtocolEvent::Limit { .. }));
-                    for changed in events {
-                        emit(match changed {
-                            ProtocolEvent::Row {
-                                wire_changed: false,
-                                ..
-                            } => continue,
-                            ProtocolEvent::Row { row, settled, .. } => event(
-                                index,
-                                name,
-                                settled,
-                                (
-                                    "row",
-                                    serde_json::to_value(row.as_ref()).unwrap_or(Value::Null),
+                let record = match decoded {
+                    Ok(Record::End) => {
+                        read = read.saturating_add(1);
+                        return Ok(false);
+                    }
+                    Ok(Record::Observation {
+                        observation,
+                        correlates,
+                    }) => ProtocolRecord::Observation {
+                        observation,
+                        correlates,
+                    },
+                    Ok(Record::Closure { closure, lifecycle }) => {
+                        ProtocolRecord::Closure { closure, lifecycle }
+                    }
+                    Err(declined) => {
+                        read = read.saturating_add(1);
+                        refused = refused.saturating_add(1);
+                        emit(event(
+                            index,
+                            name,
+                            false,
+                            ("refusal", declined_body(declined)),
+                        ));
+                        return Ok(true);
+                    }
+                };
+                match monitor.step_with_checkpoint(record, &|| window.poll()) {
+                    Ok(events) => {
+                        read = read.saturating_add(1);
+                        // FR-895-AC-69: the retention limit settles the stream; the
+                        // command reads no later record.
+                        let settled = events
+                            .iter()
+                            .any(|changed| matches!(changed, ProtocolEvent::Limit { .. }));
+                        for changed in events {
+                            emit(match changed {
+                                ProtocolEvent::Row {
+                                    wire_changed: false,
+                                    ..
+                                } => continue,
+                                ProtocolEvent::Row { row, settled, .. } => event(
+                                    index,
+                                    name,
+                                    settled,
+                                    (
+                                        "row",
+                                        serde_json::to_value(row.as_ref()).unwrap_or(Value::Null),
+                                    ),
+                                ),
+                                ProtocolEvent::Limit { limit } => {
+                                    event(index, name, true, ("limit", limit_value(&limit)))
+                                }
+                            });
+                        }
+                        if settled {
+                            return Ok(false);
+                        }
+                    }
+                    Err(refusal) => {
+                        if let Some(fsl_replay::NativeProtocolPrefixRefusal::Cancelled(cause)) =
+                            refusal.native_prefix()
+                        {
+                            stopped = Some(*cause);
+                            return Ok(false);
+                        }
+                        read = read.saturating_add(1);
+                        refused = refused.saturating_add(1);
+                        emit(event(
+                            index,
+                            name,
+                            false,
+                            (
+                                "refusal",
+                                refusal_body(
+                                    if refusal.is_limit() {
+                                        "stage_limit_exceeded"
+                                    } else {
+                                        refusal.code().cause()
+                                    },
+                                    &member_of(&refusal),
+                                    refusal.to_string(),
                                 ),
                             ),
-                            ProtocolEvent::Limit { limit } => {
-                                event(index, name, true, ("limit", limit_value(&limit)))
-                            }
-                        });
-                    }
-                    if settled {
-                        return Ok(false);
+                        ));
                     }
                 }
-                Err(refusal) => {
-                    if let Some(fsl_replay::NativeProtocolPrefixRefusal::Cancelled(cause)) =
-                        refusal.native_prefix()
-                    {
-                        stopped = Some(*cause);
-                        return Ok(false);
-                    }
-                    read = read.saturating_add(1);
-                    refused = refused.saturating_add(1);
-                    emit(event(
-                        index,
-                        name,
-                        false,
-                        (
-                            "refusal",
-                            refusal_body(
-                                if refusal.is_limit() {
-                                    "stage_limit_exceeded"
-                                } else {
-                                    refusal.code().cause()
-                                },
-                                &member_of(&refusal),
-                                refusal.to_string(),
-                            ),
-                        ),
-                    ));
-                }
-            }
-            Ok(true)
-        })?;
+                Ok(true)
+            })?;
         if !keep_reading {
             break;
         }

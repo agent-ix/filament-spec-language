@@ -21,9 +21,8 @@ use fsl_foundation::progress::{
 use fsl_foundation::{Source, SourceIdentity};
 use fsl_package::{ClockConfiguration, TemporalClockSelection};
 use fsl_replay::spine::{
-    self, run_package_temporal, DependencyInput, PackageAuthentication,
-    ParseRequest, ProgressLowerBoundary, SpineLimits, StateClauseExecutionPoints,
-    TimestampedObservation,
+    self, run_package_temporal, DependencyInput, PackageAuthentication, ParseRequest,
+    ProgressLowerBoundary, SpineLimits, StateClauseExecutionPoints, TimestampedObservation,
 };
 use fsl_replay_clause::spine::clause::PackageTemporalRequest;
 use fsl_replay_spine::spine::{TimestampedWindow, TraceInput};
@@ -254,7 +253,11 @@ impl World {
         )
     }
 
-    fn batch_report(&self, name: &str, levels: &[i64]) -> fsl_replay_clause::spine::clause::ClauseRunReport {
+    fn batch_report(
+        &self,
+        name: &str,
+        levels: &[i64],
+    ) -> fsl_replay_clause::spine::clause::ClauseRunReport {
         let trace = TraceInput::Finite(
             levels
                 .iter()
@@ -338,6 +341,37 @@ fn progress(watermark: u64) -> ProgressAssertion {
         scope: ProgressClosure::Open,
         execution: ProgressClosure::Open,
     }
+}
+
+#[test]
+#[trace("FR-643-AC-15", "FR-644-AC-37")]
+fn a_deadline_at_the_monitor_commit_retains_the_previous_checkpoint() {
+    use filament_exact::CancelCause::Deadline;
+    let world = world();
+    let mut session = world
+        .open(
+            &["Reaches"],
+            MonitorTraceKind::Finite,
+            None,
+            DEFAULT_RETAINED_POSITIONS,
+        )
+        .unwrap();
+    let before = session.checkpoint().unwrap();
+    let observation = text(2);
+    let cancel = Cancel::new();
+    let result =
+        session.step_with_checkpoint(sample(&observation), &cancel, &|| cancel.cancel(Deadline));
+    assert!(matches!(result, Err(StageFailure::Cancelled(Deadline))));
+    assert_eq!(session.checkpoint().unwrap().as_bytes(), before.as_bytes());
+
+    let completed = session.step(sample(&observation), &Cancel::new()).unwrap();
+    let settled = completed.statuses[0].1.record().verdict.clone();
+    let cancel = Cancel::new();
+    let (summary, cause) = session
+        .finish_or_cancelled_with_checkpoint(&cancel, &|| cancel.cancel(Deadline))
+        .unwrap();
+    assert_eq!(cause, Some(Deadline));
+    assert_eq!(summary.records[0].verdict, settled);
 }
 
 fn refusal(failure: StageFailure<MonitorRefusal>) -> MonitorRefusal {
@@ -2069,11 +2103,9 @@ fn a_finite_session_ignores_a_non_matching_selection_list() {
 // FR-820 (TC-2320, TC-2441): FR-643's sessions are built on the carried
 // clause state, so its own properties are tested here, over the unit above.
 
-use fsl_replay::spine::{
-    AdmittedPosition, AdmittedValue, CarriedClauseLimits, ClauseTraceKind,
-};
-use fsl_replay_clause::spine::clause::{ClauseOpen, ClauseState};
+use fsl_replay::spine::{AdmittedPosition, AdmittedValue, CarriedClauseLimits, ClauseTraceKind};
 use fsl_replay_clause::spine::clause::ClauseRunReport;
+use fsl_replay_clause::spine::clause::{ClauseOpen, ClauseState};
 
 fn clause_node<'a>(
     world: &'a World,
