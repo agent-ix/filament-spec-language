@@ -1,8 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Shared resource admission for independent certificate and replay work.
 //!
-//! The scope borrows the invocation's existing meter and cancellation handle.
-//! It owns no quota, task plan, source model, trace or producer judgement.
+//! The scope borrows the invocation's existing meter and cancellation handle,
+//! and holds the checker's retained and working bytes against the route's
+//! `storage.checker_bytes` owner until it is dropped. It owns no quota, task
+//! plan, source model, trace or producer judgement.
+
+mod storage;
+
+pub use storage::checker_storage;
+use storage::{BytesRefusal, CheckerBytes, Growth};
 
 pub(crate) use fsl_replay_base::proof_result::certificate_refusals::CheckerResourceRefusal;
 use ix_trace_rs::implements;
@@ -16,6 +23,7 @@ use filament_exact::{
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{ModelKeyBudget, ModelKeyError, ModelRestoreBudget};
+use fsl_foundation::exec::Exec;
 use std::cell::{RefCell, RefMut};
 use std::cmp::Ordering;
 use std::fmt::{self, Write};
@@ -28,12 +36,16 @@ pub struct CheckerResources<'a> {
     pub identity: IdentityLimits,
     /// The original cancellation handle, also installed on `accounting`.
     pub cancel: &'a Cancel,
+    /// The route's context; its storage owner is the `storage.checker_bytes`
+    /// owner made by [`checker_storage`], and its bounds poll `cancel`.
+    pub exec: &'a Exec<'a>,
 }
 
 pub(crate) struct Scope<'m, 'c> {
     meter: RefCell<&'m mut Meter>,
     identity: IdentityLimits,
     cancel: &'c Cancel,
+    bytes: CheckerBytes<'c>,
     denied: RefCell<Option<CheckerResourceRefusal>>,
 }
 
@@ -49,13 +61,17 @@ impl<'m, 'c> Scope<'m, 'c> {
     pub(crate) fn borrow(
         resources: &'m mut CheckerResources<'c>,
     ) -> Result<Self, CheckerResourceRefusal> {
-        if resources.accounting.cancel() != Some(resources.cancel) {
+        if resources.accounting.cancel() != Some(resources.cancel)
+            || resources.exec.bounds().cancel() != resources.cancel
+        {
             return Err(CheckerResourceRefusal::CancellationHandle);
         }
+        let bytes = CheckerBytes::new(resources.exec).map_err(Self::bytes_refusal)?;
         let scope = Self {
             meter: RefCell::new(&mut *resources.accounting),
             identity: resources.identity,
             cancel: resources.cancel,
+            bytes,
             denied: RefCell::new(None),
         };
         scope.poll()?;
@@ -88,13 +104,43 @@ impl<'m, 'c> Scope<'m, 'c> {
         self.charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(units)))
     }
 
-    #[implements("FR-163-AC-14", "FR-183-AC-14", "FR-237-AC-16")]
-    pub(crate) fn retain(&self, bytes: usize) -> Result<(), CheckerResourceRefusal> {
-        let bytes = u64::try_from(bytes).map_err(|_| CheckerResourceRefusal::SizeOverflow)?;
-        self.charge(Charge::new(ChargePoint::GraphResultRetain).results(bytes))?;
+    fn bytes_refusal(refusal: BytesRefusal) -> CheckerResourceRefusal {
+        match refusal {
+            BytesRefusal::Stopped(record) => CheckerResourceRefusal::Stopped(record),
+            BytesRefusal::NotAStop => Self::fault("checker-storage-reserves-only-bytes"),
+        }
+    }
+
+    /// Reserve `bytes` against `storage.checker_bytes` before the growth they
+    /// cover; keep them once it is in place, or drop them to roll it back.
+    #[implements("FR-255-AC-74", "NFR-130-AC-1")]
+    fn reserve(&self, bytes: usize) -> Result<Growth<'_, 'c>, CheckerResourceRefusal> {
+        self.poll()?;
+        self.bytes
+            .reserve(bytes)
+            .map_err(|refusal| self.stop(Self::bytes_refusal(refusal)))
+    }
+
+    #[implements("FR-255-AC-74", "NFR-130-AC-1")]
+    fn keep(&self, growth: Growth<'_, 'c>, bytes: usize) -> Result<(), CheckerResourceRefusal> {
+        // A cancellation observed after the growth drops it unkept.
+        self.poll()?;
+        growth
+            .keep()
+            .map_err(|refusal| self.stop(Self::bytes_refusal(refusal)))?;
         #[cfg(feature = "test-support")]
-        crate::measurement_support::record_retained_bytes(bytes);
+        crate::measurement_support::record_retained_bytes(filament_exact::length_amount(bytes));
+        #[cfg(not(feature = "test-support"))]
+        let _ = bytes;
         Ok(())
+    }
+
+    /// Hold `bytes` of data already in place until the scope is dropped.
+    #[implements("FR-163-AC-14", "FR-183-AC-14", "FR-237-AC-16")]
+    #[implements("FR-255-AC-74", "NFR-130-AC-1")]
+    pub(crate) fn retain(&self, bytes: usize) -> Result<(), CheckerResourceRefusal> {
+        let growth = self.reserve(bytes)?;
+        self.keep(growth, bytes)
     }
 
     #[implements("FR-163-AC-14", "FR-183-AC-14", "FR-237-AC-16")]
@@ -117,12 +163,12 @@ impl<'m, 'c> Scope<'m, 'c> {
         text: &str,
     ) -> Result<(), CheckerResourceRefusal> {
         self.work(u64::try_from(text.len()).map_err(|_| CheckerResourceRefusal::SizeOverflow)?)?;
-        self.retain(text.len())?;
+        let growth = self.reserve(text.len())?;
         target
             .try_reserve(text.len())
             .map_err(|_| CheckerResourceRefusal::Allocation)?;
         target.push_str(text);
-        Ok(())
+        self.keep(growth, text.len())
     }
 
     #[implements("FR-163-AC-14", "FR-183-AC-14", "FR-237-AC-16")]
@@ -351,12 +397,12 @@ impl Sink for CanonicalOutput<'_, '_, '_> {
             self.scope.work(
                 u64::try_from(bytes.len()).map_err(|_| CheckerResourceRefusal::SizeOverflow)?,
             )?;
-            self.scope.retain(bytes.len())?;
+            let growth = self.scope.reserve(bytes.len())?;
             self.bytes
                 .try_reserve_exact(bytes.len())
                 .map_err(|_| CheckerResourceRefusal::Allocation)?;
             self.bytes.extend_from_slice(bytes);
-            Ok(())
+            self.scope.keep(growth, bytes.len())
         };
         write().map_err(|error| {
             self.error = Some(error);
@@ -399,13 +445,12 @@ impl Budget<'_, '_, '_> {
 }
 
 impl Reservation for Budget<'_, '_, '_> {
+    /// Native primitives reserve before they allocate; the bytes stay held
+    /// with the scope's other checker bytes until the scope is dropped.
     #[implements("FR-163-AC-14", "FR-183-AC-14", "FR-237-AC-16")]
+    #[implements("FR-255-AC-74", "NFR-130-AC-1")]
     fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
-        let bytes = u64::try_from(bytes).map_err(|_| {
-            self.scope.stop(CheckerResourceRefusal::SizeOverflow);
-            ReservationDenied
-        })?;
-        self.charge(Charge::new(ChargePoint::GraphResultRetain).results(bytes))
+        self.scope.retain(bytes).map_err(|_| ReservationDenied)
     }
 }
 impl IntegerDecimalBudget for Budget<'_, '_, '_> {
@@ -445,7 +490,8 @@ impl filament_canonical::Reservation for CanonicalReservation<'_, '_, '_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use filament_exact::{CancelCause, ScalarLimits};
+    use filament_exact::{Bounds, CancelCause, Needed, ScalarLimits, ValueLimits};
+    use fsl_foundation::stop_record::{StopCause, StopNeeded, StopUnit};
     use ix_trace_rs::trace;
 
     fn limits(work_units: u64) -> ScalarLimits {
@@ -464,29 +510,61 @@ mod tests {
         }
     }
 
+    fn bounds(cancel: &Cancel) -> Bounds {
+        Bounds::new(
+            ValueLimits {
+                integer_bits: 4096,
+                decimal_digits: 1000,
+                scale_expansion: 1000,
+                text_input_bytes: 1000,
+                text_scalars: 1000,
+                normalized_scalars: 1000,
+                unit_edges: 100,
+                value_occurrences: 1000,
+            },
+            cancel.clone(),
+        )
+    }
+
+    fn storage_limit(refusal: &CheckerResourceRefusal, bound: u64, needed: u64) {
+        let CheckerResourceRefusal::Stopped(record) = refusal else {
+            panic!("not a stop record: {refusal:?}");
+        };
+        assert_eq!(record.cause, StopCause::StorageLimit);
+        assert_eq!(record.setting, Some("storage.checker_bytes"));
+        assert_eq!(record.bound, Some(bound));
+        assert_eq!(
+            record.needed,
+            Some(StopNeeded {
+                amount: Needed::Exact(needed),
+                unit: StopUnit::Bytes,
+            })
+        );
+    }
+
     #[cfg(feature = "test-support")]
-    #[trace("FR-163-AC-14", "FR-183-AC-14")]
+    #[trace("FR-163-AC-14", "FR-183-AC-14", "FR-255-AC-74")]
     #[test]
-    fn retained_measurement_tracks_only_successful_owner_charges() {
+    fn retained_measurement_tracks_only_kept_checker_bytes() {
         let _ = crate::measurement_support::take_retained_bytes_measurement();
         let cancel = Cancel::new();
-        let mut scalar_limits = limits(5);
-        scalar_limits.result_units = 56;
-        let mut meter = Meter::new(scalar_limits).with_cancel(cancel.clone());
+        let bounds = bounds(&cancel);
+        let storage = checker_storage(56);
+        let exec = Exec::route_root(&bounds, storage.clone());
+        let mut meter = Meter::new(limits(5)).with_cancel(cancel.clone());
         let mut resources = CheckerResources {
             accounting: &mut meter,
             identity: IdentityLimits::default(),
             cancel: &cancel,
+            exec: &exec,
         };
         let scope = Scope::borrow(&mut resources).expect("checker resource scope");
         assert_eq!(scope.retain(37), Ok(()));
         assert_eq!(scope.retain(19), Ok(()));
-        assert!(matches!(
-            scope.retain(1),
-            Err(CheckerResourceRefusal::Accounting(_))
-        ));
+        storage_limit(&scope.retain(1).expect_err("one byte over"), 56, 57);
+        assert_eq!(storage.budget().live(), 56);
         drop(scope);
-        assert_eq!(meter.consumed(LimitKind::ResultUnits), 56);
+        assert_eq!(storage.budget().live(), 0);
         assert_eq!(
             crate::measurement_support::take_retained_bytes_measurement(),
             crate::measurement_support::RetainedBytesMeasurement {
@@ -496,12 +574,146 @@ mod tests {
         );
     }
 
+    #[trace("TC-3312", "FR-255-AC-74", "NFR-130-AC-1")]
+    #[test]
+    fn a_large_leaf_fits_at_the_bound_one_byte_more_stops_and_the_drop_releases() {
+        let leaf = "x".repeat(512);
+        for (bound, fits) in [(512, true), (511, false)] {
+            let cancel = Cancel::new();
+            let bounds = bounds(&cancel);
+            let storage = checker_storage(bound);
+            let exec = Exec::route_root(&bounds, storage.clone());
+            let mut meter = Meter::new(limits(10_000)).with_cancel(cancel.clone());
+            let mut resources = CheckerResources {
+                accounting: &mut meter,
+                identity: IdentityLimits::default(),
+                cancel: &cancel,
+                exec: &exec,
+            };
+            let scope = Scope::borrow(&mut resources).expect("checker resource scope");
+            let mut text = String::new();
+            let appended = scope.append(&mut text, &leaf);
+            if fits {
+                assert_eq!(appended, Ok(()));
+                assert_eq!(text, leaf);
+                assert_eq!(storage.budget().live(), 512);
+            } else {
+                let refusal = appended.expect_err("over the bound");
+                storage_limit(&refusal, 511, 512);
+                assert!(text.is_empty(), "nothing grows past a refused reservation");
+                assert_eq!(storage.budget().live(), 0);
+                assert_eq!(scope.denied(), refusal);
+            }
+            drop(scope);
+            assert_eq!(storage.budget().live(), 0);
+        }
+    }
+
+    #[trace("TC-3312", "FR-255-AC-74", "NFR-130-AC-1")]
+    #[test]
+    fn native_reservations_stop_at_the_checker_bound_not_at_allocation() {
+        let cancel = Cancel::new();
+        let bounds = bounds(&cancel);
+        let storage = checker_storage(96);
+        let exec = Exec::route_root(&bounds, storage.clone());
+        let mut meter = Meter::new(limits(10_000)).with_cancel(cancel.clone());
+        let mut resources = CheckerResources {
+            accounting: &mut meter,
+            identity: IdentityLimits::default(),
+            cancel: &cancel,
+            exec: &exec,
+        };
+        let scope = Scope::borrow(&mut resources).expect("checker resource scope");
+        {
+            let mut budget = scope.budget();
+            for _ in 0..4 {
+                Reservation::reserve(&mut budget, 24).expect("a pending entry fits");
+            }
+            assert!(Reservation::reserve(&mut budget, 24).is_err());
+        }
+        storage_limit(&scope.denied(), 96, 120);
+        assert_eq!(scope.retain(0), Err(scope.denied()));
+        assert_eq!(storage.budget().live(), 96);
+        drop(scope);
+        assert_eq!(storage.budget().live(), 0);
+    }
+
+    #[trace("TC-3312", "FR-255-AC-74")]
+    #[test]
+    fn released_checker_bytes_are_reused_by_the_next_scope() {
+        let cancel = Cancel::new();
+        let bounds = bounds(&cancel);
+        let storage = checker_storage(64);
+        let exec = Exec::route_root(&bounds, storage.clone());
+        let mut meter = Meter::new(limits(10_000)).with_cancel(cancel.clone());
+        for _ in 0..3 {
+            let mut resources = CheckerResources {
+                accounting: &mut meter,
+                identity: IdentityLimits::default(),
+                cancel: &cancel,
+                exec: &exec,
+            };
+            let scope = Scope::borrow(&mut resources).expect("checker resource scope");
+            assert_eq!(scope.retain(64), Ok(()));
+            assert_eq!(storage.budget().live(), 64);
+        }
+        assert_eq!(storage.budget().live(), 0);
+    }
+
+    #[trace("TC-3312", "FR-255-AC-74")]
+    #[test]
+    fn cancellation_reserves_nothing_and_the_drop_releases_what_was_kept() {
+        let cancel = Cancel::new();
+        let bounds = bounds(&cancel);
+        let storage = checker_storage(64);
+        let exec = Exec::route_root(&bounds, storage.clone());
+        let mut meter = Meter::new(limits(10_000)).with_cancel(cancel.clone());
+        let mut resources = CheckerResources {
+            accounting: &mut meter,
+            identity: IdentityLimits::default(),
+            cancel: &cancel,
+            exec: &exec,
+        };
+        let scope = Scope::borrow(&mut resources).expect("checker resource scope");
+        assert_eq!(scope.retain(16), Ok(()));
+        cancel.cancel(CancelCause::Requested);
+        assert_eq!(
+            scope.retain(8),
+            Err(CheckerResourceRefusal::Cancelled(CancelCause::Requested))
+        );
+        assert_eq!(storage.budget().live(), 16);
+        drop(scope);
+        assert_eq!(storage.budget().live(), 0);
+    }
+
+    #[trace("FR-163-AC-14", "FR-183-AC-14")]
+    #[test]
+    fn a_context_on_another_cancel_handle_is_refused() {
+        let cancel = Cancel::new();
+        let other = Cancel::new();
+        let bounds = bounds(&other);
+        let exec = Exec::route_root(&bounds, checker_storage(64));
+        let mut meter = Meter::new(limits(10_000)).with_cancel(cancel.clone());
+        let mut resources = CheckerResources {
+            accounting: &mut meter,
+            identity: IdentityLimits::default(),
+            cancel: &cancel,
+            exec: &exec,
+        };
+        assert!(matches!(
+            Scope::borrow(&mut resources),
+            Err(CheckerResourceRefusal::CancellationHandle)
+        ));
+    }
+
     // Resource component control; full product/trace acceptance is exercised
     // at the consuming entries after activation.
     #[trace("FR-163-AC-14", "FR-183-AC-14")]
     #[test]
     fn key_and_restore_lend_the_same_preconsumed_meter() {
         let cancel = Cancel::new();
+        let bounds = bounds(&cancel);
+        let exec = Exec::route_root(&bounds, checker_storage(1000));
         let mut meter = Meter::new(limits(5)).with_cancel(cancel.clone());
         meter
             .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(2_u64)))
@@ -510,6 +722,7 @@ mod tests {
             accounting: &mut meter,
             identity: IdentityLimits::default().with_input_bytes(37),
             cancel: &cancel,
+            exec: &exec,
         };
         let scope = Scope::borrow(&mut resources).expect("original resources");
         {
@@ -533,6 +746,9 @@ mod tests {
     #[test]
     fn original_cancellation_preserves_its_cause_and_consumed_prefix() {
         let cancel = Cancel::new();
+        let bounds = bounds(&cancel);
+        let storage = checker_storage(1000);
+        let exec = Exec::route_root(&bounds, storage.clone());
         let mut meter = Meter::new(limits(5)).with_cancel(cancel.clone());
         meter
             .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(2_u64)))
@@ -542,24 +758,29 @@ mod tests {
             accounting: &mut meter,
             identity: IdentityLimits::default().with_input_bytes(37),
             cancel: &cancel,
+            exec: &exec,
         };
         assert!(matches!(
             Scope::borrow(&mut resources),
             Err(CheckerResourceRefusal::Cancelled(CancelCause::Deadline))
         ));
         assert_eq!(meter.consumed(LimitKind::WorkUnits), 2);
+        assert_eq!(storage.budget().live(), 0);
     }
 
     #[trace("FR-163-AC-14", "FR-183-AC-14")]
     #[test]
     fn canonical_fields_keep_the_nondefault_identity_ceiling() {
         let cancel = Cancel::new();
+        let bounds = bounds(&cancel);
+        let exec = Exec::route_root(&bounds, checker_storage(1000));
         let mut meter = Meter::new(limits(1000)).with_cancel(cancel.clone());
         let identity = IdentityLimits::default().with_input_bytes(4);
         let mut resources = CheckerResources {
             accounting: &mut meter,
             identity,
             cancel: &cancel,
+            exec: &exec,
         };
         let scope = Scope::borrow(&mut resources).expect("original resources");
         assert_eq!(scope.identity(), identity);

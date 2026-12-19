@@ -15,6 +15,10 @@ pub enum CheckerResourceRefusal {
     /// The original invocation cancellation cause.
     #[error("checker cancelled: {0:?}")]
     Cancelled(CancelCause),
+    /// FR-286's common stop record: the checker's byte owner reached
+    /// `storage.checker_bytes`, or its context observed a deadline or cancel.
+    #[error("checker stopped: {0:?}")]
+    Stopped(Box<fsl_foundation::stop_record::StopRecord>),
     /// The model identity primitive refused its bounded operation.
     #[error("checker identity stopped: {0}")]
     Identity(ModelKeyError),
