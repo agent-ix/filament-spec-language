@@ -931,7 +931,9 @@ impl Lowering<'_> {
                     keys[index] = Some(map.key().checked_copy(bounds, storage).map_err(&stopped)?);
                     map.values()
                 }
-                (ClockPlaceStep::Slot(_), ValueType::Collection(collection)) => collection.element(),
+                (ClockPlaceStep::Slot(_), ValueType::Collection(collection)) => {
+                    collection.element()
+                }
                 (ClockPlaceStep::Field(name), ValueType::Composite(handle)) => {
                     match types
                         .composite(handle, bounds, storage)
@@ -1100,8 +1102,8 @@ impl Lowering<'_> {
                 MemberTerm::binding("path", BindingValue::Tuple(TupleTerm::new(path))),
                 MemberTerm::binding("resolved_path", BindingValue::Tuple(TupleTerm::new(rows))),
             ]);
-            let operands =
-                super::timed_body_operands(&body, self.exact()).map_err(super::stopped(location))?;
+            let operands = super::timed_body_operands(&body, self.exact())
+                .map_err(super::stopped(location))?;
             let node = self.insert(
                 location,
                 NodeTag::TimedModel,

@@ -6,8 +6,8 @@ use super::super::stage_exec::StageExec;
 use super::super::*;
 use super::admission::Admitted;
 use super::CheckRun;
-use crate::check::check::StagedTypes;
 use crate::check::abstraction::ModelNames;
+use crate::check::check::StagedTypes;
 use crate::check::timed_model::TimedDrafts;
 use crate::library::extension::HeldExtensions;
 use crate::model::normalize::EffectiveView;
@@ -741,7 +741,11 @@ fn scope(
         storage,
     )
     .map_err(stopped)?
-    .with_variant_types(std::mem::take(&mut declarations.variant_types), bounds, storage)
+    .with_variant_types(
+        std::mem::take(&mut declarations.variant_types),
+        bounds,
+        storage,
+    )
     .map_err(stopped)?
     .with_untyped_members(std::mem::take(&mut declarations.untyped_members))
     .with_model_spellings(std::mem::take(&mut declarations.model_spellings))
@@ -796,11 +800,16 @@ fn scope(
             .map(|protocol| protocol.name.name.as_str()),
     );
     scope.authoring = declarations.authoring.take();
-    let symmetric_objects = declarations
-        .models
-        .iter()
-        .flat_map(|model| model.symmetric_object_types(|sub, sup| scope.types().conforms(sub, sup)))
-        .collect();
+    let mut symmetric_objects = std::collections::BTreeMap::new();
+    for model in &declarations.models {
+        symmetric_objects.extend(
+            model
+                .symmetric_object_types(|sub, sup| {
+                    scope.types().conforms(sub, sup, bounds, storage)
+                })
+                .map_err(&stopped)?,
+        );
+    }
     Ok(scope.with_symmetric_objects(symmetric_objects))
 }
 

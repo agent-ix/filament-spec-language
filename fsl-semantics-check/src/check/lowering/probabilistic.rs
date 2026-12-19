@@ -331,6 +331,7 @@ impl Lowering<'_> {
         };
         let operand = self
             .function_body_operand(&function)
+            .map_err(super::stopped(&at))?
             .ok_or_else(|| stage_fault(&at, "reward-function-has-a-body"))?;
         Ok(Some(LoweredReward {
             declaring: declaring_node,
@@ -345,27 +346,36 @@ impl Lowering<'_> {
     /// was lowered once, under the lowering's own charge, so this reads one
     /// binding and walks nothing.
     #[ix_trace_rs::string_edge]
-    fn function_body_operand(&self, function: &NodeKey) -> Option<PathSegment> {
-        let BodyTerm::Aggregate(aggregate) = self.graph.nodes.get(function)?.body() else {
-            return None;
+    fn function_body_operand(
+        &self,
+        function: &NodeKey,
+    ) -> Result<Option<PathSegment>, filament_exact::Stop> {
+        let Some(BodyTerm::Aggregate(aggregate)) =
+            self.graph.nodes.get(function).map(|node| node.body())
+        else {
+            return Ok(None);
         };
-        aggregate.members.iter().find_map(|member| {
-            let MemberTerm::Binding(Binding { name, value, .. }) = member else {
-                return None;
-            };
-            if name != FUNCTION_BODY {
-                return None;
-            }
-            match value {
-                BindingValue::Leaf(LeafTerm::Reference {
-                    target: NodeRef::Admitted(key),
-                }) => Some(PathSegment::Node(key.clone())),
-                BindingValue::Leaf(LeafTerm::Literal { value, .. }) => {
-                    Some(PathSegment::Text(literal_operand_text(value)))
+        aggregate
+            .members
+            .iter()
+            .find_map(|member| {
+                let MemberTerm::Binding(Binding { name, value, .. }) = member else {
+                    return None;
+                };
+                if name != FUNCTION_BODY {
+                    return None;
                 }
-                _ => None,
-            }
-        })
+                match value {
+                    BindingValue::Leaf(LeafTerm::Reference {
+                        target: NodeRef::Admitted(key),
+                    }) => Some(Ok(PathSegment::Node(key.clone()))),
+                    BindingValue::Leaf(LeafTerm::Literal { value, .. }) => {
+                        Some(literal_operand_text(value, self.exact()).map(PathSegment::Text))
+                    }
+                    _ => None,
+                }
+            })
+            .transpose()
     }
 }
 

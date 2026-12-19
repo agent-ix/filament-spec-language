@@ -126,8 +126,9 @@ pub(crate) use model::{
 };
 pub use model::{
     clock_field_member_type, collection_kind, model_root_key, source_object_owner_chain,
-    AdmittedModel, DeclaringForm, ForeignView, ModelClause, SelectedModelUnion,
-    SelectedModelUnionCase, SelectedModelUnionPayload, SourceClockEntry, SourceClockMembers,
+    AdmittedModel, DeclaringForm, ForeignView, ModelAdmissionFailure, ModelClause,
+    SelectedModelUnion, SelectedModelUnionCase, SelectedModelUnionPayload, SourceClockEntry,
+    SourceClockMembers,
 };
 pub(crate) use model::{
     model_node_content, population_node_content, SelectedModelEnumDeclaration,
@@ -1448,7 +1449,9 @@ fn poll(exec: &StageExec, location: &Location) -> Result<(), SemanticCheckRefusa
 }
 
 /// The refusal at `location` of a kernel stop.
-pub(crate) fn stopped(location: &Location) -> impl Fn(filament_exact::Stop) -> SemanticCheckRefusal + '_ {
+pub(crate) fn stopped(
+    location: &Location,
+) -> impl Fn(filament_exact::Stop) -> SemanticCheckRefusal + '_ {
     move |stop| super::stage_exec::stop_refusal(location, &stop)
 }
 
@@ -1997,8 +2000,9 @@ impl<'w> filament_walk::Walk for LeafWalk<'w> {
             }
             LeafVisit::Member(member) => {
                 let name = member.identifier();
-                let admitted = filament_exact::is_identifier(name, self.exec.bounds(), self.exec.storage())
-                    .map_err(stopped(self.location));
+                let admitted =
+                    filament_exact::is_identifier(name, self.exec.bounds(), self.exec.storage())
+                        .map_err(stopped(self.location));
                 if !into_flow(admitted)? {
                     return ControlFlow::Break(refuse(
                         self.location,
@@ -2021,8 +2025,9 @@ impl<'w> filament_walk::Walk for LeafWalk<'w> {
             }
             LeafVisit::Field(field) => {
                 let name = field.name();
-                let admitted = filament_exact::is_identifier(name, self.exec.bounds(), self.exec.storage())
-                    .map_err(stopped(self.location));
+                let admitted =
+                    filament_exact::is_identifier(name, self.exec.bounds(), self.exec.storage())
+                        .map_err(stopped(self.location));
                 if !into_flow(admitted)? {
                     return ControlFlow::Break(refuse(
                         self.location,
@@ -2211,22 +2216,21 @@ impl<'w> LeafWalk<'w> {
             if names.contains_key(&composite) {
                 continue;
             }
-            let mut members: Vec<&ValueType> =
-                match types
-                    .composite(&composite, self.exec.bounds(), self.exec.storage())
-                    .map_err(stopped(location))?
-                    .map(|c| c.shape())
-                {
-                    Some(CompositeShape::Record(fields)) => {
-                        fields.iter().map(FieldDeclaration::value_type).collect()
-                    }
-                    Some(CompositeShape::Tuple(positions)) => positions.iter().collect(),
-                    Some(CompositeShape::Union(union_members)) => union_members
-                        .iter()
-                        .flat_map(|member| member.positions())
-                        .collect(),
-                    None => return Err(fault(location, KeyFault::UnknownComposite(composite))),
-                };
+            let mut members: Vec<&ValueType> = match types
+                .composite(&composite, self.exec.bounds(), self.exec.storage())
+                .map_err(stopped(location))?
+                .map(|c| c.shape())
+            {
+                Some(CompositeShape::Record(fields)) => {
+                    fields.iter().map(FieldDeclaration::value_type).collect()
+                }
+                Some(CompositeShape::Tuple(positions)) => positions.iter().collect(),
+                Some(CompositeShape::Union(union_members)) => union_members
+                    .iter()
+                    .flat_map(|member| member.positions())
+                    .collect(),
+                None => return Err(fault(location, KeyFault::UnknownComposite(composite))),
+            };
             let mut named = Vec::new();
             let mut direct = false;
             while let Some(value_type) = members.pop() {
@@ -3209,24 +3213,26 @@ impl<'a> Lowering<'a> {
                 }
             }
         }
-        let key = self.mint_key(location, |ordinal, bounds, storage| match &content.declaration {
-            Some(names) => declaration_key(
-                &package,
-                names,
-                content.owner_model.as_ref(),
-                ordinal,
-                bounds,
-                storage,
-            ),
-            None => super::derived_node_key(
-                &package,
-                content.node_tag,
-                content.semantic_form,
-                copy_operands(&operands, bounds)?,
-                ordinal,
-                bounds,
-                storage,
-            ),
+        let key = self.mint_key(location, |ordinal, bounds, storage| {
+            match &content.declaration {
+                Some(names) => declaration_key(
+                    &package,
+                    names,
+                    content.owner_model.as_ref(),
+                    ordinal,
+                    bounds,
+                    storage,
+                ),
+                None => super::derived_node_key(
+                    &package,
+                    content.node_tag,
+                    content.semantic_form,
+                    copy_operands(&operands, bounds)?,
+                    ordinal,
+                    bounds,
+                    storage,
+                ),
+            }
         })?;
         self.node_index.insert(content.clone(), key.clone());
         Ok(key)
@@ -3278,16 +3284,18 @@ impl<'a> Lowering<'a> {
         let mut keys: Vec<Option<NodeKey>> = Vec::with_capacity(members.len());
         for draft in members {
             keys.push(match &draft.content.declaration {
-                Some(names) => Some(self.mint_key(&draft.location, |ordinal, bounds, storage| {
-                    declaration_key(
-                        &package,
-                        names,
-                        draft.content.owner_model.as_ref(),
-                        ordinal,
-                        bounds,
-                        storage,
-                    )
-                })?),
+                Some(names) => {
+                    Some(self.mint_key(&draft.location, |ordinal, bounds, storage| {
+                        declaration_key(
+                            &package,
+                            names,
+                            draft.content.owner_model.as_ref(),
+                            ordinal,
+                            bounds,
+                            storage,
+                        )
+                    })?)
+                }
                 None => None,
             });
         }
@@ -3312,7 +3320,14 @@ impl<'a> Lowering<'a> {
             admitted.push(match key {
                 Some(key) => key.clone(),
                 None => self.mint_key(&draft.location, |ordinal, bounds, storage| {
-                    declaration_key(&package, anchor_names, anchor_owner, ordinal, bounds, storage)
+                    declaration_key(
+                        &package,
+                        anchor_names,
+                        anchor_owner,
+                        ordinal,
+                        bounds,
+                        storage,
+                    )
                 })?,
             });
         }
@@ -4634,9 +4649,8 @@ impl<'a> Lowering<'a> {
         // A name of a draft that is keyed nowhere: dependency order keys
         // every draft outside a component before the component.
         let unresolved = |location: &Location| fault(location, KeyFault::UnresolvedDraft);
-        let components = strongly_connected_metered(&edges, |node| {
-            poll(self.exec, &drafts[node].location)
-        })?;
+        let components =
+            strongly_connected_metered(&edges, |node| poll(self.exec, &drafts[node].location))?;
         for component in components {
             let members: Vec<PlaceholderId> = component.iter().map(|at| handles[*at]).collect();
             let member_set: HashSet<PlaceholderId> = members.iter().copied().collect();
@@ -5216,11 +5230,11 @@ impl<'a> Lowering<'a> {
                 Some(result_type)
             } else if let Some((child, interval)) = first_matching_range {
                 {
-                let interval = interval
-                    .checked_copy(self.exec.bounds(), self.exec.storage())
-                    .map_err(stopped(child.location()))?;
-                Some(self.type_node(&ValueType::Int(interval), child.location())?)
-            }
+                    let interval = interval
+                        .checked_copy(self.exec.bounds(), self.exec.storage())
+                        .map_err(stopped(child.location()))?;
+                    Some(self.type_node(&ValueType::Int(interval), child.location())?)
+                }
             } else {
                 None
             }
@@ -5814,7 +5828,9 @@ impl<'a> Lowering<'a> {
                             name: identifier(
                                 match member {
                                     filament_checked::node::StepIdentityMember::Index => "index",
-                                    filament_checked::node::StepIdentityMember::Message => "message",
+                                    filament_checked::node::StepIdentityMember::Message => {
+                                        "message"
+                                    }
                                 },
                                 node.location(),
                                 self.exact(),
@@ -6245,7 +6261,9 @@ impl<'a> Lowering<'a> {
             NodeKind::ConvertCollection { target, operand } => {
                 let target = target
                     .checked_copy(self.exec.bounds(), self.exec.storage())
-                    .and_then(|target| ValueType::collection(target, self.exec.bounds(), self.exec.storage()))
+                    .and_then(|target| {
+                        ValueType::collection(target, self.exec.bounds(), self.exec.storage())
+                    })
                     .map_err(stopped(node.location()))?;
                 let member = self.type_argument(&target, node.location())?;
                 let leaves =
@@ -6888,8 +6906,9 @@ impl<'a> Lowering<'a> {
                 CheckCause::IllTyped(filament_exact::IllTypedCause::TypeMismatch),
             ));
         };
-        let fields = super::declaration_copy::fields(declared, self.exec.bounds(), self.exec.storage())
-            .map_err(stopped(node.location()))?;
+        let fields =
+            super::declaration_copy::fields(declared, self.exec.bounds(), self.exec.storage())
+                .map_err(stopped(node.location()))?;
         if fields.len() != slots.len() {
             return Err(fault(node.location(), KeyFault::RecordSlotCount));
         }
@@ -7621,7 +7640,10 @@ impl<'a> Lowering<'a> {
                                     declaration: key.clone(),
                                     ordinal,
                                     base: base.clone(),
-                                    exponent: self.exact().copy(exponent).map_err(stopped(&location))?,
+                                    exponent: self
+                                        .exact()
+                                        .copy(exponent)
+                                        .map_err(stopped(&location))?,
                                 });
                             pending.push((
                                 base.clone(),
@@ -7705,7 +7727,10 @@ impl<'a> Lowering<'a> {
                                     declaration: key.clone(),
                                     ordinal,
                                     base: base.clone(),
-                                    exponent: self.exact().copy(exponent).map_err(stopped(&location))?,
+                                    exponent: self
+                                        .exact()
+                                        .copy(exponent)
+                                        .map_err(stopped(&location))?,
                                 });
                             pending.push((
                                 base.clone(),
@@ -7866,7 +7891,9 @@ impl<'a> Lowering<'a> {
                     let option = field
                         .value_type()
                         .checked_copy(self.exec.bounds(), self.exec.storage())
-                        .and_then(|payload| ValueType::option(payload, self.exec.bounds(), self.exec.storage()))
+                        .and_then(|payload| {
+                            ValueType::option(payload, self.exec.bounds(), self.exec.storage())
+                        })
                         .map_err(stopped(frame.node.location()))?;
                     let option = self.type_ref(&option, frame.node.location())?;
                     let member = MemberTerm::bound(
@@ -9355,8 +9382,12 @@ fn derived_operands(
                 })
                 .collect()
         }
-        NodeTag::ScalarType if is_carried_quantity(content) => carried_quantity_operands(aggregate, exact)?,
-        NodeTag::ScalarType if is_bounded_quantity(content) => bounded_quantity_operands(aggregate, exact)?,
+        NodeTag::ScalarType if is_carried_quantity(content) => {
+            carried_quantity_operands(aggregate, exact)?
+        }
+        NodeTag::ScalarType if is_bounded_quantity(content) => {
+            bounded_quantity_operands(aggregate, exact)?
+        }
         _ => Vec::new(),
     })
 }
@@ -10401,7 +10432,7 @@ mod stack_safe {
                         let identity =
                             self.equality_identity(node, key.clone(), location.clone(), &data)?;
                         let data = data_at_lowered_types(self.scope, node, data, self.exact())
-                        .map_err(stopped(location))?;
+                            .map_err(stopped(location))?;
                         self.equality_producer_data
                             .insert((key.clone(), location.clone()), data);
                         self.equality_producer_identities
@@ -11253,10 +11284,8 @@ mod stack_safe {
                 }
                 ValueType::Decimal(decimal) => {
                     let base = self.scalar("decimal", location)?;
-                    let coefficient_min =
-                        self.copied_integer_literal(decimal.lower(), location)?;
-                    let coefficient_max =
-                        self.copied_integer_literal(decimal.upper(), location)?;
+                    let coefficient_min = self.copied_integer_literal(decimal.lower(), location)?;
+                    let coefficient_max = self.copied_integer_literal(decimal.upper(), location)?;
                     let scale_min = self
                         .integer_literal(Integer::from(u64::from(decimal.min_scale())), location)?;
                     let scale_max = self
