@@ -62,7 +62,8 @@ pub(super) fn execute(prepared: PreparedTransfer, settle: &Settle<'_>) -> Result
             extensions: extensions.len(),
         },
         dependent_bytes,
-    )?;
+    )?
+    .with_cancel(settle.cancel);
     let mut observation_bytes = BTreeMap::new();
     for file in files {
         let bytes = intake.file(
@@ -82,6 +83,7 @@ pub(super) fn execute(prepared: PreparedTransfer, settle: &Settle<'_>) -> Result
         .collect::<Vec<_>>();
     let program = program.ok_or_else(|| invalid("program", "missing program source"))?;
     let compile = wire::CompileRequest {
+        deadline_ms: None,
         models: Some(models),
         program: wire::CompileProgram {
             sources: vec![program.source],

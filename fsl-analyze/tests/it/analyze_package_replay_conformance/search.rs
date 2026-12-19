@@ -77,7 +77,7 @@ fn package_item(
     run.document
 }
 
-fn seeded(protocol: &str, key: Option<&str>, spill: Option<u64>) -> Value {
+fn seeded(protocol: &str, key: Option<&str>, spill: Option<u64>, fixture: &str) -> Value {
     let ws = Workspace::new("global-seeded");
     let mut extra = json!({"invocation":function_invocation(),"items":[{"claim":"Flow","kind":"global-conformance"}]});
     if let Some(key) = key {
@@ -94,8 +94,29 @@ fn seeded(protocol: &str, key: Option<&str>, spill: Option<u64>) -> Value {
         bits: FingerprintBits::Bits64,
         seed: FingerprintSeed::from_hex(&"ab".repeat(32)).unwrap(),
     };
+    #[cfg(feature = "test-support")]
+    if spill == Some(1024) {
+        fsl_replay_base::measurement_support::reset_spill_resident_peak();
+    }
     let mut source = native_with_search_controls(&ws, &path, Some(fingerprint), spill);
+    #[cfg(feature = "test-support")]
+    if spill == Some(1024) {
+        let peak = fsl_replay_base::measurement_support::take_spill_resident_peak();
+        eprintln!(
+            "QSL4938 storage-measure route=native_source owner=spill::Resident fixture={fixture} classification={} configured_ceiling_bytes=1024 max_observed_single_resident_peak_bytes={peak} aggregation=max_observed_on_calling_thread",
+            source["items"][0]["record"]["result"].as_str().unwrap_or("unknown"),
+        );
+        fsl_replay_base::measurement_support::reset_spill_resident_peak();
+    }
     let package = package_item(&ws, &path, fingerprint, spill);
+    #[cfg(feature = "test-support")]
+    if spill == Some(1024) {
+        let peak = fsl_replay_base::measurement_support::take_spill_resident_peak();
+        eprintln!(
+            "QSL4938 storage-measure route=package_replay owner=spill::Resident fixture={fixture} classification={} configured_ceiling_bytes=1024 max_observed_single_resident_peak_bytes={peak} aggregation=max_observed_on_calling_thread",
+            package["items"][0]["record"]["result"].as_str().unwrap_or("unknown"),
+        );
+    }
     for document in [&source, &package] {
         fsl_replay::read_outcome_document(&serde_json::to_vec(document).unwrap())
             .expect("strict global document");
@@ -136,12 +157,13 @@ fn global_search_aggregates_unequal_instances_and_preserves_the_later_witness() 
     let blocked =
         order_protocol(true).replace("(placed: Ack) { true }", "(placed: Ack) { k.r1 = 0 }");
     for protocol in [&clean, &blocked] {
-        let p = seeded(protocol, Some("p"), None);
-        let q = seeded(protocol, Some("q"), None);
+        let p = seeded(protocol, Some("p"), None, "protocol-p");
+        let q = seeded(protocol, Some("q"), None, "protocol-q");
         assert!(inputs(&p) > inputs(&q) && inputs(&q) > 0);
         let total = inputs(&p) + inputs(&q);
-        let memory = seeded(protocol, None, None);
-        let disk = seeded(protocol, None, Some(1024));
+        let memory = seeded(protocol, None, None, "in-memory");
+        let fixture = if protocol == &clean { "clean" } else { "blocked" };
+        let disk = seeded(protocol, None, Some(1024), fixture);
         for item in [&memory, &disk] {
             assert_eq!(inputs(item), total);
             if protocol == &clean {
@@ -160,7 +182,7 @@ fn global_search_aggregates_unequal_instances_and_preserves_the_later_witness() 
         }
         assert_eq!(memory["record"], disk["record"]);
     }
-    let stopped = seeded(&clean, None, Some(1));
+    let stopped = seeded(&clean, None, Some(1), "clean-one-byte-denial");
     assert_eq!(inputs(&stopped), 0);
     assert_eq!(stopped["record"]["cause"]["limit"], "spill_memory_bytes");
 }

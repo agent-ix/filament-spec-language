@@ -101,8 +101,11 @@ before any stage.
 - The command shall apply `prepare.compile_work_units` and
   `prepare.code_bytes` independently to JIT preparation. Omitted limits
   retain the FR-255 defaults. An interpreter call refuses either override.
-- The command shall pass `RunRequest.execution_cancel` to function execution
-  on either engine. `RunRequest.cancel` governs only item settlement (FR-961).
+- The command shall pass the one intake-owned cancellation handle
+  (`RunRequest.cancel`, inherited from linked execution preflight where
+  present) to function execution on either engine and item settlement
+  (FR-961). The same finite deadline is inherited across preflight, provider
+  setup, execution and result publication (FR-255).
 
 ## Acceptance Criteria
 

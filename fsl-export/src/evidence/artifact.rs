@@ -25,6 +25,7 @@ enum AdmissionFailureKind {
     Invalid,
     Io,
     Limit,
+    Cancelled(filament_exact::CancelCause),
 }
 
 impl AdmissionError {
@@ -52,12 +53,30 @@ impl AdmissionError {
     pub(crate) fn limit_reached(&self) -> bool {
         self.kind == AdmissionFailureKind::Limit
     }
+
+    pub(crate) fn cancelled(&self) -> Option<filament_exact::CancelCause> {
+        match self.kind {
+            AdmissionFailureKind::Cancelled(cause) => Some(cause),
+            _ => None,
+        }
+    }
 }
 
 /// Resolve `path` from a held request directory without following links, then
 /// validate and copy from the same opened regular-file descriptor.
 #[implements("FR-1022-AC-21")]
 pub fn read(directory: &Path, path: &str, maximum: u64) -> Result<Vec<u8>, AdmissionError> {
+    read_with_cancel(directory, path, maximum, &filament_exact::Cancel::new())
+}
+
+/// Admit and copy evidence under the command route's cancellation handle.
+pub fn read_with_cancel(
+    directory: &Path,
+    path: &str,
+    maximum: u64,
+    cancel: &filament_exact::Cancel,
+) -> Result<Vec<u8>, AdmissionError> {
+    poll(cancel)?;
     let relative = Path::new(path);
     if relative.is_absolute() {
         return Err(AdmissionError::invalid(
@@ -93,6 +112,7 @@ pub fn read(directory: &Path, path: &str, maximum: u64) -> Result<Vec<u8>, Admis
     .map_err(|error| AdmissionError::io(format!("cannot open request directory: {error}")))?;
     let mut parent = root;
     for name in &names[..names.len() - 1] {
+        poll(cancel)?;
         parent = openat(
             &parent,
             Path::new(name),
@@ -114,10 +134,25 @@ pub fn read(directory: &Path, path: &str, maximum: u64) -> Result<Vec<u8>, Admis
     .map_err(|error| {
         AdmissionError::invalid(format!("file is unavailable or a symlink: {error}"))
     })?;
-    copy_opened(descriptor, maximum)
+    copy_opened(descriptor, maximum, cancel)
 }
 
-fn copy_opened(descriptor: std::os::fd::OwnedFd, maximum: u64) -> Result<Vec<u8>, AdmissionError> {
+fn poll(cancel: &filament_exact::Cancel) -> Result<(), AdmissionError> {
+    match cancel.cause() {
+        Some(cause) => Err(AdmissionError {
+            message: "route cancelled".to_owned(),
+            kind: AdmissionFailureKind::Cancelled(cause),
+        }),
+        None => Ok(()),
+    }
+}
+
+fn copy_opened(
+    descriptor: std::os::fd::OwnedFd,
+    maximum: u64,
+    cancel: &filament_exact::Cancel,
+) -> Result<Vec<u8>, AdmissionError> {
+    poll(cancel)?;
     let metadata = fstat(&descriptor)
         .map_err(|error| AdmissionError::io(format!("cannot inspect opened file: {error}")))?;
     if !SFlag::from_bits_truncate(metadata.st_mode).contains(SFlag::S_IFREG) {
@@ -135,9 +170,19 @@ fn copy_opened(descriptor: std::os::fd::OwnedFd, maximum: u64) -> Result<Vec<u8>
     }
     let file = File::from(descriptor);
     let mut bytes = Vec::new();
-    file.take(maximum.saturating_add(1))
-        .read_to_end(&mut bytes)
-        .map_err(|error| AdmissionError::io(format!("cannot copy opened file: {error}")))?;
+    let mut file = file.take(maximum.saturating_add(1));
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        poll(cancel)?;
+        let count = file
+            .read(&mut buffer)
+            .map_err(|error| AdmissionError::io(format!("cannot copy opened file: {error}")))?;
+        if count == 0 {
+            break;
+        }
+        bytes.extend_from_slice(&buffer[..count]);
+    }
+    poll(cancel)?;
     let copied_size = u64::try_from(bytes.len()).map_err(|_| {
         AdmissionError::invalid("copied evidence size is not representable".to_owned())
     })?;
@@ -216,6 +261,9 @@ mod tests {
         std::fs::rename(&path, &moved).unwrap();
         std::fs::write(&path, b"replacement proof").unwrap();
 
-        assert_eq!(copy_opened(descriptor, 64).unwrap(), b"original proof");
+        assert_eq!(
+            copy_opened(descriptor, 64, &filament_exact::Cancel::new()).unwrap(),
+            b"original proof"
+        );
     }
 }

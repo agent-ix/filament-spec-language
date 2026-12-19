@@ -208,6 +208,9 @@ impl Reads {
         let SettingName::Stage(setting) = name else {
             return self.accounting;
         };
+        if setting == Setting::EvaluationDeadlineMs {
+            return true;
+        }
         match self.settings {
             StageSettings::Families(held) => family(setting).is_some_and(|f| held.contains(&f)),
             StageSettings::Operation(operation) => {
@@ -280,7 +283,11 @@ impl RunRoute {
             Self::ValueSynthesis => evaluates(compiling!()),
             Self::PackageSynthesis => evaluates(StageSettings::Families(&[Family::Imports])),
             Self::PackagePlanSynthesis => evaluates(StageSettings::Families(&[
-                Family::Imports, Family::Model, Family::Observation, Family::Emit, Family::Identity,
+                Family::Imports,
+                Family::Model,
+                Family::Observation,
+                Family::Emit,
+                Family::Identity,
             ])),
             Self::ModelBasedTest => evaluates(compiling!(Observation, Expansion)),
             Self::RefinementTransfer | Self::TlLowering | Self::ValueInvariants => {

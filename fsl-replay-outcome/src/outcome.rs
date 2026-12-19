@@ -4931,6 +4931,7 @@ fn clause_run_diagnostic(report: &ClauseRunReport) -> Option<ItemDiagnostic> {
 }
 
 #[implements("FR-286-AC-11", "FR-286-AC-12")]
+#[implements("FR-276-AC-7")]
 fn clause_run_cause(report: &ClauseRunReport, clause: &str) -> Option<ItemCause> {
     let catalog = |code: &'static str, cause: &'static str| ItemCause {
         code: Some(code.to_owned()),
@@ -5076,6 +5077,12 @@ fn clause_run_cause(report: &ClauseRunReport, clause: &str) -> Option<ItemCause>
                 .map(ItemLocus::Outcome),
             ..ItemCause::kind("")
         }),
+        ClauseDisposition::ArgumentRefusal(refusal) if refusal.cancel_cause().is_some() => {
+            Some(ItemCause {
+                source: refusal.cancel_cause(),
+                ..ItemCause::kind("cancelled")
+            })
+        }
         ClauseDisposition::Evaluate(CallOutcome::Undefined { reason, location }) => {
             Some(location.as_ref().map_or_else(
                 || ItemCause::undefined_evaluation(clause, *reason),

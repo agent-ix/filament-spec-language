@@ -171,6 +171,7 @@ impl RequestIntake {
         let limits = RunLimits {
             request_bytes: 65_536,
             dependent_bytes: 262_144,
+            ..RunLimits::default()
         };
         let overrides = RequestOverrides::default();
         let exit = match verb {
