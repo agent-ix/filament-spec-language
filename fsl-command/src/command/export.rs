@@ -776,11 +776,21 @@ fn written(
     let mut file_committed = false;
     if let (Some(Mapped::Assembled { text, .. }), Category::Success) = (mapped, category) {
         if let Some(path) = output {
-            output_file::write_new_file_cancellable(path, text.as_bytes(), cancel, &|| {
-                if let Some(deadline) = deadline {
-                    deadline.commit_at(DeadlineCheckpoint::RunPublication);
-                }
-            })
+            output_file::write_new_file_cancellable(
+                path,
+                text.as_bytes(),
+                cancel,
+                &|| {
+                    if let Some(deadline) = deadline {
+                        deadline.poll_at(DeadlineCheckpoint::FileStaging);
+                    }
+                },
+                &|| {
+                    if let Some(deadline) = deadline {
+                        deadline.commit_at(DeadlineCheckpoint::RunPublication);
+                    }
+                },
+            )
             .map_err(|cause| match cause {
                 RunCause::Io { path, error } => RunCause::ExportOutput { path, error },
                 other => other,

@@ -4884,6 +4884,7 @@ fn compile_outcome_inner(
                     output,
                     outcome.artifact.bytes(),
                     cancel,
+                    &|| deadline.poll_at(analyze::deadline::DeadlineCheckpoint::FileStaging),
                     &|| deadline.poll(),
                 )?;
             }

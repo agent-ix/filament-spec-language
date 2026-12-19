@@ -200,6 +200,108 @@ fn export_publication_samples_the_deadline_and_preserves_a_committed_target() {
     }
 }
 
+#[test]
+#[trace("FR-276-AC-7", "FR-810-AC-2")]
+fn an_export_deadline_after_staging_begins_stops_before_the_target_link() {
+    use filament_exact::{Cancel, CancelCause};
+    use fsl_command::command::{self, DeadlineCheckpoint, ExportSelection, RunRequest};
+    use std::sync::{
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        Arc,
+    };
+    use std::time::Duration;
+
+    for expire_at in [
+        None,
+        Some(DeadlineCheckpoint::FileStaging),
+        Some(DeadlineCheckpoint::RunPublication),
+    ] {
+        let mut export = member();
+        export["output"] = json!({"file":"counter.tla"});
+        let (case, path) = braking(COUNTER.as_bytes(), export);
+        let target = case.path("counter.tla");
+        let observed_staging = Arc::new(AtomicBool::new(false));
+        let observed_publication = Arc::new(AtomicBool::new(false));
+        let staged = observed_staging.clone();
+        let publication = observed_publication.clone();
+        let staged_directory = case.path("");
+        let observed_target = target.clone();
+        let elapsed = Arc::new(AtomicU64::new(0));
+        let now = elapsed.clone();
+        let clock = Arc::new(move |checkpoint| {
+            if matches!(
+                checkpoint,
+                DeadlineCheckpoint::FileStaging | DeadlineCheckpoint::RunPublication
+            ) {
+                let has_staged_bytes = std::fs::read_dir(&staged_directory).unwrap().any(|entry| {
+                    let entry = entry.unwrap();
+                    entry
+                        .file_name()
+                        .to_string_lossy()
+                        .starts_with(".counter.tla.")
+                        && entry.metadata().unwrap().len() > 0
+                });
+                if checkpoint == DeadlineCheckpoint::FileStaging && has_staged_bytes {
+                    staged.store(true, Ordering::Relaxed);
+                }
+                if checkpoint == DeadlineCheckpoint::RunPublication {
+                    assert!(
+                        has_staged_bytes,
+                        "publication is sampled only after the complete file was staged"
+                    );
+                    assert!(!observed_target.exists(), "the target has not been linked");
+                    publication.store(true, Ordering::Relaxed);
+                }
+                if expire_at == Some(checkpoint) && has_staged_bytes {
+                    now.store(100, Ordering::Relaxed);
+                }
+            }
+            Duration::from_millis(now.load(Ordering::Relaxed))
+        });
+        let cancel = Cancel::new();
+        let mut request = RunRequest::new(&path, &crate::negotiation::Fr290);
+        request.cancel = Some(&cancel);
+        request.limits.deadline_ms = Some(100);
+        request.export = Some(ExportSelection::Ordinary);
+        let result = command::run_with_test_clock(&request, clock);
+        assert!(
+            observed_staging.load(Ordering::Relaxed),
+            "the staging poll sees actual written bytes"
+        );
+        assert_eq!(
+            observed_publication.load(Ordering::Relaxed),
+            expire_at != Some(DeadlineCheckpoint::FileStaging)
+        );
+        assert!(std::fs::read_dir(case.path("")).unwrap().all(|entry| !entry
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with(".counter.tla.")));
+        if expire_at.is_some() {
+            let error = result.expect_err("the expired staging operation cannot link its target");
+            assert_eq!(cancel.cause(), Some(CancelCause::Deadline));
+            assert_eq!(error.category().exit_code(), 22);
+            let document: Value = serde_json::from_slice(
+                &fsl_command::outcome_format::outcome_document_bytes(&error.outcome_document())
+                    .unwrap(),
+            )
+            .unwrap();
+            assert_eq!(document["operation"], "export", "{document}");
+            assert_eq!(
+                document["diagnostics"][0]["cause"], "deadline",
+                "{document}"
+            );
+            assert!(document["result"].is_null(), "{document}");
+            assert!(!target.exists());
+        } else {
+            let result = result.expect("the timely control links its complete output");
+            assert_eq!(cancel.cause(), None);
+            assert_eq!(result.exit_code, 0);
+            assert!(std::fs::metadata(&target).unwrap().len() > 0);
+        }
+    }
+}
+
 /// FR-255-AC-51: source export charges its generated package's measured
 /// strict-read heap bytes to the caller's independent byte setting.
 #[test]

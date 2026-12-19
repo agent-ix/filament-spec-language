@@ -17,30 +17,35 @@ const TEMPORARY_ATTEMPTS: usize = 64;
 /// Create `path` holding `bytes`, never replacing what is there.
 #[cfg(test)]
 pub(super) fn write_new_file(path: &Path, bytes: &[u8]) -> Result<()> {
-    write_new_file_cancellable(path, bytes, &filament_exact::Cancel::new(), &|| {})
+    write_new_file_cancellable(path, bytes, &filament_exact::Cancel::new(), &|| {}, &|| {})
 }
 
-/// Stage the whole output, check the route's cancellation handle before
-/// publication, then atomically make the complete file visible.
+/// Stage the whole output under the caller's staging checkpoints, then
+/// sample the publication decision once and atomically make it visible.
 pub(super) fn write_new_file_cancellable(
     path: &Path,
     bytes: &[u8],
     cancel: &filament_exact::Cancel,
-    checkpoint: &dyn Fn(),
+    staging_checkpoint: &dyn Fn(),
+    publication_checkpoint: &dyn Fn(),
 ) -> Result<()> {
     write_new_file_with_cancel(
         path,
         bytes,
         cancel,
-        checkpoint,
+        publication_checkpoint,
         |temporary, target| std::fs::hard_link(temporary, target),
         |file, bytes| {
             for block in bytes.chunks(64 * 1024) {
-                checkpoint();
+                staging_checkpoint();
                 if cancel.cause().is_some() {
                     return Err(io::Error::from(io::ErrorKind::Interrupted));
                 }
                 file.write_all(block)?;
+            }
+            staging_checkpoint();
+            if cancel.cause().is_some() {
+                return Err(io::Error::from(io::ErrorKind::Interrupted));
             }
             file.sync_all()
         },
@@ -174,7 +179,7 @@ fn write_new_file_with_cancel(
     path: &Path,
     bytes: &[u8],
     cancel: &filament_exact::Cancel,
-    checkpoint: &dyn Fn(),
+    publication_checkpoint: &dyn Fn(),
     link: impl FnOnce(&Path, &Path) -> io::Result<()>,
     write: impl Fn(&mut std::fs::File, &[u8]) -> io::Result<()>,
 ) -> Result<()> {
@@ -199,9 +204,7 @@ fn write_new_file_with_cancel(
     // This call created `temporary`, so it alone removes it, on every path.
     let staged = write(&mut file, bytes);
     drop(file);
-    checkpoint();
-    // Cancellation before the publish decision leaves no target or temporary
-    // output. Cancellation after the link succeeds leaves the finished file.
+    // A staging stop or write error has no completed output to publish.
     if let Err(cause) = super::poll_cancel(cancel) {
         let _ = std::fs::remove_file(&temporary);
         return Err(cause);
@@ -209,6 +212,13 @@ fn write_new_file_with_cancel(
     if let Err(error) = staged {
         let _ = std::fs::remove_file(&temporary);
         return Err(io(error));
+    }
+    // The completed file has been written and synced. This is the sole
+    // publication decision. Cancellation after the link leaves the file.
+    publication_checkpoint();
+    if let Err(cause) = super::poll_cancel(cancel) {
+        let _ = std::fs::remove_file(&temporary);
+        return Err(cause);
     }
     let outcome = match link(&temporary, path) {
         Ok(()) => Ok(()),

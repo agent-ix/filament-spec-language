@@ -92,6 +92,8 @@ pub enum DeadlineCheckpoint {
     Elapsed,
     /// A completed, rendered run result awaiting publication.
     RunPublication,
+    /// An output file's temporary bytes are still being staged or synced.
+    FileStaging,
     /// An analyze/prove item about to publish its terminal record.
     AnalyzeItem(usize),
     /// A replay byte provision about to be read, in request order.
