@@ -165,7 +165,7 @@ impl NativeJoinFailure {
     }
 
     /// The stop the caller's owners raised, retained by the original cause.
-    pub(crate) fn stop(&self) -> Option<&filament_exact::Stop> {
+    pub fn stop(&self) -> Option<&filament_exact::Stop> {
         match self {
             Self::Limit(error) => error.native.stop(),
             Self::Projection(error) => error.stop.as_ref(),
