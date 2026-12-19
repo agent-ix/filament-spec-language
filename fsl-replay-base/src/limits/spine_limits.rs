@@ -285,6 +285,9 @@ pub struct PackageEmissionLimits {
     /// Inclusive canonical bytes of one emitted package, set by
     /// `emit.output_bytes`. Defaults to 16777216.
     pub output_bytes: u64,
+    /// Projected nodes of one request's checked authoring output, set by
+    /// `output.projected_nodes`. Defaults to 1048576.
+    pub projected_nodes: u64,
     /// Cumulative work of one consuming-use metadata producer.
     pub use_location_work_units: u64,
     /// Cumulative logical ownership of its rows and scratch state.
@@ -295,6 +298,7 @@ impl Default for PackageEmissionLimits {
     fn default() -> Self {
         Self {
             output_bytes: EMIT_OUTPUT_BYTES_DEFAULT,
+            projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
             use_location_work_units: fsl_foundation::setting::DEFAULT_EMIT_USE_LOCATION_WORK_UNITS,
             use_location_storage: fsl_foundation::setting::DEFAULT_EMIT_USE_LOCATION_STORAGE,
         }
@@ -313,11 +317,13 @@ impl PackageEmissionLimits {
     #[must_use]
     pub const fn emit(self) -> fsl_package_base::EmitLimits {
         fsl_package_base::EmitLimits::new(self.output_bytes)
+            .with_projected_nodes(self.projected_nodes)
             .with_use_location_limits(self.use_location_work_units, self.use_location_storage)
     }
 }
 
-/// FR-255: the `emit.output_bytes` setting, mapped through the emit limits.
+/// FR-255: the `emit.output_bytes` and `output.projected_nodes` settings,
+/// mapped through the emit limits.
 impl fsl_foundation::SettingLimits for PackageEmissionLimits {
     fn bounds(&self) -> Vec<(fsl_foundation::Setting, u64)> {
         self.emit().bounds()
@@ -329,6 +335,7 @@ impl fsl_foundation::SettingLimits for PackageEmissionLimits {
         let (output_bytes, use_location_work_units, use_location_storage) =
             fsl_package_base::internal::emit_limit_values(&emit);
         self.output_bytes = output_bytes;
+        self.projected_nodes = emit.projected_nodes;
         self.use_location_work_units = use_location_work_units;
         self.use_location_storage = use_location_storage;
         changed

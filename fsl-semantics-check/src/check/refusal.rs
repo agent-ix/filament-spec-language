@@ -2968,6 +2968,7 @@ impl TryFrom<Setting> for CheckingLimitKind {
             | Setting::I2WorkUnits
             | Setting::I2NativeJoinStorage
             | Setting::I2ReadStorageBytes
+            | Setting::OutputProjectedNodes
             | Setting::EmitOutputBytes
             | Setting::EmitUseLocationWorkUnits
             | Setting::EmitUseLocationStorage

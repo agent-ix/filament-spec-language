@@ -442,6 +442,19 @@ pub fn emit_limit_values(limits: &crate::EmitLimits) -> (u64, u64, u64) {
     )
 }
 
+/// The per-request limits of one checked authoring output owner: the
+/// projected-node bound (`output.projected_nodes`) and the canonical-byte
+/// bound (`emit.output_bytes`) of `limits`.
+#[must_use]
+pub fn output_admission_limits(
+    limits: &crate::EmitLimits,
+) -> fsl_foundation::budget::OutputAdmissionLimits {
+    fsl_foundation::budget::OutputAdmissionLimits {
+        work_units: limits.projected_nodes,
+        output_bytes: limits.output_bytes,
+    }
+}
+
 /// Read limits needed by the reader's structural preflight.
 pub fn read_limit_values(limits: &crate::V2ReadLimits) -> (usize, u64) {
     (limits.artifact_bytes, limits.storage)

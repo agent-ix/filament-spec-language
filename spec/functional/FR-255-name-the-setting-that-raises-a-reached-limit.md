@@ -188,7 +188,7 @@ engine limits and the typed inspection operation's limit have their own table
 | `i2.native_join_storage` | I2 v2 reader native identity join | logical storage | `V2ReadLimits.storage`; native-join budget storage | 16777216 logical units |
 | `i2.read_storage_bytes` | I2 v2 strict read | input bytes | `V2ReadLimits.read_storage_bytes`; strict-read native budget | 16777216 bytes |
 | `emit.output_bytes` | E4 emit | input bytes | `fsl_package::EmitLimits` output_bytes; `fsl_replay::spine::PackageLimits` output_bytes | 16777216 bytes |
-| `output.projected_nodes` | checked authoring output admission | projected node count | per-request projected-node admission bound | `TBD(measurement)` nodes |
+| `output.projected_nodes` | checked authoring output admission | projected node count | per-request projected-node admission bound | 1048576 nodes |
 | `emit.use_location_work_units` | E4 consuming-use metadata producer | node visit count | `EmitLimits` and spine `PackageLimits` producer visits | 16777216 visits |
 | `emit.use_location_storage` | E4 consuming-use metadata producer | logical storage | `EmitLimits` and spine `PackageLimits` producer storage | 16777216 logical units |
 | `export.output_bytes` | export | input bytes | the export limits' output_bytes: the bytes of the TLA+ or Lean target text (FR-1015) | 16777216 bytes |

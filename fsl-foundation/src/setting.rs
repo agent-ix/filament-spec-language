@@ -27,6 +27,9 @@ pub const DEFAULT_TASK_PRODUCT_MAX_WORK: u64 = 100_000;
 pub const DEFAULT_EMIT_USE_LOCATION_WORK_UNITS: u64 = 16_777_216;
 /// The published consuming-use emission storage allowance (FR-255).
 pub const DEFAULT_EMIT_USE_LOCATION_STORAGE: u64 = 16_777_216;
+/// The published per-request projected-node allowance of checked authoring
+/// output admission (FR-255).
+pub const DEFAULT_OUTPUT_PROJECTED_NODES: u64 = 1_048_576;
 /// The published strict I2 read heap-byte allowance (FR-255).
 pub const DEFAULT_I2_READ_STORAGE_BYTES: u64 = 16_777_216;
 
@@ -171,6 +174,7 @@ settings! {
     I2NativeJoinStorage => "i2.native_join_storage", "I2 v2 reader native identity join", LogicalStorage, Some(16_777_216);
     I2ReadStorageBytes => "i2.read_storage_bytes", "I2 v2 strict read", InputBytes, Some(DEFAULT_I2_READ_STORAGE_BYTES);
     EmitOutputBytes => "emit.output_bytes", "E4 emit", InputBytes, Some(16_777_216);
+    OutputProjectedNodes => "output.projected_nodes", "checked authoring output admission", NodeCount, Some(DEFAULT_OUTPUT_PROJECTED_NODES);
     EmitUseLocationWorkUnits => "emit.use_location_work_units", "E4 consuming-use metadata", WorkBudget, Some(DEFAULT_EMIT_USE_LOCATION_WORK_UNITS);
     EmitUseLocationStorage => "emit.use_location_storage", "E4 consuming-use metadata", LogicalStorage, Some(DEFAULT_EMIT_USE_LOCATION_STORAGE);
     ExportOutputBytes => "export.output_bytes", "export", InputBytes, Some(16_777_216);
@@ -692,6 +696,7 @@ mod tests {
             ("i2.native_join_storage", Some(16777216)),
             ("i2.read_storage_bytes", Some(16777216)),
             ("emit.output_bytes", Some(16777216)),
+            ("output.projected_nodes", Some(1048576)),
             ("emit.use_location_work_units", Some(16777216)),
             ("emit.use_location_storage", Some(16777216)),
             ("export.output_bytes", Some(16777216)),
