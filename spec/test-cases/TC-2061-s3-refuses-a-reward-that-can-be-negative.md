@@ -10,7 +10,7 @@ relationships:
 
 ## Description
 
-Verify that S3, not model admission, refuses a reward that is negative for some argument vector, within the S3 work budget.
+Verify that S3, not model admission, refuses a reward that is negative for some argument vector, subject to its stage-local argument-vector visit bound.
 
 Scope: FR-185-AC-11.
 
@@ -28,4 +28,4 @@ Tag the tests `#[trace("TC-2061", "FR-185-AC-11")]`.
 - Step 1: `invalid_probabilistic_model`/`negative-reward` naming `Server::request`, `refund` and `n = 0`; no package.
 - Step 2: checks.
 - Step 3: checks, the reward being evaluated over the support only.
-- Step 4: `stage_limit_exceeded`/`work-budget-exceeded` naming `s3.work_units` at the reward; no `negative-reward`.
+- Step 4: a common `StopRecord` with cause `search-limit`, setting `s3.work_units`, the configured bound and needed count at the denied argument-vector visit; no `negative-reward`.
