@@ -24,7 +24,7 @@
 //! empty candidate set (FSpec FR-348-AC-4).
 
 use filament_checked::model::capability::Capability;
-use filament_exact::{NodeKey, Origin, Role};
+use filament_exact::{Bounds, NodeKey, Origin, Role, Stop, StorageBudget};
 use filament_semantic_value::fairness::PropertyForm;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_semantics::check::SourceCheckedGraph;
@@ -68,7 +68,7 @@ impl ItemPremise {
 }
 
 /// A request item written for a declaration (FR-529, FR-530).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct DeclaredItem {
     /// The declaration's node.
     pub declaration: NodeKey,
@@ -95,13 +95,20 @@ pub(crate) struct Declared {
 
 impl Declared {
     /// The item an S3 slot key derives.
-    fn of_key(key: &SlotKey, property_form: Option<PropertyForm>) -> Self {
+    fn of_key(
+        key: &SlotKey,
+        property_form: Option<PropertyForm>,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, Stop> {
         let temporal = key.kind == Capability::TemporalSatisfaction;
-        Self {
-            occurrence: OccurrenceKey::new(
+        Ok(Self {
+            occurrence: claim_occurrence(
                 key.claim.clone(),
-                Origin::new(Role::new("claim"), u64::from(key.ordinal)),
-            ),
+                u64::from(key.ordinal),
+                bounds,
+                storage,
+            )?,
             kind: key.kind,
             extent: key.extent,
             item_kind: temporal.then_some(ItemKind::Formula),
@@ -110,16 +117,18 @@ impl Declared {
             stutter_closure: key.stutter_closure,
             premises: Vec::new(),
             assumptions: Vec::new(),
-        }
+        })
     }
 
     /// A `composition` item anchored at `node`.
     fn composition(
         node: &NodeKey,
         (premises, assumptions): (Vec<ItemPremise>, Vec<Vec<usize>>),
-    ) -> Self {
-        Self {
-            occurrence: OccurrenceKey::new(node.clone(), Origin::new(Role::new("claim"), 0)),
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, Stop> {
+        Ok(Self {
+            occurrence: claim_occurrence(node.clone(), 0, bounds, storage)?,
             kind: Capability::Composition,
             extent: ExtentClass::Unbounded,
             item_kind: None,
@@ -128,8 +137,23 @@ impl Declared {
             stutter_closure: false,
             premises,
             assumptions,
-        }
+        })
     }
+}
+
+/// The `claim` occurrence of `node` at `ordinal`, its role and origin built
+/// under the caller's bounds and live storage owner.
+fn claim_occurrence(
+    node: NodeKey,
+    ordinal: u64,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<OccurrenceKey, Stop> {
+    let role = Role::construct("claim".to_owned(), bounds, storage)?;
+    Ok(OccurrenceKey::new(
+        node,
+        Origin::construct(role, ordinal, bounds, storage)?,
+    ))
 }
 
 impl RequestWriter {
@@ -137,16 +161,26 @@ impl RequestWriter {
     /// derive, each with its own [`fsl_foundation::RequestIndex`], and return them in write
     /// order. The package identity that fixes each slot key is the checked
     /// package's own (`SourceCheckedGraph::package_name`).
-    pub fn declaration_items(&mut self, graph: &SourceCheckedGraph) -> Vec<DeclaredItem> {
+    ///
+    /// # Errors
+    ///
+    /// The caller's stop, unchanged, from `bounds`, its cancellation handle
+    /// or `storage`.
+    pub fn declaration_items(
+        &mut self,
+        graph: &SourceCheckedGraph,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Vec<DeclaredItem>, Stop> {
         let package = graph.checked().package_name();
         let mut written = Vec::new();
         for guarantee in graph.implementation_guarantees() {
-            self.guarantee_items(guarantee, package, &mut written);
+            self.guarantee_items(guarantee, package, &mut written, (bounds, storage))?;
         }
         for composition in graph.compositions() {
-            self.composition_items(composition, &mut written);
+            self.composition_items(composition, &mut written, (bounds, storage))?;
         }
-        written
+        Ok(written)
     }
 
     fn guarantee_items(
@@ -154,40 +188,53 @@ impl RequestWriter {
         guarantee: &CheckedImplementationGuarantee,
         package: &str,
         written: &mut Vec<DeclaredItem>,
-    ) {
+        (bounds, storage): (&Bounds, &StorageBudget),
+    ) -> Result<(), Stop> {
         if guarantee.item_refusal().is_some() {
-            return;
+            return Ok(());
         }
         let form = Some(guarantee.form());
-        for slot in guarantee.slots(package) {
+        for slot in guarantee.slots(package, bounds, storage)? {
             let (SlotBacking::Item, Some(key)) = (slot.backing, &slot.key) else {
                 continue;
             };
-            let item = self.declared_item(Declared::of_key(key, form));
+            let item = self.declared_item(
+                Declared::of_key(key, form, bounds, storage)?,
+                bounds,
+                storage,
+            )?;
             written.push(DeclaredItem {
                 declaration: guarantee.node().clone(),
                 slot: Some(slot.index),
                 item,
             });
         }
+        Ok(())
     }
 
     fn composition_items(
         &mut self,
         composition: &CheckedComposition,
         written: &mut Vec<DeclaredItem>,
-    ) {
+        (bounds, storage): (&Bounds, &StorageBudget),
+    ) -> Result<(), Stop> {
         if !composition.cycles().is_empty() {
-            return;
+            return Ok(());
         }
         let declaration = composition.node().clone();
         let item = composition.item();
         if composition.rule() != CompositionRule::AssumeGuarantee {
             let premises = item.premises.iter().map(ItemPremise::of).collect();
-            let own = self.declared_item(Declared::composition(
-                &declaration,
-                (premises, item.assumptions.clone()),
-            ));
+            let own = self.declared_item(
+                Declared::composition(
+                    &declaration,
+                    (premises, item.assumptions.clone()),
+                    bounds,
+                    storage,
+                )?,
+                bounds,
+                storage,
+            )?;
             written.push(DeclaredItem {
                 declaration: declaration.clone(),
                 slot: None,
@@ -202,16 +249,17 @@ impl RequestWriter {
                         .iter()
                         .find(|facts| facts.reference.node == key.key.claim)
                         .map(|facts| facts.form);
-                    Declared::of_key(&key.key, form)
+                    Declared::of_key(&key.key, form, bounds, storage)?
                 }
                 None => continue,
             };
-            let item = self.declared_item(declared);
+            let item = self.declared_item(declared, bounds, storage)?;
             written.push(DeclaredItem {
                 declaration: declaration.clone(),
                 slot: Some(slot.index),
                 item,
             });
         }
+        Ok(())
     }
 }
