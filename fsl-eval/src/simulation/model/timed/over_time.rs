@@ -10,10 +10,10 @@
 //! intervals. The reading is exact: each end point is a rational and keeps
 //! whether it is included.
 
-use crate::simulation::model::{ModelKeyBudget, ModelKeyError};
+use crate::context::EvalContext;
+use crate::simulation::model::ModelKeyError;
+use filament_exact::{Integer, NonZeroInteger, Rational, Stop, StorageLease};
 use fsl_foundation::diagnostic::EncodingRefusal;
-use filament_exact::Cancel;
-use filament_exact::{Integer, NonZeroInteger, Rational};
 use std::convert::Infallible;
 
 use filament_checked::model::probabilistic::DelayDistribution;
@@ -269,12 +269,16 @@ impl TimedSystem<'_, '_> {
     /// Every enabled concrete transition with its exact delay window at
     /// `state` (FR-253, SD-2). Each guard part remains a separate interval,
     /// so a disjunctive guard is not widened to its convex hull.
-    pub fn scheduled_windows(&self, state: &TimedState) -> Result<Vec<ScheduledWindow>, TimedStop> {
-        let admissible = self.admissible_delays(state)?;
+    pub fn scheduled_windows(
+        &self,
+        state: &TimedState,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Vec<ScheduledWindow>, TimedStop> {
+        let admissible = self.admissible_delays(state, ctx)?;
         let mut windows = Vec::new();
-        for transition in self.guarded_steps(&state.discrete)? {
+        for transition in self.guarded_steps(&state.discrete, ctx)? {
             let intervals: Vec<_> = self
-                .enabled_delays(state, &transition)?
+                .enabled_delays(state, &transition, ctx)?
                 .into_iter()
                 .map(|window| window.meet(&admissible))
                 .filter(|window| !window.is_empty())
@@ -311,14 +315,18 @@ impl TimedSystem<'_, '_> {
     /// # Errors
     ///
     /// As [`Self::invariants`] and [`Self::is_urgent`].
-    pub fn admissible_delays(&self, state: &TimedState) -> Result<DelayInterval, TimedStop> {
-        if self.tick.is_some() || self.is_urgent(&state.discrete)? {
+    pub fn admissible_delays(
+        &self,
+        state: &TimedState,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<DelayInterval, TimedStop> {
+        if self.tick.is_some() || self.is_urgent(&state.discrete, ctx)? {
             return Ok(DelayInterval {
                 lower: (zero(), true),
                 upper: Some((zero(), true)),
             });
         }
-        Ok(self.within(&state.clocks, &self.invariants(&state.discrete)?, &[]))
+        Ok(self.within(&state.clocks, &self.invariants(&state.discrete, ctx)?, &[]))
     }
 
     /// The delays at which every constraint of `constraints` holds of
@@ -362,8 +370,13 @@ impl TimedSystem<'_, '_> {
         &self,
         state: &TimedState,
         step: &GuardedStep,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Vec<DelayInterval>, TimedStop> {
-        let target = self.within(&state.clocks, &self.invariants(&step.post)?, &step.resets);
+        let target = self.within(
+            &state.clocks,
+            &self.invariants(&step.post, ctx)?,
+            &step.resets,
+        );
         Ok(step
             .parts
             .iter()
@@ -378,11 +391,15 @@ impl TimedSystem<'_, '_> {
     ///
     /// As [`Self::guarded_steps`], [`Self::admissible_delays`] and
     /// [`ModelSystem::terminal_class`](crate::simulation::model::ModelSystem::terminal_class).
-    pub fn terminal_class(&self, state: &TimedState) -> Result<TimedTerminalClass, TimedStop> {
-        let admissible = self.admissible_delays(state)?;
-        for step in self.guarded_steps(&state.discrete)? {
+    pub fn terminal_class(
+        &self,
+        state: &TimedState,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<TimedTerminalClass, TimedStop> {
+        let admissible = self.admissible_delays(state, ctx)?;
+        for step in self.guarded_steps(&state.discrete, ctx)? {
             if self
-                .enabled_delays(state, &step)?
+                .enabled_delays(state, &step, ctx)?
                 .iter()
                 .any(|interval| !interval.meet(&admissible).is_empty())
             {
@@ -392,9 +409,11 @@ impl TimedSystem<'_, '_> {
         if admissible.upper.is_some() && self.tick.is_none() {
             return Ok(TimedTerminalClass::TimeLock);
         }
-        Ok(TimedTerminalClass::Quiescent(
-            self.system.terminal_class(&state.discrete, false)?,
-        ))
+        Ok(TimedTerminalClass::Quiescent(self.system.terminal_class(
+            &state.discrete,
+            false,
+            ctx,
+        )?))
     }
 
     /// Whether `state` is a time-lock, and if so whether its delay bound is
@@ -410,11 +429,18 @@ impl TimedSystem<'_, '_> {
     ///
     /// As [`Self::terminal_class`].
     #[implements("FR-204-AC-44")]
-    pub fn time_lock_attained(&self, state: &TimedState) -> Result<Option<bool>, TimedStop> {
-        if !matches!(self.terminal_class(state)?, TimedTerminalClass::TimeLock) {
+    pub fn time_lock_attained(
+        &self,
+        state: &TimedState,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Option<bool>, TimedStop> {
+        if !matches!(
+            self.terminal_class(state, ctx)?,
+            TimedTerminalClass::TimeLock
+        ) {
             return Ok(None);
         }
-        Ok(Some(upper_included(&self.admissible_delays(state)?)))
+        Ok(Some(upper_included(&self.admissible_delays(state, ctx)?)))
     }
 
     /// Whether the tightest upper bound that `constraints` set on clock
@@ -463,16 +489,20 @@ impl TimedSystem<'_, '_> {
     /// # Errors
     ///
     /// As [`Self::terminal_class`].
-    pub fn deadlocked(&self, state: &TimedState) -> Result<bool, TimedStop> {
+    pub fn deadlocked(
+        &self,
+        state: &TimedState,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<bool, TimedStop> {
         Ok(matches!(
-            self.terminal_class(state)?,
+            self.terminal_class(state, ctx)?,
             TimedTerminalClass::Quiescent(TerminalClass::Deadlocked)
         ))
     }
 
     /// Whether `state` admits a positive delay.
-    fn delays(&self, state: &TimedState) -> Result<bool, TimedStop> {
-        let admissible = self.admissible_delays(state)?;
+    fn delays(&self, state: &TimedState, ctx: &mut EvalContext<'_>) -> Result<bool, TimedStop> {
+        let admissible = self.admissible_delays(state, ctx)?;
         Ok(admissible.upper.is_none_or(|(upper, _)| upper > zero()))
     }
 
@@ -491,11 +521,12 @@ impl TimedSystem<'_, '_> {
         &self,
         state: &TimedState,
         budget: usize,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Option<TimeLock>, TimedStop> {
-        if self.delays(state)? {
+        if self.delays(state, ctx)? {
             return Ok(None);
         }
-        let first = self.steps(state)?;
+        let first = self.steps(state, ctx)?;
         if first.is_empty() {
             return Ok(Some(TimeLock::Local));
         }
@@ -509,10 +540,10 @@ impl TimedSystem<'_, '_> {
                 continue;
             }
             seen.push(key);
-            if seen.len() > budget || self.delays(&next)? {
+            if seen.len() > budget || self.delays(&next, ctx)? {
                 return Ok(None);
             }
-            frontier.extend(self.steps(&next)?.into_iter().map(|(_, after)| after));
+            frontier.extend(self.steps(&next, ctx)?.into_iter().map(|(_, after)| after));
         }
         Ok(Some(TimeLock::NonLocal))
     }
@@ -536,11 +567,12 @@ impl TimedSystem<'_, '_> {
         state: &TimedState,
         delay: &Rational,
         constrained: &impl Fn(&GuardedStep) -> bool,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<bool, TimedStop> {
         let mut intervals = Vec::new();
-        for step in self.guarded_steps(&state.discrete)? {
+        for step in self.guarded_steps(&state.discrete, ctx)? {
             if constrained(&step) {
-                intervals.extend(self.enabled_delays(state, &step)?);
+                intervals.extend(self.enabled_delays(state, &step, ctx)?);
             }
         }
         Ok(covers(&intervals, delay))
@@ -557,19 +589,19 @@ impl TimedSystem<'_, '_> {
     }
 
     /// Every original guard/family/invariant clock constraint, in the same
-    /// order as the legacy walk, funded by the caller before traversal/storage.
-    /// No constraints are deduplicated or selected from certificate rows.
+    /// order as the legacy walk, admitted under the context's bounds and
+    /// builder storage before traversal and growth. No constraints are
+    /// deduplicated or selected from certificate rows.
     ///
     /// # Errors
-    /// Original cancellation and caller work/storage denial, size overflow or
+    /// Original cancellation and kernel storage stops, size overflow or
     /// allocation failure. No partial constraint vector is returned.
     #[implements("FR-236-AC-3", "FSpec-FR-725-AC-16")]
     pub fn compared_constraints_with_budget(
         &self,
-        budget: &mut dyn ModelKeyBudget,
-        cancel: &Cancel,
+        ctx: &EvalContext<'_>,
     ) -> Result<Vec<&CheckedClockConstraint>, ModelKeyError> {
-        self.compared_constraints_in(&mut CallerFunding { budget, cancel })
+        self.compared_constraints_in(&mut CallerFunding::new(ctx))
     }
 
     #[implements("FR-236-AC-3", "FSpec-FR-725-AC-16")]
@@ -605,20 +637,20 @@ impl TimedSystem<'_, '_> {
     /// relation. This delegates the same closure as `raise_by_carries`; it does
     /// not establish canonical clock membership or a smaller dependency mask.
     /// Every source visit, capacity, name/path comparison and closure scan uses
-    /// the original caller. u64 raises copy no heap-owned generic value.
+    /// the original caller's context. u64 raises copy no heap-owned generic
+    /// value.
     ///
     /// # Errors
-    /// Original cancellation and caller work/storage denial, size overflow or
+    /// Original cancellation and kernel storage stops, size overflow or
     /// allocation failure. A later stop may leave completed monotone raises;
     /// callers must discard the unfinished profile on error.
     #[implements("FR-196-AC-20", "FSpec-FR-725-AC-16")]
     pub fn raise_clock_caps_with_budget(
         &self,
         largest: &mut [u64],
-        budget: &mut dyn ModelKeyBudget,
-        cancel: &Cancel,
+        ctx: &EvalContext<'_>,
     ) -> Result<(), ModelKeyError> {
-        self.raise_by_carries_in(largest, &mut CallerFunding { budget, cancel })
+        self.raise_by_carries_in(largest, &mut CallerFunding::new(ctx))
     }
 
     #[implements("FR-196-AC-20", "FSpec-FR-725-AC-16")]
@@ -694,6 +726,7 @@ impl TimedSystem<'_, '_> {
         entry: usize,
         stutter_delay: &Rational,
         constrained: impl Fn(&GuardedStep) -> bool,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<bool, TimedStop> {
         let Some(repetition) = self.repetition(behaviour, entry, stutter_delay) else {
             return Ok(true);
@@ -703,7 +736,7 @@ impl TimedSystem<'_, '_> {
         }
         let mut state = repetition.start.clone();
         for (delay, step) in &repetition.windows {
-            if !self.enabled_throughout(&state, &self.instants(delay), &constrained)? {
+            if !self.enabled_throughout(&state, &self.instants(delay), &constrained, ctx)? {
                 return Ok(true);
             }
             state = Self::after(state, delay, *step);
@@ -729,6 +762,7 @@ impl TimedSystem<'_, '_> {
         entry: usize,
         stutter_delay: &Rational,
         constrained: impl Fn(&GuardedStep) -> bool,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<bool, TimedStop> {
         let Some(repetition) = self.repetition(behaviour, entry, stutter_delay) else {
             return Ok(true);
@@ -737,7 +771,7 @@ impl TimedSystem<'_, '_> {
             return Ok(true);
         }
         Ok(!self
-            .enabled_by_window(&repetition)?
+            .enabled_by_window(&repetition, ctx)?
             .iter()
             .flatten()
             .any(constrained))
@@ -756,9 +790,10 @@ impl TimedSystem<'_, '_> {
         behaviour: &super::TimedBehaviour,
         entry: usize,
         stutter_delay: &Rational,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Vec<Vec<GuardedStep>>, TimedStop> {
         match self.repetition(behaviour, entry, stutter_delay) {
-            Some(repetition) => self.enabled_by_window(&repetition),
+            Some(repetition) => self.enabled_by_window(&repetition, ctx),
             None => Ok(Vec::new()),
         }
     }
@@ -766,6 +801,7 @@ impl TimedSystem<'_, '_> {
     fn enabled_by_window(
         &self,
         repetition: &Repetition<'_>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Vec<Vec<GuardedStep>>, TimedStop> {
         let mut state = repetition.start.clone();
         let mut enabled = Vec::with_capacity(repetition.windows.len());
@@ -775,9 +811,9 @@ impl TimedSystem<'_, '_> {
                 upper: Some((self.instants(delay), true)),
             };
             let mut here = Vec::new();
-            for candidate in self.guarded_steps(&state.discrete)? {
+            for candidate in self.guarded_steps(&state.discrete, ctx)? {
                 if self
-                    .enabled_delays(&state, &candidate)?
+                    .enabled_delays(&state, &candidate, ctx)?
                     .iter()
                     .any(|interval| !interval.meet(&window).is_empty())
                 {
@@ -937,37 +973,46 @@ impl SourceFunding for LegacyFunding {
     }
 }
 
-struct CallerFunding<'a> {
-    budget: &'a mut dyn ModelKeyBudget,
-    cancel: &'a Cancel,
+/// The caller's context as the funding of a source walk. Visits poll its
+/// cancellation; vector growth reserves builder storage held until the
+/// funding drops.
+struct CallerFunding<'a, 'b> {
+    ctx: &'a EvalContext<'b>,
+    lease: Option<StorageLease>,
 }
-impl CallerFunding<'_> {
-    fn poll(&self) -> Result<(), ModelKeyError> {
-        self.cancel.poll();
-        match self.cancel.tripped() {
-            Some(cause) => Err(ModelKeyError::Cancelled(cause)),
-            None => Ok(()),
+impl<'a, 'b> CallerFunding<'a, 'b> {
+    const fn new(ctx: &'a EvalContext<'b>) -> Self {
+        Self { ctx, lease: None }
+    }
+    fn stopped(stop: Stop) -> ModelKeyError {
+        match stop {
+            Stop::Cancelled { cause } => ModelKeyError::Cancelled(cause),
+            other => ModelKeyError::Stopped(other),
         }
+    }
+    fn poll(&self) -> Result<(), ModelKeyError> {
+        self.ctx.bounds().poll().map_err(Self::stopped)
     }
     fn reserve(&mut self, bytes: usize) -> Result<(), ModelKeyError> {
         self.poll()?;
-        let result = self.budget.reserve(bytes);
-        self.poll()?;
-        result.map_err(|_| ModelKeyError::Denied)
+        let bytes = u64::try_from(bytes).map_err(|_| ModelKeyError::SizeOverflow)?;
+        let lease = self.ctx.builder().reserve(bytes).map_err(Self::stopped)?;
+        match &mut self.lease {
+            Some(held) => held.merge(lease).map_err(|_| ModelKeyError::SizeOverflow),
+            held @ None => {
+                *held = Some(lease);
+                Ok(())
+            }
+        }
     }
 }
-impl SourceFunding for CallerFunding<'_> {
+impl SourceFunding for CallerFunding<'_, '_> {
     type Error = ModelKeyError;
-    fn work(&mut self, units: usize) -> Result<(), Self::Error> {
-        self.poll()?;
-        let result = self
-            .budget
-            .work(u64::try_from(units).map_err(|_| ModelKeyError::SizeOverflow)?);
-        self.poll()?;
-        result.map_err(|_| ModelKeyError::Denied)
+    fn work(&mut self, _: usize) -> Result<(), Self::Error> {
+        self.poll()
     }
     fn push<T>(&mut self, values: &mut Vec<T>, value: T) -> Result<(), Self::Error> {
-        self.work(1)?;
+        self.poll()?;
         let needed = values
             .len()
             .checked_add(1)
@@ -1217,6 +1262,9 @@ fn same_place<A: SourceFunding>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::context::StorageSettings;
+    use filament_eval::StorageLimits;
+    use filament_exact::{Bounds, Cancel, CancelCause, PhysicalStop, ValueLimits};
     use ix_trace_rs::trace;
 
     fn bound(place: usize, op: ClockOp, value: u64) -> PlaceConstraint {
@@ -1286,71 +1334,31 @@ mod tests {
         ));
     }
 
-    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-    enum Denial {
-        Work,
-        Storage,
+    const SETTINGS: StorageSettings = StorageSettings {
+        builder: "storage.builder_bytes",
+        pending: "storage.pending_bytes",
+    };
+
+    fn bounds(cancel: Cancel) -> Bounds {
+        Bounds::new(
+            ValueLimits {
+                integer_bits: 64,
+                decimal_digits: 64,
+                scale_expansion: 64,
+                text_input_bytes: 64,
+                text_scalars: 64,
+                normalized_scalars: 64,
+                unit_edges: 8,
+                value_occurrences: 64,
+            },
+            cancel,
+        )
     }
 
-    struct Admission {
-        work: u64,
-        storage: usize,
-        work_limit: u64,
-        storage_limit: usize,
-        denial: Option<Denial>,
-        cancel_after_storage: Option<Cancel>,
-        integers: usize,
-    }
-    impl Default for Admission {
-        fn default() -> Self {
-            Self {
-                work: 0,
-                storage: 0,
-                work_limit: u64::MAX,
-                storage_limit: usize::MAX,
-                denial: None,
-                cancel_after_storage: None,
-                integers: 0,
-            }
-        }
-    }
-    impl filament_exact::Reservation for Admission {
-        fn reserve(&mut self, bytes: usize) -> Result<(), filament_exact::ReservationDenied> {
-            let next = self
-                .storage
-                .checked_add(bytes)
-                .ok_or(filament_exact::ReservationDenied)?;
-            if next > self.storage_limit {
-                self.denial = Some(Denial::Storage);
-                return Err(filament_exact::ReservationDenied);
-            }
-            self.storage = next;
-            Ok(())
-        }
-    }
-    impl filament_exact::IntegerDecimalBudget for Admission {
-        fn work(&mut self, units: u64) -> Result<(), filament_exact::ReservationDenied> {
-            if self.storage > 0 {
-                if let Some(cancel) = self.cancel_after_storage.as_ref() {
-                    cancel.cancel(filament_exact::CancelCause::Requested);
-                }
-            }
-            let next = self
-                .work
-                .checked_add(units)
-                .ok_or(filament_exact::ReservationDenied)?;
-            if next > self.work_limit {
-                self.denial = Some(Denial::Work);
-                return Err(filament_exact::ReservationDenied);
-            }
-            self.work = next;
-            Ok(())
-        }
-    }
-    impl ModelKeyBudget for Admission {
-        fn integer(&mut self, _: &Integer) -> Result<(), filament_exact::ReservationDenied> {
-            self.integers += 1;
-            Ok(())
+    fn storage(builder_bytes: u64) -> StorageLimits {
+        StorageLimits {
+            pending_bytes: 1024,
+            builder_bytes,
         }
     }
 
@@ -1381,7 +1389,7 @@ mod tests {
 
     #[trace("FR-236-AC-3", "FSpec-FR-725-AC-16")]
     #[test]
-    fn admitted_compared_constraints_preserve_original_order_and_cumulative_funding() {
+    fn admitted_compared_constraints_preserve_original_order_and_hold_storage_until_dropped() {
         let guards = [
             vec![
                 part(vec![constraint(2, 3), constraint(0, 1)]),
@@ -1395,15 +1403,13 @@ mod tests {
             std::iter::once(invariant.as_slice()),
             &mut LegacyFunding,
         ));
-        let cancel = Cancel::new();
-        let mut budget = Admission::default();
+        let bounds = bounds(Cancel::new());
+        let ctx = EvalContext::route_root(&bounds, storage(1024), SETTINGS);
+        let mut funding = CallerFunding::new(&ctx);
         let actual = collect_constraints(
             guards.iter().map(Vec::as_slice),
             std::iter::once(invariant.as_slice()),
-            &mut CallerFunding {
-                budget: &mut budget,
-                cancel: &cancel,
-            },
+            &mut funding,
         )
         .unwrap();
         assert_eq!(
@@ -1418,41 +1424,26 @@ mod tests {
             std::ptr::eq(actual[0], &guards[0][0].clocks()[0]),
             "constraints borrow the original source atom"
         );
-        let first_storage = budget.storage;
-        let first_work = budget.work;
-        assert!(first_storage > 0 && first_work > 0);
-        collect_constraints(
-            guards.iter().map(Vec::as_slice),
-            std::iter::once(invariant.as_slice()),
-            &mut CallerFunding {
-                budget: &mut budget,
-                cancel: &cancel,
-            },
-        )
-        .unwrap();
-        assert_eq!(budget.storage, first_storage * 2);
-        assert_eq!(budget.work, first_work * 2);
+        assert!(ctx.builder().live() > 0, "growth is reserved while funded");
+        drop(funding);
         assert_eq!(
-            budget.integers, 0,
-            "enumeration borrows bounds without rendering or cloning their scalar values"
+            ctx.builder().live(),
+            0,
+            "the reservation ends with the funding"
         );
-        let mut denied = Admission {
-            storage_limit: 0,
-            ..Admission::default()
-        };
-        assert_eq!(
+
+        let none = EvalContext::route_root(&bounds, storage(0), SETTINGS);
+        assert!(matches!(
             collect_constraints(
                 guards.iter().map(Vec::as_slice),
                 std::iter::once(invariant.as_slice()),
-                &mut CallerFunding {
-                    budget: &mut denied,
-                    cancel: &cancel
-                }
+                &mut CallerFunding::new(&none)
             ),
-            Err(ModelKeyError::Denied)
-        );
-        assert_eq!(denied.denial, Some(Denial::Storage));
-        assert_eq!(denied.storage, 0);
+            Err(ModelKeyError::Stopped(Stop::Physical(
+                PhysicalStop::WorkspaceLimit { .. }
+            )))
+        ));
+        assert_eq!(none.builder().live(), 0);
     }
 
     fn shape(ordered: bool) -> filament_checked::model::timed::ClockCollectionShape {
@@ -1512,15 +1503,13 @@ mod tests {
             std::iter::once(writes.iter().map(|(field, written)| (*field, written))),
             &mut LegacyFunding,
         ));
-        let cancel = Cancel::new();
-        let mut budget = Admission::default();
+        let bounds = bounds(Cancel::new());
+        let ctx = EvalContext::route_root(&bounds, storage(1024), SETTINGS);
+        let mut funding = CallerFunding::new(&ctx);
         let moves = carry_moves(
             clock_rows,
             std::iter::once(writes.iter().map(|(field, written)| (*field, written))),
-            &mut CallerFunding {
-                budget: &mut budget,
-                cancel: &cancel,
-            },
+            &mut funding,
         )
         .unwrap();
         assert_eq!(moves, vec![(1, 0), (2, 0), (2, 1), (2, 0)]);
@@ -1528,42 +1517,18 @@ mod tests {
         let mut caps = [0_u64, 1, 9, 2];
         let mut legacy_caps = caps;
         infallible(raise_caps(&mut legacy_caps, &legacy, &mut LegacyFunding));
-        raise_caps(
-            &mut caps,
-            &moves,
-            &mut CallerFunding {
-                budget: &mut budget,
-                cancel: &cancel,
-            },
-        )
-        .unwrap();
+        raise_caps(&mut caps, &moves, &mut funding).unwrap();
         assert_eq!(caps, [9, 9, 9, 2]);
         assert_eq!(caps, legacy_caps);
-        let before = budget.storage;
-        raise_caps(
-            &mut caps,
-            &moves,
-            &mut CallerFunding {
-                budget: &mut budget,
-                cancel: &cancel,
-            },
-        )
-        .unwrap();
+        let before = ctx.builder().live();
+        raise_caps(&mut caps, &moves, &mut funding).unwrap();
         assert_eq!(
-            budget.storage, before,
+            ctx.builder().live(),
+            before,
             "u64 closure copies require no guessed generic Clone allocation"
         );
-        assert_eq!(budget.integers, 0);
         let mut read = Vec::new();
-        fields_read_in(
-            &writes[1].1,
-            &mut read,
-            &mut CallerFunding {
-                budget: &mut budget,
-                cancel: &cancel,
-            },
-        )
-        .unwrap();
+        fields_read_in(&writes[1].1, &mut read, &mut funding).unwrap();
         assert_eq!(
             read,
             vec!["a", "b", "a"],
@@ -1573,8 +1538,7 @@ mod tests {
 
     #[trace("FR-196-AC-20", "FR-236-AC-3", "FSpec-FR-725-AC-16")]
     #[test]
-    fn native_source_walk_and_cap_closure_stop_before_unpaid_work_with_original_cancellation() {
-        let cancel = Cancel::new();
+    fn native_source_walk_and_cap_closure_stop_with_the_observed_cancellation_or_storage_stop() {
         let paths = [clock_path("a", true), clock_path("b", true)];
         let write = carried("a");
         let clocks = || {
@@ -1583,139 +1547,78 @@ mod tests {
                 .enumerate()
                 .map(|(index, path)| (index, path.as_slice()))
         };
-        let mut denied = Admission {
-            work_limit: 0,
-            ..Admission::default()
-        };
-        assert_eq!(
+        let live = bounds(Cancel::new());
+
+        let none = EvalContext::route_root(&live, storage(0), SETTINGS);
+        assert!(matches!(
             carry_moves(
                 clocks,
                 std::iter::once(std::iter::once(("b", &write))),
-                &mut CallerFunding {
-                    budget: &mut denied,
-                    cancel: &cancel
-                }
+                &mut CallerFunding::new(&none)
             ),
-            Err(ModelKeyError::Denied)
-        );
-        assert_eq!(denied.denial, Some(Denial::Work));
-        assert_eq!(denied.storage, 0);
+            Err(ModelKeyError::Stopped(Stop::Physical(
+                PhysicalStop::WorkspaceLimit { .. }
+            )))
+        ));
+        assert_eq!(none.builder().live(), 0);
+
         let mut caps = [0_u64, 7];
-        let mut denied = Admission {
-            work_limit: 2,
-            ..Admission::default()
-        };
+        let cancelled = Cancel::new();
+        cancelled.cancel(CancelCause::Deadline);
+        let stopped = bounds(cancelled);
+        let ctx = EvalContext::route_root(&stopped, storage(1024), SETTINGS);
         assert_eq!(
-            raise_caps(
-                &mut caps,
-                &[(1, 0)],
-                &mut CallerFunding {
-                    budget: &mut denied,
-                    cancel: &cancel
-                }
-            ),
-            Err(ModelKeyError::Denied)
+            raise_caps(&mut caps, &[(1, 0)], &mut CallerFunding::new(&ctx)),
+            Err(ModelKeyError::Cancelled(CancelCause::Deadline)),
+            "the observed cause is kept, never a bound"
         );
         assert_eq!(
             caps,
             [0, 7],
-            "the copy is refused before mutating an unpaid source cap"
+            "the cap is not raised once cancellation is observed"
         );
-        let cancelled = Cancel::new();
-        cancelled.cancel(filament_exact::CancelCause::Deadline);
-        assert_eq!(
-            raise_caps(
-                &mut caps,
-                &[(1, 0)],
-                &mut CallerFunding {
-                    budget: &mut Admission::default(),
-                    cancel: &cancelled
-                }
-            ),
-            Err(ModelKeyError::Cancelled(
-                filament_exact::CancelCause::Deadline
-            ))
-        );
-        let cancelled = Cancel::new();
-        let mut budget = Admission {
-            cancel_after_storage: Some(cancelled.clone()),
-            ..Admission::default()
-        };
+
+        let requested = Cancel::new();
+        requested.cancel(CancelCause::Requested);
+        let requested = bounds(requested);
+        let ctx = EvalContext::route_root(&requested, storage(1024), SETTINGS);
         assert_eq!(
             carry_moves(
                 clocks,
                 std::iter::once(std::iter::once(("b", &write))),
-                &mut CallerFunding {
-                    budget: &mut budget,
-                    cancel: &cancelled
-                }
+                &mut CallerFunding::new(&ctx)
             ),
-            Err(ModelKeyError::Cancelled(
-                filament_exact::CancelCause::Requested
-            ))
+            Err(ModelKeyError::Cancelled(CancelCause::Requested))
         );
         let guards = [vec![part(vec![constraint(0, 1)])]];
-        let mut denied = Admission {
-            work_limit: 0,
-            ..Admission::default()
-        };
         assert_eq!(
             collect_constraints(
                 guards.iter().map(Vec::as_slice),
                 std::iter::empty(),
-                &mut CallerFunding {
-                    budget: &mut denied,
-                    cancel: &cancel
-                }
+                &mut CallerFunding::new(&ctx)
             ),
-            Err(ModelKeyError::Denied)
+            Err(ModelKeyError::Cancelled(CancelCause::Requested))
         );
-        assert_eq!(denied.storage, 0);
     }
 
     #[trace("FR-196-AC-20", "FSpec-FR-725-AC-16")]
     #[test]
-    fn native_carry_path_names_are_funded_before_utf8_comparison() {
-        let cancel = Cancel::new();
-        let mut denied = Admission {
-            work_limit: 4,
-            ..Admission::default()
-        };
+    fn native_carry_path_names_are_compared_by_original_field_and_union_names() {
+        let live = bounds(Cancel::new());
+        let ctx = EvalContext::route_root(&live, storage(1024), SETTINGS);
+        let mut funding = CallerFunding::new(&ctx);
         let path = [ClockPlaceStep::Field("λ".into())];
-        assert_eq!(
-            same_place(
-                &path,
-                &path,
-                &mut CallerFunding {
-                    budget: &mut denied,
-                    cancel: &cancel
-                }
-            ),
-            Err(ModelKeyError::Denied)
-        );
-        assert_eq!(
-            denied.work, 2,
-            "length and pair visits precede the denied three-byte comparison bound"
-        );
-        assert_eq!(denied.denial, Some(Denial::Work));
-        assert_eq!(denied.storage, 0);
-        let mut admitted = Admission::default();
+        assert!(same_place(&path, &path, &mut funding).unwrap());
         assert!(same_place(
             &[ClockPlaceStep::Slot(shape(true))],
             &[ClockPlaceStep::Slot(shape(false))],
-            &mut CallerFunding {
-                budget: &mut admitted,
-                cancel: &cancel
-            }
+            &mut funding
         )
         .unwrap());
         assert!(!same_place(
             &[ClockPlaceStep::Field("x".into())],
             &[ClockPlaceStep::Union("x".into())],
-            &mut CallerFunding {
-                budget: &mut admitted,
-                cancel: &cancel
-            }
+            &mut funding
         )
         .unwrap());
     }

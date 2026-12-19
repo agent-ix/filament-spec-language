@@ -6,7 +6,9 @@ fn transition_identity_memo_readmits_smaller_allowances_without_losing_shared_by
     let world = World::new(&world::link());
     let mut system = world.system();
     let state = initial(&system);
-    let expansion = system.successors(&state).expect("successors");
+    let expansion = system
+        .successors(&state, &mut live_context())
+        .expect("successors");
     let transition = &expansion
         .successors
         .first()

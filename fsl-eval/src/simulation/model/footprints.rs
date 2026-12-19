@@ -64,73 +64,6 @@ pub(crate) enum DiagnosticFootprintError {
     Fault(filament_semantic_value::catalog::InternalFault),
 }
 
-impl ModelSystem<'_> {
-    /// Compare the original native locations after funding that comparison
-    /// from the actual controlled constructor. No footprint identity is
-    /// encoded, reconstructed or substituted.
-    #[implements("FR-155-AC-1", "FR-226-AC-13")]
-    pub(crate) fn diagnostic_locations_equal(
-        &self,
-        left: &Location,
-        right: &Location,
-        construct: &super::walk::DiagnosticValueConstructor<'_>,
-    ) -> Result<bool, DiagnosticFootprintError> {
-        self.diagnostic_location_comparison(left, right, construct, &|left, right| left == right)
-    }
-
-    /// Preserve the native affects policy after independently funding this
-    /// comparison; an earlier equality check grants no ordering/read work.
-    #[implements("FR-155-AC-5", "FR-226-AC-13")]
-    pub(crate) fn diagnostic_location_affects(
-        &self,
-        left: &Location,
-        right: &Location,
-        construct: &super::walk::DiagnosticValueConstructor<'_>,
-    ) -> Result<bool, DiagnosticFootprintError> {
-        self.diagnostic_location_comparison(left, right, construct, &Location::affects)
-    }
-
-    #[implements("FR-155-AC-1", "FR-226-AC-13")]
-    fn diagnostic_location_comparison(
-        &self,
-        left: &Location,
-        right: &Location,
-        construct: &super::walk::DiagnosticValueConstructor<'_>,
-        compare: &dyn Fn(&Location, &Location) -> bool,
-    ) -> Result<bool, DiagnosticFootprintError> {
-        use fsl_semantics::model::footprint::FootprintDerivationError;
-        let mut refusal = None;
-        let found = super::walk::prepare_diagnostic_metadata(self, construct, &mut |values| {
-            match left.admit_comparisons(right, 1, values.budget) {
-                Ok(()) => Ok(compare(left, right)),
-                // Admission carries the original semantic/native distinction
-                // even though this component visitor never produces Refused.
-                Err(FootprintDerivationError::Refused(original)) => {
-                    refusal = Some(original);
-                    Ok(false)
-                }
-                Err(FootprintDerivationError::Denied) => Err(super::ModelKeyError::Denied.into()),
-                Err(FootprintDerivationError::Allocation { requested }) => {
-                    Err(super::ModelKeyError::Encoding(
-                        fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
-                    )
-                    .into())
-                }
-                Err(FootprintDerivationError::SizeOverflow) => {
-                    Err(super::ModelKeyError::SizeOverflow.into())
-                }
-            }
-        })
-        .map_err(DiagnosticFootprintError::Expansion)?;
-        match refusal {
-            Some(original) => Err(DiagnosticFootprintError::Footprint(
-                FootprintError::Refused(original),
-            )),
-            None => Ok(found),
-        }
-    }
-}
-
 /// A step read a location outside its footprint (FR-155 "Read
 /// enforcement"): an internal failure of the model checker, never a value.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -519,28 +452,12 @@ fn insert_diagnostic(
     set: &mut BTreeSet<Location>,
     location: Location,
 ) -> Result<(), FootprintBuildError> {
-    for previous in set.iter() {
-        previous.admit_comparisons(&location, 1, values.budget)?;
-        if *previous == location {
-            return Ok(());
-        }
-    }
-    // Each subsequent ordering comparison owns its own prior admission.
-    for previous in set.iter() {
-        previous.admit_comparisons(&location, 1, values.budget)?;
+    if set.contains(&location) {
+        return Ok(());
     }
     let admitted = values.storage(256);
     values.required(admitted)?;
     set.insert(location);
-    Ok(())
-}
-
-fn object_order_admission(
-    left: &ObjectReference,
-    right: &ObjectReference,
-    values: &mut super::domain::values::Values<'_>,
-) -> Result<(), FootprintBuildError> {
-    crate::simulation::footprint::admit_object_comparisons(left, right, 1, values.budget)?;
     Ok(())
 }
 
@@ -554,8 +471,6 @@ fn instantiate_diagnostic(
         symbolic,
         values,
         &mut |values, location| {
-            let work = values.work(1);
-            values.required(work)?;
             lower_using(
                 location,
                 values,
@@ -565,18 +480,9 @@ fn instantiate_diagnostic(
                         FootprintObject::Param(name) => {
                             let mut found = None;
                             for (candidate, value) in arguments {
-                                let bytes = candidate
-                                    .len()
-                                    .checked_add(name.len())
-                                    .and_then(|n| u64::try_from(n).ok())
-                                    .ok_or(super::ModelKeyError::SizeOverflow)?;
-                                let work = values.work(bytes);
-                                values.required(work)?;
                                 if candidate == name {
                                     // Preserve the original single optional-reference
                                     // binding rule; no reconstruction from equal data.
-                                    let work = values.work(1);
-                                    values.required(work)?;
                                     found = referenced(value);
                                     break;
                                 }

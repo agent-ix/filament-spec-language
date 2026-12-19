@@ -88,7 +88,7 @@ fn actual_native_first_read_precedes_later_ready_slot_denial_and_cancellation() 
                         )
                         .map_err(|_| {
                             crate::simulation::model::ModelKeyExpansionError::Key(
-                                crate::simulation::model::ModelKeyError::Denied,
+                                crate::simulation::model::crate::simulation::protocol::history::admission::unwound(),
                             )
                         })?;
                         seen.push(crate::value::ClauseSetOutcome::Undecided);
@@ -999,10 +999,9 @@ protocol Named using p over (c: M::Cell) on origin {
     let before = owner.usage();
     owner.cancel(filament_exact::CancelCause::Deadline);
     assert!(owner
-        .charge(
-            filament_exact::Charge::new(filament_exact::ChargePoint::GraphEdge)
-                .work(filament_exact::Integer::one())
-        )
+        .bounds()
+        .poll()
+        .map_err(fsl_foundation::budget::BudgetStop::from)
         .is_err());
     let DiagnosticEvaluation::FamilyRefused {
         cause,

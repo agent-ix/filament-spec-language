@@ -261,8 +261,8 @@ pub enum Refusal {
         /// The clause's declared name.
         clause: String,
     },
-    /// `match-conjunct`: a `match` conjunct evaluated refused, or the meter
-    /// ran out during it, on a tuple of joint disjuncts.
+    /// `match-conjunct`: a `match` conjunct evaluated refused, or the kernel
+    /// stopped it, on a tuple of joint disjuncts.
     #[error("conjunct {conjunct} of `{clause}` at {site} is refused on tuple ({})", tuple.join(", "))]
     MatchConjunct {
         /// The clause's declared name.

@@ -56,13 +56,12 @@ mod frames;
 mod initial_domain;
 mod input;
 mod nested_shape;
-pub mod plan_ledger;
 mod plan_native;
 /// Native timestamp constraints over the caller's exact zone representation.
 pub mod plan_zone;
 mod relation_input;
 pub use input::{
-    BodyReads, MeterFactory, ModelCheckInput, ModelEvaluator, ModelTerminal,
+    BodyReads, ModelCheckInput, ModelEvaluator, ModelTerminal,
     ModelTerminalDeclaration, PackageModelInput, PackageRewards, PendingClauseForm,
     PendingPackageForm, PreparedTimedSource, ProbabilityPredicateInput, ProtocolDefinition,
     ProtocolNodeReadError, ReferenceBudget, StateClauseEntry, TaskProductSelection, TerminalWhen,
@@ -116,56 +115,44 @@ pub(crate) use key_budget::{
     own_transition, own_value, OwnershipScope,
 };
 pub use key_budget::{
-    ModelKeyBudget, ModelKeyError, ModelKeyExpansionError, ModelKeyPurpose, ModelKeyResultBudget,
+    ModelKeyError, ModelKeyExpansionError,
 };
 
-/// Retain canonical key bytes under the operation's existing resource controls.
-/// The input `Vec` was admitted by its producer; this function charges the two
-/// shared allocations made by `StateKey::from_canonical_bytes`.
+/// Retain canonical key bytes under the route's storage bound.
+/// The input `Vec` was admitted by its producer; this function reserves the
+/// two shared allocations made by `StateKey::from_canonical_bytes` for the
+/// duration of the construction.
 ///
 /// # Errors
-/// Returns the original model-key denial or cancellation result.
+/// Returns the storage stop of the route's builder budget or its cancellation.
 #[implements("FR-120-AC-42")]
 pub fn from_canonical_bytes_with_budget(
     bytes: Vec<u8>,
-    budget: &mut dyn ModelKeyBudget,
-    cancel: &filament_exact::Cancel,
+    ctx: &EvalContext<'_>,
 ) -> Result<crate::simulation::StateKey, ModelKeyError> {
-    use filament_exact::{IntegerDecimalBudget, Reservation};
     use std::alloc::Layout;
     use std::sync::atomic::AtomicUsize;
 
-    let poll = || {
-        cancel.poll();
-        cancel
-            .tripped()
-            .map_or(Ok(()), |cause| Err(ModelKeyError::Cancelled(cause)))
-    };
     let shared_layout = |payload: Layout| {
         Layout::new::<[AtomicUsize; 2]>()
             .extend(payload)
             .map(|(layout, _)| layout.pad_to_align().size())
             .map_err(|_| ModelKeyError::SizeOverflow)
     };
-    poll()?;
+    ctx.bounds().poll().map_err(ModelKeyError::from)?;
     let byte_layout = Layout::array::<u8>(bytes.len()).map_err(|_| ModelKeyError::SizeOverflow)?;
     let shared_bytes = shared_layout(byte_layout)?;
     let storage_layout = crate::simulation::StateKey::storage_layout();
     let shared_storage = shared_layout(storage_layout)?;
-    let work = bytes
-        .len()
-        .checked_add(storage_layout.size())
-        .and_then(|work| u64::try_from(work).ok())
-        .ok_or(ModelKeyError::SizeOverflow)?;
-    IntegerDecimalBudget::work(budget, work).map_err(|_| ModelKeyError::Denied)?;
-    poll()?;
-    Reservation::reserve(budget, shared_bytes).map_err(|_| ModelKeyError::Denied)?;
-    poll()?;
-    Reservation::reserve(budget, shared_storage).map_err(|_| ModelKeyError::Denied)?;
-    poll()?;
-    let key = crate::simulation::StateKey::from_canonical_bytes(bytes);
-    poll()?;
-    Ok(key)
+    let reserve = |amount: usize| {
+        let amount = u64::try_from(amount).map_err(|_| ModelKeyError::SizeOverflow)?;
+        ctx.builder().reserve(amount).map_err(ModelKeyError::from)
+    };
+    let _bytes_lease = reserve(shared_bytes)?;
+    ctx.bounds().poll().map_err(ModelKeyError::from)?;
+    let _storage_lease = reserve(shared_storage)?;
+    ctx.bounds().poll().map_err(ModelKeyError::from)?;
+    Ok(crate::simulation::StateKey::from_canonical_bytes(bytes))
 }
 
 pub(crate) mod probabilistic;
@@ -194,6 +181,7 @@ use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use crate::context::EvalContext;
 use crate::semantic_incomplete::SemanticIncomplete;
 use filament_canonical::Limits as CanonicalLimits;
 use filament_checked::key::DeclarationKey;
@@ -203,9 +191,8 @@ use filament_checked::model::observation::Observation;
 use filament_checked::model::operation::OperationDeclaration;
 use filament_checked::model::operation::OperationKey;
 use filament_exact::{
-    ClockPlaceReference, EffectiveId, Incomplete, Integer, IntegerDecimalBudget, IntegerInterval,
-    Meter, NodeKey, ObjectReference, Refusal, Reservation, ReservationDenied, ScalarLimits,
-    Undefined, UniverseId, Value, ValueType,
+    ClockPlaceReference, EffectiveId, IntegerInterval, NodeKey, ObjectReference, PhysicalStop,
+    Refusal, Stop, Undefined, UniverseId, Value, ValueType,
 };
 use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
@@ -229,7 +216,7 @@ use fsl_semantics::model::state::{StateField, StateModel};
 use crate::model_subject::ModelInstance;
 use crate::simulation::expansion::{Expansion, ExpansionLimit, ExpansionStop, StateFindings};
 use crate::simulation::explore::{
-    explore_request, Exploration, ExplorationLimits, TransitionSystem,
+    explore_request, Exploration, ExplorationLimits, InitialStream, Plain, TransitionSystem,
 };
 use crate::simulation::footprint::{Footprint, Location};
 use crate::simulation::not_simulated::NotSimulated;
@@ -246,26 +233,6 @@ use crate::simulation::trace::{
     ReplayError, SampleProvenance, SimulationTraceStep, StopReason, Trace,
 };
 use fsl_foundation::QualifiedName;
-
-struct UnmeteredModelKeyBudget;
-
-impl Reservation for UnmeteredModelKeyBudget {
-    fn reserve(&mut self, _bytes: usize) -> Result<(), ReservationDenied> {
-        Ok(())
-    }
-}
-
-impl IntegerDecimalBudget for UnmeteredModelKeyBudget {
-    fn work(&mut self, _units: u64) -> Result<(), ReservationDenied> {
-        Ok(())
-    }
-}
-
-impl ModelKeyBudget for UnmeteredModelKeyBudget {
-    fn integer(&mut self, _value: &Integer) -> Result<(), ReservationDenied> {
-        Ok(())
-    }
-}
 
 /// The keys [`ModelSystem::selects_instance`] has selected, and what its
 /// caller charges for the work.
@@ -316,8 +283,8 @@ impl<'k> SelectedKeys<'k> for BTreeSet<&'k str> {
     }
 }
 
-/// The selected keys of a metered listing: each inspection and byte
-/// comparison is charged, and capacity is reserved before it grows.
+/// The selected keys of a bounded listing: cancellation is polled at each
+/// inspection and byte comparison, and capacity is reserved before it grows.
 struct MeteredKeys<'k, 'b, 'm> {
     budget: &'b fsl_eval_kernel::policy_budget::Budget<'m, crate::automaton::PolicyStateError>,
     keys: Vec<&'k str>,
@@ -608,8 +575,6 @@ pub struct SubjectRunLimits {
     pub observation: ObservationLimits,
     /// The per-expansion candidate bound.
     pub expansion: ExpansionLimits,
-    /// The evaluation meter budget; each clause evaluation gets a fresh meter.
-    pub meter: ScalarLimits,
     /// The ceiling on the canonical bytes of each package emission the
     /// subject's analysis makes (`emit.output_bytes`, FR-264 Behavior 5).
     pub emit: fsl_package_base::EmitLimits,
@@ -752,10 +717,11 @@ pub enum ClauseOutcome {
     /// The family's evaluation-time result was a refusal with this code.
     FamilyRefused(CatalogCode),
     /// The family reported a semantic incomplete cause, distinct from a
-    /// kernel meter denial.
+    /// kernel stop.
     FamilyIncomplete(Box<SemanticIncomplete>),
-    /// A charge was unavailable.
-    Incomplete(Incomplete),
+    /// The kernel stopped the evaluation: a value limit, a live storage bound
+    /// or cancellation.
+    KernelStopped(Stop),
     /// The clause completed a value that is no Boolean.
     NotBoolean,
     /// The evaluation stopped before deciding, with this cause: a broken
@@ -789,7 +755,7 @@ impl ClauseOutcome {
             | Self::FamilyUndefined(_)
             | Self::FamilyRefused(_)
             | Self::Allocation { .. }
-            | Self::Incomplete(_)
+            | Self::KernelStopped(_)
             | Self::NotBoolean
             | Self::Stopped(_) => None,
         }
@@ -828,10 +794,15 @@ impl ClauseOutcome {
             _ => None,
         }
     }
-    /// `resource_exhausted`/`insufficient-next-charge` for an incomplete
-    /// evaluation; `None` otherwise.
+    /// `resource_exhausted`/`insufficient-next-charge` for an evaluation a
+    /// value limit or storage bound stopped; `None` otherwise, a cancellation
+    /// included.
     pub fn incomplete_code(&self) -> Option<CatalogCode> {
-        matches!(self, Self::Incomplete(_)).then_some(EXHAUSTED)
+        matches!(
+            self,
+            Self::KernelStopped(Stop::ValueLimit { .. } | Stop::Physical(PhysicalStop::WorkspaceLimit { .. }))
+        )
+        .then_some(EXHAUSTED)
     }
 
     /// The undefined value's cause (ADR-018 UE-2) for an undefined
@@ -851,7 +822,7 @@ impl ClauseOutcome {
             | Self::KernelRefused(_)
             | Self::FamilyRefused(_)
             | Self::FamilyIncomplete(_)
-            | Self::Incomplete(_)
+            | Self::KernelStopped(_)
             | Self::NotBoolean
             | Self::Stopped(_) => None,
         }
@@ -1182,7 +1153,7 @@ fn clause_outcomes_equal(
             fsl_foundation::runtime_value_path::semantic_incomplete_equal_with_funding(a, b, owner)
                 .map_err(ModelFindingCompareFailure::SemanticIncomplete)?
         }
-        (ClauseOutcome::Incomplete(a), ClauseOutcome::Incomplete(b)) => a == b,
+        (ClauseOutcome::KernelStopped(a), ClauseOutcome::KernelStopped(b)) => a == b,
         (ClauseOutcome::NotBoolean, ClauseOutcome::NotBoolean) => true,
         (ClauseOutcome::Stopped(a), ClauseOutcome::Stopped(b)) => a == b,
         _ => false,
@@ -1330,13 +1301,20 @@ fn trace_view<'s, 'a>(
 fn replay_model_trace(
     view: &ModelRunView<'_, '_>,
     trace: &Trace<ModelTransition, ModelFinding>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<
     (),
     crate::simulation::trace::ReplayWithError<ModelTransition, ModelFindingCompareFailure>,
 > {
-    crate::simulation::trace::replay_with(view, trace, identity_limits(), |actual, recorded| {
-        model_findings_equal_for_request(actual, recorded, &view.system.output_admission)
-    })
+    crate::simulation::trace::replay_with(
+        view,
+        trace,
+        identity_limits(),
+        |actual, recorded| {
+            model_findings_equal_for_request(actual, recorded, &view.system.output_admission)
+        },
+        ctx,
+    )
 }
 
 /// FSpec FR-190 "Partitions": the name of a generated partition.
@@ -1556,9 +1534,10 @@ pub enum NativeCandidateError {
     /// Original package clause preparation refused before the result was read.
     #[error(transparent)]
     Preparation(#[from] PendingPackageForm),
-    /// The operation contract could not pay its original next charge.
-    #[error("native operation contract stopped at its evaluation allowance")]
-    ContractAccounting(Incomplete),
+    /// The kernel stopped the operation contract: a value limit, a storage
+    /// bound or cancellation.
+    #[error("native operation contract stopped: {0:?}")]
+    ContractStopped(Stop),
     /// The native candidate walk encountered the original caller cancellation.
     #[error("native candidate evaluation was cancelled")]
     Cancelled(filament_exact::CancelCause),
@@ -1580,9 +1559,9 @@ pub enum ProbabilityAdmissionFailure {
     /// The ordinary structural or reward-sign admission failure.
     #[error("model admission failed: {0:?}")]
     Admission(AdmissionFailure),
-    /// The owner's unchanged scalar stop while admitting a scoped reward.
-    #[error("probability reward accounting stopped: {0:?}")]
-    Evaluation(filament_exact::Incomplete),
+    /// The kernel's stop while admitting a reward.
+    #[error("probability reward evaluation stopped: {0:?}")]
+    Evaluation(Stop),
 }
 
 impl From<AdmissionFailure> for ProbabilityAdmissionFailure {
@@ -1613,7 +1592,9 @@ enum MemberDomainView {
 #[derive(Default)]
 struct TransitionKeys {
     entries: BTreeMap<ModelTransition, std::sync::Arc<[u8]>>,
-    retained: Option<filament_exact::Meter>,
+    /// The bytes the interned transition keys reserved from the cache budget,
+    /// released when the cache is dropped or reset.
+    retained: Option<filament_exact::StorageLease>,
 }
 
 /// The exact original model owner of this native execution. The package arm
@@ -1709,18 +1690,7 @@ pub struct ModelSystem<'a> {
     fields: BTreeMap<DeclarationKey, std::sync::Arc<Vec<StateField>>>,
     populations: Vec<fsl_semantics::model::state::StatePopulation>,
     limits: ExpansionLimits,
-    meter: ScalarLimits,
-    probability_work: Option<filament_exact::WorkScope>,
-    /// Finite replay only. Retain the original charge behind an expansion stop.
-    replay_denial: Option<std::sync::OnceLock<Incomplete>>,
-    probability_cancel: Option<filament_exact::Cancel>,
     diagnostic_budget: Option<DiagnosticAccounting>,
-    probability_admission: std::sync::Mutex<Option<filament_exact::WorkScopeAdmission>>,
-    shared_meter: std::sync::Arc<std::sync::Mutex<filament_exact::Meter>>,
-    shared_accounting: std::sync::atomic::AtomicBool,
-    plan_evaluation_epoch: std::sync::atomic::AtomicU64,
-    shared_limits: std::sync::Mutex<ScalarLimits>,
-    request_cancel: std::sync::Mutex<Option<filament_exact::Cancel>>,
     footprints: footprints::FootprintCache,
     /// [`Self::universe_declaring`] per field, computed once.
     declaring: std::sync::Mutex<BTreeMap<DeclarationKey, Option<Vec<ObjectReference>>>>,
@@ -1747,6 +1717,9 @@ pub struct ModelSystem<'a> {
     /// has already encoded.
     canonical: encode::Canonicalizer,
     transition_keys: std::sync::Mutex<TransitionKeys>,
+    /// The byte bound of this system's optional result caches: one
+    /// default-sized identity.
+    cache: filament_exact::StorageBudget,
     symmetry_populations: symmetry::PreparedPopulations,
     #[cfg(feature = "test-support")]
     canonical_encodes: std::sync::atomic::AtomicU64,
@@ -1775,16 +1748,6 @@ pub struct ModelSystem<'a> {
     bounded: std::sync::OnceLock<bool>,
 }
 
-/// An expression meter, shared across a source-plan request when enabled.
-pub enum EvaluationMeter<'a> {
-    /// An explicit diagnostic owner; ordinary caller tokens cannot replace it.
-    Diagnostic(Box<fsl_foundation::budget::DiagnosticMeter>),
-    /// The existing independent evaluation contract outside source planning.
-    Local(Box<filament_exact::Meter>),
-    /// The request's serialized accounting session.
-    Shared(std::sync::MutexGuard<'a, filament_exact::Meter>),
-}
-
 /// A diagnostic evaluator's actual owner and first original charge denial.
 struct DiagnosticAccounting {
     budget: fsl_foundation::budget::DiagnosticBudget,
@@ -1793,40 +1756,6 @@ struct DiagnosticAccounting {
 
 type DiagnosticStopSlot =
     std::sync::Arc<std::sync::Mutex<Option<fsl_foundation::budget::DiagnosticStop>>>;
-impl EvaluationMeter<'_> {
-    /// Preserve consumed counters while attaching the caller's cancellation.
-    #[implements("FR-226-AC-13")]
-    pub fn with_cancel(mut self, cancel: filament_exact::Cancel) -> Self {
-        if let Self::Diagnostic(meter) = &self {
-            meter.observe_cancellation(&cancel);
-            return self;
-        }
-        *std::ops::DerefMut::deref_mut(&mut self) =
-            std::ops::Deref::deref(&self).clone().with_cancel(cancel);
-        self
-    }
-}
-impl std::ops::Deref for EvaluationMeter<'_> {
-    type Target = filament_exact::Meter;
-    #[implements("FR-226-AC-13")]
-    fn deref(&self) -> &Self::Target {
-        match self {
-            Self::Diagnostic(meter) => meter,
-            Self::Local(meter) => meter,
-            Self::Shared(meter) => meter,
-        }
-    }
-}
-impl std::ops::DerefMut for EvaluationMeter<'_> {
-    #[implements("FR-226-AC-13")]
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        match self {
-            Self::Diagnostic(meter) => meter,
-            Self::Local(meter) => meter,
-            Self::Shared(meter) => meter,
-        }
-    }
-}
 /// The session policy shared by native protocol preparation and diagnostics.
 #[must_use]
 #[implements("FR-226-AC-13", "FR-226-AC-16")]
@@ -1875,82 +1804,37 @@ impl ModelSystem<'_> {
     #[must_use]
     #[implements("FR-226-AC-13")]
     pub fn for_diagnostics(
-        self,
-        budget: &fsl_foundation::budget::DiagnosticBudget,
-        expansion: ExpansionLimits,
-    ) -> Self {
-        let original = self.for_diagnostics_using(
-            budget,
-            expansion,
-            &mut || Ok::<_, core::convert::Infallible>(()),
-            &mut || Ok::<_, core::convert::Infallible>(()),
-        );
-        match original {
-            Ok(system) => system,
-            Err(never) => match never {},
-        }
-    }
-
-    /// SAME original constructor order. Admission hooks precede the real
-    /// clone/holder steps and add no semantic policy to the legacy entry.
-    #[implements("FR-226-AC-13")]
-    fn for_diagnostics_using<E>(
         mut self,
         budget: &fsl_foundation::budget::DiagnosticBudget,
         expansion: ExpansionLimits,
-        before_meter: &mut impl FnMut() -> Result<(), E>,
-        before_holder: &mut impl FnMut() -> Result<(), E>,
-    ) -> Result<Self, E> {
-        before_meter()?;
-        let meter = filament_exact::Meter::clone(&budget.meter());
-        self.meter = *meter.limits();
+    ) -> Self {
         self.limits = expansion;
-        before_holder()?;
-        self.shared_meter = std::sync::Arc::new(std::sync::Mutex::new(meter));
-        self.shared_limits = std::sync::Mutex::new(self.meter);
-        self.shared_accounting = std::sync::atomic::AtomicBool::new(true);
-        self.request_cancel = std::sync::Mutex::new(Some(budget.cancellation_token()));
-        self.probability_work = None;
-        self.probability_cancel = None;
-        self.probability_admission = std::sync::Mutex::new(None);
-        // Optional key storage and its local meter belong to the old phase.
-        // Diagnostic key users recompute instead of inheriting that allowance.
+        // Optional key storage belongs to the old phase. Diagnostic key users
+        // recompute instead of inheriting that allowance.
         self.transition_keys = std::sync::Mutex::new(TransitionKeys::default());
-        let shared_budget = budget.clone();
-        before_holder()?;
         self.diagnostic_budget = Some(DiagnosticAccounting {
-            budget: shared_budget,
+            budget: budget.clone(),
             stopped: std::sync::Arc::new(std::sync::Mutex::new(None)),
         });
-        Ok(self)
+        self
     }
 
-    /// Fund the actual new local accounting holders at their ORIGINAL
-    /// construction steps. The upstream admitted input/world/type tables
-    /// remain original borrows; this does not census or copy that parent.
+    /// Fund the actual new local holders at their ORIGINAL construction steps.
+    /// The upstream admitted input/world/type tables remain original borrows;
+    /// this does not census or copy that parent.
     ///
     /// # Errors
-    /// The first original retained-data/work/cancellation refusal, before
-    /// that declined step. Native Arc::new/Clone keeps its physical contract.
+    /// The first original retained-data or cancellation refusal, before that
+    /// declined step. Native Arc::new/Clone keeps its physical contract.
     #[implements("FR-226-AC-13")]
     pub(crate) fn for_diagnostics_with_budget(
         self,
         budget: &fsl_foundation::budget::DiagnosticBudget,
         expansion: ExpansionLimits,
     ) -> Result<Self, fsl_foundation::budget::BudgetStop> {
-        let work = || {
-            budget.charge(
-                filament_exact::Charge::new(filament_exact::ChargePoint::GraphEdge)
-                    .work(filament_exact::Integer::from(1_u64)),
-            )
-        };
-        self.for_diagnostics_using(budget, expansion, &mut || work(), &mut || {
-            work()?;
-            // Fixed logical holder payload +actual first outgoing handle.
-            // Each grant immediately precedes its OWN Arc construction;
-            // the later holder is never initialized before this one exists.
-            budget.retain(256 + 8)
-        })
+        // Fixed logical holder payload + actual first outgoing handle.
+        budget.retain(256 + 8)?;
+        Ok(self.for_diagnostics(budget, expansion))
     }
 
     /// Move the first original charge stop out after terminating a diagnostic
@@ -1996,24 +1880,6 @@ impl ModelSystem<'_> {
         Ok(())
     }
 
-    /// Diagnostic work keeps its grant's token even when an ordinary native
-    /// caller supplies another signal. Reading that signal never trips it.
-    #[implements("FR-226-AC-13")]
-    fn evaluation_cancel(
-        &self,
-        signal: Option<&filament_exact::Cancel>,
-    ) -> Option<filament_exact::Cancel> {
-        match &self.diagnostic_budget {
-            Some(accounting) => {
-                if let Some(signal) = signal {
-                    accounting.budget.observe_cancellation(signal);
-                }
-                Some(accounting.budget.cancellation_token())
-            }
-            None => signal.cloned(),
-        }
-    }
-
     /// Native receiver identity text and its type-owned canonical reference.
     ///
     /// # Errors
@@ -2037,6 +1903,7 @@ impl ModelSystem<'_> {
     /// canonical receivers, then Boolean/finite-Int arguments in typed order.
     /// The callback gates runtime evaluation; outcomes are delivered one at a
     /// time through the same native apply/complete relation as other callers.
+    /// Cancellation is observed through the bounds of `ctx`.
     ///
     /// # Errors
     /// Native expansion or evaluation failure; caller stops are returned as
@@ -2045,15 +1912,10 @@ impl ModelSystem<'_> {
         &self,
         state: &ModelSimState,
         operations: &[(EffectiveId, String)],
-        cancel: Option<&filament_exact::Cancel>,
         visitor: &mut dyn for<'event> FnMut(NativeCandidateEvent<'event>) -> NativeCandidateControl,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<NativeCandidateVisit, NativeCandidateError> {
-        self.shared_accounting
-            .store(true, std::sync::atomic::Ordering::Relaxed);
-        if let Some(cancel) = cancel {
-            self.cancel_plan_with(cancel);
-        }
-        walk::visit_plan_candidates(self, state, operations, None, cancel, visitor)
+        walk::visit_plan_candidates(self, state, operations, None, visitor, ctx)
     }
 
     /// Visit native plan candidates while deferring the timed model's guard
@@ -2066,141 +1928,10 @@ impl ModelSystem<'_> {
         state: &ModelSimState,
         operations: &[(EffectiveId, String)],
         timed_guards: &[(EffectiveId, String, String)],
-        cancel: Option<&filament_exact::Cancel>,
         visitor: &mut dyn for<'event> FnMut(NativeCandidateEvent<'event>) -> NativeCandidateControl,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<NativeCandidateVisit, NativeCandidateError> {
-        self.shared_accounting
-            .store(true, std::sync::atomic::Ordering::Relaxed);
-        if let Some(cancel) = cancel {
-            self.cancel_plan_with(cancel);
-        }
-        walk::visit_plan_candidates(self, state, operations, Some(timed_guards), cancel, visitor)
-    }
-
-    /// Charge one unit of FR-161 path-lifting work to this model's active
-    /// evaluation meter.
-    #[implements("FR-161-AC-5")]
-    pub fn charge_concretisation_work(&self) -> Result<(), crate::simulation::ExpansionStop> {
-        use crate::simulation::{ExpansionLimit, ExpansionStop};
-        use filament_exact::{Charge, ChargePoint};
-
-        self.shared_meter
-            .lock()
-            .expect("evaluation meter lock")
-            .charge(Charge::new(ChargePoint::GraphEdge).work(filament_exact::Integer::one()))
-            .map_err(|incomplete| ExpansionStop {
-                allocation_requested: None,
-                cause: EXHAUSTED,
-                limit: Some(ExpansionLimit::EvaluationMeter(incomplete.limit_kind)),
-            })
-    }
-
-    /// Run one narrowing evaluation (FR-120 "Directly solved assignments")
-    /// against the meter its accounting owns: the request's shared session
-    /// when plan accounting is shared, so the evaluation is charged to it, and
-    /// otherwise a fresh meter.
-    pub(crate) fn with_narrowing_meter(
-        &self,
-        cancel: Option<&filament_exact::Cancel>,
-        evaluate: &mut dyn FnMut(&mut filament_exact::Meter),
-    ) {
-        if self.shares_evaluation_meter() {
-            let mut meter = self
-                .shared_meter
-                .lock()
-                .expect("evaluation meter lock")
-                .clone();
-            evaluate(&mut meter);
-            *self.shared_meter.lock().expect("evaluation meter lock") = meter;
-            return;
-        }
-        let meter = self.fresh_meter();
-        let mut meter = match cancel {
-            Some(cancel) => meter.with_cancel(cancel.clone()),
-            None => meter,
-        };
-        evaluate(&mut meter);
-    }
-
-    /// A fresh evaluation meter, sharing the diagnostic owner's work when
-    /// installed, otherwise the probability item's work when applicable.
-    #[implements("FR-226-AC-13")]
-    pub fn fresh_meter(&self) -> filament_exact::Meter {
-        if let Some(budget) = &self.diagnostic_budget {
-            return filament_exact::Meter::clone(&budget.budget.meter());
-        }
-        let meter = match &self.probability_work {
-            Some(scope) => scope.meter(),
-            None => filament_exact::Meter::new(self.meter),
-        };
-        match &self.probability_cancel {
-            Some(cancel) => meter.with_cancel(cancel.clone()),
-            None => meter,
-        }
-    }
-
-    /// Set the ordered admission for the sample currently using this worker.
-    #[implements("FR-191-AC-8")]
-    pub fn set_probability_admission(&self, admission: Option<filament_exact::WorkScopeAdmission>) {
-        *self
-            .probability_admission
-            .lock()
-            .expect("probability admission lock") = admission;
-    }
-
-    /// The ordered admission for this worker's current sample, if any.
-    #[implements("FR-191-AC-8")]
-    pub(crate) fn probability_admission(&self) -> Option<filament_exact::WorkScopeAdmission> {
-        self.probability_admission
-            .lock()
-            .expect("probability admission lock")
-            .clone()
-    }
-
-    /// Run one model operation under its ticket's ordered work admission.
-    #[implements("FR-191-AC-8")]
-    pub fn with_probability_admission<T>(
-        &self,
-        operation: impl FnOnce() -> T,
-    ) -> Result<T, crate::simulation::ExpansionStop> {
-        let Some(admission) = self.probability_admission() else {
-            return Ok(operation());
-        };
-        let turn = loop {
-            if self
-                .probability_cancel
-                .as_ref()
-                .is_some_and(filament_exact::Cancel::poll)
-            {
-                return Err(crate::simulation::ExpansionStop {
-                    allocation_requested: None,
-                    cause: EXHAUSTED,
-                    limit: Some(crate::simulation::ExpansionLimit::EvaluationMeter(
-                        filament_exact::LimitKind::WorkUnits,
-                    )),
-                });
-            }
-            match admission.try_enter() {
-                Ok(turn) => break turn,
-                Err(filament_exact::WorkScopeTicketError::Pending) => {
-                    std::thread::yield_now();
-                }
-                Err(
-                    filament_exact::WorkScopeTicketError::Passed
-                    | filament_exact::WorkScopeTicketError::OutOfRange
-                    | filament_exact::WorkScopeTicketError::Cancelled,
-                ) => {
-                    return Err(crate::simulation::ExpansionStop {
-                        allocation_requested: None,
-                        cause: BROKEN,
-                        limit: None,
-                    });
-                }
-            }
-        };
-        let result = operation();
-        drop(turn);
-        Ok(result)
+        walk::visit_plan_candidates(self, state, operations, Some(timed_guards), visitor, ctx)
     }
 }
 
@@ -2737,9 +2468,12 @@ impl<'a> ModelSystem<'a> {
     /// # Errors
     ///
     /// FR-106's [`AdmissionFailure`]: `Refused` or `Incomplete`, one record.
-    pub fn new(request: ModelSimulationRequest<'a>) -> Result<Self, AdmissionFailure> {
+    pub fn new(
+        request: ModelSimulationRequest<'a>,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Self, AdmissionFailure> {
         let selections = request.input.model_inputs();
-        Self::over(request, selections, None, None)
+        Self::over(request, selections, None, ctx)
     }
 
     /// Select this operation's canonical identity allowance without copying its backend.
@@ -2764,9 +2498,10 @@ impl<'a> ModelSystem<'a> {
     #[implements("FR-120-AC-37", "FR-120-AC-38", "FR-752-AC-12")]
     pub fn new_for_initial_domain(
         request: ModelSimulationRequest<'a>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Self, AdmissionFailure> {
         let selections = request.input.model_inputs();
-        Self::over_with_initial_set(request, selections, None, None, InitialSet::Domain)
+        Self::over_with_initial_set(request, selections, None, InitialSet::Domain, ctx)
     }
 
     /// [`Self::new`] over the `model_selections` rows the subject reads: those
@@ -2781,89 +2516,59 @@ impl<'a> ModelSystem<'a> {
     #[implements("FR-124-AC-12")]
     pub fn new_over_read_identities(
         request: ModelSimulationRequest<'a>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Self, AdmissionFailure> {
         use fsl_semantics::model::observation::ModelSelections;
 
         let read = selected_model_identities(request.input.model_selections, &request.universes);
         if read.len() == request.input.model_selections.len() {
-            return Self::new(request);
+            return Self::new(request, ctx);
         }
         let sources = request.input.source_packages;
-        Self::over(request, ModelSelections::new(&read, sources), None, None)
+        Self::over(request, ModelSelections::new(&read, sources), None, ctx)
     }
 
-    /// [`Self::new`] with the caller's cancellation shared by qualified
-    /// reward-expression meters during reward admission.
+    /// Admit a probability item's system, including reward admission before
+    /// any initial-state or claim reads.
     ///
     /// # Errors
-    /// The same admission failures as [`Self::new`]; cancelled evaluation
-    /// is incomplete and retains the cause on the supplied token.
-    pub fn new_with_cancel(
-        request: ModelSimulationRequest<'a>,
-        cancel: &filament_exact::Cancel,
-    ) -> Result<Self, AdmissionFailure> {
-        let selections = request.input.model_inputs();
-        Self::over(request, selections, Some(cancel), None)
-    }
-
-    /// Admit a probability item's system with its work scope already attached,
-    /// including reward admission before any initial-state or claim reads.
-    ///
-    /// # Errors
-    /// Ordinary admission failures, or the original scalar stop from a
-    /// reward read admitted against the probability item's work scope.
+    /// Ordinary admission failures, or the kernel's own stop from a reward
+    /// read admitted under `ctx`.
     #[implements("FR-921-AC-29")]
-    pub fn new_with_work_scope(
+    pub fn new_probability(
         request: ModelSimulationRequest<'a>,
-        scope: filament_exact::WorkScope,
-        cancel: &filament_exact::Cancel,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Self, ProbabilityAdmissionFailure> {
         let selections = request.input.model_inputs();
-        Self::with_work_scope_over(
-            request,
-            selections,
-            None,
-            InitialSet::Snapshots,
-            scope,
-            cancel,
-        )
+        Self::probability_over(request, selections, None, InitialSet::Snapshots, ctx)
     }
 
     #[implements("FR-921-AC-29")]
-    fn with_work_scope_over(
+    fn probability_over(
         request: ModelSimulationRequest<'a>,
         selections: fsl_semantics::model::observation::ModelSelections<'_>,
         other_models: Option<&StateModel>,
         initial_set: InitialSet,
-        scope: filament_exact::WorkScope,
-        cancel: &filament_exact::Cancel,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Self, ProbabilityAdmissionFailure> {
-        let system = Self::over_without_replay(
-            request,
-            selections,
-            Some(cancel),
-            other_models,
-            Some(scope),
-            initial_set,
-        )?;
-        system.check_rewards_metered(Some(cancel))?;
+        let system = Self::over_without_replay(request, selections, other_models, initial_set)?;
+        system.check_rewards_stopping(ctx)?;
         Ok(system)
     }
 
-    /// Rebuild this exact original subject with an independent probability
-    /// worker sharing the caller's work entitlement and cancellation.
+    /// Rebuild this exact original subject as an independent probability
+    /// worker with its own rewards admitted under `ctx`.
     ///
     /// Original model selections, universe handling and initial-state mode
     /// are retained; evaluated states, graph rows and caches are reconstructed.
-    /// Reward admission uses the same scoped constructor as a fresh item.
+    /// Reward admission uses the same constructor as a fresh item.
     ///
     /// # Errors
-    /// The original typed structural admission or scalar-evaluation stop.
+    /// The original typed structural admission or the kernel's stop.
     #[implements("FR-921-AC-29")]
-    pub fn scoped_probability_worker(
+    pub fn probability_worker(
         &self,
-        scope: filament_exact::WorkScope,
-        cancel: &filament_exact::Cancel,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Self, ProbabilityAdmissionFailure> {
         let request = self.worker_request.clone();
         let other_models = self
@@ -2882,29 +2587,23 @@ impl<'a> ModelSystem<'a> {
             &self.worker_selections,
             request.input.source_packages,
         );
-        Self::with_work_scope_over(
+        Self::probability_over(
             request,
             selections,
             other_models.as_ref(),
             self.worker_initial_set,
-            scope,
-            cancel,
+            ctx,
         )
     }
 
-    /// Admit an independent probability worker system whose sample work
-    /// shares `scope`; reward admission was already charged by the owner.
+    /// Admit an independent probability worker system; reward admission was
+    /// already done by the owner.
     #[implements("FR-191-AC-8")]
     pub fn new_probability_worker(
         request: ModelSimulationRequest<'a>,
-        scope: filament_exact::WorkScope,
-        cancel: &filament_exact::Cancel,
     ) -> Result<Self, AdmissionFailure> {
         let selections = request.input.model_inputs();
-        let mut system = Self::over(request, selections, Some(cancel), None)?;
-        system.probability_work = Some(scope);
-        system.probability_cancel = Some(cancel.clone());
-        Ok(system)
+        Self::over_without_replay(request, selections, None, InitialSet::Snapshots)
     }
 
     /// Validate the shared structural binding of an all-probability request.
@@ -2918,8 +2617,7 @@ impl<'a> ModelSystem<'a> {
         request: ModelSimulationRequest<'a>,
     ) -> Result<(), AdmissionFailure> {
         let selections = request.input.model_inputs();
-        Self::over_without_replay(request, selections, None, None, None, InitialSet::Snapshots)
-            .map(|_| ())
+        Self::over_without_replay(request, selections, None, InitialSet::Snapshots).map(|_| ())
     }
 
     /// The model system's selected populations in ascending declaration-key
@@ -3083,37 +2781,17 @@ impl<'a> ModelSystem<'a> {
     ///
     /// As [`Self::new`] and [`Self::over_model`].
     #[implements("FR-940-AC-61")]
+    #[implements("FR-940-AC-61", "FR-170-AC-12", "FR-1051-AC-43")]
     pub fn for_model_identity(
         request: ModelSimulationRequest<'a>,
         identity: &str,
-    ) -> Result<Self, AdmissionFailure> {
-        Self::for_model_identity_scoped(request, identity, None)
-    }
-
-    /// Admit one hyper trace's model with the caller's cancellation token.
-    ///
-    /// # Errors
-    /// As [`Self::for_model_identity`], including cancellation during admission.
-    #[implements("FR-170-AC-12", "FR-1051-AC-43")]
-    pub fn for_model_identity_with_cancel(
-        request: ModelSimulationRequest<'a>,
-        identity: &str,
-        cancel: &filament_exact::Cancel,
-    ) -> Result<Self, AdmissionFailure> {
-        Self::for_model_identity_scoped(request, identity, Some(cancel))
-    }
-
-    #[implements("FR-940-AC-61", "FR-170-AC-12")]
-    fn for_model_identity_scoped(
-        request: ModelSimulationRequest<'a>,
-        identity: &str,
-        cancel: Option<&filament_exact::Cancel>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Self, AdmissionFailure> {
         if request.input.model_selections.len() > 1 {
-            Self::over_model_of(request, identity, true, cancel, InitialSet::Snapshots)
+            Self::over_model_of(request, identity, true, InitialSet::Snapshots, ctx)
         } else {
             let selections = request.input.model_inputs();
-            Self::over(request, selections, cancel, None)
+            Self::over(request, selections, None, ctx)
         }
     }
 
@@ -3127,25 +2805,13 @@ impl<'a> ModelSystem<'a> {
     /// `invalid_runtime_input`/`wrong-role-mapping` when the package selects
     /// no model named `model`; otherwise as [`Self::new`].
     #[implements("FR-940-AC-61")]
+    #[implements("FR-1051-AC-43")]
     pub fn over_model(
         request: ModelSimulationRequest<'a>,
         model: &str,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Self, AdmissionFailure> {
-        Self::over_model_of(request, model, false, None, InitialSet::Snapshots)
-    }
-
-    /// [`Self::over_model`] with the original caller cancellation supplied to
-    /// native admission and reward evaluation, as in [`Self::new_with_cancel`].
-    ///
-    /// # Errors
-    /// Preserves the selected model's native admission failures and cancellation.
-    #[implements("FR-1051-AC-43", "FR-940-AC-61")]
-    pub fn over_model_with_cancel(
-        request: ModelSimulationRequest<'a>,
-        model: &str,
-        cancel: &filament_exact::Cancel,
-    ) -> Result<Self, AdmissionFailure> {
-        Self::over_model_of(request, model, false, Some(cancel), InitialSet::Snapshots)
+        Self::over_model_of(request, model, false, InitialSet::Snapshots, ctx)
     }
 
     /// Admit the tester's selected model, generating initial states only
@@ -3157,36 +2823,14 @@ impl<'a> ModelSystem<'a> {
     pub fn for_model_based_test_in_model(
         request: ModelSimulationRequest<'a>,
         model: &str,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Self, AdmissionFailure> {
         let initial = if request.initial.is_empty() {
             InitialSet::Domain
         } else {
             InitialSet::Snapshots
         };
-        Self::over_model_of(request, model, false, None, initial)
-    }
-
-    /// Admit the selected original model using the same active plan session
-    /// that funded the package declaration. The checker borrows that session
-    /// while building its own subject and keeps the original stops.
-    ///
-    /// # Errors
-    /// Original setup accounting, cancellation or native model admission.
-    pub fn over_plan_model(
-        request: ModelSimulationRequest<'a>,
-        model: &str,
-        ledger: &plan_ledger::PlanLedger,
-        cancel: &filament_exact::Cancel,
-    ) -> Result<Self, FiniteReplayAdmissionError> {
-        let selected = Self::select_model(&request, model)?;
-        let selections = fsl_semantics::model::observation::ModelSelections::new(
-            &selected, request.input.source_packages,
-        );
-        let system = Self::over_scoped(
-            request, selections, Some(cancel), None, None, InitialSet::Snapshots, Some(ledger),
-        )?;
-        system.check_rewards_with_cancel(Some(cancel))?;
-        Ok(system)
+        Self::over_model_of(request, model, false, initial, ctx)
     }
 
     fn select_model(
@@ -3221,8 +2865,8 @@ impl<'a> ModelSystem<'a> {
         mut request: ModelSimulationRequest<'a>,
         model: &str,
         skip_other_models: bool,
-        cancel: Option<&filament_exact::Cancel>,
         initial: InitialSet,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Self, AdmissionFailure> {
         let selected = Self::select_model(&request, model)?;
         let sources = request.input.source_packages;
@@ -3244,67 +2888,31 @@ impl<'a> ModelSystem<'a> {
         Self::over_with_initial_set(
             request,
             fsl_semantics::model::observation::ModelSelections::new(&selected, sources),
-            cancel,
             others.as_ref(),
             initial,
+            ctx,
         )
     }
 
     fn over(
         request: ModelSimulationRequest<'a>,
         selections: fsl_semantics::model::observation::ModelSelections<'_>,
-        cancel: Option<&filament_exact::Cancel>,
         other_models: Option<&StateModel>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Self, AdmissionFailure> {
-        Self::over_with_initial_set(
-            request,
-            selections,
-            cancel,
-            other_models,
-            InitialSet::Snapshots,
-        )
+        Self::over_with_initial_set(request, selections, other_models, InitialSet::Snapshots, ctx)
     }
 
     fn over_with_initial_set(
         request: ModelSimulationRequest<'a>,
         selections: fsl_semantics::model::observation::ModelSelections<'_>,
-        cancel: Option<&filament_exact::Cancel>,
         other_models: Option<&StateModel>,
         initial: InitialSet,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Self, AdmissionFailure> {
-        let system = Self::over_without_replay(
-            request,
-            selections,
-            cancel,
-            other_models,
-            None,
-            initial,
-        )?;
-        system.check_rewards_with_cancel(cancel)?;
+        let system = Self::over_without_replay(request, selections, other_models, initial)?;
+        system.check_rewards(ctx)?;
         Ok(system)
-    }
-
-    fn over_without_replay(
-        request: ModelSimulationRequest<'a>,
-        selections: fsl_semantics::model::observation::ModelSelections<'_>,
-        cancel: Option<&filament_exact::Cancel>,
-        other_models: Option<&StateModel>,
-        probability_work: Option<filament_exact::WorkScope>,
-        initial_set: InitialSet,
-    ) -> Result<Self, AdmissionFailure> {
-        Self::over_scoped(
-            request,
-            selections,
-            cancel,
-            other_models,
-            probability_work,
-            initial_set,
-            None,
-        )
-        .map_err(|failure| match failure {
-            FiniteReplayAdmissionError::Admission(original) => original,
-            FiniteReplayAdmissionError::Setup(_) => fault("no-replay-charge-without-item"),
-        })
     }
 
     #[implements("FR-125-AC-9", "FR-120-AC-37", "FR-120-AC-38", "FR-940-AC-61")]
@@ -3315,26 +2923,12 @@ impl<'a> ModelSystem<'a> {
     #[implements("FR-255-AC-70", "FR-941-AC-16")]
     #[implements("FR-230-AC-78")]
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
-    fn over_scoped(
+    fn over_without_replay(
         request: ModelSimulationRequest<'a>,
         selections: fsl_semantics::model::observation::ModelSelections<'_>,
-        cancel: Option<&filament_exact::Cancel>,
         other_models: Option<&StateModel>,
-        probability_work: Option<filament_exact::WorkScope>,
         initial_set: InitialSet,
-        replay: Option<&plan_ledger::PlanLedger>,
-    ) -> Result<Self, FiniteReplayAdmissionError> {
-        let mut meter = replay.map(plan_ledger::PlanLedger::meter);
-        let budget = meter.as_deref_mut().map(finite_replay::SetupBudget::new);
-        if let Some(budget) = &budget {
-            finite_replay::admit_copy(budget, &request.universes, &request.initial)?;
-        }
-        let visit = || -> Result<(), crate::automaton::PolicyStateError> {
-            match &budget {
-                Some(budget) => budget.work(1),
-                None => Ok(()),
-            }
-        };
+    ) -> Result<Self, AdmissionFailure> {
         let mut worker_request = request.clone();
         let (worker_selections, worker_other_populations) =
             worker_selection_inputs(selections, other_models);
@@ -3386,7 +2980,6 @@ impl<'a> ModelSystem<'a> {
             request.universes,
             &populations,
             other_populations,
-            visit,
         )?;
 
         let initial_domain = initial_set == InitialSet::Domain && request.initial.is_empty();
@@ -3401,7 +2994,6 @@ impl<'a> ModelSystem<'a> {
             })
             .collect();
         for document in &request.initial {
-            visit()?;
             let (state, anchor, environment) = if snapshot_clock_shapes.is_empty() {
                 match other_models {
                 Some(all_models) => model.admit_initial_scoped_with_origins(
@@ -3422,25 +3014,20 @@ impl<'a> ModelSystem<'a> {
                 )
             }?;
             for population in universes.keys() {
-                visit()?;
                 if !state.populations.contains_key(population) {
                     return Err(AdmissionFailure::Incomplete(Box::new(record(
                         Code::IncompletePopulation,
                         "incomplete-scope",
                         &[("population", population.node.clone())],
-                    )))
-                    .into());
+                    ))));
                 }
             }
             for (population, objects) in &state.populations {
-                visit()?;
                 let Some(keys) = universes.get(population) else {
                     continue;
                 };
                 'objects: for key in objects.keys() {
-                    visit()?;
                     for held in keys {
-                        visit()?;
                         if held.as_str() == key.as_ref() {
                             continue 'objects;
                         }
@@ -3452,8 +3039,7 @@ impl<'a> ModelSystem<'a> {
                             ("population", population.node.clone()),
                             ("object", key.to_string()),
                         ],
-                    )
-                    .into());
+                    ));
                 }
             }
             initial.push(ModelSimState::anchored_admitted(state, anchor, environment));
@@ -3482,7 +3068,7 @@ impl<'a> ModelSystem<'a> {
                         .flatten()
                     {
                         let Some(type_key) = model.type_key(object.object_type().clone()) else {
-                            return Err(fault("admitted-universe-object-type").into());
+                            return Err(fault("admitted-universe-object-type"));
                         };
                         let key = (population.key.clone(), object.object().as_str().to_owned());
                         if supplied_types
@@ -3493,8 +3079,7 @@ impl<'a> ModelSystem<'a> {
                                 Code::InvalidRuntimeInput,
                                 "conflicting-identity",
                                 &[("object", object.object().as_str().to_owned())],
-                            )
-                            .into());
+                            ));
                         }
                     }
                 }
@@ -3524,7 +3109,7 @@ impl<'a> ModelSystem<'a> {
                 // A claim over the split key refuses it before it reads a
                 // literal, so a literal that cannot bind does not preempt it.
                 Err(_) if !split_identities.is_empty() => ReferenceBindings::default(),
-                Err(failure) => return Err(failure.into()),
+                Err(failure) => return Err(failure),
             }
         } else {
             ReferenceBindings::default()
@@ -3702,7 +3287,7 @@ impl<'a> ModelSystem<'a> {
         let system = Self {
             identity: input.operation_identity_limits(),
             output_admission: std::sync::Mutex::new(OutputAdmission::new(OutputAdmissionLimits {
-                work_units: worker_request.limits.meter.work_units,
+                work_units: u64::MAX,
                 output_bytes: emit_limit_values(&worker_request.limits.emit).0,
             })),
             worker_request,
@@ -3739,17 +3324,7 @@ impl<'a> ModelSystem<'a> {
             fields,
             populations,
             limits: request.limits.expansion,
-            meter: request.limits.meter,
-            probability_cancel: probability_work.as_ref().and(cancel.cloned()),
-            replay_denial: replay.map(|_| std::sync::OnceLock::new()),
             diagnostic_budget: None,
-            probability_work,
-            probability_admission: std::sync::Mutex::new(None),
-            shared_meter: plan_ledger::PlanLedger::initial_shared_meter(replay, request.limits.meter),
-            shared_accounting: std::sync::atomic::AtomicBool::new(replay.is_some()),
-            plan_evaluation_epoch: std::sync::atomic::AtomicU64::new(0),
-            shared_limits: std::sync::Mutex::new(request.limits.meter),
-            request_cancel: std::sync::Mutex::new(replay.and(cancel.cloned())),
             footprints: footprints::FootprintCache::default(),
             declaring: std::sync::Mutex::default(),
             applied: application::AppliedMemo::default(),
@@ -3761,6 +3336,10 @@ impl<'a> ModelSystem<'a> {
             cut_capture: std::sync::Mutex::new(None),
             canonical: encode::Canonicalizer::default(),
             transition_keys: std::sync::Mutex::default(),
+            cache: filament_exact::StorageBudget::new(
+                filament_exact::StorageClass::Cache,
+                identity_limits().input_bytes,
+            ),
             symmetry_populations: symmetry::PreparedPopulations::default(),
             #[cfg(feature = "test-support")]
             canonical_encodes: std::sync::atomic::AtomicU64::new(0),
@@ -3905,15 +3484,9 @@ impl<'a> ModelSystem<'a> {
         &self,
         state: &ModelSimState,
         identity: IdentityLimits,
-        budget: &mut dyn ModelKeyBudget,
-        cancel: &filament_exact::Cancel,
+        ctx: &EvalContext<'_>,
     ) -> Result<ModelSimState, ModelKeyError> {
-        let scope = key_budget::KeyScope {
-            identity,
-            budget: std::cell::RefCell::new(budget),
-            cancel,
-            refused: std::cell::RefCell::new(None),
-        };
+        let scope = key_budget::KeyScope::new(identity, ctx);
         let result = key_budget::admit_state_clone(state, Some(&scope)).map(|()| state.clone());
         scope.finish_key(result)
     }
@@ -3927,11 +3500,10 @@ impl<'a> ModelSystem<'a> {
         &self,
         value: &Value,
         identity: IdentityLimits,
-        budget: &mut dyn ModelKeyBudget,
-        cancel: &filament_exact::Cancel,
+        ctx: &EvalContext<'_>,
         writer: &mut filament_canonical::Writer<'_, S>,
     ) -> Result<(), ModelKeyError> {
-        encode::write_value_into(value, self.typing(), identity, budget, cancel, writer)
+        encode::write_value_into(value, self.typing(), identity, ctx, writer)
     }
 
     /// Resolve only a genuine admitted population member, cloning its stored
@@ -3947,23 +3519,17 @@ impl<'a> ModelSystem<'a> {
         key: &str,
         declared: &EffectiveId,
         identity: IdentityLimits,
-        budget: &mut dyn ModelKeyBudget,
-        cancel: &filament_exact::Cancel,
+        ctx: &EvalContext<'_>,
     ) -> Result<Option<ObjectReference>, ModelKeyError> {
         use key_budget::KeyPolicy;
-        let scope = key_budget::KeyScope {
-            identity,
-            budget: std::cell::RefCell::new(budget),
-            cancel,
-            refused: std::cell::RefCell::new(None),
-        };
+        let scope = key_budget::KeyScope::new(identity, ctx);
         let result = (|| {
             // Labels are compared against complete original declaration text;
             // no segment splitting or suffix matching creates a binding.
             let mut selected = None;
             let mut populations = self.populations.iter();
             loop {
-                scope.work(1)?;
+                scope.poll()?;
                 let Some(candidate) = populations.next() else {
                     break;
                 };
@@ -4023,20 +3589,14 @@ impl<'a> ModelSystem<'a> {
         &self,
         reference: &ObjectReference,
         identity: IdentityLimits,
-        budget: &mut dyn ModelKeyBudget,
-        cancel: &filament_exact::Cancel,
+        ctx: &EvalContext<'_>,
     ) -> Result<bool, ModelKeyError> {
         use key_budget::KeyPolicy;
-        let scope = key_budget::KeyScope {
-            identity,
-            budget: std::cell::RefCell::new(budget),
-            cancel,
-            refused: std::cell::RefCell::new(None),
-        };
+        let scope = key_budget::KeyScope::new(identity, ctx);
         let result = (|| {
             let mut populations = self.populations.iter();
             loop {
-                scope.work(1)?;
+                scope.poll()?;
                 let Some(selected) = populations.next() else {
                     return Ok(false);
                 };
@@ -4122,7 +3682,7 @@ impl<'a> ModelSystem<'a> {
         let mut members = None;
         let mut universes = self.universes.iter();
         loop {
-            scope.work(1)?;
+            scope.poll()?;
             let Some((candidate, keys)) = universes.next() else {
                 break;
             };
@@ -4146,7 +3706,7 @@ impl<'a> ModelSystem<'a> {
         let mut actual_key = None;
         let mut keys = members.iter();
         loop {
-            scope.work(1)?;
+            scope.poll()?;
             let Some(candidate) = keys.next() else { break };
             if scope.compare(candidate.as_bytes(), key.as_bytes())?.is_eq() {
                 actual_key = Some(candidate.as_str());
@@ -4206,7 +3766,7 @@ impl<'a> ModelSystem<'a> {
                 }
                 let mut member_types = selected.member_types.iter();
                 loop {
-                    scope.work(1)?;
+                    scope.poll()?;
                     let Some(member_type) = member_types.next() else {
                         return Ok(None);
                     };
@@ -4224,7 +3784,7 @@ impl<'a> ModelSystem<'a> {
         let mut held = None;
         let mut admitted = self.admitted_types.iter();
         loop {
-            scope.work(1)?;
+            scope.poll()?;
             let Some(((universe, member), actual_type)) = admitted.next() else {
                 break;
             };
@@ -4243,7 +3803,7 @@ impl<'a> ModelSystem<'a> {
         }
         let mut split = self.split_identities.iter();
         loop {
-            scope.work(1)?;
+            scope.poll()?;
             let Some(((universe, member), records)) = split.next() else {
                 break;
             };
@@ -4255,7 +3815,7 @@ impl<'a> ModelSystem<'a> {
             }
             let mut records = records.iter();
             loop {
-                scope.work(1)?;
+                scope.poll()?;
                 let Some((population, actual_type)) = records.next() else {
                     break;
                 };
@@ -4282,32 +3842,6 @@ impl<'a> ModelSystem<'a> {
         Ok(held)
     }
 
-    /// Copy an existing reference after admitting its owned identity storage.
-    /// Structural NodeKey Arcs remain shared as in ordinary Clone.
-    ///
-    /// # Errors
-    /// Original caller storage, work and cancellation refusals. As with the
-    /// other native copy adapters, admission precedes ordinary Clone; this
-    /// method does not turn its host allocations into fallible allocations.
-    #[implements("FR-204-AC-45")]
-    pub fn clone_reference_with_budget(
-        &self,
-        reference: &ObjectReference,
-        identity: IdentityLimits,
-        budget: &mut dyn ModelKeyBudget,
-        cancel: &filament_exact::Cancel,
-    ) -> Result<ObjectReference, ModelKeyError> {
-        let scope = key_budget::KeyScope {
-            identity,
-            budget: std::cell::RefCell::new(budget),
-            cancel,
-            refused: std::cell::RefCell::new(None),
-        };
-        let result =
-            key_budget::admit_reference_clone(reference, Some(&scope)).map(|()| reference.clone());
-        scope.finish_key(result)
-    }
-
     /// Copy a transition's complete operation, receiver and ordered argument texts
     /// under the caller's original admission.
     ///
@@ -4319,61 +3853,11 @@ impl<'a> ModelSystem<'a> {
         &self,
         transition: &filament_semantic_value::model_transition::ModelTransition,
         identity: IdentityLimits,
-        budget: &mut dyn ModelKeyBudget,
-        cancel: &filament_exact::Cancel,
+        ctx: &EvalContext<'_>,
     ) -> Result<filament_semantic_value::model_transition::ModelTransition, ModelKeyError> {
-        let scope = key_budget::KeyScope {
-            identity,
-            budget: std::cell::RefCell::new(budget),
-            cancel,
-            refused: std::cell::RefCell::new(None),
-        };
+        let scope = key_budget::KeyScope::new(identity, ctx);
         let result = key_budget::admit_transition_clone(transition, Some(&scope))
             .map(|()| transition.clone());
-        scope.finish_key(result)
-    }
-
-    /// Copy an existing value's owned payloads; immutable value Arcs remain shared.
-    ///
-    /// # Errors
-    /// Original storage, work, integer representation and cancellation refusals.
-    #[implements("FR-204-AC-45")]
-    pub fn clone_value_with_budget(
-        &self,
-        value: &filament_exact::Value,
-        identity: IdentityLimits,
-        budget: &mut dyn ModelKeyBudget,
-        cancel: &filament_exact::Cancel,
-    ) -> Result<filament_exact::Value, ModelKeyError> {
-        let scope = key_budget::KeyScope {
-            identity,
-            budget: std::cell::RefCell::new(budget),
-            cancel,
-            refused: std::cell::RefCell::new(None),
-        };
-        let result = key_budget::admit_value_clone(value, Some(&scope)).map(|()| value.clone());
-        scope.finish_key(result)
-    }
-
-    /// Copy an existing exact rational after admission of its two owned integers.
-    ///
-    /// # Errors
-    /// Original storage, work, integer representation and cancellation refusals.
-    #[implements("FR-204-AC-45")]
-    pub fn clone_rational_with_budget(
-        &self,
-        value: &filament_exact::Rational,
-        identity: IdentityLimits,
-        budget: &mut dyn ModelKeyBudget,
-        cancel: &filament_exact::Cancel,
-    ) -> Result<filament_exact::Rational, ModelKeyError> {
-        let scope = key_budget::KeyScope {
-            identity,
-            budget: std::cell::RefCell::new(budget),
-            cancel,
-            refused: std::cell::RefCell::new(None),
-        };
-        let result = key_budget::admit_rational_clone(value, Some(&scope)).map(|()| value.clone());
         scope.finish_key(result)
     }
 
@@ -4385,19 +3869,16 @@ impl<'a> ModelSystem<'a> {
     pub fn state_key_encoder<'s>(
         &'s self,
         identity: IdentityLimits,
-        budget: &mut dyn ModelKeyBudget,
-        cancel: &filament_exact::Cancel,
+        ctx: &EvalContext<'_>,
     ) -> Result<ModelKeyEncoder<'s, 'a>, ModelKeyError> {
-        ModelKeyEncoder::new(self, identity, budget, cancel)
+        ModelKeyEncoder::new(self, identity, ctx)
     }
 
-    /// Canonical raw model identity bytes under cumulative caller admission.
+    /// Canonical raw model identity bytes under the context's builder budget.
     ///
     /// `identity` bounds raw identity bytes, independently of any certificate
-    /// transport limit. The budget and original cancellation token are shared
-    /// across calls; this method makes no duplicate state-key buffer. This
-    /// compatibility entry does not select declared emitted-result admission;
-    /// that caller uses [`Self::state_key_bytes_with_purpose`] explicitly.
+    /// transport limit. The context's builder budget and cancellation are
+    /// shared across calls; this method makes no duplicate state-key buffer.
     ///
     /// # Errors
     /// [`ModelKeyError`] preserves caller denial, cancellation, identity byte
@@ -4409,43 +3890,11 @@ impl<'a> ModelSystem<'a> {
         &self,
         state: &ModelSimState,
         identity: IdentityLimits,
-        budget: &mut dyn ModelKeyBudget,
-        cancel: &filament_exact::Cancel,
-    ) -> Result<Vec<u8>, ModelKeyError> {
-        self.state_key_bytes_with_purpose(
-            state,
-            identity,
-            ModelKeyPurpose::Temporary(budget),
-            cancel,
-        )
-    }
-
-    /// Encode the same original key with an explicit final-output purpose.
-    ///
-    /// Temporary output keeps the supplied physical policy and performs no
-    /// declared result admission. Emitted output requires that callback on the
-    /// same actual budget before each final sink append, including spare capacity.
-    ///
-    /// # Errors
-    /// The original key, caller-admission, cancellation or native allocation error.
-    #[implements("FR-120-AC-42")]
-    pub fn state_key_bytes_with_purpose(
-        &self,
-        state: &ModelSimState,
-        identity: IdentityLimits,
-        purpose: ModelKeyPurpose<'_>,
-        cancel: &filament_exact::Cancel,
+        ctx: &EvalContext<'_>,
     ) -> Result<Vec<u8>, ModelKeyError> {
         #[cfg(feature = "engine-probe")]
         self.record_work(probe::ModelWorkEvent::BudgetedStateEncode, 1);
-        encode::bounded::model_bytes_with_purpose(
-            &self.model,
-            state.state(),
-            self.typing(),
-            identity,
-            purpose,
-            cancel,
-        )
+        encode::bounded::model_bytes(&self.model, state.state(), self.typing(), identity, ctx)
     }
 
     /// The full canonical state key used by the FR-101 simulator.
@@ -4490,17 +3939,10 @@ impl<'a> ModelSystem<'a> {
             .load(std::sync::atomic::Ordering::Relaxed)
     }
 
-    /// Result units admitted by this run's optional model-result retention.
+    /// Bytes this run's optional model-result caches hold.
     #[cfg(feature = "test-support")]
     pub fn optional_result_retention_units(&self) -> u64 {
-        self.transition_keys
-            .lock()
-            .expect("transition key cache lock")
-            .retained
-            .as_ref()
-            .map_or(0, |meter| {
-                meter.consumed(filament_exact::LimitKind::ResultUnits)
-            })
+        self.cache.live()
     }
 
     #[cfg(feature = "engine-probe")]
@@ -4513,15 +3955,6 @@ impl<'a> ModelSystem<'a> {
     /// The canonical writer of this system's keys.
     pub(crate) fn canonical(&self) -> &encode::Canonicalizer {
         &self.canonical
-    }
-
-    /// The evaluation meter limits each reading of the system starts from.
-    pub fn meter_limits(&self) -> ScalarLimits {
-        if self.shares_evaluation_meter() {
-            *self.shared_limits.lock().expect("evaluation limits lock")
-        } else {
-            self.meter
-        }
     }
 
     /// FR-101's canonical bytes of `transition`, which order successors.
@@ -4594,9 +4027,9 @@ impl<'a> ModelSystem<'a> {
                 length_amount(size_of::<(ModelTransition, std::sync::Arc<[u8]>)>())
                     .saturating_mul(3),
             );
-        // Memo admission has its own meter: exhausting it recomputes a key
+        // Memo admission has its own byte bound: exhausting it recomputes a key
         // rather than stopping the caller. It retains no more than one
-        // default-sized identity, and respects a smaller result allowance.
+        // default-sized identity.
         if self.retain_model_result(&mut keys, units) {
             keys.entries.insert(transition.clone(), bytes.clone());
         }
@@ -4606,18 +4039,19 @@ impl<'a> ModelSystem<'a> {
     #[implements("FR-277-AC-1")]
     #[implements("FR-226-AC-13")]
     fn retain_model_result(&self, keys: &mut TransitionKeys, units: u64) -> bool {
-        use filament_exact::{Charge, ChargePoint, Meter};
         if self.diagnostic_budget.is_some() {
             return false;
         }
-        let retained = keys.retained.get_or_insert_with(|| {
-            let mut limits = self.meter;
-            limits.result_units = limits.result_units.min(identity_limits().input_bytes);
-            Meter::new(limits)
-        });
-        retained
-            .charge(Charge::new(ChargePoint::GraphResultRetain).results(units))
-            .is_ok()
+        let Ok(lease) = self.cache.reserve(units) else {
+            return false;
+        };
+        match &mut keys.retained {
+            Some(held) => held.merge(lease).is_ok(),
+            retained @ None => {
+                *retained = Some(lease);
+                true
+            }
+        }
     }
 
     fn try_retain_model_result(&self, units: u64) -> bool {
@@ -4631,14 +4065,7 @@ impl<'a> ModelSystem<'a> {
     }
 
     fn model_result_room(&self) -> u64 {
-        let keys = self
-            .transition_keys
-            .lock()
-            .expect("transition key cache lock");
-        let cap = self.meter.result_units.min(identity_limits().input_bytes);
-        cap.saturating_sub(keys.retained.as_ref().map_or(0, |meter| {
-            meter.consumed(filament_exact::LimitKind::ResultUnits)
-        }))
+        self.cache.bound().saturating_sub(self.cache.live())
     }
 
     /// Publish an optional source key only after the owning retention ledger
@@ -4693,10 +4120,10 @@ impl<'a> ModelSystem<'a> {
     pub fn relation_successors(
         &self,
         state: &ModelSimState,
-        cancel: &filament_exact::Cancel,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Expansion<ModelRelationTransition, ModelSimState, ModelFinding>, ExpansionStop>
     {
-        let expanded = walk::expand_relation_state(self, state, cancel)?;
+        let expanded = walk::expand_relation_state(self, state, ctx)?;
         Ok(Expansion {
             successors: expanded
                 .successors
@@ -4740,10 +4167,9 @@ impl<'a> ModelSystem<'a> {
         scheduled: &ScheduledIdentity,
         random: &[filament_exact::Value],
         identity: IdentityLimits,
-        budget: &mut dyn ModelKeyBudget,
-        cancel: &filament_exact::Cancel,
+        ctx: &EvalContext<'_>,
     ) -> Result<Vec<u8>, ModelKeyError> {
-        encode::bounded::pending_bytes(scheduled, random, self.typing(), identity, budget, cancel)
+        encode::bounded::pending_bytes(scheduled, random, self.typing(), identity, ctx)
     }
 
     /// Canonical drawn-state identity of a complete scheduled transition,
@@ -4761,16 +4187,14 @@ impl<'a> ModelSystem<'a> {
         scheduled: &ModelTransition,
         random: &[filament_exact::Value],
         identity: IdentityLimits,
-        budget: &mut dyn ModelKeyBudget,
-        cancel: &filament_exact::Cancel,
+        ctx: &EvalContext<'_>,
     ) -> Result<Vec<u8>, ModelKeyError> {
         encode::bounded::pending_transition_bytes(
             scheduled,
             random,
             self.typing(),
             identity,
-            budget,
-            cancel,
+            ctx,
         )
     }
 
@@ -4784,10 +4208,9 @@ impl<'a> ModelSystem<'a> {
         &self,
         scheduled: &ModelTransition,
         identity: IdentityLimits,
-        budget: &mut dyn ModelKeyBudget,
-        cancel: &filament_exact::Cancel,
+        ctx: &EvalContext<'_>,
     ) -> Result<Vec<u8>, ModelKeyError> {
-        encode::bounded::scheduled_transition_bytes(scheduled, identity, budget, cancel)
+        encode::bounded::scheduled_transition_bytes(scheduled, identity, ctx)
     }
 
     /// Encode a current draw using its already admitted complete Schedule.
@@ -4804,16 +4227,14 @@ impl<'a> ModelSystem<'a> {
         schedule: &[u8],
         random: &[filament_exact::Value],
         identity: IdentityLimits,
-        budget: &mut dyn ModelKeyBudget,
-        cancel: &filament_exact::Cancel,
+        ctx: &EvalContext<'_>,
     ) -> Result<Vec<u8>, ModelKeyError> {
         encode::bounded::pending_schedule_bytes(
             schedule,
             random,
             self.typing(),
             identity,
-            budget,
-            cancel,
+            ctx,
         )
     }
 
@@ -4842,18 +4263,18 @@ impl<'a> ModelSystem<'a> {
     /// `scheduled`: the schedule member of its drawn pending form.
     ///
     /// # Errors
-    /// The identity owner's encoding failure.
+    /// The identity owner's encoding failure, or the stop of `ctx`'s bounds.
     pub fn schedule_value(
         &self,
         scheduled: &ScheduledIdentity,
+        ctx: &EvalContext<'_>,
     ) -> Result<serde_json::Value, ModelKeyError> {
         let bytes = encode::bounded::pending_bytes(
             scheduled,
             &[],
             self.typing(),
             IdentityLimits::default(),
-            &mut UnmeteredModelKeyBudget,
-            &filament_exact::Cancel::default(),
+            ctx,
         )?;
         let drawn: serde_json::Value =
             serde_json::from_slice(&bytes).map_err(|_| ModelKeyError::Unsupported("schedule"))?;
@@ -4888,20 +4309,14 @@ impl<'a> ModelSystem<'a> {
         declaring: &EffectiveId,
         name: &str,
         identity: IdentityLimits,
-        budget: &mut dyn ModelKeyBudget,
-        cancel: &filament_exact::Cancel,
+        ctx: &EvalContext<'_>,
     ) -> Result<Option<&str>, ModelKeyError> {
         use key_budget::KeyPolicy;
-        let scope = key_budget::KeyScope {
-            identity,
-            budget: std::cell::RefCell::new(budget),
-            cancel,
-            refused: std::cell::RefCell::new(None),
-        };
+        let scope = key_budget::KeyScope::new(identity, ctx);
         let result = (|| {
             let mut applications = self.applications.values().flatten();
             loop {
-                scope.work(1)?;
+                scope.poll()?;
                 let Some(application) = applications.next() else {
                     return Ok(None);
                 };
@@ -4930,21 +4345,15 @@ impl<'a> ModelSystem<'a> {
     pub fn operations_with_budget(
         &self,
         identity: IdentityLimits,
-        budget: &mut dyn ModelKeyBudget,
-        cancel: &filament_exact::Cancel,
+        ctx: &EvalContext<'_>,
     ) -> Result<Vec<(EffectiveId, &str, &str)>, ModelKeyError> {
         use key_budget::KeyPolicy;
-        let scope = key_budget::KeyScope {
-            identity,
-            budget: std::cell::RefCell::new(budget),
-            cancel,
-            refused: std::cell::RefCell::new(None),
-        };
+        let scope = key_budget::KeyScope::new(identity, ctx);
         let result = (|| {
             let mut operations = Vec::new();
             let mut applications = self.applications.values().flatten();
             loop {
-                scope.work(1)?;
+                scope.poll()?;
                 let Some(application) = applications.next() else {
                     break;
                 };
@@ -4976,7 +4385,7 @@ impl<'a> ModelSystem<'a> {
             })?;
             let mut kept = 0;
             for at in 0..operations.len() {
-                scope.work(1)?;
+                scope.poll()?;
                 if kept == 0
                     || !Self::operation_declaration_order(
                         &operations[kept - 1].0,
@@ -5788,7 +5197,7 @@ impl<'a> ModelSystem<'a> {
     }
 
     /// FR-125 "Instancing", the one admission and de-duplication rule of
-    /// [`Self::instances`] and [`Self::instances_with_meter`]. The caller
+    /// [`Self::instances`] and [`Self::instances_with_context`]. The caller
     /// offers each universe key in canonical population and key order; the
     /// key is an instance when some initial state holds it in `population`
     /// and it was not already selected from an earlier one.
@@ -5981,23 +5390,23 @@ impl<'a> ModelSystem<'a> {
         footprints::universe::excluded_legacy(self, parameter)
     }
 
-    /// List policy instances in the existing deterministic order, charging
-    /// caller-owned traversal, ordering and full new capacities before growth.
-    /// The ordinary unmetered instance API remains unchanged.
+    /// List policy instances in the existing deterministic order, reserving
+    /// full new capacities from the context's builder budget before growth.
+    /// The ordinary instance API remains unchanged.
     ///
     /// # Errors
-    /// The original instance admission, scalar accounting, cancellation or
+    /// The original instance admission, a storage stop, cancellation or
     /// allocation/encoding refusal; no partial instance list is returned.
     #[implements("FR-125-AC-8", "FR-125-AC-10")]
     #[implements("FR-255-AC-69")]
-    pub fn instances_with_meter(
+    pub fn instances_with_context(
         &self,
         over: &ValueType,
-        meter: &mut Meter,
+        ctx: &EvalContext<'_>,
     ) -> Result<Vec<ModelInstance>, crate::automaton::PolicyStateError> {
         use crate::automaton::PolicyStateError;
         use fsl_eval_kernel::policy_budget::{declaration_bytes, Budget};
-        let budget = Budget::new(meter);
+        let budget = Budget::new(ctx.bounds(), ctx.builder());
         budget.work(0)?;
         let ValueType::Reference(parameter) = over else {
             return Ok(Vec::new());
@@ -6552,8 +5961,8 @@ impl TransitionSystem for ModelSystem<'_> {
         left.provenance() == right.provenance()
     }
 
-    fn initial_iter(&self) -> impl Iterator<Item = Result<Self::State, Self::InitialError>> + '_ {
-        self.generated_initial()
+    fn initial_iter(&self) -> impl InitialStream<Self::State, Self::InitialError> + '_ {
+        Plain(self.generated_initial())
     }
 
     #[implements("FR-120-AC-4")]
@@ -6622,8 +6031,9 @@ impl TransitionSystem for ModelSystem<'_> {
     fn successors(
         &self,
         state: &Self::State,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Expansion<Self::TransitionId, Self::State, Self::Finding>, ExpansionStop> {
-        walk::expand_state(self, state, None)
+        walk::expand_state(self, state, None, ctx)
     }
 
     /// FR-162: symmetry, partial-order reduction and state constraints.
@@ -6656,8 +6066,9 @@ impl TransitionSystem for ModelSystem<'_> {
         &self,
         state: &Self::State,
         constraint: &str,
+        ctx: &mut EvalContext<'_>,
     ) -> Option<Result<ConstraintValue, ExpansionStop>> {
-        Some(self.constraint_value(state, constraint))
+        Some(self.constraint_value(state, constraint, ctx))
     }
 
     /// FR-634: the invariant findings of `state` alone, `None` for a package
@@ -6665,9 +6076,10 @@ impl TransitionSystem for ModelSystem<'_> {
     fn state_findings(
         &self,
         state: &Self::State,
+        ctx: &mut EvalContext<'_>,
     ) -> Option<Result<Vec<Self::Finding>, ExpansionStop>> {
         (!self.clauses.invariants.is_empty() || !self.member_bounds.is_empty())
-            .then(|| self.invariant_findings_alone(state))
+            .then(|| self.invariant_findings_alone(state, ctx))
     }
 
     /// FR-634: every invariant of `state` undetermined with `stop`'s cause,
@@ -6730,13 +6142,13 @@ impl TransitionSystem for ModelRunView<'_, '_> {
     }
 
     #[implements("FR-752-AC-12")]
-    fn initial_iter(&self) -> impl Iterator<Item = Result<Self::State, Self::InitialError>> + '_ {
+    fn initial_iter(&self) -> impl InitialStream<Self::State, Self::InitialError> + '_ {
         let states: Box<dyn Iterator<Item = Result<ModelSimState, ExpansionStop>> + '_> =
             match &self.initial_override {
                 Some(state) => Box::new(std::iter::once(Ok(state.clone()))),
                 None => self.system.generated_initial(),
             };
-        states
+        Plain(states)
     }
 
     fn key(&self, state: &Self::State) -> Self::Key {
@@ -6778,13 +6190,19 @@ impl TransitionSystem for ModelRunView<'_, '_> {
     fn successors(
         &self,
         state: &Self::State,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Expansion<Self::TransitionId, Self::State, Self::Finding>, ExpansionStop> {
         if self.system.initial_domain {
-            return walk::expand_state_for_test(self.system, state, self.omitted_clause.as_ref());
+            return walk::expand_state_for_test(
+                self.system,
+                state,
+                self.omitted_clause.as_ref(),
+                ctx,
+            );
         }
         match &self.omitted_clause {
-            Some(clause) => walk::expand_state_omitting_clause(self.system, state, clause),
-            None => self.system.successors(state),
+            Some(clause) => walk::expand_state_omitting_clause(self.system, state, clause, ctx),
+            None => self.system.successors(state, ctx),
         }
     }
 
@@ -6792,11 +6210,12 @@ impl TransitionSystem for ModelRunView<'_, '_> {
     fn state_findings(
         &self,
         state: &Self::State,
+        ctx: &mut EvalContext<'_>,
     ) -> Option<Result<Vec<Self::Finding>, ExpansionStop>> {
         if self.system.initial_domain {
             None
         } else {
-            self.system.state_findings(state)
+            self.system.state_findings(state, ctx)
         }
     }
 
@@ -6990,6 +6409,7 @@ pub fn explore_model(
     position_limit: u64,
     limits: ExplorationLimits,
     poll: impl FnMut() -> bool,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Exploration<ModelFinding>, NotSimulated> {
     check_model_bounds(system, position_limit)?;
     let domains = system.rooted_domains();
@@ -7006,6 +6426,7 @@ pub fn explore_model(
         identity_limits(),
         None,
         poll,
+        ctx,
     )
 }
 
@@ -7028,6 +6449,7 @@ pub fn sample_model(
     seed: u64,
     trace: u64,
     max_steps: usize,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ModelTrace, ModelSampleError> {
     sample_model_with_omitted_clause(
         system,
@@ -7037,6 +6459,7 @@ pub fn sample_model(
         trace,
         max_steps,
         None,
+        ctx,
     )
 }
 
@@ -7050,6 +6473,7 @@ pub(super) fn sample_model_with_omitted_clause(
     trace: u64,
     max_steps: usize,
     omitted_clause: Option<NodeKey>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ModelTrace, ModelSampleError> {
     check_model_bounds(system, position_limit)?;
     let domains = system.rooted_domains();
@@ -7092,6 +6516,7 @@ pub(super) fn sample_model_with_omitted_clause(
                 max_steps,
                 identity: identity_limits(),
             },
+            &mut *ctx,
         )
     } else {
         sample_request(
@@ -7104,9 +6529,10 @@ pub(super) fn sample_model_with_omitted_clause(
             trace,
             max_steps,
             identity_limits(),
+            &mut *ctx,
         )
     }?;
-    replay_model_trace(&view, &trace).map_err(|error| match error {
+    replay_model_trace(&view, &trace, &mut *ctx).map_err(|error| match error {
         crate::simulation::trace::ReplayWithError::Replay(ReplayError::Initial(refusal)) => {
             ModelSampleError::NotSimulated(refusal)
         }
@@ -7123,6 +6549,7 @@ pub(super) fn sample_model_with_omitted_clause(
         &trace,
         omitted_clause.as_ref(),
         view.initial_override.as_ref(),
+        ctx,
     )?;
     let boundary_partitions = system.boundary_partitions();
     let initial_context = TraceInitial {
@@ -7163,8 +6590,9 @@ pub fn shrink_model_trace(
     system: &ModelSystem<'_>,
     trace: &ModelTrace,
     fails: impl FnMut(&ModelTrace) -> bool,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ModelTrace, ModelShrinkError> {
-    shrink_model_trace_with_omitted_clause(system, trace, None, fails)
+    shrink_model_trace_with_omitted_clause(system, trace, None, fails, ctx)
 }
 
 #[implements("FR-752-AC-22")]
@@ -7173,6 +6601,7 @@ pub(super) fn shrink_model_trace_with_omitted_clause(
     trace: &ModelTrace,
     omitted_clause: Option<NodeKey>,
     mut fails: impl FnMut(&ModelTrace) -> bool,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ModelTrace, ModelShrinkError> {
     let view = trace_view(
         system,
@@ -7180,7 +6609,7 @@ pub(super) fn shrink_model_trace_with_omitted_clause(
         &trace.initial_context,
         omitted_clause.clone(),
     )?;
-    replay_model_trace(&view, &trace.trace).map_err(|error| match error {
+    replay_model_trace(&view, &trace.trace, &mut *ctx).map_err(|error| match error {
         crate::simulation::trace::ReplayWithError::Replay(ReplayError::Initial(refusal)) => {
             ModelShrinkError::NotSimulated(refusal)
         }
@@ -7205,6 +6634,7 @@ pub(super) fn shrink_model_trace_with_omitted_clause(
             smallest.trace.provenance.as_ref(),
             omitted_clause.as_ref(),
             &smallest.initial_context,
+            &mut *ctx,
         )?
         .ok_or(ModelShrinkError::NotCounterexample)?;
         let mut accepted = None;
@@ -7221,6 +6651,7 @@ pub(super) fn shrink_model_trace_with_omitted_clause(
                 replayed.trace.provenance.as_ref(),
                 omitted_clause.as_ref(),
                 &replayed.initial_context,
+                &mut *ctx,
             )?
             else {
                 continue;
@@ -7245,7 +6676,7 @@ pub(super) fn shrink_model_trace_with_omitted_clause(
                     ModelShrinkError::NotSimulated(NotSimulated::KeyEncoding(refusal))
                 })?;
             let expansion =
-                expand(&view, &states[index], identity_limits()).map_err(|refusal| {
+                expand(&view, &states[index], identity_limits(), &mut *ctx).map_err(|refusal| {
                     ModelShrinkError::NotSimulated(NotSimulated::KeyEncoding(refusal))
                 })?;
             let Expanded::Successors { successors, .. } = expansion else {
@@ -7286,6 +6717,7 @@ pub(super) fn shrink_model_trace_with_omitted_clause(
                 replayed.trace.provenance.as_ref(),
                 omitted_clause.as_ref(),
                 &replayed.initial_context,
+                &mut *ctx,
             )?
             else {
                 continue;
@@ -7314,6 +6746,7 @@ fn rebuild_model_trace(
     provenance: Option<&SampleProvenance>,
     omitted_clause: Option<&NodeKey>,
     context: &TraceInitial,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Option<(ModelTrace, Vec<ModelSimState>)>, ModelShrinkError> {
     let header = Trace {
         initial: initial_key.clone(),
@@ -7325,7 +6758,7 @@ fn rebuild_model_trace(
     let mut current = if let Some(root) = view.initial_override.clone() {
         Some(root)
     } else {
-        sorted_initial(&view, identity_limits())
+        sorted_initial(&view, identity_limits(), &mut *ctx)
             .map_err(ModelShrinkError::NotSimulated)?
             .into_iter()
             .find(|initial| initial.key == *initial_key)
@@ -7345,7 +6778,7 @@ fn rebuild_model_trace(
     let mut stopped = None;
 
     for index in 0..=requested.len() {
-        let (successors, at_state) = match expand(&view, &current, identity_limits())
+        let (successors, at_state) = match expand(&view, &current, identity_limits(), &mut *ctx)
             .map_err(|refusal| ModelShrinkError::NotSimulated(NotSimulated::KeyEncoding(refusal)))?
         {
             Expanded::Successors {
@@ -7356,7 +6789,7 @@ fn rebuild_model_trace(
                 if index < requested.len() {
                     return Ok(None);
                 }
-                let state_findings = view.findings_at_stop(&current);
+                let state_findings = view.findings_at_stop(&current, &mut *ctx);
                 if let Ok(state_findings) =
                     fsl_foundation::NonEmptyVec::try_from_vec(state_findings)
                 {
@@ -7429,7 +6862,7 @@ fn rebuild_model_trace(
         findings,
         provenance,
     };
-    replay_model_trace(&view, &trace).map_err(|error| match error {
+    replay_model_trace(&view, &trace, &mut *ctx).map_err(|error| match error {
         crate::simulation::trace::ReplayWithError::Replay(ReplayError::Initial(refusal)) => {
             ModelShrinkError::NotSimulated(refusal)
         }
@@ -7446,6 +6879,7 @@ fn rebuild_model_trace(
         &trace,
         omitted_clause,
         view.initial_override.as_ref(),
+        ctx,
     )
     .map_err(|error| match error {
         ModelSampleError::NotSimulated(cause) => ModelShrinkError::NotSimulated(cause),
@@ -7467,8 +6901,7 @@ fn rebuild_model_trace(
 
 /// FSL FR-634's enumeration over `system`: [`enumerate_request`] over its
 /// [`ModelSystem::domains`] and the package's `TypeEnvironment`, keeping
-/// the discovery tree and charging `meter` for every expansion and every
-/// stored state and edge.
+/// the discovery tree under the bounds and builder storage of `ctx`.
 ///
 /// # Errors
 ///
@@ -7479,8 +6912,8 @@ pub fn enumerate_model(
     system: &ModelSystem<'_>,
     position_limit: u64,
     bounds: crate::simulation::EnumerationBounds,
-    meter: &mut filament_exact::Meter,
     poll: impl FnMut() -> bool,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<crate::simulation::Enumeration<ModelTransition, ModelFinding>, NotSimulated> {
     let domains = system.rooted_domains();
     let roots: Vec<(NodeKey, Vec<u32>, &ValueType)> = domains
@@ -7496,8 +6929,8 @@ pub fn enumerate_model(
             bounds,
             identity: identity_limits(),
         },
-        meter,
         poll,
+        ctx,
     )
 }
 
@@ -7514,14 +6947,14 @@ pub struct SampledRuns {
 
 /// What [`sample_model_runs`] drew: the traces in trace-index order, the
 /// coverage they visited, and the FR-109 refusal that stopped the run, if
-/// the meter refused before every requested trace was drawn in full.
+/// the expansion stopped before every requested trace was drawn in full.
 pub struct SampledDraw {
     /// The traces drawn, the last one cut short when `stopped` is set.
     pub traces: Vec<Trace<ModelTransition, ModelFinding>>,
     /// What the traces visited.
     pub coverage: crate::simulation::Coverage,
-    /// The meter's refusal, when it stopped the run.
-    pub stopped: Option<filament_exact::Incomplete>,
+    /// The kernel's stop, when it ended the run.
+    pub stopped: Option<Stop>,
     /// For each trace, the budget its final stopped expansion ran out of;
     /// `None` for a trace that no expansion stopped or whose stop names none.
     pub stop_limits: Vec<Option<ExpansionLimit>>,
@@ -7531,12 +6964,10 @@ pub struct SampledDraw {
 /// `sampler` (the `filament.simulation.sampler/v1` generator) under
 /// `runs.seed`, in trace-index order, with the coverage they visited.
 ///
-/// Every state a trace reaches is charged to `meter` (`graph.edge`) before
-/// the sampler draws from it, and every finished trace's retained keys
-/// (`graph.result-retain`, their bytes), so the traces held never outgrow
-/// the request's accounting limits: a refused charge ends the trace there
-/// and the run, and [`SampledDraw::stopped`] names the counter. `poll` is
-/// called once per trace; returning `true` stops before that trace.
+/// Every state a trace reaches polls the bounds of `ctx` before the sampler
+/// draws from it: a stop ends the trace there and the run, and
+/// [`SampledDraw::stopped`] carries it. `poll` is called once per trace;
+/// returning `true` stops before that trace.
 ///
 /// # Errors
 ///
@@ -7546,11 +6977,11 @@ pub fn sample_model_runs(
     position_limit: u64,
     sampler: &DefinitionRef,
     runs: SampledRuns,
-    meter: &mut filament_exact::Meter,
     mut poll: impl FnMut() -> bool,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<SampledDraw, NotSimulated> {
-    use filament_exact::{length_amount, Charge, ChargePoint};
     check_model_bounds(system, position_limit)?;
+    let bounds = ctx.bounds();
     let domains = system.rooted_domains();
     let roots: Vec<(NodeKey, Vec<u32>, &ValueType)> = domains
         .iter()
@@ -7576,14 +7007,14 @@ pub fn sample_model_runs(
                 max_steps: runs.max_steps,
                 identity: identity_limits(),
             },
-            |_, _| match meter.charge(Charge::new(ChargePoint::GraphEdge)) {
+            |_, _| match bounds.poll() {
                 Ok(()) => false,
-                Err(incomplete) => {
-                    stopped = Some(incomplete);
+                Err(stop) => {
+                    stopped = Some(stop);
                     true
                 }
             },
-            |state, _| expand(system, state, identity_limits()),
+            |state, _, ctx| expand(system, state, identity_limits(), ctx),
             |observation| {
                 if let crate::simulation::sample::SampleExpansion::Stopped(stop) =
                     &observation.expansion
@@ -7592,25 +7023,15 @@ pub fn sample_model_runs(
                 }
                 crate::simulation::sample::ObserverDecision::Continue
             },
+            &mut *ctx,
         )?;
         stop_limits.push(stop_limit);
-        let retained = std::iter::once(&drawn.initial)
-            .chain(drawn.steps.iter().map(|step| &step.key))
-            .map(|key| length_amount(key.as_bytes().len()))
-            .fold(0u64, u64::saturating_add);
-        if stopped.is_none() {
-            if let Err(incomplete) =
-                meter.charge(Charge::new(ChargePoint::GraphResultRetain).results(retained))
-            {
-                stopped = Some(incomplete);
-            }
-        }
         traces.push(drawn);
         if stopped.is_some() {
             break;
         }
     }
-    let coverage = crate::simulation::sampled_coverage(system, &traces, identity_limits())?;
+    let coverage = crate::simulation::sampled_coverage(system, &traces, identity_limits(), ctx)?;
     Ok(SampledDraw {
         traces,
         coverage,
@@ -7635,7 +7056,10 @@ pub struct WalkMemo {
             AnchoredExpansions<OrderedModelExpansion>,
         >,
     >,
-    retained: std::cell::RefCell<Option<filament_exact::Meter>>,
+    /// The byte bound of the retained ordered expansions.
+    cache: filament_exact::StorageBudget,
+    /// The bytes the retained expansions reserved, released with the memo.
+    retained: std::cell::RefCell<Option<filament_exact::StorageLease>>,
 }
 
 type AnchoredExpansions<E> = Vec<(Option<SelectedAnchor>, E)>;
@@ -7644,10 +7068,29 @@ type ModelExpansion = Expansion<ModelTransition, ModelSimState, ModelFinding>;
 type SharedModelExpansion = std::sync::Arc<ModelExpansion>;
 type OrderedModelExpansion = std::sync::Arc<Expanded<ModelTransition, ModelSimState, ModelFinding>>;
 
+/// The bytes a [`WalkMemo`] retains by default.
+const WALK_MEMO_BYTES: u64 = 64 * 1024 * 1024;
+
+impl Default for WalkMemo {
+    fn default() -> Self {
+        Self::with_bound(WALK_MEMO_BYTES)
+    }
+}
+
 impl WalkMemo {
     /// An empty memo.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// An empty memo that retains at most `bytes` of ordered expansions.
+    pub fn with_bound(bytes: u64) -> Self {
+        Self {
+            expansions: std::cell::RefCell::default(),
+            ordered: std::cell::RefCell::default(),
+            cache: filament_exact::StorageBudget::new(filament_exact::StorageClass::Cache, bytes),
+            retained: std::cell::RefCell::new(None),
+        }
     }
 
     /// `system`'s expansion of `state`, computed once per state key and
@@ -7661,12 +7104,13 @@ impl WalkMemo {
         &self,
         system: &ModelSystem<'_>,
         state: &ModelSimState,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<
         std::sync::Arc<Expansion<ModelTransition, ModelSimState, ModelFinding>>,
         ExpansionStop,
     > {
         let Ok(key) = system.canonical_state_key_ref(state) else {
-            return system.successors(state).map(std::sync::Arc::new);
+            return system.successors(state, ctx).map(std::sync::Arc::new);
         };
         if let Some(anchors) = self.expansions.borrow().get(key) {
             if let Some((_, found)) = anchors
@@ -7676,7 +7120,7 @@ impl WalkMemo {
                 return Ok(found.clone());
             }
         }
-        let expanded = std::sync::Arc::new(system.successors(state)?);
+        let expanded = std::sync::Arc::new(system.successors(state, ctx)?);
         self.expansions
             .borrow_mut()
             .entry(key.clone())
@@ -7691,19 +7135,12 @@ impl WalkMemo {
         system: &ModelSystem<'_>,
         state: &ModelSimState,
         key: &crate::simulation::StateKey,
-        cancel: Option<&filament_exact::Cancel>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<OrderedModelExpansion, fsl_foundation::diagnostic::EncodingRefusal> {
-        use filament_exact::{Charge, ChargePoint, Meter};
-        let mut work = Meter::new(system.meter);
-        if let Some(cancel) = cancel {
-            work = work.with_cancel(cancel.clone());
+        if let Err(stop) = ctx.bounds().poll() {
+            return Ok(std::sync::Arc::new(Expanded::Stopped(walk::stopped(stop))));
         }
-        if let Err(incomplete) = work.charge(Charge::new(ChargePoint::GraphEdge)) {
-            return Ok(std::sync::Arc::new(Expanded::Stopped(walk::exhausted(
-                crate::simulation::ExpansionLimit::EvaluationMeter(incomplete.limit_kind),
-            ))));
-        }
-        self.cached_ordered_expansion(system, state, key, cancel)
+        self.cached_ordered_expansion(system, state, key, ctx)
     }
 
     #[implements("FR-166-AC-1")]
@@ -7712,9 +7149,9 @@ impl WalkMemo {
         system: &ModelSystem<'_>,
         state: &ModelSimState,
         key: &crate::simulation::StateKey,
-        cancel: Option<&filament_exact::Cancel>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<OrderedModelExpansion, fsl_foundation::diagnostic::EncodingRefusal> {
-        use filament_exact::{length_amount, Charge, ChargePoint, Meter};
+        use filament_exact::length_amount;
 
         let anchor = state.anchor();
         if let Some(found) = self.ordered.borrow().get(key).and_then(|anchors| {
@@ -7725,7 +7162,7 @@ impl WalkMemo {
         }) {
             return Ok(found.clone());
         }
-        let expanded = expand(system, state, identity_limits())?;
+        let expanded = expand(system, state, identity_limits(), ctx)?;
         let Expanded::Successors {
             successors,
             findings,
@@ -7761,18 +7198,19 @@ impl WalkMemo {
                     .saturating_add(1024);
             }
         }
-        let mut retained = self.retained.borrow_mut();
-        let meter = retained.get_or_insert_with(|| {
-            let meter = Meter::new(system.meter);
-            if let Some(cancel) = cancel {
-                meter.with_cancel(cancel.clone())
-            } else {
-                meter
+        let admitted = match self.cache.reserve(units) {
+            Ok(lease) => {
+                let mut retained = self.retained.borrow_mut();
+                match retained.as_mut() {
+                    Some(held) => held.merge(lease).is_ok(),
+                    None => {
+                        *retained = Some(lease);
+                        true
+                    }
+                }
             }
-        });
-        let admitted = meter
-            .charge(Charge::new(ChargePoint::GraphResultRetain).results(units))
-            .is_ok();
+            Err(_) => false,
+        };
         let expanded = std::sync::Arc::new(expanded);
         if admitted {
             let mut ordered = self.ordered.borrow_mut();
@@ -7799,8 +7237,6 @@ pub struct ModelWalkSettings<'a> {
     pub trace: u64,
     /// The greatest number of transitions drawn.
     pub max_steps: usize,
-    /// The run's cancellation handle, polled on memo hits.
-    pub cancel: Option<&'a filament_exact::Cancel>,
 }
 
 /// [`sample_model_walk`] with the already encoded state key at each visited
@@ -7814,6 +7250,7 @@ pub fn sample_model_walk_keyed(
     settings: ModelWalkSettings<'_>,
     memo: &WalkMemo,
     end: impl FnMut(&ModelSimState, &crate::simulation::StateKey) -> bool,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Trace<ModelTransition, ModelFinding>, NotSimulated> {
     let start = system
         .generated_initial_at(initial)
@@ -7839,7 +7276,8 @@ pub fn sample_model_walk_keyed(
             identity: identity_limits(),
         },
         end,
-        |state, key| memo.ordered_expansion(system, state, key, settings.cancel),
+        |state, key, ctx| memo.ordered_expansion(system, state, key, ctx),
+        ctx,
     )
 }
 
@@ -7854,6 +7292,7 @@ pub fn sample_model_walk_observed_keyed(
     observer: impl FnMut(
         &SampleObservation<'_, ModelSimState, ModelTransition, ModelFinding>,
     ) -> ObserverDecision,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ObservedSample<ModelTransition, ModelFinding>, NotSimulated> {
     let view = OneInitial {
         system,
@@ -7877,8 +7316,9 @@ pub fn sample_model_walk_observed_keyed(
             max_steps: settings.max_steps,
             identity: identity_limits(),
         },
-        |state, key| memo.ordered_expansion(system, state, key, settings.cancel),
+        |state, key, ctx| memo.ordered_expansion(system, state, key, ctx),
         observer,
+        ctx,
     )
 }
 
@@ -7900,8 +7340,8 @@ impl TransitionSystem for OneInitial<'_, '_> {
         self.system.same_successor_payload(left, right)
     }
 
-    fn initial_iter(&self) -> impl Iterator<Item = Result<Self::State, Self::InitialError>> + '_ {
-        std::iter::once(Ok(self.start.clone()))
+    fn initial_iter(&self) -> impl InitialStream<Self::State, Self::InitialError> + '_ {
+        Plain(std::iter::once(Ok(self.start.clone())))
     }
 
     fn key(&self, state: &Self::State) -> Self::Key {
@@ -7929,8 +7369,9 @@ impl TransitionSystem for OneInitial<'_, '_> {
     fn successors(
         &self,
         state: &Self::State,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Expansion<Self::TransitionId, Self::State, Self::Finding>, ExpansionStop> {
-        self.system.successors(state)
+        self.system.successors(state, ctx)
     }
 }
 
@@ -7960,6 +7401,7 @@ pub fn sample_model_walk(
     max_steps: usize,
     memo: Option<&WalkMemo>,
     mut end: impl FnMut(&ModelSimState) -> bool,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Trace<ModelTransition, ModelFinding>, NotSimulated> {
     let start = system
         .generated_initial_at(initial)
@@ -7987,9 +7429,10 @@ pub fn sample_model_walk(
             &view,
             request,
             |state, _| end(state),
-            |state, key| memo.cached_ordered_expansion(system, state, key, None),
+            |state, key, ctx| memo.cached_ordered_expansion(system, state, key, ctx),
+            ctx,
         ),
-        None => sample_request_until(&view, request, end),
+        None => sample_request_until(&view, request, end, ctx),
     }
 }
 
@@ -8007,12 +7450,13 @@ fn effects_of_with_omitted_clause(
     trace: &Trace<ModelTransition, ModelFinding>,
     omitted_clause: Option<&NodeKey>,
     initial: Option<&ModelSimState>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Vec<StepEffect>, ModelSampleError> {
     let mut view = ModelRunView::new(system, omitted_clause.cloned());
     view.initial_override = initial.cloned();
     let identity = identity_limits();
     let encoding = |error| ModelSampleError::NotSimulated(NotSimulated::KeyEncoding(error));
-    let mut current = sorted_initial(&view, identity)
+    let mut current = sorted_initial(&view, identity, &mut *ctx)
         .map_err(ModelSampleError::NotSimulated)?
         .into_iter()
         .find(|item| item.key == trace.initial)
@@ -8029,7 +7473,7 @@ fn effects_of_with_omitted_clause(
             })
         };
         let Expanded::Successors { successors, .. } =
-            expand(&view, &current, identity).map_err(encoding)?
+            expand(&view, &current, identity, &mut *ctx).map_err(encoding)?
         else {
             return Err(missing());
         };

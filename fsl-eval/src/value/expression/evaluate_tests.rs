@@ -80,6 +80,11 @@ mod tests {
     };
     use ix_trace_rs::trace;
 
+    use crate::value::expression::native_allocation_tests::{
+        fixture_collection, fixture_copy, fixture_option, fixture_reference, test_bounds,
+        test_context,
+    };
+
     #[trace("FR-107-AC-23")]
     #[test]
     fn observed_unlocated_body_refuses_attribution_without_changing_native_evaluation() {
@@ -128,7 +133,8 @@ mod tests {
         let evaluator_body = &body;
         let run = |limits: Option<ConsequentObservationLimits>| {
             let objects = ObjectEnvironment::default();
-            let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
+            let bounds = test_bounds();
+            let mut ctx = test_context(&bounds);
             let mut trail = Trail::new(
                 super::super::s6a::separation::ObservationIdentity {
                     authority: "test".to_owned(),
@@ -142,16 +148,16 @@ mod tests {
                 package.checked(),
                 Some(package.clock_declaration_table()),
                 &objects,
-                &mut meter,
+                &mut ctx,
                 &[],
             )
             .with_trail(trail)
             .run_traced(evaluator_body.root(), 0, Vec::new())
             .unwrap();
-            (evaluation, trail, meter)
+            (evaluation, trail)
         };
-        let (ordinary, ordinary_trail, ordinary_meter) = run(None);
-        let (observed, observed_trail, observed_meter) = run(Some(ConsequentObservationLimits {
+        let (ordinary, ordinary_trail) = run(None);
+        let (observed, observed_trail) = run(Some(ConsequentObservationLimits {
             retained_bytes: 10_000,
             work_units: 10_000,
         }));
@@ -161,10 +167,6 @@ mod tests {
                 FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(true)))
             ));
         }
-        assert_eq!(
-            ordinary_meter.admitted_charges(),
-            observed_meter.admitted_charges()
-        );
         assert_eq!(ordinary_trail.decision(body.root().location()), Some(true));
         assert_eq!(observed_trail.decision(body.root().location()), Some(true));
         assert_eq!(
@@ -242,22 +244,18 @@ mod tests {
         )]);
         let evaluator_checked = &checked;
         let reference = |universe| {
-            ObjectReference::new(
+            fixture_reference(
                 crate::test_ids::universe_id([universe]),
                 context_type.clone(),
-                filament_exact::ObjectId::new("i1").unwrap(),
+                "i1",
             )
         };
         let pre_receiver = reference(1).clone();
         let receiver = reference(2);
-        let pre_items = filament_exact::from_admitted(
-            collection_type.clone(),
-            vec![Value::Integer(Integer::from(0_i64))],
-        );
-        let post_items = filament_exact::from_admitted(
-            collection_type,
-            vec![Value::Integer(Integer::from(1_i64))],
-        );
+        let pre_items =
+            fixture_collection(&collection_type, vec![Value::Integer(Integer::from(0_i64))]);
+        let post_items =
+            fixture_collection(&collection_type, vec![Value::Integer(Integer::from(1_i64))]);
         let objects = |reference, items: Value| {
             ObjectEnvironment::new(
                 ObjectClosure::new(
@@ -268,8 +266,8 @@ mod tests {
                 .unwrap(),
             )
         };
-        let pre = objects(pre_receiver.clone(), pre_items.clone());
-        let post = objects(receiver.clone(), post_items.clone());
+        let pre = objects(pre_receiver.clone(), fixture_copy(&pre_items));
+        let post = objects(receiver.clone(), fixture_copy(&post_items));
         let identity = |name: &str| ObservationIdentity {
             authority: "test".to_owned(),
             identity: name.to_owned(),
@@ -279,14 +277,18 @@ mod tests {
             trail.receiver = Some(receiver.clone());
             trail.receiver_pre = Some(pre_receiver.clone());
             trail.receiver_invocation = context.then(|| identity("i1"));
-            let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
+            let bounds = test_bounds();
+            let mut ctx = test_context(&bounds);
             let (result, trail) = Machine::with_pre(
                 package.checked().scope(),
                 package.checked(),
                 Some(package.clock_declaration_table()),
                 &post,
-                PreObservation { pre_objects: Some(&pre), reads: Some(&reads) },
-                &mut meter,
+                PreObservation {
+                    pre_objects: Some(&pre),
+                    reads: Some(&reads),
+                },
+                &mut ctx,
                 &[],
             )
             .with_trail(trail)
@@ -330,8 +332,12 @@ mod tests {
                     },
                 );
                 assert!(
-                    fsl_foundation::runtime_value_path::runtime_value_path_equal_with_funding(
-                        &actual, &expected, &mut owner
+                    fsl_foundation::runtime_value_path::runtime_value_path_equal(
+                        &actual,
+                        &expected,
+                        ctx.bounds(),
+                        ctx.builder(),
+                        &mut owner
                     )
                     .expect("the complete fixture path comparison admits")
                 );
@@ -384,14 +390,14 @@ mod tests {
                 field_values: Vec::new(),
             }],
         };
-        let mut meter = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
+        let mut admission = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
         match admit_binding(
             &view,
             &document,
             &DeclarationKey::fixture("model.pop.p1"),
             GeneralizationClosure::Closed,
             declared_maximum,
-            &mut meter,
+            &mut admission,
         ) {
             AdmissionOutcome::Admitted(binding) => binding,
             other => panic!("expected an admitted binding, got {other:?}"),
@@ -489,9 +495,10 @@ mod tests {
             &objects,
             vec![Value::Population(unresolved_id)],
         );
-        let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
+        let bounds = test_bounds();
+        let mut ctx = test_context(&bounds);
         let fault =
-            fsl_semantics::check::ValueFunctionFamily::evaluate(&identity, &mut env, &mut meter)
+            fsl_semantics::check::ValueFunctionFamily::evaluate(&identity, &mut env, &mut ctx)
                 .expect_err("an unresolved population id must fault, never evaluate");
         assert_eq!(fault.stage(), "S6a");
         assert_eq!(fault.category(), Category::InternalFailure);
@@ -520,9 +527,10 @@ mod tests {
             &objects,
             vec![Value::Population(id)],
         );
-        let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
+        let bounds = test_bounds();
+        let mut ctx = test_context(&bounds);
         let fault =
-            fsl_semantics::check::ValueFunctionFamily::evaluate(&identity, &mut env, &mut meter)
+            fsl_semantics::check::ValueFunctionFamily::evaluate(&identity, &mut env, &mut ctx)
                 .expect_err("a mismatched declared maximum must fault, never evaluate");
         assert_eq!(fault.stage(), "S6a");
         assert_eq!(fault.category(), Category::InternalFailure);
@@ -566,7 +574,8 @@ mod tests {
             Location,
             filament_checked::model::observation::Observation,
         > = std::collections::BTreeMap::new();
-        let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
+        let bounds = test_bounds();
+        let mut ctx = test_context(&bounds);
         let arguments = vec![Value::Population(population_id)];
         let evaluator_expression = &expression;
         let evaluation = Machine::with_pre(
@@ -574,8 +583,11 @@ mod tests {
             graph,
             None,
             &objects,
-            PreObservation { pre_objects: None, reads: Some(&reads) },
-            &mut meter,
+            PreObservation {
+                pre_objects: None,
+                reads: Some(&reads),
+            },
+            &mut ctx,
             graph.dispatch_tables(),
         )
         .run(
@@ -642,21 +654,21 @@ mod tests {
         > = std::collections::BTreeMap::new();
         let present_arguments = vec![
             Value::Population(population_id.clone()),
-            Value::Reference(ObjectReference::new(
-                universe.clone(),
-                a.clone(),
-                filament_exact::ObjectId::new("a1".to_owned()).expect("non-empty key"),
-            )),
+            Value::Reference(fixture_reference(universe.clone(), a.clone(), "a1")),
         ];
         let evaluator_expression = &expression;
-        let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
+        let bounds = test_bounds();
+        let mut ctx = test_context(&bounds);
         let present = Machine::with_pre(
             graph.scope(),
             graph,
             None,
             &objects,
-            PreObservation { pre_objects: None, reads: Some(&reads) },
-            &mut meter,
+            PreObservation {
+                pre_objects: None,
+                reads: Some(&reads),
+            },
+            &mut ctx,
             graph.dispatch_tables(),
         )
         .run(
@@ -674,20 +686,20 @@ mod tests {
 
         let missing_arguments = vec![
             Value::Population(population_id.clone()),
-            Value::Reference(ObjectReference::new(
-                universe.clone(),
-                a.clone(),
-                filament_exact::ObjectId::new("root".to_owned()).expect("non-empty key"),
-            )),
+            Value::Reference(fixture_reference(universe.clone(), a.clone(), "root")),
         ];
-        let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
+        let bounds = test_bounds();
+        let mut ctx = test_context(&bounds);
         let missing = Machine::with_pre(
             graph.scope(),
             graph,
             None,
             &objects,
-            PreObservation { pre_objects: None, reads: Some(&reads) },
-            &mut meter,
+            PreObservation {
+                pre_objects: None,
+                reads: Some(&reads),
+            },
+            &mut ctx,
             graph.dispatch_tables(),
         )
         .run(
@@ -723,21 +735,21 @@ mod tests {
             .expect("lookup<M::A>(p, r) absent Undefined checks under the protocol context");
         let undefined_arguments = vec![
             Value::Population(population_id),
-            Value::Reference(ObjectReference::new(
-                universe,
-                a,
-                filament_exact::ObjectId::new("root".to_owned()).expect("non-empty key"),
-            )),
+            Value::Reference(fixture_reference(universe, a, "root")),
         ];
         let evaluator_undefined_expression = &undefined_expression;
-        let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
+        let bounds = test_bounds();
+        let mut ctx = test_context(&bounds);
         let undefined = Machine::with_pre(
             graph.scope(),
             graph,
             None,
             &objects,
-            PreObservation { pre_objects: None, reads: Some(&reads) },
-            &mut meter,
+            PreObservation {
+                pre_objects: None,
+                reads: Some(&reads),
+            },
+            &mut ctx,
             graph.dispatch_tables(),
         )
         .run(
@@ -847,11 +859,12 @@ mod tests {
             filament_checked::model::observation::Observation::Pre,
         )]);
         let objects = ObjectEnvironment::default();
-        let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
-        let arguments = vec![Value::Reference(ObjectReference::new(
+        let bounds = test_bounds();
+        let mut ctx = test_context(&bounds);
+        let arguments = vec![Value::Reference(fixture_reference(
             crate::test_ids::universe_id([9]),
             a,
-            filament_exact::ObjectId::new("a1".to_owned()).expect("non-empty key"),
+            "a1",
         ))];
         let evaluator_expression = &expression;
         let evaluation = Machine::with_pre(
@@ -859,8 +872,11 @@ mod tests {
             graph.checked(),
             None,
             &objects,
-            PreObservation { pre_objects: None, reads: Some(&reads) },
-            &mut meter,
+            PreObservation {
+                pre_objects: None,
+                reads: Some(&reads),
+            },
+            &mut ctx,
             graph.checked().dispatch_tables(),
         )
         .run(
@@ -879,16 +895,12 @@ mod tests {
         }
     }
 
-    /// SR-750 FND-008 round 2 (`FR-107-evaluate-state-clauses-at-s6a.md:92-93`,
-    /// "charge `model.deref` for each `deref(...)` and `model.navigate` for
-    /// each field read"): a protocol-clause `deref(r).x` charges both
-    /// `ModelDeref` and `ModelNavigate`, in that order -- confirmed by
-    /// running it (this fails against the code before this fix, which
-    /// charged `ModelNavigate` alone for every `Attribute` read regardless
-    /// of an explicit `deref(...)`).
+    /// A protocol-clause `deref(r).x` over a stored object reads the object's
+    /// field: with every read observed `Current`, `objects_for` reads the
+    /// environment itself and no pre-observation is needed.
     #[trace("TC-467")]
     #[test]
-    fn a_protocol_clause_deref_charges_model_deref_then_model_navigate() {
+    fn a_protocol_clause_deref_reads_the_field_of_a_stored_object() {
         let a_with_field = fsl_semantics::model::domain_package::DomainPackage::new(
             filament_checked::model::domain_package::DomainPackageRef::fixture(
                 "bundle.qsl278-fnd008",
@@ -969,11 +981,7 @@ mod tests {
             expression.term().body().root().location().clone(),
             filament_checked::model::observation::Observation::Current,
         )]);
-        let reference = ObjectReference::new(
-            crate::test_ids::universe_id([9]),
-            a,
-            filament_exact::ObjectId::new("a1".to_owned()).expect("non-empty key"),
-        );
+        let reference = fixture_reference(crate::test_ids::universe_id([9]), a, "a1");
         let objects = ObjectEnvironment::new(
             ObjectClosure::new(
                 graph.scope().types(),
@@ -988,7 +996,8 @@ mod tests {
             )
             .expect("one object with its one required field admits cleanly"),
         );
-        let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
+        let bounds = test_bounds();
+        let mut ctx = test_context(&bounds);
         let arguments = vec![Value::Reference(reference)];
         let evaluator_expression = &expression;
         let evaluation = Machine::with_pre(
@@ -996,8 +1005,11 @@ mod tests {
             graph.checked(),
             None,
             &objects,
-            PreObservation { pre_objects: None, reads: Some(&reads) },
-            &mut meter,
+            PreObservation {
+                pre_objects: None,
+                reads: Some(&reads),
+            },
+            &mut ctx,
             graph.checked().dispatch_tables(),
         )
         .run(
@@ -1012,17 +1024,6 @@ mod tests {
             }
             other => panic!("expected Evaluated(Completed(Integer(_))), got {other:?}"),
         }
-        let charges: Vec<_> = meter
-            .admitted_charges()
-            .iter()
-            .map(|charge| charge.point)
-            .filter(|point| matches!(point, ChargePoint::ModelDeref | ChargePoint::ModelNavigate))
-            .collect();
-        assert_eq!(
-            charges,
-            [ChargePoint::ModelDeref, ChargePoint::ModelNavigate],
-            "deref(r).x charges model.deref once, then model.navigate once"
-        );
     }
 
     /// FR-265 (FSpec FR-207's field and option-value selections): on the
@@ -1070,7 +1071,8 @@ mod tests {
         .expect("the record checks");
         let package = fsl_package::CheckedPackage::link(graph);
         let objects = ObjectEnvironment::default();
-        let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
+        let bounds = test_bounds();
+        let mut ctx = test_context(&bounds);
         let observation = ObservationIdentity {
             authority: "test".to_owned(),
             identity: "current".to_owned(),
@@ -1080,27 +1082,30 @@ mod tests {
             package.checked(),
             Some(package.clock_declaration_table()),
             &objects,
-            &mut meter,
+            &mut ctx,
             &[],
         )
         .with_trail(Trail::new(observation.clone(), None));
         assert!(machine.enter_frame(0, Vec::new(), false, false).is_ok());
 
-        let items = filament_exact::from_admitted(
-            items_type.clone(),
-            vec![Value::Integer(Integer::from(1_i64))],
-        );
-        let stored = filament_exact::from_admitted_slots(
+        let items = fixture_collection(&items_type, vec![Value::Integer(Integer::from(1_i64))]);
+        let (fixture_bounds, fixture_storage) = crate::test_support::context();
+        let stored = match filament_exact::from_admitted_slots(
             point,
-            vec![FieldValue::Present(items.clone())].into(),
-        );
+            vec![FieldValue::Present(fixture_copy(&items))].into(),
+            &fixture_bounds,
+            &fixture_storage,
+        ) {
+            Outcome::Completed(stored) => stored,
+            other => panic!("the fixture record forms: {other:?}"),
+        };
         let Value::Composite(holder) = &stored else {
             panic!("a record value");
         };
-        let object = ObjectReference::new(
+        let object = fixture_reference(
             crate::test_ids::universe_id([1]),
             crate::test_ids::effective_id([2]),
-            filament_exact::ObjectId::new("o".to_owned()).unwrap(),
+            "o",
         );
         let trail = machine.trail.as_mut().unwrap();
         trail.record(
@@ -1129,14 +1134,17 @@ mod tests {
             },
         );
         assert!(
-            fsl_foundation::runtime_value_path::runtime_value_path_equal_with_funding(
-                &actual, &expected, &mut owner
+            fsl_foundation::runtime_value_path::runtime_value_path_equal(
+                &actual,
+                &expected,
+                machine.ctx.bounds(),
+                machine.ctx.builder(),
+                &mut owner
             )
             .expect("the complete fixture path comparison admits")
         );
 
-        let option = OptionValue::present(ValueType::collection(items_type), items.clone())
-            .expect("the payload admits");
+        let option = fixture_option(ValueType::collection(items_type), fixture_copy(&items));
         let Value::Option(maybe) = &option else {
             panic!("an optional value");
         };
@@ -1145,7 +1153,7 @@ mod tests {
             &option,
             Provenance::member(observation.clone(), object.clone(), "maybe".to_owned()),
         );
-        let payload = maybe.payload().cloned().unwrap();
+        let payload = fixture_copy(maybe.payload().unwrap());
         machine.note_unwrapped(maybe, &payload);
         let trail = machine.trail.as_ref().unwrap();
         let actual = trail
@@ -1163,8 +1171,12 @@ mod tests {
             },
         );
         assert!(
-            fsl_foundation::runtime_value_path::runtime_value_path_equal_with_funding(
-                &actual, &expected, &mut owner
+            fsl_foundation::runtime_value_path::runtime_value_path_equal(
+                &actual,
+                &expected,
+                machine.ctx.bounds(),
+                machine.ctx.builder(),
+                &mut owner
             )
             .expect("the complete fixture path comparison admits")
         );
@@ -1240,22 +1252,26 @@ mod tests {
             Location,
             filament_checked::model::observation::Observation,
         > = std::collections::BTreeMap::new();
-        let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
-        let outside = Value::Integer(Integer::from(-1_i64));
+        let bounds = test_bounds();
+        let mut ctx = test_context(&bounds);
+        let outside = || Value::Integer(Integer::from(-1_i64));
         let evaluator_expression = &expression;
         let fault = Machine::with_pre(
             graph.scope(),
             graph,
             None,
             &objects,
-            PreObservation { pre_objects: None, reads: Some(&reads) },
-            &mut meter,
+            PreObservation {
+                pre_objects: None,
+                reads: Some(&reads),
+            },
+            &mut ctx,
             graph.dispatch_tables(),
         )
         .run(
             evaluator_expression.term().body().root(),
             expression.term().slots(),
-            vec![outside.clone(), outside],
+            vec![outside(), outside()],
         )
         .expect_err("operands outside their type with no witnessed read fault");
         assert_eq!(fault.invariant(), "checked-program-invariant");
@@ -1317,7 +1333,8 @@ mod tests {
                 .unwrap();
             let evaluator_checked = &checked;
             let objects = ObjectEnvironment::default();
-            let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
+            let bounds = test_bounds();
+            let mut ctx = test_context(&bounds);
             let trail = Trail::new(
                 super::super::s6a::separation::ObservationIdentity {
                     authority: "test".to_owned(),
@@ -1330,7 +1347,7 @@ mod tests {
                 package.checked(),
                 Some(package.clock_declaration_table()),
                 &objects,
-                &mut meter,
+                &mut ctx,
                 &[],
             )
             .with_trail(trail)
@@ -1433,7 +1450,8 @@ mod tests {
                 body.root().location()
             );
             let objects = ObjectEnvironment::default();
-            let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
+            let bounds = test_bounds();
+            let mut ctx = test_context(&bounds);
             let trail = Trail::new(
                 super::super::s6a::separation::ObservationIdentity {
                     authority: "test".to_owned(),
@@ -1446,7 +1464,7 @@ mod tests {
                 package.checked(),
                 Some(package.clock_declaration_table()),
                 &objects,
-                &mut meter,
+                &mut ctx,
                 &[],
             )
             .with_trail(trail)
@@ -1465,22 +1483,15 @@ mod tests {
     #[test]
     fn absent_optional_and_empty_sequence_edges_have_no_outgoing_edge() {
         use crate::test_ids::{effective_id, universe_id};
-        use filament_exact::{
-            from_admitted, CollectionKind, CollectionType, FieldValue, ObjectId, Presence,
-        };
+        use filament_exact::{CollectionKind, CollectionType, FieldValue, Presence};
 
         let target = effective_id("Node");
-        let reference = |object: &str| {
-            ObjectReference::new(
-                universe_id("graph"),
-                target.clone(),
-                ObjectId::new(object).unwrap(),
-            )
-        };
+        let reference =
+            |object: &str| fixture_reference(universe_id("graph"), target.clone(), object);
         let edge_type = ValueType::Reference(target.clone());
         let sequence = |elements: &[&str]| {
-            FieldValue::Present(from_admitted(
-                CollectionType::new(CollectionKind::Sequence, edge_type.clone(), None),
+            FieldValue::Present(fixture_collection(
+                &CollectionType::new(CollectionKind::Sequence, edge_type.clone(), None),
                 elements
                     .iter()
                     .map(|object| Value::Reference(reference(object)))
@@ -1527,5 +1538,129 @@ mod tests {
             Presence::Required,
         );
         assert_eq!(targets(&set, &sequence(&["a"])), None);
+    }
+
+    /// The checked package of `d(n: Int[0, 1000000]): Integer = if n > 0
+    /// then 1 + d(n - 1) else 0`, decreasing in `n`: a recursion deep enough
+    /// that only cancellation ends it before it completes.
+    fn deep_recursion_package() -> fsl_package::CheckedPackage {
+        use fsl_forms::BinaryOperator;
+        let n = || Expression::name("n".to_owned());
+        let literal = |value: i64| Expression::integer(Integer::from(value));
+        let range = TypeForm::builtin(fsl_forms::BuiltinType::Int, SPAN)
+            .with_bounds(vec!["0".to_owned(), "1000000".to_owned()]);
+        let body = Expression::if_then_else(
+            Expression::binary(BinaryOperator::Greater, n(), literal(0)),
+            Expression::binary(
+                BinaryOperator::Add,
+                literal(1),
+                Expression::call(
+                    "d".to_owned(),
+                    vec![Expression::binary(
+                        BinaryOperator::Subtract,
+                        n(),
+                        literal(1),
+                    )],
+                ),
+            ),
+            literal(0),
+        );
+        let graph = {
+            let mut declarations = PackageDeclarations::new(
+                fsl_semantics::check::fixture_source(),
+                "fixture".to_owned(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            );
+            declarations.functions = vec![FunctionDeclaration::new(
+                "d",
+                vec![("n".to_owned(), range)],
+                TypeForm::builtin(fsl_forms::BuiltinType::Integer, SPAN),
+                Some(n()),
+                body,
+            )];
+            declarations
+        }
+        .check(
+            CheckMode::Linked,
+            CheckingLimits::default(),
+            &crate::value::S6aRewardEvaluator,
+        )
+        .expect("the decreasing recursion checks cleanly");
+        fsl_package::CheckedPackage::link(graph)
+    }
+
+    /// A deadline observed while a checked recursion runs stops it with a
+    /// location, a call stack and the dispatch it stopped at, and a fresh
+    /// context asked to stop at that dispatch reports the same location, the
+    /// same call stack and the same step. This is the one test that asserts an
+    /// exact step count: both runs are one build on one context shape.
+    #[trace("FR-286-AC-5", "FR-620-AC-6")]
+    #[test]
+    fn a_deadline_stop_of_a_recursion_replays_at_its_recorded_step() {
+        use crate::context::EvalContext;
+        use crate::value::expression::native_allocation_tests::{test_limits, TEST_SETTINGS};
+        use crate::value::expression::CheckedPackageEvaluation as _;
+        use core::num::NonZeroU64;
+        use filament_eval::{FamilyOutcome, StopAtStep};
+        use filament_exact::{Bounds, Cancel, CancelCause, Outcome, Stop};
+        use std::time::Duration;
+
+        let package = deep_recursion_package();
+        let objects = ObjectEnvironment::default();
+        let depth = || vec![Value::Integer(Integer::from(1_000_000_i64))];
+        let stop_of = |evaluation: &filament_eval::Evaluation| match &evaluation.outcome {
+            FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Cancelled { cause })) => *cause,
+            other => panic!("the recursion stops on cancellation, got {other:?}"),
+        };
+
+        let cancel = Cancel::new();
+        let bounds = Bounds::new(*test_bounds().limits(), cancel.clone());
+        let (started, running) = std::sync::mpsc::channel();
+        let tripper = std::thread::spawn({
+            let cancel = cancel.clone();
+            move || {
+                running.recv().expect("the evaluation announces its start");
+                std::thread::sleep(Duration::from_millis(20));
+                cancel.cancel(CancelCause::Deadline);
+            }
+        });
+        let mut live = EvalContext::route_root(&bounds, test_limits(), TEST_SETTINGS);
+        let name = QualifiedName::unqualified("d", live.bounds(), live.builder())
+            .expect("a function name is an identifier");
+        started.send(()).expect("the tripping thread is waiting");
+        let stopped = package
+            .call(&name, depth(), &objects, &mut live)
+            .expect("the call runs");
+        tripper.join().expect("the tripping thread finishes");
+        assert_eq!(stop_of(&stopped), CancelCause::Deadline);
+        let recorded = stopped
+            .stop
+            .as_deref()
+            .expect("a stopped evaluation carries its stop record");
+        assert!(recorded.location.is_some(), "the stop is located");
+        assert!(!recorded.frames.is_empty(), "the stop has a call stack");
+        assert!(recorded.steps >= 1, "the stop is numbered");
+
+        let fresh = test_bounds();
+        let step = NonZeroU64::new(recorded.steps).expect("dispatches are numbered from 1");
+        let mut replay =
+            EvalContext::route_root(&fresh, test_limits(), TEST_SETTINGS).stopping_at(StopAtStep {
+                step,
+                cause: CancelCause::Deadline,
+            });
+        let name = QualifiedName::unqualified("d", replay.bounds(), replay.builder())
+            .expect("a function name is an identifier");
+        let replayed = package
+            .call(&name, depth(), &objects, &mut replay)
+            .expect("the replayed call runs");
+        assert_eq!(stop_of(&replayed), CancelCause::Deadline);
+        let reproduced = replayed
+            .stop
+            .as_deref()
+            .expect("the replayed evaluation carries its stop record");
+        assert_eq!(reproduced.location, recorded.location);
+        assert_eq!(reproduced.frames, recorded.frames);
+        assert_eq!(reproduced.steps, recorded.steps);
+        assert_eq!(reproduced, recorded);
     }
 }

@@ -36,6 +36,7 @@ use super::frames;
 use super::walk::{rows_of, walk_of, Applied};
 use super::SharedClauseOutcome;
 use super::{ClauseInfo, ModelFinding, ModelSimState, ModelSystem};
+use crate::context::EvalContext;
 use crate::simulation::expansion::ExpansionStop;
 
 /// The kind of a state clause the system evaluates.
@@ -511,8 +512,9 @@ impl<'a> ModelSystem<'a> {
     pub fn invariant_findings_at(
         &self,
         state: &ModelSimState,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Vec<ModelFinding>, ExpansionStop> {
-        self.invariant_findings(state)
+        self.invariant_findings(state, ctx)
     }
 
     /// Apply the operation `name` declared by `declaring` at every object of
@@ -530,8 +532,9 @@ impl<'a> ModelSystem<'a> {
         name: &str,
         receiver: EffectiveId,
         select: &dyn Fn(NodeKey) -> bool,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<OperationCases, ExpansionStop> {
-        self.operation_cases_of(state, declaring, name, receiver, None, select)
+        self.operation_cases_of(state, declaring, name, receiver, None, select, ctx)
     }
 
     /// FSpec FR-485 "Replay": [`Self::operation_cases`] of the one recorded
@@ -551,8 +554,9 @@ impl<'a> ModelSystem<'a> {
         receiver: EffectiveId,
         bound: &BoundApplication,
         select: &dyn Fn(NodeKey) -> bool,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<OperationCases, ExpansionStop> {
-        self.operation_cases_of(state, declaring, name, receiver, Some(bound), select)
+        self.operation_cases_of(state, declaring, name, receiver, Some(bound), select, ctx)
     }
 
     /// Check the effective precondition of a supplied, typed operation
@@ -569,12 +573,16 @@ impl<'a> ModelSystem<'a> {
         operation: Option<(&EffectiveId, &str)>,
         context: &EffectiveId,
         (receiver, arguments): (&ObjectReference, &[(String, Value)]),
-        cancel: &filament_exact::Cancel,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<super::ContractEntryOutcome, ExpansionStop> {
         let mut walk = match root {
             Some(root) => {
                 let mut walk = super::walk::walk_with_observation(
-                    self, state, std::borrow::Cow::Borrowed(&root.observation), None,
+                    self,
+                    state,
+                    std::borrow::Cow::Borrowed(&root.observation),
+                    None,
+                    ctx,
                 )?;
                 walk.rows.push(super::walk::Row {
                     population: root.context.clone(),
@@ -584,17 +592,17 @@ impl<'a> ModelSystem<'a> {
                 });
                 walk
             }
-            None => walk_of(self, state, None)?,
+            None => walk_of(self, state, None, ctx)?,
         };
-        walk.cancel = Some(cancel.clone());
         if let Some(root) = root {
             if !root.bounds_hold {
                 return Ok(super::ContractEntryOutcome::DoesNotHold);
             }
             let findings = super::contracts::invariants(&walk)?;
-            if findings.iter().any(|finding| {
-                matches!(finding, super::ModelFinding::InvariantViolated { .. })
-            }) {
+            if findings
+                .iter()
+                .any(|finding| matches!(finding, super::ModelFinding::InvariantViolated { .. }))
+            {
                 return Ok(super::ContractEntryOutcome::DoesNotHold);
             }
             if let Some(evaluation) = findings.into_iter().find_map(|finding| match finding {
@@ -620,11 +628,9 @@ impl<'a> ModelSystem<'a> {
                 continue;
             };
             let clauses = walk.model_selected(row, application, |_| true);
-            let ordinary = super::contracts::conjunction(
-                &walk,
-                &clauses.preconditions,
-                |info| Ok(frames::pre_observations(&walk, info, row, arguments)),
-            )?;
+            let ordinary = super::contracts::conjunction(&walk, &clauses.preconditions, |info| {
+                Ok(frames::pre_observations(&walk, info, row, arguments))
+            })?;
             let population = walk.observation.environment.population_node(
                 &fsl_semantics::model::key::PopulationKey::from_declaration(&row.population),
             );
@@ -639,15 +645,11 @@ impl<'a> ModelSystem<'a> {
             )?;
             return Ok(match verdict {
                 super::contracts::Conjunction::True => super::ContractEntryOutcome::Holds,
-                super::contracts::Conjunction::False(_) => {
-                    super::ContractEntryOutcome::DoesNotHold
-                }
+                super::contracts::Conjunction::False(_) => super::ContractEntryOutcome::DoesNotHold,
                 super::contracts::Conjunction::Undecided(outcomes) => outcomes
                     .first()
                     .map(|(_, evaluation)| {
-                        super::ContractEntryOutcome::Undecided(std::sync::Arc::clone(
-                            evaluation,
-                        ))
+                        super::ContractEntryOutcome::Undecided(std::sync::Arc::clone(evaluation))
                     })
                     .ok_or_else(broken)?,
                 super::contracts::Conjunction::DiagnosticUndecided(_) => {
@@ -666,13 +668,14 @@ impl<'a> ModelSystem<'a> {
         receiver: EffectiveId,
         bound: Option<&BoundApplication>,
         select: &dyn Fn(NodeKey) -> bool,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<OperationCases, ExpansionStop> {
         let operation = OperationRef {
             declaring,
             name,
             receiver,
         };
-        let walk = walk_of(self, state, None)?;
+        let walk = walk_of(self, state, None, ctx)?;
         let mut budget = self.budget();
         let mut contract = Vec::new();
         let mut successors = Vec::new();
@@ -751,8 +754,9 @@ impl<'a> ModelSystem<'a> {
         &self,
         state: &ModelSimState,
         clause: NodeKey,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Vec<PreconditionCase>, ExpansionStop> {
-        self.precondition_cases_of(state, clause, None)
+        self.precondition_cases_of(state, clause, None, ctx)
     }
 
     /// FSpec FR-485 "Replay": [`Self::precondition_cases`] at the one
@@ -767,8 +771,9 @@ impl<'a> ModelSystem<'a> {
         state: &ModelSimState,
         clause: NodeKey,
         bound: &BoundApplication,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Vec<PreconditionCase>, ExpansionStop> {
-        self.precondition_cases_of(state, clause, Some(bound))
+        self.precondition_cases_of(state, clause, Some(bound), ctx)
     }
 
     fn precondition_cases_of(
@@ -776,6 +781,7 @@ impl<'a> ModelSystem<'a> {
         state: &ModelSimState,
         clause: NodeKey,
         bound: Option<&BoundApplication>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Vec<PreconditionCase>, ExpansionStop> {
         let Some(info) = self
             .clauses
@@ -793,7 +799,7 @@ impl<'a> ModelSystem<'a> {
             name,
             receiver: info.context.clone(),
         };
-        let walk = walk_of(self, state, None)?;
+        let walk = walk_of(self, state, None, ctx)?;
         let mut budget = self.budget();
         let mut cases = Vec::new();
         for row in &walk.rows {
@@ -839,8 +845,12 @@ impl<'a> ModelSystem<'a> {
     /// # Errors
     ///
     /// An [`ExpansionStop`] when an object is not one of this model's.
-    pub fn objects_of(&self, state: &ModelSimState) -> Result<Vec<ObjectReference>, ExpansionStop> {
-        Ok(rows_of(self, state.state())?
+    pub fn objects_of(
+        &self,
+        state: &ModelSimState,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Vec<ObjectReference>, ExpansionStop> {
+        Ok(rows_of(self, state.state(), ctx)?
             .into_iter()
             .map(|row| row.reference)
             .collect())

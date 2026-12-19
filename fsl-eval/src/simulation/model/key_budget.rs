@@ -1,116 +1,48 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Caller admission for model identity construction, separate from transport.
+//!
+//! Every construction here runs under the route's [`EvalContext`]: its bounds
+//! poll cancellation before a loop and its builder budget is reserved before
+//! a buffer grows. A refusal carries the kernel's own stop, so a cancellation
+//! or deadline is never read as a verdict.
+
+use std::cell::RefCell;
 
 use ix_trace_rs::implements;
 
-use filament_exact::{CancelCause, Integer, IntegerDecimalBudget, ReservationDenied};
+use filament_exact::{
+    Bounds, Cancel, Stop, StorageBudget, StorageClass, StorageLease, ValueLimits,
+};
 
 use fsl_foundation::diagnostic::EncodingRefusal;
 
+use crate::context::EvalContext;
+
 mod copy;
 pub(super) use copy::{
-    admit_object_mut, admit_rational_clone, admit_reference_clone,
-    admit_reference_components_clone, admit_state_clone, admit_transition_clone, admit_value_clone,
+    admit_object_mut, admit_state_clone, admit_transition_clone,
     declaration as admit_declaration_clone, text as admit_text_clone,
 };
 
-/// Cumulative caller admission shared by raw model-state keys in an operation.
-///
-/// By default storage uses [`IntegerDecimalBudget`]'s full requested capacities.
-/// Diagnostic owners override the two key-storage hooks to distinguish actual
-/// initialized logical lengths from physical allocation permission. Work is
-/// admitted at the stages below. Denial causes stay with the caller. No reservation is
-/// refunded. Integer admission is representation policy, not probability range
-/// or the certificate's rational-value bit bound.
-///
-/// Key work counts source/task visits, compared or scanned UTF-8 bytes,
-/// output-copy bytes and ordering movements. Bounded atomic byte comparisons
-/// may admit their maximum compared prefix first. Decimal conversion uses
-/// the kernel's documented work schedule. This scope does not budget model
-/// interpretation or the separate transition-identity encoder.
-pub trait ModelKeyBudget: IntegerDecimalBudget {
-    /// Permit the original native allocation request. The default retains the
-    /// caller's existing capacity policy and cancellation/denial behavior.
-    /// A diagnostic owner supplies physical permission without billing capacity
-    /// as initialized retained data.
-    ///
-    /// # Errors
-    /// The existing caller denial; its original cause remains with that owner.
-    #[implements("FR-226-AC-13")]
-    fn permit_key_allocation(&mut self, requested: usize) -> Result<(), ReservationDenied> {
-        self.reserve(requested)
-    }
-
-    /// Admit actual newly owned key bytes/slots before initialization. Existing
-    /// capacity-policy callers need no additional debit or cancellation poll.
-    /// Diagnostic owners charge these actual logical lengths to their SAME
-    /// original retained-byte grant, including use of existing spare capacity.
-    ///
-    /// # Errors
-    /// The original diagnostic owner retains its first exact denial cause.
-    #[implements("FR-226-AC-13")]
-    fn initialize_key_storage(
-        &mut self,
-        _initialized_bytes: usize,
-    ) -> Result<(), ReservationDenied> {
-        Ok(())
-    }
-
-    /// Preserve a detected native key failure before a later cancellation is
-    /// observed. Ordinary callers retain their original error/poll order.
-    /// Diagnostic owners move the first original into their existing stop slot
-    /// and return only the existing generic unwind marker.
-    #[implements("FR-226-AC-13")]
-    fn preserve_key_failure(&mut self, original: ModelKeyError) -> ModelKeyError {
-        original
-    }
-
-    /// Admit the borrowed integer representation before inspecting/rendering it.
-    fn integer(&mut self, value: &Integer) -> Result<(), ReservationDenied>;
-
-    /// Admit shallow logical retained ownership, distinct from physical bytes.
-    /// Key-only callers have no native transfer capability by default.
-    fn owned_storage(&mut self, _units: u128) -> Result<(), ModelKeyError> {
-        Err(ModelKeyError::Unsupported("native owned-storage admission"))
-    }
-}
-
-/// The original caller's declared admission for final emitted key bytes.
-///
-/// Physical reservation and work keep their existing `ModelKeyBudget` meaning.
-/// This additional callback is invoked only for actual ready chunks written to
-/// the final emitted key, before its growth or spare-capacity append. The caller
-/// retains its existing result unit, charge point and first denial cause.
-pub trait ModelKeyResultBudget: ModelKeyBudget {
-    /// Admit one actual ready final-output chunk in the caller's declared units.
-    ///
-    /// # Errors
-    /// The marker for the original failure retained by this same caller.
-    fn emitted_key_bytes(&mut self, bytes: usize) -> Result<(), ReservationDenied>;
-}
-
-/// The caller-selected use of one native key operation's output.
-///
-/// Both variants retain the actual budget's full physical-capacity policy.
-/// Temporary output does not invoke result admission. Emitted output requires
-/// that callback on the SAME borrowed budget; there is no default eligibility.
-pub enum ModelKeyPurpose<'a> {
+/// The use a model key construction's output is put to. Both purposes reserve
+/// their buffers from the same builder budget; callers name it so a key built
+/// for emission is told apart from scratch.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ModelKeyPurpose {
     /// Scratch output, including sorting and restoration's comparison key.
-    Temporary(&'a mut dyn ModelKeyBudget),
-    /// A declared emitted key, admitted at its actual final sink.
-    Emitted(&'a mut dyn ModelKeyResultBudget),
+    Temporary,
+    /// A key emitted to the caller.
+    Emitted,
 }
 
-/// A model identity construction stopped before the denied operation.
+/// A model identity construction stopped before the refused operation.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum ModelKeyError {
-    /// Caller storage, work or representation admission refused; its cause
-    /// remains with the caller's budget.
-    #[error("model key admission denied")]
-    Denied,
-    /// The original caller cancellation token stopped construction.
-    #[error("model key cancelled: {0:?}")]
-    Cancelled(CancelCause),
+    /// The kernel stopped the construction under the route's bounds: a value
+    /// limit, the builder storage bound, a cancellation or deadline, or a
+    /// physical failure. The stop is carried as it arose.
+    #[error("model key construction stopped: {0:?}")]
+    Stopped(Stop),
     /// The identity byte ceiling or actual allocator refused construction.
     #[error(transparent)]
     Encoding(#[from] EncodingRefusal),
@@ -134,9 +66,9 @@ pub enum ModelKeyError {
     SizeOverflow,
 }
 
-impl From<ReservationDenied> for ModelKeyError {
-    fn from(ReservationDenied: ReservationDenied) -> Self {
-        Self::Denied
+impl From<Stop> for ModelKeyError {
+    fn from(stop: Stop) -> Self {
+        Self::Stopped(stop)
     }
 }
 
@@ -163,6 +95,11 @@ impl From<crate::simulation::ExpansionStop> for ModelKeyExpansionError {
         Self::Expansion(stop)
     }
 }
+impl From<Stop> for ModelKeyExpansionError {
+    fn from(stop: Stop) -> Self {
+        Self::Key(ModelKeyError::Stopped(stop))
+    }
+}
 impl From<EncodingRefusal> for ModelKeyExpansionError {
     fn from(error: EncodingRefusal) -> Self {
         Self::Key(ModelKeyError::Encoding(error))
@@ -177,36 +114,246 @@ impl From<crate::simulation::protocol::ProtocolRefusal> for ModelKeyExpansionErr
     }
 }
 
+/// The kernel bounds a construction runs under: the route's value limits and
+/// cancellation, and a handle on its builder budget. Neither borrows the
+/// route's [`EvalContext`], so a scope that holds one leaves the context free
+/// for the evaluation that runs beside it.
+#[derive(Clone)]
+pub(crate) struct KeyBounds<'a> {
+    bounds: &'a Bounds,
+    storage: StorageBudget,
+}
+
+/// What a model identity construction runs under: a route's context, or the
+/// bounds already taken from one.
+pub(crate) trait KeyRoute<'a> {
+    /// The kernel bounds of this route.
+    fn key_bounds(&self) -> KeyBounds<'a>;
+}
+
+impl<'a> KeyRoute<'a> for EvalContext<'a> {
+    fn key_bounds(&self) -> KeyBounds<'a> {
+        KeyBounds {
+            bounds: self.bounds(),
+            storage: self.builder().clone(),
+        }
+    }
+}
+
+impl<'a> KeyRoute<'a> for KeyBounds<'a> {
+    fn key_bounds(&self) -> KeyBounds<'a> {
+        self.clone()
+    }
+}
+
+/// Kernel bounds for an ordinary operation that runs outside any route.
+/// The integers and values it spells or copies already exist, so what it builds
+/// is bounded by their own size, and the limits say so.
+pub(super) struct OrdinaryBounds {
+    bounds: Bounds,
+    storage: StorageBudget,
+}
+
+impl OrdinaryBounds {
+    pub(super) fn new() -> Self {
+        Self {
+            bounds: Bounds::new(
+                ValueLimits {
+                    integer_bits: u64::MAX,
+                    decimal_digits: u64::MAX,
+                    scale_expansion: u64::MAX,
+                    text_input_bytes: u64::MAX,
+                    text_scalars: u64::MAX,
+                    normalized_scalars: u64::MAX,
+                    unit_edges: u64::MAX,
+                    value_occurrences: u64::MAX,
+                },
+                Cancel::new(),
+            ),
+            storage: StorageBudget::new(StorageClass::Builder, u64::MAX),
+        }
+    }
+
+    pub(super) const fn bounds(&self) -> &Bounds {
+        &self.bounds
+    }
+
+    pub(super) const fn storage(&self) -> &StorageBudget {
+        &self.storage
+    }
+
+    /// The kernel bounds these are.
+    pub(super) fn kernel(&self) -> KeyBounds<'_> {
+        KeyBounds {
+            bounds: &self.bounds,
+            storage: self.storage.clone(),
+        }
+    }
+
+    /// An admission over these bounds.
+    pub(super) fn admission(&self) -> KeyAdmission<'_> {
+        KeyAdmission::new(&self.kernel())
+    }
+}
+
+/// The builder bytes one model identity construction holds while it is live.
+///
+/// Each growth reserves its bytes from the route's builder budget before the
+/// buffer grows, after polling cancellation. The reservations are released
+/// together when the admission drops, so the budget bounds what a construction
+/// holds at once.
+pub(super) struct KeyAdmission<'a> {
+    kernel: KeyBounds<'a>,
+    held: RefCell<Option<StorageLease>>,
+}
+
+impl<'a> KeyAdmission<'a> {
+    pub(super) fn new(route: &impl KeyRoute<'a>) -> Self {
+        Self {
+            kernel: route.key_bounds(),
+            held: RefCell::new(None),
+        }
+    }
+
+    /// The bounds this admission reserves under.
+    pub(super) fn kernel(&self) -> KeyBounds<'a> {
+        self.kernel.clone()
+    }
+
+    pub(super) const fn bounds(&self) -> &'a Bounds {
+        self.kernel.bounds
+    }
+
+    pub(super) const fn storage(&self) -> &StorageBudget {
+        &self.kernel.storage
+    }
+
+    /// Observe cancellation and the deadline.
+    ///
+    /// # Errors
+    /// The cancellation stop, unchanged.
+    pub(super) fn poll(&self) -> Result<(), ModelKeyError> {
+        self.kernel.bounds.poll().map_err(ModelKeyError::Stopped)
+    }
+
+    /// Reserve `bytes` of builder storage until this admission drops.
+    ///
+    /// # Errors
+    /// A cancellation, or the builder storage stop that names how much was
+    /// needed.
+    #[implements("FR-226-AC-13")]
+    pub(super) fn reserve(&self, bytes: usize) -> Result<(), ModelKeyError> {
+        self.poll()?;
+        let bytes = u64::try_from(bytes).map_err(|_| ModelKeyError::SizeOverflow)?;
+        let lease = self.kernel.storage.reserve(bytes)?;
+        let mut held = self.held.borrow_mut();
+        match held.as_mut() {
+            Some(held) => held.merge(lease).map_err(|_| ModelKeyError::SizeOverflow),
+            None => {
+                *held = Some(lease);
+                Ok(())
+            }
+        }
+    }
+
+    /// Reserve `bytes` of builder storage for as long as the returned lease lives.
+    ///
+    /// # Errors
+    /// A cancellation, or the builder storage stop that names how much was
+    /// needed.
+    pub(super) fn lease(&self, bytes: usize) -> Result<StorageLease, ModelKeyError> {
+        self.poll()?;
+        let bytes = u64::try_from(bytes).map_err(|_| ModelKeyError::SizeOverflow)?;
+        Ok(self.kernel.storage.reserve(bytes)?)
+    }
+
+    /// The text `value` displays as, built in a buffer whose growth is
+    /// reserved first.
+    ///
+    /// # Errors
+    /// The reservation's stop, a size overflow, or the allocator's refusal.
+    pub(super) fn display(&self, value: impl std::fmt::Display) -> Result<String, ModelKeyError> {
+        use std::fmt::Write;
+        struct Text<'s, 'a> {
+            admission: &'s KeyAdmission<'a>,
+            bytes: Vec<u8>,
+            error: Option<ModelKeyError>,
+        }
+        impl std::fmt::Write for Text<'_, '_> {
+            fn write_str(&mut self, text: &str) -> std::fmt::Result {
+                match self.admission.grow(&mut self.bytes, text.len()) {
+                    Ok(()) => {
+                        self.bytes.extend_from_slice(text.as_bytes());
+                        Ok(())
+                    }
+                    Err(error) => {
+                        self.error = Some(error);
+                        Err(std::fmt::Error)
+                    }
+                }
+            }
+        }
+        let mut text = Text {
+            admission: self,
+            bytes: Vec::new(),
+            error: None,
+        };
+        if write!(text, "{value}").is_err() {
+            return Err(text
+                .error
+                .unwrap_or(ModelKeyError::Unsupported("scalar formatting")));
+        }
+        String::from_utf8(text.bytes).map_err(|_| ModelKeyError::Unsupported("scalar UTF-8"))
+    }
+
+    /// Make room for `extra` more entries in `values`, reserving the new
+    /// capacity before the physical growth.
+    ///
+    /// # Errors
+    /// The reservation's stop, a size overflow, or the allocator's refusal.
+    #[implements("FR-226-AC-13")]
+    pub(super) fn grow<T>(&self, values: &mut Vec<T>, extra: usize) -> Result<(), ModelKeyError> {
+        let needed = values
+            .len()
+            .checked_add(extra)
+            .ok_or(ModelKeyError::SizeOverflow)?;
+        if needed <= values.capacity() {
+            return Ok(());
+        }
+        let target = values
+            .capacity()
+            .checked_mul(2)
+            .map_or(needed, |doubled| needed.max(doubled));
+        let added = (target - values.capacity())
+            .checked_mul(size_of::<T>())
+            .ok_or(ModelKeyError::SizeOverflow)?;
+        self.reserve(added)?;
+        values
+            .try_reserve_exact(target - values.len())
+            .map_err(|_| EncodingRefusal::Allocation { requested: added }.into())
+    }
+}
+
+/// How a model key function reports a refusal to an expansion: the original
+/// error is kept by the scope and the walk unwinds on a marker stop.
 pub(super) trait KeyPolicy {
     fn row_key(
         &self,
         system: &super::ModelSystem<'_>,
         value: &filament_exact::Value,
     ) -> Result<Vec<u8>, crate::simulation::ExpansionStop>;
-    fn integer(&self, value: &Integer) -> Result<(), crate::simulation::ExpansionStop>;
+    /// Reserve `bytes` of builder storage for the scope's lifetime.
     fn admit(&self, bytes: usize) -> Result<(), crate::simulation::ExpansionStop>;
-    fn work(&self, units: u64) -> Result<(), crate::simulation::ExpansionStop>;
+    /// Observe cancellation between steps.
+    fn poll(&self) -> Result<(), crate::simulation::ExpansionStop>;
     fn fail(&self, error: ModelKeyError) -> crate::simulation::ExpansionStop;
     fn compare(
         &self,
         left: &[u8],
         right: &[u8],
     ) -> Result<std::cmp::Ordering, crate::simulation::ExpansionStop> {
-        let (mut left, mut right) = (left.iter(), right.iter());
-        loop {
-            self.work(1)?;
-            match (left.next(), right.next()) {
-                (Some(left), Some(right)) => {
-                    let order = left.cmp(right);
-                    if !order.is_eq() {
-                        return Ok(order);
-                    }
-                }
-                (None, None) => return Ok(std::cmp::Ordering::Equal),
-                (None, Some(_)) => return Ok(std::cmp::Ordering::Less),
-                (Some(_), None) => return Ok(std::cmp::Ordering::Greater),
-            }
-        }
+        self.poll()?;
+        Ok(left.cmp(right))
     }
     fn key(
         &self,
@@ -215,13 +362,37 @@ pub(super) trait KeyPolicy {
     ) -> Result<crate::simulation::StateKey, crate::simulation::ExpansionStop>;
 }
 
+/// The refusal policy of one raw-key construction. It holds the route's bounds
+/// and a handle on its builder budget, not the [`EvalContext`], so the context
+/// stays free for the evaluation that runs while the scope is alive.
 pub(super) struct KeyScope<'a> {
     pub identity: filament_semantic_value::identity_limits::IdentityLimits,
-    pub budget: std::cell::RefCell<&'a mut dyn ModelKeyBudget>,
-    pub cancel: &'a filament_exact::Cancel,
-    pub refused: std::cell::RefCell<Option<ModelKeyError>>,
+    admission: KeyAdmission<'a>,
+    refused: RefCell<Option<ModelKeyError>>,
 }
-impl KeyScope<'_> {
+impl<'a> KeyScope<'a> {
+    pub(super) fn new(
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        ctx: &EvalContext<'a>,
+    ) -> Self {
+        Self {
+            identity,
+            admission: KeyAdmission::new(ctx),
+            refused: RefCell::new(None),
+        }
+    }
+
+    /// Take the refusal this scope retained, else observe cancellation.
+    ///
+    /// # Errors
+    /// The first retained refusal, or the cancellation stop.
+    pub(super) fn settle(&self) -> Result<(), ModelKeyError> {
+        if let Some(error) = self.refused.borrow_mut().take() {
+            return Err(error);
+        }
+        self.admission.poll()
+    }
+
     /// Resolve admission-only operations using this same caller's retained cause.
     #[implements("FR-204-AC-45")]
     pub(super) fn finish_key<T>(
@@ -231,10 +402,7 @@ impl KeyScope<'_> {
         if let Some(error) = self.refused.borrow_mut().take() {
             return Err(error);
         }
-        self.cancel.poll();
-        if let Some(cause) = self.cancel.tripped() {
-            return Err(ModelKeyError::Cancelled(cause));
-        }
+        self.admission.poll()?;
         result.map_err(|_| ModelKeyError::Unsupported("model copy admission"))
     }
 
@@ -245,10 +413,7 @@ impl KeyScope<'_> {
         if let Some(error) = self.refused.borrow_mut().take() {
             return Err(error.into());
         }
-        self.cancel.poll();
-        if let Some(cause) = self.cancel.tripped() {
-            return Err(ModelKeyError::Cancelled(cause).into());
-        }
+        self.admission.poll()?;
         result.map_err(ModelKeyExpansionError::Expansion)
     }
 }
@@ -263,64 +428,28 @@ impl KeyPolicy for KeyScope<'_> {
             value,
             system.typing(),
             self.identity,
-            &mut super::encode::SingleOwnerRunBudget::new(&mut **self.budget.borrow_mut()),
-            self.cancel,
+            &self.admission.kernel(),
         )
         .map_err(|error| self.fail(error))
     }
 
-    #[implements("FR-204-AC-45")]
-    fn integer(&self, value: &Integer) -> Result<(), crate::simulation::ExpansionStop> {
-        self.cancel.poll();
-        if let Some(cause) = self.cancel.tripped() {
-            return Err(self.fail(ModelKeyError::Cancelled(cause)));
-        }
-        self.budget
-            .borrow_mut()
-            .integer(value)
-            .map_err(|_| self.fail(ModelKeyError::Denied))?;
-        self.cancel.poll();
-        if let Some(cause) = self.cancel.tripped() {
-            return Err(self.fail(ModelKeyError::Cancelled(cause)));
-        }
-        Ok(())
-    }
-
     fn admit(&self, bytes: usize) -> Result<(), crate::simulation::ExpansionStop> {
-        self.cancel.poll();
-        if let Some(cause) = self.cancel.tripped() {
-            return Err(self.fail(ModelKeyError::Cancelled(cause)));
-        }
-        self.budget
-            .borrow_mut()
+        self.admission
             .reserve(bytes)
-            .map_err(|_| self.fail(ModelKeyError::Denied))?;
-        self.cancel.poll();
-        if let Some(cause) = self.cancel.tripped() {
-            return Err(self.fail(ModelKeyError::Cancelled(cause)));
-        }
-        Ok(())
+            .map_err(|error| self.fail(error))
     }
-    fn work(&self, units: u64) -> Result<(), crate::simulation::ExpansionStop> {
-        self.cancel.poll();
-        if let Some(cause) = self.cancel.tripped() {
-            return Err(self.fail(ModelKeyError::Cancelled(cause)));
-        }
-        self.budget
-            .borrow_mut()
-            .work(units)
-            .map_err(|_| self.fail(ModelKeyError::Denied))?;
-        self.cancel.poll();
-        if let Some(cause) = self.cancel.tripped() {
-            return Err(self.fail(ModelKeyError::Cancelled(cause)));
-        }
-        Ok(())
+    fn poll(&self) -> Result<(), crate::simulation::ExpansionStop> {
+        self.admission.poll().map_err(|error| self.fail(error))
     }
     fn fail(&self, error: ModelKeyError) -> crate::simulation::ExpansionStop {
+        let marker = match &error {
+            ModelKeyError::Stopped(stop) => {
+                crate::simulation::ExpansionStop::from_stop(stop.clone())
+            }
+            _ => super::walk::stop(super::BROKEN),
+        };
         self.refused.borrow_mut().get_or_insert(error);
-        super::walk::exhausted(crate::simulation::ExpansionLimit::EvaluationMeter(
-            filament_exact::LimitKind::WorkUnits,
-        ))
+        marker
     }
     fn key(
         &self,
@@ -332,8 +461,7 @@ impl KeyPolicy for KeyScope<'_> {
             state,
             system.typing(),
             self.identity,
-            &mut **self.budget.borrow_mut(),
-            self.cancel,
+            &self.admission.kernel(),
         ) {
             Ok(bytes) => Ok(crate::simulation::StateKey::from_canonical_bytes(bytes)),
             Err(error) => Err(self.fail(error)),
@@ -352,14 +480,14 @@ pub(super) fn reserve<T>(
             .checked_add(extra)
             .ok_or_else(|| policy.fail(ModelKeyError::SizeOverflow))?;
         if needed > values.capacity() {
-            let bytes = needed
+            let added = (needed - values.capacity())
                 .checked_mul(size_of::<T>())
                 .ok_or_else(|| policy.fail(ModelKeyError::SizeOverflow))?;
-            policy.admit(bytes)?;
+            policy.admit(added)?;
             values
                 .try_reserve_exact(needed - values.len())
                 .map_err(|_| {
-                    policy.fail(EncodingRefusal::Allocation { requested: bytes }.into())
+                    policy.fail(EncodingRefusal::Allocation { requested: added }.into())
                 })?;
         }
     } else {
@@ -374,7 +502,7 @@ pub(super) fn copy_bytes(
 ) -> Result<Vec<u8>, crate::simulation::ExpansionStop> {
     let mut copy = Vec::new();
     if let Some(policy) = policy {
-        policy.work(bytes.len() as u64)?;
+        policy.poll()?;
     }
     reserve(policy, &mut copy, bytes.len())?;
     copy.extend_from_slice(bytes);
@@ -392,7 +520,7 @@ pub(super) fn sort<T>(
             if !compare(&values[next - 1], &values[next])?.is_gt() {
                 break;
             }
-            policy.work(1)?;
+            policy.poll()?;
             values.swap(next - 1, next);
             next -= 1;
         }
@@ -401,45 +529,27 @@ pub(super) fn sort<T>(
 }
 
 /// Borrowed admission of the current original owner's logical transfer.
-/// Physical scratch reservations retain ModelKeyBudget's existing policy.
+/// Each owned unit is builder storage reserved for the scope's lifetime.
 pub(crate) struct OwnershipScope<'a> {
-    budget: std::cell::RefCell<&'a mut dyn ModelKeyBudget>,
-    cancel: &'a filament_exact::Cancel,
+    admission: KeyAdmission<'a>,
 }
 impl<'a> OwnershipScope<'a> {
-    pub(crate) fn new(
-        budget: &'a mut dyn ModelKeyBudget,
-        cancel: &'a filament_exact::Cancel,
-    ) -> Self {
+    pub(crate) fn new(route: &impl KeyRoute<'a>) -> Self {
         Self {
-            budget: std::cell::RefCell::new(budget),
-            cancel,
+            admission: KeyAdmission::new(route),
         }
     }
     pub(crate) fn poll(&self) -> Result<(), ModelKeyError> {
-        self.budget
-            .borrow_mut()
-            .work(0)
-            .map_err(|_| ModelKeyError::Denied)?;
-        self.cancel.poll();
-        self.cancel
-            .tripped()
-            .map_or(Ok(()), |cause| Err(ModelKeyError::Cancelled(cause)))
+        self.admission.poll()
     }
     #[implements("FR-895-AC-57")]
     pub(crate) fn visit(&self) -> Result<(), ModelKeyError> {
-        self.poll()?;
-        self.budget
-            .borrow_mut()
-            .work(1)
-            .map_err(|_| ModelKeyError::Denied)?;
         self.poll()
     }
     #[implements("FR-895-AC-54", "FR-895-AC-57")]
     pub(crate) fn owned(&self, units: u128) -> Result<(), ModelKeyError> {
-        self.poll()?;
-        self.budget.borrow_mut().owned_storage(units)?;
-        self.poll()
+        let bytes = usize::try_from(units).map_err(|_| ModelKeyError::SizeOverflow)?;
+        self.admission.reserve(bytes)
     }
     // A buffer is one owned container plus its initialized byte length.
     // The closure is invoked only after its metadata inspection is admitted.
@@ -490,11 +600,6 @@ impl<'a> OwnershipScope<'a> {
     #[implements("FR-895-AC-55")]
     pub(crate) fn integer(&self, value: &filament_exact::Integer) -> Result<(), ModelKeyError> {
         self.visit()?;
-        self.budget
-            .borrow_mut()
-            .integer(value)
-            .map_err(|_| ModelKeyError::Denied)?;
-        self.poll()?;
         let bits = u128::from(value.magnitude_bits());
         let bytes = bits.checked_add(7).ok_or(ModelKeyError::SizeOverflow)? / 8;
         self.owned(
@@ -560,8 +665,7 @@ impl<'a> OwnershipScope<'a> {
         }
         Ok(())
     }
-    // Scratch slots use the existing full-capacity physical reservation.
-    // Do not count the same newly materialized slot again as a moved row.
+    // Scratch slots are reserved when they grow; a fresh list holds nothing.
     #[implements("FR-895-AC-58")]
     pub(crate) fn scratch<T>(&self) -> Result<Vec<T>, ModelKeyError> {
         self.visit()?;
@@ -570,30 +674,7 @@ impl<'a> OwnershipScope<'a> {
     #[implements("FR-895-AC-58")]
     pub(crate) fn push<T>(&self, list: &mut Vec<T>, value: T) -> Result<(), ModelKeyError> {
         self.visit()?;
-        let needed = list
-            .len()
-            .checked_add(1)
-            .ok_or(ModelKeyError::SizeOverflow)?;
-        if needed > list.capacity() {
-            let capacity = list
-                .capacity()
-                .checked_mul(2)
-                .ok_or(ModelKeyError::SizeOverflow)?
-                .max(needed);
-            let bytes = capacity
-                .checked_mul(size_of::<T>())
-                .ok_or(ModelKeyError::SizeOverflow)?;
-            self.poll()?;
-            self.budget
-                .borrow_mut()
-                .reserve(bytes)
-                .map_err(|_| ModelKeyError::Denied)?;
-            list.try_reserve_exact(capacity - list.len()).map_err(|_| {
-                ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
-                    requested: bytes,
-                })
-            })?;
-        }
+        self.admission.grow(list, 1)?;
         list.push(value);
         self.poll()
     }
@@ -601,5 +682,49 @@ impl<'a> OwnershipScope<'a> {
 
 pub(crate) use copy::{
     own_clause_outcome, own_declaration, own_effect, own_effective, own_model_state, own_reference,
-    own_semantic_incomplete, own_transition, own_value,
+    own_semantic_incomplete, own_stop, own_transition, own_value,
 };
+
+/// Routes for tests: roomy value limits and a chosen builder bound.
+#[cfg(test)]
+pub(super) mod test_route {
+    use filament_eval::StorageLimits;
+    use filament_exact::{Bounds, Cancel, ValueLimits};
+
+    use crate::context::{EvalContext, StorageSettings};
+
+    pub(in crate::simulation::model) const SETTINGS: StorageSettings = StorageSettings {
+        builder: "storage.builder_bytes",
+        pending: "storage.pending_bytes",
+    };
+
+    pub(in crate::simulation::model) fn bounds(cancel: Cancel) -> Bounds {
+        Bounds::new(
+            ValueLimits {
+                integer_bits: 1 << 16,
+                decimal_digits: 1 << 16,
+                scale_expansion: 1 << 16,
+                text_input_bytes: 1 << 20,
+                text_scalars: 1 << 20,
+                normalized_scalars: 1 << 20,
+                unit_edges: 64,
+                value_occurrences: 1 << 20,
+            },
+            cancel,
+        )
+    }
+
+    pub(in crate::simulation::model) fn context(
+        bounds: &Bounds,
+        builder_bytes: u64,
+    ) -> EvalContext<'_> {
+        EvalContext::route_root(
+            bounds,
+            StorageLimits {
+                pending_bytes: 1 << 30,
+                builder_bytes,
+            },
+            SETTINGS,
+        )
+    }
+}

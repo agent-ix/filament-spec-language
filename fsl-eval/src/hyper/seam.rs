@@ -9,13 +9,14 @@
 //! caller's seam to the one clause evaluator (FR-107), over the nodes S3
 //! lowered (FR-487).
 
-use filament_exact::{Incomplete, Meter, ObjectReference};
+use filament_exact::{ObjectReference, Stop};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::model_transition::ModelTransition;
 
 use filament_checked::model::temporal::FormulaNodeId;
 use fsl_semantics::model::key::PopulationKey;
 
+use crate::context::EvalContext;
 use crate::model_subject::{AtomStop, ModelInstance};
 use crate::simulation::model::ClauseOutcome;
 use crate::simulation::model::ModelSimState;
@@ -59,16 +60,16 @@ pub trait HyperLetters {
 
     /// The `holds` atom `atom` for `instance` at the joint position whose
     /// component states are `states`, one per trace variable in quantifier
-    /// order, charging `meter`. A member `e @ t` reads component `t`'s state
+    /// order, over `ctx`. A member `e @ t` reads component `t`'s state
     /// (ADR-023 HS-4). An atom that gives no reading is an [`AtomStop`], as
-    /// [`crate::model_subject::ModelLetters::atom`] gives it: an exhausted
-    /// meter is `AtomStop::Incomplete`, never a reading.
+    /// [`crate::model_subject::ModelLetters::atom`] gives it: a kernel stop is
+    /// `AtomStop::Stopped`, never a reading.
     fn atom(
         &self,
         atom: FormulaNodeId,
         instance: &[ParameterBinding],
         states: &[&ModelSimState],
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<AtomReading, AtomStop>;
 }
 
@@ -100,13 +101,13 @@ pub enum MatchReading {
     Fault(InternalFault),
 }
 
-/// A conjunct whose evaluation exhausted the meter (FR-487).
+/// A conjunct whose evaluation the kernel stopped (FR-487).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MatchIncomplete {
     /// The index of the conjunct, as for [`MatchReading::Undefined`].
     pub conjunct: usize,
-    /// The exhausted meter.
-    pub incomplete: Incomplete,
+    /// The kernel stop, a value limit, a storage limit or a cancellation.
+    pub stop: Stop,
 }
 
 /// One atom slot's binding (FR-487 "Evaluating an atom").
@@ -140,25 +141,25 @@ pub enum MatchPart {
 pub trait StepMatch {
     /// `μ_U` for `instance` over `steps`, the labels of the universal
     /// components' steps into the joint position, one per universal trace
-    /// variable in quantifier order. `μ` reads no state (ADR-023 HS-5). An
-    /// exhausted meter is `Err(MatchIncomplete)`, which the product reads as a
+    /// variable in quantifier order. `μ` reads no state (ADR-023 HS-5). A
+    /// kernel stop is `Err(MatchIncomplete)`, which the product reads as a
     /// conjunct that is incomplete there.
     fn universal(
         &self,
         instance: &[ParameterBinding],
         steps: &[StepLabel<'_>],
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<MatchReading, MatchIncomplete>;
 
     /// `μ_E` for `instance` over `steps`, the labels of every component's
     /// step into the joint position, one per trace variable in quantifier
     /// order: the universal components' first, then the existential ones'.
     /// An `Undefined` reading names its conjunct among the clause's
-    /// existential conjuncts. An exhausted meter is `Err(MatchIncomplete)`.
+    /// existential conjuncts. A kernel stop is `Err(MatchIncomplete)`.
     fn existential(
         &self,
         instance: &[ParameterBinding],
         steps: &[StepLabel<'_>],
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<MatchReading, MatchIncomplete>;
 }

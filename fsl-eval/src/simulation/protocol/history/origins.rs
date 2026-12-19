@@ -21,8 +21,8 @@ use super::admission::ProjectionStop;
 use super::retained::LogicalValueRetention;
 use super::values::NativeValues;
 use crate::simulation::model::ModelKeyError;
-use fsl_foundation::diagnostic::EncodingRefusal;
 use filament_semantic_value::declaration::FieldRef;
+use fsl_foundation::diagnostic::EncodingRefusal;
 
 /// The producer arena owns one such ledger beside its NativeValues on the same
 /// DiagnosticBudget for the entire request. This ledger pins immutable origin
@@ -1170,7 +1170,9 @@ impl IntegerDecimalBudget for ConstructionAdmission<'_> {
     fn work(&mut self, units: u64) -> Result<(), ReservationDenied> {
         self.admit(
             self.owner
-                .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(units))),
+                .bounds()
+                .poll()
+                .map_err(fsl_foundation::budget::BudgetStop::from),
         )
     }
 }
@@ -1472,7 +1474,9 @@ fn retain(owner: &DiagnosticBudget, bytes: u64) -> Result<(), ProjectionStop> {
 #[implements("FR-226-AC-13")]
 fn work(owner: &DiagnosticBudget, units: u64) -> Result<(), ProjectionStop> {
     owner
-        .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(units)))
+        .bounds()
+        .poll()
+        .map_err(fsl_foundation::budget::BudgetStop::from)
         .map_err(ProjectionStop::Owned)
 }
 
@@ -1520,7 +1524,10 @@ mod tests {
             .expect("actual native model-node recipe")
             .try_to_node_key_with(
                 &mut |units| {
-                    owner.charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(units)))
+                    owner
+                        .bounds()
+                        .poll()
+                        .map_err(fsl_foundation::budget::BudgetStop::from)
                 },
                 &mut |bytes| owner.retain(u64::try_from(bytes).expect("fixture reservation")),
             )

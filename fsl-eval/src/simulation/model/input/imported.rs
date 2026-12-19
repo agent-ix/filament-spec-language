@@ -197,14 +197,14 @@ impl PackageModelInput<'_> {
         &self,
         clause: &BareImportedOperationClause,
         observations: &fsl_semantics::model::observation::OperationContractObservations,
-        meter: &mut filament_exact::Meter,
+        ctx: &mut crate::context::EvalContext<'_>,
     ) -> Result<filament_eval::Evaluation, filament_semantic_value::catalog::InternalFault> {
         OperationClause::Package {
             clause,
             world: &self.world,
             clocks: self.clock_declarations.as_ref(),
         }
-        .evaluate(observations, meter)
+        .evaluate(observations, ctx)
     }
 }
 

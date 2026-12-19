@@ -168,7 +168,6 @@ pub(super) fn prepare_field_products<'owner>(
     producers: &mut Producers<'_>,
 ) -> Result<PreparedFieldProducts<'owner>, super::native::Stop> {
     use super::admission::ProjectionStop;
-    use filament_exact::{Charge, ChargePoint, Integer};
     use std::sync::Arc;
 
     if !producers.shares_owner_with(owner) {
@@ -187,7 +186,9 @@ pub(super) fn prepare_field_products<'owner>(
     model.try_for_each_prepared_field_product(
         &mut |units| {
             owner
-                .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(units)))
+                .bounds()
+                .poll()
+                .map_err(fsl_foundation::budget::BudgetStop::from)
                 .map_err(|original| {
                     super::native::Stop::Projection(ProjectionStop::Owned(original))
                 })
@@ -513,10 +514,12 @@ fn add_package_projection_points<'a>(
 
     let mut point_failure = None;
     let built = producers.construct_value(
-        &mut |_meter, _session, admission| {
+        &mut |_ctx, _session, admission| {
             let mut index = 0usize;
             loop {
-                admission.work(1).map_err(|_| ModelKeyError::Denied)?;
+                admission
+                    .work(1)
+                    .map_err(|_| crate::simulation::protocol::history::admission::unwound())?;
                 if projection.kind(index).is_none() {
                     return Ok(None);
                 }
@@ -525,15 +528,17 @@ fn add_package_projection_points<'a>(
                         .occurrence(index)
                         .map(|original| (original.node(), original.origin()));
                     if let Some((node, _)) = occurrence {
-                        admission
-                            .retain_node_input(node)
-                            .map_err(|_| ModelKeyError::Denied)?;
+                        admission.retain_node_input(node).map_err(|_| {
+                            crate::simulation::protocol::history::admission::unwound()
+                        })?;
                     }
                     if let Err(original) =
                         points.push_package(projection, index, location, occurrence)
                     {
                         point_failure = Some(original);
-                        return Err(ModelKeyError::Denied.into());
+                        return Err(
+                            crate::simulation::protocol::history::admission::unwound().into()
+                        );
                     }
                 }
                 index = index.checked_add(1).ok_or(ModelKeyError::SizeOverflow)?;

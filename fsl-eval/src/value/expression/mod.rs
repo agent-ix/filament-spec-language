@@ -4,38 +4,30 @@
 //! [`fsl_semantics::PackageDeclarations::check`] resolves names, types every
 //! body and measure, checks every definedness obligation on a reachable
 //! path and the `decreases` obligations of every recursive component, all
-//! before any charge -- that checking-stage logic lives in the layer-3
+//! before any dispatch -- that checking-stage logic lives in the layer-3
 //! [`fsl_semantics::check`] module (ADR-011 §7.3 M-5, FR-068). This module
 //! is what remains at layer 5 (S6a): [`CheckedPackage::call`] and
-//! [`CheckedPackage::evaluate`] run already-checked code under a
-//! [`Meter`], reaching `check`'s checked-output state only
+//! [`CheckedPackage::evaluate`] run already-checked code under an
+//! [`EvalContext`], reaching `check`'s checked-output state only
 //! through its public accessors, never through a private field (US-009).
 
-#[cfg(feature = "test-support")]
-mod history_update_allocation;
 pub(crate) use bare::evaluate_bare_history_update;
-#[cfg(feature = "test-support")]
-pub use history_update_allocation::with_history_update_allocation_probe;
 
 use filament_checked::model::expression::ExpressionRecord;
 use filament_checked::node::{NodeKind, Visit};
 use fsl_foundation::QualifiedName;
 mod application_observation;
-pub use application_observation::{
-    ApplicationObservation, ApplicationObservationOptions, OperationCharge, OperationLedger,
-    TruncatedOperationLedger,
-};
-use application_observation::{ApplicationObserver, OperationCapture};
+use application_observation::ApplicationObserver;
+pub use application_observation::{ApplicationObservation, ApplicationObservationOptions};
 mod bare;
 mod population;
-pub(crate) use population::temporal_population_refusal;
-#[cfg(feature = "test-support")]
-pub use bare::funded_state::evaluate_funded_state_clause;
 pub(crate) use bare::call_prepared_package_function;
 pub(crate) use bare::evaluate_hyper_holds_with_component_bindings as evaluate_bare_hyper_holds_with_component_bindings;
 pub(crate) use bare::evaluate_join_predicate as evaluate_bare_join_predicate;
 pub(crate) use bare::evaluate_prepared_package_join_with_points_diagnostic;
 pub(crate) use bare::evaluate_state_clause_with_types;
+#[cfg(feature = "test-support")]
+pub use bare::funded_state::evaluate_funded_state_clause;
 pub(crate) use bare::{
     evaluate_model_capture as evaluate_bare_model_capture, evaluate_model_holds_for_use_with_types,
     evaluate_model_holds_with_types, evaluate_model_relation_tuple,
@@ -43,6 +35,7 @@ pub(crate) use bare::{
 pub(crate) use evaluate::reader_source::package_node_reads_diagnostic;
 pub(crate) use evaluate::reader_source::package_operation_footprint_diagnostic;
 pub(crate) use evaluate::reader_source::package_operation_footprint_diagnostic_selecting;
+pub(crate) use population::temporal_population_refusal;
 mod causes;
 pub use causes::{
     ClockOriginUnavailable, HistoryUnresolved, ModelQueryRefusal, NamedPopulationIncomplete,
@@ -52,7 +45,10 @@ pub use causes::{
 #[cfg(feature = "test-support")]
 pub mod chain_oracle;
 mod clause_set;
-pub(crate) use clause_set::{evaluate_plan_clause_set, evaluate_policy as evaluate_clause_set_policy, ClauseHost, ClauseSetPolicy};
+pub(crate) use clause_set::{
+    evaluate_plan_clause_set, evaluate_policy as evaluate_clause_set_policy, ClauseHost,
+    ClauseSetPolicy,
+};
 
 mod closure;
 pub(super) mod collection_write;
@@ -75,6 +71,8 @@ pub use slot_admission::object_environment_refusal;
 use slot_supply::SourceView;
 mod value_invariants;
 
+use crate::context::EvalContext;
+pub(crate) use bare::evaluate_bound_frame;
 pub(crate) use bare::evaluate_generated_package_protocol_proof;
 pub(crate) use bare::evaluate_generated_package_protocol_slot;
 #[cfg(test)]
@@ -92,7 +90,6 @@ pub use bare::{
     BareValueInvariantFailure,
 };
 pub use bare::{evaluate_frame as bare_evaluate_frame, PackageOperations, ProjectedReward};
-pub(crate) use bare::evaluate_bound_frame;
 pub(crate) use bare::{
     evaluate_probability_predicate as evaluate_bare_probability_predicate,
     evaluate_state_graph_predicate as evaluate_bare_state_graph_predicate,
@@ -105,16 +102,14 @@ pub(crate) use evaluate::reader_source::{
 use evaluate::{Machine, PreObservation, ReferenceOrigins};
 use filament_checked::model::hyper::StepRead;
 use filament_eval::{Registry, SessionLimits};
-use filament_exact::{FieldValue, Meter, NodeKey, Outcome, Value, ValueType};
-
-type MeterFactory<'a> = dyn FnMut(&mut dyn FnMut(&mut Meter)) + 'a;
+use filament_exact::{FieldValue, NodeKey, Outcome, SemanticStop, Stop, Value, ValueType};
 use filament_semantic_value::admission::AdmissionRecord;
 use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::declaration::TypeEnvironment;
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::supplied_stop::{
-    SuppliedCause, SuppliedFailure, SuppliedLimits, SuppliedPhase, SuppliedRun, SuppliedStop,
+    SuppliedCause, SuppliedLimits, SuppliedPhase, SuppliedRun, SuppliedStop,
 };
 use fsl_semantics::model::key::PopulationKey;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
@@ -124,7 +119,7 @@ use s6a::{ReferenceEvaluation, S6aFamilyKind};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
-pub(crate) use clause_set::evaluate_with_meter_factory as evaluate_clause_set;
+pub(crate) use clause_set::evaluate_clause_set;
 mod consequent;
 pub use clause_set::{ClauseSetEntry, ClauseSetEvaluation, ClauseSetOutcome};
 pub use closure::{PackageClosure, PackageTask};
@@ -133,14 +128,11 @@ pub use consequent::{
     ConsequentObservationLimits, ConsequentObservationRefusal, ConsequentState, ObservedConsequent,
 };
 pub(crate) use evaluate::native_protocol_session_policy;
-pub use evaluate::{
-    convert_text_value, plan_is_step_sum, plan_reads_field, refusal_record,
-};
+pub use evaluate::{convert_text_value, plan_is_step_sum, plan_reads_field, refusal_record};
 pub(crate) use filament_semantic_value::value_path::{ObservationIdentity, RuntimeValuePath};
 pub use protocol_slot::{
-    BinderCharges, ChargeAmounts, ProtocolReferenceOccurrence, ProtocolSlot,
-    ProtocolSlotEvaluation, ProtocolSuppliedValue, ProtocolSupply, SuppliedValue,
-    BINDER_ACCOUNTING_VERSION,
+    ProtocolReferenceOccurrence, ProtocolSlot, ProtocolSlotEvaluation, ProtocolSuppliedValue,
+    ProtocolSupply, SuppliedValue,
 };
 pub use s6a::separation::{
     ClauseEvaluation, ClauseRead, ComparisonReport, Separation, SeparationStep, StopReport,
@@ -236,8 +228,10 @@ fn occurrence_record(
 
 /// FR-390 "Typed projection admission": a reader-backed slot whose admitted
 /// expression has no projection is refused `unknown_required_feature`/
-/// `unsupported-feature` at its node, before evaluation and with no charge.
-fn unsupported_projection(unsupported: &fsl_package_read::reader_protocol_projection::UnsupportedView) -> CallFailure {
+/// `unsupported-feature` at its node, before evaluation and with no dispatch.
+fn unsupported_projection(
+    unsupported: &fsl_package_read::reader_protocol_projection::UnsupportedView,
+) -> CallFailure {
     let (code, cause) = unsupported.catalog();
     let mut record = occurrence_record(code, cause, Vec::new());
     record
@@ -266,7 +260,7 @@ pub fn evaluate_closed_with_frame(
     slots: usize,
     arguments: Vec<Value>,
     formed_units: &filament_checked::model::function::FormedUnits,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Evaluation, InternalFault> {
     let evaluator_node = node;
     let evaluator_formed_units = formed_units;
@@ -276,7 +270,7 @@ pub fn evaluate_closed_with_frame(
         package.checked(),
         Some(package.clock_declaration_table()),
         &objects,
-        meter,
+        ctx,
         package.checked().dispatch_tables(),
     )
     .with_formed_units(evaluator_formed_units)
@@ -291,9 +285,9 @@ pub fn evaluate_reward(
     package: &CheckedPackage,
     reward: &filament_checked::model::probabilistic::CheckedReward,
     arguments: Vec<Value>,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Evaluation, InternalFault> {
-    evaluate_reward_in_graph(package.checked(), reward, arguments, meter)
+    evaluate_reward_in_graph(package.checked(), reward, arguments, ctx)
 }
 
 /// Evaluate an S3 reward against its assembled checked graph (FR-185). This
@@ -303,7 +297,7 @@ pub(super) fn evaluate_reward_in_graph(
     graph: &filament_checked::CheckedGraph,
     reward: &filament_checked::model::probabilistic::CheckedReward,
     arguments: Vec<Value>,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Evaluation, InternalFault> {
     let objects = ObjectEnvironment::default();
     // No Clock declarations: with an empty object environment a place
@@ -313,7 +307,7 @@ pub(super) fn evaluate_reward_in_graph(
         graph,
         None,
         &objects,
-        meter,
+        ctx,
         graph.dispatch_tables(),
     )
     .run(reward.body().root(), reward.slots(), arguments)
@@ -330,9 +324,10 @@ impl fsl_semantics::model::reward::RewardEvaluator for S6aRewardEvaluator {
         graph: &filament_checked::CheckedGraph,
         reward: &filament_checked::model::probabilistic::CheckedReward,
         arguments: Vec<Value>,
-        meter: &mut Meter,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<Value, fsl_semantics::model::reward::RewardEvaluationFailure> {
-        use filament_eval::{FamilyOutcome, FamilyResult};
+        use filament_eval::{FamilyOutcome, FamilyResult, StorageLimits};
         use filament_semantic_value::catalog::CatalogCode;
         use fsl_foundation::diagnostic::{kernel_refusal_record, refusal_record, Code};
 
@@ -347,7 +342,42 @@ impl fsl_semantics::model::reward::RewardEvaluator for S6aRewardEvaluator {
                 catalog,
                 fields: fields.into_iter().collect(),
                 semantic_incomplete: None,
-                meter_incomplete: None,
+            }
+        }
+
+        /// The failure a kernel stop ends a reward evaluation with: a value
+        /// limit and a storage stop are the stage limit, a cancellation its
+        /// own code.
+        fn stopped(stop: &Stop) -> fsl_semantics::model::reward::RewardEvaluationFailure {
+            match stop {
+                Stop::ValueLimit {
+                    limit,
+                    bound,
+                    needed,
+                } => failure(
+                    Code::StageLimitExceeded,
+                    CatalogCode::new("stage_limit_exceeded", "value-limit-exceeded"),
+                    [
+                        ("limit", format!("{limit:?}")),
+                        ("bound", bound.to_string()),
+                        ("needed", format!("{needed:?}")),
+                    ],
+                ),
+                Stop::Physical(physical) => failure(
+                    Code::StageLimitExceeded,
+                    CatalogCode::new("stage_limit_exceeded", "storage-limit-exceeded"),
+                    [("stop", format!("{physical:?}"))],
+                ),
+                Stop::Cancelled { cause } => failure(
+                    Code::Cancelled,
+                    CatalogCode::new("cancelled", "caller-cancelled"),
+                    [("cause", format!("{cause:?}"))],
+                ),
+                Stop::Semantic(semantic) => failure(
+                    Code::RuntimeInvariant,
+                    CatalogCode::new("runtime_invariant", "established-invariant-broken"),
+                    [("reason", format!("{semantic:?}"))],
+                ),
             }
         }
 
@@ -362,8 +392,21 @@ impl fsl_semantics::model::reward::RewardEvaluator for S6aRewardEvaluator {
             }
         }
 
+        // A checking-stage reward is its own route root: the storage bound of
+        // the caller's budget bounds both owners of the evaluation's context.
+        let mut ctx = EvalContext::route_root(
+            bounds,
+            StorageLimits {
+                pending_bytes: storage.bound(),
+                builder_bytes: storage.bound(),
+            },
+            crate::context::StorageSettings {
+                builder: "storage.builder_bytes",
+                pending: "storage.pending_bytes",
+            },
+        );
         let evaluation =
-            evaluate_reward_in_graph(graph, reward, arguments, meter).map_err(|_| {
+            evaluate_reward_in_graph(graph, reward, arguments, &mut ctx).map_err(|_| {
                 failure(
                     Code::RuntimeInvariant,
                     CatalogCode::new("runtime_invariant", "established-invariant-broken"),
@@ -372,12 +415,16 @@ impl fsl_semantics::model::reward::RewardEvaluator for S6aRewardEvaluator {
             })?;
         match evaluation.outcome {
             FamilyOutcome::Evaluated(Outcome::Completed(value)) => Ok(value),
-            FamilyOutcome::Evaluated(Outcome::Undefined(reason)) => Err(failure(
+            FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(
+                SemanticStop::Undefined(reason),
+            ))) => Err(failure(
                 Code::UndefinedExpression,
                 CatalogCode::new("undefined_expression", "unproved-nonzero"),
                 [("reason", format!("{reason:?}"))],
             )),
-            FamilyOutcome::Evaluated(Outcome::Refused(refusal)) => {
+            FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+                refusal,
+            )))) => {
                 let Some(record) = kernel_refusal_record(&refusal, None) else {
                     return Err(failure(
                         Code::RuntimeInvariant,
@@ -395,15 +442,7 @@ impl fsl_semantics::model::reward::RewardEvaluator for S6aRewardEvaluator {
                         .map(|(key, value)| (*key, value.clone())),
                 ))
             }
-            FamilyOutcome::Evaluated(Outcome::Incomplete(incomplete)) => Err(failure(
-                Code::StageLimitExceeded,
-                CatalogCode::new("stage_limit_exceeded", "work-budget-exceeded"),
-                [
-                    ("limit", incomplete.limit.to_string()),
-                    ("consumed", incomplete.consumed.to_string()),
-                    ("next_charge", incomplete.next_charge.to_string()),
-                ],
-            )),
+            FamilyOutcome::Evaluated(Outcome::Stopped(stop)) => Err(stopped(&stop)),
             FamilyOutcome::FamilyEvaluated(FamilyResult::Undefined(cause)) => {
                 let record = cause.undefined_record();
                 Err(failure(
@@ -456,7 +495,7 @@ pub fn evaluate_terminal_predicate(
     predicate: &filament_checked::model::terminal::CheckedTerminalPredicate,
     current: &ObjectEnvironment,
     self_object: Option<filament_exact::ObjectReference>,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Evaluation, InternalFault> {
     // An invariant's checked body reads no `pre(..)`, so every model read
     // observes `current` (FR-104).
@@ -466,8 +505,11 @@ pub fn evaluate_terminal_predicate(
         package.checked(),
         Some(package.clock_declaration_table()),
         current,
-        PreObservation { pre_objects: None, reads: Some(&reads) },
-        meter,
+        PreObservation {
+            pre_objects: None,
+            reads: Some(&reads),
+        },
+        ctx,
         package.checked().dispatch_tables(),
     )
     .run(
@@ -487,7 +529,7 @@ pub fn evaluate_refinement_row(
     row: &filament_checked::model::refinement::CheckedRow,
     current: &ObjectEnvironment,
     bindings: Vec<Value>,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Evaluation, InternalFault> {
     let reads = std::collections::BTreeMap::new();
     Machine::with_pre(
@@ -495,8 +537,11 @@ pub fn evaluate_refinement_row(
         package.checked(),
         Some(package.clock_declaration_table()),
         current,
-        PreObservation { pre_objects: None, reads: Some(&reads) },
-        meter,
+        PreObservation {
+            pre_objects: None,
+            reads: Some(&reads),
+        },
+        ctx,
         package.checked().dispatch_tables(),
     )
     .with_enclosing_row(row.name())
@@ -514,7 +559,7 @@ pub fn evaluate_history_update(
     row: &filament_checked::model::refinement::CheckedRow,
     (pre, post): (&ObjectEnvironment, &ObjectEnvironment),
     bindings: Vec<Value>,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Evaluation, InternalFault> {
     let reads: std::collections::BTreeMap<_, _> = row
         .reads()
@@ -527,8 +572,11 @@ pub fn evaluate_history_update(
         package.checked(),
         Some(package.clock_declaration_table()),
         post,
-        PreObservation { pre_objects: Some(pre), reads: Some(&reads) },
-        meter,
+        PreObservation {
+            pre_objects: Some(pre),
+            reads: Some(&reads),
+        },
+        ctx,
         package.checked().dispatch_tables(),
     );
     #[cfg(feature = "test-support")]
@@ -546,7 +594,7 @@ pub fn evaluate_model_relation(
     arguments: Vec<Value>,
     pre_components: &[&ObjectEnvironment],
     post_components: &[&ObjectEnvironment],
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Evaluation, InternalFault> {
     let fault = |invariant| InternalFault::new("S6a", invariant);
     let count = relation.executions().len();
@@ -574,7 +622,7 @@ pub fn evaluate_model_relation(
         package.checked(),
         Some(package.clock_declaration_table()),
         current,
-        meter,
+        ctx,
         package.checked().dispatch_tables(),
     )
     .with_components(evaluate::ComponentReads {
@@ -598,7 +646,7 @@ pub fn evaluate_model_relation_transitions(
     results: &[Option<&str>],
     pre_components: &[&ObjectEnvironment],
     post_components: &[&ObjectEnvironment],
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ModelRelationEvaluation, InternalFault> {
     let executions: Vec<_> = relation
         .executions()
@@ -613,7 +661,7 @@ pub fn evaluate_model_relation_transitions(
         arguments,
         pre_components,
         post_components,
-        meter,
+        ctx,
     )?;
     settle_model_relation_evaluation(evaluation)
 }
@@ -697,9 +745,11 @@ pub(crate) fn settle_model_relation_evaluation(
         FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(false))) => {
             Ok(ModelRelationEvaluation::Refuted)
         }
-        FamilyOutcome::Evaluated(Outcome::Undefined(undefined)) => Ok(
-            ModelRelationEvaluation::Undefined(crate::temporal::UndefinedCause::Kernel(undefined)),
-        ),
+        FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Undefined(
+            undefined,
+        )))) => Ok(ModelRelationEvaluation::Undefined(
+            crate::temporal::UndefinedCause::Kernel(undefined),
+        )),
         FamilyOutcome::FamilyEvaluated(filament_eval::FamilyResult::Undefined(cause)) => {
             Ok(ModelRelationEvaluation::Undefined(
                 crate::temporal::UndefinedCause::Family(cause.undefined_record()),
@@ -710,14 +760,14 @@ pub(crate) fn settle_model_relation_evaluation(
                 crate::simulation::model::ClauseOutcome::NotBoolean,
             ))
         }
-        FamilyOutcome::Evaluated(Outcome::Refused(refusal)) => {
+        FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+            refusal,
+        )))) => Ok(ModelRelationEvaluation::Undetermined(
+            crate::simulation::model::ClauseOutcome::KernelRefused(refusal),
+        )),
+        FamilyOutcome::Evaluated(Outcome::Stopped(stop)) => {
             Ok(ModelRelationEvaluation::Undetermined(
-                crate::simulation::model::ClauseOutcome::KernelRefused(refusal),
-            ))
-        }
-        FamilyOutcome::Evaluated(Outcome::Incomplete(incomplete)) => {
-            Ok(ModelRelationEvaluation::Undetermined(
-                crate::simulation::model::ClauseOutcome::Incomplete(incomplete),
+                crate::simulation::model::ClauseOutcome::KernelStopped(stop),
             ))
         }
         FamilyOutcome::FamilyEvaluated(filament_eval::FamilyResult::Refused(cause)) => {
@@ -750,9 +800,9 @@ pub fn evaluate_state_predicate(
     predicate: &(impl filament_checked::model::state_graph::StatePredicate + ?Sized),
     current: &ObjectEnvironment,
     over: Option<filament_exact::ObjectReference>,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Evaluation, InternalFault> {
-    evaluate_state_predicate_with(package, predicate, current, over, Vec::new(), meter)
+    evaluate_state_predicate_with(package, predicate, current, over, Vec::new(), ctx)
 }
 
 /// [`evaluate_state_predicate`] with the slots after `over` bound to
@@ -764,10 +814,10 @@ pub fn evaluate_state_predicate_with(
     current: &ObjectEnvironment,
     over: Option<filament_exact::ObjectReference>,
     further: Vec<Value>,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Evaluation, InternalFault> {
     evaluate_state_predicate_with_reference_bindings(
-        package, predicate, current, over, further, None, meter,
+        package, predicate, current, over, further, None, ctx,
     )
 }
 
@@ -781,7 +831,7 @@ pub(crate) fn evaluate_state_predicate_with_reference_bindings(
     over: Option<filament_exact::ObjectReference>,
     further: Vec<Value>,
     reference_bindings: Option<&crate::simulation::model::ReferenceBindings>,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Evaluation, InternalFault> {
     evaluate_checked_state_predicate(
         package,
@@ -793,7 +843,7 @@ pub(crate) fn evaluate_state_predicate_with_reference_bindings(
             .chain(further)
             .collect(),
         reference_bindings,
-        meter,
+        ctx,
     )
 }
 
@@ -809,7 +859,7 @@ fn evaluate_checked_state_predicate(
     current: &ObjectEnvironment,
     arguments: Vec<Value>,
     reference_bindings: Option<&crate::simulation::model::ReferenceBindings>,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Evaluation, InternalFault> {
     let reads = std::collections::BTreeMap::new();
     let machine = Machine::with_pre(
@@ -817,8 +867,11 @@ fn evaluate_checked_state_predicate(
         package.checked(),
         Some(package.clock_declaration_table()),
         current,
-        PreObservation { pre_objects: None, reads: Some(&reads) },
-        meter,
+        PreObservation {
+            pre_objects: None,
+            reads: Some(&reads),
+        },
+        ctx,
         package.checked().dispatch_tables(),
     );
     let machine = match reference_bindings {
@@ -842,7 +895,7 @@ pub fn evaluate_operation_contract<
     package: &CheckedPackage,
     clause: &filament_checked::model::operation_clause::CheckedOperationClause,
     observations: &fsl_semantics::model::observation::OperationContractObservations<O>,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Evaluation, InternalFault> {
     use filament_semantic_value::location::OperationClauseKind;
 
@@ -865,8 +918,11 @@ pub fn evaluate_operation_contract<
         package.checked(),
         Some(package.clock_declaration_table()),
         current,
-        PreObservation { pre_objects: pre, reads: reads.as_ref() },
-        meter,
+        PreObservation {
+            pre_objects: pre,
+            reads: reads.as_ref(),
+        },
+        ctx,
         package.checked().dispatch_tables(),
     )
     .with_reference_origins(reference_origins)
@@ -902,20 +958,16 @@ pub(crate) fn evaluate_state_clause_frame_with_points_diagnostic<
     observations: &fsl_semantics::model::observation::AdmittedObservations<O>,
     frame: fsl_foundation::diagnostic::ProtocolFrame<ReferenceOrigins>,
     invocation: (
-        &mut Meter,
+        &mut EvalContext<'_>,
         SessionLimits,
         filament_semantic_value::identity_limits::IdentityLimits,
     ),
     owner: &fsl_foundation::budget::DiagnosticBudget,
-    points: (
-        &diagnostic::PreparedDiagnosticPoints<'_>,
-        &mut dyn fsl_foundation::budget::DiagnosticPreparationBudget,
-    ),
+    points: &diagnostic::PreparedDiagnosticPoints<'_>,
 ) -> Result<
     fsl_foundation::diagnostic::DiagnosticEvaluation<ReferenceOrigins>,
     fsl_foundation::diagnostic::DiagnosticFrameError,
 > {
-    let (points, copy_budget) = points;
     points.clear_invocation();
     use fsl_foundation::diagnostic::DiagnosticFrameError;
     if !points.authenticates_source_clause(package.checked(), owner)? {
@@ -933,7 +985,7 @@ pub(crate) fn evaluate_state_clause_frame_with_points_diagnostic<
         frame,
         invocation,
         owner,
-        Some((points, copy_budget)),
+        Some(points),
     )
     .map_err(DiagnosticFrameError::Fault);
     if matches!(
@@ -954,26 +1006,20 @@ fn evaluate_state_clause_frame_diagnostic_using<
     observations: &fsl_semantics::model::observation::AdmittedObservations<O>,
     frame: fsl_foundation::diagnostic::ProtocolFrame<ReferenceOrigins>,
     invocation: (
-        &mut Meter,
+        &mut EvalContext<'_>,
         SessionLimits,
         filament_semantic_value::identity_limits::IdentityLimits,
     ),
     owner: &fsl_foundation::budget::DiagnosticBudget,
-    points: Option<(
-        &diagnostic::PreparedDiagnosticPoints<'_>,
-        &mut dyn fsl_foundation::budget::DiagnosticPreparationBudget,
-    )>,
+    points: Option<&diagnostic::PreparedDiagnosticPoints<'_>>,
 ) -> Result<fsl_foundation::diagnostic::DiagnosticEvaluation<ReferenceOrigins>, InternalFault> {
-    let (points, copies) = match points {
-        Some((points, budget)) => (Some(points), Some(diagnostic::CopyAdmission::new(budget))),
-        None => (None, None),
-    };
-
-    let (meter, session, identity) = invocation;
+    let (ctx, session, identity) = invocation;
     use filament_checked::model::observation::Observation;
     let bounds = match population::authored(clause.population_bounds(), observations)? {
         population::Preflight::Passed(bounds) => bounds,
-        population::Preflight::Refused(refusal) => return Ok(population::diagnostic_refusal(refusal)),
+        population::Preflight::Refused(refusal) => {
+            return Ok(population::diagnostic_refusal(refusal))
+        }
     };
     let current = match clause.observation() {
         Observation::Current => observations.current.as_ref(),
@@ -999,7 +1045,6 @@ fn evaluate_state_clause_frame_diagnostic_using<
         frame,
         reference_origins,
         unavailable,
-        binder_slots,
     } = frame;
     if let Err(original) = owner.retain(24) {
         return Ok(fsl_foundation::diagnostic::DiagnosticEvaluation::Stopped {
@@ -1008,41 +1053,29 @@ fn evaluate_state_clause_frame_diagnostic_using<
             locus: None,
         });
     }
-    let stopped = std::cell::RefCell::new(None);
-    let mut allocation = diagnostic::Allocation {
-        owner,
-        stopped: &stopped,
-    };
-    let denied = || diagnostic::allocation_stop(&stopped);
     let work = |units| diagnostic::work(owner, units);
     let storage = |bytes| diagnostic::storage(owner, bytes);
-    let caller_capture = meter.take_charge_accounting().is_some();
     let machine = Machine::with_pre(
         package.checked().scope(),
         package.checked(),
         Some(package.clock_declaration_table()),
         &current.borrow().environment,
-        PreObservation { pre_objects: pre, reads: Some(clause.read_observations()) },
-        meter,
+        PreObservation {
+            pre_objects: pre,
+            reads: Some(clause.read_observations()),
+        },
+        ctx,
         package.checked().dispatch_tables(),
     )
     .with_checked_population_bounds(Some(bounds))
     .with_session_limits(session)
-    .with_diagnostic_allocation(&mut allocation, &denied, &work, &storage, identity)
+    .with_diagnostic_accounting(&work, &storage, identity)
     .with_reference_origins(reference_origins);
     let machine = match points {
         Some(points) => machine.with_diagnostic_points(points),
         None => machine,
     };
-    let machine = match copies.as_ref() {
-        Some(copies) => machine.with_diagnostic_copies(copies),
-        None => machine,
-    };
-    let result = machine.run_protocol_frame_diagnostic(body, frame, unavailable, binder_slots);
-    if !caller_capture {
-        meter.disable_charge_accounting();
-    }
-    result
+    machine.run_protocol_frame_diagnostic(body, frame, unavailable)
 }
 
 /// The same original native runner, requiring its authenticated prepared points.
@@ -1055,20 +1088,16 @@ pub(crate) fn evaluate_operation_contract_frame_with_points_diagnostic<
     observations: &fsl_semantics::model::observation::OperationContractObservations<O>,
     frame: fsl_foundation::diagnostic::ProtocolFrame<ReferenceOrigins>,
     invocation: (
-        &mut Meter,
+        &mut EvalContext<'_>,
         SessionLimits,
         filament_semantic_value::identity_limits::IdentityLimits,
     ),
     owner: &fsl_foundation::budget::DiagnosticBudget,
-    points: (
-        &diagnostic::PreparedDiagnosticPoints<'_>,
-        &mut dyn fsl_foundation::budget::DiagnosticPreparationBudget,
-    ),
+    points: &diagnostic::PreparedDiagnosticPoints<'_>,
 ) -> Result<
     fsl_foundation::diagnostic::DiagnosticEvaluation<ReferenceOrigins>,
     fsl_foundation::diagnostic::DiagnosticFrameError,
 > {
-    let (points, copy_budget) = points;
     points.clear_invocation();
     use fsl_foundation::diagnostic::DiagnosticFrameError;
     if !points.authenticates_source_clause(package.checked(), owner)? {
@@ -1086,7 +1115,7 @@ pub(crate) fn evaluate_operation_contract_frame_with_points_diagnostic<
         frame,
         invocation,
         owner,
-        Some((points, copy_budget)),
+        Some(points),
     )
     .map_err(DiagnosticFrameError::Fault);
     if matches!(
@@ -1107,22 +1136,14 @@ fn evaluate_operation_contract_frame_diagnostic_using<
     observations: &fsl_semantics::model::observation::OperationContractObservations<O>,
     frame: fsl_foundation::diagnostic::ProtocolFrame<ReferenceOrigins>,
     invocation: (
-        &mut Meter,
+        &mut EvalContext<'_>,
         SessionLimits,
         filament_semantic_value::identity_limits::IdentityLimits,
     ),
     owner: &fsl_foundation::budget::DiagnosticBudget,
-    points: Option<(
-        &diagnostic::PreparedDiagnosticPoints<'_>,
-        &mut dyn fsl_foundation::budget::DiagnosticPreparationBudget,
-    )>,
+    points: Option<&diagnostic::PreparedDiagnosticPoints<'_>>,
 ) -> Result<fsl_foundation::diagnostic::DiagnosticEvaluation<ReferenceOrigins>, InternalFault> {
-    let (points, copies) = match points {
-        Some((points, budget)) => (Some(points), Some(diagnostic::CopyAdmission::new(budget))),
-        None => (None, None),
-    };
-
-    let (meter, session, identity) = invocation;
+    let (ctx, session, identity) = invocation;
     use filament_semantic_value::location::OperationClauseKind;
     let body = clause.body().root();
     let slots = clause.slots().max(clause.parameters().len());
@@ -1138,7 +1159,6 @@ fn evaluate_operation_contract_frame_diagnostic_using<
         frame,
         reference_origins,
         unavailable,
-        binder_slots,
     } = frame;
     if let Err(original) = owner.retain(24) {
         return Ok(fsl_foundation::diagnostic::DiagnosticEvaluation::Stopped {
@@ -1147,40 +1167,28 @@ fn evaluate_operation_contract_frame_diagnostic_using<
             locus: None,
         });
     }
-    let stopped = std::cell::RefCell::new(None);
-    let mut allocation = diagnostic::Allocation {
-        owner,
-        stopped: &stopped,
-    };
-    let denied = || diagnostic::allocation_stop(&stopped);
     let work = |units| diagnostic::work(owner, units);
     let storage = |bytes| diagnostic::storage(owner, bytes);
-    let caller_capture = meter.take_charge_accounting().is_some();
     let machine = Machine::with_pre(
         package.checked().scope(),
         package.checked(),
         Some(package.clock_declaration_table()),
         current,
-        PreObservation { pre_objects: pre, reads },
-        meter,
+        PreObservation {
+            pre_objects: pre,
+            reads,
+        },
+        ctx,
         package.checked().dispatch_tables(),
     )
     .with_session_limits(session)
-    .with_diagnostic_allocation(&mut allocation, &denied, &work, &storage, identity)
+    .with_diagnostic_accounting(&work, &storage, identity)
     .with_reference_origins(reference_origins);
     let machine = match points {
         Some(points) => machine.with_diagnostic_points(points),
         None => machine,
     };
-    let machine = match copies.as_ref() {
-        Some(copies) => machine.with_diagnostic_copies(copies),
-        None => machine,
-    };
-    let result = machine.run_protocol_frame_diagnostic(body, frame, unavailable, binder_slots);
-    if !caller_capture {
-        meter.disable_charge_accounting();
-    }
-    result
+    machine.run_protocol_frame_diagnostic(body, frame, unavailable)
 }
 
 /// [`evaluate_state_predicate`] for an `on each` activation's `when` guard,
@@ -1192,9 +1200,9 @@ pub fn evaluate_activation_guard(
     guard: &(impl filament_checked::model::state_graph::StatePredicate + ?Sized),
     current: &ObjectEnvironment,
     bound: filament_exact::ObjectReference,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Evaluation, InternalFault> {
-    evaluate_activation_guard_with_reference_bindings(package, guard, current, bound, None, meter)
+    evaluate_activation_guard_with_reference_bindings(package, guard, current, bound, None, ctx)
 }
 
 /// [`evaluate_activation_guard`] with the model subject's FR-1000 literal
@@ -1207,7 +1215,7 @@ pub(crate) fn evaluate_activation_guard_with_reference_bindings(
     current: &ObjectEnvironment,
     bound: filament_exact::ObjectReference,
     reference_bindings: Option<&crate::simulation::model::ReferenceBindings>,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Evaluation, InternalFault> {
     let reads = std::collections::BTreeMap::new();
     let machine = Machine::with_pre(
@@ -1215,8 +1223,11 @@ pub(crate) fn evaluate_activation_guard_with_reference_bindings(
         package.checked(),
         Some(package.clock_declaration_table()),
         current,
-        PreObservation { pre_objects: None, reads: Some(&reads) },
-        meter,
+        PreObservation {
+            pre_objects: None,
+            reads: Some(&reads),
+        },
+        ctx,
         package.checked().dispatch_tables(),
     );
     let machine = match reference_bindings {
@@ -1277,7 +1288,7 @@ pub(crate) fn evaluate_holds_at_claim(
     over: Value,
     captures: &[Value],
     objects: &ObjectEnvironment,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
     claim: &filament_semantic_value::provenance::OccurrenceKey,
 ) -> Result<Evaluation, CallFailure> {
     let (clause, condition, slots) = source_condition_for_use(package.checked(), atom, claim)?;
@@ -1286,7 +1297,7 @@ pub(crate) fn evaluate_holds_at_claim(
         package.checked(),
         Some(package.clock_declaration_table()),
         objects,
-        meter,
+        ctx,
         package.checked().dispatch_tables(),
     )
     .run(condition, slots, holds_bindings(clause, over, captures))
@@ -1303,7 +1314,7 @@ pub(crate) fn evaluate_model_holds_at_claim(
     captures: &[Value],
     objects: &ObjectEnvironment,
     reference_bindings: &crate::simulation::model::ReferenceBindings,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
     claim: &filament_semantic_value::provenance::OccurrenceKey,
 ) -> Result<Evaluation, CallFailure> {
     let (clause, condition, slots) = source_condition_for_use(package.checked(), atom, claim)?;
@@ -1313,8 +1324,11 @@ pub(crate) fn evaluate_model_holds_at_claim(
         package.checked(),
         Some(package.clock_declaration_table()),
         objects,
-        PreObservation { pre_objects: None, reads: Some(&reads) },
-        meter,
+        PreObservation {
+            pre_objects: None,
+            reads: Some(&reads),
+        },
+        ctx,
         package.checked().dispatch_tables(),
     )
     .with_reference_bindings(reference_bindings);
@@ -1344,7 +1358,7 @@ pub fn evaluate_holds_traced_at_claim(
     binders: HoldsBinders<'_>,
     objects: &ObjectEnvironment,
     observation: ObservationIdentity,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
     claim: &filament_semantic_value::provenance::OccurrenceKey,
 ) -> Result<ClauseEvaluation, CallFailure> {
     let HoldsBinders { over, captures } = binders;
@@ -1361,7 +1375,7 @@ pub fn evaluate_holds_traced_at_claim(
         package.checked(),
         Some(package.clock_declaration_table()),
         objects,
-        meter,
+        ctx,
         package.checked().dispatch_tables(),
     )
     .with_trail(trail)
@@ -1389,7 +1403,7 @@ pub(crate) fn evaluate_guard_at_claim(
     clause: &NodeKey,
     over: Value,
     objects: &ObjectEnvironment,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
     claim: &filament_semantic_value::provenance::OccurrenceKey,
 ) -> Result<Evaluation, CallFailure> {
     let (guard, slots) = source_clause_for_use(package.checked(), clause, claim)?
@@ -1400,7 +1414,7 @@ pub(crate) fn evaluate_guard_at_claim(
         package.checked(),
         Some(package.clock_declaration_table()),
         objects,
-        meter,
+        ctx,
         package.checked().dispatch_tables(),
     )
     .run(guard.root(), slots, vec![over.clone(), over])
@@ -1416,7 +1430,7 @@ pub(crate) fn evaluate_model_guard_at_claim(
     absent_population: Option<&PopulationKey>,
     objects: &ObjectEnvironment,
     reference_bindings: &crate::simulation::model::ReferenceBindings,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
     claim: &filament_semantic_value::provenance::OccurrenceKey,
 ) -> Result<Evaluation, CallFailure> {
     let (guard, slots) = source_clause_for_use(package.checked(), clause, claim)?
@@ -1428,8 +1442,11 @@ pub(crate) fn evaluate_model_guard_at_claim(
         package.checked(),
         Some(package.clock_declaration_table()),
         objects,
-        PreObservation { pre_objects: None, reads: Some(&reads) },
-        meter,
+        PreObservation {
+            pre_objects: None,
+            reads: Some(&reads),
+        },
+        ctx,
         package.checked().dispatch_tables(),
     )
     .with_reference_bindings(reference_bindings);
@@ -1634,11 +1651,9 @@ pub fn evaluate_capture(
     current: &ObjectEnvironment,
     bindings: Vec<Value>,
     absent: Option<(Vec<usize>, String)>,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Evaluation, InternalFault> {
-    evaluate_capture_with_reference_bindings(
-        package, capture, current, bindings, absent, None, meter,
-    )
+    evaluate_capture_with_reference_bindings(package, capture, current, bindings, absent, None, ctx)
 }
 
 /// [`evaluate_capture`] with the model subject's FR-1000 literal decisions.
@@ -1650,7 +1665,7 @@ pub(crate) fn evaluate_capture_with_reference_bindings(
     bindings: Vec<Value>,
     absent: Option<(Vec<usize>, String)>,
     reference_bindings: Option<&crate::simulation::model::ReferenceBindings>,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Evaluation, InternalFault> {
     let reads = std::collections::BTreeMap::new();
     let machine = Machine::with_pre(
@@ -1658,8 +1673,11 @@ pub(crate) fn evaluate_capture_with_reference_bindings(
         package.checked(),
         Some(package.clock_declaration_table()),
         current,
-        PreObservation { pre_objects: None, reads: Some(&reads) },
-        meter,
+        PreObservation {
+            pre_objects: None,
+            reads: Some(&reads),
+        },
+        ctx,
         package.checked().dispatch_tables(),
     );
     let machine = match reference_bindings {
@@ -1689,10 +1707,10 @@ pub fn evaluate_activation_guard_at_absent_key(
     current: &ObjectEnvironment,
     key: filament_exact::ObjectReference,
     binding: String,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Evaluation, InternalFault> {
     evaluate_activation_guard_at_absent_key_with_reference_bindings(
-        package, guard, current, key, binding, None, meter,
+        package, guard, current, key, binding, None, ctx,
     )
 }
 
@@ -1705,7 +1723,7 @@ pub(crate) fn evaluate_activation_guard_at_absent_key_with_reference_bindings(
     key: filament_exact::ObjectReference,
     binding: String,
     reference_bindings: Option<&crate::simulation::model::ReferenceBindings>,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Evaluation, InternalFault> {
     let reads = std::collections::BTreeMap::new();
     let machine = Machine::with_pre(
@@ -1713,8 +1731,11 @@ pub(crate) fn evaluate_activation_guard_at_absent_key_with_reference_bindings(
         package.checked(),
         Some(package.clock_declaration_table()),
         current,
-        PreObservation { pre_objects: None, reads: Some(&reads) },
-        meter,
+        PreObservation {
+            pre_objects: None,
+            reads: Some(&reads),
+        },
+        ctx,
         package.checked().dispatch_tables(),
     );
     let machine = match reference_bindings {
@@ -1744,10 +1765,10 @@ pub fn evaluate_state_predicate_at_absent_key(
     current: &ObjectEnvironment,
     key: filament_exact::ObjectReference,
     binding: String,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Evaluation, InternalFault> {
     evaluate_state_predicate_at_absent_key_with_reference_bindings(
-        package, predicate, current, key, binding, None, meter,
+        package, predicate, current, key, binding, None, ctx,
     )
 }
 
@@ -1760,7 +1781,7 @@ pub(crate) fn evaluate_state_predicate_at_absent_key_with_reference_bindings(
     key: filament_exact::ObjectReference,
     binding: String,
     reference_bindings: Option<&crate::simulation::model::ReferenceBindings>,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Evaluation, InternalFault> {
     let reads = std::collections::BTreeMap::new();
     let machine = Machine::with_pre(
@@ -1768,8 +1789,11 @@ pub(crate) fn evaluate_state_predicate_at_absent_key_with_reference_bindings(
         package.checked(),
         Some(package.clock_declaration_table()),
         current,
-        PreObservation { pre_objects: None, reads: Some(&reads) },
-        meter,
+        PreObservation {
+            pre_objects: None,
+            reads: Some(&reads),
+        },
+        ctx,
         package.checked().dispatch_tables(),
     );
     let machine = match reference_bindings {
@@ -1798,7 +1822,7 @@ pub fn evaluate_protocol_slot(
     body: &filament_checked::CheckedBody,
     mut frame: Vec<Option<Value>>,
     current: &ObjectEnvironment,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Evaluation, InternalFault> {
     frame.resize(body.frame_slots(frame.len()), None);
     let reads = std::collections::BTreeMap::new();
@@ -1807,16 +1831,19 @@ pub fn evaluate_protocol_slot(
         package.checked(),
         Some(package.clock_declaration_table()),
         current,
-        PreObservation { pre_objects: None, reads: Some(&reads) },
-        meter,
+        PreObservation {
+            pre_objects: None,
+            reads: Some(&reads),
+        },
+        ctx,
         package.checked().dispatch_tables(),
     )
     .run_frame(body.root(), frame)
 }
 
 /// Evaluate the checked protocol frame before any result adapter drops its
-/// value origins, original stop or occurrence, retaining binder charges.
-/// The caller supplies the actual meter and explicit evaluation-session policy.
+/// value origins, original stop or occurrence.
+/// The caller supplies the actual context and explicit evaluation-session policy.
 #[implements("FR-226-AC-9", "FR-226-AC-13", "FR-226-AC-16", "FSpec-FR-331-AC-80")]
 #[cfg(test)]
 pub(crate) fn evaluate_protocol_slot_native_frame(
@@ -1824,41 +1851,31 @@ pub(crate) fn evaluate_protocol_slot_native_frame(
     body: &filament_checked::CheckedBody,
     frame: fsl_foundation::diagnostic::ProtocolFrame<evaluate::ReferenceOrigins>,
     current: &ObjectEnvironment,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
     session: SessionLimits,
-) -> Result<
-    (
-        Result<evaluate::DiagnosticRun, evaluate::UnavailableRead>,
-        BinderCharges,
-    ),
-    InternalFault,
-> {
+) -> Result<Result<evaluate::DiagnosticRun, evaluate::UnavailableRead>, InternalFault> {
     let fsl_foundation::diagnostic::ProtocolFrame {
         mut frame,
         reference_origins,
         unavailable,
-        binder_slots,
     } = frame;
     frame.resize(body.frame_slots(frame.len()), None);
     let reads = std::collections::BTreeMap::new();
-    let caller_capture = meter.take_charge_accounting().is_some();
-    meter.enable_charge_accounting();
-    let result = Machine::with_pre(
+    Machine::with_pre(
         package.checked().scope(),
         package.checked(),
         Some(package.clock_declaration_table()),
         current,
-        PreObservation { pre_objects: None, reads: Some(&reads) },
-        meter,
+        PreObservation {
+            pre_objects: None,
+            reads: Some(&reads),
+        },
+        ctx,
         package.checked().dispatch_tables(),
     )
     .with_session_limits(session)
     .with_reference_origins(reference_origins)
-    .run_protocol_frame_preserving::<true>(body.root(), frame, unavailable, binder_slots);
-    if !caller_capture {
-        meter.disable_charge_accounting();
-    }
-    result
+    .run_protocol_frame_preserving::<true>(body.root(), frame, unavailable)
 }
 
 /// Evaluate the same checked protocol body while retaining its native data.
@@ -1872,6 +1889,7 @@ pub(crate) fn evaluate_protocol_slot_diagnostic(
     body: &filament_checked::CheckedBody,
     frame: fsl_foundation::diagnostic::ProtocolFrame<evaluate::ReferenceOrigins>,
     current: &ObjectEnvironment,
+    ctx: &mut EvalContext<'_>,
     session: SessionLimits,
     identity: filament_semantic_value::identity_limits::IdentityLimits,
     owner: &fsl_foundation::budget::DiagnosticBudget,
@@ -1884,7 +1902,7 @@ pub(crate) fn evaluate_protocol_slot_diagnostic(
         (body, None),
         frame,
         current,
-        (session, identity),
+        (ctx, session, identity),
         owner,
         None,
     )
@@ -1898,19 +1916,16 @@ pub(crate) fn evaluate_protocol_slot_with_points_diagnostic(
     frame: fsl_foundation::diagnostic::ProtocolFrame<evaluate::ReferenceOrigins>,
     current: &ObjectEnvironment,
     invocation: (
+        &mut EvalContext<'_>,
         SessionLimits,
         filament_semantic_value::identity_limits::IdentityLimits,
     ),
     owner: &fsl_foundation::budget::DiagnosticBudget,
-    points: (
-        &diagnostic::PreparedDiagnosticPoints<'_>,
-        &mut dyn fsl_foundation::budget::DiagnosticPreparationBudget,
-    ),
+    points: &diagnostic::PreparedDiagnosticPoints<'_>,
 ) -> Result<
     fsl_foundation::diagnostic::DiagnosticEvaluation<evaluate::ReferenceOrigins>,
     fsl_foundation::diagnostic::DiagnosticFrameError,
 > {
-    let (points, copy_budget) = points;
     points.clear_invocation();
     use fsl_foundation::diagnostic::DiagnosticFrameError;
     if !points.authenticates_source(package.checked()) {
@@ -1928,7 +1943,7 @@ pub(crate) fn evaluate_protocol_slot_with_points_diagnostic(
         current,
         invocation,
         owner,
-        Some((points, copy_budget)),
+        Some(points),
     )
     .map_err(DiagnosticFrameError::Fault);
     if matches!(
@@ -1950,30 +1965,23 @@ fn evaluate_protocol_slot_diagnostic_using(
     frame: fsl_foundation::diagnostic::ProtocolFrame<evaluate::ReferenceOrigins>,
     current: &ObjectEnvironment,
     invocation: (
+        &mut EvalContext<'_>,
         SessionLimits,
         filament_semantic_value::identity_limits::IdentityLimits,
     ),
     owner: &fsl_foundation::budget::DiagnosticBudget,
-    points: Option<(
-        &diagnostic::PreparedDiagnosticPoints<'_>,
-        &mut dyn fsl_foundation::budget::DiagnosticPreparationBudget,
-    )>,
+    points: Option<&diagnostic::PreparedDiagnosticPoints<'_>>,
 ) -> Result<
     fsl_foundation::diagnostic::DiagnosticEvaluation<evaluate::ReferenceOrigins>,
     InternalFault,
 > {
     let (body, formed_units) = body;
-    let (points, copies) = match points {
-        Some((points, budget)) => (Some(points), Some(diagnostic::CopyAdmission::new(budget))),
-        None => (None, None),
-    };
 
-    let (session, identity) = invocation;
+    let (ctx, session, identity) = invocation;
     let fsl_foundation::diagnostic::ProtocolFrame {
         mut frame,
         reference_origins,
         unavailable,
-        binder_slots,
     } = frame;
     let slots = body.frame_slots(frame.len());
     let extra = slots.saturating_sub(frame.len());
@@ -2016,70 +2024,45 @@ fn evaluate_protocol_slot_diagnostic_using(
         });
     }
     frame.resize(slots, None);
-    let stopped = std::cell::RefCell::new(None);
-    let mut allocation = diagnostic::Allocation {
-        owner,
-        stopped: &stopped,
-    };
-    let denied = || diagnostic::allocation_stop(&stopped);
     let work = |units| diagnostic::work(owner, units);
     let storage = |bytes| diagnostic::storage(owner, bytes);
     let reads = std::collections::BTreeMap::new();
-    owner.with_invocation_meter(|meter| {
-        let caller_capture = meter.take_charge_accounting().is_some();
-        let machine = Machine::with_pre(
-            package.checked().scope(),
-            package.checked(),
-            Some(package.clock_declaration_table()),
-            current,
-            PreObservation { pre_objects: None, reads: Some(&reads) },
-            meter,
-            package.checked().dispatch_tables(),
-        )
-        .with_session_limits(session)
-        .with_diagnostic_allocation(&mut allocation, &denied, &work, &storage, identity)
-        .with_reference_origins(reference_origins);
-        let machine = match points {
-            Some(points) => machine.with_diagnostic_points(points),
-            None => machine,
-        };
-        let machine = match copies.as_ref() {
-            Some(copies) => machine.with_diagnostic_copies(copies),
-            None => machine,
-        };
-        let seeded = match formed_units {
-            Some(formed) => match copies.as_ref() {
-                Some(copies) => machine.with_funded_formed_units(formed, copies),
-                None => {
-                    drop(machine);
-                    Err(fsl_foundation::budget::DiagnosticStop::Fault(
-                        InternalFault::new("S6a", "diagnostic-formed-seed-has-original-copy-owner"),
-                    ))
-                }
-            },
-            None => Ok(machine),
-        };
-        let result = match seeded {
-            Ok(machine) => {
-                machine.run_protocol_frame_diagnostic(body.root(), frame, unavailable, binder_slots)
-            }
-            Err(cause) => {
-                // Seeding is preparation before the native body starts. Its
-                // original stop has no detected VM point; no later lookup,
-                // location clone or meter charge may replace it.
-                let _ = meter.take_charge_accounting();
-                Ok(fsl_foundation::diagnostic::DiagnosticEvaluation::Stopped {
-                    cause,
-                    location: None,
-                    locus: None,
-                })
-            }
-        };
-        if !caller_capture {
-            meter.disable_charge_accounting();
-        }
-        result
-    })
+    let machine = Machine::with_pre(
+        package.checked().scope(),
+        package.checked(),
+        Some(package.clock_declaration_table()),
+        current,
+        PreObservation {
+            pre_objects: None,
+            reads: Some(&reads),
+        },
+        ctx,
+        package.checked().dispatch_tables(),
+    )
+    .with_session_limits(session)
+    .with_diagnostic_accounting(&work, &storage, identity)
+    .with_reference_origins(reference_origins);
+    let machine = match points {
+        Some(points) => machine.with_diagnostic_points(points),
+        None => machine,
+    };
+    let seeded = match formed_units {
+        Some(formed) => machine
+            .with_formed_units(formed)
+            .map_err(fsl_foundation::budget::DiagnosticStop::from),
+        None => Ok(machine),
+    };
+    match seeded {
+        Ok(machine) => machine.run_protocol_frame_diagnostic(body.root(), frame, unavailable),
+        // Seeding is preparation before the native body starts. Its original
+        // stop has no detected VM point; no later lookup or location clone may
+        // replace it.
+        Err(cause) => Ok(fsl_foundation::diagnostic::DiagnosticEvaluation::Stopped {
+            cause,
+            location: None,
+            locus: None,
+        }),
+    }
 }
 
 /// FSpec FR-800: evaluate one checked `satisfies` or objective body of a
@@ -2093,13 +2076,13 @@ pub fn evaluate_plan_body(
     scope: &filament_checked::model::scope::CheckedScopeView,
     body: &filament_checked::CheckedBody,
     frame: Vec<Option<Value>>,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Evaluation, InternalFault> {
-    evaluate_plan_node(package, scope, body.root(), frame, meter)
+    evaluate_plan_node(package, scope, body.root(), frame, ctx)
 }
 
 /// Evaluate a checked subexpression of a plan body with the same scope,
-/// local frame and meter as [`evaluate_plan_body`]. This lets a per-step
+/// local frame and context as [`evaluate_plan_body`]. This lets a per-step
 /// objective evaluate its sum separately from its constant offset.
 /// Unlike `evaluate_bare_expression`, the node already belongs to the
 /// checked source graph and needs its synthetic plan scope; it does not
@@ -2110,7 +2093,7 @@ pub fn evaluate_plan_node(
     scope: &filament_checked::model::scope::CheckedScopeView,
     node: filament_checked::CheckedNode<'_>,
     mut frame: Vec<Option<Value>>,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Evaluation, InternalFault> {
     frame.resize(node.body().frame_slots(frame.len()), None);
     let objects = ObjectEnvironment::default();
@@ -2120,8 +2103,11 @@ pub fn evaluate_plan_node(
         package.checked(),
         Some(package.clock_declaration_table()),
         &objects,
-        PreObservation { pre_objects: None, reads: Some(&reads) },
-        meter,
+        PreObservation {
+            pre_objects: None,
+            reads: Some(&reads),
+        },
+        ctx,
         package.checked().dispatch_tables(),
     )
     .for_plan_objective()
@@ -2137,7 +2123,7 @@ pub(crate) fn evaluate_join_predicate(
     package: &CheckedPackage,
     function: &NodeKey,
     arguments: Vec<Value>,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Evaluation, InternalFault> {
     let state = package
         .checked()
@@ -2150,7 +2136,7 @@ pub(crate) fn evaluate_join_predicate(
         package.checked(),
         Some(package.clock_declaration_table()),
         &objects,
-        meter,
+        ctx,
         package.checked().dispatch_tables(),
     )
     .with_formed_units(state.formed_units())
@@ -2166,20 +2152,18 @@ pub(crate) fn evaluate_join_predicate_with_points_diagnostic(
     function: &NodeKey,
     arguments: Vec<Value>,
     invocation: (
+        &mut EvalContext<'_>,
         SessionLimits,
         filament_semantic_value::identity_limits::IdentityLimits,
     ),
     owner: &fsl_foundation::budget::DiagnosticBudget,
-    points: (
-        &diagnostic::PreparedDiagnosticPoints<'_>,
-        &mut dyn fsl_foundation::budget::DiagnosticPreparationBudget,
-    ),
+    points: &diagnostic::PreparedDiagnosticPoints<'_>,
 ) -> Result<
     fsl_foundation::diagnostic::DiagnosticEvaluation<evaluate::ReferenceOrigins>,
     fsl_foundation::diagnostic::DiagnosticFrameError,
 > {
     use fsl_foundation::diagnostic::{DiagnosticEvaluation, DiagnosticFrameError};
-    let (points, copy_budget) = points;
+    let (ctx, session, identity) = invocation;
     points.clear_invocation();
     if !points.authenticates_source(package.checked()) {
         return Err(DiagnosticFrameError::Fault(InternalFault::new(
@@ -2191,13 +2175,10 @@ pub(crate) fn evaluate_join_predicate_with_points_diagnostic(
         .checked()
         .diagnostic_join_function_with_work(
             function,
-            &mut |units| {
-                owner
-                    .charge(
-                        filament_exact::Charge::new(filament_exact::ChargePoint::GraphEdge)
-                            .work(filament_exact::Integer::from(units)),
-                    )
-                    .map_err(DiagnosticFrameError::Budget)
+            &mut |_| {
+                ctx.bounds().poll().map_err(|stop| {
+                    DiagnosticFrameError::Budget(fsl_foundation::budget::BudgetStop::from(stop))
+                })
             },
             &mut |left, right| bare::admit_native_frame_key_comparison(left, right, owner),
         )?
@@ -2226,9 +2207,9 @@ pub(crate) fn evaluate_join_predicate_with_points_diagnostic(
         (body.body(), Some(state.formed_units())),
         frame,
         &objects,
-        invocation,
+        (ctx, session, identity),
         owner,
-        Some((points, copy_budget)),
+        Some(points),
     )
     .map_err(DiagnosticFrameError::Fault);
     if matches!(&result, Ok(DiagnosticEvaluation::Completed { .. })) {
@@ -2257,20 +2238,6 @@ fn prepare_join_frame(
         .and_then(|n| n.checked_add(2 * std::mem::size_of::<Vec<()>>()))
         .ok_or(DiagnosticFrameError::SizeOverflow)?;
     owner
-        .charge(
-            filament_exact::Charge::new(filament_exact::ChargePoint::GraphEdge).work(
-                filament_exact::Integer::from(
-                    u64::try_from(
-                        count
-                            .checked_mul(2)
-                            .ok_or(DiagnosticFrameError::SizeOverflow)?,
-                    )
-                    .map_err(|_| DiagnosticFrameError::SizeOverflow)?,
-                ),
-            ),
-        )
-        .map_err(DiagnosticFrameError::Budget)?;
-    owner
         .retain(u64::try_from(bytes).map_err(|_| DiagnosticFrameError::SizeOverflow)?)
         .map_err(DiagnosticFrameError::Budget)?;
     let mut frame = Vec::new();
@@ -2292,7 +2259,6 @@ fn prepare_join_frame(
         frame,
         reference_origins: origins,
         unavailable: std::collections::BTreeMap::new(),
-        binder_slots: std::collections::BTreeMap::new(),
     };
     Ok(frame)
 }
@@ -2424,7 +2390,7 @@ pub enum ModelRelationEvaluation {
 /// FR-049-AC-2: `objects` is admitted whole after the arguments
 /// (`slot_admission::admit_objects`): an object of a type the package does not
 /// declare, a missing, surplus or ill-typed attribute refuses here, before any
-/// charge, as `invalid_runtime_input`/`wrong-value-kind`.
+/// dispatch, as `invalid_runtime_input`/`wrong-value-kind`.
 pub fn admit_arguments(
     parameters: &[(String, ValueType)],
     arguments: &[Value],
@@ -2434,25 +2400,24 @@ pub fn admit_arguments(
 ) -> Result<(), CallFailure> {
     admit_argument_values(parameters, arguments, objects, types, run)?;
     // FR-049-AC-2: the object environment is caller input too, admitted
-    // whole against the package's own declarations before any charge. A
+    // whole against the package's own declarations before any dispatch. A
     // cancellation during it names the position after the last argument.
     slot_admission::admit_objects(objects, types, run, parameters.len())
 }
 
 /// [`admit_arguments`] for an entry whose caller passes no supplied-value run:
-/// the run has the default limits and polls the cancel handle installed on
-/// `meter`, so a handle cancelled before the call stops admission before any
-/// charge.
-fn admit_arguments_under_meter(
+/// the run has the default limits and polls the cancel handle of `bounds`, so a
+/// handle cancelled before the call stops admission before any dispatch.
+fn admit_arguments_under(
     parameters: &[(String, ValueType)],
     arguments: &[Value],
     objects: &ObjectEnvironment,
     types: &TypeEnvironment,
-    meter: &Meter,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<(), CallFailure> {
-    let cancel = meter.cancel().cloned().unwrap_or_default();
-    let mut run = SuppliedRun::new(SuppliedLimits::default(), cancel)
-        .map_err(|stop| CallFailure::from(SuppliedFailure::Stop(stop)))?;
+    let mut run = SuppliedRun::new(SuppliedLimits::default(), bounds.clone(), storage.clone())
+        .map_err(CallFailure::Supplied)?;
     admit_arguments(parameters, arguments, objects, types, &mut run)
 }
 
@@ -2590,29 +2555,27 @@ fn evaluate_declaration(
     family: S6aFamilyKind,
     identity: &NodeKey,
     env: EvaluationTarget<'_, '_>,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Evaluation, InternalFault> {
     let mismatch = || InternalFault::new("S6a", "family-and-evaluation-environment-disagree");
-    let (outcome, location, losses, frame_depth, peak_live_occurrences) = match (family, env) {
+    let (outcome, location, losses, stop, peak_live_occurrences) = match (family, env) {
         (S6aFamilyKind::Value, EvaluationTarget::Value(env)) => {
-            let outcome =
-                fsl_semantics::check::ValueFunctionFamily::evaluate(identity, env, meter)?;
+            let outcome = fsl_semantics::check::ValueFunctionFamily::evaluate(identity, env, ctx)?;
             (
                 outcome.into(),
                 env.location.take(),
                 std::mem::take(&mut env.losses),
-                env.frame_depth,
+                env.stop.take(),
                 env.peak_live_occurrences,
             )
         }
         (S6aFamilyKind::ProtocolClause, EvaluationTarget::ProtocolClause(env)) => {
-            let outcome =
-                fsl_semantics::check::ProtocolClauseFamily::evaluate(identity, env, meter)?;
+            let outcome = fsl_semantics::check::ProtocolClauseFamily::evaluate(identity, env, ctx)?;
             (
                 outcome.into(),
                 env.location.take(),
                 std::mem::take(&mut env.losses),
-                0,
+                env.stop.take(),
                 0,
             )
         }
@@ -2631,11 +2594,18 @@ fn evaluate_declaration(
             unreachable!("never constructed outside the probe build")
         }
     };
+    let outcome: FamilyOutcome<Value> = outcome;
+    // A family-owned result that took no dispatch of its own still stopped here.
+    let stop = match (stop, &outcome) {
+        (None, FamilyOutcome::Evaluated(Outcome::Completed(_))) => None,
+        (None, _) => Some(Box::new(ctx.stop_record(None))),
+        (recorded, _) => recorded,
+    };
     Ok(Evaluation {
         outcome,
         location,
         losses,
-        frame_depth,
+        stop,
         peak_live_occurrences,
     })
 }
@@ -2697,7 +2667,7 @@ pub trait CheckedPackageEvaluation: family::sealed::Sealed {
         over: Value,
         captures: &[Value],
         objects: &ObjectEnvironment,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
         context: Option<(
             &filament_semantic_value::provenance::OccurrenceKey,
             &mut filament_contract_model::NativeJoinBudget,
@@ -2736,7 +2706,7 @@ pub trait CheckedPackageEvaluation: family::sealed::Sealed {
         function: &QualifiedName,
         arguments: Vec<Value>,
         objects: &ObjectEnvironment,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, CallFailure>;
 
     /// Call with owned outcome, completed-application evidence, final global
@@ -2750,7 +2720,7 @@ pub trait CheckedPackageEvaluation: family::sealed::Sealed {
         function: &QualifiedName,
         arguments: Vec<Value>,
         objects: &ObjectEnvironment,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
         options: ApplicationObservationOptions,
     ) -> ApplicationObservation;
 
@@ -2759,15 +2729,15 @@ pub trait CheckedPackageEvaluation: family::sealed::Sealed {
     /// admission budget A one event at a time and polls the run's original
     /// [`filament_exact::Cancel`]. A stop of the admission phase is
     /// [`CallFailure::Supplied`] (or [`CallFailure::UnsupportedHelper`])
-    /// with zero evaluation consumption: `meter` is untouched and no
-    /// `FunctionCall` charge is made. [`Self::call`] is this method at the
+    /// with zero evaluation consumption: `ctx` takes no dispatch.
+    /// [`Self::call`] is this method at the
     /// default [`SuppliedLimits`] over a handle nobody cancels.
     fn call_supplied(
         &self,
         function: &QualifiedName,
         arguments: Vec<Value>,
         objects: &ObjectEnvironment,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
         run: &mut SuppliedRun,
     ) -> Result<Evaluation, CallFailure>;
 
@@ -2787,7 +2757,7 @@ pub trait CheckedPackageEvaluation: family::sealed::Sealed {
         expression: &ExpressionRecord,
         arguments: Vec<Value>,
         objects: &ObjectEnvironment,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, CallFailure>;
 
     /// [`Self::evaluate`] with the caller's live-occurrence bound for any
@@ -2798,7 +2768,7 @@ pub trait CheckedPackageEvaluation: family::sealed::Sealed {
         arguments: Vec<Value>,
         objects: &ObjectEnvironment,
         session: SessionLimits,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, CallFailure>;
 
     /// Evaluate a checked expression as an independent `execute` entry.
@@ -2812,25 +2782,20 @@ pub trait CheckedPackageEvaluation: family::sealed::Sealed {
         arguments: Vec<Value>,
         objects: &ObjectEnvironment,
         session: SessionLimits,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, CallFailure> {
-        self.evaluate_with_session_limits(expression, arguments, objects, session, meter)
+        self.evaluate_with_session_limits(expression, arguments, objects, session, ctx)
     }
 
     /// FR-390: select and evaluate one checked expression stored on a V2
     /// protocol node, admitting only the expression's exact binder sources
     /// before the shared S6a evaluator runs.
     ///
-    /// The result carries the call's per-binder charge log (FR-520-AC-11). The
-    /// call owns `meter`'s interval capture while it runs: an interval the
-    /// caller had open at entry is drained without being added to the log, so
-    /// the log is the call's own total, and capture is left enabled or
-    /// disabled as the caller left it.
     fn evaluate_protocol_slot(
         &self,
         slot: &ProtocolSlot,
         supply: &ProtocolSupply<'_>,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<ProtocolSlotEvaluation, CallFailure>;
 
     /// Evaluate a slot already selected by one admitted evaluation view.
@@ -2839,7 +2804,7 @@ pub trait CheckedPackageEvaluation: family::sealed::Sealed {
         view: &fsl_package_read::evaluation_view::AdmittedEvaluationView<'_>,
         selected: &fsl_package_read::evaluation_view::SelectedProtocolTerm<'_, '_>,
         supply: &ProtocolSupply<'_>,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<ProtocolSlotEvaluation, CallFailure>;
 
     /// FR-327 "Bounded-profile evaluation": evaluate the condition of the
@@ -2860,7 +2825,7 @@ pub trait CheckedPackageEvaluation: family::sealed::Sealed {
         over: Value,
         captures: &[Value],
         objects: &ObjectEnvironment,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, CallFailure>;
 
     /// Evaluate capture `index` of the selected package temporal clause,
@@ -2872,9 +2837,9 @@ pub trait CheckedPackageEvaluation: family::sealed::Sealed {
         over: Value,
         captures: &[Value],
         objects: &ObjectEnvironment,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, CallFailure> {
-        let _ = (clause, index, over, captures, objects, meter);
+        let _ = (clause, index, over, captures, objects, ctx);
         Err(CallFailure::Fault(InternalFault::new(
             "FR-940",
             "package-capture-on-source-route",
@@ -2894,7 +2859,7 @@ pub trait CheckedPackageEvaluation: family::sealed::Sealed {
         captures: &[Value],
         objects: &ObjectEnvironment,
         reference_bindings: &crate::simulation::model::ReferenceBindings,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, CallFailure>;
 
     /// FR-330 Outputs, FR-283 `decisive`: [`Self::evaluate_holds`] with
@@ -2912,7 +2877,7 @@ pub trait CheckedPackageEvaluation: family::sealed::Sealed {
         binders: HoldsBinders<'_>,
         objects: &ObjectEnvironment,
         observation: ObservationIdentity,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<ClauseEvaluation, CallFailure>;
 
     /// FR-125-AC-18, FR-330: evaluate the `when` guard of the `on each`
@@ -2927,7 +2892,7 @@ pub trait CheckedPackageEvaluation: family::sealed::Sealed {
         clause: &NodeKey,
         over: Value,
         objects: &ObjectEnvironment,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, CallFailure>;
 
     /// Evaluate a model behaviour's activation guard with FR-107 model-read accounting.
@@ -2940,7 +2905,7 @@ pub trait CheckedPackageEvaluation: family::sealed::Sealed {
         absent_population: Option<&PopulationKey>,
         objects: &ObjectEnvironment,
         reference_bindings: &crate::simulation::model::ReferenceBindings,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, CallFailure>;
 
     /// Evaluate using the actual consuming claim and original native ledger.
@@ -2952,12 +2917,12 @@ pub trait CheckedPackageEvaluation: family::sealed::Sealed {
         over: Value,
         captures: &[Value],
         objects: &ObjectEnvironment,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
         native_budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<Evaluation, TemporalUseFailure> {
         let _ = (claim, native_budget);
-        self.evaluate_holds(atom, over, captures, objects, meter)
+        self.evaluate_holds(atom, over, captures, objects, ctx)
             .map_err(TemporalUseFailure::Call)
     }
 
@@ -2971,12 +2936,12 @@ pub trait CheckedPackageEvaluation: family::sealed::Sealed {
         over: Value,
         captures: &[Value],
         objects: &ObjectEnvironment,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
         native_budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<Evaluation, TemporalUseFailure> {
         let _ = (claim, native_budget);
-        self.evaluate_package_capture(clause, index, over, captures, objects, meter)
+        self.evaluate_package_capture(clause, index, over, captures, objects, ctx)
             .map_err(TemporalUseFailure::Call)
     }
 
@@ -2991,7 +2956,7 @@ pub trait CheckedPackageEvaluation: family::sealed::Sealed {
         captures: &[Value],
         objects: &ObjectEnvironment,
         reference_bindings: &crate::simulation::model::ReferenceBindings,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
         native_budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<Evaluation, TemporalUseFailure> {
@@ -3003,7 +2968,7 @@ pub trait CheckedPackageEvaluation: family::sealed::Sealed {
             captures,
             objects,
             reference_bindings,
-            meter,
+            ctx,
         )
         .map_err(TemporalUseFailure::Call)
     }
@@ -3017,12 +2982,12 @@ pub trait CheckedPackageEvaluation: family::sealed::Sealed {
         binders: HoldsBinders<'_>,
         objects: &ObjectEnvironment,
         observation: ObservationIdentity,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
         native_budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<ClauseEvaluation, TemporalUseFailure> {
         let _ = (claim, native_budget);
-        self.evaluate_holds_traced(atom, binders, objects, observation, meter)
+        self.evaluate_holds_traced(atom, binders, objects, observation, ctx)
             .map_err(TemporalUseFailure::Call)
     }
 
@@ -3034,12 +2999,12 @@ pub trait CheckedPackageEvaluation: family::sealed::Sealed {
         clause: &NodeKey,
         over: Value,
         objects: &ObjectEnvironment,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
         native_budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<Evaluation, TemporalUseFailure> {
         let _ = (claim, native_budget);
-        self.evaluate_guard(clause, over, objects, meter)
+        self.evaluate_guard(clause, over, objects, ctx)
             .map_err(TemporalUseFailure::Call)
     }
 
@@ -3053,7 +3018,7 @@ pub trait CheckedPackageEvaluation: family::sealed::Sealed {
         absent_population: Option<&PopulationKey>,
         objects: &ObjectEnvironment,
         reference_bindings: &crate::simulation::model::ReferenceBindings,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
         native_budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<Evaluation, TemporalUseFailure> {
@@ -3064,7 +3029,7 @@ pub trait CheckedPackageEvaluation: family::sealed::Sealed {
             absent_population,
             objects,
             reference_bindings,
-            meter,
+            ctx,
         )
         .map_err(TemporalUseFailure::Call)
     }
@@ -3078,14 +3043,14 @@ pub trait CheckedPackageEvaluation: family::sealed::Sealed {
     /// of FR-125 Instancing; any number of slots may be absent.
     ///
     /// A `slots` or `components` of the wrong length, or a node that is no
-    /// `holds` atom of `clause`, is an `Err` fault that charges nothing.
+    /// `holds` atom of `clause`, is an `Err` fault that takes no dispatch.
     fn evaluate_hyper_holds(
         &self,
         clause: &filament_checked::model::hyper::CheckedHyperClause,
         atom: filament_checked::model::temporal::FormulaNodeId,
         slots: Vec<crate::hyper::HyperSlot>,
         components: &[&ObjectEnvironment],
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, CallFailure>;
 
     /// FR-487 "Evaluating a match conjunct": evaluate conjunct `conjunct` of
@@ -3095,14 +3060,14 @@ pub trait CheckedPackageEvaluation: family::sealed::Sealed {
     ///
     /// An out-of-range conjunct, a `labels` of the wrong length and a label
     /// text that does not decode at its declared type are each an `Err` fault
-    /// that charges nothing.
+    /// that takes no dispatch.
     fn evaluate_step_predicate(
         &self,
         clause: &filament_checked::model::hyper::CheckedHyperClause,
         part: crate::hyper::MatchPart,
         conjunct: usize,
         labels: &[crate::hyper::StepLabel<'_>],
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, CallFailure>;
 
     /// FR-107: evaluate one checked state clause over `observations`
@@ -3112,7 +3077,7 @@ pub trait CheckedPackageEvaluation: family::sealed::Sealed {
     /// Refuses `InputRefusal::UnknownClause` (naming `clause`) when the name
     /// resolves to no state clause, or `InputRefusal::ObservationsMismatch`
     /// when `observations` were admitted for a different clause, in either
-    /// case without charging `meter`.
+    /// case without taking a dispatch.
     ///
     /// FR-265: the result carries, beside the evaluation, what the
     /// evaluation recorded on the claim's own level: each decision and each
@@ -3122,22 +3087,22 @@ pub trait CheckedPackageEvaluation: family::sealed::Sealed {
         &self,
         clause: &QualifiedName,
         observations: &fsl_semantics::model::observation::AdmittedObservations,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<ClauseEvaluation, CallFailure> {
-        self.evaluate_clause_with_observation(clause, observations, meter, None)
+        self.evaluate_clause_with_observation(clause, observations, ctx, None)
     }
 
     /// Evaluate once with explicit additional native consequent observation.
-    /// Observation denial never changes semantic evaluation or its meter.
+    /// Observation denial never changes semantic evaluation or its context.
     #[implements("FR-107-AC-21", "FR-107-AC-22", "FR-107-AC-23")]
     fn evaluate_clause_observed(
         &self,
         clause: &QualifiedName,
         observations: &fsl_semantics::model::observation::AdmittedObservations,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
         limits: ConsequentObservationLimits,
     ) -> Result<ClauseEvaluation, CallFailure> {
-        self.evaluate_clause_with_observation(clause, observations, meter, Some(limits))
+        self.evaluate_clause_with_observation(clause, observations, ctx, Some(limits))
     }
 
     /// Shared implementation of the ordinary and observed clause entries.
@@ -3146,19 +3111,19 @@ pub trait CheckedPackageEvaluation: family::sealed::Sealed {
         &self,
         clause: &QualifiedName,
         observations: &fsl_semantics::model::observation::AdmittedObservations,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
         limits: Option<ConsequentObservationLimits>,
     ) -> Result<ClauseEvaluation, CallFailure>;
 
     /// FR-107 "Clause sets": evaluate `clauses`, the state clauses of one
     /// invocation, one object or one state, each over its own admitted
-    /// observations and with a fresh meter built from `limits`, and report
-    /// the entries together with their combined outcome (FR-120).
+    /// observations and under the one `ctx`, and report the entries together
+    /// with their combined outcome (FR-120).
     ///
     /// Invariants come first, then preconditions, then postconditions, each
     /// group in ascending name order. The preconditions stop at the first one
     /// that is not `Completed(true)` (FR-006's short-circuit): the ones after
-    /// it are neither evaluated nor charged. Postconditions are evaluated only
+    /// it are not evaluated. Postconditions are evaluated only
     /// when every precondition is `Completed(true)`. Refuses as
     /// [`Self::evaluate_clause`] does for an unknown clause or mismatched
     /// observations, before evaluating any clause.
@@ -3168,15 +3133,15 @@ pub trait CheckedPackageEvaluation: family::sealed::Sealed {
             QualifiedName,
             &fsl_semantics::model::observation::AdmittedObservations,
         )],
-        limits: filament_exact::ScalarLimits,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<ClauseSetEvaluation, CallFailure>;
 
     /// FR-366: evaluate every type-level invariant of this package once for
     /// every value of its type that `observations` reach, under the one
-    /// `meter` for all of them. A false result is a logical violation
-    /// located by its FSpec FR-207 runtime value path; a denied charge stops
-    /// the evaluation with `Incomplete` and no result for the invariant
-    /// whose charge was denied.
+    /// `ctx` for all of them. A false result is a logical violation
+    /// located by its FSpec FR-207 runtime value path; a stop (a value limit
+    /// or cancellation) ends the evaluation with no result for the invariant
+    /// it interrupted.
     /// The originating request's `owner` funds typed path ordering and is
     /// shared by every invariant selection belonging to that request.
     ///
@@ -3187,17 +3152,17 @@ pub trait CheckedPackageEvaluation: family::sealed::Sealed {
     fn evaluate_value_invariants(
         &self,
         observations: &fsl_semantics::model::observation::AdmittedObservations,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
         owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<ValueInvariantEvaluation, ValueInvariantEvaluationFailure>;
 
     /// FR-652: evaluate every type invariant over the reachable values in one
-    /// admitted current snapshot, using FR-366 ordering and the supplied meter.
+    /// admitted current snapshot, using FR-366 ordering and the supplied context.
     /// Path ordering uses the same output owner across the originating request.
     fn evaluate_current_value_invariants(
         &self,
         current: &fsl_semantics::model::observation::Observation,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
         owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<ValueInvariantEvaluation, ValueInvariantEvaluationFailure>;
 
@@ -3207,12 +3172,12 @@ pub trait CheckedPackageEvaluation: family::sealed::Sealed {
     fn evaluate_value_invariant_selection(
         &self,
         observations: &fsl_semantics::model::observation::ValueInvariantObservations,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
         owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<ValueInvariantEvaluation, ValueInvariantEvaluationFailure>;
 
     /// FR-268 (ADR-031 SW-13): check that `claim` separates the state
-    /// clause `clause` over `observations`, charged to `meter`: step 1
+    /// clause `clause` over `observations`, evaluated under `ctx`: step 1
     /// resolves the claim's quantifier to a `forall` or `exists` node of the
     /// clause's claim reached through `let` bodies, `if` branches, `not`
     /// and the operands of `and`, `or` and `implies`; step 2 evaluates its
@@ -3228,7 +3193,7 @@ pub trait CheckedPackageEvaluation: family::sealed::Sealed {
         clause: &QualifiedName,
         observations: &fsl_semantics::model::observation::AdmittedObservations,
         claim: WitnessClaim<'_>,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Separation, CallFailure>;
 
     /// FR-115: check `invocation` (admitted by FR-106's checks 1 and 3 to
@@ -3236,14 +3201,14 @@ pub trait CheckedPackageEvaluation: family::sealed::Sealed {
     /// `frame`, through the `ProtocolClause` S6a family's `evaluate` hook.
     ///
     /// Refuses `InputRefusal::ObservationsMismatch` when `invocation` was
-    /// admitted for a different frame, without charging `meter`. A frame
+    /// admitted for a different frame, without taking a dispatch. A frame
     /// identity this package does not resolve is `Err(CallFailure::Fault)`
     /// naming S6a, as for every S6a key.
     fn evaluate_frame(
         &self,
         frame: NodeKey,
         invocation: &fsl_semantics::model::observation::AdmittedInvocation<'_>,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<FrameEvaluation, CallFailure>;
 
     /// FR-230 "Collection-valued writes": over `observations`, the
@@ -3260,7 +3225,7 @@ pub trait CheckedPackageEvaluation: family::sealed::Sealed {
         observations: &fsl_semantics::model::observation::AdmittedObservations,
         field: &str,
         written: &filament_checked::model::timed::CheckedClockWritten,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Option<collection_write::WrittenCollection>, CallFailure>;
 }
 
@@ -3268,7 +3233,10 @@ mod admitted_view_sealed {
     pub trait Sealed {}
 }
 
-impl admitted_view_sealed::Sealed for fsl_package_read::evaluation_view::AdmittedEvaluationView<'_> {}
+impl admitted_view_sealed::Sealed
+    for fsl_package_read::evaluation_view::AdmittedEvaluationView<'_>
+{
+}
 
 /// Protocol-slot evaluation through an admitted package view.
 ///
@@ -3324,22 +3292,22 @@ impl admitted_view_sealed::Sealed for fsl_package_read::evaluation_view::Admitte
 pub trait AdmittedEvaluationViewEvaluation: admitted_view_sealed::Sealed {
     /// Evaluate one protocol slot selected through this exact admitted view.
     ///
-    /// The meter's interval capture is owned by the call as in
-    /// [`CheckedPackageEvaluation::evaluate_protocol_slot`].
     fn evaluate_protocol_slot(
         &self,
         slot: &ProtocolSlot,
         supply: &ProtocolSupply<'_>,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<ProtocolSlotEvaluation, CallFailure>;
 }
 
-impl AdmittedEvaluationViewEvaluation for fsl_package_read::evaluation_view::AdmittedEvaluationView<'_> {
+impl AdmittedEvaluationViewEvaluation
+    for fsl_package_read::evaluation_view::AdmittedEvaluationView<'_>
+{
     fn evaluate_protocol_slot(
         &self,
         slot: &ProtocolSlot,
         supply: &ProtocolSupply<'_>,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<ProtocolSlotEvaluation, CallFailure> {
         if let Some(filament_semantic_value::admission::ObservationAdmission::Admitted(
             observation,
@@ -3364,7 +3332,7 @@ impl AdmittedEvaluationViewEvaluation for fsl_package_read::evaluation_view::Adm
         selected
             .root()
             .package()
-            .evaluate_selected_protocol_slot(self, &selected, supply, meter)
+            .evaluate_selected_protocol_slot(self, &selected, supply, ctx)
     }
 }
 
@@ -3384,7 +3352,7 @@ struct ClauseSetup<'a> {
 
 /// FR-107: the state clause `clause` names, when `observations` were
 /// admitted for it. Refuses `UnknownClause` or `ObservationsMismatch`
-/// before any charge.
+/// before any dispatch.
 fn resolve_clause<'a>(
     package: &'a CheckedPackage,
     clause: &QualifiedName,
@@ -3680,7 +3648,7 @@ fn evaluate_expression(
     arguments: Vec<Value>,
     objects: &ObjectEnvironment,
     session_limits: SessionLimits,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
     entry: Entry,
 ) -> Result<Evaluation, CallFailure> {
     let Entry {
@@ -3703,8 +3671,12 @@ fn evaluate_expression(
             "outside-value-family",
         )));
     }
-    let mut run = SuppliedRun::new(SuppliedLimits::default(), filament_exact::Cancel::new())
-        .map_err(|stop| CallFailure::from(SuppliedFailure::Stop(stop)))?;
+    let mut run = SuppliedRun::new(
+        SuppliedLimits::default(),
+        ctx.bounds().clone(),
+        ctx.builder().clone(),
+    )
+    .map_err(CallFailure::Supplied)?;
     let types = package.checked().scope().types();
     if admit_environment {
         admit_arguments(
@@ -3723,7 +3695,7 @@ fn evaluate_expression(
             &mut run,
         )?;
     }
-    // An expression root incurs no call charge unless it reaches an
+    // An expression root takes no application step unless it reaches an
     // application (FR-262).
     let peak_live_occurrences = Arc::new(AtomicU64::new(0));
     let mut registry = Registry::new(
@@ -3734,7 +3706,13 @@ fn evaluate_expression(
         ),
     );
     let mut evaluation = registry
-        .begin_expression(expression, arguments, session_limits, objects, meter)?
+        .begin_expression(
+            expression,
+            arguments,
+            session_limits,
+            objects,
+            ctx.exec_mut(),
+        )?
         .run()?;
     evaluation.peak_live_occurrences = evaluation
         .peak_live_occurrences
@@ -3760,7 +3738,7 @@ fn expression_has_pre(expression: &ExpressionRecord) -> bool {
 /// clause over a checked package, selected by its checked operation anchor:
 /// the source route's form of [`evaluate_bare_source_operation_clause`]
 /// (FR-531). A value loss or stop is located in the clause function's body, as
-/// on the bytes route, and the call charges no `function.call`.
+/// on the bytes route, and the call takes no application step of its own.
 /// [`CheckedPackageEvaluation::evaluate_clause`] instead evaluates the clause
 /// as a state clause and locates in it.
 ///
@@ -3775,19 +3753,19 @@ pub fn evaluate_source_operation_clause(
     clause: &fsl_package_read::SourceOperationClause,
     arguments: Vec<Value>,
     objects: &ObjectEnvironment,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Evaluation, CallFailure> {
-    let function = fsl_package_read::source_operation::select_source_operation_clause(
-        package, anchor, clause,
-    )
-    .map_err(protocol_slot::resolve::selection_failure)?;
+    let function =
+        fsl_package_read::source_operation::select_source_operation_clause(package, anchor, clause)
+            .map_err(protocol_slot::resolve::selection_failure)?;
     let graph = package.checked();
-    admit_arguments_under_meter(
+    admit_arguments_under(
         function.parameters(),
         &arguments,
         objects,
         graph.scope().types(),
-        meter,
+        ctx.bounds(),
+        ctx.builder(),
     )?;
     let evaluator_formed_units = function.formed_units();
     Machine::new(
@@ -3795,7 +3773,7 @@ pub fn evaluate_source_operation_clause(
         graph,
         Some(package.clock_declaration_table()),
         objects,
-        meter,
+        ctx,
         graph.dispatch_tables(),
     )
     .with_formed_units(evaluator_formed_units)
@@ -3804,14 +3782,14 @@ pub fn evaluate_source_operation_clause(
 }
 
 /// Call a checked package under an explicit live-occurrence session bound.
-/// Argument admission and evaluation use the supplied run and meter exactly
+/// Argument admission and evaluation use the supplied run and context exactly
 /// as [`CheckedPackageEvaluation::call_supplied`] does.
 pub fn call_checked_package_with_session_limits(
     package: &CheckedPackage,
     function: &QualifiedName,
     arguments: Vec<Value>,
     objects: &ObjectEnvironment,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
     run: &mut SuppliedRun,
     session_limits: SessionLimits,
 ) -> Result<Evaluation, CallFailure> {
@@ -3830,8 +3808,8 @@ pub fn call_checked_package_with_session_limits(
         package.checked().scope().types(),
         run,
     )?;
-    // FR-401: the session owns this call's application stack and charges the
-    // same meter the supplied-value run was admitted against.
+    // FR-401: the session owns this call's application stack and runs on the
+    // same execution the supplied-value run was admitted against.
     let peak_live_occurrences = Arc::new(AtomicU64::new(0));
     let mut registry = Registry::new(
         PackageClosure::<&CheckedPackage, &ExpressionRecord>::pre_admitted_with_session_limits(
@@ -3846,7 +3824,7 @@ pub fn call_checked_package_with_session_limits(
             arguments,
             session_limits,
             objects,
-            meter,
+            ctx.exec_mut(),
         )?
         .run()?;
     evaluation.peak_live_occurrences = evaluation
@@ -3866,7 +3844,7 @@ pub(crate) fn evaluate_over_admitted_environment(
     expression: &ExpressionRecord,
     arguments: Vec<Value>,
     objects: &ObjectEnvironment,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Evaluation, CallFailure> {
     evaluate_expression(
         package,
@@ -3874,7 +3852,7 @@ pub(crate) fn evaluate_over_admitted_environment(
         arguments,
         objects,
         SessionLimits::default(),
-        meter,
+        ctx,
         Entry {
             admit_environment: false,
             reject_pre_outside_value_family: false,
@@ -3892,7 +3870,7 @@ pub(crate) fn evaluate_hyper_holds_with_component_bindings(
     slots: Vec<crate::hyper::HyperSlot>,
     components: &[&ObjectEnvironment],
     reference_bindings: &[&crate::simulation::model::ReferenceBindings],
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Evaluation, CallFailure> {
     evaluate_hyper_holds_inner(
         package,
@@ -3901,7 +3879,7 @@ pub(crate) fn evaluate_hyper_holds_with_component_bindings(
         slots,
         components,
         Some(reference_bindings),
-        meter,
+        ctx,
     )
 }
 
@@ -3912,7 +3890,7 @@ fn evaluate_hyper_holds_inner(
     slots: Vec<crate::hyper::HyperSlot>,
     components: &[&ObjectEnvironment],
     reference_bindings: Option<&[&crate::simulation::model::ReferenceBindings]>,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Evaluation, CallFailure> {
     let fault = |invariant| CallFailure::Fault(InternalFault::new("S6a", invariant));
     let condition = clause
@@ -3934,7 +3912,7 @@ fn evaluate_hyper_holds_inner(
         package.checked(),
         Some(package.clock_declaration_table()),
         first,
-        meter,
+        ctx,
         package.checked().dispatch_tables(),
     )
     .with_components(evaluate::ComponentReads {
@@ -3962,31 +3940,34 @@ fn evaluate_hyper_holds_inner(
         .map_err(CallFailure::Fault)
 }
 
-/// Original source clause admission, S6a dispatch and raw result adapter,
-/// with the explicitly lent ordinary native allocation capability.
+/// Original source clause admission, S6a dispatch and raw result adapter.
 #[implements("FR-1040-AC-13", "FR-262-AC-14", "FR-107-AC-23")]
 #[implements("FR-940-AC-78", "FR-380-AC-7")]
-pub(crate) fn evaluate_source_clause_with_observation_using_allocation(
+pub(crate) fn evaluate_source_clause_with_observation(
     package: &CheckedPackage,
     clause: &QualifiedName,
     observations: &fsl_semantics::model::observation::AdmittedObservations,
     types: Option<&TypeEnvironment>,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
     limits: Option<ConsequentObservationLimits>,
-    allocation: &mut dyn filament_exact::Reservation,
 ) -> Result<ClauseEvaluation, CallFailure> {
     let mut setup = ClauseSetup::of(package, clause, observations)?;
     setup.trail.consequents = limits.map(ConsequentObservation::new);
     let identity = setup.declaration.identity();
     // FR-380-AC-7: an observation listing more objects of a bounded
     // population the clause ranges over than its maximum refuses before
-    // any charge, whether or not a `reaches` of the body is evaluated.
+    // any dispatch, whether or not a `reaches` of the body is evaluated.
     let bounds = match population::authored(setup.declaration.population_bounds(), observations)
         .map_err(CallFailure::Fault)?
     {
         population::Preflight::Passed(bounds) => bounds,
         population::Preflight::Refused(refusal) => {
-            return Ok(population::clause_refusal(refusal, setup.trail, setup.receiver_path));
+            return Ok(population::clause_refusal(
+                ctx,
+                refusal,
+                setup.trail,
+                setup.receiver_path,
+            ));
         }
     };
     let mut env = s6a::protocol_clause::ProtocolClauseEnv::new(
@@ -3999,13 +3980,12 @@ pub(crate) fn evaluate_source_clause_with_observation_using_allocation(
     )
     .with_type_environment(types)
     .with_checked_population_bounds(bounds)
-    .with_reference_origins(setup.reference_origins)
-    .with_ordinary_allocation(allocation);
+    .with_reference_origins(setup.reference_origins);
     let evaluation = evaluate_declaration(
         S6aFamilyKind::ProtocolClause,
         identity,
         EvaluationTarget::ProtocolClause(&mut env),
-        meter,
+        ctx,
     )
     .map_err(CallFailure::Fault)?;
     let trail = env.trail.take().ok_or_else(|| {
@@ -4030,7 +4010,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
         over: Value,
         captures: &[Value],
         objects: &ObjectEnvironment,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
         context: Option<(
             &filament_semantic_value::provenance::OccurrenceKey,
             &mut filament_contract_model::NativeJoinBudget,
@@ -4091,7 +4071,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
             objects,
             holds_bindings(clause, over, captures),
             None,
-            meter,
+            ctx,
         )
         .map(Some)
         .map_err(|fault| CallFailure::Fault(fault).into())
@@ -4101,11 +4081,15 @@ impl CheckedPackageEvaluation for CheckedPackage {
         function: &QualifiedName,
         arguments: Vec<Value>,
         objects: &ObjectEnvironment,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, CallFailure> {
-        let mut run = SuppliedRun::new(SuppliedLimits::default(), filament_exact::Cancel::new())
-            .map_err(|stop| CallFailure::from(SuppliedFailure::Stop(stop)))?;
-        self.call_supplied(function, arguments, objects, meter, &mut run)
+        let mut run = SuppliedRun::new(
+            SuppliedLimits::default(),
+            ctx.bounds().clone(),
+            ctx.builder().clone(),
+        )
+        .map_err(CallFailure::Supplied)?;
+        self.call_supplied(function, arguments, objects, ctx, &mut run)
     }
 
     fn call_observing_applications(
@@ -4113,12 +4097,9 @@ impl CheckedPackageEvaluation for CheckedPackage {
         function: &QualifiedName,
         arguments: Vec<Value>,
         objects: &ObjectEnvironment,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
         options: ApplicationObservationOptions,
     ) -> ApplicationObservation {
-        let displaced_capture = meter.disable_charge_capture();
-        let mut capture = OperationCapture::new(options);
-        capture.start(meter);
         let mut observed = Vec::new();
         let mut unavailable_imported_call = false;
         let mut function_evaluations = 0;
@@ -4139,9 +4120,12 @@ impl CheckedPackageEvaluation for CheckedPackage {
                 .ok_or_else(|| {
                     CallFailure::Fault(InternalFault::new("S6a", "evaluation-callable-unresolved"))
                 })?;
-            let cancel = meter.cancel().cloned().unwrap_or_default();
-            let mut run = SuppliedRun::new(SuppliedLimits::default(), cancel)
-                .map_err(|stop| CallFailure::from(SuppliedFailure::Stop(stop)))?;
+            let mut run = SuppliedRun::new(
+                SuppliedLimits::default(),
+                ctx.bounds().clone(),
+                ctx.builder().clone(),
+            )
+            .map_err(CallFailure::Supplied)?;
             admit_arguments(
                 callable.parameters(),
                 &arguments,
@@ -4149,33 +4133,17 @@ impl CheckedPackageEvaluation for CheckedPackage {
                 self.checked().scope().types(),
                 &mut run,
             )?;
-            if let Err(incomplete) = meter.charge(filament_exact::Charge::new(
-                filament_exact::ChargePoint::FunctionCall,
-            )) {
-                return Ok(Evaluation {
-                    outcome: FamilyOutcome::Evaluated(Outcome::Incomplete(incomplete)),
-                    location: None,
-                    losses: Vec::new(),
-                    frame_depth: 0,
-                    peak_live_occurrences: 0,
-                });
-            }
-            capture.drain(meter, Some(state.body().location()));
             if options.function_case_limit == 0 {
                 function_case_limit_reached = true;
                 return Ok(Evaluation {
-                    outcome: FamilyOutcome::Evaluated(Outcome::Incomplete(
-                        filament_exact::Incomplete {
-                            limit_kind: filament_exact::LimitKind::WorkUnits,
-                            limit: 0,
-                            consumed: 0,
-                            next_charge: filament_exact::Integer::from(1_u64),
-                            charge_point: filament_exact::ChargePoint::FunctionCall,
-                        },
-                    )),
+                    outcome: FamilyOutcome::Evaluated(Outcome::Stopped(Stop::ValueLimit {
+                        limit: filament_exact::LimitKind::LiveOccurrences,
+                        bound: 0,
+                        needed: filament_exact::Needed::Exact(1),
+                    })),
                     location: Some(state.body().location().clone()),
                     losses: Vec::new(),
-                    frame_depth: 0,
+                    stop: Some(Box::new(ctx.stop_record(None))),
                     peak_live_occurrences: 0,
                 });
             }
@@ -4185,7 +4153,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
                 self.checked(),
                 Some(self.clock_declaration_table()),
                 objects,
-                meter,
+                ctx,
                 self.checked().dispatch_tables(),
                 ApplicationObserver {
                     observed: &mut observed,
@@ -4193,21 +4161,16 @@ impl CheckedPackageEvaluation for CheckedPackage {
                     function_case_limit: options.function_case_limit,
                     function_evaluations: &mut function_evaluations,
                     function_case_limit_reached: &mut function_case_limit_reached,
-                    capture: &mut capture,
                 },
             )
             .run(state.body(), state.slots(), arguments)?)
         })();
-        let ledger = capture.finish(meter);
         ApplicationObservation {
             evaluation,
             observed,
             unavailable_imported_call,
             function_evaluations,
             function_case_limit_reached,
-            meter_totals: ChargeAmounts::from_meter(meter),
-            ledger,
-            displaced_capture,
         }
     }
 
@@ -4216,7 +4179,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
         function: &QualifiedName,
         arguments: Vec<Value>,
         objects: &ObjectEnvironment,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
         run: &mut SuppliedRun,
     ) -> Result<Evaluation, CallFailure> {
         call_checked_package_with_session_limits(
@@ -4224,7 +4187,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
             function,
             arguments,
             objects,
-            meter,
+            ctx,
             run,
             SessionLimits::default(),
         )
@@ -4235,14 +4198,14 @@ impl CheckedPackageEvaluation for CheckedPackage {
         expression: &ExpressionRecord,
         arguments: Vec<Value>,
         objects: &ObjectEnvironment,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, CallFailure> {
         self.evaluate_with_session_limits(
             expression,
             arguments,
             objects,
             SessionLimits::default(),
-            meter,
+            ctx,
         )
     }
 
@@ -4253,7 +4216,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
         arguments: Vec<Value>,
         objects: &ObjectEnvironment,
         session: SessionLimits,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, CallFailure> {
         evaluate_expression(
             self,
@@ -4261,7 +4224,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
             arguments,
             objects,
             session,
-            meter,
+            ctx,
             Entry {
                 admit_environment: true,
                 reject_pre_outside_value_family: false,
@@ -4276,7 +4239,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
         arguments: Vec<Value>,
         objects: &ObjectEnvironment,
         session: SessionLimits,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, CallFailure> {
         evaluate_expression(
             self,
@@ -4284,7 +4247,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
             arguments,
             objects,
             session,
-            meter,
+            ctx,
             Entry {
                 admit_environment: true,
                 reject_pre_outside_value_family: true,
@@ -4296,7 +4259,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
         &self,
         slot: &ProtocolSlot,
         supply: &ProtocolSupply<'_>,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<ProtocolSlotEvaluation, CallFailure> {
         let admitting = match supply.observation {
             Some(filament_semantic_value::admission::ObservationAdmission::Admitted(
@@ -4304,7 +4267,8 @@ impl CheckedPackageEvaluation for CheckedPackage {
             )) if observation.is_for_package(self) => observation.evaluation_view(),
             _ => None,
         };
-        let view = admitting.unwrap_or_else(|| fsl_package_read::evaluation_view::evaluation_view(self));
+        let view =
+            admitting.unwrap_or_else(|| fsl_package_read::evaluation_view::evaluation_view(self));
         let descriptor = fsl_package_read::ProtocolSlotDescriptor::new(
             slot.node.clone(),
             slot.member.clone(),
@@ -4313,7 +4277,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
         let selected = view
             .select_protocol_slot(&descriptor)
             .map_err(protocol_slot::resolve::selection_failure)?;
-        self.evaluate_selected_protocol_slot(&view, &selected, supply, meter)
+        self.evaluate_selected_protocol_slot(&view, &selected, supply, ctx)
     }
 
     fn evaluate_selected_protocol_slot(
@@ -4321,7 +4285,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
         view: &fsl_package_read::evaluation_view::AdmittedEvaluationView<'_>,
         selected: &fsl_package_read::evaluation_view::SelectedProtocolTerm<'_, '_>,
         supply: &ProtocolSupply<'_>,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<ProtocolSlotEvaluation, CallFailure> {
         if !view.is_for_package(self) || !view.is_same_view(selected.root().view()) {
             return Err(protocol_slot::resolve::refused(
@@ -4343,7 +4307,6 @@ impl CheckedPackageEvaluation for CheckedPackage {
             mut frame,
             reference_origins,
             unavailable,
-            binder_slots,
         } = slot_supply::admit_slot_supply(
             &slot_supply::CheckedHost {
                 package: self,
@@ -4369,8 +4332,11 @@ impl CheckedPackageEvaluation for CheckedPackage {
                     self.checked(),
                     Some(self.clock_declaration_table()),
                     current,
-                    PreObservation { pre_objects: None, reads: Some(&no_reads) },
-                    meter,
+                    PreObservation {
+                        pre_objects: None,
+                        reads: Some(&no_reads),
+                    },
+                    ctx,
                     self.checked().dispatch_tables(),
                 )
                 .with_reference_origins(reference_origins)
@@ -4378,53 +4344,46 @@ impl CheckedPackageEvaluation for CheckedPackage {
         }
         // FR-390-AC-16: a reader-backed view evaluates every slot root, of
         // whatever kind, through its admitted projection on the one machine.
-        // The call owns the meter's interval capture while it runs: a caller
-        // interval open before the call is drained, and capture returns to
-        // the state the caller left it in.
-        let caller_capture = meter.take_charge_accounting().is_some();
-        meter.enable_charge_accounting();
-        let run: Result<_, CallFailure> = match selected.reader_slot() {
-            None => {
-                let body = selected.checked_body();
-                frame.resize(body.frame_slots(frame.len()), None);
-                machine!()
-                    .run_protocol_frame(body.root(), frame, unavailable, binder_slots)
-                    .map_err(CallFailure::Fault)
-            }
-            Some(fsl_package_read::reader_protocol_projection::ReaderSlot::Projected(projection)) => {
-                if selected
-                    .sources()
-                    .iter()
-                    .any(|source| projection.local_slot(source.binder()) != Some(source.index()))
-                {
-                    Err(CallFailure::Fault(InternalFault::new(
-                        "FR-390",
-                        "reader-slot-binder-is-the-selected-frame-slot",
-                    )))
-                } else {
-                    frame.resize(projection.frame_slots().max(frame.len()), None);
-                    let root = evaluate::reader_source::ReaderNode::root(projection);
+        let run: Result<_, CallFailure> =
+            match selected.reader_slot() {
+                None => {
+                    let body = selected.checked_body();
+                    frame.resize(body.frame_slots(frame.len()), None);
                     machine!()
-                        .run_protocol_frame(root, frame, unavailable, binder_slots)
+                        .run_protocol_frame(body.root(), frame, unavailable)
                         .map_err(CallFailure::Fault)
                 }
-            }
-            Some(fsl_package_read::reader_protocol_projection::ReaderSlot::Unsupported(unsupported)) => {
-                Err(unsupported_projection(unsupported))
-            }
-            Some(fsl_package_read::reader_protocol_projection::ReaderSlot::Fault(fault)) => Err(CallFailure::Fault(fault.clone())),
-        };
-        if !caller_capture {
-            meter.disable_charge_accounting();
-        }
-        let (result, charges) = run?;
-        match result {
-            Ok(evaluation) => Ok(ProtocolSlotEvaluation::Evaluated(evaluation, charges)),
+                Some(fsl_package_read::reader_protocol_projection::ReaderSlot::Projected(
+                    projection,
+                )) => {
+                    if selected.sources().iter().any(|source| {
+                        projection.local_slot(source.binder()) != Some(source.index())
+                    }) {
+                        Err(CallFailure::Fault(InternalFault::new(
+                            "FR-390",
+                            "reader-slot-binder-is-the-selected-frame-slot",
+                        )))
+                    } else {
+                        frame.resize(projection.frame_slots().max(frame.len()), None);
+                        let root = evaluate::reader_source::ReaderNode::root(projection);
+                        machine!()
+                            .run_protocol_frame(root, frame, unavailable)
+                            .map_err(CallFailure::Fault)
+                    }
+                }
+                Some(fsl_package_read::reader_protocol_projection::ReaderSlot::Unsupported(
+                    unsupported,
+                )) => Err(unsupported_projection(unsupported)),
+                Some(fsl_package_read::reader_protocol_projection::ReaderSlot::Fault(fault)) => {
+                    Err(CallFailure::Fault(fault.clone()))
+                }
+            };
+        match run? {
+            Ok(evaluation) => Ok(ProtocolSlotEvaluation::Evaluated(evaluation)),
             Err((binder, cause, location, _)) => Ok(ProtocolSlotEvaluation::Unavailable {
                 binder,
                 cause,
                 location,
-                charges,
             }),
         }
     }
@@ -4435,7 +4394,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
         over: Value,
         captures: &[Value],
         objects: &ObjectEnvironment,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, CallFailure> {
         let (clause, condition, slots) = source_condition(self.checked(), atom)?;
         Machine::new(
@@ -4443,7 +4402,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
             self.checked(),
             Some(self.clock_declaration_table()),
             objects,
-            meter,
+            ctx,
             self.checked().dispatch_tables(),
         )
         .run(condition, slots, holds_bindings(clause, over, captures))
@@ -4459,7 +4418,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
         captures: &[Value],
         objects: &ObjectEnvironment,
         reference_bindings: &crate::simulation::model::ReferenceBindings,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, CallFailure> {
         let (clause, condition, slots) = source_condition(self.checked(), atom)?;
         let reads = std::collections::BTreeMap::new();
@@ -4468,8 +4427,11 @@ impl CheckedPackageEvaluation for CheckedPackage {
             self.checked(),
             Some(self.clock_declaration_table()),
             objects,
-            PreObservation { pre_objects: None, reads: Some(&reads) },
-            meter,
+            PreObservation {
+                pre_objects: None,
+                reads: Some(&reads),
+            },
+            ctx,
             self.checked().dispatch_tables(),
         )
         .with_reference_bindings(reference_bindings);
@@ -4496,7 +4458,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
         binders: HoldsBinders<'_>,
         objects: &ObjectEnvironment,
         observation: ObservationIdentity,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<ClauseEvaluation, CallFailure> {
         let HoldsBinders { over, captures } = binders;
         let (clause, condition, slots) = source_condition(self.checked(), atom)?;
@@ -4512,7 +4474,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
             self.checked(),
             Some(self.clock_declaration_table()),
             objects,
-            meter,
+            ctx,
             self.checked().dispatch_tables(),
         )
         .with_trail(trail)
@@ -4538,7 +4500,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
         clause: &NodeKey,
         over: Value,
         objects: &ObjectEnvironment,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, CallFailure> {
         let (guard, slots) = source_clause(self.checked(), clause)?
             .guard()
@@ -4550,7 +4512,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
             self.checked(),
             Some(self.clock_declaration_table()),
             objects,
-            meter,
+            ctx,
             self.checked().dispatch_tables(),
         )
         .run(guard.root(), slots, vec![over.clone(), over])
@@ -4564,7 +4526,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
         absent_population: Option<&PopulationKey>,
         objects: &ObjectEnvironment,
         reference_bindings: &crate::simulation::model::ReferenceBindings,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, CallFailure> {
         let (guard, slots) = source_clause(self.checked(), clause)?
             .guard()
@@ -4577,8 +4539,11 @@ impl CheckedPackageEvaluation for CheckedPackage {
             self.checked(),
             Some(self.clock_declaration_table()),
             objects,
-            PreObservation { pre_objects: None, reads: Some(&reads) },
-            meter,
+            PreObservation {
+                pre_objects: None,
+                reads: Some(&reads),
+            },
+            ctx,
             self.checked().dispatch_tables(),
         )
         .with_reference_bindings(reference_bindings);
@@ -4607,11 +4572,11 @@ impl CheckedPackageEvaluation for CheckedPackage {
         over: Value,
         captures: &[Value],
         objects: &ObjectEnvironment,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
         _native_budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<Evaluation, TemporalUseFailure> {
-        evaluate_holds_at_claim(self, atom, over, captures, objects, meter, claim)
+        evaluate_holds_at_claim(self, atom, over, captures, objects, ctx, claim)
             .map_err(TemporalUseFailure::Call)
     }
 
@@ -4625,7 +4590,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
         captures: &[Value],
         objects: &ObjectEnvironment,
         reference_bindings: &crate::simulation::model::ReferenceBindings,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
         _native_budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<Evaluation, TemporalUseFailure> {
@@ -4637,7 +4602,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
             captures,
             objects,
             reference_bindings,
-            meter,
+            ctx,
             claim,
         )
         .map_err(TemporalUseFailure::Call)
@@ -4651,11 +4616,11 @@ impl CheckedPackageEvaluation for CheckedPackage {
         binders: HoldsBinders<'_>,
         objects: &ObjectEnvironment,
         observation: ObservationIdentity,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
         _native_budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<ClauseEvaluation, TemporalUseFailure> {
-        evaluate_holds_traced_at_claim(self, atom, binders, objects, observation, meter, claim)
+        evaluate_holds_traced_at_claim(self, atom, binders, objects, observation, ctx, claim)
             .map_err(TemporalUseFailure::Call)
     }
 
@@ -4666,11 +4631,11 @@ impl CheckedPackageEvaluation for CheckedPackage {
         clause: &NodeKey,
         over: Value,
         objects: &ObjectEnvironment,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
         _native_budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<Evaluation, TemporalUseFailure> {
-        evaluate_guard_at_claim(self, clause, over, objects, meter, claim)
+        evaluate_guard_at_claim(self, clause, over, objects, ctx, claim)
             .map_err(TemporalUseFailure::Call)
     }
 
@@ -4683,7 +4648,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
         absent_population: Option<&PopulationKey>,
         objects: &ObjectEnvironment,
         reference_bindings: &crate::simulation::model::ReferenceBindings,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
         _native_budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<Evaluation, TemporalUseFailure> {
@@ -4694,7 +4659,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
             absent_population,
             objects,
             reference_bindings,
-            meter,
+            ctx,
             claim,
         )
         .map_err(TemporalUseFailure::Call)
@@ -4706,9 +4671,9 @@ impl CheckedPackageEvaluation for CheckedPackage {
         atom: filament_checked::model::temporal::FormulaNodeId,
         slots: Vec<crate::hyper::HyperSlot>,
         components: &[&ObjectEnvironment],
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, CallFailure> {
-        evaluate_hyper_holds_inner(self, clause, atom, slots, components, None, meter)
+        evaluate_hyper_holds_inner(self, clause, atom, slots, components, None, ctx)
     }
 
     fn evaluate_step_predicate(
@@ -4717,7 +4682,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
         part: crate::hyper::MatchPart,
         conjunct: usize,
         labels: &[crate::hyper::StepLabel<'_>],
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, CallFailure> {
         use crate::hyper::MatchPart;
         let fault = |invariant| CallFailure::Fault(InternalFault::new("S6a", invariant));
@@ -4774,7 +4739,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
             self.checked(),
             Some(self.clock_declaration_table()),
             &objects,
-            meter,
+            ctx,
             self.checked().dispatch_tables(),
         )
         .run(condition.root(), count, values)
@@ -4787,18 +4752,10 @@ impl CheckedPackageEvaluation for CheckedPackage {
         &self,
         clause: &QualifiedName,
         observations: &fsl_semantics::model::observation::AdmittedObservations,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
         limits: Option<ConsequentObservationLimits>,
     ) -> Result<ClauseEvaluation, CallFailure> {
-        evaluate_source_clause_with_observation_using_allocation(
-            self,
-            clause,
-            observations,
-            None,
-            meter,
-            limits,
-            &mut fsl_foundation::native_allocation::NoQuotaReservation,
-        )
+        evaluate_source_clause_with_observation(self, clause, observations, None, ctx, limits)
     }
 
     fn evaluate_clause_set(
@@ -4807,39 +4764,39 @@ impl CheckedPackageEvaluation for CheckedPackage {
             QualifiedName,
             &fsl_semantics::model::observation::AdmittedObservations,
         )],
-        limits: filament_exact::ScalarLimits,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<ClauseSetEvaluation, CallFailure> {
-        clause_set::evaluate(self, clauses, limits, self.checked().scope().types())
+        clause_set::evaluate_clause_set(self, clauses, self.checked().scope().types(), ctx)
     }
 
     #[implements("FR-366-AC-4", "FSpec-FR-331-AC-87")]
     fn evaluate_value_invariants(
         &self,
         observations: &fsl_semantics::model::observation::AdmittedObservations,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
         owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<ValueInvariantEvaluation, ValueInvariantEvaluationFailure> {
-        value_invariants::evaluate(self, observations, meter, owner)
+        value_invariants::evaluate(self, observations, ctx, owner)
     }
 
     #[implements("FSpec-FR-331-AC-87")]
     fn evaluate_current_value_invariants(
         &self,
         current: &fsl_semantics::model::observation::Observation,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
         owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<ValueInvariantEvaluation, ValueInvariantEvaluationFailure> {
-        value_invariants::evaluate_current(self, current, meter, owner)
+        value_invariants::evaluate_current(self, current, ctx, owner)
     }
 
     #[implements("FSpec-FR-331-AC-87")]
     fn evaluate_value_invariant_selection(
         &self,
         observations: &fsl_semantics::model::observation::ValueInvariantObservations,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
         owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<ValueInvariantEvaluation, ValueInvariantEvaluationFailure> {
-        value_invariants::evaluate_selection(self, observations, meter, owner)
+        value_invariants::evaluate_selection(self, observations, ctx, owner)
     }
 
     fn check_separation(
@@ -4847,7 +4804,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
         clause: &QualifiedName,
         observations: &fsl_semantics::model::observation::AdmittedObservations,
         claim: WitnessClaim<'_>,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Separation, CallFailure> {
         let setup = ClauseSetup::of(self, clause, observations)?;
         let graph = self.checked();
@@ -4869,8 +4826,11 @@ impl CheckedPackageEvaluation for CheckedPackage {
             graph,
             Some(self.clock_declaration_table()),
             setup.current,
-            PreObservation { pre_objects: setup.pre, reads: Some(&reads) },
-            meter,
+            PreObservation {
+                pre_objects: setup.pre,
+                reads: Some(&reads),
+            },
+            ctx,
             graph.dispatch_tables(),
         )
         .with_trail(setup.trail)
@@ -4891,17 +4851,17 @@ impl CheckedPackageEvaluation for CheckedPackage {
         observations: &fsl_semantics::model::observation::AdmittedObservations,
         field: &str,
         written: &filament_checked::model::timed::CheckedClockWritten,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Option<collection_write::WrittenCollection>, CallFailure> {
         let setup = ClauseSetup::of(self, clause, observations)?;
-        collection_write::evaluate(self, &setup, field, written, meter)
+        collection_write::evaluate(self, &setup, field, written, ctx)
     }
 
     fn evaluate_frame(
         &self,
         frame: NodeKey,
         invocation: &fsl_semantics::model::observation::AdmittedInvocation<'_>,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<FrameEvaluation, CallFailure> {
         if invocation.frame != frame {
             return Err(InputRefusal::ObservationsMismatch.into());
@@ -4911,7 +4871,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
             S6aFamilyKind::ProtocolClause,
             &frame,
             EvaluationTarget::ProtocolClause(&mut env),
-            meter,
+            ctx,
         )
         .map_err(CallFailure::Fault)?;
         Ok(FrameEvaluation {
@@ -4923,7 +4883,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
 
 /// FR-120 "Directly solved assignments", FR-851: the targets of the
 /// postcondition `clause` of `package` over `observations`, each `e`
-/// evaluated with a meter from `meter`.
+/// evaluated under `ctx`.
 ///
 /// # Errors
 ///
@@ -4934,7 +4894,7 @@ pub(crate) fn source_post_targets(
     package: &CheckedPackage,
     clause: &QualifiedName,
     observations: &fsl_semantics::model::observation::AdmittedObservations,
-    meter: &mut MeterFactory<'_>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<post_targets::PostTargets, CallFailure> {
     let setup = ClauseSetup::of(package, clause, observations)?;
     let graph = package.checked();
@@ -4950,25 +4910,22 @@ pub(crate) fn source_post_targets(
         evaluator_body.root(),
         setup.declaration.binds_result(),
         |node| {
-            let mut outcome = None;
-            meter(&mut |meter: &mut Meter| {
-                outcome = Some(
-                    Machine::with_pre(
-                        graph.scope(),
-                        graph,
-                        Some(package.clock_declaration_table()),
-                        setup.current,
-                        PreObservation { pre_objects: setup.pre, reads: Some(&reads) },
-                        meter,
-                        graph.dispatch_tables(),
-                    )
-                    .with_reference_origins(setup.reference_origins.clone())
-                    .run_frame(node, frame.clone())
-                    .map(|evaluation| evaluation.outcome)
-                    .map_err(CallFailure::Fault),
-                );
-            });
-            outcome.expect("the meter lease runs its evaluation")
+            Machine::with_pre(
+                graph.scope(),
+                graph,
+                Some(package.clock_declaration_table()),
+                setup.current,
+                PreObservation {
+                    pre_objects: setup.pre,
+                    reads: Some(&reads),
+                },
+                &mut *ctx,
+                graph.dispatch_tables(),
+            )
+            .with_reference_origins(setup.reference_origins.clone())
+            .run_frame(node, frame.clone())
+            .map(|evaluation| evaluation.outcome)
+            .map_err(CallFailure::Fault)
         },
     )
 }

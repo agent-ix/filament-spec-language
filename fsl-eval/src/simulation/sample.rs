@@ -10,6 +10,7 @@ use filament_semantic_value::declaration::TypeEnvironment;
 use filament_semantic_value::selection::DefinitionRef;
 use ix_trace_rs::implements;
 
+use crate::context::EvalContext;
 use crate::simulation::choice::{choose, ChoicePoint, Weights};
 use crate::simulation::expansion::{ExpansionStop, StateFindings};
 use crate::simulation::explore::TransitionSystem;
@@ -253,10 +254,11 @@ fn sample<S: TransitionSystem, E: SampleExpansionSource<S::TransitionId, S::Stat
     system: &S,
     plan: SamplePlan,
     mut end: impl FnMut(&S::State, &StateKey) -> bool,
-    mut expansion: impl FnMut(&S::State, &StateKey) -> Result<E, EncodingRefusal>,
+    mut expansion: impl FnMut(&S::State, &StateKey, &mut EvalContext<'_>) -> Result<E, EncodingRefusal>,
     mut observer: impl FnMut(
         &SampleObservation<'_, S::State, S::TransitionId, S::Finding>,
     ) -> ObserverDecision,
+    ctx: &mut EvalContext<'_>,
 ) -> SampleResult<S::TransitionId, S::Finding> {
     let SamplePlan {
         sampler,
@@ -266,7 +268,7 @@ fn sample<S: TransitionSystem, E: SampleExpansionSource<S::TransitionId, S::Stat
         identity,
         initial: selection,
     } = plan;
-    let mut initial = sorted_initial(system, identity)?;
+    let mut initial = sorted_initial(system, identity, ctx)?;
     if initial.is_empty() {
         return Ok(None);
     }
@@ -287,7 +289,7 @@ fn sample<S: TransitionSystem, E: SampleExpansionSource<S::TransitionId, S::Stat
         if end(&current, &current_key) {
             break SampleOutcome::Completed(StopReason::Reached);
         }
-        let expanded = expansion(&current, &current_key)?;
+        let expanded = expansion(&current, &current_key, ctx)?;
         let successors = match expanded.view() {
             Expanded::Successors {
                 successors,
@@ -313,7 +315,7 @@ fn sample<S: TransitionSystem, E: SampleExpansionSource<S::TransitionId, S::Stat
                 if stop.allocation_requested.is_some() {
                     return Err(NotSimulated::native_construction(*stop));
                 }
-                let state_findings = system.findings_at_stop(&current);
+                let state_findings = system.findings_at_stop(&current, ctx);
                 if let Ok(state_findings) = fsl_foundation::NonEmptyVec::try_from_vec(state_findings)
                 {
                     findings.push(StateFindings {
@@ -442,6 +444,7 @@ pub fn sample_request<S: TransitionSystem, R: Root>(
     trace: u64,
     max_steps: usize,
     identity: IdentityLimits,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Trace<S::TransitionId, S::Finding>, NotSimulated> {
     sample_request_until(
         system,
@@ -456,6 +459,7 @@ pub fn sample_request<S: TransitionSystem, R: Root>(
             identity,
         },
         |_| false,
+        ctx,
     )
 }
 
@@ -493,13 +497,15 @@ pub fn sample_request_until<S: TransitionSystem, R: Root>(
     system: &S,
     request: SampleRequest<'_, R>,
     mut end: impl FnMut(&S::State) -> bool,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Trace<S::TransitionId, S::Finding>, NotSimulated> {
     let identity = request.identity;
     sample_request_using(
         system,
         request,
         |state, _| end(state),
-        |state, _| expand(system, state, identity),
+        |state, _, ctx| expand(system, state, identity, ctx),
+        ctx,
     )
 }
 
@@ -520,13 +526,15 @@ pub fn sample_request_observed<S: TransitionSystem, R: Root>(
     observer: impl FnMut(
         &SampleObservation<'_, S::State, S::TransitionId, S::Finding>,
     ) -> ObserverDecision,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ObservedSample<S::TransitionId, S::Finding>, NotSimulated> {
     let identity = request.identity;
     sample_request_observed_using(
         system,
         request,
-        |state, _| expand(system, state, identity),
+        |state, _, ctx| expand(system, state, identity, ctx),
         observer,
+        ctx,
     )
 }
 
@@ -540,11 +548,17 @@ pub(crate) fn sample_request_using<
     system: &S,
     request: SampleRequest<'_, R>,
     end: impl FnMut(&S::State, &StateKey) -> bool,
-    expansion: impl FnMut(&S::State, &StateKey) -> Result<E, EncodingRefusal>,
+    expansion: impl FnMut(&S::State, &StateKey, &mut EvalContext<'_>) -> Result<E, EncodingRefusal>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Trace<S::TransitionId, S::Finding>, NotSimulated> {
-    sample_request_using_observed(system, request, end, expansion, |_| {
-        ObserverDecision::Continue
-    })
+    sample_request_using_observed(
+        system,
+        request,
+        end,
+        expansion,
+        |_| ObserverDecision::Continue,
+        ctx,
+    )
 }
 
 /// [`sample_request_using`] with an `observer` that only watches: it is
@@ -558,10 +572,11 @@ pub(crate) fn sample_request_using_observed<
     system: &S,
     request: SampleRequest<'_, R>,
     end: impl FnMut(&S::State, &StateKey) -> bool,
-    expansion: impl FnMut(&S::State, &StateKey) -> Result<E, EncodingRefusal>,
+    expansion: impl FnMut(&S::State, &StateKey, &mut EvalContext<'_>) -> Result<E, EncodingRefusal>,
     observer: impl FnMut(
         &SampleObservation<'_, S::State, S::TransitionId, S::Finding>,
     ) -> ObserverDecision,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Trace<S::TransitionId, S::Finding>, NotSimulated> {
     sample_request_using_initial(
         system,
@@ -570,6 +585,7 @@ pub(crate) fn sample_request_using_observed<
         end,
         expansion,
         observer,
+        ctx,
     )
 }
 
@@ -579,6 +595,7 @@ pub(crate) fn sample_request_using_observed<
 pub(crate) fn sample_request_from_initial_domain<S: TransitionSystem, R: Root>(
     system: &S,
     request: SampleRequest<'_, R>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Trace<S::TransitionId, S::Finding>, NotSimulated> {
     let identity = request.identity;
     sample_request_using_initial(
@@ -586,8 +603,9 @@ pub(crate) fn sample_request_from_initial_domain<S: TransitionSystem, R: Root>(
         request,
         InitialSelection::Uniform,
         |_, _| false,
-        |state, _| expand(system, state, identity),
+        |state, _, ctx| expand(system, state, identity, ctx),
         |_| ObserverDecision::Continue,
+        ctx,
     )
 }
 
@@ -601,10 +619,11 @@ fn sample_request_using_initial<
     request: SampleRequest<'_, R>,
     initial: InitialSelection,
     end: impl FnMut(&S::State, &StateKey) -> bool,
-    expansion: impl FnMut(&S::State, &StateKey) -> Result<E, EncodingRefusal>,
+    expansion: impl FnMut(&S::State, &StateKey, &mut EvalContext<'_>) -> Result<E, EncodingRefusal>,
     observer: impl FnMut(
         &SampleObservation<'_, S::State, S::TransitionId, S::Finding>,
     ) -> ObserverDecision,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Trace<S::TransitionId, S::Finding>, NotSimulated> {
     if !is_pinned_sampler(request.sampler) {
         return Err(NotSimulated::GeneratorMismatch {
@@ -625,6 +644,7 @@ fn sample_request_using_initial<
         end,
         expansion,
         observer,
+        ctx,
     )?
     .ok_or(NotSimulated::EmptyInitial)?;
     match sampled {
@@ -646,10 +666,11 @@ pub(crate) fn sample_request_observed_using<
 >(
     system: &S,
     request: SampleRequest<'_, R>,
-    expansion: impl FnMut(&S::State, &StateKey) -> Result<E, EncodingRefusal>,
+    expansion: impl FnMut(&S::State, &StateKey, &mut EvalContext<'_>) -> Result<E, EncodingRefusal>,
     observer: impl FnMut(
         &SampleObservation<'_, S::State, S::TransitionId, S::Finding>,
     ) -> ObserverDecision,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ObservedSample<S::TransitionId, S::Finding>, NotSimulated> {
     if !is_pinned_sampler(request.sampler) {
         return Err(NotSimulated::GeneratorMismatch {
@@ -670,6 +691,7 @@ pub(crate) fn sample_request_observed_using<
         |_, _| false,
         expansion,
         observer,
+        ctx,
     )?
     .ok_or(NotSimulated::EmptyInitial)
 }
@@ -680,6 +702,7 @@ mod tests {
 
     use super::*;
     use crate::simulation::choice::DrawPreimage;
+    use crate::simulation::explore::{InitialStream, Plain};
     use crate::simulation::key::plain_digest;
 
     /// SHA-256 of `bytes`, by `sha2` directly: a path independent of
@@ -884,8 +907,8 @@ mod tests {
             type Finding = String;
             type InitialError = std::convert::Infallible;
 
-            fn initial_iter(&self) -> impl Iterator<Item = Result<String, Self::InitialError>> {
-                std::iter::once(Ok("root".into()))
+            fn initial_iter(&self) -> impl InitialStream<String, Self::InitialError> {
+                Plain(std::iter::once(Ok("root".into())))
             }
             fn key(&self, state: &String) -> String {
                 state.clone()
@@ -893,6 +916,7 @@ mod tests {
             fn successors(
                 &self,
                 _: &String,
+                _: &mut EvalContext<'_>,
             ) -> Result<
                 crate::simulation::Expansion<String, String, String>,
                 crate::simulation::ExpansionStop,
@@ -906,6 +930,8 @@ mod tests {
             }
         }
         let mut distinguishes_step = false;
+        let bounds = crate::simulation::test_route::bounds();
+        let mut ctx = crate::simulation::test_route::root(&bounds);
         for seed in 7..10 {
             for trace in 0..3 {
                 let expected = indices(seed, trace, 5, 4);
@@ -924,8 +950,9 @@ mod tests {
                             initial: selection,
                         },
                         |_, _| false,
-                        |state, _| expand(&Branches, state, IdentityLimits::default()),
+                        |state, _, ctx| expand(&Branches, state, IdentityLimits::default(), ctx),
                         |_| ObserverDecision::Continue,
+                        &mut ctx,
                     )
                     .unwrap()
                     .unwrap();

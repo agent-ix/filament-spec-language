@@ -7,15 +7,20 @@
 //! Both backends call these functions, so a record is built, a field read and
 //! a refused construction faulted by one body of code; each backend only
 //! decides where the operand values come from and wraps the fault
-//! identifier in its own fault type.
+//! identifier in its own fault type. A kernel stop (cancellation, a value
+//! limit or a storage bound) is never a fault: it is carried as it is in
+//! [`CompositeHalt::Stop`].
 
 use filament_checked::node::{RecordField, RecordSlot};
 use filament_exact::{
-    CompositeValue, FieldValue, NodeKey, OptionValue, Value, ValueArc, ValueType,
+    CompositeValue, FieldValue, NodeKey, OptionValue, Stop, Value, ValueArc, ValueType,
 };
 use filament_semantic_value::declaration::{
-    CompositeShape, ConstructionCause, ConstructionRefusal, EnvironmentFailure, TypeEnvironment,
+    CompositeShape, ConstructionError, ConstructionRefusal, EnvironmentError, TypeEnvironment,
 };
+
+use crate::context::EvalContext;
+use crate::value::stop::into_stop;
 
 /// Which composite constructor refused.
 #[derive(Clone, Copy, Debug)]
@@ -26,34 +31,29 @@ pub enum ConstructionSite {
     Record,
 }
 
-/// The fault identifier of a refused tuple or record construction: a storage
-/// failure of the admission worklist has its own identifier and is never read
-/// as a rejected construction.
-#[must_use]
-pub fn construction_fault_identifier(
-    site: ConstructionSite,
-    refusal: &ConstructionRefusal,
-) -> &'static str {
-    use ConstructionCause::{StorageCapacity, StorageDenied};
-    match (site, &refusal.cause) {
-        (ConstructionSite::Tuple, StorageDenied(_)) => {
-            "tuple-construction-admission-allocation-denied"
-        }
-        (ConstructionSite::Tuple, StorageCapacity(_)) => {
-            "tuple-construction-admission-capacity-overflow"
-        }
-        (ConstructionSite::Record, StorageDenied(_)) => {
-            "record-construction-admission-allocation-denied"
-        }
-        (ConstructionSite::Record, StorageCapacity(_)) => {
-            "record-construction-admission-capacity-overflow"
-        }
-        (ConstructionSite::Tuple, _) => "tuple-construction-rejected",
-        (ConstructionSite::Record, _) => "record-construction-rejected",
+/// Why a composite value is not constructed or a field not read: the kernel
+/// stopped, or an invariant broke.
+#[derive(Debug)]
+pub enum CompositeHalt {
+    /// The kernel's own stop, unchanged.
+    Stop(Stop),
+    /// A broken invariant, by identifier.
+    Fault(CompositeFault),
+}
+
+impl From<Stop> for CompositeHalt {
+    fn from(stop: Stop) -> Self {
+        Self::Stop(stop)
     }
 }
 
-/// Why a composite value is not constructed or a field not read.
+impl From<CompositeFault> for CompositeHalt {
+    fn from(fault: CompositeFault) -> Self {
+        Self::Fault(fault)
+    }
+}
+
+/// The fault of a composite operation that broke an invariant.
 #[derive(Debug, thiserror::Error)]
 #[error("{}", self.invariant())]
 pub struct CompositeFault(CompositeFaultKind);
@@ -77,10 +77,6 @@ enum CompositeFaultKind {
     FieldSlotUnresolved,
     /// `field-option-payload-rejected`.
     FieldOptionPayloadRejected,
-    /// `field-option-payload-admission-allocation-denied`.
-    FieldOptionPayloadAdmissionAllocationDenied,
-    /// `field-option-payload-admission-capacity-overflow`.
-    FieldOptionPayloadAdmissionCapacityOverflow,
     /// `field-option-payload-admission-contract-broken`.
     FieldOptionPayloadAdmissionContractBroken,
     /// `field-projection-shape-invalid`.
@@ -88,13 +84,6 @@ enum CompositeFaultKind {
 }
 
 impl CompositeFault {
-    fn construction(site: ConstructionSite, refusal: ConstructionRefusal) -> Self {
-        Self(CompositeFaultKind::Construction {
-            site,
-            refusal: Box::new(refusal),
-        })
-    }
-
     fn new(kind: CompositeFaultKind) -> Self {
         Self(kind)
     }
@@ -103,9 +92,14 @@ impl CompositeFault {
     #[must_use]
     pub fn invariant(&self) -> &'static str {
         match self {
-            Self(CompositeFaultKind::Construction { site, refusal }) => {
-                construction_fault_identifier(*site, refusal)
-            }
+            Self(CompositeFaultKind::Construction {
+                site: ConstructionSite::Tuple,
+                ..
+            }) => "tuple-construction-rejected",
+            Self(CompositeFaultKind::Construction {
+                site: ConstructionSite::Record,
+                ..
+            }) => "record-construction-rejected",
             Self(CompositeFaultKind::RecordDeclarationUnresolved) => {
                 "record-declaration-unresolved"
             }
@@ -115,12 +109,6 @@ impl CompositeFault {
             }
             Self(CompositeFaultKind::FieldSlotUnresolved) => "field-slot-unresolved",
             Self(CompositeFaultKind::FieldOptionPayloadRejected) => "field-option-payload-rejected",
-            Self(CompositeFaultKind::FieldOptionPayloadAdmissionAllocationDenied) => {
-                "field-option-payload-admission-allocation-denied"
-            }
-            Self(CompositeFaultKind::FieldOptionPayloadAdmissionCapacityOverflow) => {
-                "field-option-payload-admission-capacity-overflow"
-            }
             Self(CompositeFaultKind::FieldOptionPayloadAdmissionContractBroken) => {
                 "field-option-payload-admission-contract-broken"
             }
@@ -137,19 +125,34 @@ impl From<CompositeFault> for &'static str {
     }
 }
 
+/// A construction that did not produce a value: its refusal is a fault of the
+/// construction site, its stop is the kernel's.
+fn construction_halt(site: ConstructionSite, error: ConstructionError) -> CompositeHalt {
+    match error {
+        ConstructionError::Refused(refusal) => {
+            CompositeHalt::Fault(CompositeFault::new(CompositeFaultKind::Construction {
+                site,
+                refusal: Box::new(refusal),
+            }))
+        }
+        ConstructionError::Stopped(stop) => CompositeHalt::Stop(stop),
+    }
+}
+
 /// The tuple of `declaration` over `arguments`, or the fault identifier of
 /// its refused construction. The caller retains the result.
 ///
 /// # Errors
-/// The fault identifier of a refused construction.
+/// The kernel's stop, or the fault identifier of a refused construction.
 pub fn construct_tuple(
     types: &TypeEnvironment,
     declaration: &NodeKey,
     arguments: Vec<Value>,
-) -> Result<Value, CompositeFault> {
+    ctx: &EvalContext<'_>,
+) -> Result<Value, CompositeHalt> {
     types
-        .tuple(declaration.clone(), arguments)
-        .map_err(|refusal| CompositeFault::construction(ConstructionSite::Tuple, refusal))
+        .tuple(declaration.clone(), arguments, ctx.bounds(), ctx.builder())
+        .map_err(|error| construction_halt(ConstructionSite::Tuple, error))
 }
 
 /// The number of `slots` that hold an operand value.
@@ -166,22 +169,21 @@ pub fn present_slots<C>(slots: &[RecordSlot<C>]) -> usize {
 /// construction. The caller retains the result.
 ///
 /// # Errors
-/// The fault identifier of an unresolved declaration, a missing value or a
-/// refused construction.
+/// The kernel's stop, or the fault identifier of an unresolved declaration, a
+/// missing value or a refused construction.
 pub fn construct_record<C>(
     types: &TypeEnvironment,
     declaration: &NodeKey,
     slots: &[RecordSlot<C>],
     values: Vec<Value>,
-) -> Result<Value, CompositeFault> {
+    ctx: &EvalContext<'_>,
+) -> Result<Value, CompositeHalt> {
     let mut values = values.into_iter();
     let Some(CompositeShape::Record(declared)) = types
-        .composite(declaration.clone())
+        .composite(declaration, ctx.bounds(), ctx.builder())?
         .map(|declaration| declaration.shape())
     else {
-        return Err(CompositeFault::new(
-            CompositeFaultKind::RecordDeclarationUnresolved,
-        ));
+        return Err(CompositeFault::new(CompositeFaultKind::RecordDeclarationUnresolved).into());
     };
     let mut fields = Vec::with_capacity(slots.len());
     for (slot, field) in slots.iter().zip(declared) {
@@ -195,8 +197,8 @@ pub fn construct_record<C>(
         fields.push((field.name(), value));
     }
     types
-        .record(declaration.clone(), fields)
-        .map_err(|refusal| CompositeFault::construction(ConstructionSite::Record, refusal))
+        .record(declaration.clone(), fields, ctx.bounds(), ctx.builder())
+        .map_err(|error| construction_halt(ConstructionSite::Record, error))
 }
 
 /// A field read: the record read, the slot position and the value the read
@@ -215,8 +217,8 @@ pub struct FieldRead {
 /// (the package's `record_slot`), and projected to `value_type`.
 ///
 /// # Errors
-/// The fault identifier of a value that is no record, an unresolved slot or
-/// a slot of the wrong shape.
+/// The kernel's stop, or the fault identifier of a value that is no record,
+/// an unresolved slot or a slot of the wrong shape.
 pub fn read_field(
     types: &TypeEnvironment,
     record: Value,
@@ -224,11 +226,10 @@ pub fn read_field(
     slot_of: impl FnOnce(NodeKey, &RecordField) -> Option<usize>,
     optional: bool,
     value_type: &ValueType,
-) -> Result<FieldRead, CompositeFault> {
+    ctx: &EvalContext<'_>,
+) -> Result<FieldRead, CompositeHalt> {
     let Value::Composite(composite) = record else {
-        return Err(CompositeFault::new(
-            CompositeFaultKind::FieldCompositeValueExpected,
-        ));
+        return Err(CompositeFault::new(CompositeFaultKind::FieldCompositeValueExpected).into());
     };
     let index = slot_of(composite.declaration().clone(), field)
         .ok_or(CompositeFault::new(CompositeFaultKind::FieldSlotUnresolved))?;
@@ -236,7 +237,7 @@ pub fn read_field(
         .slots()
         .get(index)
         .ok_or(CompositeFault::new(CompositeFaultKind::FieldSlotUnresolved))?;
-    let value = project(types, slot, optional, value_type, false)?;
+    let value = project(types, slot, optional, value_type, false, ctx)?;
     Ok(FieldRead {
         composite,
         index,
@@ -251,53 +252,65 @@ pub fn read_field(
 /// refuse. Every other slot is checked as before.
 ///
 /// # Errors
-/// The fault identifier of a slot of the wrong shape or a payload the
-/// environment cannot admit.
+/// The kernel's stop, or the fault identifier of a slot of the wrong shape or
+/// a payload the environment cannot admit.
 pub fn project(
     types: &TypeEnvironment,
     slot: &FieldValue,
     optional: bool,
     value_type: &ValueType,
     witnessed: bool,
-) -> Result<Value, CompositeFault> {
+    ctx: &EvalContext<'_>,
+) -> Result<Value, CompositeHalt> {
+    let (bounds, storage) = (ctx.bounds(), ctx.builder());
     match (slot, optional, value_type) {
-        (FieldValue::Present(value), false, _) => Ok(value.clone()),
-        (FieldValue::Present(value), true, ValueType::Option(payload)) if witnessed => Ok(
-            OptionValue::from_admitted((**payload).clone(), Some(value.clone())),
-        ),
+        (FieldValue::Present(value), false, _) => Ok(value.checked_copy(bounds, storage)?),
+        (FieldValue::Present(value), true, ValueType::Option(payload)) if witnessed => {
+            let payload_type = payload.checked_copy(bounds, storage)?;
+            let value = value.checked_copy(bounds, storage)?;
+            Ok(into_stop(OptionValue::construct_admitted(
+                payload_type,
+                Some(value),
+                bounds,
+                storage,
+            ))?)
+        }
         // FR-359 item 5: the payload is admitted by conformance under the
         // type environment, so a child of the payload's record keeps its own
-        // identity in the `Option`. `OptionValue::present` is exact.
+        // identity in the `Option`. A stop of the admission walk is the
+        // kernel's stop, and an undecided admission is never read as
+        // "rejected".
         (FieldValue::Present(value), true, ValueType::Option(payload)) => {
-            // The evaluator's stop channel is the kernel `Stop`, which has no
-            // storage variant, so an undecided admission is its own fault
-            // identifier and is never read as "rejected".
-            match types.admits(payload, value) {
-                Ok(true) => Ok(OptionValue::from_admitted(
-                    (**payload).clone(),
-                    Some(value.clone()),
-                )),
-                Ok(false) => Err(CompositeFault::new(
-                    CompositeFaultKind::FieldOptionPayloadRejected,
-                )),
-                Err(EnvironmentFailure::Allocation(_)) => Err(CompositeFault::new(
-                    CompositeFaultKind::FieldOptionPayloadAdmissionAllocationDenied,
-                )),
-                Err(EnvironmentFailure::Capacity(_)) => Err(CompositeFault::new(
-                    CompositeFaultKind::FieldOptionPayloadAdmissionCapacityOverflow,
-                )),
-                Err(EnvironmentFailure::Limit(_) | EnvironmentFailure::Refused(_)) => {
-                    Err(CompositeFault::new(
-                        CompositeFaultKind::FieldOptionPayloadAdmissionContractBroken,
-                    ))
+            match types.admits(payload, value, bounds, storage) {
+                Ok(true) => {
+                    let payload_type = payload.checked_copy(bounds, storage)?;
+                    let value = value.checked_copy(bounds, storage)?;
+                    Ok(into_stop(OptionValue::construct_admitted(
+                        payload_type,
+                        Some(value),
+                        bounds,
+                        storage,
+                    ))?)
                 }
+                Ok(false) => {
+                    Err(CompositeFault::new(CompositeFaultKind::FieldOptionPayloadRejected).into())
+                }
+                Err(EnvironmentError::Stopped(stop)) => Err(stop.into()),
+                Err(EnvironmentError::Failure(_)) => Err(CompositeFault::new(
+                    CompositeFaultKind::FieldOptionPayloadAdmissionContractBroken,
+                )
+                .into()),
             }
         }
         (FieldValue::Absent | FieldValue::Null, true, ValueType::Option(payload)) => {
-            Ok(OptionValue::none((**payload).clone()))
+            let payload_type = payload.checked_copy(bounds, storage)?;
+            Ok(into_stop(OptionValue::construct_admitted(
+                payload_type,
+                None,
+                bounds,
+                storage,
+            ))?)
         }
-        _ => Err(CompositeFault::new(
-            CompositeFaultKind::FieldProjectionShapeInvalid,
-        )),
+        _ => Err(CompositeFault::new(CompositeFaultKind::FieldProjectionShapeInvalid).into()),
     }
 }

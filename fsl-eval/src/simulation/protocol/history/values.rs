@@ -336,7 +336,11 @@ impl<'owner> NativeValues<'owner> {
         let owner = self.owner;
         let built = self
             .with_admission_using(origins, |admission| {
-                owner.with_invocation_meter(|meter| build(meter, session, admission))
+                build(
+                    &mut super::admission::diagnostic_context(owner),
+                    session,
+                    admission,
+                )
             })
             .map_err(ValueConstructionStop::Projection)?;
         let raw = match built {
@@ -573,7 +577,7 @@ impl ConstructionAdmission<'_, '_> {
         result.map_err(|original| {
             self.remember(original);
             // Unwind only. construct_value retrieves the original slot first.
-            ModelKeyError::Denied.into()
+            crate::simulation::protocol::history::admission::unwound().into()
         })
     }
 
@@ -585,34 +589,6 @@ impl ConstructionAdmission<'_, '_> {
             self.remember(ProjectionStop::Owned(original));
             filament_exact::ReservationDenied
         })
-    }
-}
-
-impl filament_exact::Reservation for ConstructionAdmission<'_, '_> {
-    fn reserve(&mut self, bytes: usize) -> Result<(), filament_exact::ReservationDenied> {
-        if self.stopped.is_some() {
-            return Err(filament_exact::ReservationDenied);
-        }
-        let bytes = match u64::try_from(bytes) {
-            Ok(bytes) => bytes,
-            Err(_) => {
-                self.remember(size_overflow());
-                return Err(filament_exact::ReservationDenied);
-            }
-        };
-        self.admitted(self.owner.retain(bytes))
-    }
-}
-
-impl filament_exact::IntegerDecimalBudget for ConstructionAdmission<'_, '_> {
-    fn work(&mut self, units: u64) -> Result<(), filament_exact::ReservationDenied> {
-        if self.stopped.is_some() {
-            return Err(filament_exact::ReservationDenied);
-        }
-        self.admitted(
-            self.owner
-                .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(units))),
-        )
     }
 }
 
@@ -695,7 +671,9 @@ impl fsl_foundation::budget::DiagnosticPreparationBudget for ConstructionAdmissi
         // same diagnostic cancellation owner at this real reservation edge.
         let permission = self
             .owner
-            .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::zero()))
+            .bounds()
+            .poll()
+            .map_err(fsl_foundation::budget::BudgetStop::from)
             .map_err(ProjectionStop::Owned);
         permission.map_err(|original| {
             self.remember(original);
@@ -809,7 +787,9 @@ impl fsl_semantics::model::footprint::FootprintBudget for ConstructionAdmission<
                 .and_then(|work| u64::try_from(work).ok())
                 .ok_or(fsl_foundation::diagnostic::DiagnosticFrameError::SizeOverflow)?;
             self.owner
-                .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(work)))
+                .bounds()
+                .poll()
+                .map_err(fsl_foundation::budget::BudgetStop::from)
                 .map_err(fsl_foundation::diagnostic::DiagnosticFrameError::Budget)
         })();
         match result {
@@ -841,7 +821,7 @@ impl<'retained, 'owner> ConstructionAdmission<'retained, 'owner> {
         ) -> Result<T, crate::simulation::model::ModelKeyExpansionError>,
     ) -> Result<T, crate::simulation::model::ModelKeyExpansionError> {
         if self.stopped.is_some() {
-            return Err(ModelKeyError::Denied.into());
+            return Err(crate::simulation::protocol::history::admission::unwound().into());
         }
         let original = std::mem::replace(&mut self.origins, OriginAdmission::ValueOnly);
         let OriginAdmission::Request(origins) = original else {
@@ -851,7 +831,7 @@ impl<'retained, 'owner> ConstructionAdmission<'retained, 'owner> {
                     "the-original-request-origin-ledger-is-required",
                 ),
             ));
-            return Err(ModelKeyError::Denied.into());
+            return Err(crate::simulation::protocol::history::admission::unwound().into());
         };
         let result = build(self, origins);
         self.origins = OriginAdmission::Request(origins);
@@ -865,7 +845,7 @@ impl crate::simulation::model::DiagnosticValueAdmission for ConstructionAdmissio
         original: &fsl_semantics::model::state::ModelState,
     ) -> Result<(), crate::simulation::model::ModelKeyExpansionError> {
         if self.stopped.is_some() {
-            return Err(ModelKeyError::Denied.into());
+            return Err(crate::simulation::protocol::history::admission::unwound().into());
         }
         let result = self.retained.retain_state_inputs(original);
         self.borrowed(result)
@@ -876,7 +856,7 @@ impl crate::simulation::model::DiagnosticValueAdmission for ConstructionAdmissio
         constructed: &fsl_semantics::model::state::ModelState,
     ) -> Result<(), crate::simulation::model::ModelKeyExpansionError> {
         if self.stopped.is_some() {
-            return Err(ModelKeyError::Denied.into());
+            return Err(crate::simulation::protocol::history::admission::unwound().into());
         }
         let result = self.retained.adopt_constructed_state(original, constructed);
         self.borrowed(result)
@@ -886,7 +866,7 @@ impl crate::simulation::model::DiagnosticValueAdmission for ConstructionAdmissio
         build: crate::simulation::model::TypeArcBuilder<'_>,
     ) -> Result<Arc<ValueType>, crate::simulation::model::ModelKeyExpansionError> {
         if self.stopped.is_some() {
-            return Err(ModelKeyError::Denied.into());
+            return Err(crate::simulation::protocol::history::admission::unwound().into());
         }
         let mut failure = None;
         let constructed = fsl_foundation::budget::DiagnosticPreparationBudget::construct_type_input(
@@ -901,7 +881,9 @@ impl crate::simulation::model::DiagnosticValueAdmission for ConstructionAdmissio
         match constructed.as_ref() {
             Ok(ValueType::Option(payload)) => Ok(Arc::clone(payload)),
             Ok(_) => unreachable!("the same native descriptor factory returns its original Arc"),
-            Err(_) => Err(failure.unwrap_or_else(|| ModelKeyError::Denied.into())),
+            Err(_) => Err(failure.unwrap_or_else(|| {
+                crate::simulation::protocol::history::admission::unwound().into()
+            })),
         }
     }
 
@@ -946,14 +928,18 @@ impl crate::simulation::model::DiagnosticValueAdmission for ConstructionAdmissio
             admission.borrowed(checked)?;
             let constructed = if rows.is_empty() {
                 original.try_clone_with_budget(admission).map_err(|_| {
-                    crate::simulation::model::ModelKeyExpansionError::Key(ModelKeyError::Denied)
+                    crate::simulation::model::ModelKeyExpansionError::Key(
+                        crate::simulation::protocol::history::admission::unwound(),
+                    )
                 })?
             } else {
                 original
                     .with_delta_with_budget(rows, admission)
                     .map_err(|original| {
                         admission.remember(ProjectionStop::ObservationPreparation(original));
-                        crate::simulation::model::ModelKeyExpansionError::Key(ModelKeyError::Denied)
+                        crate::simulation::model::ModelKeyExpansionError::Key(
+                            crate::simulation::protocol::history::admission::unwound(),
+                        )
                     })?
             };
             let adopted =
@@ -988,7 +974,7 @@ impl crate::simulation::model::DiagnosticValueAdmission for ConstructionAdmissio
         original: filament_semantic_value::declaration::EnvironmentFailure,
     ) -> crate::simulation::model::ModelKeyExpansionError {
         self.remember(ProjectionStop::Environment(original));
-        ModelKeyError::Denied.into()
+        crate::simulation::protocol::history::admission::unwound().into()
     }
 
     #[implements("FR-226-AC-13", "FR-226-AC-16")]
@@ -997,7 +983,7 @@ impl crate::simulation::model::DiagnosticValueAdmission for ConstructionAdmissio
         original: fsl_semantics::model::observation::ObservationPreparationError,
     ) -> crate::simulation::model::ModelKeyExpansionError {
         self.remember(ProjectionStop::ObservationPreparation(original));
-        ModelKeyError::Denied.into()
+        crate::simulation::protocol::history::admission::unwound().into()
     }
 
     #[implements("FR-226-AC-13", "FR-226-AC-16")]
@@ -1008,7 +994,7 @@ impl crate::simulation::model::DiagnosticValueAdmission for ConstructionAdmissio
         >,
     ) -> crate::simulation::model::ModelKeyExpansionError {
         self.remember(ProjectionStop::ClockIdentity(original));
-        ModelKeyError::Denied.into()
+        crate::simulation::protocol::history::admission::unwound().into()
     }
 
     #[implements("FR-226-AC-13", "FR-226-AC-16")]
@@ -1017,7 +1003,7 @@ impl crate::simulation::model::DiagnosticValueAdmission for ConstructionAdmissio
         original: filament_exact::IdentityCopyError<core::convert::Infallible>,
     ) -> crate::simulation::model::ModelKeyExpansionError {
         self.remember(ProjectionStop::IdentityCopy(original));
-        ModelKeyError::Denied.into()
+        crate::simulation::protocol::history::admission::unwound().into()
     }
 
     #[implements("FR-226-AC-13", "FR-226-AC-16")]
@@ -1026,7 +1012,7 @@ impl crate::simulation::model::DiagnosticValueAdmission for ConstructionAdmissio
         original: filament_exact::NonCanonicalInteger,
     ) -> crate::simulation::model::ModelKeyExpansionError {
         self.remember(ProjectionStop::NonCanonicalInteger(original));
-        ModelKeyError::Denied.into()
+        crate::simulation::protocol::history::admission::unwound().into()
     }
 
     #[implements("FR-226-AC-13", "FR-226-AC-16")]
@@ -1035,7 +1021,7 @@ impl crate::simulation::model::DiagnosticValueAdmission for ConstructionAdmissio
         original: filament_exact::IntegerDecimalError,
     ) -> crate::simulation::model::ModelKeyExpansionError {
         self.remember(ProjectionStop::IntegerDecimal(original));
-        ModelKeyError::Denied.into()
+        crate::simulation::protocol::history::admission::unwound().into()
     }
 
     #[implements("FR-226-AC-13", "FR-226-AC-16")]
@@ -1044,7 +1030,7 @@ impl crate::simulation::model::DiagnosticValueAdmission for ConstructionAdmissio
         original: fsl_semantics::model::normalize::UniverseIdentityError,
     ) -> crate::simulation::model::ModelKeyExpansionError {
         self.remember(ProjectionStop::UniverseIdentity(original));
-        ModelKeyError::Denied.into()
+        crate::simulation::protocol::history::admission::unwound().into()
     }
 
     #[implements("FR-226-AC-13", "FR-226-AC-16")]
@@ -1053,7 +1039,7 @@ impl crate::simulation::model::DiagnosticValueAdmission for ConstructionAdmissio
         original: filament_exact::EmptyObjectIdentity,
     ) -> crate::simulation::model::ModelKeyExpansionError {
         self.remember(ProjectionStop::EmptyObjectIdentity(original));
-        ModelKeyError::Denied.into()
+        crate::simulation::protocol::history::admission::unwound().into()
     }
 
     fn nodes_equal(
@@ -1062,7 +1048,7 @@ impl crate::simulation::model::DiagnosticValueAdmission for ConstructionAdmissio
         right: &NodeKey,
     ) -> Result<bool, crate::simulation::model::ModelKeyExpansionError> {
         if self.stopped.is_some() {
-            return Err(ModelKeyError::Denied.into());
+            return Err(crate::simulation::protocol::history::admission::unwound().into());
         }
         match crate::value::native_frame_keys_equal(left, right, self.owner) {
             Ok(equal) => Ok(equal),
@@ -1077,7 +1063,7 @@ impl crate::simulation::model::DiagnosticValueAdmission for ConstructionAdmissio
                     DiagnosticFrameError::Fault(original) => ProjectionStop::Fault(original),
                 };
                 self.remember(original);
-                Err(ModelKeyError::Denied.into())
+                Err(crate::simulation::protocol::history::admission::unwound().into())
             }
         }
     }
@@ -1087,7 +1073,7 @@ impl crate::simulation::model::DiagnosticValueAdmission for ConstructionAdmissio
         value: &Value,
     ) -> Result<(), crate::simulation::model::ModelKeyExpansionError> {
         if self.stopped.is_some() {
-            return Err(ModelKeyError::Denied.into());
+            return Err(crate::simulation::protocol::history::admission::unwound().into());
         }
         let result = self.retained.borrowed_value(value);
         self.borrowed(result)
@@ -1098,7 +1084,7 @@ impl crate::simulation::model::DiagnosticValueAdmission for ConstructionAdmissio
         value: &filament_exact::ValueType,
     ) -> Result<(), crate::simulation::model::ModelKeyExpansionError> {
         fsl_foundation::budget::DiagnosticPreparationBudget::retain_type_input(self, value)
-            .map_err(|_| ModelKeyError::Denied.into())
+            .map_err(|_| crate::simulation::protocol::history::admission::unwound().into())
     }
 
     fn borrowed_node(
@@ -1106,7 +1092,7 @@ impl crate::simulation::model::DiagnosticValueAdmission for ConstructionAdmissio
         value: &NodeKey,
     ) -> Result<(), crate::simulation::model::ModelKeyExpansionError> {
         fsl_foundation::budget::DiagnosticPreparationBudget::retain_node_input(self, value)
-            .map_err(|_| ModelKeyError::Denied.into())
+            .map_err(|_| crate::simulation::protocol::history::admission::unwound().into())
     }
 }
 
@@ -1137,7 +1123,9 @@ fn temporary<T>(
 #[implements("FR-226-AC-13")]
 fn work(owner: &DiagnosticBudget) -> Result<(), ProjectionStop> {
     owner
-        .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::one()))
+        .bounds()
+        .poll()
+        .map_err(fsl_foundation::budget::BudgetStop::from)
         .map_err(ProjectionStop::Owned)
 }
 
@@ -1418,10 +1406,10 @@ mod tests {
                 calls += 1;
                 assert_eq!(session.live_occurrences, CONSTRUCTION_SESSION.live_occurrences);
                 assert_eq!(session.held, CONSTRUCTION_SESSION.held);
-                admission.reserve(input.len()).map_err(|_| ModelKeyError::Denied)?;
+                admission.reserve(input.len()).map_err(|_| crate::simulation::protocol::history::admission::unwound())?;
                 let value = Value::String(input.clone());
                 let value = if container {
-                    admission.reserve(256 + 8).map_err(|_| ModelKeyError::Denied)?;
+                    admission.reserve(256 + 8).map_err(|_| crate::simulation::protocol::history::admission::unwound())?;
                     let value = OptionValue::from_admitted(ValueType::String, Some(value));
                     let Value::Option(payload) = &value else { panic!("native Option constructor"); };
                     raw_shared = Some(ValueArc::as_ptr(payload));
@@ -1486,7 +1474,7 @@ mod tests {
                 admission: &mut dyn crate::simulation::model::DiagnosticValueAdmission| {
                 calls += 1;
                 admission.borrowed_value(&seed)?;
-                admission.reserve(8).map_err(|_| ModelKeyError::Denied)?;
+                admission.reserve(8).map_err(|_| crate::simulation::protocol::history::admission::unwound())?;
                 Ok(Some(seed.clone()))
             };
             let result = values.construct_value(&mut build, CONSTRUCTION_SESSION);
@@ -1542,9 +1530,9 @@ mod tests {
             let mut build = |_: &mut filament_exact::Meter, _: filament_eval::SessionLimits,
                 admission: &mut dyn crate::simulation::model::DiagnosticValueAdmission| {
                 admission.borrowed_type(&borrowed)?;
-                admission.reserve(8).map_err(|_| ModelKeyError::Denied)?;
+                admission.reserve(8).map_err(|_| crate::simulation::protocol::history::admission::unwound())?;
                 let copied_type = borrowed.clone();
-                admission.reserve(256 + 8).map_err(|_| ModelKeyError::Denied)?;
+                admission.reserve(256 + 8).map_err(|_| crate::simulation::protocol::history::admission::unwound())?;
                 Ok(Some(OptionValue::none(copied_type)))
             };
             let result = values
@@ -1589,7 +1577,7 @@ mod tests {
                 calls += 1;
                 let _ = admission.reserve(19);
                 let _ = admission.reserve(1);
-                Err(ModelKeyError::Denied.into())
+                Err(crate::simulation::protocol::history::admission::unwound().into())
             };
         let result = values.construct_value(&mut denied, CONSTRUCTION_SESSION);
         assert!(
@@ -1630,7 +1618,7 @@ mod tests {
                 };
                 admission
                     .reserve(text.payload().as_str().len() + text.retained().len() + spelling.len())
-                    .map_err(|_| ModelKeyError::Denied)?;
+                    .map_err(|_| crate::simulation::protocol::history::admission::unwound())?;
                 let value = source.clone();
                 let Value::Text(text) = &value else {
                     panic!("actual native clone");
@@ -1661,7 +1649,9 @@ mod tests {
              _: filament_eval::SessionLimits,
              admission: &mut dyn crate::simulation::model::DiagnosticValueAdmission| {
                 // One logical limb in each retained native representation.
-                admission.reserve(16).map_err(|_| ModelKeyError::Denied)?;
+                admission
+                    .reserve(16)
+                    .map_err(|_| crate::simulation::protocol::history::admission::unwound())?;
                 Ok(Some(Value::Decimal(raw.clone())))
             };
         let Some(Value::Decimal(decimal)) = values
@@ -2046,9 +2036,9 @@ mod tests {
                         assert_eq!(footprint.bytes, physical_each);
                         admission.work(u64::try_from(footprint.limbs)
                             .expect("physical native limb count"))
-                            .map_err(|_| ModelKeyError::Denied)?;
+                            .map_err(|_| crate::simulation::protocol::history::admission::unwound())?;
                     }
-                    admission.reserve(256 + 8).map_err(|_| ModelKeyError::Denied)?;
+                    admission.reserve(256 + 8).map_err(|_| crate::simulation::protocol::history::admission::unwound())?;
                     let copied = descriptor.clone();
                     let value = OptionValue::none(copied);
                     constructed += 1;
@@ -2155,10 +2145,10 @@ mod tests {
                     text.payload().as_str().len() + text.retained().len() + spelling.len();
                 admission
                     .work(u64::try_from(copied_bytes).expect("finite native fixture"))
-                    .map_err(|_| ModelKeyError::Denied)?;
+                    .map_err(|_| crate::simulation::protocol::history::admission::unwound())?;
                 admission
                     .reserve(copied_bytes)
-                    .map_err(|_| ModelKeyError::Denied)?;
+                    .map_err(|_| crate::simulation::protocol::history::admission::unwound())?;
                 Ok(Some(source.clone()))
             };
         values

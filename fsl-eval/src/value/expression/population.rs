@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Preflight the bounded populations even for walks skipped by Boolean evaluation.
 
+use crate::context::EvalContext;
+use crate::value::stop::refused;
 use filament_checked::key::DeclarationKey;
 use filament_checked::node::AuthoredBound;
 use filament_eval::{Evaluation, FamilyOutcome};
@@ -32,16 +34,17 @@ pub(super) fn diagnostic_refusal(
 
 /// Keep the admitted receiver and trail on a refusal before the clause body.
 pub(super) fn clause_refusal(
+    ctx: &EvalContext<'_>,
     refusal: Refusal,
     trail: super::s6a::separation::Trail,
     receiver_path: Option<super::s6a::separation::RuntimeValuePath>,
 ) -> super::ClauseEvaluation {
     super::ClauseEvaluation::new(
         Evaluation {
-            outcome: FamilyOutcome::Evaluated(Outcome::Refused(refusal)),
+            outcome: FamilyOutcome::Evaluated(Outcome::Stopped(refused(refusal))),
             location: None,
             losses: Vec::new(),
-            frame_depth: 0,
+            stop: Some(Box::new(ctx.stop_record(None))),
             peak_live_occurrences: 0,
         },
         trail,
@@ -167,7 +170,10 @@ pub(super) fn bound_refusal(
     population: &PopulationKey,
     maximum: u64,
 ) -> Result<Option<Refusal>, InternalFault> {
-    let Some(count) = objects.population_size(population).filter(|count| *count > maximum) else {
+    let Some(count) = objects
+        .population_size(population)
+        .filter(|count| *count > maximum)
+    else {
         return Ok(None);
     };
     excessive_count(maximum, count).map(Some)

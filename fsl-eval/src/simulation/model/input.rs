@@ -43,7 +43,8 @@ use filament_checked::model::refinement::CheckedRow;
 use filament_checked::model::temporal::{CheckedTemporalClause, FormulaNodeId};
 use filament_contract_model::CheckedNodeId;
 use filament_eval::{CallFailure, Evaluation};
-use filament_exact::{EffectiveId, Meter, NodeKey, ObjectReference, Value, ValueType};
+use crate::context::EvalContext;
+use filament_exact::{EffectiveId, NodeKey, ObjectReference, Value, ValueType};
 use filament_semantic_value::catalog::InternalFault;
 
 /// Preserve a real poisoned owner as an invariant; never recover its contents.
@@ -90,11 +91,8 @@ use filament_checked::model::timed::CheckedTimedModel;
 use fsl_semantics::source::package_probabilistic_model;
 use ix_trace_rs::implements;
 
-/// Supplies a fresh meter for each checked clause evaluated by an input.
-pub type MeterFactory<'a> = dyn FnMut(&mut dyn FnMut(&mut Meter)) + 'a;
-
 /// Inputs for evaluating one authenticated probabilistic predicate.
-pub struct ProbabilityPredicateInput<'a> {
+pub struct ProbabilityPredicateInput<'a, 'b> {
     /// The authenticated claim occurrence.
     pub claim: &'a OccurrenceKey,
     /// The checked predicate node.
@@ -107,8 +105,8 @@ pub struct ProbabilityPredicateInput<'a> {
     pub over: Option<ObjectReference>,
     /// Further values bound by the predicate occurrence.
     pub further: Vec<Value>,
-    /// The caller's original evaluation meter.
-    pub meter: &'a mut Meter,
+    /// The route's evaluation context.
+    pub ctx: &'a mut EvalContext<'b>,
 }
 
 use crate::value::{
@@ -561,7 +559,7 @@ impl<'a> ModelCheckInput<'a> {
     /// workers. A source input needs no prebuilt owner or strict emission.
     ///
     /// # Errors
-    /// Preserves the ordinary normalization and original owner-meter refusal.
+    /// Preserves the ordinary normalization and original owner refusal.
     #[implements("FR-940-AC-61")]
     pub fn prepare_normalized_models(
         &mut self,
@@ -2661,7 +2659,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         over: Value,
         captures: &[Value],
         objects: &ObjectEnvironment,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
         context: Option<(
             &filament_semantic_value::provenance::OccurrenceKey,
             &mut filament_contract_model::NativeJoinBudget,
@@ -2676,7 +2674,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
     /// An unresolved claim or an inconsistent predicate projection.
     fn evaluate_probability_predicate(
         &self,
-        input: ProbabilityPredicateInput<'_>,
+        input: ProbabilityPredicateInput<'_, '_>,
     ) -> Result<Evaluation, InternalFault>;
 
     /// The actual admitted package form of a state-graph occurrence, when
@@ -2697,7 +2695,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         &self,
         relation: &super::ModelRelationDescriptor,
         tuple: super::ModelRelationTuple<'_>,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<crate::value::ModelRelationEvaluation, InternalFault>;
 
     /// FR-107: one state clause, by name, over its admitted observations.
@@ -2710,11 +2708,11 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         clause: &QualifiedName,
         observations: &AdmittedObservations,
         types: &filament_semantic_value::declaration::TypeEnvironment,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<ClauseEvaluation, CallFailure>;
 
     /// FR-107 "Clause sets": the state clauses of one invocation, object or
-    /// state, each with an ordinary fresh meter supplied by the owning run.
+    /// state, each evaluated under the route's context.
     ///
     /// # Errors
     ///
@@ -2723,7 +2721,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         &self,
         clauses: &[(QualifiedName, &AdmittedObservations)],
         types: &filament_semantic_value::declaration::TypeEnvironment,
-        fresh_meter: &mut dyn FnMut() -> Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<ClauseSetEvaluation, CallFailure>;
 
     /// FR-940: the `holds` atom `atom` of a temporal clause, keyed by the
@@ -2740,7 +2738,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         over: Value,
         captures: &[Value],
         objects: &ObjectEnvironment,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, CallFailure>;
 
     /// Evaluate one capture initializer from an admitted package clause,
@@ -2752,9 +2750,9 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         over: Value,
         captures: &[Value],
         objects: &ObjectEnvironment,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, CallFailure> {
-        let _ = (clause, index, over, captures, objects, meter);
+        let _ = (clause, index, over, captures, objects, ctx);
         Err(CallFailure::Fault(InternalFault::new(
             "FR-940",
             "package-capture-on-source-route",
@@ -2773,7 +2771,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         captures: &[Value],
         objects: &ObjectEnvironment,
         reference_bindings: &super::ReferenceBindings,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
         consuming: Option<(
             &OccurrenceKey,
             &mut filament_contract_model::NativeJoinBudget,
@@ -2787,7 +2785,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
             captures,
             objects,
             reference_bindings,
-            meter,
+            ctx,
             consuming,
         );
         Err(CallFailure::Fault(SOURCE_FORM).into())
@@ -2806,7 +2804,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         objects: &ObjectEnvironment,
         reference_bindings: &crate::simulation::model::ReferenceBindings,
         types: &filament_semantic_value::declaration::TypeEnvironment,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, CallFailure>;
 
     /// FR-940: the `when` guard of the temporal clause `clause`, keyed by
@@ -2820,7 +2818,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         clause: &NodeKey,
         over: Value,
         objects: &ObjectEnvironment,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, CallFailure>;
 
     /// Evaluate a model behaviour's activation guard with FR-107 model-read accounting.
@@ -2833,7 +2831,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         absent_population: Option<&PopulationKey>,
         objects: &ObjectEnvironment,
         reference_bindings: &crate::simulation::model::ReferenceBindings,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, CallFailure>;
 
     /// Evaluate using the actual consuming claim and original native ledger.
@@ -2845,12 +2843,12 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         over: Value,
         captures: &[Value],
         objects: &ObjectEnvironment,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
         native_budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<Evaluation, crate::value::TemporalUseFailure> {
         let _ = (claim, native_budget);
-        self.evaluate_holds(atom, over, captures, objects, meter)
+        self.evaluate_holds(atom, over, captures, objects, ctx)
             .map_err(crate::value::TemporalUseFailure::Call)
     }
 
@@ -2864,12 +2862,12 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         over: Value,
         captures: &[Value],
         objects: &ObjectEnvironment,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
         native_budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<Evaluation, crate::value::TemporalUseFailure> {
         let _ = (claim, native_budget);
-        self.evaluate_package_capture(clause, index, over, captures, objects, meter)
+        self.evaluate_package_capture(clause, index, over, captures, objects, ctx)
             .map_err(crate::value::TemporalUseFailure::Call)
     }
 
@@ -2885,7 +2883,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         objects: &ObjectEnvironment,
         reference_bindings: &crate::simulation::model::ReferenceBindings,
         types: &filament_semantic_value::declaration::TypeEnvironment,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
         native_budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<Evaluation, crate::value::TemporalUseFailure> {
@@ -2898,7 +2896,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
             objects,
             reference_bindings,
             types,
-            meter,
+            ctx,
         )
         .map_err(crate::value::TemporalUseFailure::Call)
     }
@@ -2911,12 +2909,12 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         clause: &NodeKey,
         over: Value,
         objects: &ObjectEnvironment,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
         native_budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<Evaluation, crate::value::TemporalUseFailure> {
         let _ = (claim, native_budget);
-        self.evaluate_guard(clause, over, objects, meter)
+        self.evaluate_guard(clause, over, objects, ctx)
             .map_err(crate::value::TemporalUseFailure::Call)
     }
 
@@ -2930,7 +2928,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         absent_population: Option<&PopulationKey>,
         objects: &ObjectEnvironment,
         reference_bindings: &crate::simulation::model::ReferenceBindings,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
         native_budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<Evaluation, crate::value::TemporalUseFailure> {
@@ -2941,7 +2939,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
             absent_population,
             objects,
             reference_bindings,
-            meter,
+            ctx,
         )
         .map_err(crate::value::TemporalUseFailure::Call)
     }
@@ -2969,7 +2967,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         frame: &NodeKey,
         invocation: &fsl_semantics::model::observation::AdmittedInvocation<'_>,
         operations: &OperationTable,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<crate::value::FrameEvaluation, CallFailure>;
 
     /// FR-230 "Collection-valued writes".
@@ -2983,13 +2981,13 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         observations: &AdmittedObservations,
         field: &str,
         written: &CheckedClockWritten,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Option<WrittenCollection>, CallFailure>;
 
     /// FR-120 "Directly solved assignments", FR-851 "Eligible conjuncts":
     /// the equation and bound conjuncts of the postcondition `clause` over
-    /// `observations`, each conjunct's `e` evaluated once with a fresh meter
-    /// from `meter`. Both routes read the clause's checked form.
+    /// `observations`, each conjunct's `e` evaluated once under
+    /// `ctx`. Both routes read the clause's checked form.
     ///
     /// # Errors
     ///
@@ -2999,7 +2997,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         &self,
         clause: &QualifiedName,
         observations: &AdmittedObservations,
-        meter: &mut MeterFactory<'_>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<PostTargets, CallFailure>;
 
     /// FR-487 "Evaluating an atom".
@@ -3013,7 +3011,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         atom: FormulaNodeId,
         slots: Vec<crate::hyper::HyperSlot>,
         components: &[&ObjectEnvironment],
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, CallFailure>;
 
     /// Bind this clause's authenticated reference literals to a component.
@@ -3049,7 +3047,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         slots: Vec<crate::hyper::HyperSlot>,
         components: &[&ObjectEnvironment],
         bindings: &[&super::ReferenceBindings],
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, CallFailure>;
 
     /// Evaluate one authenticated match conjunct.
@@ -3062,7 +3060,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         part: crate::hyper::MatchPart,
         conjunct: usize,
         labels: &[crate::hyper::StepLabel<'_>],
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, CallFailure>;
 
     /// [`crate::value::evaluate_state_predicate_with`].
@@ -3077,7 +3075,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         current: &ObjectEnvironment,
         over: Option<ObjectReference>,
         further: Vec<Value>,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, InternalFault>;
 
     /// [`crate::value::evaluate_state_predicate_at_absent_key`].
@@ -3091,7 +3089,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         current: &ObjectEnvironment,
         key: ObjectReference,
         binding: String,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, InternalFault>;
 
     /// FR-940 "Package form of a state-graph claim": the predicate of
@@ -3117,7 +3115,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         current: &ObjectEnvironment,
         over: Option<ObjectReference>,
         further: Vec<Value>,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, InternalFault>;
 
     /// FR-156, FR-940 "Package form of a state-graph claim": the symbolic
@@ -3154,7 +3152,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         current: &ObjectEnvironment,
         key: ObjectReference,
         binding: String,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, InternalFault>;
 
     /// [`crate::value::evaluate_activation_guard`].
@@ -3167,7 +3165,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         guard: &dyn StatePredicate,
         current: &ObjectEnvironment,
         bound: ObjectReference,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, InternalFault>;
 
     /// [`crate::value::evaluate_activation_guard_at_absent_key`].
@@ -3181,7 +3179,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         current: &ObjectEnvironment,
         key: ObjectReference,
         binding: String,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, InternalFault>;
 
     /// [`crate::value::evaluate_capture`].
@@ -3195,7 +3193,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         current: &ObjectEnvironment,
         bindings: Vec<Value>,
         absent: Option<(Vec<usize>, String)>,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, InternalFault>;
 
     /// [`crate::value::evaluate_terminal_predicate`].
@@ -3208,7 +3206,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         predicate: TerminalWhen<'_>,
         current: &ObjectEnvironment,
         self_object: Option<ObjectReference>,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, InternalFault>;
 
     /// [`crate::value::evaluate_refinement_row`].
@@ -3221,7 +3219,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         row: &CheckedRow,
         current: &ObjectEnvironment,
         bindings: Vec<Value>,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, InternalFault>;
 
     /// [`crate::value::evaluate_history_update`].
@@ -3234,7 +3232,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         row: &CheckedRow,
         states: (&ObjectEnvironment, &ObjectEnvironment),
         bindings: Vec<Value>,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, InternalFault>;
 
     /// [`crate::value::evaluate_protocol_slot`].
@@ -3247,7 +3245,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         body: &CheckedBody,
         frame: Vec<Option<Value>>,
         current: &ObjectEnvironment,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, InternalFault>;
 
     /// Evaluate the same source slot while retaining its original native
@@ -3314,7 +3312,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         &self,
         _slot: &ProtocolSlot,
         _supply: &ProtocolSupply<'_>,
-        _meter: &mut Meter,
+        _ctx: &mut EvalContext<'_>,
     ) -> Result<ProtocolSlotEvaluation, CallFailure> {
         Err(CallFailure::Fault(SOURCE_FORM))
     }
@@ -3335,7 +3333,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         &self,
         _proof: &fsl_package_read::BareProtocolProof,
         _supply: &ProtocolSupply<'_>,
-        _meter: &mut Meter,
+        _ctx: &mut EvalContext<'_>,
     ) -> Result<ProtocolSlotEvaluation, CallFailure> {
         Err(CallFailure::Fault(SOURCE_FORM))
     }
@@ -3367,7 +3365,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         &self,
         function: &NodeKey,
         arguments: Vec<Value>,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, InternalFault>;
 
     /// Evaluate a pure join with the caller's authenticated diagnostic point
@@ -3407,7 +3405,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         &self,
         reward: &CheckedReward,
         arguments: Vec<Value>,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, InternalFault>;
 
     /// The checked state clause `name`, for a reading of its body.
@@ -3743,25 +3741,25 @@ impl ModelEvaluator for CheckedPackage {
         over: Value,
         captures: &[Value],
         objects: &ObjectEnvironment,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
         context: Option<(
             &filament_semantic_value::provenance::OccurrenceKey,
             &mut filament_contract_model::NativeJoinBudget,
         )>,
     ) -> Result<Option<Evaluation>, crate::value::TemporalUseFailure> {
         CheckedPackageEvaluation::evaluate_aggregate_component(
-            self, clause, slot, over, captures, objects, meter, context,
+            self, clause, slot, over, captures, objects, ctx, context,
         )
     }
     fn evaluate_probability_predicate(
         &self,
-        input: ProbabilityPredicateInput<'_>,
+        input: ProbabilityPredicateInput<'_, '_>,
     ) -> Result<Evaluation, InternalFault> {
         let ProbabilityPredicateInput {
             claim,
             objects,
             over,
-            meter,
+            ctx,
             ..
         } = input;
         let found = self
@@ -3778,16 +3776,16 @@ impl ModelEvaluator for CheckedPackage {
         else {
             return Err(PACKAGE_FORM);
         };
-        crate::value::evaluate_state_predicate(self, predicate, objects, over, meter)
+        crate::value::evaluate_state_predicate(self, predicate, objects, over, ctx)
     }
 
     fn evaluate_model_relation(
         &self,
         relation: &super::ModelRelationDescriptor,
         tuple: super::ModelRelationTuple<'_>,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<crate::value::ModelRelationEvaluation, InternalFault> {
-        super::relation_input::evaluate_source(self, relation, tuple, meter)
+        super::relation_input::evaluate_source(self, relation, tuple, ctx)
     }
 
     #[implements("FR-940-AC-78")]
@@ -3796,16 +3794,15 @@ impl ModelEvaluator for CheckedPackage {
         clause: &QualifiedName,
         observations: &AdmittedObservations,
         types: &filament_semantic_value::declaration::TypeEnvironment,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<ClauseEvaluation, CallFailure> {
         crate::value::evaluate_source_clause_with_observation_using_allocation(
             self,
             clause,
             observations,
             Some(types),
-            meter,
+            ctx,
             None,
-            &mut fsl_foundation::native_allocation::NoQuotaReservation,
         )
     }
 
@@ -3814,9 +3811,9 @@ impl ModelEvaluator for CheckedPackage {
         &self,
         clauses: &[(QualifiedName, &AdmittedObservations)],
         types: &filament_semantic_value::declaration::TypeEnvironment,
-        fresh_meter: &mut dyn FnMut() -> Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<ClauseSetEvaluation, CallFailure> {
-        crate::value::evaluate_clause_set(self, clauses, types, fresh_meter)
+        crate::value::evaluate_clause_set(self, clauses, types, ctx)
     }
 
     fn evaluate_holds(
@@ -3825,9 +3822,9 @@ impl ModelEvaluator for CheckedPackage {
         over: Value,
         captures: &[Value],
         objects: &ObjectEnvironment,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, CallFailure> {
-        CheckedPackageEvaluation::evaluate_holds(self, atom, over, captures, objects, meter)
+        CheckedPackageEvaluation::evaluate_holds(self, atom, over, captures, objects, ctx)
     }
 
     #[allow(clippy::too_many_arguments)] // each value is an explicit evaluation input
@@ -3840,7 +3837,7 @@ impl ModelEvaluator for CheckedPackage {
         objects: &ObjectEnvironment,
         reference_bindings: &crate::simulation::model::ReferenceBindings,
         _types: &filament_semantic_value::declaration::TypeEnvironment,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, CallFailure> {
         CheckedPackageEvaluation::evaluate_model_holds(
             self,
@@ -3850,7 +3847,7 @@ impl ModelEvaluator for CheckedPackage {
             captures,
             objects,
             reference_bindings,
-            meter,
+            ctx,
         )
     }
 
@@ -3859,9 +3856,9 @@ impl ModelEvaluator for CheckedPackage {
         clause: &NodeKey,
         over: Value,
         objects: &ObjectEnvironment,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, CallFailure> {
-        CheckedPackageEvaluation::evaluate_guard(self, clause, over, objects, meter)
+        CheckedPackageEvaluation::evaluate_guard(self, clause, over, objects, ctx)
     }
 
     fn evaluate_model_guard(
@@ -3871,7 +3868,7 @@ impl ModelEvaluator for CheckedPackage {
         absent_population: Option<&PopulationKey>,
         objects: &ObjectEnvironment,
         reference_bindings: &crate::simulation::model::ReferenceBindings,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, CallFailure> {
         CheckedPackageEvaluation::evaluate_model_guard(
             self,
@@ -3880,7 +3877,7 @@ impl ModelEvaluator for CheckedPackage {
             absent_population,
             objects,
             reference_bindings,
-            meter,
+            ctx,
         )
     }
 
@@ -3892,7 +3889,7 @@ impl ModelEvaluator for CheckedPackage {
         over: Value,
         captures: &[Value],
         objects: &ObjectEnvironment,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
         native_budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<Evaluation, crate::value::TemporalUseFailure> {
@@ -3902,7 +3899,7 @@ impl ModelEvaluator for CheckedPackage {
             over,
             captures,
             objects,
-            meter,
+            ctx,
             claim,
             native_budget,
         )
@@ -3917,7 +3914,7 @@ impl ModelEvaluator for CheckedPackage {
         over: Value,
         captures: &[Value],
         objects: &ObjectEnvironment,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
         native_budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<Evaluation, crate::value::TemporalUseFailure> {
@@ -3928,7 +3925,7 @@ impl ModelEvaluator for CheckedPackage {
             over,
             captures,
             objects,
-            meter,
+            ctx,
             claim,
             native_budget,
         )
@@ -3945,7 +3942,7 @@ impl ModelEvaluator for CheckedPackage {
         objects: &ObjectEnvironment,
         reference_bindings: &crate::simulation::model::ReferenceBindings,
         _types: &filament_semantic_value::declaration::TypeEnvironment,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
         native_budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<Evaluation, crate::value::TemporalUseFailure> {
@@ -3957,7 +3954,7 @@ impl ModelEvaluator for CheckedPackage {
             captures,
             objects,
             reference_bindings,
-            meter,
+            ctx,
             claim,
             native_budget,
         )
@@ -3970,7 +3967,7 @@ impl ModelEvaluator for CheckedPackage {
         clause: &NodeKey,
         over: Value,
         objects: &ObjectEnvironment,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
         native_budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<Evaluation, crate::value::TemporalUseFailure> {
@@ -3979,7 +3976,7 @@ impl ModelEvaluator for CheckedPackage {
             clause,
             over,
             objects,
-            meter,
+            ctx,
             claim,
             native_budget,
         )
@@ -3994,7 +3991,7 @@ impl ModelEvaluator for CheckedPackage {
         absent_population: Option<&PopulationKey>,
         objects: &ObjectEnvironment,
         reference_bindings: &crate::simulation::model::ReferenceBindings,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
         native_budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<Evaluation, crate::value::TemporalUseFailure> {
@@ -4005,7 +4002,7 @@ impl ModelEvaluator for CheckedPackage {
             absent_population,
             objects,
             reference_bindings,
-            meter,
+            ctx,
             claim,
             native_budget,
         )
@@ -4067,10 +4064,10 @@ impl ModelEvaluator for CheckedPackage {
         frame: &NodeKey,
         invocation: &fsl_semantics::model::observation::AdmittedInvocation<'_>,
         _operations: &OperationTable,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<crate::value::FrameEvaluation, CallFailure> {
         // The source route reads the declared effect from its checked frame.
-        CheckedPackageEvaluation::evaluate_frame(self, frame.clone(), invocation, meter)
+        CheckedPackageEvaluation::evaluate_frame(self, frame.clone(), invocation, ctx)
     }
 
     fn evaluate_collection_write(
@@ -4079,7 +4076,7 @@ impl ModelEvaluator for CheckedPackage {
         observations: &AdmittedObservations,
         field: &str,
         written: &CheckedClockWritten,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Option<WrittenCollection>, CallFailure> {
         CheckedPackageEvaluation::evaluate_collection_write(
             self,
@@ -4087,7 +4084,7 @@ impl ModelEvaluator for CheckedPackage {
             observations,
             field,
             written,
-            meter,
+            ctx,
         )
     }
 
@@ -4095,9 +4092,9 @@ impl ModelEvaluator for CheckedPackage {
         &self,
         clause: &QualifiedName,
         observations: &AdmittedObservations,
-        meter: &mut MeterFactory<'_>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<PostTargets, CallFailure> {
-        crate::value::source_post_targets(self, clause, observations, meter)
+        crate::value::source_post_targets(self, clause, observations, ctx)
     }
 
     fn evaluate_hyper_holds(
@@ -4106,9 +4103,9 @@ impl ModelEvaluator for CheckedPackage {
         atom: FormulaNodeId,
         slots: Vec<crate::hyper::HyperSlot>,
         components: &[&ObjectEnvironment],
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, CallFailure> {
-        CheckedPackageEvaluation::evaluate_hyper_holds(self, clause, atom, slots, components, meter)
+        CheckedPackageEvaluation::evaluate_hyper_holds(self, clause, atom, slots, components, ctx)
     }
 
     fn hyper_reference_bindings(
@@ -4149,10 +4146,10 @@ impl ModelEvaluator for CheckedPackage {
         slots: Vec<crate::hyper::HyperSlot>,
         components: &[&ObjectEnvironment],
         bindings: &[&super::ReferenceBindings],
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, CallFailure> {
         crate::value::evaluate_hyper_holds_with_component_bindings(
-            self, clause, atom, slots, components, bindings, meter,
+            self, clause, atom, slots, components, bindings, ctx,
         )
     }
 
@@ -4162,10 +4159,10 @@ impl ModelEvaluator for CheckedPackage {
         part: crate::hyper::MatchPart,
         conjunct: usize,
         labels: &[crate::hyper::StepLabel<'_>],
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, CallFailure> {
         CheckedPackageEvaluation::evaluate_step_predicate(
-            self, clause, part, conjunct, labels, meter,
+            self, clause, part, conjunct, labels, ctx,
         )
     }
 
@@ -4176,9 +4173,9 @@ impl ModelEvaluator for CheckedPackage {
         current: &ObjectEnvironment,
         over: Option<ObjectReference>,
         further: Vec<Value>,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, InternalFault> {
-        crate::value::evaluate_state_predicate_with(self, predicate, current, over, further, meter)
+        crate::value::evaluate_state_predicate_with(self, predicate, current, over, further, ctx)
     }
 
     fn evaluate_state_predicate_at_absent_key(
@@ -4187,10 +4184,10 @@ impl ModelEvaluator for CheckedPackage {
         current: &ObjectEnvironment,
         key: ObjectReference,
         binding: String,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, InternalFault> {
         crate::value::evaluate_state_predicate_at_absent_key(
-            self, predicate, current, key, binding, meter,
+            self, predicate, current, key, binding, ctx,
         )
     }
 
@@ -4224,10 +4221,10 @@ impl ModelEvaluator for CheckedPackage {
         current: &ObjectEnvironment,
         over: Option<ObjectReference>,
         further: Vec<Value>,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, InternalFault> {
         let body = source_predicate(self, claim, role)?;
-        crate::value::evaluate_state_predicate_with(self, body, current, over, further, meter)
+        crate::value::evaluate_state_predicate_with(self, body, current, over, further, ctx)
     }
 
     fn evaluate_state_graph_predicate_at_absent_key(
@@ -4238,11 +4235,11 @@ impl ModelEvaluator for CheckedPackage {
         current: &ObjectEnvironment,
         key: ObjectReference,
         binding: String,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, InternalFault> {
         let body = source_predicate(self, claim, role)?;
         crate::value::evaluate_state_predicate_at_absent_key(
-            self, body, current, key, binding, meter,
+            self, body, current, key, binding, ctx,
         )
     }
 
@@ -4251,9 +4248,9 @@ impl ModelEvaluator for CheckedPackage {
         guard: &dyn StatePredicate,
         current: &ObjectEnvironment,
         bound: ObjectReference,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, InternalFault> {
-        crate::value::evaluate_activation_guard(self, guard, current, bound, meter)
+        crate::value::evaluate_activation_guard(self, guard, current, bound, ctx)
     }
 
     fn evaluate_activation_guard_at_absent_key(
@@ -4262,10 +4259,10 @@ impl ModelEvaluator for CheckedPackage {
         current: &ObjectEnvironment,
         key: ObjectReference,
         binding: String,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, InternalFault> {
         crate::value::evaluate_activation_guard_at_absent_key(
-            self, guard, current, key, binding, meter,
+            self, guard, current, key, binding, ctx,
         )
     }
 
@@ -4275,9 +4272,9 @@ impl ModelEvaluator for CheckedPackage {
         current: &ObjectEnvironment,
         bindings: Vec<Value>,
         absent: Option<(Vec<usize>, String)>,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, InternalFault> {
-        crate::value::evaluate_capture(self, capture, current, bindings, absent, meter)
+        crate::value::evaluate_capture(self, capture, current, bindings, absent, ctx)
     }
 
     fn evaluate_terminal_predicate(
@@ -4285,7 +4282,7 @@ impl ModelEvaluator for CheckedPackage {
         predicate: TerminalWhen<'_>,
         current: &ObjectEnvironment,
         self_object: Option<ObjectReference>,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, InternalFault> {
         match predicate {
             TerminalWhen::Source(predicate) => {
@@ -4295,7 +4292,7 @@ impl ModelEvaluator for CheckedPackage {
                     evaluator_predicate,
                     current,
                     self_object,
-                    meter,
+                    ctx,
                 )
             }
             TerminalWhen::Package(_) => Err(PACKAGE_FORM),
@@ -4307,9 +4304,9 @@ impl ModelEvaluator for CheckedPackage {
         row: &CheckedRow,
         current: &ObjectEnvironment,
         bindings: Vec<Value>,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, InternalFault> {
-        crate::value::evaluate_refinement_row(self, row, current, bindings, meter)
+        crate::value::evaluate_refinement_row(self, row, current, bindings, ctx)
     }
 
     fn evaluate_history_update(
@@ -4317,9 +4314,9 @@ impl ModelEvaluator for CheckedPackage {
         row: &CheckedRow,
         states: (&ObjectEnvironment, &ObjectEnvironment),
         bindings: Vec<Value>,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, InternalFault> {
-        crate::value::evaluate_history_update(self, row, states, bindings, meter)
+        crate::value::evaluate_history_update(self, row, states, bindings, ctx)
     }
 
     fn evaluate_protocol_slot(
@@ -4327,9 +4324,9 @@ impl ModelEvaluator for CheckedPackage {
         body: &CheckedBody,
         frame: Vec<Option<Value>>,
         current: &ObjectEnvironment,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, InternalFault> {
-        crate::value::evaluate_protocol_slot(self, body, frame, current, meter)
+        crate::value::evaluate_protocol_slot(self, body, frame, current, ctx)
     }
 
     #[implements("FR-226-AC-13", "FR-226-AC-16")]
@@ -4386,9 +4383,9 @@ impl ModelEvaluator for CheckedPackage {
         &self,
         function: &NodeKey,
         arguments: Vec<Value>,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, InternalFault> {
-        crate::value::evaluate_join_predicate(self, function, arguments, meter)
+        crate::value::evaluate_join_predicate(self, function, arguments, ctx)
     }
 
     #[implements("FR-226-AC-13", "FR-226-AC-16")]
@@ -4420,9 +4417,9 @@ impl ModelEvaluator for CheckedPackage {
         &self,
         reward: &CheckedReward,
         arguments: Vec<Value>,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, InternalFault> {
-        crate::value::evaluate_reward(self, reward, arguments, meter)
+        crate::value::evaluate_reward(self, reward, arguments, ctx)
     }
 
     fn state_clause(&self, name: &str) -> Option<&CheckedStateClause> {
@@ -4702,20 +4699,20 @@ impl ModelEvaluator for BarePackage<'_> {
         over: Value,
         captures: &[Value],
         objects: &ObjectEnvironment,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
         context: Option<(
             &filament_semantic_value::provenance::OccurrenceKey,
             &mut filament_contract_model::NativeJoinBudget,
         )>,
     ) -> Result<Option<Evaluation>, crate::value::TemporalUseFailure> {
         CheckedPackageEvaluation::evaluate_aggregate_component(
-            self, clause, slot, over, captures, objects, meter, context,
+            self, clause, slot, over, captures, objects, ctx, context,
         )
     }
     #[implements("FR-940-AC-39")]
     fn evaluate_probability_predicate(
         &self,
-        input: ProbabilityPredicateInput<'_>,
+        input: ProbabilityPredicateInput<'_, '_>,
     ) -> Result<Evaluation, InternalFault> {
         crate::value::evaluate_bare_probability_predicate(self, input)
     }
@@ -4731,9 +4728,9 @@ impl ModelEvaluator for BarePackage<'_> {
         &self,
         relation: &super::ModelRelationDescriptor,
         tuple: super::ModelRelationTuple<'_>,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<crate::value::ModelRelationEvaluation, InternalFault> {
-        crate::value::evaluate_model_relation_tuple(self, relation, tuple, meter)
+        crate::value::evaluate_model_relation_tuple(self, relation, tuple, ctx)
     }
 
     fn package_protocol_observation(
@@ -4758,14 +4755,14 @@ impl ModelEvaluator for BarePackage<'_> {
         clause: &QualifiedName,
         observations: &AdmittedObservations,
         types: &filament_semantic_value::declaration::TypeEnvironment,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<ClauseEvaluation, CallFailure> {
         crate::value::evaluate_bare_state_clause_with_types(
             self,
             clause,
             observations,
             types,
-            meter,
+            ctx,
         )
     }
 
@@ -4774,9 +4771,9 @@ impl ModelEvaluator for BarePackage<'_> {
         &self,
         clauses: &[(QualifiedName, &AdmittedObservations)],
         types: &filament_semantic_value::declaration::TypeEnvironment,
-        fresh_meter: &mut dyn FnMut() -> Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<ClauseSetEvaluation, CallFailure> {
-        crate::value::evaluate_clause_set(self, clauses, types, fresh_meter)
+        crate::value::evaluate_clause_set(self, clauses, types, ctx)
     }
 
     fn evaluate_holds(
@@ -4785,9 +4782,9 @@ impl ModelEvaluator for BarePackage<'_> {
         over: Value,
         captures: &[Value],
         objects: &ObjectEnvironment,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, CallFailure> {
-        CheckedPackageEvaluation::evaluate_holds(self, atom, over, captures, objects, meter)
+        CheckedPackageEvaluation::evaluate_holds(self, atom, over, captures, objects, ctx)
     }
 
     fn evaluate_package_capture(
@@ -4797,10 +4794,10 @@ impl ModelEvaluator for BarePackage<'_> {
         over: Value,
         captures: &[Value],
         objects: &ObjectEnvironment,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, CallFailure> {
         CheckedPackageEvaluation::evaluate_package_capture(
-            self, clause, index, over, captures, objects, meter,
+            self, clause, index, over, captures, objects, ctx,
         )
     }
 
@@ -4814,7 +4811,7 @@ impl ModelEvaluator for BarePackage<'_> {
         objects: &ObjectEnvironment,
         reference_bindings: &crate::simulation::model::ReferenceBindings,
         types: &filament_semantic_value::declaration::TypeEnvironment,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, CallFailure> {
         crate::value::evaluate_bare_model_holds_with_types(
             self,
@@ -4825,7 +4822,7 @@ impl ModelEvaluator for BarePackage<'_> {
             objects,
             reference_bindings,
             types,
-            meter,
+            ctx,
         )
     }
 
@@ -4834,9 +4831,9 @@ impl ModelEvaluator for BarePackage<'_> {
         clause: &NodeKey,
         over: Value,
         objects: &ObjectEnvironment,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, CallFailure> {
-        CheckedPackageEvaluation::evaluate_guard(self, clause, over, objects, meter)
+        CheckedPackageEvaluation::evaluate_guard(self, clause, over, objects, ctx)
     }
 
     fn evaluate_model_guard(
@@ -4846,7 +4843,7 @@ impl ModelEvaluator for BarePackage<'_> {
         absent_population: Option<&PopulationKey>,
         objects: &ObjectEnvironment,
         reference_bindings: &crate::simulation::model::ReferenceBindings,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, CallFailure> {
         CheckedPackageEvaluation::evaluate_model_guard(
             self,
@@ -4855,7 +4852,7 @@ impl ModelEvaluator for BarePackage<'_> {
             absent_population,
             objects,
             reference_bindings,
-            meter,
+            ctx,
         )
     }
 
@@ -4867,7 +4864,7 @@ impl ModelEvaluator for BarePackage<'_> {
         over: Value,
         captures: &[Value],
         objects: &ObjectEnvironment,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
         native_budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<Evaluation, crate::value::TemporalUseFailure> {
@@ -4877,7 +4874,7 @@ impl ModelEvaluator for BarePackage<'_> {
             over,
             captures,
             objects,
-            meter,
+            ctx,
             claim,
             native_budget,
         )
@@ -4892,7 +4889,7 @@ impl ModelEvaluator for BarePackage<'_> {
         over: Value,
         captures: &[Value],
         objects: &ObjectEnvironment,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
         native_budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<Evaluation, crate::value::TemporalUseFailure> {
@@ -4903,7 +4900,7 @@ impl ModelEvaluator for BarePackage<'_> {
             over,
             captures,
             objects,
-            meter,
+            ctx,
             claim,
             native_budget,
         )
@@ -4920,7 +4917,7 @@ impl ModelEvaluator for BarePackage<'_> {
         objects: &ObjectEnvironment,
         reference_bindings: &crate::simulation::model::ReferenceBindings,
         types: &filament_semantic_value::declaration::TypeEnvironment,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
         native_budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<Evaluation, crate::value::TemporalUseFailure> {
@@ -4933,7 +4930,7 @@ impl ModelEvaluator for BarePackage<'_> {
             objects,
             reference_bindings,
             types,
-            meter,
+            ctx,
             claim,
             native_budget,
         )
@@ -4946,7 +4943,7 @@ impl ModelEvaluator for BarePackage<'_> {
         clause: &NodeKey,
         over: Value,
         objects: &ObjectEnvironment,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
         native_budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<Evaluation, crate::value::TemporalUseFailure> {
@@ -4955,7 +4952,7 @@ impl ModelEvaluator for BarePackage<'_> {
             clause,
             over,
             objects,
-            meter,
+            ctx,
             claim,
             native_budget,
         )
@@ -4970,7 +4967,7 @@ impl ModelEvaluator for BarePackage<'_> {
         absent_population: Option<&PopulationKey>,
         objects: &ObjectEnvironment,
         reference_bindings: &crate::simulation::model::ReferenceBindings,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
         native_budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<Evaluation, crate::value::TemporalUseFailure> {
@@ -4981,7 +4978,7 @@ impl ModelEvaluator for BarePackage<'_> {
             absent_population,
             objects,
             reference_bindings,
-            meter,
+            ctx,
             claim,
             native_budget,
         )
@@ -5028,7 +5025,7 @@ impl ModelEvaluator for BarePackage<'_> {
         frame: &NodeKey,
         invocation: &fsl_semantics::model::observation::AdmittedInvocation<'_>,
         operations: &OperationTable,
-        _meter: &mut Meter,
+        _ctx: &mut EvalContext<'_>,
     ) -> Result<crate::value::FrameEvaluation, CallFailure> {
         crate::bare::evaluate_frame(self, operations, frame, invocation)
     }
@@ -5039,7 +5036,7 @@ impl ModelEvaluator for BarePackage<'_> {
         observations: &AdmittedObservations,
         field: &str,
         written: &CheckedClockWritten,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Option<WrittenCollection>, CallFailure> {
         CheckedPackageEvaluation::evaluate_collection_write(
             self,
@@ -5047,7 +5044,7 @@ impl ModelEvaluator for BarePackage<'_> {
             observations,
             field,
             written,
-            meter,
+            ctx,
         )
     }
 
@@ -5055,9 +5052,9 @@ impl ModelEvaluator for BarePackage<'_> {
         &self,
         clause: &QualifiedName,
         observations: &AdmittedObservations,
-        meter: &mut MeterFactory<'_>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<PostTargets, CallFailure> {
-        crate::value::bare_post_targets(self, clause, observations, meter)
+        crate::value::bare_post_targets(self, clause, observations, ctx)
     }
 
     fn evaluate_hyper_holds(
@@ -5066,9 +5063,9 @@ impl ModelEvaluator for BarePackage<'_> {
         atom: FormulaNodeId,
         slots: Vec<crate::hyper::HyperSlot>,
         components: &[&ObjectEnvironment],
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, CallFailure> {
-        CheckedPackageEvaluation::evaluate_hyper_holds(self, clause, atom, slots, components, meter)
+        CheckedPackageEvaluation::evaluate_hyper_holds(self, clause, atom, slots, components, ctx)
     }
 
     #[implements("FR-487-AC-13", "FR-940-AC-72")]
@@ -5113,10 +5110,10 @@ impl ModelEvaluator for BarePackage<'_> {
         slots: Vec<crate::hyper::HyperSlot>,
         components: &[&ObjectEnvironment],
         bindings: &[&super::ReferenceBindings],
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, CallFailure> {
         crate::value::evaluate_bare_hyper_holds_with_component_bindings(
-            self, clause, atom, slots, components, bindings, meter,
+            self, clause, atom, slots, components, bindings, ctx,
         )
     }
 
@@ -5126,10 +5123,10 @@ impl ModelEvaluator for BarePackage<'_> {
         part: crate::hyper::MatchPart,
         conjunct: usize,
         labels: &[crate::hyper::StepLabel<'_>],
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, CallFailure> {
         CheckedPackageEvaluation::evaluate_step_predicate(
-            self, clause, part, conjunct, labels, meter,
+            self, clause, part, conjunct, labels, ctx,
         )
     }
 
@@ -5141,7 +5138,7 @@ impl ModelEvaluator for BarePackage<'_> {
         current: &ObjectEnvironment,
         over: Option<ObjectReference>,
         further: Vec<Value>,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, InternalFault> {
         let expression = predicate
             .package_expression()
@@ -5192,7 +5189,7 @@ impl ModelEvaluator for BarePackage<'_> {
             projected.projection(),
             current,
             bindings,
-            meter,
+            ctx,
         )
     }
 
@@ -5202,7 +5199,7 @@ impl ModelEvaluator for BarePackage<'_> {
         _current: &ObjectEnvironment,
         _key: ObjectReference,
         _binding: String,
-        _meter: &mut Meter,
+        _ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, InternalFault> {
         Err(SOURCE_FORM)
     }
@@ -5238,14 +5235,14 @@ impl ModelEvaluator for BarePackage<'_> {
         current: &ObjectEnvironment,
         over: Option<ObjectReference>,
         further: Vec<Value>,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, InternalFault> {
         let over = over.map_or(
             crate::value::StateGraphOver::None,
             crate::value::StateGraphOver::Bound,
         );
         crate::value::evaluate_bare_state_graph_predicate(
-            self, types, claim, role, current, over, further, meter,
+            self, types, claim, role, current, over, further, ctx,
         )
     }
 
@@ -5257,7 +5254,7 @@ impl ModelEvaluator for BarePackage<'_> {
         current: &ObjectEnvironment,
         key: ObjectReference,
         binding: String,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, InternalFault> {
         crate::value::evaluate_bare_state_graph_predicate(
             self,
@@ -5267,7 +5264,7 @@ impl ModelEvaluator for BarePackage<'_> {
             current,
             crate::value::StateGraphOver::Absent { key, binding },
             Vec::new(),
-            meter,
+            ctx,
         )
     }
 
@@ -5276,7 +5273,7 @@ impl ModelEvaluator for BarePackage<'_> {
         _guard: &dyn StatePredicate,
         _current: &ObjectEnvironment,
         _bound: ObjectReference,
-        _meter: &mut Meter,
+        _ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, InternalFault> {
         Err(SOURCE_FORM)
     }
@@ -5287,7 +5284,7 @@ impl ModelEvaluator for BarePackage<'_> {
         _current: &ObjectEnvironment,
         _key: ObjectReference,
         _binding: String,
-        _meter: &mut Meter,
+        _ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, InternalFault> {
         Err(SOURCE_FORM)
     }
@@ -5298,7 +5295,7 @@ impl ModelEvaluator for BarePackage<'_> {
         _current: &ObjectEnvironment,
         _bindings: Vec<Value>,
         _absent: Option<(Vec<usize>, String)>,
-        _meter: &mut Meter,
+        _ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, InternalFault> {
         Err(SOURCE_FORM)
     }
@@ -5308,7 +5305,7 @@ impl ModelEvaluator for BarePackage<'_> {
         predicate: TerminalWhen<'_>,
         current: &ObjectEnvironment,
         self_object: Option<ObjectReference>,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, InternalFault> {
         match predicate {
             TerminalWhen::Package(predicate) => crate::value::evaluate_bare_terminal_predicate(
@@ -5316,7 +5313,7 @@ impl ModelEvaluator for BarePackage<'_> {
                 predicate,
                 current,
                 self_object,
-                meter,
+                ctx,
             ),
             TerminalWhen::Source(_) => Err(SOURCE_FORM),
         }
@@ -5327,7 +5324,7 @@ impl ModelEvaluator for BarePackage<'_> {
         _row: &CheckedRow,
         _current: &ObjectEnvironment,
         _bindings: Vec<Value>,
-        _meter: &mut Meter,
+        _ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, InternalFault> {
         Err(SOURCE_FORM)
     }
@@ -5337,7 +5334,7 @@ impl ModelEvaluator for BarePackage<'_> {
         _row: &CheckedRow,
         _states: (&ObjectEnvironment, &ObjectEnvironment),
         _bindings: Vec<Value>,
-        _meter: &mut Meter,
+        _ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, InternalFault> {
         Err(SOURCE_FORM)
     }
@@ -5347,7 +5344,7 @@ impl ModelEvaluator for BarePackage<'_> {
         _body: &CheckedBody,
         _frame: Vec<Option<Value>>,
         _current: &ObjectEnvironment,
-        _meter: &mut Meter,
+        _ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, InternalFault> {
         Err(SOURCE_FORM)
     }
@@ -5356,11 +5353,11 @@ impl ModelEvaluator for BarePackage<'_> {
         &self,
         slot: &ProtocolSlot,
         supply: &ProtocolSupply<'_>,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<ProtocolSlotEvaluation, CallFailure> {
         // This engine path supplies its own generated binder values; public
         // CheckedPackageEvaluation ports retain mandatory FR-390 origins.
-        crate::value::evaluate_generated_package_protocol_slot(self, slot, supply, meter)
+        crate::value::evaluate_generated_package_protocol_slot(self, slot, supply, ctx)
     }
 
     #[implements("FR-1048-AC-4")]
@@ -5382,9 +5379,9 @@ impl ModelEvaluator for BarePackage<'_> {
         &self,
         proof: &fsl_package_read::BareProtocolProof,
         supply: &ProtocolSupply<'_>,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<ProtocolSlotEvaluation, CallFailure> {
-        crate::value::evaluate_generated_package_protocol_proof(self, proof, supply, meter)
+        crate::value::evaluate_generated_package_protocol_proof(self, proof, supply, ctx)
     }
 
     #[implements("FR-895-AC-36")]
@@ -5392,16 +5389,16 @@ impl ModelEvaluator for BarePackage<'_> {
         &self,
         function: &NodeKey,
         arguments: Vec<Value>,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, InternalFault> {
-        crate::value::evaluate_bare_join_predicate(self, function, arguments, meter)
+        crate::value::evaluate_bare_join_predicate(self, function, arguments, ctx)
     }
 
     fn evaluate_reward(
         &self,
         _reward: &CheckedReward,
         _arguments: Vec<Value>,
-        _meter: &mut Meter,
+        _ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, InternalFault> {
         Err(SOURCE_FORM)
     }
@@ -5742,7 +5739,7 @@ impl ModelEvaluator for BarePackage<'_> {
         captures: &[Value],
         objects: &ObjectEnvironment,
         reference_bindings: &super::ReferenceBindings,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
         consuming: Option<(
             &OccurrenceKey,
             &mut filament_contract_model::NativeJoinBudget,
@@ -5757,7 +5754,7 @@ impl ModelEvaluator for BarePackage<'_> {
             captures,
             objects,
             reference_bindings,
-            meter,
+            ctx,
             consuming,
         )
     }

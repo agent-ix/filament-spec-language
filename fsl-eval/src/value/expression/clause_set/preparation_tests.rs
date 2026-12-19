@@ -9,7 +9,7 @@ use std::mem::size_of;
 
 use filament_checked::model::observation::Observation as ClauseObservation;
 use filament_eval::{CallFailure, FamilyOutcome};
-use filament_exact::{Cancel, CancelCause, Meter, Outcome, Value};
+use filament_exact::{Bounds, Cancel, CancelCause, Outcome, Stop, Value};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use filament_semantic_value::declaration::TypeEnvironment;
@@ -24,7 +24,9 @@ use fsl_semantics::model::observation::{
 };
 use ix_trace_rs::trace;
 
+use super::super::native_allocation_tests::{test_bounds, test_context};
 use super::{run_group, verdict, ClauseHost, ClauseSetEntry, ClauseSetOutcome, ClauseSetPolicy};
+use crate::context::EvalContext;
 use crate::value::{CheckedPackageEvaluation, ClauseEvaluation};
 use fsl_foundation::QualifiedName;
 
@@ -143,7 +145,7 @@ struct Host<'a> {
     prepared: bool,
     slots: Option<&'a DiagnosticBudget>,
     cancel_after_body: bool,
-    limits: filament_exact::ScalarLimits,
+    ctx: RefCell<EvalContext<'a>>,
     first: RefCell<Option<BudgetStop>>,
     events: RefCell<Vec<&'static str>>,
     bodies: Cell<usize>,
@@ -154,13 +156,14 @@ impl<'a> Host<'a> {
         package: &'a CheckedPackage,
         prepared: bool,
         slots: Option<&'a DiagnosticBudget>,
+        bounds: &'a Bounds,
     ) -> Self {
         Self {
             package,
             prepared,
             slots,
             cancel_after_body: false,
-            limits: SCALAR_LIMITS_UNLIMITED,
+            ctx: RefCell::new(test_context(bounds)),
             first: RefCell::new(None),
             events: RefCell::new(Vec::new()),
             bodies: Cell::new(0),
@@ -170,23 +173,19 @@ impl<'a> Host<'a> {
 }
 impl ClauseSetPolicy for Host<'_> {
     type Input = AdmittedObservations;
-    type Evaluation = (ClauseEvaluation, Meter);
+    type Evaluation = ClauseEvaluation;
     type Entry = ClauseSetEntry;
-    fn entry(&self, name: QualifiedName, (evaluation, meter): Self::Evaluation) -> Self::Entry {
-        ClauseSetEntry {
-            name,
-            evaluation,
-            meter,
-        }
+    fn entry(&self, name: QualifiedName, evaluation: Self::Evaluation) -> Self::Entry {
+        ClauseSetEntry { name, evaluation }
     }
     fn split_entry(&self, entry: Self::Entry) -> (QualifiedName, Self::Evaluation) {
-        (entry.name, (entry.evaluation, entry.meter))
+        (entry.name, entry.evaluation)
     }
     fn allocation_failed(&self, original: &Self::Evaluation) -> bool {
-        super::allocation_failed(&original.0)
+        super::allocation_failed(original)
     }
     fn verdict(&self, original: &Self::Evaluation) -> ClauseSetOutcome {
-        let result = verdict(&original.0);
+        let result = verdict(original);
         self.native_verdict.set(Some(result));
         result
     }
@@ -243,7 +242,6 @@ impl ClauseSetPolicy for Host<'_> {
         observations: &AdmittedObservations,
         types: &TypeEnvironment,
     ) -> Result<Self::Evaluation, CallFailure> {
-        let mut meter = Meter::new(self.limits);
         self.events.borrow_mut().push("body");
         self.bodies.set(self.bodies.get() + 1);
         let original = <CheckedPackage as ClauseHost>::clause(
@@ -251,14 +249,14 @@ impl ClauseSetPolicy for Host<'_> {
             name,
             observations,
             types,
-            &mut meter,
+            &mut self.ctx.borrow_mut(),
         );
         if self.cancel_after_body {
             self.slots
                 .expect("this control supplied the real slot owner")
                 .cancel(CancelCause::Requested);
         }
-        original.map(|evaluation| (evaluation, meter))
+        original
     }
 }
 
@@ -272,12 +270,12 @@ fn clause_result_capacity_precedes_body_and_ready_slots_follow_actual_native_res
             .collect();
         for stopped in [false, true] {
             let owner = DiagnosticBudget::new(1_000_000, SCALAR_LIMITS_UNLIMITED, &Cancel::new());
-            let mut host = Host::new(package, true, Some(&owner));
-            let mut limits = SCALAR_LIMITS_UNLIMITED;
+            let cancel = Cancel::new();
             if stopped {
-                limits.work_units = 0;
+                cancel.cancel(CancelCause::Requested);
             }
-            host.limits = limits;
+            let bounds = Bounds::new(*test_bounds().limits(), cancel);
+            let host = Host::new(package, true, Some(&owner), &bounds);
             let mut results = Vec::new();
             let mut seen = Vec::new();
             let complete = run_group(
@@ -305,9 +303,12 @@ fn clause_result_capacity_precedes_body_and_ready_slots_follow_actual_native_res
                     ClauseSetOutcome::Incomplete,
                     "native set outcome for stopped={stopped}"
                 );
-                assert!(
-                    matches!(&results[0].evaluation.evaluation.outcome, FamilyOutcome::Evaluated(Outcome::Incomplete(original)) if original.limit_kind == filament_exact::LimitKind::WorkUnits && original.limit == 0 && original.consumed == 0)
-                );
+                assert!(matches!(
+                    &results[0].evaluation.evaluation.outcome,
+                    FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Cancelled {
+                        cause: CancelCause::Requested
+                    }))
+                ));
                 assert_eq!(super::combine(&seen), super::ClauseSetOutcome::Incomplete);
             } else {
                 assert!(seen[0] == ClauseSetOutcome::False);
@@ -326,7 +327,8 @@ fn clause_result_capacity_precedes_body_and_ready_slots_follow_actual_native_res
 fn clause_result_zero_grant_never_debits_an_unproduced_future_slot() {
     fixture(|package, clauses| {
         let owner = DiagnosticBudget::new(0, SCALAR_LIMITS_UNLIMITED, &Cancel::new());
-        let host = Host::new(package, true, Some(&owner));
+        let bounds = test_bounds();
+        let host = Host::new(package, true, Some(&owner), &bounds);
         let group = [(&clauses[0].0, &clauses[0].1)];
         let mut results = Vec::new();
         let mut seen = Vec::new();
@@ -362,7 +364,8 @@ fn clause_result_zero_grant_never_debits_an_unproduced_future_slot() {
 #[test]
 fn ordinary_clause_result_order_and_names_keep_the_existing_native_sequence() {
     fixture(|package, clauses| {
-        let host = Host::new(package, false, None);
+        let bounds = test_bounds();
+        let host = Host::new(package, false, None, &bounds);
         let group: Vec<_> = clauses
             .iter()
             .map(|(name, observed)| (name, observed))
@@ -389,7 +392,7 @@ fn ordinary_clause_result_order_and_names_keep_the_existing_native_sequence() {
             .map(|(name, observed)| (name.clone(), observed))
             .collect();
         let ordinary = package
-            .evaluate_clause_set(&ordinary_entries, SCALAR_LIMITS_UNLIMITED)
+            .evaluate_clause_set(&ordinary_entries, &mut test_context(&bounds))
             .expect("unchanged ordinary owner and source evaluator");
         assert_eq!(ordinary.outcome, super::ClauseSetOutcome::False);
         assert_eq!(ordinary.results.len(), results.len());

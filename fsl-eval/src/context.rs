@@ -115,6 +115,35 @@ impl<'b> EvalContext<'b> {
         }
     }
 
+    /// Run `body` over a context that borrows the evaluator's `exec` of an
+    /// enclosing session instead of creating a root: the counter, frame stack
+    /// and budgets stay the session's, so a nested evaluation shares them. The
+    /// route-level remainder is empty for the duration (no search counters
+    /// cross a session boundary). `exec` is restored when `body` returns.
+    pub fn lend<R>(
+        exec: &mut Exec<'b>,
+        settings: StorageSettings,
+        body: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        let bounds = exec.bounds();
+        let placeholder = Exec::new(bounds, &NO_ORIGINS, StorageLimits::default());
+        let eval = std::mem::replace(exec, placeholder);
+        let owner = StorageOwner::new(eval.builder().clone(), settings.builder);
+        let mut ctx = Self {
+            route: RouteExec::route_root(bounds, owner),
+            eval,
+            settings,
+        };
+        let result = body(&mut ctx);
+        *exec = ctx.eval;
+        result
+    }
+
+    /// The evaluator's own context, for entries that take it directly.
+    pub fn exec_mut(&mut self) -> &mut Exec<'b> {
+        &mut self.eval
+    }
+
     /// Stop before the dispatch `stop_at` names, as a cancellation observed
     /// there would.
     #[must_use]

@@ -3,9 +3,9 @@
 
 use std::collections::BTreeMap;
 
+use crate::context::EvalContext;
 use filament_checked::model::hyper::CheckedModelRelation;
 use filament_checked::model::operation::OperationKey;
-use filament_exact::Meter;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -245,7 +245,7 @@ pub(crate) fn evaluate_source(
     package: &CheckedPackage,
     relation: &ModelRelationDescriptor,
     tuple: ModelRelationTuple<'_>,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<crate::value::ModelRelationEvaluation, InternalFault> {
     crate::value::evaluate_model_relation_transitions(
         package,
@@ -254,6 +254,6 @@ pub(crate) fn evaluate_source(
         tuple.results,
         tuple.pre,
         tuple.post,
-        meter,
+        ctx,
     )
 }

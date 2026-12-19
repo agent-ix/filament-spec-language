@@ -17,7 +17,10 @@ fn qualified_function_refusal_keeps_source_spelling() {
     )
     .expect("the checked package emits and its bytes are admitted");
     let bare = BarePackage::new(read.admitted());
-    let function = QualifiedName::parse("module::missing").expect("qualified function name");
+    let bounds = crate::value::expression::native_allocation_tests::test_bounds();
+    let ctx = crate::value::expression::native_allocation_tests::test_context(&bounds);
+    let function = QualifiedName::parse("module::missing", ctx.bounds(), ctx.builder())
+        .expect("qualified function name");
 
     let refusal = match function_projection(&bare, &function) {
         Err(refusal) => refusal,

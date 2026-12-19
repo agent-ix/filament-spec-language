@@ -75,7 +75,7 @@ pub(super) fn project(
                     admit_value_funding_request(
                         request,
                         admission,
-                        &mut || ModelKeyError::Denied,
+                        &mut || crate::simulation::protocol::history::admission::unwound(),
                         &mut || ModelKeyError::SizeOverflow,
                     )
                 })?;
@@ -85,9 +85,11 @@ pub(super) fn project(
                 };
                 // Original CatalogCoded returns a static, allocation-free
                 // pair. Admit its actual fixed dispatch before calling it.
-                admission
-                    .work(1)
-                    .map_err(|_| ValueFundingError::Policy(ModelKeyError::Denied))?;
+                admission.work(1).map_err(|_| {
+                    ValueFundingError::Policy(
+                        crate::simulation::protocol::history::admission::unwound(),
+                    )
+                })?;
                 Ok(Ok((cause.catalog_code(), fields)))
             });
             match flatten(projected) {
@@ -119,7 +121,7 @@ pub(super) fn project(
                     admit_value_funding_request(
                         request,
                         admission,
-                        &mut || ModelKeyError::Denied,
+                        &mut || crate::simulation::protocol::history::admission::unwound(),
                         &mut || ModelKeyError::SizeOverflow,
                     )
                 })
@@ -156,7 +158,7 @@ pub(super) fn project(
                     admit_value_funding_request(
                         request,
                         admission,
-                        &mut || ModelKeyError::Denied,
+                        &mut || crate::simulation::protocol::history::admission::unwound(),
                         &mut || ModelKeyError::SizeOverflow,
                     )
                 };

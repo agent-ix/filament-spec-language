@@ -11,7 +11,7 @@ use super::admission::{Admission, ProjectionStop};
 use super::driver;
 use super::native::Native;
 use super::producer::{ProducerIndex, Producers};
-use crate::simulation::model::encode::{bounded, SingleOwnerRunBudget};
+use crate::simulation::model::encode::bounded;
 use crate::simulation::protocol::identity::{MessageOccurrence, PathStep};
 use crate::simulation::protocol::ProtocolRefusal;
 
@@ -47,7 +47,6 @@ fn queue_bytes(
     delivery: u64,
     owner: &fsl_foundation::budget::DiagnosticBudget,
 ) -> Result<Vec<u8>, ProjectionStop> {
-    let cancel = owner.cancellation_token();
     let delivery = decimal(delivery, owner)?;
     let instance = decimal(message.instance(), owner)?;
     let ordinal = decimal(message.ordinal(), owner)?;
@@ -71,8 +70,7 @@ fn queue_bytes(
         payload,
         typing,
         identity,
-        &mut SingleOwnerRunBudget::new(&mut admission),
-        &cancel,
+        &admission.context(),
         &envelope,
     );
     admission.finish(encoded)

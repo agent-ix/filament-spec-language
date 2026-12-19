@@ -1,17 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Canonical, caller-metered source-policy states for step-counting plans.
+//! Canonical, caller-bounded source-policy states for step-counting plans.
 
 use filament_canonical::{Error, Limits, Node, NodeRef, Sink, Writer};
 use filament_checked::model::temporal::{
     Activation, CheckedTemporalClause, FormulaNode, FormulaNodeId, TemporalProfile, UnaryTemporal,
 };
-use filament_exact::{
-    CancelCause, Charge, ChargePoint, Incomplete, Meter, NodeKey, NodePathIter, Origin,
-};
+use filament_exact::{CancelCause, NodeKey, NodePathIter, Origin, Stop};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_foundation::node_wire::{project_node_key, NodeIdentitySink};
 use ix_trace_rs::implements;
 
+use crate::context::EvalContext;
 use fsl_eval_kernel::policy_budget::{Budget, Output, PolicyBudgetFailure, Provision};
 
 use super::{
@@ -66,8 +65,8 @@ pub struct PolicyContext<'a> {
 /// Stable category of a policy representation refusal.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PolicyStateCode {
-    /// Original scalar accounting denial.
-    Accounting,
+    /// A kernel value-limit, storage or physical stop.
+    Stopped,
     /// Original cancellation.
     Cancelled,
     /// Malformed, unreachable or foreign state.
@@ -86,9 +85,9 @@ pub enum PolicyStateError {
     /// A continuous goal contains a comparison outside the exact clock region.
     #[error("the goal reads continuous time outside a supported clock comparison")]
     UnsupportedGoalComparison,
-    /// Original scalar denial, with its named point and amount.
-    #[error("policy accounting stopped: {0:?}")]
-    Accounting(Incomplete),
+    /// A kernel value-limit, storage or physical stop, unchanged.
+    #[error("policy operation stopped: {0:?}")]
+    Stopped(Stop),
     /// Original cancellation cause.
     #[error("policy operation cancelled: {0:?}")]
     Cancelled(CancelCause),
@@ -118,12 +117,6 @@ pub enum PolicyStateError {
     Encoding(#[from] Error),
 }
 
-impl From<filament_exact::ReservationDenied> for PolicyStateError {
-    fn from(filament_exact::ReservationDenied: filament_exact::ReservationDenied) -> Self {
-        Self::NativeKey(crate::simulation::model::ModelKeyError::Denied)
-    }
-}
-
 impl From<super::TimedClaimError> for PolicyStateError {
     #[implements("FR-1012-AC-19")]
     fn from(original: super::TimedClaimError) -> Self {
@@ -132,9 +125,14 @@ impl From<super::TimedClaimError> for PolicyStateError {
                 Self::Cancelled(cause)
             }
             super::TimedClaimError::Automaton(original) => Self::Automaton(original),
-            super::TimedClaimError::Accounting(original) => Self::Accounting(original),
-            super::TimedClaimError::Storage(original) => Self::NativeCopy(original),
+            super::TimedClaimError::Stopped(stop) => Self::Stopped(stop),
         }
+    }
+}
+
+impl From<Stop> for PolicyStateError {
+    fn from(stop: Stop) -> Self {
+        Budget::<Self>::stop(stop)
     }
 }
 
@@ -153,8 +151,8 @@ impl PolicyBudgetFailure for PolicyStateError {
         Self::Cancelled(cause)
     }
 
-    fn accounting(incomplete: Incomplete) -> Self {
-        Self::Accounting(incomplete)
+    fn stopped(stop: Stop) -> Self {
+        Self::Stopped(stop)
     }
 
     fn encoding(error: Error) -> Self {
@@ -167,7 +165,7 @@ impl PolicyStateError {
     #[implements("FR-1012-AC-19")]
     pub const fn code(&self) -> PolicyStateCode {
         match self {
-            Self::Accounting(_) => PolicyStateCode::Accounting,
+            Self::Stopped(_) => PolicyStateCode::Stopped,
             Self::Cancelled(_) => PolicyStateCode::Cancelled,
             Self::Invalid | Self::Automaton(_) | Self::UnsupportedGoalComparison => {
                 PolicyStateCode::Invalid
@@ -459,7 +457,7 @@ impl StepPolicy {
         &self,
         instance_count: usize,
         states: &[PolicyState],
-        meter: &mut Meter,
+        ctx: &EvalContext<'_>,
     ) -> Result<Vec<u8>, PolicyStateError> {
         let version = match self.kind {
             Kind::Safety => SAFETY_MONITOR_V1,
@@ -470,7 +468,7 @@ impl StepPolicy {
         if states.len() != instance_count {
             return Err(PolicyStateError::Invalid);
         }
-        let budget = PolicyLedger::new(meter);
+        let budget = PolicyLedger::new(ctx.bounds(), ctx.builder());
         budget.work(1)?;
         let mut output = Vec::new();
         budget.copy(&mut output, version)?;
@@ -515,7 +513,7 @@ impl StepPolicy {
         &self,
         instance_count: usize,
         bytes: &[u8],
-        meter: &mut Meter,
+        ctx: &EvalContext<'_>,
     ) -> Result<Vec<PolicyState>, PolicyStateError> {
         let version = match self.kind {
             Kind::Safety => SAFETY_MONITOR_V1,
@@ -523,7 +521,7 @@ impl StepPolicy {
             Kind::Bounded { upper, .. } if upper <= BOUNDED_COMPACT_UPPER => BOUNDED_MONITOR_V1,
             Kind::Bounded { .. } => return Err(PolicyStateError::Invalid),
         };
-        let budget = PolicyLedger::new(meter);
+        let budget = PolicyLedger::new(ctx.bounds(), ctx.builder());
         let expected_len = version
             .len()
             .checked_add(8)
@@ -619,12 +617,12 @@ impl StepPolicy {
         &self,
         before: Option<PolicyState>,
         holds: bool,
-        meter: &mut Meter,
+        ctx: &EvalContext<'_>,
     ) -> Result<PolicyState, PolicyStateError> {
         if before.is_some_and(|state| !self.owns(state)) {
             return Err(PolicyStateError::Invalid);
         }
-        PolicyLedger::new(meter).pay(Charge::new(ChargePoint::TemporalVisit))?;
+        PolicyLedger::new(ctx.bounds(), ctx.builder()).work(1)?;
         Ok(match (self.kind, before) {
             (Kind::Safety, None) => PolicyState::Safety(SafetyState::read(None, holds)),
             (Kind::Safety, Some(PolicyState::Safety(before))) => {
@@ -669,12 +667,12 @@ impl StepPolicy {
         &self,
         value: PolicyState,
         final_holds: bool,
-        meter: &mut Meter,
+        ctx: &EvalContext<'_>,
     ) -> Result<bool, PolicyStateError> {
         if !self.owns(value) {
             return Err(PolicyStateError::Invalid);
         }
-        PolicyLedger::new(meter).pay(Charge::new(ChargePoint::TemporalVisit))?;
+        PolicyLedger::new(ctx.bounds(), ctx.builder()).work(1)?;
         Ok(match value {
             PolicyState::Safety(SafetyState::Carried)
             | PolicyState::Eventually(true)
@@ -700,9 +698,9 @@ impl StepPolicy {
     pub fn compare_states(
         left: &[Vec<u8>],
         right: &[Vec<u8>],
-        meter: &mut Meter,
+        ctx: &EvalContext<'_>,
     ) -> Result<std::cmp::Ordering, PolicyStateError> {
-        let budget = PolicyLedger::new(meter);
+        let budget = PolicyLedger::new(ctx.bounds(), ctx.builder());
         for (left, right) in left.iter().zip(right) {
             budget.work(1)?;
             for (left, right) in left.iter().zip(right) {
@@ -728,9 +726,9 @@ impl StepPolicy {
     /// The original accounting, cancellation or allocation stop.
     pub fn copy_states(
         monitors: &[Vec<u8>],
-        meter: &mut Meter,
+        ctx: &EvalContext<'_>,
     ) -> Result<Vec<Vec<u8>>, PolicyStateError> {
-        let budget = PolicyLedger::new(meter);
+        let budget = PolicyLedger::new(ctx.bounds(), ctx.builder());
         let mut output = Vec::new();
         budget.growth(&mut output, monitors.len())?;
         for monitor in monitors {
@@ -751,9 +749,9 @@ impl StepPolicy {
         &self,
         contexts: &[PolicyContext<'_>],
         states: &[PolicyState],
-        meter: &mut Meter,
+        ctx: &EvalContext<'_>,
     ) -> Result<Vec<u8>, PolicyStateError> {
-        let budget = PolicyLedger::new(meter);
+        let budget = PolicyLedger::new(ctx.bounds(), ctx.builder());
         budget.work(1)?;
         if contexts.len() != states.len() {
             return Err(PolicyStateError::Invalid);
@@ -793,9 +791,9 @@ impl StepPolicy {
         &self,
         contexts: &[PolicyContext<'_>],
         bytes: &[u8],
-        meter: &mut Meter,
+        ctx: &EvalContext<'_>,
     ) -> Result<Vec<PolicyState>, PolicyStateError> {
-        let budget = PolicyLedger::new(meter);
+        let budget = PolicyLedger::new(ctx.bounds(), ctx.builder());
         let mut input = bytes;
         if take_count(&mut input, &budget)? != contexts.len() {
             return Err(PolicyStateError::Invalid);

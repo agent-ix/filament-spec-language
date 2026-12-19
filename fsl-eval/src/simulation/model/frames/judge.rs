@@ -303,8 +303,8 @@ impl ModelSystem<'_> {
     ///
     /// # Errors
     ///
-    /// An [`ExpansionStop`] when a clause cannot be evaluated: a spent
-    /// evaluation meter, or a broken invariant (a receiver that is no object
+    /// An [`ExpansionStop`] when a clause cannot be evaluated: a
+    /// kernel stop, or a broken invariant (a receiver that is no object
     /// of `pre`, or an operation the receiver's type does not have).
     #[implements("FR-940-AC-85")]
     pub fn judge_application(

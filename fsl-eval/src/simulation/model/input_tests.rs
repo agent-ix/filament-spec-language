@@ -124,7 +124,9 @@ mod tests {
     #[test]
     fn actual_claim_context_keeps_equal_declarations_and_raw_formula_uses_distinct() {
         use crate::value::{CheckedPackageEvaluation, HoldsAtom};
-        use filament_exact::{Meter, Origin, Role, Value};
+        use crate::context::{EvalContext, StorageSettings};
+        use filament_eval::{StopAtStep, StorageLimits};
+        use filament_exact::{Bounds, Cancel, CancelCause, Origin, Role, Value, ValueLimits};
         use filament_semantic_value::provenance::OccurrenceKey;
         let extra = "record Sample { ok: Boolean; }\n\
             temporal First using ep over (s: Sample) clock \"events\" on origin { holds(1 + 1 = 2) and holds(1 + 1 = 2) }\n\
@@ -155,18 +157,26 @@ mod tests {
             .expect("the original type owner admits the Sample fixture");
         let objects = fsl_semantics::model::object_environment::ObjectEnvironment::default();
         let mut joins = fsl_package::NativeJoinBudget::new(0, 0);
-        let accounting = filament_exact::ScalarLimits {
-            integer_bits: 1_000_000,
-            decimal_digits: 1_000_000,
-            scale_expansion: 1_000_000,
-            text_input_bytes: 1_000_000,
-            text_scalars: 1_000_000,
-            normalized_scalars: 1_000_000,
-            unit_edges: 1_000_000,
-            value_occurrences: 1_000_000,
-            work_units: 1_000_000,
-            result_units: 1_000_000,
-            projection_bytes: 1_000_000,
+        let bounds = Bounds::new(
+            ValueLimits {
+                integer_bits: 1_000_000,
+                decimal_digits: 1_000_000,
+                scale_expansion: 1_000_000,
+                text_input_bytes: 1_000_000,
+                text_scalars: 1_000_000,
+                normalized_scalars: 1_000_000,
+                unit_edges: 1_000_000,
+                value_occurrences: 1_000_000,
+            },
+            Cancel::new(),
+        );
+        let storage = StorageLimits {
+            pending_bytes: 1 << 30,
+            builder_bytes: 1 << 30,
+        };
+        let settings = StorageSettings {
+            builder: "storage.builder_bytes",
+            pending: "storage.pending_bytes",
         };
         let mut locations = Vec::new();
         for clause in clauses {
@@ -176,14 +186,14 @@ mod tests {
                     clause: clause.identity().clone(),
                     position,
                 };
-                let mut meter = Meter::new(accounting);
+                let mut ctx = EvalContext::route_root(&bounds, storage, settings);
                 let evaluation = checked
                     .evaluate_holds_for_use(
                         &atom,
                         over.clone(),
                         &[],
                         &objects,
-                        &mut meter,
+                        &mut ctx,
                         &claim,
                         &mut joins,
                     )
@@ -194,30 +204,35 @@ mod tests {
                         Value::Boolean(true)
                     ))
                 ));
-                // Completed evaluations carry no failure locus. Exercise the
-                // same use's first unpaid primitive to observe its real site.
-                let mut stopped_meter = Meter::new(filament_exact::ScalarLimits {
-                    work_units: 0,
-                    ..accounting
-                });
+                // Completed evaluations carry no failure locus. Stop the same
+                // use before its first dispatch to observe its real site.
+                let mut stopped_ctx = EvalContext::route_root(&bounds, storage, settings)
+                    .stopping_at(StopAtStep {
+                        step: std::num::NonZeroU64::MIN,
+                        cause: CancelCause::Requested,
+                    });
                 let stopped = checked
                     .evaluate_holds_for_use(
                         &atom,
                         over.clone(),
                         &[],
                         &objects,
-                        &mut stopped_meter,
+                        &mut stopped_ctx,
                         &claim,
                         &mut joins,
                     )
-                    .expect("the source callback retains its original accounting stop");
+                    .expect("the source callback retains its original stop");
                 assert!(matches!(
                     stopped.outcome,
-                    filament_eval::FamilyOutcome::Evaluated(filament_exact::Outcome::Incomplete(_))
+                    filament_eval::FamilyOutcome::Evaluated(filament_exact::Outcome::Stopped(
+                        filament_exact::Stop::Cancelled {
+                            cause: CancelCause::Requested
+                        }
+                    ))
                 ));
                 locations.push(
                     stopped.location.expect(
-                        "the first unpaid written primitive retains its actual source site",
+                        "the stopped dispatch retains its actual source site",
                     ),
                 );
             }
@@ -236,7 +251,7 @@ mod tests {
             clause: clauses[1].identity().clone(),
             position: 2,
         };
-        let mut meter = Meter::new(accounting);
+        let mut ctx = EvalContext::route_root(&bounds, storage, settings);
         assert!(
             matches!(
                 checked.evaluate_holds_for_use(
@@ -244,7 +259,7 @@ mod tests {
                     over.clone(),
                     &[],
                     &objects,
-                    &mut meter,
+                    &mut ctx,
                     &wrong,
                     &mut joins,
                 ),
@@ -281,19 +296,6 @@ mod tests {
                 observation: fsl_semantics::model::observation::ObservationLimits::default(),
                 expansion: super::super::ExpansionLimits {
                     max_candidates: 10000,
-                },
-                meter: filament_exact::ScalarLimits {
-                    integer_bits: 1_000_000,
-                    decimal_digits: 1_000_000,
-                    scale_expansion: 1_000_000,
-                    text_input_bytes: 1_000_000,
-                    text_scalars: 1_000_000,
-                    normalized_scalars: 1_000_000,
-                    unit_edges: 1_000_000,
-                    value_occurrences: 1_000_000,
-                    work_units: 1_000_000,
-                    result_units: 1_000_000,
-                    projection_bytes: 1_000_000,
                 },
                 emit: fsl_package::EmitLimits::new(16_777_216),
             },
@@ -530,7 +532,7 @@ mod tests {
 
     #[trace("FR-940-AC-61")]
     #[test]
-    fn shared_prepared_owners_and_probability_work_do_not_authenticate_another_runtime_observation()
+    fn shared_prepared_owners_do_not_authenticate_another_runtime_observation()
     {
         use super::super::ModelSystem;
         let (checked, packages) = owner_fixture("", "");
@@ -544,11 +546,10 @@ mod tests {
             .unwrap();
         let owners = input.normalized_models().unwrap().clone();
         let request = owner_request(input, &packages, &snapshots);
-        let scope = filament_exact::WorkScope::new(request.limits.meter);
         let cancel = filament_exact::Cancel::new();
         let first =
-            ModelSystem::new_probability_worker(request.clone(), scope.clone(), &cancel).unwrap();
-        let second = ModelSystem::new_probability_worker(request, scope, &cancel).unwrap();
+            ModelSystem::new_probability_worker(request.clone(), &cancel).unwrap();
+        let second = ModelSystem::new_probability_worker(request, &cancel).unwrap();
         assert!(std::sync::Arc::ptr_eq(
             &owners,
             first.input().normalized_models().unwrap()
@@ -569,9 +570,6 @@ mod tests {
             first.observation_environment(&observed).unwrap(),
             observed.environment()
         ));
-        assert!(second.observation_environment(&observed).is_none());
-        first.share_evaluation_meter(first.meter_limits());
-        assert!(first.observation_environment(&observed).is_some());
         assert!(second.observation_environment(&observed).is_none());
     }
 

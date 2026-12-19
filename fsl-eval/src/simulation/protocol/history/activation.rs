@@ -54,7 +54,7 @@ pub(super) fn extend(
             continue;
         };
         candidates
-            .charge()
+            .charge(&mut super::admission::diagnostic_context(native.owner))
             .map_err(super::native::Stop::Expansion)?;
         let mut next = configuration.copy(native.owner)?;
         let thread = started.append_to(
@@ -155,12 +155,14 @@ protocol Concurrent using p over (c: M::Cell) on each (opened: Boolean) {
             .protocol("Concurrent")
             .expect("original protocol");
         let body = &protocol.obligations().captures()[0].initializer();
+        let bounds = crate::simulation::test_route::bounds();
+        let mut ctx = crate::simulation::test_route::root(&bounds);
         let evaluation = package
             .evaluate_protocol_slot(
                 body,
                 vec![Some(over_value.clone()), Some(Value::Boolean(trigger))],
                 &ObjectEnvironment::default(),
-                &mut model.fresh_meter(),
+                &mut ctx,
             )
             .expect("original source capture runner");
         let filament_eval::FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(captured)) =

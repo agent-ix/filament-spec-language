@@ -179,6 +179,7 @@ pub fn sample_timed(
     q: u32,
     horizon: &Rational,
     max_sample_steps: u64,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<TimedSample, TimedSampleStop> {
     sample_timed_from(
         system,
@@ -189,6 +190,7 @@ pub fn sample_timed(
         horizon,
         &mut AtOrigin,
         max_sample_steps,
+        ctx,
     )
 }
 
@@ -225,6 +227,7 @@ pub fn sample_timed_from(
     within: &Rational,
     opens: &mut dyn WindowStart,
     max_sample_steps: u64,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<TimedSample, TimedSampleStop> {
     let start = system
         .state_key(initial)
@@ -245,9 +248,9 @@ pub fn sample_timed_from(
             };
             // A tick subject admits no delay of its own: its terminal states
             // stutter (FSpec FR-420 "Tick subjects") and are no time-lock.
-            let tick =
-                admit_timed_operation(system, || tick_step(system, &state, workload, step_at))?;
-            let Some((step, guarded, next, advance)) = tick? else {
+            let Some((step, guarded, next, advance)) =
+                tick_step(system, &state, workload, step_at, ctx)?
+            else {
                 if let (Some(period), Some(end)) = (ticking, &window_end) {
                     let mut stutter = stamp.add(period);
                     while stutter <= *end {
@@ -284,18 +287,14 @@ pub fn sample_timed_from(
             choice: 0,
             ..at
         };
-        let race = admit_timed_operation(system, || {
-            sample_timed_race(system, &state, workload, point, q)
-        })??;
+        let race = sample_timed_race(system, &state, workload, point, q, ctx)?;
         if let Some(choice) = &race.scheduler_choice {
             return Err(free_delay(choice)?.into());
         }
         let mut advanced = false;
         for race_step in race.steps {
             let next_stamp = stamp.add(&race_step.delay);
-            let rewards = admit_timed_operation(system, || {
-                step_rewards(system, &state, &race_step.transition)
-            })??;
+            let rewards = step_rewards(system, &state, &race_step.transition, ctx)?;
             let passes = window_end.as_ref().is_some_and(|end| next_stamp > *end);
             if !passes && positions(&steps) >= max_sample_steps {
                 return Err(TimedSampleStop::MaxSampleSteps);
@@ -327,7 +326,7 @@ pub fn sample_timed_from(
         if !advanced {
             // `quiescent_end` admits its own reads: `opens` admits its
             // readings itself, and a turn does not nest.
-            break quiescent_end(system, &state, &stamp, window_end.as_ref(), opens)?;
+            break quiescent_end(system, &state, &stamp, window_end.as_ref(), opens, ctx)?;
         }
     };
     Ok(TimedSample {
@@ -338,26 +337,6 @@ pub fn sample_timed_from(
         window_end,
         end,
     })
-}
-
-#[implements("FR-191-AC-8")]
-fn admit_timed_operation<T>(
-    system: &TimedSystem<'_, '_>,
-    operation: impl FnOnce() -> T,
-) -> Result<T, TimedSampleStop> {
-    admitted(system, operation).map_err(Into::into)
-}
-
-/// `operation` under one probability admission turn, which does not nest.
-#[implements("FR-191-AC-8")]
-fn admitted<T>(
-    system: &TimedSystem<'_, '_>,
-    operation: impl FnOnce() -> T,
-) -> Result<T, TimedRaceStop> {
-    system
-        .model_system()
-        .with_probability_admission(operation)
-        .map_err(|stop| TimedRaceStop::Timed(TimedStop::from(stop)))
 }
 
 /// The end of a dense-time run whose last race at `state`, stamped `stamp`,
@@ -380,11 +359,10 @@ pub(crate) fn quiescent_end(
     stamp: &Rational,
     window_end: Option<&Rational>,
     opens: &mut dyn WindowStart,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<SampleEnd, TimedRaceStop> {
     let remaining = window_end.map(|end| end.sub(stamp));
-    if let Some((locked, delay)) =
-        admitted(system, || time_locked(system, state, remaining.as_ref()))??
-    {
+    if let Some((locked, delay)) = time_locked(system, state, remaining.as_ref(), ctx)? {
         return Ok(SampleEnd::TimeLock {
             state: system
                 .state_key(&locked)
@@ -397,7 +375,8 @@ pub(crate) fn quiescent_end(
         None => opens.can_start_on_idle_tail(state),
     };
     if tail
-        && admitted(system, || system.is_quiescent(state.discrete()))?
+        && system
+            .is_quiescent(state.discrete(), ctx)
             .map_err(TimedRaceStop::Timed)?
     {
         return Ok(SampleEnd::DenseIdleTail);
@@ -433,9 +412,10 @@ pub(crate) fn time_locked(
     system: &TimedSystem<'_, '_>,
     state: &TimedState,
     remaining: Option<&Rational>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Option<(TimedState, Rational)>, TimedRaceStop> {
     let delays = system
-        .admissible_delays(state)
+        .admissible_delays(state, ctx)
         .map_err(TimedRaceStop::Timed)?;
     let Some((upper, closed)) = delays.upper() else {
         return Ok(None);
@@ -447,7 +427,7 @@ pub(crate) fn time_locked(
         return Ok(Some((state.clone(), zero())));
     }
     system
-        .delay(state, upper)
+        .delay(state, upper, ctx)
         .map_err(TimedRaceStop::Timed)?
         .ok_or(TimedRaceStop::StateKey)
         .map(|locked| Some((locked, upper.clone())))
@@ -479,15 +459,16 @@ pub fn advance_timed(
     workload: &Workload,
     at: ChoicePoint,
     q: u32,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<TimedAdvance, TimedSampleStop> {
-    let race = sample_timed_race(system, state, workload, at, q)?;
+    let race = sample_timed_race(system, state, workload, at, q, ctx)?;
     if let Some(choice) = &race.scheduler_choice {
         return Err(free_delay(choice)?.into());
     }
     if !race.steps.is_empty() {
         return Ok(TimedAdvance::Race(race.steps));
     }
-    match time_locked(system, state, None)? {
+    match time_locked(system, state, None, ctx)? {
         Some((locked, _)) => Err(TimedSampleStop::TimeLockedSample {
             state: system
                 .state_key(&locked)
@@ -548,13 +529,14 @@ pub fn step_rewards(
     system: &TimedSystem<'_, '_>,
     state: &TimedState,
     transition: &ModelTransition,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Vec<(Identifier, Value)>, TimedSampleStop> {
     let model = system.model_system();
     if model.zero_rewards().is_empty() {
         return Ok(Vec::new());
     }
     let actions = model
-        .enabled_actions(state.discrete())
+        .enabled_actions(state.discrete(), ctx)
         .map_err(|stop| TimedRaceStop::Timed(TimedStop::Expansion(stop)))?
         .map_err(|_| TimedSampleStop::Step(Box::new(SampleStop::UndecidedSuccessor)))?;
     actions
@@ -571,11 +553,12 @@ pub fn step_rewards(
 pub(crate) fn tick_actions(
     system: &TimedSystem<'_, '_>,
     state: &TimedState,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Option<TickActions>, TimedSampleStop> {
-    let successors = system.steps(state).map_err(TimedRaceStop::Timed)?;
+    let successors = system.steps(state, ctx).map_err(TimedRaceStop::Timed)?;
     let model = system.model_system();
     let mut actions = model
-        .enabled_actions(state.discrete())
+        .enabled_actions(state.discrete(), ctx)
         .map_err(|stop| TimedRaceStop::Timed(TimedStop::Expansion(stop)))?
         .map_err(|_| TimedSampleStop::Step(Box::new(SampleStop::UndecidedSuccessor)))?;
     for action in &mut actions {
@@ -608,8 +591,9 @@ fn tick_step(
     state: &TimedState,
     workload: &Workload,
     at: StepAt,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Option<(SampledStep, GuardedStep, TimedState, Rational)>, TimedSampleStop> {
-    let Some((actions, successors)) = tick_actions(system, state)? else {
+    let Some((actions, successors)) = tick_actions(system, state, ctx)? else {
         return Ok(None);
     };
     let model = system.model_system();
@@ -663,9 +647,10 @@ pub fn sample_timed_race(
     workload: &Workload,
     at: ChoicePoint,
     q: u32,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<TimedRace, TimedRaceStop> {
     let windows = system
-        .scheduled_windows(state)
+        .scheduled_windows(state, ctx)
         .map_err(TimedRaceStop::Timed)?;
     if windows.is_empty() {
         return Ok(TimedRace {
@@ -868,14 +853,14 @@ pub fn sample_timed_race(
     for (index, candidate) in ordered.into_iter().enumerate() {
         let after_delay = if index == 0 {
             system
-                .delay(&current, &delay)
+                .delay(&current, &delay, ctx)
                 .map_err(TimedRaceStop::Timed)?
         } else {
             Some(current.clone())
         }
         .ok_or(TimedRaceStop::TieDisabled)?;
         let reached = system
-            .steps(&after_delay)
+            .steps(&after_delay, ctx)
             .map_err(TimedRaceStop::Timed)?
             .into_iter()
             .find(|(step, _)| step.transition() == candidate.step.transition())

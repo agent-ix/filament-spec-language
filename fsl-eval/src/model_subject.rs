@@ -4,7 +4,7 @@
 //!
 //! A subject is FR-120's simulation request (the S4 package, its domain
 //! packages and snapshot provision, the initial states, the universes and
-//! the expansion limits and evaluation meter) together with any proof
+//! the expansion limits and value limits) together with any proof
 //! bounds, which qualify the item's identity. EN-1 applies a matching
 //! integer range to a state-field root during admission and exploration
 //! (FR-281-AC-22); other simulation callers leave roots unbounded.
@@ -19,12 +19,13 @@ use std::collections::BTreeSet;
 
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::temporal::FormulaNodeId;
-use filament_exact::{Incomplete, Meter, Value};
+use filament_exact::{Stop, Value};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_foundation::bound::ProofBound;
 use fsl_semantics::model::footprint::{FootprintRefusal, SymbolicLocation};
 use ix_trace_rs::implements;
 
+use crate::context::EvalContext;
 use crate::simulation::model::{ClauseOutcome, ModelSimState, ModelSimulationRequest};
 use crate::simulation::protocol::{ResolvedMemory, StepReads};
 use crate::simulation::ExpansionStop;
@@ -33,7 +34,7 @@ use crate::temporal::{AtomReading, CaptureReading, LetterStop};
 /// FR-125's model subject.
 pub struct ModelSubject<'a> {
     /// FR-120's request: package, provisions, initial states, universes,
-    /// expansion limits and evaluation meter budget.
+    /// expansion limits and value limits.
     pub simulation: ModelSimulationRequest<'a>,
     /// The ADR-014 B-4 proof bounds the item is qualified by.
     pub proof_bounds: Vec<ProofBound>,
@@ -104,11 +105,12 @@ pub struct ModelInstance {
 pub enum AtomStop {
     /// The operation canonical identity byte allowance or allocator stopped observation.
     Encoding(fsl_foundation::diagnostic::EncodingRefusal),
-    /// The evaluation meter ran out, in the state's observation or in the
-    /// evaluation (ADR-014 TR-5).
-    Incomplete(Incomplete),
-    /// The clause produced a semantic incomplete result rather than a meter
-    /// denial (FR-090-AC-27).
+    /// The kernel stopped the state's observation or the evaluation: a value
+    /// limit, a storage limit or a cancellation, carried unchanged (ADR-014
+    /// TR-5).
+    Stopped(Stop),
+    /// The clause produced a semantic incomplete result rather than a kernel
+    /// stop (FR-090-AC-27).
     FamilyIncomplete(Box<crate::semantic_incomplete::SemanticIncomplete>),
     /// The `holds` evaluation was refused, or completed no Boolean, with
     /// none undefined: for example an authored population bound exceeded
@@ -121,9 +123,9 @@ pub enum AtomStop {
     Fault(InternalFault),
 }
 
-impl From<Incomplete> for AtomStop {
-    fn from(incomplete: Incomplete) -> Self {
-        Self::Incomplete(incomplete)
+impl From<Stop> for AtomStop {
+    fn from(stop: Stop) -> Self {
+        Self::Stopped(stop)
     }
 }
 
@@ -137,9 +139,9 @@ pub fn refused_invariant(outcome: &ClauseOutcome) -> &'static str {
         ClauseOutcome::FamilyRefused(_) => "a-holds-atom-is-not-family-refused",
         ClauseOutcome::NotBoolean => "a-holds-atom-completes-a-boolean",
         ClauseOutcome::Stopped(_) => "a-holds-atom-evaluation-completes",
-        ClauseOutcome::KernelUndefined(_)
-        | ClauseOutcome::FamilyUndefined(_)
-        | ClauseOutcome::Incomplete(_) => "a-holds-atom-refusal-is-a-refusal",
+        ClauseOutcome::KernelUndefined(_) | ClauseOutcome::FamilyUndefined(_) => {
+            "a-holds-atom-refusal-is-a-refusal"
+        }
         ClauseOutcome::FamilyIncomplete(_) => "a-holds-atom-is-semantically-incomplete",
     }
 }
@@ -151,7 +153,7 @@ impl From<AtomStop> for LetterStop {
     fn from(stop: AtomStop) -> Self {
         match stop {
             AtomStop::Encoding(error) => Self::Encoding(error),
-            AtomStop::Incomplete(incomplete) => Self::Incomplete(incomplete),
+            AtomStop::Stopped(stop) => Self::Stopped(stop),
             AtomStop::FamilyIncomplete(cause) => Self::FamilyIncomplete(cause),
             AtomStop::Fault(fault) => Self::Fault(fault),
             AtomStop::Refused(outcome)
@@ -202,21 +204,24 @@ pub trait ModelLetters {
     ) -> Result<(), LetterStop> {
         self.begin_position(state).map_err(|stop| match stop {
             AtomStop::Refused(outcome) => match *outcome {
-                ClauseOutcome::KernelRefused(refusal) => LetterStop::PopulationRefused { at: position, refusal },
+                ClauseOutcome::KernelRefused(refusal) => LetterStop::PopulationRefused {
+                    at: position,
+                    refusal,
+                },
                 outcome => AtomStop::Refused(Box::new(outcome)).into(),
             },
             stop => stop.into(),
         })
     }
 
-    /// The `holds` atom `atom` for `instance` at `state`, charging `meter`.
+    /// The `holds` atom `atom` for `instance` at `state`, evaluated under `ctx`.
     /// The implementation reads the bound parameter as the state's own
     /// reference to the object held under the instance's key by the first
     /// population that overlaps the parameter's type and holds there an
     /// object conforming to it (FR-125 Instancing: the key identifies the
     /// instance, not its population); where no overlapping population does,
-    /// the read is `absent-key` undefined. An exhausted meter is
-    /// `Err(AtomStop::Incomplete)`; a refused evaluation, an unobservable
+    /// the read is `absent-key` undefined. A kernel stop is
+    /// `Err(AtomStop::Stopped)`; a refused evaluation, an unobservable
     /// state and a broken invariant are the other [`AtomStop`]s, never a
     /// reading and never a panic.
     ///
@@ -228,17 +233,17 @@ pub trait ModelLetters {
         atom: FormulaNodeId,
         instance: &ModelInstance,
         state: &ModelSimState,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<AtomReading, AtomStop>;
 
     /// The `when` condition of the clause's guarded `on each` activation for
-    /// `instance` at `state`, charging `meter`: true where the position
+    /// `instance` at `state`, over `ctx`: true where the position
     /// activates the clause, false where it does not, undefined where the
     /// condition has no value. The engine calls it only for a clause whose
     /// activation has a condition, at each position the clause's monitor
     /// reads. The `over` parameter and the trigger binder are both the
-    /// instance's object. The stops are those of [`Self::atom`]: an exhausted
-    /// meter is `Err(AtomStop::Incomplete)`, never a reading. The reading is
+    /// instance's object. The stops are those of [`Self::atom`]: a kernel
+    /// stop is `Err(AtomStop::Stopped)`, never a reading. The reading is
     /// as invariant under a symmetry of the subject as a `holds` atom's
     /// (FR-151).
     ///
@@ -249,11 +254,11 @@ pub trait ModelLetters {
         &self,
         instance: &ModelInstance,
         state: &ModelSimState,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<AtomReading, AtomStop>;
 
     /// FR-337 "Capture observation": fix the clause's captures for `instance`
-    /// at `state`, an activation position, charging `meter`: each initializer
+    /// at `state`, an activation position, over `ctx`: each initializer
     /// in source order through the clause evaluator, once, with the `over`
     /// parameter and the trigger binder both the instance's object and each
     /// earlier capture bound to its value. The engine calls it at position 0
@@ -272,7 +277,7 @@ pub trait ModelLetters {
         &self,
         _instance: &ModelInstance,
         _state: &ModelSimState,
-        _meter: &mut Meter,
+        _ctx: &mut EvalContext<'_>,
     ) -> Result<CaptureReading, AtomStop> {
         Err(AtomStop::Fault(InternalFault::new(
             "model-letters",
@@ -308,7 +313,7 @@ pub trait ModelLetters {
         &self,
         _instance: &ModelInstance,
         _state: &ModelSimState,
-        _meter: &mut Meter,
+        _ctx: &mut EvalContext<'_>,
     ) -> Result<(CaptureReading, Vec<Value>), AtomStop> {
         Err(AtomStop::Fault(InternalFault::new(
             "model-letters",
@@ -329,10 +334,10 @@ pub trait ModelLetters {
         instance: &ModelInstance,
         state: &ModelSimState,
         captures: &[Value],
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<AtomReading, AtomStop> {
         if captures.is_empty() {
-            return self.atom(atom, instance, state, meter);
+            return self.atom(atom, instance, state, ctx);
         }
         Err(AtomStop::Fault(InternalFault::new(
             "model-letters",

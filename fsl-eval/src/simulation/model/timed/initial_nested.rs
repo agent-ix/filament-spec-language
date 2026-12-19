@@ -1,83 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Ordered, finite structural layers. The explicit stack holds only one
 //! prefix, including zero-length rows and the current holder's cursor.
-use super::super::{
-    key_budget, walk::exhausted, ModelKeyBudget, ModelKeyError, ModelKeyExpansionError,
-};
+use super::super::{key_budget, walk::exhausted, ModelKeyError, ModelKeyExpansionError};
 use super::*;
+use crate::context::EvalContext;
 use crate::simulation::ExpansionLimit;
-use filament_exact::{
-    Cancel, Charge, ChargePoint, IntegerDecimalBudget, LimitKind, Meter, Outcome, Reservation,
-    ReservationDenied, ValueType,
-};
+use filament_exact::{Outcome, Stop, ValueType};
 use fsl_foundation::diagnostic::EncodingRefusal;
-use std::cell::RefCell;
 
-struct Funding<'a, 'b> {
-    meter: &'a RefCell<&'b mut Meter>,
-    denied: Option<LimitKind>,
-}
-
-impl Funding<'_, '_> {
-    #[implements("FR-230-AC-78")]
-    fn charge(&mut self, charge: Charge) -> Result<(), ReservationDenied> {
-        self.meter.borrow_mut().charge(charge).map_err(|stop| {
-            self.denied = Some(stop.limit_kind);
-            ReservationDenied
-        })
-    }
-}
-impl Reservation for Funding<'_, '_> {
-    #[implements("FR-230-AC-78")]
-    fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
-        self.charge(
-            Charge::new(ChargePoint::GraphResultRetain)
-                .results(u64::try_from(bytes).map_err(|_| ReservationDenied)?),
-        )
-    }
-}
-impl IntegerDecimalBudget for Funding<'_, '_> {
-    #[implements("FR-230-AC-78")]
-    fn work(&mut self, units: u64) -> Result<(), ReservationDenied> {
-        self.charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(units)))
-    }
-}
-impl ModelKeyBudget for Funding<'_, '_> {
-    #[implements("FR-230-AC-78")]
-    fn integer(&mut self, value: &Integer) -> Result<(), ReservationDenied> {
-        self.charge(
-            Charge::new(ChargePoint::GraphResultRetain)
-                .size(LimitKind::IntegerBits, value.magnitude_bits()),
-        )
-    }
-}
-
+/// Run `run` under the key policy the context's bounds and builder budget
+/// fund. Cancellation keeps the cause the bounds observed.
 #[implements("FR-230-AC-78")]
 pub(in crate::simulation::model) fn funded<T>(
-    meter: &mut Meter,
-    cancel: &Cancel,
+    ctx: &EvalContext<'_>,
     run: impl FnOnce(&dyn KeyPolicy) -> Result<T, ExpansionStop>,
 ) -> Result<T, ExpansionStop> {
-    under_meter(&RefCell::new(meter), cancel, run)
-}
-
-#[implements("FR-230-AC-78")]
-fn under_meter<T>(
-    meter: &RefCell<&mut Meter>,
-    cancel: &Cancel,
-    run: impl FnOnce(&dyn KeyPolicy) -> Result<T, ExpansionStop>,
-) -> Result<T, ExpansionStop> {
-    let mut funding = Funding {
-        meter,
-        denied: None,
-    };
     let result = {
-        let scope = key_budget::KeyScope {
-            identity: Default::default(),
-            budget: RefCell::new(&mut funding),
-            cancel,
-            refused: RefCell::new(None),
-        };
+        let scope = key_budget::KeyScope::new(Default::default(), ctx);
         scope.finish(run(&scope))
     };
     result.map_err(|error| match error {
@@ -85,12 +24,9 @@ fn under_meter<T>(
         ModelKeyExpansionError::Key(ModelKeyError::Encoding(EncodingRefusal::Allocation {
             requested,
         })) => ExpansionStop::allocation(requested),
-        ModelKeyExpansionError::Key(ModelKeyError::Cancelled(_)) => {
-            crate::simulation::CANCELLED_STOP
+        ModelKeyExpansionError::Key(ModelKeyError::Stopped(stop)) => {
+            super::super::walk::stopped(stop)
         }
-        ModelKeyExpansionError::Key(ModelKeyError::Denied) => exhausted(
-            ExpansionLimit::EvaluationMeter(funding.denied.unwrap_or(LimitKind::WorkUnits)),
-        ),
         ModelKeyExpansionError::Key(_) => stop(BROKEN),
     })
 }
@@ -122,11 +58,11 @@ fn holders<'a>(
 ) -> Result<Vec<Holder<'a>>, ExpansionStop> {
     let mut holders = Vec::new();
     for (population, objects) in &state.state().populations {
-        policy.work(1)?;
+        policy.poll()?;
         for (key, object) in objects.iter() {
-            policy.work(1)?;
+            policy.poll()?;
             for (owner, field, min, max) in &system.clock_counts {
-                policy.work(1)?;
+                policy.poll()?;
                 if *owner != object.type_identity
                     || matches!(&field.value_type, ValueType::Collection(ty) if ty.element()==&ValueType::Boolean)
                     || super::super::clock_size::selected_map(&system.clock_size_places, &field.key)
@@ -135,7 +71,7 @@ fn holders<'a>(
                 }
                 let mut row = None;
                 for shape in &system.nested_counts {
-                    policy.work(1)?;
+                    policy.poll()?;
                     if shape.owner == *owner && shape.field == field.key {
                         row = Some(shape.inner);
                         break;
@@ -177,7 +113,7 @@ fn materialize(
     holders: &[Holder<'_>],
     digits: &[Digit],
     policy: &dyn KeyPolicy,
-    meter: &RefCell<&mut Meter>,
+    ctx: &EvalContext<'_>,
     dimension: usize,
 ) -> Result<TimedState, ExpansionStop> {
     let p = Some(policy);
@@ -185,7 +121,7 @@ fn materialize(
     let mut next = state.clone();
     let mut digits = digits.iter();
     for holder in holders {
-        policy.work(1)?;
+        policy.poll()?;
         let count = digits.next().ok_or_else(|| stop(BROKEN))?.value;
         let value = if let ValueType::Collection(sequence) = &holder.field.value_type {
             let mut lengths = Vec::new();
@@ -195,21 +131,16 @@ fn materialize(
                 usize::try_from(count).map_err(|_| policy.fail(ModelKeyError::SizeOverflow))?,
             )?;
             for _ in 0..count {
-                policy.work(1)?;
+                policy.poll()?;
                 let n = Integer::from(digits.next().ok_or_else(|| stop(BROKEN))?.value);
-                policy.integer(&n)?;
                 lengths.push(Value::Integer(n));
             }
-            match filament_exact::form(sequence, lengths, &mut meter.borrow_mut()) {
+            match filament_exact::form(sequence, lengths, ctx.bounds(), ctx.builder()) {
                 Outcome::Completed(value) => value,
-                Outcome::Incomplete(error) => {
-                    return Err(exhausted(ExpansionLimit::EvaluationMeter(error.limit_kind)))
-                }
-                _ => return Err(stop(BROKEN)),
+                Outcome::Stopped(stop) => return Err(super::super::walk::stopped(stop)),
             }
         } else {
             let n = Integer::from(count);
-            policy.integer(&n)?;
             Value::Integer(n)
         };
         super::super::initial_domain::ranged::write_clock_field(
@@ -221,9 +152,7 @@ fn materialize(
             policy,
         )?;
     }
-    visit(p, dimension)?;
-    policy.integer(&Integer::zero())?;
-    policy.integer(&Integer::one())?;
+    visit(p)?;
     let mut values = Vec::new();
     reserve(p, &mut values, dimension)?;
     values.resize(dimension, zero());
@@ -242,7 +171,7 @@ fn layer<E>(
     let mut stack: Vec<Digit> = Vec::new();
     let mut cursor: (usize, Option<u64>, u64) = (0, None, total);
     loop {
-        policy.work(1)?;
+        policy.poll()?;
         let (index, rows, remaining) = cursor;
         if let Some(holder) = holders.get(index) {
             let (mut low, high) = if let Some(left) = rows {
@@ -283,7 +212,7 @@ fn layer<E>(
             }
         }
         loop {
-            policy.work(1)?;
+            policy.poll()?;
             let Some(last) = stack.last_mut() else {
                 return Ok(Ok(()));
             };
@@ -317,7 +246,7 @@ impl TimedSystem<'_, '_> {
         &self,
         state: &ModelSimState,
         policy: Option<&dyn KeyPolicy>,
-        cancel: Option<&Cancel>,
+        ctx: &EvalContext<'_>,
     ) -> Result<super::super::domain::ClockSelectorMaxima, ExpansionStop> {
         let mut selectors = self.clock_selectors.clone();
         if !self.has_nested_banks() {
@@ -325,7 +254,7 @@ impl TimedSystem<'_, '_> {
         }
         let mut fill = |policy: &dyn KeyPolicy| {
             for holder in &self.holders {
-                policy.work(1)?;
+                policy.poll()?;
                 if !holder.is_nested_bank() {
                     continue;
                 }
@@ -333,14 +262,14 @@ impl TimedSystem<'_, '_> {
                     .model()
                     .clock(holder.clock)
                     .ok_or_else(|| stop(BROKEN))?;
-                visit(Some(policy), clock.path().len())?;
+                visit(Some(policy))?;
                 let arity = clock.slots().count();
                 let mut tuples = Vec::new();
                 self.nested_slots(holder, state.state(), Some(policy), |slots| {
                     if slots.len() != arity {
                         return Err(stop(BROKEN));
                     }
-                    visit(Some(policy), slots.len())?;
+                    visit(Some(policy))?;
                     let mut tuple = Vec::new();
                     reserve(Some(policy), &mut tuple, slots.len())?;
                     for slot in slots {
@@ -370,14 +299,7 @@ impl TimedSystem<'_, '_> {
         };
         match policy {
             Some(policy) => fill(policy)?,
-            None => {
-                let token = self.system.plan_cancel_handle().unwrap_or_default();
-                funded(
-                    &mut self.system.evaluation_meter(),
-                    cancel.unwrap_or(&token),
-                    fill,
-                )?;
-            }
+            None => funded(ctx, fill)?,
         }
         Ok(selectors)
     }
@@ -390,30 +312,28 @@ impl TimedSystem<'_, '_> {
     #[implements("FR-230-AC-78")]
     pub fn visit_initials<E>(
         &self,
-        meter: &mut Meter,
-        cancel: &Cancel,
         mut accept: impl FnMut(TimedState) -> Result<(), E>,
+        ctx: &EvalContext<'_>,
     ) -> Result<Result<(), E>, TimedStop> {
         if self.free_delay || self.system.nested_counts.is_empty() {
-            for state in self.initial()? {
-                if cancel.poll() {
-                    return Err(TimedStop::Expansion(crate::simulation::CANCELLED_STOP));
-                }
+            for state in self.initial(ctx)? {
+                ctx.bounds()
+                    .poll()
+                    .map_err(|stop| TimedStop::Expansion(super::super::walk::stopped(stop)))?;
                 if let Err(done) = accept(state) {
                     return Ok(Err(done));
                 }
             }
             return Ok(Ok(()));
         }
-        let meter = RefCell::new(meter);
-        let result = under_meter(&meter, cancel, |policy| {
+        let result = funded(ctx, |policy| {
             let mut emit = |state: TimedState, excess: bool| {
                 if excess {
                     return Err(None);
                 }
                 accept(state).map_err(Some)
             };
-            self.nested_initials(policy, &meter, &mut emit)
+            self.nested_initials(policy, ctx, &mut emit)
         })?;
         match result {
             Ok(()) => Ok(Ok(())),
@@ -428,12 +348,11 @@ impl TimedSystem<'_, '_> {
     pub(super) fn collect_nested(
         &self,
         policy: Option<&dyn KeyPolicy>,
+        ctx: &EvalContext<'_>,
     ) -> Result<Vec<TimedState>, ExpansionStop> {
-        let mut evaluation = self.system.evaluation_meter();
-        let meter = RefCell::new(&mut *evaluation);
         let collect = |policy: &dyn KeyPolicy| {
             let mut result = Vec::new();
-            let outcome = self.nested_initials(policy, &meter, &mut |state, excess| {
+            let outcome = self.nested_initials(policy, ctx, &mut |state, excess| {
                 if u64::try_from(result.len()).unwrap_or(u64::MAX)
                     >= self.system.limits.max_candidates
                 {
@@ -456,11 +375,7 @@ impl TimedSystem<'_, '_> {
         };
         match policy {
             Some(policy) => collect(policy),
-            None => under_meter(
-                &meter,
-                &self.system.plan_cancel_handle().unwrap_or_default(),
-                collect,
-            ),
+            None => funded(ctx, collect),
         }
     }
 
@@ -468,20 +383,20 @@ impl TimedSystem<'_, '_> {
     fn nested_initials<E>(
         &self,
         policy: &dyn KeyPolicy,
-        meter: &RefCell<&mut Meter>,
+        ctx: &EvalContext<'_>,
         emit: &mut impl FnMut(TimedState, bool) -> Result<(), E>,
     ) -> Result<Result<(), E>, ExpansionStop> {
         let mut total = 0;
         loop {
-            policy.work(1)?;
+            policy.poll()?;
             let mut later = None;
             let mut visit_base = |state: &ModelSimState| {
-                policy.work(1)?;
+                policy.poll()?;
                 let holders = holders(self.system, state, policy)?;
                 let mut min = 0u128;
                 let mut max = 0u128;
                 for h in &holders {
-                    policy.work(1)?;
+                    policy.poll()?;
                     // A unique flat clock collection can have an impossible
                     // minimum. Its empty domain annihilates the whole product,
                     // even when another holder admits unboundedly many rows.
@@ -502,7 +417,7 @@ impl TimedSystem<'_, '_> {
                 }
                 layer(&holders, total, policy, &mut |digits| {
                     let initial =
-                        materialize(state, &holders, digits, policy, meter, self.places.len())?;
+                        materialize(state, &holders, digits, policy, ctx, self.places.len())?;
                     let excess = self.count_live(initial.discrete(), Some(policy), true)?
                         > self.max_clocks.get();
                     Ok(emit(initial, excess))
@@ -521,7 +436,7 @@ impl TimedSystem<'_, '_> {
             } else if let Err(done) = super::super::initial_domain::ranged::visit_staged(
                 self.system,
                 policy,
-                meter,
+                ctx,
                 &mut visit_base,
             )? {
                 return Ok(Err(done));

@@ -1405,7 +1405,9 @@ mod retained_component_tests {
             );
             assert!(matches!(
                 model.write_component_into(&component, identity, &mut writer),
-                Err(crate::simulation::model::ModelKeyError::Denied)
+                Err(crate::simulation::model::ModelKeyError::Unsupported(
+                    super::super::memory::borrowed::ADMISSION_REFUSED
+                ))
             ));
         }
         assert_eq!(denied.0.consumed().work, 0);

@@ -3,7 +3,7 @@
 //! records from it (FR-101).
 
 use crate::simulation::key::StateKey;
-use filament_exact::LimitKind;
+use filament_exact::{LimitKind, PhysicalStop, Stop, StorageClass};
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::catalog::Category;
 use fsl_foundation::diagnostic::category_of;
@@ -56,6 +56,37 @@ impl ExpansionStop {
         }
     }
 
+    /// The expansion stop a kernel stop ends an evaluation with. A
+    /// cancellation or deadline is the run's `cancelled` cause, never a
+    /// verdict; a value limit or live storage bound names what ran out; a
+    /// physical allocation failure keeps its measured size; a semantic stop
+    /// reaching an expansion is a broken established invariant.
+    #[must_use]
+    pub fn from_stop(stop: Stop) -> Self {
+        match stop {
+            Stop::Cancelled { .. } => super::explore::CANCELLED_STOP,
+            Stop::ValueLimit { limit, .. } => Self {
+                cause: super::model::EXHAUSTED,
+                limit: Some(ExpansionLimit::ValueLimit(limit)),
+                allocation_requested: None,
+            },
+            Stop::Physical(PhysicalStop::WorkspaceLimit { class, .. }) => Self {
+                cause: super::model::EXHAUSTED,
+                limit: Some(ExpansionLimit::Storage(class)),
+                allocation_requested: None,
+            },
+            Stop::Physical(PhysicalStop::Allocation { requested_bytes }) => {
+                Self::allocation(requested_bytes)
+            }
+            Stop::Physical(PhysicalStop::Capacity { .. }) => Self::allocation(usize::MAX),
+            Stop::Semantic(_) => Self {
+                cause: super::model::BROKEN,
+                limit: None,
+                allocation_requested: None,
+            },
+        }
+    }
+
     /// Whether an invariant of the system broke (ADR-013 O-17
     /// `internal-failure`), rather than a budget or input stopping it.
     pub fn is_internal_failure(&self) -> bool {
@@ -67,8 +98,10 @@ impl ExpansionStop {
 /// `resource_exhausted`/`insufficient-next-charge` ran out of.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum ExpansionLimit {
-    /// A clause evaluation exhausted the evaluation meter.
-    EvaluationMeter(LimitKind),
+    /// A clause evaluation was refused by a value limit.
+    ValueLimit(LimitKind),
+    /// A clause evaluation exhausted a live storage bound.
+    Storage(StorageClass),
     /// The expansion reached `max_candidates`.
     MaxCandidates,
 }
@@ -78,9 +111,21 @@ impl ExpansionLimit {
     #[must_use]
     pub fn limit_name(self) -> &'static str {
         match self {
-            Self::EvaluationMeter(kind) => kind.as_str(),
+            Self::ValueLimit(kind) => kind.as_str(),
+            Self::Storage(class) => storage_limit_name(class),
             Self::MaxCandidates => "max_candidates",
         }
+    }
+}
+
+/// The `storage.*` setting a stop at the live byte bound of `class` names.
+const fn storage_limit_name(class: StorageClass) -> &'static str {
+    match class {
+        StorageClass::Workspace => "storage.workspace_bytes",
+        StorageClass::Builder => "storage.builder_bytes",
+        StorageClass::Pending => "storage.pending_bytes",
+        StorageClass::Retained => "storage.retained_bytes",
+        StorageClass::Cache => "storage.cache_bytes",
     }
 }
 

@@ -300,7 +300,9 @@ pub(super) fn extend(
     let reader = dispatches.reader(native.owner)?;
     for (kind, outcome, effect) in outcomes(reader.as_ref(), &successes) {
         for record in &admitted {
-            candidates.charge().map_err(Stop::Expansion)?;
+            candidates
+                .charge(&mut super::admission::diagnostic_context(native.owner))
+                .map_err(Stop::Expansion)?;
             let mut next = configuration.copy(native.owner)?;
             admit_attempt(&mut next, thread, template, native)?;
             admit_lookups(&next, thread, native)?;
@@ -443,7 +445,9 @@ fn finish(
     candidates: &mut CandidateCount,
 ) -> Result<(), driver::Stop> {
     let (status, kind, record) = outcome;
-    candidates.charge().map_err(Stop::Expansion)?;
+    candidates
+        .charge(&mut super::admission::diagnostic_context(native.owner))
+        .map_err(Stop::Expansion)?;
     let mut next = configuration.copy(native.owner)?;
     admit_lookups(&next, thread, native)?;
     trace(native, &mut next, thread, record, kind, None)?;

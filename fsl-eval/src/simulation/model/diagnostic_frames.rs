@@ -20,7 +20,7 @@ use crate::simulation::ExpansionStop;
 /// it borrows the SAME original O instead of cloning its maps for each clause.
 /// The value/origin metadata is not flattened or reconstructed from a value.
 pub(super) fn pre_observations<'observation>(
-    walk: &'observation Walk<'_, '_>,
+    walk: &'observation Walk<'_, '_, '_>,
     clause: &ClauseInfo,
     row: &Row,
     arguments: &[(String, Value)],
@@ -62,7 +62,7 @@ pub(super) fn pre_observations<'observation>(
 /// authority by borrow. Arguments/results still use the original native copy
 /// contract, after the common constructor's admission, with no new meter.
 pub(super) fn operation_observations<'observation>(
-    walk: &Walk<'_, '_>,
+    walk: &Walk<'_, '_, '_>,
     observations: (&'observation Observation, &'observation Observation),
     receiver: &ObjectReference,
     arguments: &[(String, Value)],
@@ -97,7 +97,7 @@ pub(super) fn operation_observations<'observation>(
 
 #[implements("FR-226-AC-13")]
 pub(super) fn post_observations<'observation>(
-    walk: &'observation Walk<'_, '_>,
+    walk: &'observation Walk<'_, '_, '_>,
     clause: &ClauseInfo,
     row: &Row,
     arguments: &[(String, Value)],
@@ -184,7 +184,7 @@ fn copied_node(
 /// is constructed outside that unique value-constructor loan, so the SAME
 /// arena/retention owner is never re-entered through a RefCell callback.
 pub(super) fn operation_frame<O: std::borrow::Borrow<Observation>>(
-    walk: &Walk<'_, '_>,
+    walk: &Walk<'_, '_, '_>,
     observations: &OperationContractObservations<O>,
     has_result: bool,
     slots: usize,
@@ -204,7 +204,7 @@ pub(super) fn operation_frame<O: std::borrow::Borrow<Observation>>(
 /// State clauses bind the original declaration's selected names, rather than
 /// assuming the observation's operation arguments have the same slice order.
 pub(super) fn state_frame<'name, O: std::borrow::Borrow<Observation>>(
-    walk: &Walk<'_, '_>,
+    walk: &Walk<'_, '_, '_>,
     observations: &AdmittedObservations<O>,
     has_result: bool,
     slots: usize,
@@ -260,7 +260,7 @@ impl<O> NativeBindings for AdmittedObservations<O> {
 
 #[implements("FR-226-AC-13")]
 fn binding_frame<'name>(
-    walk: &Walk<'_, '_>,
+    walk: &Walk<'_, '_, '_>,
     observations: &impl NativeBindings,
     has_result: bool,
     slots: usize,
@@ -397,12 +397,12 @@ fn text_comparison(
         .and_then(|units| units.checked_add(1))
         .and_then(|units| u64::try_from(units).ok())
         .ok_or(super::ModelKeyError::SizeOverflow)?;
-    let work = values.work(units);
+    let work = values.poll();
     values.required(work)
 }
 
 pub(super) fn copied_origins(
-    walk: &Walk<'_, '_>,
+    walk: &Walk<'_, '_, '_>,
     original: &AdmittedValueOrigins,
 ) -> Result<AdmittedValueOrigins, ExpansionStop> {
     walk.prepare_native_values(&mut |values| {
