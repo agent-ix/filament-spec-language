@@ -4,6 +4,7 @@
 //! `filament.dimension-equivalence-node/v1` keys and the classes they derive.
 
 use filament_semantic_value::checking::CheckMode;
+use fsl_semantics::check::test_support::TestExec;
 use fsl_semantics::check::{
     AssemblyCause, AssemblyError, DimensionEquivalence, EquivalenceClasses, EquivalenceFault,
     EquivalenceRetained, PackageDeclarations, TopologyFault, TopologyRetained,
@@ -195,10 +196,37 @@ fn refused_over_quantities(body: &str) -> (AssemblyCause, String, String) {
 fn retained(cause: &AssemblyCause) -> Vec<String> {
     match cause {
         AssemblyCause::DimensionEquivalence { retained, .. } => {
-            retained.iter().map(ToString::to_string).collect()
+            retained.iter().map(retained_text).collect()
         }
         other => panic!("an equivalence refusal, not {other:?}"),
     }
+}
+
+/// One retained item as its diagnostic text: a declaration as `first ~ second`,
+/// a dimension or unit as its name, a value as `numerator/denominator`.
+fn retained_text(retained: &EquivalenceRetained) -> String {
+    match retained {
+        EquivalenceRetained::Declaration {
+            dimensions: [first, second],
+            ..
+        } => format!("{first} ~ {second}"),
+        EquivalenceRetained::Dimension { name, .. } | EquivalenceRetained::Unit { name } => {
+            name.clone()
+        }
+        EquivalenceRetained::Value(value) => rational_text(value),
+    }
+}
+
+/// `value` as `numerator/denominator`.
+fn rational_text(value: &filament_exact::Rational) -> String {
+    let exec = TestExec::roomy();
+    let text = |part: &filament_exact::Integer| {
+        part.to_decimal_text(exec.bounds(), exec.storage())
+            .expect("within the fixture limits")
+            .as_str()
+            .to_owned()
+    };
+    format!("{}/{}", text(value.numerator()), text(value.denominator()))
 }
 
 /// FR-091-AC-60 (TC-483), FSpec FR-142-AC-22: pairs of two base dimensions
@@ -499,12 +527,17 @@ fn dimension_equivalences_are_decided_by_fr_142_steps() {
     assert_eq!(admitted(&reordered).len(), 3);
 }
 
-fn exact(numerator: i64, denominator: i64) -> filament_exact::Rational {
-    filament_exact::Rational::new(
-        filament_exact::Integer::from(numerator),
-        filament_exact::Integer::from(denominator),
+fn exact(numerator: i64, denominator: i64) -> filament_exact::StorageBox<filament_exact::Rational> {
+    let exec = TestExec::roomy();
+    let value = filament_exact::Rational::from_parts(
+        &filament_exact::Integer::from(numerator),
+        &filament_exact::Integer::from(denominator),
+        exec.bounds(),
+        exec.storage(),
     )
-    .expect("a rational")
+    .expect("a rational");
+    filament_exact::StorageBox::admitted(value, exec.bounds(), exec.storage())
+        .expect("within the fixture limits")
 }
 
 /// FR-091-AC-62 (TC-483): `F::Mass` has no unit, so naming `F::kg`
@@ -1152,7 +1185,7 @@ fn a_source_unit_over_an_affine_package_unit_carries_its_offset_into_step_five()
         "invalid_package/invalid-value"
     );
     assert!(
-        retained(&cause).contains(&exact(5, 1).to_string()),
+        retained(&cause).contains(&rational_text(&exact(5, 1))),
         "{cause:?}"
     );
     assert!(at.starts_with("dimension Dur ~"), "{at}");

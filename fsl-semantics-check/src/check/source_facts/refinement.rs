@@ -26,11 +26,11 @@ use fsl_foundation::selection::AuthoredProfileSelection;
 use fsl_foundation::Span;
 use ix_trace_rs::implements;
 
+use crate::check::exact_ops::Exact;
 use crate::check::refinement::{
     KeyedClassCatalog, KeyedRefinementRows, RefinementClassCatalog, RefinementFairness,
     RefinementStepSource, RowRoots,
 };
-use crate::check::exact_ops::Exact;
 use crate::check::step_simulation::StepSimulationEntry;
 use crate::check::{AbstractSide, AbstractStepClass, RefinementCause, RefinementRefusal};
 
@@ -73,7 +73,6 @@ impl StepFacts {
             .as_ref()
             .map(|roots| (roots.operation.0.clone(), roots.operation.1.as_str()))
     }
-
 }
 
 /// The FSL-only facts of one checked refinement.
@@ -253,7 +252,6 @@ impl RefinementFacts {
     pub fn row_keys(&self) -> Option<&KeyedRefinementRows> {
         self.row_keys.as_ref()
     }
-
 }
 
 /// Every row expression of `refinement`, in the order `RefinementFacts::row`

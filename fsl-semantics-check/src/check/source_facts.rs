@@ -476,7 +476,8 @@ impl SourceFactsCell {
             let node = body.node(construct::node_id(index));
             nodes.push(construct::node(
                 copy_kind(node.kind(), exact)?,
-                node.value_type().checked_copy(exact.bounds(), exact.storage())?,
+                node.value_type()
+                    .checked_copy(exact.bounds(), exact.storage())?,
                 node.location().clone(),
             ));
         }
@@ -503,7 +504,8 @@ impl SourceFactsCell {
             };
             nodes.push(construct::node(
                 kind,
-                node.value_type().checked_copy(exact.bounds(), exact.storage())?,
+                node.value_type()
+                    .checked_copy(exact.bounds(), exact.storage())?,
                 locate(node.location()),
             ));
         }

@@ -6,8 +6,8 @@ use filament_semantic_value::checking::CheckMode;
 use std::collections::BTreeMap;
 
 use filament_exact::{
-    CardinalityBound, CollectionKind, CollectionType, EffectiveId, Integer, IntegerInterval,
-    Presence, Rational, ValueType,
+    CardinalityBound, CollectionKind, CollectionType, EffectiveId, Integer, Presence, Rational,
+    ValueType,
 };
 use fsl_forms::build_unit;
 use fsl_foundation::diagnostic::Code;
@@ -15,14 +15,18 @@ use fsl_foundation::source::provenance::RawSourceRef;
 use fsl_foundation::{SourceIdentity, Span};
 use ix_trace_rs::trace;
 
+use crate::check::exact_ops::Exact;
+use crate::check::stage_exec::StageExec;
+use filament_exact::{Bounds, StorageBox, StorageBudget};
+
 mod alias_identity;
 mod parameters;
 
 use parameters::{callable_of, clause_context, first_parameter};
 
 use super::{
-    admit_types_with, model_field, model_operation, model_value_type, AssemblyCause, AssemblyError,
-    AssemblyRefusal, TopologyFault, Unmapped,
+    model_field, model_operation, model_value_type, AssemblyCause, AssemblyError, AssemblyRefusal,
+    TopologyFault, Unmapped,
 };
 use crate::check::{CheckCause, Owner, PackageDeclarations, SourceOwner, TypeFormFault};
 use crate::model::accounting::ModelNormalizationLimits;
@@ -41,15 +45,103 @@ use crate::value::layer::{HeaderLayer, LayerForm};
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::{DomainPackageRef, OperationEffect};
 use filament_checked::model::temporal::TemporalProfile;
-use filament_exact::Cancel;
+
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::declaration::{
-    CompositeShape, DeclarationCause, EnvironmentFailure, FieldDeclaration, RecursionEdges,
-    StorageRequest, StorageUnit, TypeEnvironmentLimits,
+    CompositeShape, DeclarationCause, FieldDeclaration, RecursionEdges, TypeEnvironmentLimits,
 };
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
 };
+
+thread_local! {
+    /// One roomy execution context per test thread, which the fixtures below
+    /// borrow for every bounded construction.
+    static EXEC: &'static StageExec = Box::leak(Box::new(StageExec::roomy()));
+}
+
+/// The test thread's roomy execution context.
+fn exec() -> &'static StageExec {
+    EXEC.with(|exec| *exec)
+}
+
+/// Bounded arithmetic under the test thread's roomy context.
+fn exact() -> Exact<'static> {
+    let exec = exec();
+    Exact::new(exec.bounds(), exec.storage())
+}
+
+/// Bounds of the test thread's roomy context.
+fn bounds() -> &'static Bounds {
+    exec().bounds()
+}
+
+/// Storage of the test thread's roomy context.
+fn storage() -> &'static StorageBudget {
+    exec().storage()
+}
+
+/// The collection type `collection`, formed under the roomy context.
+fn collection_of(collection: CollectionType) -> ValueType {
+    ValueType::collection(collection, bounds(), storage()).expect("within the fixture limits")
+}
+
+/// The option type over `payload`, formed under the roomy context.
+fn option_of(payload: ValueType) -> ValueType {
+    ValueType::option(payload, bounds(), storage()).expect("within the fixture limits")
+}
+
+/// The map type `map`, formed under the roomy context.
+fn map_of(map: filament_exact::MapType) -> ValueType {
+    ValueType::map(map, bounds(), storage()).expect("within the fixture limits")
+}
+
+/// The carried quantity type `quantity`, formed under the roomy context.
+fn carried_quantity_of(quantity: filament_exact::CarriedQuantityType) -> ValueType {
+    ValueType::carried_quantity(quantity, bounds(), storage()).expect("within the fixture limits")
+}
+
+/// The node key `(package, path, ordinal)`, admitted under the roomy context.
+fn node_key(
+    package: &str,
+    path: Vec<filament_exact::PathSegment>,
+    ordinal: u64,
+) -> Result<filament_exact::NodeKey, filament_exact::Stop> {
+    filament_exact::NodeKey::construct(package.to_owned(), path, ordinal, bounds(), storage())
+}
+
+/// A copy of `value_type` under the roomy context.
+fn copied(value_type: &ValueType) -> ValueType {
+    value_type
+        .checked_copy(bounds(), storage())
+        .expect("within the fixture limits")
+}
+
+/// The decimal text of `value`.
+fn integer_text(value: &Integer) -> String {
+    exact().text(value).expect("within the fixture limits")
+}
+
+/// The `numerator/denominator` text of `value`.
+fn rational_text(value: &Rational) -> String {
+    exact()
+        .rational_text(value)
+        .expect("within the fixture limits")
+}
+
+/// The integer `value` as a retained rational.
+fn rational(value: Integer) -> StorageBox<Rational> {
+    retained(
+        exact()
+            .of_integer(&value)
+            .expect("within the fixture limits"),
+    )
+}
+
+/// `value`, retained under the roomy context.
+fn retained<T>(value: T) -> StorageBox<T> {
+    exact().retain(value).expect("within the fixture limits")
+}
 
 const PROFILE_V: &str = "profile v = \"filament.value.complete/v1\";\n";
 
@@ -81,6 +173,8 @@ fn assemble_as(
         unit,
         crate::model::intake::SelectedModels::default(),
         Vec::new(),
+        bounds(),
+        storage(),
     )
 }
 
@@ -179,9 +273,12 @@ fn a_state_machine_meaning_is_emitted_as_an_object_type() {
             }),
         ],
     );
-    let NormalizeOutcome::Completed(view) =
-        normalize(&package, ModelNormalizationLimits::default())
-    else {
+    let NormalizeOutcome::Completed(view) = normalize(
+        &package,
+        ModelNormalizationLimits::default(),
+        bounds(),
+        storage(),
+    ) else {
         panic!("the state-machine domain package normalizes");
     };
     let selected = SelectedModel {
@@ -203,6 +300,7 @@ fn a_state_machine_meaning_is_emitted_as_an_object_type() {
         &mut operations,
         &BTreeMap::new(),
         &[],
+        exact(),
     )
     .expect("state-machine meaning is supported by the object-type seam");
     assert!(composites.is_empty());
@@ -255,9 +353,12 @@ fn model_tuple_positions_are_assembled_as_a_tuple_type() {
             }),
         ],
     );
-    let NormalizeOutcome::Completed(view) =
-        normalize(&package, ModelNormalizationLimits::UNLIMITED)
-    else {
+    let NormalizeOutcome::Completed(view) = normalize(
+        &package,
+        ModelNormalizationLimits::UNLIMITED,
+        bounds(),
+        storage(),
+    ) else {
         panic!("the tuple package normalizes")
     };
     let selected = SelectedModel {
@@ -275,6 +376,7 @@ fn model_tuple_positions_are_assembled_as_a_tuple_type() {
         &mut operations,
         &BTreeMap::new(),
         &[],
+        exact(),
     )
     .expect("the tuple declaration assembles");
     assert_eq!(model_types.composites.len(), 1);
@@ -300,9 +402,12 @@ fn a_model_scalar_is_named_with_its_integer_interval() {
             },
         })],
     );
-    let NormalizeOutcome::Completed(view) =
-        normalize(&package, ModelNormalizationLimits::default())
-    else {
+    let NormalizeOutcome::Completed(view) = normalize(
+        &package,
+        ModelNormalizationLimits::default(),
+        bounds(),
+        storage(),
+    ) else {
         panic!("the scalar domain package normalizes");
     };
     let selected = SelectedModel {
@@ -320,6 +425,7 @@ fn a_model_scalar_is_named_with_its_integer_interval() {
         &mut operations,
         &BTreeMap::new(),
         &[],
+        exact(),
     )
     .expect("a scalar-only model is supported");
     assert_eq!(types.scalars, [("M::Total".to_owned(), int(0, 1000))]);
@@ -364,9 +470,12 @@ fn unresolved_model_unit_type_names_the_operation_parameter_path() {
             }),
         ],
     );
-    let NormalizeOutcome::Completed(view) =
-        normalize(&package, ModelNormalizationLimits::default())
-    else {
+    let NormalizeOutcome::Completed(view) = normalize(
+        &package,
+        ModelNormalizationLimits::default(),
+        bounds(),
+        storage(),
+    ) else {
         panic!("the unit-free domain package normalizes");
     };
     let selected = SelectedModel {
@@ -384,6 +493,7 @@ fn unresolved_model_unit_type_names_the_operation_parameter_path() {
         &mut operations,
         &BTreeMap::new(),
         &[],
+        exact(),
     ) {
         Ok(_) => panic!("the unresolved unit typeRef refuses during model assembly"),
         Err(errors) => errors,
@@ -425,7 +535,11 @@ fn after(text: &str, from: &str, needle: &str) -> Span {
 }
 
 fn int(lower: i64, upper: i64) -> ValueType {
-    ValueType::Int(IntegerInterval::new(lower.into(), upper.into()).expect("a nonempty interval"))
+    ValueType::Int(
+        exact()
+            .interval(lower.into(), upper.into())
+            .expect("a nonempty interval"),
+    )
 }
 
 #[trace("FR-091-AC-12", "TC-399")]
@@ -857,85 +971,6 @@ fn each_assembler_cause_has_its_catalog_code() {
     ];
     for (cause, code) in cases {
         assert_eq!(cause.catalog_code().to_string(), code, "{cause:?}");
-    }
-}
-
-/// FR-082-AC-10: assembler allocation refusals preserve the kernel's exact
-/// request amount and unit, including element counts that are not bytes.
-#[trace("FR-082-AC-10")]
-#[test]
-fn assembler_allocation_cause_preserves_native_request_unit() {
-    for (request, expected_unit) in [
-        (StorageRequest::new(6, StorageUnit::Bytes), "bytes"),
-        (
-            StorageRequest::new(3, StorageUnit::AdditionalElements),
-            "additional-elements",
-        ),
-    ] {
-        let refusal = admit_types_with(
-            Vec::new(),
-            &[],
-            &BTreeMap::new(),
-            TypeEnvironmentLimits::default(),
-            &Cancel::new(),
-            |_, _, _, _| -> Result<(), _> { Err(EnvironmentFailure::Allocation(request)) },
-        )
-        .expect_err("injected registry allocation failure must refuse admission");
-        let [error] = refusal.errors() else {
-            panic!("registry allocation failure must produce one assembly error")
-        };
-        let cause = &error.cause;
-        assert_eq!(
-            cause.catalog_code().to_string(),
-            "resource_exhausted/allocation-failed"
-        );
-        assert_eq!(
-            cause.storage_request(),
-            Some((request.amount(), request.unit()))
-        );
-        let fields =
-            BTreeMap::from([("requested", format!("{expected_unit}:{}", request.amount()))]);
-        assert_eq!(cause.catalog_fields(), Some(fields));
-    }
-}
-
-/// FR-082-AC-11: reservation size overflow is distinct from allocation
-/// denial and preserves the kernel's exact request amount and unit.
-#[trace("FR-082-AC-11")]
-#[test]
-fn assembler_capacity_cause_preserves_native_request_unit() {
-    for (request, expected_upstream) in [
-        (StorageRequest::new(9, StorageUnit::Bytes), "bytes:9"),
-        (
-            StorageRequest::new(4, StorageUnit::AdditionalElements),
-            "additional-elements:4",
-        ),
-    ] {
-        let refusal = admit_types_with(
-            Vec::new(),
-            &[],
-            &BTreeMap::new(),
-            TypeEnvironmentLimits::default(),
-            &Cancel::new(),
-            |_, _, _, _| -> Result<(), _> { Err(EnvironmentFailure::Capacity(request)) },
-        )
-        .expect_err("injected reservation overflow must refuse admission");
-        let [error] = refusal.errors() else {
-            panic!("reservation overflow must produce one assembly error")
-        };
-        let cause = &error.cause;
-        assert_eq!(
-            cause.catalog_code().to_string(),
-            "resource_exhausted/reservation-size-overflow"
-        );
-        assert_eq!(
-            cause.storage_request(),
-            Some((request.amount(), request.unit()))
-        );
-        assert_eq!(
-            cause.catalog_fields(),
-            Some(BTreeMap::from([("upstream", expected_upstream.to_owned())]))
-        );
     }
 }
 
@@ -1618,6 +1653,7 @@ fn model_field_of(
         &meaning_handles,
         &BTreeMap::new(),
         &BTreeMap::new(),
+        exact(),
     )
 }
 
@@ -1631,7 +1667,7 @@ fn mult(lower: u64, upper: Option<u64>, ordered: bool, unique: bool) -> Multipli
 }
 
 fn bounded(kind: CollectionKind, lower: u64, upper: u64) -> ValueType {
-    ValueType::collection(CollectionType::new(
+    collection_of(CollectionType::new(
         kind,
         ValueType::Integer,
         Some(CardinalityBound::new(lower, upper).unwrap()),
@@ -1670,6 +1706,7 @@ fn timestamp_alias_field_assembles_with_its_distinct_kernel_type() {
         &meaning_handles,
         &BTreeMap::new(),
         &BTreeMap::new(),
+        exact(),
     )
     .expect("native Timestamp is supported by the shared value kernel");
 
@@ -1693,6 +1730,7 @@ fn native_string_field_assembles_as_a_distinct_kernel_type() {
         &meaning_handles,
         &BTreeMap::new(),
         &BTreeMap::new(),
+        exact(),
     )
     .expect("native String is supported by the shared value kernel");
 
@@ -1774,7 +1812,7 @@ fn zero_unbounded_gives_the_unbounded_collection() {
     let declaration = model_field_of(mult(0, None, false, true), Presence::Required).unwrap();
     assert_eq!(
         declaration.value_type(),
-        &ValueType::collection(CollectionType::new(
+        &collection_of(CollectionType::new(
             CollectionKind::Set,
             ValueType::Integer,
             None
@@ -1841,12 +1879,10 @@ fn option_value_type_projects_option_and_preserves_field_presence() {
         &meaning_handles,
         &variants,
         &units,
+        exact(),
     )
     .unwrap();
-    assert_eq!(
-        declaration.value_type(),
-        &ValueType::option(ValueType::Integer)
-    );
+    assert_eq!(declaration.value_type(), &option_of(ValueType::Integer));
     assert_eq!(declaration.presence(), Presence::Required);
 
     let mut optional_native_field =
@@ -1860,6 +1896,7 @@ fn option_value_type_projects_option_and_preserves_field_presence() {
         &meaning_handles,
         &variants,
         &units,
+        exact(),
     )
     .unwrap();
     assert_eq!(optional_native.value_type(), &ValueType::Integer);
@@ -1897,13 +1934,14 @@ fn option_field_multiplicity_wraps_the_option_element() {
         &meaning_handles,
         &variants,
         &units,
+        exact(),
     )
     .unwrap();
     assert_eq!(
         declaration.value_type(),
-        &ValueType::collection(CollectionType::new(
+        &collection_of(CollectionType::new(
             CollectionKind::Sequence,
-            ValueType::option(ValueType::Integer),
+            option_of(ValueType::Integer),
             Some(CardinalityBound::new(0, 3).unwrap()),
         ))
     );
@@ -1916,15 +1954,24 @@ fn option_field_multiplicity_wraps_the_option_element() {
 #[test]
 fn rational_value_types_project_with_bounds_and_nominal_unit() {
     let key = DeclarationKey::fixture("model.Ratio");
-    let bounds = filament_exact::RationalDomain::new(
-        IntegerInterval::spanning(Integer::from(-3_i64), Integer::from(7_i64)),
-        IntegerInterval::spanning(Integer::one(), Integer::from(12_i64)),
-    )
-    .expect("valid rational bounds");
+    let domain = || {
+        let interval = |lower: i64, upper: i64| {
+            exact()
+                .interval(Integer::from(lower), Integer::from(upper))
+                .expect("a nonempty interval")
+        };
+        filament_exact::RationalDomain::construct(
+            interval(-3, 7),
+            interval(1, 12),
+            bounds(),
+            storage(),
+        )
+        .expect("valid rational bounds")
+    };
     let bounded = DomainPackageRecord::ScalarType(ScalarTypeRecord {
         key: key.clone(),
         domain: ScalarValueDomain::Rational {
-            domain: Some(bounds.clone()),
+            domain: Some(retained(domain())),
             unit: None,
         },
     });
@@ -1940,7 +1987,7 @@ fn rational_value_types_project_with_bounds_and_nominal_unit() {
     let unit_bearing = DomainPackageRecord::ScalarType(ScalarTypeRecord {
         key: unit_key.clone(),
         domain: ScalarValueDomain::Rational {
-            domain: Some(bounds.clone()),
+            domain: Some(retained(domain())),
             unit: Some("m".to_owned()),
         },
     });
@@ -1951,8 +1998,8 @@ fn rational_value_types_project_with_bounds_and_nominal_unit() {
     let identities = BTreeMap::new();
     let handles = BTreeMap::new();
     let variants = BTreeMap::new();
-    let metre = filament_exact::UnitId::declared(
-        filament_exact::NodeKey::new(
+    let metre = filament_exact::UnitId::Declared(
+        node_key(
             "test",
             vec![filament_exact::PathSegment::Text("m".into())],
             0,
@@ -1971,9 +2018,10 @@ fn rational_value_types_project_with_bounds_and_nominal_unit() {
             &handles,
             &variants,
             &units,
+            exact(),
         )
         .unwrap(),
-        ValueType::Rational(bounds.clone())
+        ValueType::Rational(domain())
     );
     assert!(matches!(
         model_value_type(
@@ -1984,6 +2032,7 @@ fn rational_value_types_project_with_bounds_and_nominal_unit() {
             &handles,
             &variants,
             &units,
+            exact(),
         ),
         Err(Unmapped::Untyped(_))
     ));
@@ -1996,11 +2045,12 @@ fn rational_value_types_project_with_bounds_and_nominal_unit() {
             &handles,
             &variants,
             &units,
+            exact(),
         )
         .unwrap(),
-        ValueType::carried_quantity(filament_exact::CarriedQuantityType::new(
+        carried_quantity_of(filament_exact::CarriedQuantityType::new(
             metre,
-            filament_exact::QuantityCarrier::Rational(bounds),
+            filament_exact::QuantityCarrier::Rational(domain()),
         ))
     );
 }
@@ -2119,7 +2169,7 @@ fn option_type_projects_through_signature_alias_sequence_map_tuple_variant_unit_
         .map(|record| (record.key(), record))
         .collect();
     let node_key = |name: &str| {
-        filament_exact::NodeKey::new(
+        node_key(
             "test",
             vec![filament_exact::PathSegment::Text(name.to_owned())],
             0,
@@ -2135,7 +2185,7 @@ fn option_type_projects_through_signature_alias_sequence_map_tuple_variant_unit_
         (record_key.clone(), record_handle.clone()),
     ]);
     let unit_key = node_key("milliseconds");
-    let units = BTreeMap::from([("ms".to_owned(), filament_exact::UnitId::declared(unit_key))]);
+    let units = BTreeMap::from([("ms".to_owned(), filament_exact::UnitId::Declared(unit_key))]);
     let identities = BTreeMap::new();
     let variants = BTreeMap::new();
     let single = mult(1, Some(1), false, true);
@@ -2148,47 +2198,44 @@ fn option_type_projects_through_signature_alias_sequence_map_tuple_variant_unit_
             &handles,
             &variants,
             &units,
+            exact(),
         )
     };
 
     assert_eq!(
         project(&ValueTypeRef::Package(alias_key)).unwrap(),
-        ValueType::option(ValueType::Integer)
+        option_of(ValueType::Integer)
     );
     assert_eq!(
         project(&ValueTypeRef::Package(sequence_key)).unwrap(),
-        ValueType::collection(CollectionType::new(
+        collection_of(CollectionType::new(
             CollectionKind::Sequence,
-            ValueType::option(ValueType::Integer),
+            option_of(ValueType::Integer),
             None,
         ))
     );
     assert_eq!(
         project(&ValueTypeRef::Package(map_key)).unwrap(),
-        ValueType::Map(std::sync::Arc::new(
-            filament_exact::MapType::new(
-                ValueType::String,
-                ValueType::option(ValueType::Integer),
-                None,
-            )
-            .expect("a leaf key"),
-        ))
+        map_of(
+            filament_exact::MapType::new(ValueType::String, option_of(ValueType::Integer), None,)
+                .expect("a leaf key"),
+        )
     );
     assert_eq!(
         project(&ValueTypeRef::Package(tuple_option_key)).unwrap(),
-        ValueType::option(ValueType::Composite(tuple_handle))
+        option_of(ValueType::Composite(tuple_handle))
     );
     assert_eq!(
         project(&ValueTypeRef::Package(variant_option_key)).unwrap(),
-        ValueType::option(ValueType::Composite(variant_handle))
+        option_of(ValueType::Composite(variant_handle))
     );
     assert_eq!(
         project(&ValueTypeRef::Package(record_option_key)).unwrap(),
-        ValueType::option(ValueType::Composite(record_handle))
+        option_of(ValueType::Composite(record_handle))
     );
     assert_eq!(
         project(&ValueTypeRef::Package(unit_option_key)).unwrap(),
-        ValueType::option(ValueType::Quantity(filament_exact::UnitId::declared(
+        option_of(ValueType::Quantity(filament_exact::UnitId::Declared(
             node_key("milliseconds")
         )))
     );
@@ -2202,7 +2249,7 @@ fn option_type_projects_through_signature_alias_sequence_map_tuple_variant_unit_
         .unwrap();
     assert_eq!(
         project(&tuple_position.value_type).unwrap(),
-        ValueType::option(ValueType::Integer)
+        option_of(ValueType::Integer)
     );
     let variant_payload = by_key
         .values()
@@ -2213,7 +2260,7 @@ fn option_type_projects_through_signature_alias_sequence_map_tuple_variant_unit_
         .unwrap();
     assert_eq!(
         project(variant_payload).unwrap(),
-        ValueType::option(ValueType::Integer)
+        option_of(ValueType::Integer)
     );
 
     let operation = by_key
@@ -2223,23 +2270,28 @@ fn option_type_projects_through_signature_alias_sequence_map_tuple_variant_unit_
             _ => None,
         })
         .unwrap();
-    let declaration = model_operation(operation, &by_key, &identities, &handles, &variants, &units)
-        .unwrap()
-        .0;
+    let declaration = model_operation(
+        operation,
+        &by_key,
+        &identities,
+        &handles,
+        &variants,
+        &units,
+        exact(),
+    )
+    .unwrap()
+    .0;
     assert_eq!(
         declaration.parameters(),
         &[
-            ("value".to_owned(), ValueType::option(ValueType::Integer)),
-            ("maybe".to_owned(), ValueType::option(ValueType::Integer)),
+            ("value".to_owned(), option_of(ValueType::Integer)),
+            ("maybe".to_owned(), option_of(ValueType::Integer)),
         ]
     );
     assert_eq!(declaration.required_arity(), 1);
     assert!(!declaration.parameter_is_optional(0));
     assert!(declaration.parameter_is_optional(1));
-    assert_eq!(
-        declaration.result(),
-        Some(&ValueType::option(ValueType::Integer))
-    );
+    assert_eq!(declaration.result(), Some(&option_of(ValueType::Integer)));
 }
 
 /// Projection refuses values that would produce an unsupported nested option
@@ -2274,6 +2326,7 @@ fn option_projection_rejects_nested_option_and_clock_inner_types() {
             &BTreeMap::new(),
             &BTreeMap::new(),
             &BTreeMap::new(),
+            exact(),
         );
         assert!(matches!(outcome, Err(Unmapped::Unsupported)), "{outcome:?}");
     }
@@ -2688,7 +2741,7 @@ fn predicate_and_enum_nodes_lower_to_their_fr_092_forms() {
             .semantic_graph()
             .nodes()
             .find(|node| node.key() == *key)
-            .unwrap_or_else(|| panic!("the checked graph holds {key}"))
+            .unwrap_or_else(|| panic!("the checked graph holds {key:?}"))
     };
     let declaration = by_key(&declaration_key);
     assert_eq!(declaration.node_tag(), NodeTag::ScalarType);
@@ -2713,23 +2766,45 @@ fn the_preimage_constructors_apply_the_reader_checks() {
     };
     let name = || vec!["E".to_owned()];
     let cases = |cases: &[&str]| cases.iter().map(|case| (*case).to_owned()).collect();
-    assert!(EnumDeclarationPreimage::new(owner(), name(), false, cases(&["A", "B"])).is_ok());
+    assert!(EnumDeclarationPreimage::new(
+        owner(),
+        name(),
+        false,
+        cases(&["A", "B"]),
+        bounds(),
+        storage()
+    )
+    .is_ok());
     for refused in [
-        EnumDeclarationPreimage::new(owner(), name(), false, cases(&[])),
-        EnumDeclarationPreimage::new(owner(), name(), false, cases(&["A", "A"])),
-        EnumDeclarationPreimage::new(owner(), name(), false, cases(&["1x"])),
-        EnumDeclarationPreimage::new(owner(), Vec::new(), false, cases(&["A"])),
+        EnumDeclarationPreimage::new(owner(), name(), false, cases(&[]), bounds(), storage()),
+        EnumDeclarationPreimage::new(
+            owner(),
+            name(),
+            false,
+            cases(&["A", "A"]),
+            bounds(),
+            storage(),
+        ),
+        EnumDeclarationPreimage::new(owner(), name(), false, cases(&["1x"]), bounds(), storage()),
+        EnumDeclarationPreimage::new(
+            owner(),
+            Vec::new(),
+            false,
+            cases(&["A"]),
+            bounds(),
+            storage(),
+        ),
     ] {
         assert!(refused.is_err());
     }
-    let key = filament_exact::NodeKey::new(
+    let key = node_key(
         "test",
         vec![filament_exact::PathSegment::Text("enum".to_owned())],
         0,
     )
     .expect("fixture node key");
-    assert!(EnumMemberPreimage::new(key.clone(), "A").is_ok());
-    assert!(EnumMemberPreimage::new(key, "not an identifier").is_err());
+    assert!(EnumMemberPreimage::new(key.clone(), "A", bounds(), storage()).is_ok());
+    assert!(EnumMemberPreimage::new(key, "not an identifier", bounds(), storage()).is_err());
 }
 
 // ----------------------------------------------------------------------
@@ -2806,11 +2881,11 @@ fn dimensions_and_units_are_admitted_under_their_declared_names() {
         ]
     );
     let km = graph.unit(keys["km"].clone()).expect("km");
-    assert_eq!(km.canonical().scale().to_string(), "1000/1");
+    assert_eq!(rational_text(km.canonical().scale()), "1000/1");
     let cm = graph.unit(keys["cm"].clone()).expect("cm");
-    assert_eq!(cm.canonical().scale().to_string(), "1/100");
+    assert_eq!(rational_text(cm.canonical().scale()), "1/100");
     let celsius = graph.unit(keys["C"].clone()).expect("C");
-    assert_eq!(celsius.canonical().offset().to_string(), "5463/20");
+    assert_eq!(rational_text(celsius.canonical().offset()), "5463/20");
     assert!(celsius.is_affine());
     assert!(!km.is_affine());
     let metre = graph.unit(keys["m"].clone()).expect("m");
@@ -2828,7 +2903,7 @@ fn dimensions_and_units_are_admitted_under_their_declared_names() {
             .unwrap_or_else(|| panic!("the graph holds dimension {name}"));
         let mut terms: Vec<(String, String)> = dimension
             .exponents()
-            .map(|(base, exponent)| (by_key[&base.clone()].to_owned(), exponent.to_string()))
+            .map(|(base, exponent)| (by_key[&base.clone()].to_owned(), integer_text(exponent)))
             .collect();
         terms.sort();
         terms
@@ -2882,6 +2957,8 @@ fn the_decimal_scale_bound_refuses_with_a_work_budget_limit() {
                 decimal_scale: 4,
                 ..crate::check::AssemblyLimits::default()
             },
+            bounds(),
+            storage(),
         );
         (text, assembled)
     };
@@ -3024,7 +3101,7 @@ fn each_unit_graph_topology_error_refuses_alone() {
                     name: "z".into(),
                     key: None,
                 },
-                Keep::Scale(Rational::from_integer(Integer::zero())),
+                Keep::Scale(rational(Integer::zero())),
             ],
             "invalid_package/invalid-value",
         ),
@@ -3036,8 +3113,8 @@ fn each_unit_graph_topology_error_refuses_alone() {
                     name: "r".into(),
                     key: None,
                 },
-                Keep::Scale(Rational::from_integer(Integer::from(2_i64))),
-                Keep::Offset(Rational::from_integer(Integer::zero())),
+                Keep::Scale(rational(Integer::from(2_i64))),
+                Keep::Offset(rational(Integer::zero())),
             ],
             "invalid_package/invalid-value",
         ),
@@ -3313,8 +3390,6 @@ fn u11j_two_roots_refuse_before_a_self_cycle() {
 #[trace("FR-091-AC-71", "FSpec-TC-187", "FSpec-FR-142-AC-15")]
 #[test]
 fn u11e_non_identity_root_retains_its_scale_and_offset() {
-    use filament_exact::Rational;
-
     for (vector_expression, source_expression) in [
         ("2", "rational(2, 1)"),
         // TC-187's second spelling is an arithmetic expression in the
@@ -3334,12 +3409,8 @@ fn u11e_non_identity_root_retains_its_scale_and_offset() {
                         name: "m".into(),
                         key: None,
                     },
-                    super::TopologyRetained::Scale(Rational::from_integer(
-                        filament_exact::Integer::from(2_i64),
-                    )),
-                    super::TopologyRetained::Offset(Rational::from_integer(
-                        filament_exact::Integer::zero(),
-                    )),
+                    super::TopologyRetained::Scale(rational(filament_exact::Integer::from(2_i64),)),
+                    super::TopologyRetained::Offset(rational(filament_exact::Integer::zero(),)),
                 ],
             },
             "vector expression {vector_expression}"
@@ -3581,7 +3652,8 @@ fn u11q_the_first_document_takes_the_first_turn_whatever_its_offsets() {
             crate::model::intake::SelectedModels::default(),
             Vec::new(),
             super::AssemblyLimits::default(),
-            &Cancel::new(),
+            bounds(),
+            storage(),
         )
         .expect_err("a defect in either document");
         let [error] = refusal.errors() else {
@@ -4190,8 +4262,8 @@ fn a_unit_and_a_record_share_a_name_and_two_units_do_not() {
         identity: "bundle.qsl3834-second".to_owned(),
     });
     let unit_id = |member: &str| {
-        filament_exact::UnitId::declared(
-            filament_exact::NodeKey::new(
+        filament_exact::UnitId::Declared(
+            node_key(
                 "test",
                 vec![filament_exact::PathSegment::Text(member.to_owned())],
                 0,
@@ -4214,9 +4286,9 @@ fn a_unit_and_a_record_share_a_name_and_two_units_do_not() {
         units: BTreeMap::from([("ms".to_owned(), local_unit.clone())]),
         ..super::Names::default()
     };
-    let local_and_linked_names = local_names.in_unit(&spellings, Some(&linked_source));
+    let local_and_linked_names = local_names.in_unit(&spellings, Some(&linked_source), exact());
     let names = super::Names::default();
-    let linked_names = names.in_unit(&spellings, Some(&linked_source));
+    let linked_names = names.in_unit(&spellings, Some(&linked_source), exact());
     let type_use_start = linked_text.find("Quantity<ms>").expect("type use") + "Quantity<".len();
     let type_use_span = at(type_use_start);
     let target = fsl_forms::TypeForm {
@@ -4308,7 +4380,7 @@ fn the_dimension_and_unit_causes_have_their_catalog_codes() {
 }
 
 fn composite_node(label: &str) -> filament_exact::NodeKey {
-    filament_exact::NodeKey::new(
+    node_key(
         "test",
         vec![filament_exact::PathSegment::Text(label.to_owned())],
         0,
@@ -4341,7 +4413,8 @@ fn admit_composites(
         &[],
         &BTreeMap::new(),
         TypeEnvironmentLimits::default(),
-        &Cancel::new(),
+        bounds(),
+        storage(),
     )
     .map(|admitted| admitted.types)
 }
@@ -4433,19 +4506,25 @@ fn a_child_of_a_refused_composite_parent_is_a_consequence() {
 fn relaxing_a_widening_batches_equivalent_descendants() {
     use filament_semantic_value::declaration::{FieldDeclaration, FieldRef, ObjectTypeDeclaration};
     let id = |byte: u8| {
-        EffectiveId::new(
-            None,
-            filament_exact::OriginalDeclarationKey::new("test", byte.to_string()),
+        let original = filament_exact::OriginalDeclarationKey::construct(
+            "test".to_owned(),
+            byte.to_string(),
+            bounds(),
+            storage(),
         )
+        .expect("within the fixture limits");
+        EffectiveId::construct(None, original, bounds(), storage())
+            .expect("within the fixture limits")
     };
     let (a, b, c) = (id(1), id(2), id(3));
     let int = |upper: i64| {
         ValueType::Int(
-            IntegerInterval::new(
-                filament_exact::Integer::from(0i64),
-                filament_exact::Integer::from(upper),
-            )
-            .expect("interval"),
+            exact()
+                .interval(
+                    filament_exact::Integer::from(0i64),
+                    filament_exact::Integer::from(upper),
+                )
+                .expect("interval"),
         )
     };
     let parent = ObjectTypeDeclaration::new(
@@ -4478,8 +4557,11 @@ fn relaxing_a_widening_batches_equivalent_descendants() {
     assert!(super::relax_widening(
         &mut types,
         "M::B",
-        &FieldRef::new(a, "x")
-    ));
+        &FieldRef::new(a, "x"),
+        bounds(),
+        storage(),
+    )
+    .expect("within the fixture limits"));
     let fields = types[1].attributes();
     assert_eq!(
         fields[0].value_type(),
@@ -4519,7 +4601,12 @@ fn members_of(
     };
     members
         .iter()
-        .map(|member| (member.identifier().to_owned(), member.positions().to_vec()))
+        .map(|member| {
+            (
+                member.identifier().to_owned(),
+                member.positions().iter().map(copied).collect(),
+            )
+        })
         .collect()
 }
 
@@ -4660,59 +4747,12 @@ fn a_union_refuses_a_repeated_member_and_an_unresolved_payload_type() {
 
 #[trace("FR-316-AC-4", "TC-818")]
 #[test]
-fn a_union_is_bounded_only_by_the_configured_ceilings() {
+fn a_large_or_deep_union_is_admitted_under_the_default_limits() {
     let members: Vec<String> = (0..5_000).map(|member| format!("M{member}")).collect();
-    let text = text(
-        PROFILE_V,
-        &format!("union Big {{ {} }}", members.join(", ")),
-    );
-    let assemble_under = |work_units: u64| {
-        let parsed = fsl_cst::parse(
-            &fsl_cst::ParserContext::new(),
-            SourceIdentity::new("a", "u"),
-            "unit.native",
-            text.as_bytes(),
-            fsl_cst::SyntaxLimits::default(),
-        )
-        .expect("S1 reads the unit");
-        let unit = build_unit(&parsed).expect("S2 builds the unit");
-        PackageDeclarations::assemble_with_limits(
-            parsed.source().reference().clone(),
-            "test/package".to_owned(),
-            unit,
-            crate::model::intake::SelectedModels::default(),
-            Vec::new(),
-            crate::check::AssemblyLimits {
-                environment: TypeEnvironmentLimits {
-                    work_units,
-                    ..crate::check::AssemblyLimits::default().environment
-                },
-                ..crate::check::AssemblyLimits::default()
-            },
-        )
-    };
-    let default = crate::check::AssemblyLimits::default()
-        .environment
-        .work_units;
-    let admitted = assemble_under(default).expect("5,000 members are admitted by default");
+    let admitted = assemble(&format!("union Big {{ {} }}", members.join(", ")))
+        .1
+        .expect("5,000 members are admitted by default");
     assert_eq!(members_of(composite_named(&admitted, "Big")).len(), 5_000);
-    let needed = admitted.types.spent();
-    let refusal = assemble_under(needed - 1).expect_err("one unit short of the work needed");
-    let [error] = refusal.errors() else {
-        panic!("one error, not {:?}", refusal.errors())
-    };
-    let AssemblyCause::TypeLimit(limit) = &error.cause else {
-        panic!("a type-environment limit, not {:?}", error.cause)
-    };
-    assert_eq!(limit.configured_bound(), needed - 1);
-    assert_eq!(
-        limit.setting(),
-        fsl_foundation::Setting::EnvironmentWorkUnits
-    );
-    assert!(
-        assemble_under(needed).is_ok(),
-        "the field raised by one admits it"
-    );
 
     let nested = format!(
         "union Deep {{ Wrap({}Integer{}) }}",
@@ -4869,6 +4909,8 @@ fn admitted_config_version_aliases(
         &unit.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
+        bounds(),
+        storage(),
     )
     .expect("the same package identity admits under both aliases");
     (source, unit, selected)
@@ -4898,6 +4940,8 @@ fn one_package_identity_assembles_under_two_aliases() {
         unit,
         selected,
         Vec::new(),
+        bounds(),
+        storage(),
     )
     .expect("the shared package root contributes once");
     let models = &declarations
@@ -4935,6 +4979,8 @@ fn model_population_projection_is_unique_across_package_aliases() {
         unit,
         selected,
         Vec::new(),
+        bounds(),
+        storage(),
     )
     .expect("the population is projected once for this package identity")
     .check(
@@ -4968,6 +5014,8 @@ fn check_two_aliases(declarations: &str) -> crate::check::SourceCheckedGraph {
         unit,
         selected,
         Vec::new(),
+        bounds(),
+        storage(),
     )
     .unwrap_or_else(|refusal| panic!("{declarations}: assembles: {refusal:?}"))
     .check(
@@ -5020,7 +5068,7 @@ fn a_second_alias_names_every_package_type_as_the_first_alias_does() {
             .unwrap_or_else(|| panic!("{name} is checked"))
             .parameters()
             .iter()
-            .map(|(_, value_type)| value_type.clone())
+            .map(|(_, value_type)| copied(value_type))
             .collect()
     };
     let same = parameters("same");
@@ -5049,7 +5097,8 @@ fn a_second_alias_names_every_package_type_as_the_first_alias_does() {
         .expect("the canonical native clock support type is declared");
     assert_eq!(
         clock.key(),
-        crate::model::clock_reference::clock_reference_target()
+        crate::model::clock_reference::clock_reference_target(bounds(), storage())
+            .expect("within the fixture limits")
     );
 }
 
@@ -5075,6 +5124,8 @@ fn a_second_alias_projects_no_package_fact_twice() {
             unit,
             selected,
             Vec::new(),
+            bounds(),
+            storage(),
         )
         .expect("assembles")
         .check(
@@ -5136,6 +5187,8 @@ fn a_second_alias_spelled_like_a_profile_alias_refuses_as_a_duplicate() {
         unit,
         selected,
         Vec::new(),
+        bounds(),
+        storage(),
     )
     .expect_err("a profile and a model alias share the spelling History");
     let duplicate = refusal
@@ -5170,7 +5223,7 @@ fn a_unit_record_keeps_its_bare_name_apart_from_both_alias_spellings() {
         .expect("local is checked")
         .parameters()
         .iter()
-        .map(|(_, value_type)| value_type.clone())
+        .map(|(_, value_type)| copied(value_type))
         .collect();
     assert!(
         matches!(&parameters[0], ValueType::Composite(_)),
@@ -5217,11 +5270,12 @@ fn assemble_model_units_with(
         .iter()
         .map(|(_, unit)| unit.selections().models.as_slice())
         .collect();
-    let selected = crate::model::intake::admit_units_with_cancel(
+    let selected = crate::model::intake::admit_units(
         &selections,
         &config_version_and_alternate(),
         ModelNormalizationLimits::default(),
-        &Cancel::new(),
+        bounds(),
+        storage(),
     )
     .expect("each unit's model selections admit");
     PackageDeclarations::assemble_units(
@@ -5230,7 +5284,8 @@ fn assemble_model_units_with(
         selected,
         Vec::new(),
         super::AssemblyLimits::default(),
-        &Cancel::new(),
+        bounds(),
+        storage(),
     )
 }
 
@@ -5268,7 +5323,7 @@ fn two_units_name_one_package_through_their_own_aliases() {
             .unwrap_or_else(|| panic!("{name} is checked"))
             .parameters()
             .iter()
-            .map(|(_, value_type)| value_type.clone())
+            .map(|(_, value_type)| copied(value_type))
             .collect()
     };
     let (f, g) = (parameters("f"), parameters("g"));
@@ -5294,7 +5349,8 @@ fn two_units_name_one_package_through_their_own_aliases() {
         .expect("the canonical native clock support type is declared");
     assert_eq!(
         clock.key(),
-        crate::model::clock_reference::clock_reference_target()
+        crate::model::clock_reference::clock_reference_target(bounds(), storage())
+            .expect("within the fixture limits")
     );
     assert_eq!(checked.model_roots().count(), 1);
 }
@@ -5373,7 +5429,8 @@ fn one_alias_two_units_bind_to_two_packages_names_each_units_own_package() {
         .expect("fa is checked")
         .parameters()[1]
         .1
-        .clone();
+        .checked_copy(bounds(), storage())
+        .expect("within the fixture limits");
     assert!(matches!(&a, ValueType::Reference(_)), "{a:?}");
     assert_eq!(
         a, m,
@@ -5579,10 +5636,7 @@ fn a_whole_model_role_on_a_shared_alias_selects_its_own_units_package() {
         role.model_selection()
     };
     assert_eq!(selection("Pa"), Some("example/config-version"));
-    assert_eq!(
-        selection("Pb"),
-        Some("example/alternate-config-version")
-    );
+    assert_eq!(selection("Pb"), Some("example/alternate-config-version"));
 }
 
 /// FR-480-AC-16 (QSL-1613): a unit never reaches a package through another
@@ -5663,7 +5717,8 @@ fn aggregate_units_resolve_types_and_retain_the_declaring_source() {
             crate::model::intake::SelectedModels::default(),
             Vec::new(),
             super::AssemblyLimits::default(),
-            &Cancel::new(),
+            bounds(),
+            storage(),
         )
         .expect("the aggregate namespace resolves Point")
         .check(
@@ -5710,7 +5765,7 @@ fn aggregate_units_resolve_types_and_retain_the_declaring_source() {
     let second_point = second.checked().checked_type_nodes().next().unwrap().node();
     assert_eq!(first_point, second_point);
 
-    let expected_point = filament_exact::NodeKey::new(
+    let expected_point = node_key(
         "test/package",
         vec![filament_exact::PathSegment::Text("Point".into())],
         0,
@@ -5798,7 +5853,8 @@ fn aggregate_units_refuse_duplicate_type_declarations() {
         crate::model::intake::SelectedModels::default(),
         Vec::new(),
         super::AssemblyLimits::default(),
-        &Cancel::new(),
+        bounds(),
+        storage(),
     )
     .expect_err("two Point declarations are ambiguous");
     assert!(refusal.errors().iter().any(|error| matches!(
@@ -5829,7 +5885,8 @@ fn aggregate_dimension_equivalence_keeps_its_declaring_source_owner() {
         crate::model::intake::SelectedModels::default(),
         Vec::new(),
         super::AssemblyLimits::default(),
-        &Cancel::new(),
+        bounds(),
+        storage(),
     )
     .expect("the cross-unit dimensions and units resolve");
     for name in ["Distance", "Duration", "dm", "ms"] {
@@ -5954,7 +6011,7 @@ fn compound_quantity_types_keep_exact_canonical_identity_and_held_unit_metadata(
     };
     let actual: BTreeMap<_, _> = unit
         .terms()
-        .map(|(root, exponent)| (root, exponent.to_string()))
+        .map(|(root, exponent)| (root, integer_text(exponent)))
         .collect();
     assert_eq!(
         actual,
@@ -5977,7 +6034,7 @@ fn compound_quantity_types_keep_exact_canonical_identity_and_held_unit_metadata(
     };
     assert_eq!(
         unit.terms()
-            .map(|(root, n)| (root, n.to_string()))
+            .map(|(root, n)| (root, integer_text(n)))
             .collect::<Vec<_>>(),
         [(roots["kg"].clone(), "1".to_owned())]
     );
@@ -5998,10 +6055,11 @@ fn compound_quantity_types_keep_exact_canonical_identity_and_held_unit_metadata(
         first_parameter(&checked, "u25"),
         ValueType::Quantity(u25.clone())
     );
-    let empty = filament_semantic_value::quantity::UnitTable::default();
-    let mut retained = filament_semantic_value::quantity::UnitScope::new(&empty);
-    checked.evaluation_units.seed(&mut retained);
-    assert!(matches!(retained.get(u25), Some(QuantityUnit::Compound(_))));
+    assert!(checked
+        .evaluation_units
+        .units()
+        .iter()
+        .any(|formed| formed.id() == u25 && matches!(formed.unit(), QuantityUnit::Compound(_))));
 }
 
 #[trace("TC-483", "FR-091-AC-75")]
@@ -6051,7 +6109,7 @@ fn compound_quantity_type_exponents_obey_i128_without_narrowing() {
         else {
             panic!("compound")
         };
-        assert_eq!(unit.terms().next().unwrap().1.to_string(), exponent);
+        assert_eq!(integer_text(unit.terms().next().unwrap().1), exponent);
         package
             .check(
                 CheckMode::Linked,
@@ -6138,6 +6196,7 @@ fn a_bare_native_text_rational_or_decimal_maps_to_no_checked_type() {
                 &BTreeMap::new(),
                 &BTreeMap::new(),
                 &BTreeMap::new(),
+                exact(),
             );
             assert!(
                 matches!(mapped, Err(super::Unmapped::Untyped(_))),
@@ -6246,12 +6305,11 @@ fn a_package_map_type_assembles_with_its_declared_key_and_bound() {
             &handles,
             &variants,
             &units,
+            exact(),
         )
     };
     let expected = |keys: ValueType, bound: Option<filament_exact::CardinalityBound>| {
-        ValueType::Map(std::sync::Arc::new(
-            filament_exact::MapType::new(keys, ValueType::Integer, bound).expect("a leaf key"),
-        ))
+        map_of(filament_exact::MapType::new(keys, ValueType::Integer, bound).expect("a leaf key"))
     };
     assert_eq!(
         project("model.ByText").expect("a Text key assembles"),

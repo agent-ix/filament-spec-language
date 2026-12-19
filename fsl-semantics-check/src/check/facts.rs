@@ -1084,9 +1084,9 @@ impl<'a> Definedness<'a> {
             return self.literal(node).map(Value::Integer);
         }
         match node.kind() {
-            NodeKind::Literal(CheckedLiteral(value)) => self.latch.ok(
-                value.checked_copy(self.exact.bounds(), self.exact.storage()),
-            ),
+            NodeKind::Literal(CheckedLiteral(value)) => self
+                .latch
+                .ok(value.checked_copy(self.exact.bounds(), self.exact.storage())),
             _ => None,
         }
     }
@@ -1925,10 +1925,7 @@ impl<'a> Definedness<'a> {
                     Err(SemanticCheckRefusal {
                         location: node.location().clone(),
                         cause: Box::new(CheckCause::Unproved(Obligation::Range {
-                            required: Box::new(Self::completed(
-                                node,
-                                required.proved(self.exact),
-                            )?),
+                            required: Box::new(Self::completed(node, required.proved(self.exact))?),
                             proved: Box::new(Self::completed(node, proved.proved(self.exact))?),
                             operand,
                         })),
@@ -2045,8 +2042,10 @@ impl<'a> Definedness<'a> {
                 domain,
             } => {
                 let divisor = node.at(*right);
-                let left_literal =
-                    Self::completed(node, rational_literal_domain(node.at(*left).kind(), self.exact))?;
+                let left_literal = Self::completed(
+                    node,
+                    rational_literal_domain(node.at(*left).kind(), self.exact),
+                )?;
                 let right_literal =
                     Self::completed(node, rational_literal_domain(divisor.kind(), self.exact))?;
                 let (ValueType::Rational(left), ValueType::Rational(right)) =
@@ -2948,7 +2947,13 @@ fn conjoin(into: &mut Facts, other: &Facts, exact: Exact<'_>) -> Result<bool, St
     }
     for (key, incoming) in other.map_literals.entries() {
         let mut merged = Vec::new();
-        for literal in into.map_literals.get(&key).into_iter().flatten().chain(&incoming) {
+        for literal in into
+            .map_literals
+            .get(&key)
+            .into_iter()
+            .flatten()
+            .chain(&incoming)
+        {
             merged.push(literal.checked_copy(exact.bounds(), exact.storage())?);
         }
         into.map_literals.insert(key, exact.retain(merged)?);

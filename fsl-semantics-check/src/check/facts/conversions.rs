@@ -486,7 +486,12 @@ mod stack_safe_tests {
         }
     }
 
-    fn decimal_type(lower: i64, upper: i64, rounding: RoundingMode, exact: Exact<'_>) -> DecimalType {
+    fn decimal_type(
+        lower: i64,
+        upper: i64,
+        rounding: RoundingMode,
+        exact: Exact<'_>,
+    ) -> DecimalType {
         DecimalType::from_bounds(
             Integer::from(lower),
             Integer::from(upper),
@@ -656,9 +661,8 @@ mod stack_safe_tests {
         let (mut some, mut none) = (0_usize, 0_usize);
         for tree in trees(2) {
             let body = body_of(&tree, exact);
-            let walked = parts(
-                DecimalBounds::of(body.root(), exact).expect("within the fixture limits"),
-            );
+            let walked =
+                parts(DecimalBounds::of(body.root(), exact).expect("within the fixture limits"));
             let recursed = parts(of_recursive(body.root(), exact));
             assert_eq!(walked, recursed, "{tree:?}");
             if walked.is_some() {

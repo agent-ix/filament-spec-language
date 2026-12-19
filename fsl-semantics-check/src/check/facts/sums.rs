@@ -19,8 +19,7 @@ pub(super) fn rational_sum_prefixes(
         End::Finite(minimum) => minimum,
         End::PositiveInfinity | End::NegativeInfinity => return Ok(None),
     };
-    let zero_admitted =
-        || exact.contains_rational(result, &exact.of_integer(&Integer::zero())?);
+    let zero_admitted = || exact.contains_rational(result, &exact.of_integer(&Integer::zero())?);
     if maximum.is_zero() {
         return if zero_admitted()? {
             Interval::point(&Integer::zero(), &exact).map(Some)
@@ -63,8 +62,11 @@ pub(super) fn rational_sum_prefixes(
                 &exact.abs(result.numerator().upper())?,
             )?
         };
-        let denominator_power_limit =
-            exact.quotient(DivisionProfile::Truncating, &allowed_magnitude, &numerator_factor)?;
+        let denominator_power_limit = exact.quotient(
+            DivisionProfile::Truncating,
+            &allowed_magnitude,
+            &numerator_factor,
+        )?;
         bounded_power(
             denominator,
             &exact.sub(maximum, &Integer::one())?,
@@ -216,12 +218,8 @@ pub(super) fn decimal_sum_prefixes(
         End::PositiveInfinity | End::NegativeInfinity => return Ok(None),
     };
     let zero_admitted = |scale: u32| {
-        let zero = Decimal::from_coefficient(
-            Integer::zero(),
-            scale,
-            exact.bounds(),
-            exact.storage(),
-        )?;
+        let zero =
+            Decimal::from_coefficient(Integer::zero(), scale, exact.bounds(), exact.storage())?;
         result.try_contains(&zero, exact.bounds(), exact.storage())
     };
     if maximum.is_zero() {

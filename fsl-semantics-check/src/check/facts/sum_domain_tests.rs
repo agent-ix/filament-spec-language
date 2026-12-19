@@ -75,9 +75,7 @@ fn decimal_sums(summand: &DecimalType, result: &DecimalType, size: &Interval) ->
 #[test]
 fn rational_sum_proves_denominators_above_two_and_refuses_prefix_overflow() {
     let summand = rational((-1, 1), (3, 3));
-    assert!(
-        rational_sums(&summand, &rational((-108, 108), (1, 81)), &size(0, 4)).is_some()
-    );
+    assert!(rational_sums(&summand, &rational((-108, 108), (1, 81)), &size(0, 4)).is_some());
     // Four summands of at most 1/3 reach 4/3, so a numerator bound of 10 holds
     // (the 3^4 product bound was only a loose sufficient condition) and 3 does not.
     assert!(rational_sums(&summand, &rational((-10, 10), (1, 81)), &size(0, 4)).is_some());
@@ -88,8 +86,7 @@ fn rational_sum_proves_denominators_above_two_and_refuses_prefix_overflow() {
 #[test]
 fn decimal_sum_proves_variable_scales_and_refuses_prefix_overflow() {
     let summand = decimal_type(integer(-2), integer(2), 1, 3, RoundingMode::Exact).unwrap();
-    let result =
-        decimal_type(integer(-6000), integer(6000), 1, 3, RoundingMode::Exact).unwrap();
+    let result = decimal_type(integer(-6000), integer(6000), 1, 3, RoundingMode::Exact).unwrap();
     assert!(decimal_sums(&summand, &result, &size(0, 3)).is_some());
 
     let narrow_result =
@@ -108,8 +105,7 @@ fn decimal_prefixes_keep_reachable_lower_bounds_and_bound_scale_alignment() {
     let zero = decimal_type(integer(0), integer(0), 0, max_scale, RoundingMode::Exact).unwrap();
     assert!(decimal_sums(&zero, &zero, &size(0, 2)).is_some());
 
-    let nonzero =
-        decimal_type(integer(1), integer(1), 0, max_scale, RoundingMode::Exact).unwrap();
+    let nonzero = decimal_type(integer(1), integer(1), 0, max_scale, RoundingMode::Exact).unwrap();
     assert!(decimal_sums(&nonzero, &nonzero, &size(2, 2)).is_none());
 }
 
