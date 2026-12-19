@@ -651,6 +651,7 @@ mod tests {
             unit,
             selected,
             Vec::new(),
+            &crate::check::TestRoute::new().exec(),
         )
         .expect("assemble the record's clock-bearing source member");
         let source_model = declarations

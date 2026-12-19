@@ -36,6 +36,7 @@ fn checked(packages: [&str; 2], a: &str, b: &str) -> SourceCheckedGraph {
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
+            &crate::check::TestRoute::new().exec(),
         )
         .unwrap_or_else(|refusals| panic!("{packages:?}: the units check: {refusals:?}"))
 }
@@ -392,6 +393,7 @@ fn refinement_rows_keep_the_declaring_units_model_package_identities() {
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
+            &crate::check::TestRoute::new().exec(),
         )
         .unwrap_or_else(|refusals| panic!("both refinement units check: {refusals:?}"));
 

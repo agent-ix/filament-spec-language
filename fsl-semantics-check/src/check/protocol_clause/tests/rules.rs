@@ -23,6 +23,7 @@ pub(super) fn located_refusals(declarations: &str) -> Vec<(SemanticCheckRefusal,
         CheckMode::Linked,
         CheckingLimits::default(),
         &crate::check::test_support::ZeroRewardEvaluator,
+        &crate::check::TestRoute::new().exec(),
     ) {
         Ok(graph) => super::take_protocol_refusals(graph)
             .into_iter()

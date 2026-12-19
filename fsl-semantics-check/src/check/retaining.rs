@@ -15,7 +15,7 @@ mod graph_parts;
 pub(super) mod lowering;
 pub(super) mod protocols;
 pub(super) mod records;
-use filament_exact::ScalarLimits;
+use fsl_foundation::exec::Exec;
 
 /// What the pass does once a protocol declaration's own checks refuse.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,27 +44,24 @@ pub(super) enum StateClauseRefusals {
 pub(super) struct CheckRun<'a> {
     pub(super) mode: CheckMode,
     pub(super) limits: CheckingLimits,
-    pub(super) cancel: Cancel,
+    /// The route the check runs under: its value bounds, storage owner and
+    /// cancellation handle.
+    pub(super) exec: &'a Exec<'a>,
     pub(super) reward_evaluator: &'a dyn RewardEvaluator,
     pub(super) policy: ProtocolRefusals,
 }
 
 impl CheckRun<'_> {
-    /// The limits of the checking stage's work meter.
-    pub(super) fn meter_limits(&self) -> ScalarLimits {
-        ScalarLimits {
-            work_units: self.limits.work_budget(),
-            integer_bits: self.limits.rational_bits(),
-            ..family::SCALAR_LIMITS_UNLIMITED
-        }
+    /// The route's cancellation handle, which a stage reads to tell a
+    /// cancelled or expired check from a refused one.
+    pub(super) fn cancel(&self) -> &Cancel {
+        self.exec.bounds().cancel()
     }
 }
 
-/// The work, node and diagnostic accounting the typing stages draw on. The
-/// Functions stage opens it; later stages charge the same one.
+/// The node and diagnostic accounting the typing stages draw on. The
+/// Functions stage opens it; later stages share the same one.
 pub(super) struct Budget {
-    /// The checking stage's work meter.
-    pub(super) contract_meter: filament_exact::Meter,
     pub(super) contract_limits: crate::family::FamilyContractStageLimits,
     pub(super) contract_diagnostics: crate::family::DiagnosticSink,
     pub(super) contract_scopes: crate::family::ScopeStack,

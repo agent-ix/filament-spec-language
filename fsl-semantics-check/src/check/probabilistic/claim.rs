@@ -33,7 +33,7 @@ use std::collections::BTreeMap;
 
 use filament_checked::key::DeclarationKey;
 use filament_exact::{
-    DecimalType, EffectiveId, Identifier, IllTypedCause, Integer, IntegerInterval, Meter, NodeKey,
+    DecimalType, EffectiveId, Identifier, IllTypedCause, Integer, IntegerInterval, NodeKey,
     Quantity, Rational, RationalDomain, RoundingMode, UnitId, Value, ValueType,
 };
 use filament_semantic_value::fairness::{
@@ -57,6 +57,7 @@ use fsl_foundation::Span;
 use ix_trace_rs::implements;
 
 use super::super::check::{bind_parameters, NamedScope, Scope, StateContext, Typer};
+use fsl_foundation::exec::Exec;
 use super::super::facts::Definedness;
 use super::super::hyper_clause::{encode_event, encode_predicate, node_bytes};
 use super::super::profile::CLAUSE_PROFILE_AUTHORITY;
@@ -1417,8 +1418,8 @@ impl Pass<'_, '_> {
             input.limits,
             nodes,
             ClauseKind::Invariant,
+            input.exec,
         )
-        .with_cancel(Some(input.cancel))
         .with_context(cx.reborrow(input.scope));
         bind_parameters(&mut typer, &bound, &location)?;
         typer.enter_state_clause(StateContext {
@@ -2544,7 +2545,7 @@ impl Pass<'_, '_> {
             locate: &|_| None,
         };
         let location = claim.location(expression)?;
-        claim_clock_parts(&request, cx.meter).map_err(|cause| SemanticCheckRefusal {
+        claim_clock_parts(&request, cx.exec).map_err(|cause| SemanticCheckRefusal {
             location,
             cause: Box::new(cause),
         })
@@ -2574,8 +2575,8 @@ impl Pass<'_, '_> {
             input.limits,
             nodes,
             ClauseKind::Invariant,
+            input.exec,
         )
-        .with_cancel(Some(input.cancel))
         .with_context(cx.reborrow(input.scope))
         .with_named_populations(named);
         bind_parameters(&mut typer, &bound, &location)?;
@@ -2760,7 +2761,7 @@ impl Pass<'_, '_> {
         if !from.unit().converts_to(target) {
             return Err(self.unit_mismatch(claim, quantity.unit().clone(), Some(unit), span));
         }
-        normalized_quantity_threshold(from, target, cx.meter, location)
+        normalized_quantity_threshold(from, target, cx.exec, location)
     }
 
     /// A threshold whose dimension is not the reward's, naming both.
@@ -3151,80 +3152,35 @@ impl Pass<'_, '_> {
 fn normalized_quantity_threshold(
     from: UnitQuantity<'_>,
     target: &QuantityUnit,
-    meter: &mut Meter,
+    exec: &Exec<'_>,
     location: &Location,
 ) -> Result<Rational, SemanticCheckRefusal> {
-    let outcome = convert_quantity(from, target, &QuantityTarget::Exact, meter)
-        .map_err(|_| broken("threshold-converts-within-its-dimension"))?;
+    let outcome = convert_quantity(
+        from,
+        target,
+        &QuantityTarget::Exact,
+        exec.bounds(),
+        exec.storage().budget(),
+    )
+    .map_err(|_| broken("threshold-converts-within-its-dimension"))?;
     match outcome {
         filament_exact::Outcome::Completed(conversion) => match conversion.value() {
             ConvertedValue::Exact(value) => Ok(value.clone()),
             _ => Err(broken("exact-conversion-is-exact")),
         },
-        filament_exact::Outcome::Incomplete(incomplete) => {
-            if meter
-                .cancel()
-                .is_some_and(|cancel| cancel.tripped().is_some())
-            {
-                return Err(super::super::check::cancelled_refusal(location));
-            }
-            Err(conversion_limit(location, &incomplete))
-        }
-        _ => Err(broken("exact-conversion-completes")),
-    }
-}
-
-fn conversion_limit(
-    location: &Location,
-    incomplete: &filament_exact::Incomplete,
-) -> SemanticCheckRefusal {
-    use super::super::refusal::{CheckingLimitKind, CheckingStage, StageLimitCause};
-    let kind = match incomplete.limit_kind {
-        filament_exact::LimitKind::IntegerBits => CheckingLimitKind::RationalBits,
-        filament_exact::LimitKind::WorkUnits => CheckingLimitKind::WorkBudget,
-        _ => return broken("threshold-conversion-denies-a-configured-counter"),
-    };
-    let next = incomplete.next_charge.to_u64().map(u128::from).or_else(|| {
-        incomplete
-            .next_charge
-            .try_to_decimal_string(u128::MAX.to_string().len())
-            .ok()?
-            .parse::<u128>()
-            .ok()
-    });
-    let Some(next) = next else {
-        return broken("threshold-conversion-denial-is-representable");
-    };
-    let actual = match incomplete.limit_kind {
-        filament_exact::LimitKind::IntegerBits => Some(next),
-        filament_exact::LimitKind::WorkUnits => u128::from(incomplete.consumed).checked_add(next),
-        _ => None,
-    };
-    let Some(actual) = actual else {
-        return broken("threshold-conversion-denial-is-representable");
-    };
-    SemanticCheckRefusal {
-        location: location.clone(),
-        cause: Box::new(CheckCause::ResourceExhausted(Box::new(StageLimitCause {
-            stage: CheckingStage::Typing,
-            kind,
-            limit: incomplete.limit,
-            actual,
-            region: None,
-        }))),
+        filament_exact::Outcome::Stopped(stop) => Err(super::super::check::stop_refusal(location, stop)),
     }
 }
 
 #[cfg(all(test, not(feature = "test-heavy")))]
 mod conversion_budget_tests {
     use super::*;
-    use filament_exact::{Cancel, CancelCause, ScalarLimits};
+    use filament_exact::{Cancel, CancelCause};
     use filament_semantic_value::checking::CheckMode;
     use filament_semantic_value::checking::CheckingLimits;
     use filament_semantic_value::location::ExpressionOwner;
     use ix_trace_rs::trace;
-    use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::{Arc, OnceLock};
+
 
     fn units() -> super::super::super::SourceCheckedGraph {
         let text = "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\ndimension Time;\nunit ms : Time = rational(1,1);\nunit s : Time = rational(2,1) * ms;\n";
@@ -3233,6 +3189,7 @@ mod conversion_budget_tests {
                 CheckMode::Linked,
                 CheckingLimits::default(),
                 &crate::check::test_support::ZeroRewardEvaluator,
+                &crate::check::TestRoute::new().exec(),
             )
             .unwrap()
     }
@@ -3261,6 +3218,7 @@ mod conversion_budget_tests {
             built,
             models,
             Vec::new(),
+            &crate::check::TestRoute::new().exec(),
         )
         .unwrap()
     }
@@ -3281,6 +3239,7 @@ mod conversion_budget_tests {
                     CheckMode::Linked,
                     CheckingLimits::default().with_rational_bits(2),
                     &crate::check::test_support::ZeroRewardEvaluator,
+                    &crate::check::TestRoute::new().exec(),
                 )
                 .expect("the rational conversion ceiling must preserve nonreward Integer checking");
         }
@@ -3288,7 +3247,8 @@ mod conversion_budget_tests {
 
     #[trace("TC-636", "FR-201-AC-22", "FR-282-AC-17")]
     #[test]
-    fn actual_quantity_conversion_obeys_representation_work_and_mid_conversion_cancel() {
+    fn actual_quantity_conversion_obeys_the_representation_limit_and_a_cancelled_route() {
+        use crate::check::TestRoute;
         let graph = units();
         let source = graph.scope().unit_named(None, "s").unwrap();
         let target = graph.scope().unit_named(None, "ms").unwrap();
@@ -3297,65 +3257,45 @@ mod conversion_budget_tests {
         let from = units.resolve(&quantity).unwrap();
         let to = units.get(target).unwrap();
         let location = Location::root(ExpressionOwner::Expression);
-        let limits = ScalarLimits {
-            integer_bits: 128,
-            work_units: 100_000,
-            ..super::super::super::family::SCALAR_LIMITS_UNLIMITED
+        let limits = |integer_bits| filament_exact::ValueLimits {
+            integer_bits,
+            decimal_digits: 128,
+            scale_expansion: 128,
+            text_input_bytes: 128,
+            text_scalars: 128,
+            normalized_scalars: 128,
+            unit_edges: 1 << 12,
+            value_occurrences: 1 << 12,
         };
+        let route = TestRoute::with_limits(limits(128));
         assert_eq!(
-            normalized_quantity_threshold(from, to, &mut Meter::new(limits), &location).unwrap(),
+            normalized_quantity_threshold(from, to, &route.exec(), &location).unwrap(),
             Rational::from_integer(Integer::from(4_i64))
         );
-        for (limits, kind, bound) in [
-            (
-                ScalarLimits {
-                    integer_bits: 2,
-                    ..limits
-                },
-                super::super::super::refusal::CheckingLimitKind::RationalBits,
-                2,
-            ),
-            (
-                ScalarLimits {
-                    work_units: 0,
-                    ..limits
-                },
-                super::super::super::refusal::CheckingLimitKind::WorkBudget,
-                0,
-            ),
-        ] {
-            let error = normalized_quantity_threshold(from, to, &mut Meter::new(limits), &location)
-                .expect_err(
-                    "actual quantity conversion must enforce its representation and work ceilings",
-                );
-            let CheckCause::ResourceExhausted(cause) = *error.cause else {
-                panic!("actual conversion must retain its meter denial");
-            };
-            assert_eq!(cause.kind, kind);
-            assert_eq!(cause.limit, bound);
-            assert!(cause.actual > u128::from(bound));
-            assert_eq!(error.location, location);
-        }
+        let narrow = TestRoute::with_limits(limits(2));
+        let error = normalized_quantity_threshold(from, to, &narrow.exec(), &location)
+            .expect_err("actual quantity conversion must enforce its representation ceiling");
+        let CheckCause::ResourceExhausted(cause) = *error.cause else {
+            panic!("actual conversion must retain its value-limit stop");
+        };
+        assert_eq!(
+            cause.kind,
+            super::super::super::refusal::CheckingLimitKind::RationalBits
+        );
+        assert_eq!(cause.limit, 2);
+        assert!(cause.actual > 2);
+        assert_eq!(error.location, location);
+        // A cancelled or expired route stops the conversion: it is a stop of
+        // the route, read from its handle, and no value is produced.
         for cause in [CancelCause::Requested, CancelCause::Deadline] {
-            let slot = Arc::new(OnceLock::<Cancel>::new());
-            let weak = Arc::downgrade(&slot);
-            let observed = Arc::new(AtomicBool::new(false));
-            let seen = Arc::clone(&observed);
-            let cancel = Cancel::observing(move || {
-                seen.store(true, Ordering::Relaxed);
-                weak.upgrade().unwrap().get().unwrap().cancel(cause);
-            });
-            slot.set(cancel.clone()).unwrap();
-            let mut meter = Meter::new(limits).with_cancel(cancel.clone());
+            let cancel = Cancel::new();
+            cancel.cancel(cause);
+            let stopped = TestRoute::with_cancel(cancel.clone());
             assert!(
-                normalized_quantity_threshold(from, to, &mut meter, &location).is_err(),
-                "actual quantity conversion must stop during its own cancelled meter charge"
+                normalized_quantity_threshold(from, to, &stopped.exec(), &location).is_err(),
+                "a cancelled route must stop the conversion"
             );
             assert_eq!(cancel.tripped(), Some(cause));
-            assert!(
-                observed.load(Ordering::Relaxed),
-                "conversion entered its own qualified meter"
-            );
         }
     }
 }

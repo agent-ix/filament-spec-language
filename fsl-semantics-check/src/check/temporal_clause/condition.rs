@@ -619,8 +619,8 @@ fn type_condition(
             input.checking_limits,
             nodes,
             ClauseKind::Invariant,
+            input.exec,
         )
-        .with_cancel(input.cancel)
         .with_authoring_source(input.unit)
         .with_authoring_spans(Some(&condition.spans))
         .with_context(cx.reborrow(input.scope))

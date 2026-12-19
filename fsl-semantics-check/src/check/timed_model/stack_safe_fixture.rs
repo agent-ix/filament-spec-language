@@ -224,10 +224,12 @@ pub(super) fn with_checking<R>(
     use fsl_forms::DeclarationSpans;
     use fsl_foundation::selection::AuthoredProfileSelection;
 
-    use super::super::family::fixtures::{empty_scope, root_location, SCALAR_LIMITS_UNLIMITED};
+    use super::super::family::fixtures::{empty_scope, root_location, TestRoute};
     use super::{Checking, ClauseDeclarations, StateClauseDeclaration};
     use crate::family::{CheckContext, DiagnosticSink, ScopeStack, FamilyContractStageLimits};
 
+    let route = TestRoute::new();
+    let exec = route.exec();
     let scope = empty_scope();
     let signatures = Default::default();
     let location = root_location();
@@ -240,7 +242,7 @@ pub(super) fn with_checking<R>(
         checking_limits: Default::default(),
         location: &location,
         nodes_used: 0,
-        cancel: None,
+        exec: &exec,
         staged: None,
         unit: None,
         preconditions: &[],
@@ -293,7 +295,6 @@ pub(super) fn with_checking<R>(
             filament_checked::model::domain_package::OperationEffect::default(),
         ),
     );
-    let mut meter = filament_exact::Meter::new(SCALAR_LIMITS_UNLIMITED);
     let mut diagnostics = DiagnosticSink::default();
     let mut scopes = ScopeStack::default();
     let mut cx = CheckContext::new(
@@ -302,7 +303,7 @@ pub(super) fn with_checking<R>(
             input_bytes: u64::MAX,
             node_count: u64::MAX,
         },
-        &mut meter,
+        &exec,
         &mut diagnostics,
         &mut scopes,
     );

@@ -14,7 +14,7 @@
 use std::collections::BTreeMap;
 
 use filament_exact::{
-    admit_text, Decimal, EffectiveId, EnumMember, IllTypedCause, Meter, OptionValue, Outcome,
+    admit_text, Decimal, EffectiveId, EnumMember, IllTypedCause, OptionValue, Outcome,
     Rational, TextPayload, Value, ValueType,
 };
 use filament_semantic_value::location::{
@@ -25,6 +25,7 @@ use fsl_forms::{
     RefinementRowForm, TypeForm, TypeFormHead,
 };
 use ix_trace_rs::implements;
+use fsl_foundation::exec::Exec;
 use fsl_foundation::Span;
 
 use super::{Checker, RefinementCause, RowContext, RowDraft};
@@ -122,6 +123,13 @@ fn mismatch() -> RefinementCause {
     RefinementCause::Check(CheckCause::IllTyped(IllTypedCause::TypeMismatch))
 }
 
+/// The refusal of a history literal whose admission the route's bounds
+/// stopped: never a type mismatch.
+fn stopped(stop: filament_exact::Stop) -> RefinementCause {
+    let location = Location::root(Origin::Expression);
+    RefinementCause::Check(*crate::check::check::stop_refusal(&location, stop).cause)
+}
+
 impl<'c, 'a> Checker<'c, 'a> {
     /// The history rows of `form` whose type, name and initial literal
     /// check. Their fields are in the typer's scope from here on, so every
@@ -192,7 +200,7 @@ impl<'c, 'a> Checker<'c, 'a> {
                 self.findings.refuse(row.ty.span, mismatch());
                 continue;
             }
-            let initial = match Self::literal(&row.initial, &declared, Some(&row.ty)) {
+            let initial = match Self::literal(self.declarations.exec, &row.initial, &declared, Some(&row.ty)) {
                 Ok(initial) if declared.admits(&initial) => initial,
                 Ok(_) => {
                     self.findings.refuse(row.initial_span, mismatch());
@@ -224,6 +232,7 @@ impl<'c, 'a> Checker<'c, 'a> {
     /// is not one (FSpec FR-375's history-literal rule). Whether the value
     /// is a member of the declared type's value set is the caller's check.
     fn literal(
+        exec: &Exec<'_>,
         literal: &HistoryLiteralForm,
         declared: &ValueType,
         written: Option<&TypeForm>,
@@ -275,10 +284,11 @@ impl<'c, 'a> Checker<'c, 'a> {
                     match admit_text(
                         &payload,
                         text_type,
-                        &mut Meter::new(crate::check::UNBOUNDED_SCALAR_LIMITS),
+                        exec.bounds(),
+                        exec.storage().budget(),
                     ) {
                         Outcome::Completed(text) => Ok(Value::Text(text)),
-                        _ => Err(mismatch()),
+                        Outcome::Stopped(stop) => Err(stopped(stop)),
                     }
                 }
                 (HistoryLiteralForm::Exact(number), ValueType::Rational(_))
@@ -473,6 +483,7 @@ mod stack_safe_history_tests {
 
     /// The old recursive `Checker::literal`.
     fn literal_recursive(
+        exec: &Exec<'_>,
         literal: &HistoryLiteralForm,
         declared: &ValueType,
         written: Option<&TypeForm>,
@@ -515,10 +526,11 @@ mod stack_safe_history_tests {
                 match admit_text(
                     &payload,
                     text_type,
-                    &mut Meter::new(crate::check::UNBOUNDED_SCALAR_LIMITS),
+                    exec.bounds(),
+                        exec.storage().budget(),
                 ) {
                     Outcome::Completed(text) => Ok(Value::Text(text)),
-                    _ => Err(mismatch()),
+                    Outcome::Stopped(stop) => Err(stopped(stop)),
                 }
             }
             (HistoryLiteralForm::Exact(number), ValueType::Rational(_))

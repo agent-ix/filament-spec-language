@@ -29,6 +29,7 @@ fn graph(declarations: &str) -> SourceCheckedGraph {
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
+            &crate::check::TestRoute::new().exec(),
         )
         .unwrap_or_else(|refusals| panic!("the package checks: {refusals:?}"))
 }

@@ -22,6 +22,7 @@ fn one_name_in_two_units_is_admitted() {
                 CheckMode::Linked,
                 CheckingLimits::default(),
                 &crate::check::test_support::ZeroRewardEvaluator,
+                &crate::check::TestRoute::new().exec(),
             )
             .unwrap_or_else(|refusals| panic!("each unit owns its `Flow`: {refusals:?}"));
     }

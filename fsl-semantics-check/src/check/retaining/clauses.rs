@@ -184,7 +184,7 @@ fn type_state_clauses(
         if stopped_at.is_some_and(|stopped| index > stopped) {
             continue;
         }
-        if stopped_at.is_some() && run.cancel.tripped().is_some() {
+        if stopped_at.is_some() && run.cancel().tripped().is_some() {
             continue;
         }
         let clause = &state_clause_forms[index];
@@ -215,14 +215,14 @@ fn type_state_clauses(
                 checking_limits: run.limits,
                 location: &location,
                 nodes_used: budget.nodes_used,
-                cancel: Some(&run.cancel),
+                exec: run.exec,
                 staged: environment.pending_types.as_ref(),
                 preconditions,
             };
             let mut contract_cx = crate::family::CheckContext::new(
                 &declarations,
                 budget.contract_limits,
-                &mut budget.contract_meter,
+                run.exec,
                 &mut budget.contract_diagnostics,
                 &mut budget.contract_scopes,
             );
@@ -268,7 +268,7 @@ fn type_state_clauses(
                         location,
                         cause: Box::new(limit_cause(&limit)),
                     });
-                    if run.cancel.tripped().is_some() {
+                    if run.cancel().tripped().is_some() {
                         stopped_at = stopped_at_or(stopped_at, index);
                     }
                 }
@@ -277,7 +277,7 @@ fn type_state_clauses(
                         location,
                         cause: Box::new(limit_cause(&limit)),
                     });
-                    if run.cancel.tripped().is_some() {
+                    if run.cancel().tripped().is_some() {
                         stopped_at = stopped_at_or(stopped_at, index);
                     }
                 }
@@ -364,14 +364,14 @@ fn type_operation_clauses(
             checking_limits: run.limits,
             location: &location,
             nodes_used: budget.nodes_used,
-            cancel: Some(&run.cancel),
+            exec: run.exec,
             staged: None,
             preconditions: &[],
         };
         let mut contract_cx = crate::family::CheckContext::new(
             &declarations,
             budget.contract_limits,
-            &mut budget.contract_meter,
+            run.exec,
             &mut budget.contract_diagnostics,
             &mut budget.contract_scopes,
         );
@@ -400,7 +400,7 @@ fn type_operation_clauses(
             Err(refusal) => {
                 let exhausted = matches!(refusal.cause.as_ref(), CheckCause::ResourceExhausted(_));
                 refusals.push(refusal);
-                if exhausted || run.cancel.tripped().is_some() {
+                if exhausted || run.cancel().tripped().is_some() {
                     return Err(Halt);
                 }
             }
@@ -455,14 +455,14 @@ fn type_type_invariants(
             checking_limits: run.limits,
             location: &location,
             nodes_used: budget.nodes_used,
-            cancel: Some(&run.cancel),
+            exec: run.exec,
             staged: None,
             preconditions: &[],
         };
         let mut contract_cx = crate::family::CheckContext::new(
             &declarations,
             budget.contract_limits,
-            &mut budget.contract_meter,
+            run.exec,
             &mut budget.contract_diagnostics,
             &mut budget.contract_scopes,
         );
@@ -485,7 +485,7 @@ fn type_type_invariants(
                     Some(CheckCause::ResourceExhausted(_))
                 );
                 refusals.push(refusal);
-                if exhausted || run.cancel.tripped().is_some() {
+                if exhausted || run.cancel().tripped().is_some() {
                     return Err(Halt);
                 }
             }
@@ -551,14 +551,14 @@ fn type_terminals(
             checking_limits: run.limits,
             location: &location,
             nodes_used: budget.nodes_used,
-            cancel: Some(&run.cancel),
+            exec: run.exec,
             staged: None,
             preconditions: &[],
         };
         let mut contract_cx = crate::family::CheckContext::new(
             &declarations,
             budget.contract_limits,
-            &mut budget.contract_meter,
+            run.exec,
             &mut budget.contract_diagnostics,
             &mut budget.contract_scopes,
         )
@@ -579,7 +579,7 @@ fn type_terminals(
                 let exhausted =
                     matches!(refusal.cause.unwrapped(), CheckCause::ResourceExhausted(_));
                 refusals.push(refusal);
-                if exhausted || run.cancel.tripped().is_some() {
+                if exhausted || run.cancel().tripped().is_some() {
                     return Err(Halt);
                 }
             }
@@ -671,14 +671,14 @@ fn type_timed_models(
             checking_limits: run.limits,
             location: &location,
             nodes_used: budget.nodes_used,
-            cancel: Some(&run.cancel),
+            exec: run.exec,
             staged: None,
             preconditions: &[],
         };
         let mut contract_cx = crate::family::CheckContext::new(
             &declarations,
             budget.contract_limits,
-            &mut budget.contract_meter,
+            run.exec,
             &mut budget.contract_diagnostics,
             &mut budget.contract_scopes,
         );
@@ -698,7 +698,7 @@ fn type_timed_models(
                 let exhausted =
                     matches!(refusal.cause.unwrapped(), CheckCause::ResourceExhausted(_));
                 refusals.push(refusal);
-                if exhausted || run.cancel.tripped().is_some() {
+                if exhausted || run.cancel().tripped().is_some() {
                     return Err(Halt);
                 }
                 Vec::new()

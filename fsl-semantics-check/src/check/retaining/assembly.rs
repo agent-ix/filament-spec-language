@@ -11,7 +11,7 @@ use super::records::{RecordedProtocols, RecordedStage};
 use super::{graph_parts, Budget, CheckRun};
 use crate::check::model_spelling::ModelSpellings;
 use filament_checked::model::temporal::CheckedTemporalClauseNode;
-use filament_exact::{InvalidNodeKey, Meter, NodeKey};
+use filament_exact::{InvalidNodeKey, NodeKey};
 use fsl_foundation::source::provenance::RawSourceRef;
 use ix_trace_rs::implements;
 
@@ -338,7 +338,6 @@ pub(in crate::check) fn assemble(
         claims.checked_relations,
         lowered.lowered_relations,
         run,
-        &mut budget.contract_meter,
         authoring.as_ref(),
     )?;
     if let Some(authoring) = authoring {
@@ -736,7 +735,6 @@ fn finish(
     checked_relations: Vec<hyper_clause::RelationDraft>,
     lowered_relations: Vec<lowering::LoweredStepRelation>,
     run: &CheckRun<'_>,
-    meter: &mut Meter,
     authoring: Option<&super::AuthoringObservation>,
 ) -> Result<(), Vec<SemanticCheckRefusal>> {
     graph.check_clock_declaration_table()?;
@@ -826,8 +824,7 @@ fn finish(
     reward_validation::check_reward_signs(
         graph,
         run.reward_evaluator,
-        meter,
-        run.limits.work_budget(),
+        run.exec,
     )?;
     Ok(())
 }

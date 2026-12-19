@@ -14,6 +14,7 @@
 //! abstraction-relation binding it also has a second requirement, the code
 //! claim.
 
+use fsl_foundation::exec::Exec;
 use super::source_facts::{HyperClauseFacts, MatchConjunctFacts, RelationFacts};
 use crate::check::Edge;
 use filament_checked::model::hyper::{
@@ -135,8 +136,8 @@ pub struct HyperDeclarations<'a> {
     pub(crate) dispatch_tables: &'a [filament_checked::model::dispatch::DispatchTable],
     /// The unit's checking limits, which a condition is typed under.
     pub(crate) checking_limits: filament_semantic_value::checking::CheckingLimits,
-    /// The caller's cancellation handle, polled at every node charge.
-    pub(crate) cancel: Option<&'a filament_exact::Cancel>,
+    /// The route this check runs under; its cancellation handle is polled at every node.
+    pub(crate) exec: &'a Exec<'a>,
     /// The package's running expression-node total: the total before the
     /// clause checked next, and the total after the clause checked last.
     pub(crate) nodes_used: std::cell::Cell<u64>,
@@ -1509,8 +1510,8 @@ fn check_finite(
         declarations.checking_limits,
         &mut nodes_used,
         fsl_forms::ClauseKind::Invariant,
+        declarations.exec,
     )
-    .with_cancel(declarations.cancel)
     .with_context(cx.reborrow(scope))
     .with_authoring_spans(Some(&form.body.spans))
     .with_hyper(hyper_typing);
@@ -1638,7 +1639,7 @@ fn check_behaviours<'a>(
         dispatch_tables: declarations.dispatch_tables,
         models: declarations.models,
         limits: declarations.checking_limits,
-        cancel: declarations.cancel,
+        exec: declarations.exec,
         unit: cx.source_owner().cloned(),
     };
     let trace_names: Vec<&str> = quantifiers
@@ -3981,12 +3982,12 @@ fn check_relation(
         declarations.checking_limits,
         &mut nodes_used,
         fsl_forms::ClauseKind::Invariant,
+        declarations.exec,
     )
     // FR-180 relation bodies read the receiver state through execution
     // binders; they are checked in the model profile even though they are not
     // a state-clause body.
     .with_model_family(true)
-    .with_cancel(declarations.cancel)
     .with_context(cx.reborrow(scope))
     .with_authoring_spans(Some(&form.body.spans))
     .with_hyper(hyper_typing)
@@ -4087,6 +4088,7 @@ fn relation_component_reads(
 #[cfg(any(test, feature = "test-support"))]
 pub fn check_hyper_clauses(
     package: &crate::check::PackageDeclarations,
+    exec: &Exec<'_>,
 ) -> Vec<Result<CheckedHyper, StageFailure<SemanticCheckRefusal>>> {
     let complete_value = package
         .function_selections
@@ -4167,7 +4169,7 @@ pub fn check_hyper_clauses(
         signatures: &signatures,
         dispatch_tables: &package.dispatch_tables,
         checking_limits: filament_semantic_value::checking::CheckingLimits::default(),
-        cancel: None,
+        exec,
         nodes_used: std::cell::Cell::new(0),
         behaviours_checked: std::cell::Cell::new(0),
         clause_source: std::cell::RefCell::new(None),
@@ -4176,8 +4178,6 @@ pub fn check_hyper_clauses(
         .hyper_clauses
         .iter()
         .map(|clause| {
-            let mut meter =
-                filament_exact::Meter::new(crate::check::family::SCALAR_LIMITS_UNLIMITED);
             let mut diagnostics = crate::family::DiagnosticSink::default();
             let mut scopes = crate::family::ScopeStack::default();
             let mut cx = CheckContext::new(
@@ -4186,7 +4186,7 @@ pub fn check_hyper_clauses(
                     input_bytes: u64::MAX,
                     node_count: u64::MAX,
                 },
-                &mut meter,
+                exec,
                 &mut diagnostics,
                 &mut scopes,
             )

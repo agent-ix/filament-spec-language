@@ -537,6 +537,7 @@ fn check(acme: &Acme, functions: Vec<FunctionDeclaration>) -> SourceCheckedGraph
         CheckMode::Linked,
         CheckingLimits::default(),
         &crate::check::test_support::ZeroRewardEvaluator,
+        &crate::check::TestRoute::new().exec(),
     )
     .unwrap_or_else(|refusals| panic!("the acme functions check: {refusals:?}"))
 }
@@ -644,6 +645,7 @@ fn check_declarations(declarations: PackageDeclarations) -> SourceCheckedGraph {
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
+            &crate::check::TestRoute::new().exec(),
         )
         .unwrap_or_else(|refusals| panic!("the package checks: {refusals:?}"))
 }
@@ -678,7 +680,8 @@ fn lower_in_scope<T>(
 ) -> (T, SemanticGraph, DeclarationOccurrences<Location>) {
     let mut occurrences = DeclarationOccurrences::default();
     let owner = crate::check::SourceOwner::from(&fixture_source());
-    let mut meter = filament_exact::Meter::new(crate::check::family::SCALAR_LIMITS_UNLIMITED);
+    let route = crate::check::TestRoute::new();
+    let exec = route.exec();
     let mut lowering = Lowering::new_with_source_owners(
         scope,
         &owner,
@@ -689,7 +692,7 @@ fn lower_in_scope<T>(
         None,
         0,
         &mut occurrences,
-        &mut meter,
+        &exec,
         "fixture",
     );
     let built = build(&mut lowering);
@@ -1329,6 +1332,7 @@ fn two_admitted_versions_of_one_model_identity_refuse() {
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
+            &crate::check::TestRoute::new().exec(),
         )
         .expect("two aliases of one package share its selection");
 
@@ -1342,6 +1346,7 @@ fn two_admitted_versions_of_one_model_identity_refuse() {
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
+            &crate::check::TestRoute::new().exec(),
         )
         .expect_err("two packages of one identity refuse");
     assert!(

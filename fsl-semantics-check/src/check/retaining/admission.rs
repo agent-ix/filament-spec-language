@@ -8,7 +8,8 @@ use crate::check::assemble::{task_set_owner, ClockTypePosition};
 use crate::check::timed_model::TimedDrafts;
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::temporal::TimeSourceKind;
-use filament_exact::{Meter, Rational};
+use filament_exact::Rational;
+use fsl_foundation::exec::Exec;
 use fsl_foundation::Span;
 use ix_trace_rs::implements;
 
@@ -17,8 +18,6 @@ pub(in crate::check) struct Admitted {
     /// The declarations, with each admitted `time` source recorded and the
     /// timed reader's rewrite of the state clauses applied.
     pub(in crate::check) declarations: PackageDeclarations,
-    /// The checking stage's work meter, already charged by the timed reader.
-    pub(in crate::check) meter: Meter,
     /// The clocks of each timed model.
     pub(in crate::check) timed_drafts: TimedDrafts,
     /// Where each declaration's source lies (FR-096).
@@ -44,10 +43,7 @@ pub(in crate::check) fn admit(
     synthesis_domains(&declarations)?;
     let time_sources = admit_timed_declarations(&declarations, &run.limits)?;
     declarations.time_sources.extend(time_sources);
-    // The checking stage's work meter, created before the timed reader so
-    // its unfoldings and every later charge draw on the one budget.
-    let mut meter = Meter::new(run.meter_limits()).with_cancel(run.cancel.clone());
-    let timed_drafts = timed_drafts(&mut declarations, &run.limits, &mut meter)?;
+    let timed_drafts = timed_drafts(&mut declarations, &run.limits, run.exec)?;
     // FR-096: a family limit's locus resolves through the unit's spans.
     let regions = declarations.regions();
     let mut refusals = Vec::new();
@@ -60,7 +56,6 @@ pub(in crate::check) fn admit(
     execution_point_keys(&declarations)?;
     Ok(Admitted {
         declarations,
-        meter,
         timed_drafts,
         regions,
         checked_task_sets,
@@ -479,7 +474,7 @@ fn clock_position_refusal(position: &ClockTypePosition) -> Option<SemanticCheckR
 fn timed_drafts(
     declarations: &mut PackageDeclarations,
     limits: &CheckingLimits,
-    meter: &mut Meter,
+    exec: &Exec<'_>,
 ) -> Result<TimedDrafts, Vec<SemanticCheckRefusal>> {
     // FR-230: the clocks of each timed model, read out of the state
     // clauses before they are typed.
@@ -515,7 +510,7 @@ fn timed_drafts(
             },
         },
         &mut declarations.state_clauses,
-        meter,
+        exec,
     )
     .map_err(|refusal| vec![refusal])
 }

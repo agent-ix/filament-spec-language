@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Pins of the whole checking pass: how many charges it makes, the smallest
-//! work budget that admits a unit, and the ordered refusals of units with
+//! Pins of the whole checking pass: the ordered refusals of units with
 //! defects in different stages under each of the three public refusal
 //! policies.
 
 use super::*;
 
-use filament_exact::Cancel;
+use fsl_foundation::exec::Exec;
 
 /// The unit `text`, assembled over the concrete and abstract models.
 fn assembled(text: &str) -> PackageDeclarations {
@@ -25,6 +24,7 @@ fn assembled(text: &str) -> PackageDeclarations {
         build_unit(&parsed).expect("S2 builds the unit"),
         vec![concrete_model(), abstract_model()],
         Vec::new(),
+        &crate::check::TestRoute::new().exec(),
     )
     .unwrap_or_else(|refusal| panic!("{text}: the assembler refuses: {refusal:?}"))
     .with_unwritten_refinements()
@@ -42,17 +42,17 @@ enum Entry {
 fn checked_through(
     package: PackageDeclarations,
     entry: Entry,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<SourceCheckedGraph, Vec<SemanticCheckRefusal>> {
     let (mode, limits) = (CheckMode::Linked, CheckingLimits::default());
     let evaluator = &crate::check::test_support::ZeroRewardEvaluator;
     match entry {
-        Entry::Strict => package.check_with_cancel(mode, limits, evaluator, cancel),
+        Entry::Strict => package.check(mode, limits, evaluator, exec),
         Entry::ProtocolResults => {
-            package.check_with_protocol_results_and_cancel(mode, limits, evaluator, cancel)
+            package.check_with_protocol_results(mode, limits, evaluator, exec)
         }
         Entry::Continuation => {
-            package.check_with_protocol_continuation_and_cancel(mode, limits, evaluator, cancel)
+            package.check_with_protocol_continuation(mode, limits, evaluator, exec)
         }
     }
 }
@@ -77,7 +77,7 @@ fn reported(text: &str, entry: Entry) -> Vec<String> {
             &text[start..end],
         )
     };
-    match checked_through(package, entry, &Cancel::new()) {
+    match checked_through(package, entry, &crate::check::TestRoute::new().exec()) {
         Err(refusals) => refusals
             .iter()
             .map(|refusal| line("error", refusal))
@@ -99,7 +99,6 @@ fn reported(text: &str, entry: Entry) -> Vec<String> {
     }
 }
 
-const FUNCTION: &str = "function steady using v(): Boolean pure { true }\n";
 const BAD_FUNCTION: &str = "function skewed using v(): Boolean pure { 1 }\n";
 const INVARIANT: &str = "invariant Held using v on M::Node at current { true }\n";
 const BAD_INVARIANT: &str = "invariant Invalid using v on M::Node at current { self.total }\n";
@@ -133,94 +132,6 @@ fn bad_rows() -> String {
         "step M::Node::step -> A::Acc::add(self);",
         "step M::Node::step -> A::Acc::add(self, 1);",
     )
-}
-
-/// A unit with work for every stage of the pass.
-fn whole_unit() -> String {
-    [
-        &header(true),
-        FUNCTION,
-        INVARIANT,
-        PRECONDITION,
-        TEMPORAL,
-        &fill(""),
-        &refinement(ROWS),
-    ]
-    .concat()
-}
-
-/// The pass over one unit makes a fixed number of charges, and the smallest
-/// `s3.work_units` budget that admits the unit is fixed: one unit less stops
-/// it at the work budget and gives no graph.
-#[test]
-fn the_whole_pass_makes_a_fixed_number_of_charges() {
-    const CHARGES: u32 = 208;
-    const WORK_UNITS: u64 = 206;
-
-    let text = whole_unit();
-    let check = |budget: u64, cancel: &Cancel| {
-        assembled(&text).check_with_cancel(
-            CheckMode::Linked,
-            CheckingLimits::default().with_work_budget(budget),
-            &crate::check::test_support::ZeroRewardEvaluator,
-            cancel,
-        )
-    };
-    let cancel = Cancel::new();
-    let counting = cancel.count_charges();
-    check(CheckingLimits::default().work_budget(), &cancel)
-        .unwrap_or_else(|refusals| panic!("{text}: {refusals:?}"));
-    let charges = cancel.charges();
-    drop(counting);
-
-    let (mut refused, mut admitted) = (0, CheckingLimits::default().work_budget());
-    while admitted - refused > 1 {
-        let middle = refused + (admitted - refused) / 2;
-        if check(middle, &Cancel::new()).is_ok() {
-            admitted = middle;
-        } else {
-            refused = middle;
-        }
-    }
-    assert_eq!((charges, admitted), (CHARGES, WORK_UNITS));
-
-    let refusals = check(WORK_UNITS - 1, &Cancel::new()).expect_err("one unit short");
-    assert!(
-        matches!(
-            refusals.last().map(|refusal| refusal.cause.unwrapped()),
-            Some(CheckCause::ResourceExhausted(_))
-        ),
-        "{refusals:?}"
-    );
-}
-
-/// Each policy makes a fixed number of charges, on a clean unit and on units
-/// where the policies take different paths past a refused protocol or state
-/// clause.
-#[test]
-fn each_policy_makes_a_fixed_number_of_charges() {
-    let protocols = broken_fill() + SOLO;
-    // The unit, then its charges under the strict, protocol-results and
-    // continuation policies.
-    let cases: [(String, [u32; 3]); 3] = [
-        (whole_unit(), [208, 208, 208]),
-        (
-            header(true) + BAD_INVARIANT + &protocols + TEMPORAL,
-            [2, 2, 70],
-        ),
-        (header(true) + &protocols + TEMPORAL, [6, 68, 68]),
-    ];
-    let counted = cases.clone().map(|(text, _)| {
-        let counts = [Entry::Strict, Entry::ProtocolResults, Entry::Continuation].map(|entry| {
-            let cancel = Cancel::new();
-            let _counting = cancel.count_charges();
-            // A refused unit is counted up to its refusal.
-            let _ = checked_through(assembled(&text), entry, &cancel);
-            cancel.charges()
-        });
-        (text, counts)
-    });
-    assert_eq!(counted, cases);
 }
 
 /// Units with defects in different stages: each of the three policies
@@ -278,45 +189,6 @@ fn defects_in_different_stages_report_in_a_fixed_order_under_each_policy() {
     }
 }
 
-/// A later meter stop must remain in the error list beside the kept clause.
-#[trace("FR-503-AC-8")]
-#[test]
-fn a_reached_work_budget_keeps_the_refused_state_clause() {
-    let text = header(true) + BAD_INVARIANT + FUNCTION + TEMPORAL + &fill("") + &refinement(ROWS);
-    for budget in [16, 32, 64] {
-        let refusals = assembled(&text)
-            .check_with_protocol_continuation_and_cancel(
-                CheckMode::Linked,
-                CheckingLimits::default().with_work_budget(budget),
-                &crate::check::test_support::ZeroRewardEvaluator,
-                &Cancel::new(),
-            )
-            .expect_err("the later stages reach the work budget");
-        assert_eq!(
-            refusals[0].cause.cause(),
-            Some("non-boolean-root"),
-            "{refusals:?}"
-        );
-        assert_eq!(
-            refusals
-                .iter()
-                .filter(|refusal| refusal.cause.cause() == Some("non-boolean-root"))
-                .count(),
-            1,
-            "{refusals:?}"
-        );
-        assert!(
-            matches!(
-                refusals.last().map(|refusal| refusal.cause.unwrapped()),
-                Some(CheckCause::ResourceExhausted(cause))
-                    if cause.kind == crate::check::CheckingLimitKind::WorkBudget
-                        && cause.limit == budget
-            ),
-            "{refusals:?}"
-        );
-    }
-}
-
 /// An assembled graph's own checks cannot replace the kept clause refusal.
 #[trace("FR-503-AC-8")]
 #[test]
@@ -326,7 +198,7 @@ fn graph_checks_keep_the_refused_state_clause() {
         + SOLO
         + "abstraction Bindings using v { type M::Absent to \"missing::Type\"; }\n";
     let text = text.replace("filament.value.complete/v1", "filament.model.complete/v1");
-    let after = checked_through(assembled(&text), Entry::Continuation, &Cancel::new())
+    let after = checked_through(assembled(&text), Entry::Continuation, &crate::check::TestRoute::new().exec())
         .expect_err("the assembled graph cannot resolve the abstraction binding");
     assert_eq!(after.len(), 2, "{after:?}");
     assert_eq!(after[0].cause.cause(), Some("non-boolean-root"));
@@ -345,7 +217,7 @@ fn the_continuation_past_a_refused_state_clause_carries_no_state_clause() {
     let rest = INVARIANT.to_owned() + PRECONDITION + SOLO + TEMPORAL;
     let held = |declarations: &str| {
         let text = header(true) + declarations;
-        let graph = checked_through(assembled(&text), Entry::Continuation, &Cancel::new())
+        let graph = checked_through(assembled(&text), Entry::Continuation, &crate::check::TestRoute::new().exec())
             .unwrap_or_else(|refusals| panic!("{text}: {refusals:?}"));
         (
             graph.unit_refusals().len(),

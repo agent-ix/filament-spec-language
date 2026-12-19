@@ -87,7 +87,7 @@ impl<'a> Typing<'a, '_> {
             checking_limits: self.run.limits,
             location,
             nodes_used: self.budget.nodes_used,
-            cancel: Some(&self.run.cancel),
+            exec: self.run.exec,
             staged: None,
             preconditions: &[],
         }
@@ -101,7 +101,7 @@ impl<'a> Typing<'a, '_> {
         crate::family::CheckContext::new(
             declarations,
             self.budget.contract_limits,
-            &mut self.budget.contract_meter,
+            self.run.exec,
             &mut self.budget.contract_diagnostics,
             &mut self.budget.contract_scopes,
         )
@@ -182,7 +182,7 @@ impl<'f> Refinements<'f> {
         typing.budget.nodes_used = used;
         // A limit or a cancellation stops the unit at a refusal, as every
         // other declaration's does.
-        let cancel = &typing.run.cancel;
+        let cancel = typing.run.cancel();
         let (found, stop) = match checked {
             refinement::RefinementCheck::Checked(checked) => {
                 self.slots[index] = Some(*checked);
@@ -658,7 +658,7 @@ fn check_protocols<'a>(
             &mut found,
             protocol_check_refusals,
         );
-        if typing.run.cancel.tripped().is_some() {
+        if typing.run.cancel().tripped().is_some() {
             let mut cancelled = std::mem::take(&mut typing.refusals);
             cancelled.extend(
                 std::mem::take(protocol_check_refusals)

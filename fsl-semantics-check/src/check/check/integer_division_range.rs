@@ -197,26 +197,14 @@ pub(super) fn infer(
 #[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
     use super::*;
-    use filament_exact::{DivisionMember, IntegerDomain, Meter, Outcome, ScalarLimits};
+    use filament_exact::{DivisionMember, IntegerDomain, Outcome};
     use ix_trace_rs::trace;
-
-    const LIMITS: ScalarLimits = ScalarLimits {
-        integer_bits: u64::MAX,
-        decimal_digits: u64::MAX,
-        scale_expansion: u64::MAX,
-        text_input_bytes: u64::MAX,
-        text_scalars: u64::MAX,
-        normalized_scalars: u64::MAX,
-        unit_edges: u64::MAX,
-        value_occurrences: u64::MAX,
-        work_units: u64::MAX,
-        result_units: u64::MAX,
-        projection_bytes: u64::MAX,
-    };
 
     #[test]
     #[trace("TC-1284", "FR-495-AC-1")]
     fn finite_division_intervals_equal_the_hull_of_every_kernel_result() {
+        let route = crate::check::TestRoute::new();
+        let exec = route.exec();
         let at =
             ExpressionLocation::root(filament_semantic_value::location::ExpressionOwner::Body {
                 function: "range".to_owned(),
@@ -262,13 +250,14 @@ mod tests {
                                         if y == 0 {
                                             continue;
                                         }
-                                        let actual = crate::value::divide(
-                                            &selected,
+                                        let actual = filament_exact::divide(
+                                            selected.profile(),
                                             member,
                                             &Integer::from(x),
                                             &Integer::from(y),
                                             &IntegerDomain::Mathematical,
-                                            &mut Meter::new(LIMITS),
+                                            exec.bounds(),
+                                            exec.storage().budget(),
                                         );
                                         let Outcome::Completed(value) = actual else {
                                             panic!("{actual:?}")

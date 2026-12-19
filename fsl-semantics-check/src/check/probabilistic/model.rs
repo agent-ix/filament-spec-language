@@ -12,6 +12,7 @@
 //! typed over the operation's parameters and must be an integer or a
 //! quantity.
 
+use fsl_foundation::exec::Exec;
 use crate::check::node_walk::NodeWalk;
 use crate::check::refusal::internal::semantic_stage;
 use crate::check::source_facts::ProbabilisticModelFacts;
@@ -563,7 +564,7 @@ pub(crate) struct ProbabilisticInput<'a> {
     pub(crate) declaration_owners: &'a [Option<fsl_foundation::source::provenance::RawSourceRef>],
     /// The source unit each task-set declaration was written in, by its position.
     pub(crate) task_set_owners: &'a [Option<fsl_foundation::source::provenance::RawSourceRef>],
-    pub(crate) cancel: &'a filament_exact::Cancel,
+    pub(crate) exec: &'a Exec<'a>,
 }
 
 /// The source unit a name is resolved in, `None` when it has none.
@@ -868,8 +869,8 @@ impl<'a> ProbabilisticInput<'a> {
             self.limits,
             nodes,
             ClauseKind::Body,
+            self.exec,
         )
-        .with_cancel(Some(self.cancel))
         .with_source_owner(seen.source().cloned())
         .with_context(cx.reborrow(self.scope))
     }
@@ -1144,7 +1145,7 @@ impl Pass<'_, '_> {
         let ceiling = self.input.limits.rational_bits();
         let mut total = Rational::from_integer(filament_exact::Integer::zero());
         for (_, weight) in &support {
-            if self.input.cancel.poll() {
+            if self.input.exec.bounds().cancel().poll() {
                 return Err(super::super::check::cancelled_refusal(&location));
             }
             total = total.add(weight);
@@ -1159,7 +1160,7 @@ impl Pass<'_, '_> {
         support
             .into_iter()
             .map(|(value, weight)| {
-                if self.input.cancel.poll() {
+                if self.input.exec.bounds().cancel().poll() {
                     return Err(super::super::check::cancelled_refusal(&location));
                 }
                 // `total` is a sum of positive weights, so it is not zero.

@@ -37,6 +37,7 @@ fn sole_refusal(text: &str) -> (SemanticCheckRefusal, Option<(usize, usize)>) {
         fsl_forms::build_unit(&parsed).expect("S2 builds the unit"),
         Vec::new(),
         Vec::new(),
+        &crate::check::TestRoute::new().exec(),
     )
     .unwrap_or_else(|refusal| panic!("{text}: the unit assembles: {refusal:?}"));
     let regions = declarations.regions();
@@ -45,6 +46,7 @@ fn sole_refusal(text: &str) -> (SemanticCheckRefusal, Option<(usize, usize)>) {
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
+            &crate::check::TestRoute::new().exec(),
         )
         .expect_err("the unit refuses");
     let [refusal] = <[SemanticCheckRefusal; 1]>::try_from(refusals)
@@ -225,7 +227,7 @@ fn two_unit_refusals_over(
             crate::model::intake::SelectedModels::from(models()),
             Vec::new(),
             AssemblyLimits::default(),
-            &Cancel::new(),
+            &crate::check::TestRoute::new().exec(),
         )
         .unwrap_or_else(|refusal| panic!("the units assemble: {refusal:?}"));
         assert_ne!(
@@ -258,6 +260,7 @@ fn sole_check_refusal(declarations: PackageDeclarations) -> SemanticCheckRefusal
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
+            &crate::check::TestRoute::new().exec(),
         )
         .expect_err("the package refuses");
     let [refusal] = <[SemanticCheckRefusal; 1]>::try_from(refusals)
@@ -344,6 +347,7 @@ fn a_missing_name_outside_a_plan_site_stays_unlocated() {
         fsl_forms::build_unit(&parsed).expect("S2 builds the unit"),
         Vec::new(),
         Vec::new(),
+        &crate::check::TestRoute::new().exec(),
     )
     .expect("the unit assembles");
     let regions = declarations.regions();

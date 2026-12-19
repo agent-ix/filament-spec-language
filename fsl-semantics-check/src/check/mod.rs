@@ -145,9 +145,6 @@ pub use induction::{CheckedInduction, InductionName, InductionRefusal};
 pub use rust_syntax::{field_defect, identifier_defect, path_defect, PathDefect};
 mod facts;
 mod family;
-// The scalar limits of a caller that bounds nothing itself, for the model
-// layer's kernel admissions (a Text snapshot value's retention).
-pub(crate) use crate::value::limits::SCALAR_LIMITS_UNLIMITED as UNBOUNDED_SCALAR_LIMITS;
 mod field_refinement;
 mod identity;
 mod model_conformance;
@@ -258,7 +255,8 @@ pub(crate) mod step_read;
 #[cfg(any(test, feature = "test-support"))]
 /// Test-only helpers for S3 check fixtures.
 pub mod test_support {
-    use filament_exact::{Integer, Meter, Value};
+    use filament_exact::{Integer, Value};
+    use fsl_foundation::exec::Exec;
 
     /// Text of a value's `Debug` rendering. `CheckCause` carries no value
     /// equality (its `Debug` is the stack-safe typed-graph rendering), so
@@ -306,14 +304,14 @@ pub mod test_support {
     pub fn check_context<'a, D>(
         declarations: &'a D,
         limits: StageLimits,
-        meter: &'a mut Meter,
+        exec: &'a Exec<'a>,
         diagnostics: &'a mut crate::family::test_support::DiagnosticSink,
         scopes: &'a mut crate::family::test_support::ScopeStack,
     ) -> crate::family::CheckContext<'a, D> {
         super::family::fixtures::check_context(
             declarations,
             limits.0,
-            meter,
+            exec,
             diagnostics.inner_mut(),
             scopes.inner_mut(),
         )
@@ -367,7 +365,7 @@ pub mod test_support {
             _graph: &filament_checked::CheckedGraph,
             _reward: &CheckedReward,
             _arguments: Vec<Value>,
-            _meter: &mut Meter,
+            _exec: &Exec<'_>,
         ) -> Result<Value, RewardEvaluationFailure> {
             Ok(Value::Integer(Integer::from(0_i64)))
         }
@@ -474,6 +472,7 @@ use filament_exact::Identifier;
 
 use crate::family::FamilyContract;
 use filament_exact::{Cancel, ValueType};
+use fsl_foundation::exec::Exec;
 use filament_semantic_value::node_table::{
     scoped, DebugTable, DebugWith, Maybe, NodeKeyDebug, NodeList, Seq, ValueMap, With,
 };
@@ -708,13 +707,13 @@ pub fn builtin_text_type_key(
 // F6): the same duplication, for a `ValueDeclarations` test fixture, with
 // two different parameter shapes.
 //
-// `check_context` and the constant are test-support views of
-// `pub(crate)` items (`CheckContext::new`, `SCALAR_LIMITS_UNLIMITED`), so
-// the layer-5 evaluator's tests reach them without widening the items.
+// `check_context` and `TestRoute` are test-support views of `pub(crate)`
+// items (`CheckContext::new`) and of the route a test runs under, so the
+// layer-5 evaluator's tests reach them without widening the items.
 #[cfg(any(test, feature = "test-support"))]
 pub use family::fixtures::{
     admitted_source, declaration, empty_scope, fixture_source, json_depth, received_kernel_causes,
-    root_location, scope_with, SCALAR_LIMITS_UNLIMITED,
+    leaked_exec, root_location, scope_with, TestRoute,
 };
 pub use ir::{
     EqualityConversionEdgeIdentity, EqualityDimensionIdentity, EqualityDimensionRole,
@@ -2193,56 +2192,36 @@ impl PackageDeclarations {
 
     /// Check every function: duplicate names, declared types, typing, static
     /// definedness and termination, in that order. Every refusal is made
-    /// before any charge; a reached checking limit is `stage_limit_exceeded`
-    /// and yields no admission verdict.
+    /// before any other stop; a reached checking limit is
+    /// `stage_limit_exceeded` and yields no admission verdict.
     ///
     /// `mode` is `CheckMode::Linked` (every definedness obligation proved at
     /// check) or `CheckMode::Kernel` (FR-495: a function body records no
     /// range, nonzero, presence, rational-range or nonempty-reduction
     /// obligation; the evaluator meets each at run time). A termination
     /// measure is checked as under `Linked` in both modes.
+    ///
+    /// `exec` is the route's context (FR-276): the measure pass, the typer's
+    /// node count and every stage poll its cancellation handle, so a
+    /// cancelled or expired route stops the check inside a declaration as
+    /// well as between them. The stop is a refusal list like a reached
+    /// limit; the caller reads the cause from the handle
+    /// ([`Cancel::tripped`]), and a check that was stopped establishes
+    /// nothing.
+    #[implements("FR-276-AC-2")]
+    #[implements("FR-136-AC-8")]
     pub fn check(
         self,
         mode: CheckMode,
         limits: CheckingLimits,
         reward_evaluator: &dyn RewardEvaluator,
-    ) -> Result<SourceCheckedGraph, Vec<SemanticCheckRefusal>> {
-        self.check_with_cancel(mode, limits, reward_evaluator, &Cancel::new())
-    }
-
-    /// Check the unit while preserving refusals that belong to individual
-    /// protocol declarations in the returned graph (FR-383 per-protocol
-    /// results). Unit-level refusals still prevent a graph from being
-    /// returned.
-    pub fn check_with_protocol_results(
-        self,
-        mode: CheckMode,
-        limits: CheckingLimits,
-        reward_evaluator: &dyn RewardEvaluator,
-    ) -> Result<SourceCheckedGraph, Vec<SemanticCheckRefusal>> {
-        self.check_with_protocol_results_and_cancel(mode, limits, reward_evaluator, &Cancel::new())
-    }
-
-    /// [`Self::check`] under a caller-owned [`Cancel`] handle (FR-276): the
-    /// contract meter, the measure pass and the typer's node charge poll it
-    /// at every charge, so a cancelled handle stops the check at its next
-    /// charge, inside a declaration as well as between them. The stop is a
-    /// refusal list like a reached work budget; a caller that holds the
-    /// handle reads [`Cancel::tripped`] to tell the two apart.
-    #[implements("FR-276-AC-2")]
-    #[implements("FR-136-AC-8")]
-    pub fn check_with_cancel(
-        self,
-        mode: CheckMode,
-        limits: CheckingLimits,
-        reward_evaluator: &dyn RewardEvaluator,
-        cancel: &Cancel,
+        exec: &Exec<'_>,
     ) -> Result<SourceCheckedGraph, Vec<SemanticCheckRefusal>> {
         let mut protocol_refusals = Vec::new();
         let outcome = self.check_retaining_protocols(
             mode,
             limits,
-            cancel,
+            exec,
             reward_evaluator,
             ProtocolRefusals::StopAfterRefinements,
             &mut protocol_refusals,
@@ -2263,7 +2242,7 @@ impl PackageDeclarations {
             // The check stopped after the refinements, so the protocol
             // refusals lead the list, in the order they were found. A
             // cancelled check already carries them in its list.
-            Err(refusals) if cancel.tripped().is_some() => Err(refusals),
+            Err(refusals) if exec.bounds().cancel().tripped().is_some() => Err(refusals),
             Err(refusals) => {
                 let mut all = flatten(std::mem::take(&mut protocol_refusals));
                 all.extend(refusals);
@@ -2272,22 +2251,24 @@ impl PackageDeclarations {
         }
     }
 
-    /// [`Self::check_with_protocol_results`] under a caller-owned
-    /// [`Cancel`] handle.
+    /// Check the unit while preserving refusals that belong to individual
+    /// protocol declarations in the returned graph (FR-383 per-protocol
+    /// results). Unit-level refusals still prevent a graph from being
+    /// returned.
     #[implements("FR-503-AC-5")]
     #[implements("FR-503-AC-6")]
     #[implements("FR-276-AC-2")]
-    pub fn check_with_protocol_results_and_cancel(
+    pub fn check_with_protocol_results(
         self,
         mode: CheckMode,
         limits: CheckingLimits,
         reward_evaluator: &dyn RewardEvaluator,
-        cancel: &Cancel,
+        exec: &Exec<'_>,
     ) -> Result<SourceCheckedGraph, Vec<SemanticCheckRefusal>> {
         self.check_retaining_protocols(
             mode,
             limits,
-            cancel,
+            exec,
             reward_evaluator,
             ProtocolRefusals::KeepIndependent(StateClauseRefusals::Refuse),
             &mut Vec::new(),
@@ -2299,17 +2280,17 @@ impl PackageDeclarations {
     /// compiler. Public strict and protocol-results entry points keep their
     /// established stop behavior.
     #[implements("FR-503-AC-6")]
-    pub fn check_with_protocol_continuation_and_cancel(
+    pub fn check_with_protocol_continuation(
         self,
         mode: CheckMode,
         limits: CheckingLimits,
         reward_evaluator: &dyn RewardEvaluator,
-        cancel: &Cancel,
+        exec: &Exec<'_>,
     ) -> Result<SourceCheckedGraph, Vec<SemanticCheckRefusal>> {
         self.check_retaining_protocols(
             mode,
             limits,
-            cancel,
+            exec,
             reward_evaluator,
             ProtocolRefusals::KeepIndependent(StateClauseRefusals::KeepOnUnit),
             &mut Vec::new(),
@@ -2338,7 +2319,7 @@ impl PackageDeclarations {
         self,
         mode: CheckMode,
         limits: CheckingLimits,
-        cancel: &Cancel,
+        exec: &Exec<'_>,
         reward_evaluator: &dyn RewardEvaluator,
         policy: ProtocolRefusals,
         protocol_check_refusals: &mut Vec<ProtocolCheckRefusal>,
@@ -2346,7 +2327,7 @@ impl PackageDeclarations {
         let run = CheckRun {
             mode,
             limits,
-            cancel: cancel.clone(),
+            exec,
             reward_evaluator,
             policy,
         };
@@ -3556,6 +3537,7 @@ impl SourceCheckedGraph {
         expected: Option<&ValueType>,
         mode: CheckMode,
         limits: CheckingLimits,
+        exec: &Exec<'_>,
     ) -> Result<ExpressionRecord, SemanticCheckRefusal> {
         self.check_clause_expression(
             parameters,
@@ -3564,6 +3546,7 @@ impl SourceCheckedGraph {
             ClauseKind::Body,
             mode,
             limits,
+            exec,
         )
     }
 
@@ -3580,6 +3563,7 @@ impl SourceCheckedGraph {
         expected: Option<&ValueType>,
         mode: CheckMode,
         limits: CheckingLimits,
+        exec: &Exec<'_>,
     ) -> Result<ExpressionRecord, SemanticCheckRefusal> {
         self.check_clause_expression(
             parameters,
@@ -3588,6 +3572,7 @@ impl SourceCheckedGraph {
             ClauseKind::Postcondition,
             mode,
             limits,
+            exec,
         )
     }
 
@@ -3604,6 +3589,7 @@ impl SourceCheckedGraph {
         clause_kind: ClauseKind,
         mode: CheckMode,
         limits: CheckingLimits,
+        exec: &Exec<'_>,
     ) -> Result<ExpressionRecord, SemanticCheckRefusal> {
         self.check_clause_expression_inner(
             parameters,
@@ -3611,6 +3597,7 @@ impl SourceCheckedGraph {
             clause_kind,
             mode,
             limits,
+            exec,
             ClauseExpressionTarget::Expected(expected),
         )
     }
@@ -3629,6 +3616,7 @@ impl SourceCheckedGraph {
         clause_kind: ClauseKind,
         mode: CheckMode,
         limits: CheckingLimits,
+        exec: &Exec<'_>,
     ) -> Result<ExpressionRecord, SemanticCheckRefusal> {
         let target = ValueType::Quantity(target_unit);
         self.check_clause_expression_inner(
@@ -3637,6 +3625,7 @@ impl SourceCheckedGraph {
             clause_kind,
             mode,
             limits,
+            exec,
             ClauseExpressionTarget::Conversion(&target),
         )
     }
@@ -3649,6 +3638,7 @@ impl SourceCheckedGraph {
         clause_kind: ClauseKind,
         mode: CheckMode,
         limits: CheckingLimits,
+        exec: &Exec<'_>,
         target: ClauseExpressionTarget<'_>,
     ) -> Result<ExpressionRecord, SemanticCheckRefusal> {
         let location = root(Origin::Expression);
@@ -3661,8 +3651,8 @@ impl SourceCheckedGraph {
             limits,
             &mut nodes,
             clause_kind,
+            exec,
         );
-        let mut meter = filament_exact::Meter::new(family::SCALAR_LIMITS_UNLIMITED);
         let mut diagnostics = crate::family::DiagnosticSink::default();
         let mut scopes = crate::family::ScopeStack::default();
         let stage_limits = crate::family::FamilyContractStageLimits {
@@ -3672,7 +3662,7 @@ impl SourceCheckedGraph {
         let mut cx = crate::family::CheckContext::new(
             &self.scope,
             stage_limits,
-            &mut meter,
+            exec,
             &mut diagnostics,
             &mut scopes,
         );

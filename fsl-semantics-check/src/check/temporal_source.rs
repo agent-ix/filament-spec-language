@@ -3,6 +3,7 @@
 
 use filament_contract_model::NativeJoinChargeKind;
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
+use fsl_foundation::exec::Exec;
 use ix_trace_rs::implements;
 
 use super::{
@@ -43,7 +44,7 @@ pub struct SourcePreparation<'a> {
     mode: CheckMode,
     limits: CheckingLimits,
     evaluator: &'a dyn RewardEvaluator,
-    cancel: &'a filament_exact::Cancel,
+    exec: &'a Exec<'a>,
     continue_protocols: bool,
     output: &'a mut Option<SourceCheckedGraph>,
 }
@@ -55,7 +56,7 @@ impl<'a> SourcePreparation<'a> {
         mode: CheckMode,
         limits: CheckingLimits,
         evaluator: &'a dyn RewardEvaluator,
-        cancel: &'a filament_exact::Cancel,
+        exec: &'a Exec<'a>,
         continue_protocols: bool,
         output: &'a mut Option<SourceCheckedGraph>,
     ) -> Self {
@@ -65,15 +66,15 @@ impl<'a> SourcePreparation<'a> {
             mode,
             limits,
             evaluator,
-            cancel,
+            exec,
             continue_protocols,
             output,
         }
     }
 
-    /// The cancellation identity the original charging owner must share.
+    /// The route's cancellation handle, which the original charging owner must share.
     pub fn cancel(&self) -> &filament_exact::Cancel {
-        self.cancel
+        self.exec.bounds().cancel()
     }
 
     /// Charge and check the original input once. Only successful checking can
@@ -90,7 +91,7 @@ impl<'a> SourcePreparation<'a> {
             self.mode,
             self.limits,
             self.evaluator,
-            self.cancel,
+            self.exec,
             budget,
             self.continue_protocols,
         )?;
@@ -113,7 +114,7 @@ impl PackageDeclarations {
         mode: CheckMode,
         limits: CheckingLimits,
         evaluator: &dyn RewardEvaluator,
-        cancel: &filament_exact::Cancel,
+        exec: &Exec<'_>,
         budget: &mut B,
         continue_protocols: bool,
     ) -> Result<SourceCheckedGraph, SourcePreparedCheckRefusal<B::Error>>
@@ -124,9 +125,9 @@ impl PackageDeclarations {
             .charge(NativeJoinChargeKind::Work, 0, SourceUseLocus::Root(0))
             .map_err(|error| SourcePreparedCheckRefusal::Source(SourceUseRefusal::Budget(error)))?;
         if continue_protocols {
-            self.check_with_protocol_continuation_and_cancel(mode, limits, evaluator, cancel)
+            self.check_with_protocol_continuation(mode, limits, evaluator, exec)
         } else {
-            self.check_with_cancel(mode, limits, evaluator, cancel)
+            self.check(mode, limits, evaluator, exec)
         }
         .map_err(SourcePreparedCheckRefusal::Check)
     }

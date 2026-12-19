@@ -11,7 +11,7 @@
 
 use filament_checked::node::{CheckedLiteral, NodeKind};
 use filament_exact::{
-    admit_text, Integer, JsonObject, Meter, Outcome, TextPayload, Timestamp, Uuid, Value, ValueType,
+    admit_text, Integer, JsonObject, Outcome, TextPayload, Timestamp, Uuid, Value, ValueType,
 };
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
@@ -149,12 +149,16 @@ impl Typer<'_> {
                 }
                 let text_type = *text_type;
                 let payload = TextPayload::from_source_literal(text, literal.spelling());
-                let Outcome::Completed(text) = admit_text(
+                let text = match admit_text(
                     &payload,
                     &text_type,
-                    &mut Meter::new(crate::check::UNBOUNDED_SCALAR_LIMITS),
-                ) else {
-                    return Err(mismatch(location));
+                    self.exec.bounds(),
+                    self.exec.storage().budget(),
+                ) {
+                    Outcome::Completed(text) => text,
+                    Outcome::Stopped(stop) => {
+                        return Err(crate::check::check::stop_refusal(location, stop))
+                    }
                 };
                 Ok(node(
                     NodeKind::Literal(CheckedLiteral(Value::Text(text))),

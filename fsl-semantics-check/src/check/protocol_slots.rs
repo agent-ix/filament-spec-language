@@ -49,6 +49,7 @@ use fsl_forms::{
     ProtocolDeclarationForm, ProtocolMemberForm, ReplicatedRoleForm, RoleForm, RoleLifetime,
     TerminalForm,
 };
+use fsl_foundation::exec::Exec;
 use fsl_foundation::{diagnostic::Locus, PopulationName, Span};
 
 use super::check::{NamedScope, Scope};
@@ -1477,7 +1478,13 @@ pub(crate) fn check(
         ) {
             continue;
         }
-        match partition(choice, &guards, &mut cx, regions) {
+        match partition(
+            choice,
+            &guards,
+            declarations.checking_limits.work_budget(),
+            &mut cx,
+            regions,
+        ) {
             Ok(None) => {}
             Ok(Some(refused)) => {
                 checker.refusals.push((refused.span(), refusal(refused)));
@@ -1781,19 +1788,13 @@ pub(crate) fn check(
             let mut scratch = EvaluationScratch::default();
             let mut can_exit = false;
             loop {
-                if let Err(incomplete) = cx.meter.charge(
-                    filament_exact::Charge::new(filament_exact::ChargePoint::DeclarationCheck)
-                        .work(filament_exact::Integer::from(1_u64)),
+                if let Err(refusal) = enumeration_step(
+                    cx.exec,
+                    declarations.checking_limits.work_budget(),
+                    repeat.name.span,
+                    regions,
                 ) {
-                    checker.refusals.push((
-                        repeat.name.span,
-                        work_limit(
-                            incomplete.limit,
-                            incomplete.consumed,
-                            repeat.name.span,
-                            regions,
-                        ),
-                    ));
+                    checker.refusals.push((repeat.name.span, refusal));
                     break;
                 }
                 let Some(guard) = evaluate(
@@ -1973,6 +1974,24 @@ fn nested_repeats(
     nested
 }
 
+/// Admit one step of an exhaustive valuation enumeration: observe the
+/// route's cancellation and deadline, then count the step against the
+/// caller's `s3.work_units` bound `work_units` (a discrete count, rule R4).
+fn enumeration_step(
+    exec: &Exec<'_>,
+    work_units: u64,
+    span: Span,
+    regions: &crate::check::DeclarationRegions,
+) -> Result<(), SemanticCheckRefusal> {
+    if exec.bounds().poll().is_err() {
+        return Err(super::check::cancelled_refusal(&Location::root(
+            Origin::Expression,
+        )));
+    }
+    exec.visit(fsl_foundation::Setting::S3WorkUnits.name(), work_units)
+        .map_err(|_| work_limit(work_units, work_units, span, regions))
+}
+
 fn work_limit(
     limit: u64,
     consumed: u64,
@@ -2124,6 +2143,7 @@ fn role_index(protocol: &ProtocolDeclarationForm, name: &str) -> Option<usize> {
 fn partition(
     choice: &fsl_forms::ChoiceForm,
     guards: &[&ExpressionForm],
+    work_units: u64,
     cx: &mut CheckContext<'_, Scope>,
     regions: &crate::check::DeclarationRegions,
 ) -> Result<Option<ProtocolAnchorCause>, SemanticCheckRefusal> {
@@ -2132,29 +2152,13 @@ fn partition(
         .iter()
         .map(|guard| atom_indices(guard, &atoms))
         .collect::<Vec<_>>();
-    let too_large = |limit: u64, consumed: u64| SemanticCheckRefusal {
-        location: Location::root(Origin::Expression),
-        cause: Box::new(super::limit_cause(
-            &fsl_foundation::diagnostic::LimitExceeded::new(
-                fsl_foundation::Setting::S3WorkUnits,
-                limit,
-                u128::from(consumed) + 1,
-            )
-            .at(regions.at_span(choice.name.span).map(Locus::Region)),
-        )),
-    };
     let mut missing = false;
     let mut duplicate = false;
     let mut involved: BTreeSet<usize> = BTreeSet::new();
     let mut valuation = vec![false; atoms.expressions.len()];
     let mut scratch = EvaluationScratch::default();
     loop {
-        if let Err(incomplete) = cx.meter.charge(
-            filament_exact::Charge::new(filament_exact::ChargePoint::DeclarationCheck)
-                .work(filament_exact::Integer::from(1_u64)),
-        ) {
-            return Err(too_large(incomplete.limit, incomplete.consumed));
-        }
+        enumeration_step(cx.exec, work_units, choice.name.span, regions)?;
         let mut covering = Vec::new();
         for (index, guard) in guards.iter().enumerate() {
             // Every subterm of a guard is an atom, a Boolean literal or a

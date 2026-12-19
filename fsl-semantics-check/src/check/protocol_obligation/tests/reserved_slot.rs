@@ -29,6 +29,7 @@ fn reserved(declarations: &str) -> (Vec<Found>, Vec<SemanticCheckRefusal>) {
         CheckMode::Linked,
         CheckingLimits::default(),
         &crate::check::test_support::ZeroRewardEvaluator,
+        &crate::check::TestRoute::new().exec(),
     ) {
         Err(refusals) => refusals,
         Ok(_) => Vec::new(),

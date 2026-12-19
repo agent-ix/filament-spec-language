@@ -1164,7 +1164,7 @@ mod tests {
             crate::model::intake::SelectedModels::default(),
             Vec::new(),
             super::super::AssemblyLimits::default(),
-            &filament_exact::Cancel::new(),
+            &crate::check::TestRoute::new().exec(),
         )
         .unwrap();
         declarations.link_dispatch(Default::default()).unwrap();

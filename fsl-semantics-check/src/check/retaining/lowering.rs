@@ -284,7 +284,7 @@ pub(in crate::check) fn check(
         drafts: &functions.drafts,
         type_nodes: &mut functions.type_nodes,
         spans,
-        cancel: &run.cancel,
+        cancel: run.cancel(),
         protocol_check_refusals,
         clauses: clauses.into_clauses(),
         protocols,
@@ -304,7 +304,7 @@ pub(in crate::check) fn check(
         environment.protocol_profile.as_ref(),
         work.drafts.len(),
         &mut occurrences,
-        &mut budget.contract_meter,
+        run.exec,
         &environment.package_name,
     )
     .with_node_limit(run.limits.nodes(), budget.nodes_used);

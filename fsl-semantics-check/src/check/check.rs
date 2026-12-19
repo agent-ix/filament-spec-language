@@ -52,6 +52,7 @@ use filament_checked::node::{
 use filament_semantic_value::node_table::{
     standalone, DebugTable, DebugWith, NodeKeyDebug, NodeList,
 };
+use fsl_foundation::exec::Exec;
 use fsl_foundation::Span;
 use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -2669,15 +2670,14 @@ pub(crate) struct Typer<'a> {
     context: Option<crate::family::CheckContext<'a, Scope>>,
     limits: CheckingLimits,
     nodes: &'a mut u64,
-    integer_division_work: u64,
     /// Whether the current expression is a Set/Bag fold step (FR-701).
     min_max_fold_step: bool,
     /// Let slots whose bound integer value lowers at Integer despite a
     /// bounded checked type. Slots are unique throughout this typing pass.
     integer_lowered_locals: BTreeSet<Slot>,
-    /// The caller's cancellation handle, polled at every node charge
-    /// (FR-276).
-    cancel: Option<&'a Cancel>,
+    /// The route this pass runs under: its value bounds, storage owner and
+    /// the cancellation handle polled at every node (FR-276).
+    exec: &'a Exec<'a>,
     locals: Vec<Local>,
     /// The index in `locals` of the local each name is bound to. A name is
     /// bound at most once at a time ([`Self::bind`] refuses a second
@@ -2959,22 +2959,6 @@ pub(crate) struct StateContext {
     pub(crate) result_slot: Option<Slot>,
 }
 
-/// A meter that admits no charge: the first charge of an operation is denied,
-/// so an operation typed against it computes nothing (`Typer::power`).
-pub(super) const NO_CHARGE: filament_exact::ScalarLimits = filament_exact::ScalarLimits {
-    integer_bits: 0,
-    decimal_digits: 0,
-    scale_expansion: 0,
-    text_input_bytes: 0,
-    text_scalars: 0,
-    normalized_scalars: 0,
-    unit_edges: 0,
-    value_occurrences: 0,
-    work_units: 0,
-    result_units: 0,
-    projection_bytes: 0,
-};
-
 fn refuse(location: &Location, cause: CheckCause) -> SemanticCheckRefusal {
     SemanticCheckRefusal {
         location: location.clone(),
@@ -2982,20 +2966,68 @@ fn refuse(location: &Location, cause: CheckCause) -> SemanticCheckRefusal {
     }
 }
 
-/// The refusal a charge returns when it saw a cancelled [`Cancel`]. It is a
-/// stand-in for the denial: the operation that owns the handle reports the
-/// cancellation, not this refusal.
+/// The refusal that unwinds the checker once its route's [`Cancel`] handle
+/// is cancelled or its deadline has passed. It stands in for the interrupted
+/// operation: the route reports the observed cause from the handle
+/// ([`Cancel::tripped`]), never this refusal.
 pub(crate) fn cancelled_refusal(location: &Location) -> SemanticCheckRefusal {
-    refuse(
-        location,
-        CheckCause::ResourceExhausted(Box::new(StageLimitCause {
-            stage: CheckingStage::Typing,
-            kind: CheckingLimitKind::WorkBudget,
-            limit: 0,
-            actual: 0,
-            region: None,
-        })),
-    )
+    refuse(location, cancelled_cause())
+}
+
+/// The cause [`cancelled_refusal`] carries.
+pub(crate) fn cancelled_cause() -> CheckCause {
+    CheckCause::ResourceExhausted(Box::new(StageLimitCause {
+        stage: CheckingStage::Typing,
+        kind: CheckingLimitKind::WorkBudget,
+        limit: 0,
+        actual: 0,
+        region: None,
+    }))
+}
+
+/// The refusal that unwinds the checker at `location` for a kernel stop of the
+/// route's bounds. A cancellation or deadline is the stand-in of
+/// [`cancelled_refusal`]. A reached value limit is the checking limit that
+/// names it: the integer-bit limit is the rational-bit ceiling. A semantic or
+/// physical stop of a type-time probe is a fault of the checker itself.
+pub(crate) fn stop_refusal(location: &Location, stop: filament_exact::Stop) -> SemanticCheckRefusal {
+    use filament_exact::{LimitKind, Needed, Stop};
+    match stop {
+        Stop::Cancelled { .. } => cancelled_refusal(location),
+        Stop::ValueLimit {
+            limit,
+            bound,
+            needed,
+        } => {
+            let kind = match limit {
+                LimitKind::IntegerBits => CheckingLimitKind::RationalBits,
+                _ => CheckingLimitKind::WorkBudget,
+            };
+            let actual = match needed {
+                Needed::Exact(size) | Needed::AtLeast(size) => u128::from(size),
+                Needed::Unrepresentable => u128::MAX,
+            };
+            refuse(
+                location,
+                CheckCause::ResourceExhausted(Box::new(StageLimitCause {
+                    stage: CheckingStage::Typing,
+                    kind,
+                    limit: bound,
+                    actual,
+                    region: None,
+                })),
+            )
+        }
+        Stop::Semantic(_) | Stop::Physical(_) => refuse(
+            location,
+            CheckCause::InternalFault(Box::new(KeyFault::StageFault(
+                filament_semantic_value::catalog::InternalFault::new(
+                    "check.type-probe",
+                    "kernel-stop",
+                ),
+            ))),
+        ),
+    }
 }
 
 /// `value_type` with every `Reference<Clock>` replaced by `Boolean`, a leaf
@@ -3439,6 +3471,7 @@ impl<'a> Typer<'a> {
         limits: CheckingLimits,
         nodes: &'a mut u64,
         clause_kind: ClauseKind,
+        exec: &'a Exec<'a>,
     ) -> Self {
         Self {
             scope,
@@ -3453,10 +3486,9 @@ impl<'a> Typer<'a> {
             context: None,
             limits,
             nodes,
-            integer_division_work: 0,
             min_max_fold_step: false,
             integer_lowered_locals: BTreeSet::new(),
-            cancel: None,
+            exec,
             locals: Vec::new(),
             local_names: HashMap::new(),
             slots: 0,
@@ -3662,15 +3694,6 @@ impl<'a> Typer<'a> {
     #[must_use]
     pub(crate) fn with_history(mut self, history: Vec<ScopedHistory>) -> Self {
         self.history = history;
-        self
-    }
-
-    /// This pass polling `cancel` at every node charge (FR-276). A cancelled
-    /// handle refuses the next node as a reached work budget; the caller
-    /// that owns the handle reads [`Cancel::tripped`] to tell the two apart.
-    #[must_use]
-    pub(crate) fn with_cancel(mut self, cancel: Option<&'a Cancel>) -> Self {
-        self.cancel = cancel;
         self
     }
 
@@ -4130,7 +4153,7 @@ impl<'a> Typer<'a> {
                 })),
             )
         };
-        if self.cancel.is_some_and(Cancel::poll) {
+        if self.exec.bounds().cancel().poll() {
             return Err(cancelled_refusal(location));
         }
         if *self.nodes >= self.limits.nodes() {
@@ -5397,12 +5420,37 @@ impl<'a> Typer<'a> {
         Ok(node(kind, value_type, location))
     }
 
+    /// The unit `operation` forms over probe quantities, evaluated under the
+    /// route's own bounds: only the type-time half of the operation matters
+    /// here, and a stop of the route (cancellation, a limit) is reported as
+    /// such, never as an ill-typed operation.
+    fn probe_unit(
+        &self,
+        operation: QuantityOperation<'_>,
+        location: &Location,
+    ) -> Result<IdentifiedUnit, SemanticCheckRefusal> {
+        match evaluate_quantity_unit(
+            operation,
+            filament_semantic_value::semantic_node::IDENTITY_LIMITS,
+            self.exec.bounds(),
+            self.exec.storage().budget(),
+        ) {
+            Ok(filament_exact::Outcome::Completed((_, unit))) => Ok(unit),
+            Ok(filament_exact::Outcome::Stopped(stop)) => Err(stop_refusal(location, stop)),
+            Err(QuantityRefusal::IllTyped(_)) => Err(ineligible(location)),
+            Err(QuantityRefusal::Identity(refusal)) => Err(SemanticCheckRefusal {
+                location: location.clone(),
+                cause: Box::new(CheckCause::Identity(refusal)),
+            }),
+        }
+    }
+
     /// `operand ^ exponent` over a typed quantity operand and its exponent
     /// literal (FR-093 "Integer power"): a non-affine quantity, the result in
     /// the compound unit with every root exponent multiplied by `exponent`.
     /// The unit is the quantity core's own: the power is typed against a
-    /// probe quantity under a meter that admits no charge, so only the
-    /// type-time half of the operation runs (FSpec FR-142 "integer power").
+    /// probe quantity, so only the type-time half of the operation matters
+    /// (FSpec FR-142 "integer power").
     fn power(
         &mut self,
         operand: NodeDraft,
@@ -5420,17 +5468,7 @@ impl<'a> Typer<'a> {
             return Err(mismatch(&location.child(0)));
         };
         // An affine base is the only type-time refusal of a power.
-        let (_, result) = evaluate_quantity_unit(
-            QuantityOperation::Power(base, &exponent),
-            &mut filament_exact::Meter::new(NO_CHARGE),
-        )
-        .map_err(|refusal| match refusal {
-            QuantityRefusal::IllTyped(_) => ineligible(location),
-            QuantityRefusal::Identity(refusal) => SemanticCheckRefusal {
-                location: location.clone(),
-                cause: Box::new(CheckCause::Identity(refusal)),
-            },
-        })?;
+        let result = self.probe_unit(QuantityOperation::Power(base, &exponent), location)?;
         let base = self.push(operand);
         let exponent = self.push(node(
             NodeKind::Literal(CheckedLiteral(Value::Integer(exponent))),
@@ -5505,17 +5543,7 @@ impl<'a> Typer<'a> {
                 let Some(base) = self.units.resolve(&probe) else {
                     return Err(mismatch(location));
                 };
-                let (_, _) = evaluate_quantity_unit(
-                    QuantityOperation::Negate(base),
-                    &mut filament_exact::Meter::new(NO_CHARGE),
-                )
-                .map_err(|refusal| match refusal {
-                    QuantityRefusal::IllTyped(_) => ineligible(location),
-                    QuantityRefusal::Identity(refusal) => SemanticCheckRefusal {
-                        location: location.clone(),
-                        cause: Box::new(CheckCause::Identity(refusal)),
-                    },
-                })?;
+                self.probe_unit(QuantityOperation::Negate(base), location)?;
                 (
                     NodeKind::QuantityNegate(self.push(operand)),
                     ValueType::Quantity(unit),

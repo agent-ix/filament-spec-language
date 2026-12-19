@@ -721,9 +721,8 @@ impl FamilyContract for StateModelFamily {
         cx.diagnostics.record(
             cx.scopes,
             format!(
-                "state-model: checked form (node limit={}, meter admissions={})",
-                cx.limits().node_count,
-                cx.meter.admission_count()
+                "state-model: checked form (node limit={})",
+                cx.limits().node_count
             ),
         );
         Ok(Staged::new(checked))
@@ -742,7 +741,7 @@ pub(crate) fn fault(location: &Location) -> SemanticCheckRefusal {
 #[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
     use super::*;
-    use crate::check::family::fixtures::{empty_scope, root_location};
+    use crate::check::family::fixtures::{empty_scope, root_location, TestRoute};
     use filament_checked::model::dispatch::DispatchOperation;
     use crate::family::{DiagnosticSink, ScopeStack, FamilyContractStageLimits};
     use ix_trace_rs::trace;
@@ -763,7 +762,8 @@ mod tests {
             selected_operation: "note".to_owned(),
             table: 0,
         });
-        let mut meter = filament_exact::Meter::new(crate::check::SCALAR_LIMITS_UNLIMITED);
+        let route = TestRoute::new();
+        let exec = route.exec();
         let mut diagnostics = DiagnosticSink::default();
         let mut scopes = ScopeStack::default();
         let mut context = CheckContext::new(
@@ -772,7 +772,7 @@ mod tests {
                 input_bytes: 123,
                 node_count: 37,
             },
-            &mut meter,
+            &exec,
             &mut diagnostics,
             &mut scopes,
         );
@@ -820,16 +820,10 @@ mod tests {
 
     #[trace("FR-300-AC-1")]
     #[test]
-    fn nested_model_hook_uses_the_enclosing_meter_sink_limits_and_scope() {
+    fn nested_model_hook_uses_the_enclosing_sink_limits_and_scope() {
         let scope = empty_scope();
-        let mut meter = filament_exact::Meter::new(crate::check::SCALAR_LIMITS_UNLIMITED);
-        for _ in 0..3 {
-            meter
-                .charge(filament_exact::Charge::new(
-                    filament_exact::ChargePoint::FunctionCall,
-                ))
-                .unwrap();
-        }
+        let route = TestRoute::new();
+        let exec = route.exec();
         let mut diagnostics = DiagnosticSink::default();
         let mut scopes = ScopeStack::default();
         scopes.enter("enclosing");
@@ -840,7 +834,7 @@ mod tests {
                 input_bytes: 123,
                 node_count: 37,
             },
-            &mut meter,
+            &exec,
             &mut diagnostics,
             &mut scopes,
         );
@@ -860,18 +854,11 @@ mod tests {
             .into_value();
             assert!(matches!(result, Checked::Admitted));
         }
-        assert_eq!(
-            meter.admission_count(),
-            3,
-            "no replacement meter or double charge"
-        );
         let entries = diagnostics.entries();
         assert_eq!(entries.len(), 2);
         assert_eq!(entries[0].message, "existing diagnostic");
         assert_eq!(entries[1].scope, "enclosing");
-        assert!(entries[1]
-            .message
-            .contains("node limit=37, meter admissions=3"));
+        assert!(entries[1].message.contains("node limit=37"));
         assert_eq!(scopes.path(), "enclosing");
     }
 
@@ -917,7 +904,8 @@ mod tests {
         )
         .unwrap();
         let scope = crate::check::family::fixtures::scope_with(types, Vec::new());
-        let mut meter = filament_exact::Meter::new(crate::check::SCALAR_LIMITS_UNLIMITED);
+        let route = TestRoute::new();
+        let exec = route.exec();
         let mut diagnostics = DiagnosticSink::default();
         let mut scopes = ScopeStack::default();
         let mut enclosing = CheckContext::new(
@@ -926,7 +914,7 @@ mod tests {
                 input_bytes: 123,
                 node_count: 37,
             },
-            &mut meter,
+            &exec,
             &mut diagnostics,
             &mut scopes,
         );

@@ -214,12 +214,14 @@ fn check_connection_protocol(text: &str) -> Result<SourceCheckedGraph, Vec<Seman
         unit,
         vec![obligation_model_with(connection_extra())],
         Vec::new(),
+        &crate::check::TestRoute::new().exec(),
     )
     .unwrap_or_else(|refusal| panic!("{text}: the assembler refuses: {refusal:?}"))
     .check(
         CheckMode::Linked,
         CheckingLimits::default(),
         &crate::check::test_support::ZeroRewardEvaluator,
+        &crate::check::TestRoute::new().exec(),
     )
 }
 
@@ -383,12 +385,14 @@ fn check(text: &str) -> Result<SourceCheckedGraph, Vec<SemanticCheckRefusal>> {
         unit,
         vec![obligation_model_with(extra())],
         Vec::new(),
+        &crate::check::TestRoute::new().exec(),
     )
     .unwrap_or_else(|refusal| panic!("{text}: the assembler refuses: {refusal:?}"))
     .check(
         CheckMode::Linked,
         CheckingLimits::default(),
         &crate::check::test_support::ZeroRewardEvaluator,
+        &crate::check::TestRoute::new().exec(),
     )
 }
 

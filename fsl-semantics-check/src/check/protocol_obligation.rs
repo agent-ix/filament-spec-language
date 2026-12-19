@@ -1416,8 +1416,8 @@ pub(super) fn type_named_body(
         input.checking_limits,
         nodes,
         ClauseKind::Invariant,
+        input.exec,
     )
-    .with_cancel(input.cancel)
     .with_authoring_spans(Some(&form.spans))
     .with_context(cx.reborrow(input.scope));
     if options.protocol_capture_definedness {

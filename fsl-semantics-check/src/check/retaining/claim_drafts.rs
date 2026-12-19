@@ -253,7 +253,7 @@ fn check_temporal(
     let unit = typing.unit;
     let environment = typing.environment;
     let run = typing.run;
-    let cancel = &run.cancel;
+    let cancel = run.cancel();
     let scope = &environment.scope.0;
     let budget = &mut *typing.budget;
     let refusals = &mut typing.refusals;
@@ -282,7 +282,7 @@ fn check_temporal(
         let mut contract_cx = crate::family::CheckContext::new(
             &temporal_declarations,
             budget.contract_limits,
-            &mut budget.contract_meter,
+            run.exec,
             &mut budget.contract_diagnostics,
             &mut budget.contract_scopes,
         )
@@ -310,14 +310,14 @@ fn check_temporal(
                 checking_limits: run.limits,
                 location: &location,
                 nodes_used: budget.nodes_used,
-                cancel: Some(cancel),
+                exec: run.exec,
                 staged: None,
                 preconditions: &[],
             };
             let mut condition_cx = crate::family::CheckContext::new(
                 &condition_declarations,
                 budget.contract_limits,
-                &mut budget.contract_meter,
+                run.exec,
                 &mut budget.contract_diagnostics,
                 &mut budget.contract_scopes,
             );
@@ -360,14 +360,14 @@ fn check_temporal(
                     checking_limits: run.limits,
                     location: &location,
                     nodes_used: budget.nodes_used,
-                    cancel: Some(cancel),
+                    exec: run.exec,
                     staged: None,
                     preconditions: &[],
                 };
                 let mut condition_cx = crate::family::CheckContext::new(
                     &condition_declarations,
                     budget.contract_limits,
-                    &mut budget.contract_meter,
+                    run.exec,
                     &mut budget.contract_diagnostics,
                     &mut budget.contract_scopes,
                 );
@@ -447,7 +447,7 @@ fn check_declared(
     let unit = typing.unit;
     let environment = typing.environment;
     let run = typing.run;
-    let cancel = &run.cancel;
+    let cancel = run.cancel();
     let scope = &environment.scope.0;
     let budget = &mut *typing.budget;
     let refusals = &mut typing.refusals;
@@ -488,7 +488,7 @@ fn check_declared(
     let mut probabilistic_cx = crate::family::CheckContext::new(
         scope,
         budget.contract_limits,
-        &mut budget.contract_meter,
+        run.exec,
         &mut budget.contract_diagnostics,
         &mut budget.contract_scopes,
     );
@@ -629,7 +629,7 @@ fn check_state_graph(
     let unit = typing.unit;
     let environment = typing.environment;
     let run = typing.run;
-    let cancel = &run.cancel;
+    let cancel = run.cancel();
     let scope = &environment.scope.0;
     let budget = &mut *typing.budget;
     let refusals = &mut typing.refusals;
@@ -651,14 +651,14 @@ fn check_state_graph(
             checking_limits: run.limits,
             location: &location,
             nodes_used: budget.nodes_used,
-            cancel: Some(cancel),
+            exec: run.exec,
             staged: None,
             preconditions: &[],
         };
         let mut contract_cx = crate::family::CheckContext::new(
             &declarations,
             budget.contract_limits,
-            &mut budget.contract_meter,
+            run.exec,
             &mut budget.contract_diagnostics,
             &mut budget.contract_scopes,
         )
@@ -809,7 +809,7 @@ fn check_hyper(
     let unit = typing.unit;
     let environment = typing.environment;
     let run = typing.run;
-    let cancel = &run.cancel;
+    let cancel = run.cancel();
     let scope = &environment.scope.0;
     let budget = &mut *typing.budget;
     let refusals = &mut typing.refusals;
@@ -838,7 +838,7 @@ fn check_hyper(
         signatures: &environment.signatures,
         dispatch_tables: &environment.dispatch_tables,
         checking_limits: run.limits,
-        cancel: Some(cancel),
+        exec: run.exec,
         nodes_used: std::cell::Cell::new(budget.nodes_used),
         behaviours_checked: std::cell::Cell::new(0),
         clause_source: std::cell::RefCell::new(None),
@@ -850,7 +850,7 @@ fn check_hyper(
         let mut contract_cx = crate::family::CheckContext::new(
             &hyper_declarations,
             budget.contract_limits,
-            &mut budget.contract_meter,
+            run.exec,
             &mut budget.contract_diagnostics,
             &mut budget.contract_scopes,
         )

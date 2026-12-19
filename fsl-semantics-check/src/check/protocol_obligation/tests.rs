@@ -123,6 +123,7 @@ fn assemble_with(
         unit,
         vec![model],
         Vec::new(),
+        &crate::check::TestRoute::new().exec(),
     )
     .unwrap_or_else(|refusal| panic!("{declarations}: the assembler refuses: {refusal:?}"));
     let assembled = if unwritten {
@@ -141,6 +142,7 @@ fn refusals(declarations: &str) -> (String, Vec<SemanticCheckRefusal>) {
         CheckMode::Linked,
         CheckingLimits::default(),
         &crate::check::test_support::ZeroRewardEvaluator,
+        &crate::check::TestRoute::new().exec(),
     ) {
         Err(refusals) => (text, refusals),
         Ok(_) => (text, Vec::new()),
@@ -155,6 +157,7 @@ fn checked(declarations: &str) -> SourceCheckedGraph {
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
+            &crate::check::TestRoute::new().exec(),
         )
         .unwrap_or_else(|refusals| panic!("{declarations}: {refusals:?}"))
 }
@@ -1233,6 +1236,7 @@ fn a_compensation_with_each_guard_and_capture_checks_as_a_template() {
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
+            &crate::check::TestRoute::new().exec(),
         )
         .expect("the compensation and its protocol check");
     let protocol = &graph.checked().protocols()[0];
@@ -1291,6 +1295,7 @@ fn a_protocol_capture_read_needs_no_listing() {
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
+            &crate::check::TestRoute::new().exec(),
         ) {
             Ok(_) => Vec::new(),
             Err(refusals) => refusals,

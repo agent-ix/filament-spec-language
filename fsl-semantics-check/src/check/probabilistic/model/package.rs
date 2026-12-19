@@ -15,7 +15,8 @@
 //! record's source order is its order in the package.
 
 use filament_exact::{
-    admit_text, EffectiveId, Integer, Meter, NodeKey, Quantity, Rational, ScalarLimits,
+    admit_text, Bounds, Cancel, EffectiveId, Integer, NodeKey, Quantity, Rational, StorageBudget,
+    StorageClass, ValueLimits,
     TextPayload, Value, ValueType,
 };
 
@@ -752,25 +753,27 @@ fn unchecked_value_of(literal: &PackageLiteral, ty: &ValueType) -> Option<Value>
             // Limits sized to this literal: its own bytes and scalars in,
             // and the worst normalization expansion (18x, NFKC) out.
             let length = u64::try_from(text.len()).ok()?;
-            let mut meter = Meter::new(ScalarLimits {
-                integer_bits: LITERAL_INTEGER_BITS,
-                decimal_digits: LITERAL_INTEGER_BITS,
-                scale_expansion: LITERAL_INTEGER_BITS,
-                text_input_bytes: length,
-                text_scalars: length,
-                normalized_scalars: length.saturating_mul(18),
-                unit_edges: LITERAL_INTEGER_BITS,
-                value_occurrences: LITERAL_INTEGER_BITS,
-                work_units: length
+            let bounds = Bounds::new(
+                ValueLimits {
+                    integer_bits: LITERAL_INTEGER_BITS,
+                    decimal_digits: LITERAL_INTEGER_BITS,
+                    scale_expansion: LITERAL_INTEGER_BITS,
+                    text_input_bytes: length,
+                    text_scalars: length,
+                    normalized_scalars: length.saturating_mul(18),
+                    unit_edges: LITERAL_INTEGER_BITS,
+                    value_occurrences: LITERAL_INTEGER_BITS,
+                },
+                Cancel::new(),
+            );
+            let storage = StorageBudget::new(
+                StorageClass::Builder,
+                length
                     .saturating_mul(64)
                     .saturating_add(LITERAL_INTEGER_BITS),
-                result_units: length
-                    .saturating_mul(64)
-                    .saturating_add(LITERAL_INTEGER_BITS),
-                projection_bytes: length,
-            });
+            );
             Some(Value::Text(
-                admit_text(&payload, text_type, &mut meter).completed()?,
+                admit_text(&payload, text_type, &bounds, &storage).completed()?,
             ))
         }
         (PackageLiteral::Enum(case), ValueType::Enum(shape)) => {

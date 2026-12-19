@@ -679,13 +679,12 @@ mod tests {
     use fsl_foundation::diagnostic::LimitKind;
     use ix_trace_rs::trace;
 
-    /// The budgeted population path retains ordinary requires-bound keys,
-    /// order and deduplication, and returns the original denied storage charge.
+    /// The caller-funded population path retains ordinary requires-bound keys,
+    /// order and deduplication, and returns the caller's own denial.
     #[test]
-    fn budgeted_population_classification_preserves_domains_and_denial() {
+    fn funded_population_classification_preserves_domains_and_denial() {
         use filament_checked::key::DeclarationKey;
-        use filament_exact::{Charge, ChargePoint, Meter, NodeKeyConstructionError};
-        use std::cell::RefCell;
+        use filament_exact::NodeKeyConstructionError;
         let keys: Vec<_> = ["z", "a", "z"]
             .into_iter()
             .map(|name| DeclarationKey {
@@ -706,21 +705,10 @@ mod tests {
             })
             .collect();
         let expected = classify_extent_at(&roots, &types(), LIMIT).unwrap();
-        let meter = RefCell::new(Meter::new(crate::check::SCALAR_LIMITS_UNLIMITED));
-        let actual = classify_unbounded_populations_with(
+        let actual = classify_unbounded_populations_with::<&str>(
             &populations,
-            &mut |units| {
-                meter
-                    .borrow_mut()
-                    .charge(Charge::new(ChargePoint::ModelCandidate).work(Integer::from(units)))
-            },
-            &mut |bytes| {
-                meter.borrow_mut().charge(
-                    Charge::new(ChargePoint::ModelCandidate)
-                        .work(Integer::zero())
-                        .results(u64::try_from(bytes).unwrap()),
-                )
-            },
+            &mut |_| Ok(()),
+            &mut |_| Ok(()),
         )
         .unwrap();
         assert_eq!(actual, expected);
@@ -758,37 +746,16 @@ mod tests {
             })
             .collect();
         assert_eq!(listed, expected_domains);
-        let mut limits = crate::check::SCALAR_LIMITS_UNLIMITED;
-        limits.result_units = 0;
-        let meter = RefCell::new(Meter::new(limits));
         let error = classify_unbounded_populations_with(
             &populations,
-            &mut |units| {
-                meter
-                    .borrow_mut()
-                    .charge(Charge::new(ChargePoint::ModelCandidate).work(Integer::from(units)))
-            },
-            &mut |bytes| {
-                meter.borrow_mut().charge(
-                    Charge::new(ChargePoint::ModelCandidate)
-                        .work(Integer::zero())
-                        .results(u64::try_from(bytes).unwrap()),
-                )
-            },
+            &mut |_| Ok(()),
+            &mut |_| Err("storage denied"),
         )
         .unwrap_err();
         let NodeKeyConstructionError::Policy(denial) = error else {
-            panic!("original storage denial");
+            panic!("the caller's own storage denial");
         };
-        assert_eq!(denial.charge_point, ChargePoint::ModelCandidate);
-        assert_eq!(denial.limit_kind, filament_exact::LimitKind::ResultUnits);
-        assert_eq!(denial.limit, 0);
-        assert_eq!(
-            meter
-                .borrow()
-                .consumed(filament_exact::LimitKind::ResultUnits),
-            0
-        );
+        assert_eq!(denial, "storage denied");
     }
 
     const LIMIT: u64 = 1_000;
@@ -1124,19 +1091,7 @@ mod tests {
             CheckContext, DiagnosticSink, FamilyContract, FamilyContractStageLimits, ScopeStack,
         };
         let types = types();
-        let mut meter = filament_exact::Meter::new(filament_exact::ScalarLimits {
-            integer_bits: u64::MAX,
-            decimal_digits: u64::MAX,
-            scale_expansion: u64::MAX,
-            text_input_bytes: u64::MAX,
-            text_scalars: u64::MAX,
-            normalized_scalars: u64::MAX,
-            unit_edges: u64::MAX,
-            value_occurrences: u64::MAX,
-            work_units: u64::MAX,
-            result_units: u64::MAX,
-            projection_bytes: u64::MAX,
-        });
+        let exec = crate::check::leaked_exec();
         let mut diagnostics = DiagnosticSink::default();
         let mut scopes = ScopeStack::default();
         let mut cx = CheckContext::new(
@@ -1145,7 +1100,7 @@ mod tests {
                 input_bytes: u64::MAX,
                 node_count,
             },
-            &mut meter,
+            exec,
             &mut diagnostics,
             &mut scopes,
         );

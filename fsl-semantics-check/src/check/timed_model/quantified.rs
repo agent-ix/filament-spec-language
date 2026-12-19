@@ -1067,13 +1067,13 @@ mod tests {
         };
         let binding = filament_checked::construct::clock_element_binding("e".to_owned(), vec!["g".to_owned()], ClockSlotRef::Held(0));
         fixture.with_clocks(&[], vec![place], |clocks| {
-            let mut meter =
-                filament_exact::Meter::new(crate::check::family::SCALAR_LIMITS_UNLIMITED);
+            let route = crate::check::TestRoute::new();
+            let exec = route.exec();
             let locate = |_: Span| None;
             let mut budget = PartBudget {
                 limit,
                 used: 0,
-                meter: &mut meter,
+                exec: &exec,
                 locate: &locate,
             };
             body(&located, &quantifier, &binding, clocks, &mut budget)

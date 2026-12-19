@@ -81,6 +81,7 @@ fn assemble_as(
         unit,
         crate::model::intake::SelectedModels::default(),
         Vec::new(),
+        &crate::check::TestRoute::new().exec(),
     )
 }
 
@@ -461,6 +462,7 @@ fn the_assembler_resolves_aliases_and_signatures() {
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
+            &crate::check::TestRoute::new().exec(),
         )
         .expect("the package checks");
 }
@@ -611,6 +613,7 @@ fn records_and_tuples_are_keyed_over_the_units_owner() {
                 CheckMode::Linked,
                 CheckingLimits::default(),
                 &crate::check::test_support::ZeroRewardEvaluator,
+                &crate::check::TestRoute::new().exec(),
             )
             .expect("the package checks");
         let px = graph.function_identity("px").expect("px is checked");
@@ -745,6 +748,7 @@ fn nested_constructs_of_other_families_refuse_with_their_own_causes() {
                 CheckMode::Linked,
                 CheckingLimits::default(),
                 &crate::check::test_support::ZeroRewardEvaluator,
+                &crate::check::TestRoute::new().exec(),
             )
             .expect_err("check refuses");
         assert!(
@@ -1453,6 +1457,7 @@ fn a_declared_type_resolves_to_its_names_region() {
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
+            &crate::check::TestRoute::new().exec(),
         )
         .expect("the package checks");
     assert_eq!(graph.region(&location), Some(region));
@@ -1738,6 +1743,7 @@ fn present_over_a_zero_one_collection_refuses_ill_typed() {
                 CheckMode::Linked,
                 CheckingLimits::default(),
                 &crate::check::test_support::ZeroRewardEvaluator,
+                &crate::check::TestRoute::new().exec(),
             )
     };
     let refusals =
@@ -2416,6 +2422,7 @@ fn enum_types_and_members_check_and_a_case_the_enum_lacks_refuses() {
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
+            &crate::check::TestRoute::new().exec(),
         )
     };
     let package = assemble(&format!(
@@ -2437,6 +2444,7 @@ fn enum_types_and_members_check_and_a_case_the_enum_lacks_refuses() {
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
+            &crate::check::TestRoute::new().exec(),
         )
         .expect("the package checks");
 
@@ -2586,6 +2594,7 @@ fn a_predicate_assembles_as_a_function_of_kind_predicate() {
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
+            &crate::check::TestRoute::new().exec(),
         )
         .expect("the package checks");
 
@@ -2605,6 +2614,7 @@ fn a_predicate_assembles_as_a_function_of_kind_predicate() {
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
+            &crate::check::TestRoute::new().exec(),
         )
         .expect_err("a recursive predicate has no measure");
     assert!(
@@ -2631,6 +2641,7 @@ fn predicate_and_enum_nodes_lower_to_their_fr_092_forms() {
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
+            &crate::check::TestRoute::new().exec(),
         )
         .expect("the package checks");
     let function = assemble("function Positive using v(x: Int[0, 9]): Boolean pure { x > 0 }")
@@ -2640,6 +2651,7 @@ fn predicate_and_enum_nodes_lower_to_their_fr_092_forms() {
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
+            &crate::check::TestRoute::new().exec(),
         )
         .expect("the package checks");
     let node_of = |graph: &crate::check::SourceCheckedGraph| {
@@ -2681,6 +2693,7 @@ fn predicate_and_enum_nodes_lower_to_their_fr_092_forms() {
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
+            &crate::check::TestRoute::new().exec(),
         )
         .expect("the package checks");
     let by_key = |key: &filament_exact::NodeKey| {
@@ -2882,6 +2895,7 @@ fn the_decimal_scale_bound_refuses_with_a_work_budget_limit() {
                 decimal_scale: 4,
                 ..crate::check::AssemblyLimits::default()
             },
+            &crate::check::TestRoute::new().exec(),
         );
         (text, assembled)
     };
@@ -3581,7 +3595,7 @@ fn u11q_the_first_document_takes_the_first_turn_whatever_its_offsets() {
             crate::model::intake::SelectedModels::default(),
             Vec::new(),
             super::AssemblyLimits::default(),
-            &Cancel::new(),
+            &crate::check::TestRoute::new().exec(),
         )
         .expect_err("a defect in either document");
         let [error] = refusal.errors() else {
@@ -3687,6 +3701,7 @@ fn a_quantity_type_form_resolves_to_its_unit_and_refuses_a_non_unit_name() {
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
+            &crate::check::TestRoute::new().exec(),
         )
         .expect("the package checks");
 
@@ -3732,6 +3747,7 @@ fn a_quantity_argument_of_another_unit_is_a_type_mismatch() {
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
+            &crate::check::TestRoute::new().exec(),
         )
         .expect_err("a Quantity<s> argument is not a Quantity<ms>");
     let argument = last(&text, "3 s");
@@ -3777,6 +3793,7 @@ fn a_quantity_result_checks_and_a_converted_result_of_another_unit_is_a_mismatch
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
+            &crate::check::TestRoute::new().exec(),
         )
         .expect("returning d checks");
 
@@ -3789,6 +3806,7 @@ fn a_quantity_result_checks_and_a_converted_result_of_another_unit_is_a_mismatch
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
+            &crate::check::TestRoute::new().exec(),
         )
         .expect_err("a Quantity<s> result is not a Quantity<ms>");
     let returned = last(&text, "convert<Quantity<s>>(d)");
@@ -3827,6 +3845,7 @@ fn quantity_refusals(declarations: &str, limits: CheckingLimits, at: &str) -> Ve
             CheckMode::Linked,
             limits,
             &crate::check::test_support::ZeroRewardEvaluator,
+            &crate::check::TestRoute::new().exec(),
         )
         .expect_err("the quantity literal refuses")
         .iter()
@@ -3868,6 +3887,7 @@ fn admitted_quantity_literals_check() {
                 CheckMode::Linked,
                 CheckingLimits::default(),
                 &crate::check::test_support::ZeroRewardEvaluator,
+                &crate::check::TestRoute::new().exec(),
             )
             .unwrap_or_else(|refusals| panic!("{body}: {refusals:?}"));
     }
@@ -3964,6 +3984,7 @@ fn only_a_nonzero_quantity_literal_divisor_proves_a_quantity_division_defined() 
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
+            &crate::check::TestRoute::new().exec(),
         )
     };
     for divisor in [
@@ -4026,6 +4047,7 @@ fn quantity_literal_refusals_name_the_name_and_the_limit() {
                 CheckMode::Linked,
                 limits,
                 &crate::check::test_support::ZeroRewardEvaluator,
+                &crate::check::TestRoute::new().exec(),
             )
             .expect_err("the quantity literal refuses");
         assert_eq!(refusals.len(), 1, "{declarations}: {refusals:?}");
@@ -4123,6 +4145,7 @@ fn a_unit_and_a_record_share_a_name_and_two_units_do_not() {
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
+            &crate::check::TestRoute::new().exec(),
         )
         .expect("Quantity<ms> means the unit and ms the record");
 
@@ -4689,6 +4712,7 @@ fn a_union_is_bounded_only_by_the_configured_ceilings() {
                 },
                 ..crate::check::AssemblyLimits::default()
             },
+            &crate::check::TestRoute::new().exec(),
         )
     };
     let default = crate::check::AssemblyLimits::default()
@@ -4898,6 +4922,7 @@ fn one_package_identity_assembles_under_two_aliases() {
         unit,
         selected,
         Vec::new(),
+        &crate::check::TestRoute::new().exec(),
     )
     .expect("the shared package root contributes once");
     let models = &declarations
@@ -4913,6 +4938,7 @@ fn one_package_identity_assembles_under_two_aliases() {
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
+            &crate::check::TestRoute::new().exec(),
         )
         .expect("the unit with two aliases checks");
 }
@@ -4935,12 +4961,14 @@ fn model_population_projection_is_unique_across_package_aliases() {
         unit,
         selected,
         Vec::new(),
+        &crate::check::TestRoute::new().exec(),
     )
     .expect("the population is projected once for this package identity")
     .check(
         CheckMode::Linked,
         CheckingLimits::default(),
         &crate::check::test_support::ZeroRewardEvaluator,
+        &crate::check::TestRoute::new().exec(),
     )
     .expect("the Config alias invariant checks");
     assert_eq!(checked.checked().state_clauses().len(), 1);
@@ -4968,12 +4996,14 @@ fn check_two_aliases(declarations: &str) -> crate::check::SourceCheckedGraph {
         unit,
         selected,
         Vec::new(),
+        &crate::check::TestRoute::new().exec(),
     )
     .unwrap_or_else(|refusal| panic!("{declarations}: assembles: {refusal:?}"))
     .check(
         CheckMode::Linked,
         CheckingLimits::default(),
         &crate::check::test_support::ZeroRewardEvaluator,
+        &crate::check::TestRoute::new().exec(),
     )
     .unwrap_or_else(|refusals| panic!("{declarations}: checks: {refusals:?}"))
 }
@@ -5075,12 +5105,14 @@ fn a_second_alias_projects_no_package_fact_twice() {
             unit,
             selected,
             Vec::new(),
+            &crate::check::TestRoute::new().exec(),
         )
         .expect("assembles")
         .check(
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
+            &crate::check::TestRoute::new().exec(),
         )
         .expect("checks")
     };
@@ -5136,6 +5168,7 @@ fn a_second_alias_spelled_like_a_profile_alias_refuses_as_a_duplicate() {
         unit,
         selected,
         Vec::new(),
+        &crate::check::TestRoute::new().exec(),
     )
     .expect_err("a profile and a model alias share the spelling History");
     let duplicate = refusal
@@ -5230,7 +5263,7 @@ fn assemble_model_units_with(
         selected,
         Vec::new(),
         super::AssemblyLimits::default(),
-        &Cancel::new(),
+        &crate::check::TestRoute::new().exec(),
     )
 }
 
@@ -5261,6 +5294,7 @@ fn two_units_name_one_package_through_their_own_aliases() {
         CheckMode::Linked,
         CheckingLimits::default(),
         &crate::check::test_support::ZeroRewardEvaluator,
+        &crate::check::TestRoute::new().exec(),
     )
     .unwrap_or_else(|refusals| panic!("both units check: {refusals:?}"));
     let parameters = |name: &str| -> Vec<ValueType> {
@@ -5325,6 +5359,7 @@ fn two_units_selecting_one_package_under_one_alias_both_name_its_types() {
                 CheckMode::Linked,
                 CheckingLimits::default(),
                 &crate::check::test_support::ZeroRewardEvaluator,
+                &crate::check::TestRoute::new().exec(),
             )
             .unwrap_or_else(|refusals| panic!("both units check: {refusals:?}"));
         let fa = first_parameter(&checked, "fa");
@@ -5365,6 +5400,7 @@ fn one_alias_two_units_bind_to_two_packages_names_each_units_own_package() {
         CheckMode::Linked,
         CheckingLimits::default(),
         &crate::check::test_support::ZeroRewardEvaluator,
+        &crate::check::TestRoute::new().exec(),
     )
     .unwrap_or_else(|refusals| panic!("both units check: {refusals:?}"));
     let a = first_parameter(&checked, "fa");
@@ -5411,6 +5447,7 @@ fn one_first_alias_of_two_packages_names_each_units_own_package() {
         CheckMode::Linked,
         CheckingLimits::default(),
         &crate::check::test_support::ZeroRewardEvaluator,
+        &crate::check::TestRoute::new().exec(),
     )
     .unwrap_or_else(|refusals| panic!("both units check: {refusals:?}"));
     let a = first_parameter(&checked, "fa");
@@ -5486,6 +5523,7 @@ fn a_terminal_on_a_shared_alias_is_on_its_own_units_package() {
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
+            &crate::check::TestRoute::new().exec(),
         )
         .unwrap_or_else(|refusals| panic!("b's terminal checks: {refusals:?}"));
 }
@@ -5527,6 +5565,7 @@ fn a_population_bound_on_a_shared_alias_bounds_its_own_units_package() {
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
+            &crate::check::TestRoute::new().exec(),
         )
         .unwrap_or_else(|refusals| panic!("b's bound checks: {refusals:?}"));
 }
@@ -5564,6 +5603,7 @@ fn a_whole_model_role_on_a_shared_alias_selects_its_own_units_package() {
         CheckMode::Linked,
         CheckingLimits::default(),
         &crate::check::test_support::ZeroRewardEvaluator,
+        &crate::check::TestRoute::new().exec(),
     )
     .unwrap_or_else(|refusals| panic!("both protocols check: {refusals:?}"));
     let selection = |name: &str| {
@@ -5623,6 +5663,7 @@ fn a_unit_reaches_no_package_through_another_units_alias() {
                     CheckMode::Linked,
                     CheckingLimits::default(),
                     &crate::check::test_support::ZeroRewardEvaluator,
+                    &crate::check::TestRoute::new().exec(),
                 )
                 .err()
                 .unwrap_or_else(|| panic!("b binds no M: {declaration}"))
@@ -5663,13 +5704,14 @@ fn aggregate_units_resolve_types_and_retain_the_declaring_source() {
             crate::model::intake::SelectedModels::default(),
             Vec::new(),
             super::AssemblyLimits::default(),
-            &Cancel::new(),
+            &crate::check::TestRoute::new().exec(),
         )
         .expect("the aggregate namespace resolves Point")
         .check(
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
+            &crate::check::TestRoute::new().exec(),
         )
         .expect("the cross-unit function checks")
     };
@@ -5798,7 +5840,7 @@ fn aggregate_units_refuse_duplicate_type_declarations() {
         crate::model::intake::SelectedModels::default(),
         Vec::new(),
         super::AssemblyLimits::default(),
-        &Cancel::new(),
+        &crate::check::TestRoute::new().exec(),
     )
     .expect_err("two Point declarations are ambiguous");
     assert!(refusal.errors().iter().any(|error| matches!(
@@ -5829,7 +5871,7 @@ fn aggregate_dimension_equivalence_keeps_its_declaring_source_owner() {
         crate::model::intake::SelectedModels::default(),
         Vec::new(),
         super::AssemblyLimits::default(),
-        &Cancel::new(),
+        &crate::check::TestRoute::new().exec(),
     )
     .expect("the cross-unit dimensions and units resolve");
     for name in ["Distance", "Duration", "dm", "ms"] {
@@ -5857,6 +5899,7 @@ fn aggregate_dimension_equivalence_keeps_its_declaring_source_owner() {
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
+            &crate::check::TestRoute::new().exec(),
         )
         .expect("the package checks");
     let node = checked
@@ -5992,6 +6035,7 @@ fn compound_quantity_types_keep_exact_canonical_identity_and_held_unit_metadata(
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
+            &crate::check::TestRoute::new().exec(),
         )
         .expect("compound types check and key");
     assert_eq!(
@@ -6057,6 +6101,7 @@ fn compound_quantity_type_exponents_obey_i128_without_narrowing() {
                 CheckMode::Linked,
                 CheckingLimits::default(),
                 &crate::check::test_support::ZeroRewardEvaluator,
+                &crate::check::TestRoute::new().exec(),
             )
             .expect("wide exponent checks");
     }

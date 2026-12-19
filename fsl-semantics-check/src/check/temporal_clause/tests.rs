@@ -72,6 +72,7 @@ fn assemble(text: &str) -> PackageDeclarations {
         unit,
         crate::model::intake::SelectedModels::default(),
         Vec::new(),
+        &crate::check::TestRoute::new().exec(),
     )
     .expect("the unit assembles")
 }
@@ -159,7 +160,8 @@ fn check(package: &PackageDeclarations) -> Outcome {
             clock_units: &package.clock_units,
         },
     };
-    let mut meter = filament_exact::Meter::new(crate::check::family::SCALAR_LIMITS_UNLIMITED);
+    let route = crate::check::TestRoute::new();
+    let exec = route.exec();
     let mut diagnostics = DiagnosticSink::default();
     let mut scopes = ScopeStack::default();
     let mut cx = CheckContext::new(
@@ -168,7 +170,7 @@ fn check(package: &PackageDeclarations) -> Outcome {
             input_bytes: u64::MAX,
             node_count: u64::MAX,
         },
-        &mut meter,
+        &exec,
         &mut diagnostics,
         &mut scopes,
     );
@@ -508,6 +510,7 @@ fn package_refusal(text: &str) -> TemporalCause {
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
+            &crate::check::TestRoute::new().exec(),
         )
         .expect_err("the clause is refused");
     if refusals.len() != 1 {
@@ -543,6 +546,7 @@ fn the_package_check_refuses_a_clause_no_emission_writes() {
                 CheckMode::Linked,
                 CheckingLimits::default(),
                 &crate::check::test_support::ZeroRewardEvaluator,
+                &crate::check::TestRoute::new().exec(),
             )
             .expect("an emitted clause compiles");
         let [clause] = graph.checked().temporal_clauses() else {
@@ -566,6 +570,7 @@ fn package_admits(text: &str) {
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
+            &crate::check::TestRoute::new().exec(),
         )
         .unwrap_or_else(|refusals| panic!("`{text}` checks: {refusals:?}"));
     assert_eq!(graph.checked().temporal_clauses().len(), 1, "{text}");
@@ -594,6 +599,7 @@ fn a_carried_aggregate_value_or_threshold_is_refused_at_the_carried_expression()
                 CheckMode::Linked,
                 CheckingLimits::default(),
                 &crate::check::test_support::ZeroRewardEvaluator,
+                &crate::check::TestRoute::new().exec(),
             )
             .expect_err("the carried expression is refused at S3")
             .into_iter()
@@ -723,12 +729,14 @@ record Counter",
             unit,
             selected,
             Vec::new(),
+            &crate::check::TestRoute::new().exec(),
         )
         .expect("the unit assembles")
         .check(
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
+            &crate::check::TestRoute::new().exec(),
         )
     };
     for formula in [
@@ -864,6 +872,7 @@ fn aggregate_atoms_are_checked_and_admitted() {
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
+            &crate::check::TestRoute::new().exec(),
         )
         .expect_err("a threshold of another dimension is refused at S3");
     assert_eq!(refusals[0].cause.code(), Code::IllTyped);
@@ -898,6 +907,7 @@ fn aggregate_atoms_are_checked_and_admitted() {
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
+            &crate::check::TestRoute::new().exec(),
         )
         .expect_err("a rational count threshold is refused");
     assert!(matches!(
@@ -915,6 +925,7 @@ fn aggregate_atoms_are_checked_and_admitted() {
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
+            &crate::check::TestRoute::new().exec(),
         )
         .expect_err("a non-Boolean aggregate filter is refused");
     assert_eq!(refusals[0].cause.code(), Code::IllTyped);
@@ -926,6 +937,7 @@ fn aggregate_atoms_are_checked_and_admitted() {
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
+            &crate::check::TestRoute::new().exec(),
         )
         .expect_err("a threshold must match the aggregate value type");
     assert!(matches!(
@@ -939,6 +951,7 @@ fn aggregate_atoms_are_checked_and_admitted() {
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
+            &crate::check::TestRoute::new().exec(),
         )
         .expect_err("a count threshold is dimensionless numeric");
     assert!(matches!(
@@ -965,6 +978,7 @@ fn aggregate_atoms_are_checked_and_admitted() {
                 CheckMode::Linked,
                 CheckingLimits::default(),
                 &crate::check::test_support::ZeroRewardEvaluator,
+                &crate::check::TestRoute::new().exec(),
             )
             .expect_err(formula);
         assert!(
@@ -1004,6 +1018,7 @@ fn a_duration_window_lowers_to_quantities_of_its_unit() {
         CheckMode::Linked,
         CheckingLimits::default(),
         &crate::check::test_support::ZeroRewardEvaluator,
+        &crate::check::TestRoute::new().exec(),
     )
     .unwrap_or_else(|refusals| panic!("the clause checks: {refusals:?}"));
     let [clause] = graph.checked().temporal_clauses() else {
@@ -1082,6 +1097,7 @@ fn a_duration_window_lowers_to_quantities_of_its_unit() {
         CheckMode::Linked,
         CheckingLimits::default(),
         &crate::check::test_support::ZeroRewardEvaluator,
+        &crate::check::TestRoute::new().exec(),
     )
     .unwrap_or_else(|refusals| panic!("the clause checks: {refusals:?}"));
     let converted = graph
@@ -1132,6 +1148,7 @@ fn a_converted_duration_bound_past_the_rational_bits_ceiling_is_a_limit() {
             CheckMode::Linked,
             within(16),
             &crate::check::test_support::ZeroRewardEvaluator,
+            &crate::check::TestRoute::new().exec(),
         )
         .expect_err("the converted bound is past the ceiling");
     let [refusal] = &refusals[..] else {
@@ -1150,6 +1167,7 @@ fn a_converted_duration_bound_past_the_rational_bits_ceiling_is_a_limit() {
             CheckMode::Linked,
             within(18),
             &crate::check::test_support::ZeroRewardEvaluator,
+            &crate::check::TestRoute::new().exec(),
         )
         .unwrap_or_else(|refusals| panic!("within the ceiling: {refusals:?}"));
 }
@@ -1182,6 +1200,7 @@ fn an_on_each_guard_is_kept_with_the_emitted_clause() {
                 CheckMode::Linked,
                 CheckingLimits::default(),
                 &crate::check::test_support::ZeroRewardEvaluator,
+                &crate::check::TestRoute::new().exec(),
             )
             .unwrap_or_else(|refusals| panic!("{activation}: {refusals:?}"));
         let [clause] = graph.checked().temporal_clauses() else {
@@ -1205,6 +1224,7 @@ fn ordinary_temporal_hyper_read_refuses_outside_a_hyper_clause() {
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
+            &crate::check::TestRoute::new().exec(),
         )
         .expect_err("an ordinary temporal clause cannot read a trace variable");
     assert!(
@@ -1230,6 +1250,7 @@ fn a_holds_condition_is_typed_over_the_over_parameter() {
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
+            &crate::check::TestRoute::new().exec(),
         )
         .expect_err("an unbound name is refused");
     let [refusal] = refusals.as_slice() else {
@@ -1249,6 +1270,7 @@ fn a_holds_condition_is_typed_over_the_over_parameter() {
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
+            &crate::check::TestRoute::new().exec(),
         )
         .expect_err("a non-Boolean condition is refused");
     let [refusal] = refusals.as_slice() else {

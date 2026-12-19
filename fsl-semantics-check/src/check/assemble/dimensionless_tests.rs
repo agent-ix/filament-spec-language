@@ -48,6 +48,7 @@ fn source_assembly_keeps_empty_derived_dimension_dimensionless() {
         unit,
         crate::model::intake::SelectedModels::default(),
         Vec::new(),
+        &crate::check::TestRoute::new().exec(),
     )
     .expect("the source declarations assemble");
 
@@ -75,6 +76,7 @@ fn source_assembly_keeps_empty_derived_dimension_dimensionless() {
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
+            &crate::check::TestRoute::new().exec(),
         )
         .expect("the assembled package checks");
     let graph = checked.semantic_graph();

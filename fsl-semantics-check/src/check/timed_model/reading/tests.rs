@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-use filament_exact::Meter;
 use fsl_forms::{ArmForm, BuiltinType, CaseForm, DeclaredName, FunctionDeclaration, TypeForm};
 use ix_trace_rs::trace;
 
 use super::super::stack_safe_fixture::{located, Fixture, Tree};
 use super::*;
-use crate::check::family::SCALAR_LIMITS_UNLIMITED;
+
 use crate::small_stack::on_small_stack;
 
 /// How deep the deep tests nest: a native frame per level overflows the
@@ -910,7 +909,7 @@ mod oracle {
                     if declaration.result != ClockSlot::Clock {
                         return Ok(None);
                     }
-                    budget.unfold(self.located.span(id))?;
+                    budget.unfold()?;
                     let environment =
                         self.site_arguments_old(declaration, arguments, id, budget)?;
                     let body = Body::of(declaration);
@@ -942,7 +941,7 @@ mod oracle {
                 // A place expression: the comparison that reads it expands it.
                 return Ok(None);
             }
-            budget.unfold(self.located.span(id))?;
+            budget.unfold()?;
             let environment = self.site_arguments_old(declaration, arguments, id, budget)?;
             let body = Body::of(declaration);
             let frame = Frame {
@@ -1117,7 +1116,7 @@ mod oracle {
         ) -> Result<Entered<'e>, CheckCause> {
             let name = &called.function.name;
             let recursive = stack.contains(name);
-            budget.unfold(self.located.span(frame.site))?;
+            budget.unfold()?;
             let environment = self.body_arguments_old(frame, called, arguments, stack, budget)?;
             if recursive && !environment.values().all(Argument::is_constant) {
                 return Err(self.unfolding_refusal(name, frame.site));
@@ -1681,8 +1680,8 @@ fn push_site(site: &Site, tree: &mut Tree, reads: &mut Vec<ExprId>) -> ExprId {
 }
 
 /// Run `body` over the call site `site`, in a located tree reading the
-/// clock `self.x`, with the declarations `declared` and a work limit of
-/// `work` unfoldings.
+/// clock `self.x`, with the declarations `declared` and a part limit of
+/// `work` parts.
 fn over_site<R>(
     fixture: &Fixture,
     declared: &[ClockReadingDeclaration],
@@ -1710,15 +1709,13 @@ fn over_site<R>(
             declarations: clocks.declarations,
             context: fixture.context.clone(),
         };
-        let mut meter = Meter::new(filament_exact::ScalarLimits {
-            work_units: work,
-            ..SCALAR_LIMITS_UNLIMITED
-        });
+        let route = crate::check::TestRoute::new();
+        let exec = route.exec();
         let locate = |_: Span| None;
         let mut budget = PartBudget {
-            limit: u64::MAX,
+            limit: work,
             used: 0,
-            meter: &mut meter,
+            exec: &exec,
             locate: &locate,
         };
         body(&expansion, root, &mut budget)
@@ -1730,9 +1727,9 @@ fn is_predicate(site: &Site) -> bool {
 }
 
 /// FR-356-AC-11: the stack-safe reading of a call returns what the
-/// recursive reading does, the work spent and the refusal it stops at
+/// recursive reading does, the parts spent and the refusal it stops at
 /// included, over call sites whose arguments are calls, places, data
-/// and refusals, under work limits that run out at each unfolding.
+/// and refusals, under part limits that run out at each unfolding.
 #[trace("FR-356-AC-11", "TC-902")]
 #[test]
 fn stack_safe_reading_arguments_matches_recursive() {
@@ -1804,7 +1801,7 @@ fn stack_safe_reading_arguments_matches_recursive() {
     let mut seen = std::collections::BTreeSet::new();
     let (mut accepted, mut refused, mut exhausted) = (0, 0, 0);
     for site in &sites {
-        // A recursive declaration read without a work limit would unfold
+        // A recursive declaration read without a part limit would unfold
         // forever on both sides: it is read under limits only.
         let recursive = matches!(
             site,
@@ -1852,7 +1849,7 @@ fn stack_safe_reading_arguments_matches_recursive() {
             }
             if old.starts_with("Ok(Some") {
                 accepted += 1;
-            } else if old.contains("WorkBudget") {
+            } else if old.contains("Nodes") {
                 exhausted += 1;
             } else {
                 refused += 1;

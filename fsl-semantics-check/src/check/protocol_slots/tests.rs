@@ -92,6 +92,7 @@ fn assembled(text: &str) -> PackageDeclarations {
         unit,
         vec![obligation_model()],
         Vec::new(),
+        &crate::check::TestRoute::new().exec(),
     )
     .unwrap_or_else(|refusal| panic!("{text}: the assembler refuses: {refusal:?}"))
 }
@@ -101,6 +102,7 @@ fn check(text: &str) -> Result<SourceCheckedGraph, Vec<SemanticCheckRefusal>> {
         CheckMode::Linked,
         CheckingLimits::default(),
         &crate::check::test_support::ZeroRewardEvaluator,
+        &crate::check::TestRoute::new().exec(),
     )
 }
 
@@ -113,6 +115,7 @@ fn checks(text: &str) -> SourceCheckedGraph {
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
+            &crate::check::TestRoute::new().exec(),
         )
         .unwrap_or_else(|refusals| panic!("{text}: {refusals:?}"));
     let refusals: Vec<&SemanticCheckRefusal> = graph
@@ -365,6 +368,7 @@ fn node_id(text: &str, name: &str) -> ProtocolNodeId {
         unit,
         vec![obligation_model()],
         Vec::new(),
+        &crate::check::TestRoute::new().exec(),
     )
     .expect("the assembler admits the unit");
     let index = assembled.protocols[0]

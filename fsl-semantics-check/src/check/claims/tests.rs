@@ -43,12 +43,14 @@ fn check(declarations: &str) -> Checked {
         unit,
         crate::model::intake::SelectedModels::default(),
         Vec::new(),
+        &crate::check::TestRoute::new().exec(),
     )
     .expect("the unit assembles")
     .check(
         CheckMode::Linked,
         CheckingLimits::default(),
         &crate::check::test_support::ZeroRewardEvaluator,
+        &crate::check::TestRoute::new().exec(),
     )
     .unwrap_or_else(|refusals| panic!("{declarations}: {refusals:?}"));
     Checked { text, graph }
@@ -1013,8 +1015,7 @@ fn family_check(
 ) -> crate::family::CheckOutcome<crate::check::CheckedDeclaration, crate::check::SemanticCheckRefusal>
 {
     use crate::check::family::fixtures::{check_context, declarations_for, empty_scope, limits};
-    use crate::check::family::SCALAR_LIMITS_UNLIMITED;
-    use crate::check::{Signature, Signatures, ValueFunctionFamily};
+        use crate::check::{Signature, Signatures, ValueFunctionFamily};
     use crate::family::{DiagnosticSink, FamilyContract, FamilyContractStageLimits, ScopeStack};
 
     let text = format!("{HEADER}{declarations}\n");
@@ -1033,6 +1034,7 @@ fn family_check(
         unit,
         crate::model::intake::SelectedModels::default(),
         Vec::new(),
+        &crate::check::TestRoute::new().exec(),
     )
     .expect("the unit assembles");
     let form = &package.functions[0];
@@ -1058,7 +1060,8 @@ fn family_check(
         CheckingLimits::default(),
         &location,
     );
-    let mut meter = filament_exact::Meter::new(SCALAR_LIMITS_UNLIMITED);
+    let route = crate::check::TestRoute::new();
+    let exec = route.exec();
     let mut diagnostics = DiagnosticSink::default();
     let mut scopes = ScopeStack::default();
     let mut cx = check_context(
@@ -1067,7 +1070,7 @@ fn family_check(
             node_count,
             ..limits()
         },
-        &mut meter,
+        &exec,
         &mut diagnostics,
         &mut scopes,
     );

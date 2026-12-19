@@ -962,6 +962,7 @@ mod tests {
             unit,
             vec![m_actor_model()],
             Vec::new(),
+            &crate::check::TestRoute::new().exec(),
         )
         .unwrap_or_else(|refusal| panic!("{declarations}: the assembler refuses: {refusal:?}"));
         (text, assembled)
@@ -973,6 +974,7 @@ mod tests {
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
+            &crate::check::TestRoute::new().exec(),
         ) {
             Err(refusals) => (text, refusals),
             Ok(_) => panic!("{declarations}: checking refuses"),
@@ -986,6 +988,7 @@ mod tests {
                 CheckMode::Linked,
                 CheckingLimits::default(),
                 &crate::check::test_support::ZeroRewardEvaluator,
+                &crate::check::TestRoute::new().exec(),
             )
             .unwrap_or_else(|refusals| panic!("{declarations}: {refusals:?}"))
     }

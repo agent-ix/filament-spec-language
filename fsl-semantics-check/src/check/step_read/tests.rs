@@ -60,6 +60,7 @@ fn refusals(declarations: &str) -> Vec<(String, Option<String>)> {
         unit,
         vec![obligation_model()],
         Vec::new(),
+        &crate::check::TestRoute::new().exec(),
     ) {
         Ok(assembled) => assembled,
         Err(refusal) => {
@@ -78,6 +79,7 @@ fn refusals(declarations: &str) -> Vec<(String, Option<String>)> {
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
+            &crate::check::TestRoute::new().exec(),
         )
         .err()
         .unwrap_or_default()
@@ -390,6 +392,7 @@ fn causes(declarations: &str) -> Vec<crate::check::CheckCause> {
         unit,
         vec![obligation_model()],
         Vec::new(),
+        &crate::check::TestRoute::new().exec(),
     )
     .expect("assembles");
     assembled
@@ -397,6 +400,7 @@ fn causes(declarations: &str) -> Vec<crate::check::CheckCause> {
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
+            &crate::check::TestRoute::new().exec(),
         )
         .err()
         .unwrap_or_default()
@@ -472,6 +476,7 @@ fn missing_names(declarations: &str) -> Vec<String> {
         unit,
         vec![obligation_model()],
         Vec::new(),
+        &crate::check::TestRoute::new().exec(),
     )
     .expect("the unit assembles");
     assembled
@@ -479,6 +484,7 @@ fn missing_names(declarations: &str) -> Vec<String> {
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
+            &crate::check::TestRoute::new().exec(),
         )
         .err()
         .unwrap_or_default()
@@ -568,6 +574,7 @@ fn step_causes(declarations: &str) -> Vec<String> {
         unit,
         vec![obligation_model()],
         Vec::new(),
+        &crate::check::TestRoute::new().exec(),
     )
     .expect("the unit assembles");
     assembled
@@ -575,6 +582,7 @@ fn step_causes(declarations: &str) -> Vec<String> {
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
+            &crate::check::TestRoute::new().exec(),
         )
         .err()
         .unwrap_or_default()

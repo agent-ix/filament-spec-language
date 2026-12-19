@@ -211,7 +211,8 @@ fn a_map_slot_selector_is_the_key_node_of_the_map_type() {
 
     let owner = crate::check::SourceOwner::from(&fixture_source());
     let mut occurrences = DeclarationOccurrences::default();
-    let mut meter = filament_exact::Meter::new(crate::check::family::SCALAR_LIMITS_UNLIMITED);
+    let route = crate::check::TestRoute::new();
+    let exec = route.exec();
     let models = [model];
     let location = generated_location();
     let mut lowering = Lowering::new_with_source_owners(
@@ -224,7 +225,7 @@ fn a_map_slot_selector_is_the_key_node_of_the_map_type() {
         None,
         0,
         &mut occurrences,
-        &mut meter,
+        &exec,
         "fixture",
     );
     let model_node = lowering

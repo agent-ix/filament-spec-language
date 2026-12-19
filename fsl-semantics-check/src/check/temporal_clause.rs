@@ -48,6 +48,7 @@
 //! package's signatures are known, and the clause is emitted as FR-337's
 //! v2 temporal clause node.
 
+use fsl_foundation::exec::Exec;
 use crate::check::source_facts::TemporalClauseFacts;
 use crate::check::Edge;
 use filament_checked::model::protocol::{CheckedProtocolFairness, CheckedProtocolTarget};
@@ -1880,6 +1881,7 @@ pub(crate) fn refuses_after_activation(
 #[cfg(any(test, feature = "test-support"))]
 pub fn check_clauses(
     package: &crate::check::PackageDeclarations,
+    exec: &Exec<'_>,
 ) -> Vec<Result<ClauseCheck, StageFailure<SemanticCheckRefusal>>> {
     let scope = Scope::new(
         package.types.clone(),
@@ -1919,8 +1921,6 @@ pub fn check_clauses(
         .temporal_clauses
         .iter()
         .map(|clause| {
-            let mut meter =
-                filament_exact::Meter::new(crate::check::family::SCALAR_LIMITS_UNLIMITED);
             let mut diagnostics = crate::family::DiagnosticSink::default();
             let mut scopes = crate::family::ScopeStack::default();
             let mut cx = CheckContext::new(
@@ -1929,7 +1929,7 @@ pub fn check_clauses(
                     input_bytes: u64::MAX,
                     node_count: u64::MAX,
                 },
-                &mut meter,
+                exec,
                 &mut diagnostics,
                 &mut scopes,
             );

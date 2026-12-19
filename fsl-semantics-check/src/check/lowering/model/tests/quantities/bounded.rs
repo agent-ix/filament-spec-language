@@ -245,6 +245,7 @@ fn bounded_quantity_ordering_keeps_dimension_and_unit_refusals() {
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
+            &crate::check::TestRoute::new().exec(),
         )
         .expect_err("distinct dimensions refuse");
     assert!(
@@ -291,6 +292,7 @@ fn bounded_quantity_negation_is_operator_ineligible() {
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
+            &crate::check::TestRoute::new().exec(),
         )
         .expect_err("a bounded operand refuses");
     assert_eq!(refusals.len(), 1, "{refusals:?}");

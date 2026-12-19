@@ -45,6 +45,7 @@ use fsl_forms::{
     UrgentForm,
 };
 use fsl_foundation::diagnostic::LimitExceeded;
+use fsl_foundation::exec::Exec;
 use fsl_foundation::source::provenance::RawSourceRef;
 use fsl_foundation::{Code, Setting, SettingLimits, Span};
 use ix_trace_rs::implements;
@@ -123,12 +124,13 @@ use filament_semantic_value::semantic_node::{
 use fsl_foundation::selection::{AuthoredProfileSelection, SourceSelections};
 use units::Assembled;
 
-/// What one assembly run carries besides its inputs: the caller's [`Cancel`]
+/// What one assembly run carries besides its inputs: the route's context
 /// handle and the accepted execution points keyed by exact authored
 /// state-clause name (FR-104-AC-15).
 pub struct AssemblyRun<'a> {
-    /// The caller's cancel handle, polled at every type-environment charge.
-    pub cancel: &'a Cancel,
+    /// The route the assembly runs under: its cancellation handle is polled at
+    /// every type-environment step.
+    pub exec: &'a Exec<'a>,
     /// Accepted execution points by state-clause name.
     pub execution_points: BTreeMap<String, crate::value::member::AcceptedPoint>,
 }
@@ -4939,7 +4941,7 @@ impl PackageDeclarations {
         models: impl Into<SelectedModels>,
         imports: Vec<AdmittedImport>,
         limits: AssemblyLimits,
-        cancel: &Cancel,
+        exec: &Exec<'_>,
     ) -> Result<Self, AssemblyRefusal> {
         let models = models.into();
         let mut canonical_units = units.clone();
@@ -4955,7 +4957,7 @@ impl PackageDeclarations {
             models.clone(),
             imports.clone(),
             limits,
-            cancel,
+            exec,
         );
 
         // The aggregate quantity walk can contain independent defects in
@@ -4979,7 +4981,7 @@ impl PackageDeclarations {
                     models,
                     imports,
                     limits,
-                    cancel,
+                    exec,
                 ) {
                     Err(ordered_refusal) => Err(ordered_refusal),
                     Ok(_) => Err(canonical_refusal),
@@ -4996,7 +4998,7 @@ impl PackageDeclarations {
         models: impl Into<SelectedModels>,
         imports: Vec<AdmittedImport>,
         limits: AssemblyLimits,
-        cancel: &Cancel,
+        exec: &Exec<'_>,
     ) -> Result<Self, AssemblyRefusal> {
         let Some((source, _)) = units.first() else {
             return Err(AssemblyRefusal::one(AssemblyError {
@@ -5108,7 +5110,7 @@ impl PackageDeclarations {
             imports,
             limits,
             AssemblyRun {
-                cancel,
+                exec,
                 execution_points: BTreeMap::new(),
             },
             SourceUnits {
@@ -5137,6 +5139,7 @@ impl PackageDeclarations {
         unit: ParsedUnit,
         models: impl Into<SelectedModels>,
         imports: Vec<AdmittedImport>,
+        exec: &Exec<'_>,
     ) -> Result<Self, AssemblyRefusal> {
         Self::assemble_with_limits(
             source,
@@ -5145,10 +5148,15 @@ impl PackageDeclarations {
             models,
             imports,
             AssemblyLimits::default(),
+            exec,
         )
     }
 
-    /// [`Self::assemble`] under explicit `limits` (ADR-011 §2.3).
+    /// [`Self::assemble`] under explicit `limits` (ADR-011 §2.3), and under
+    /// the route's `exec` (FR-276): its cancellation handle is polled at every
+    /// type-environment step. A cancelled or expired route stops the assembly
+    /// with a type-environment limit refusal; the caller that owns the handle
+    /// reads [`Cancel::tripped`] to tell the two apart.
     pub fn assemble_with_limits(
         source: RawSourceRef,
         package_name: String,
@@ -5156,31 +5164,7 @@ impl PackageDeclarations {
         models: impl Into<SelectedModels>,
         imports: Vec<AdmittedImport>,
         limits: AssemblyLimits,
-    ) -> Result<Self, AssemblyRefusal> {
-        Self::assemble_with_cancel(
-            source,
-            package_name,
-            unit,
-            models,
-            imports,
-            limits,
-            &Cancel::new(),
-        )
-    }
-
-    /// [`Self::assemble_with_limits`] under the caller's [`Cancel`] handle,
-    /// polled at every type-environment work charge (FR-276). A cancelled
-    /// handle stops the assembly with a type-environment limit refusal; the
-    /// caller that owns the handle reads [`Cancel::tripped`] to tell the two
-    /// apart.
-    pub fn assemble_with_cancel(
-        source: RawSourceRef,
-        package_name: String,
-        unit: ParsedUnit,
-        models: impl Into<SelectedModels>,
-        imports: Vec<AdmittedImport>,
-        limits: AssemblyLimits,
-        cancel: &Cancel,
+        exec: &Exec<'_>,
     ) -> Result<Self, AssemblyRefusal> {
         Self::assemble_with_execution_points_and_cancel(
             source,
@@ -5190,13 +5174,13 @@ impl PackageDeclarations {
             imports,
             limits,
             AssemblyRun {
-                cancel,
+                exec,
                 execution_points: BTreeMap::new(),
             },
         )
     }
 
-    /// [`Self::assemble_with_cancel`] with accepted execution points keyed
+    /// [`Self::assemble_with_limits`] with accepted execution points keyed
     /// by exact authored state-clause name (FR-104-AC-15).
     #[implements("FR-096-AC-1", "FR-302-AC-7")]
     pub fn assemble_with_execution_points_and_cancel(
@@ -5319,9 +5303,10 @@ impl PackageDeclarations {
         } = source_units;
         let source_order: Vec<SourceOwner> = sources.iter().map(SourceOwner::from).collect();
         let AssemblyRun {
-            cancel,
+            exec,
             execution_points,
         } = run;
+        let cancel = exec.bounds().cancel();
         let mut model_selection_units = unit.model_selection_units().to_vec();
         let repeated_model_selection_units = unit.repeated_model_selection_units().to_vec();
         let import_selection_units = unit.import_selection_units().to_vec();

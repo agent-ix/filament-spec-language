@@ -49,7 +49,7 @@ use filament_semantic_value::node_table::{standalone, DebugTable, DebugWith, Nod
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 
-use filament_exact::{CollectionKind, NodeKey, Origin, Role};
+use filament_exact::{CollectionKind, NodeKey, Origin, Role, Stop};
 
 use filament_semantic_value::absence::AbsenceMode;
 use fsl_forms::{
@@ -58,6 +58,7 @@ use fsl_forms::{
 };
 #[cfg(all(test, not(feature = "test-heavy")))]
 use fsl_foundation::diagnostic::LimitKind;
+use fsl_foundation::exec::Exec;
 use fsl_foundation::diagnostic::{LimitExceeded, Locus, StageFailure, Staged};
 use fsl_foundation::Setting;
 // The relocated function-application/-declaration checking code
@@ -90,47 +91,30 @@ use filament_semantic_value::declaration::CompositeShape;
 use filament_semantic_value::location::ExpressionLocation as CheckLocation;
 use filament_semantic_value::location::ExpressionOwner as CheckOrigin;
 
-/// The contract-level `filament_exact::Meter`'s limits, for every call site in
-/// this module and [`super`] that builds one just to satisfy
-/// [`crate::family::CheckContext::new`]'s signature without itself wanting
-/// to bound anything (`ValueFunctionFamily::check`/`evaluate` are not
-/// metered against this limit today -- see `crate::family::contract`'s own
-/// doc on `_meter`). One `u64::MAX`-in-every-field literal, not six (PR #262
-/// review, nit): each copy was a fact -- "this call site does not want a
-/// scalar limit" -- restated by hand in ten fields, with nothing checking
-/// the six copies stayed identical.
-pub(crate) use crate::value::limits::SCALAR_LIMITS_UNLIMITED;
-
-/// The size meter over one parsed declaration: the `FamilyContractStageLimits`
+/// The size measure over one parsed declaration: the `FamilyContractStageLimits`
 /// figure [`ValueFunctionFamily::check`] compares before it types the
-/// declaration (`input_bytes`) and the work it charges (`work_budget`). It hashes nothing and mints no identity: a checked
+/// declaration (`input_bytes`). It hashes nothing and mints no identity: a checked
 /// node's identity is its FR-092/FR-093 key (`check::lowering`),
 /// minted after typing.
 ///
-/// Each figure is the length-prefixed encoding this walk describes, so the
-/// limits keep their meaning: `input_bytes` is the encoding's
-/// logical byte length (a `u64` length prefix plus the bytes of each written
-/// string, eight bytes per number, one per flag), accumulated via
-/// [`filament_exact::length_amount`], never a bare `as` cast; `writes` counts
-/// each base write.
+/// The figure is the length-prefixed encoding this walk describes:
+/// `input_bytes` is the encoding's logical byte length (a `u64` length
+/// prefix plus the bytes of each written string, eight bytes per number, one
+/// per flag), accumulated via [`filament_exact::length_amount`], never a bare
+/// `as` cast.
 /// Every tag is an explicit `&'static str` chosen at its `match` arm and
 /// every `match` below is exhaustive, so a new `Expression` or `ValueType`
 /// variant does not compile until it is measured.
 pub(super) struct DeclarationMeter {
-    writes: u64,
     input_bytes: u64,
 }
 
 impl DeclarationMeter {
     fn new() -> Self {
-        Self {
-            writes: 0,
-            input_bytes: 0,
-        }
+        Self { input_bytes: 0 }
     }
 
     fn write_bytes(&mut self, bytes: &[u8]) {
-        self.writes += 1;
         // A `u64` length prefix, plus the bytes themselves.
         self.input_bytes = self
             .input_bytes
@@ -143,14 +127,12 @@ impl DeclarationMeter {
     }
 
     fn write_u64(&mut self, _value: u64) {
-        self.writes += 1;
         self.input_bytes = self
             .input_bytes
             .saturating_add(filament_exact::length_amount(std::mem::size_of::<u64>()));
     }
 
     fn write_bool(&mut self, _value: bool) {
-        self.writes += 1;
         self.input_bytes = self.input_bytes.saturating_add(1);
     }
 }
@@ -456,7 +438,7 @@ fn encode_expression(
     let mut pending = vec![root.root()];
     while let Some(expr) = pending.pop() {
         // One poll per measured node: the measure pass's own work charge.
-        if targets.cancel.is_some_and(filament_exact::Cancel::poll) {
+        if targets.exec.bounds().cancel().poll() {
             return Err(super::check::cancelled_refusal(targets.location));
         }
         // The node's sub-expressions in source order; pushed reversed below
@@ -914,22 +896,17 @@ pub(crate) fn measure_declaration(
     encode_expression(&mut meter, &declaration.body, targets)?;
     Ok(DeclarationMetrics {
         input_bytes: meter.input_bytes,
-        work_budget: meter.writes,
     })
 }
 
 /// [`FamilyContractStageLimits`](crate::family::FamilyContractStageLimits)'s real producer values,
 /// read back from one `measure_declaration` pass.
 /// `input_bytes` is a `FamilyContractStageLimits` field, compared by
-/// `crate::family::CheckContext::check_input_bytes`;
-/// `work_budget` is charged against the shared kernel meter instead (PR
-/// #302 review finding 3) -- see `FamilyContractStageLimits`'s own doc.
+/// `crate::family::CheckContext::check_input_bytes`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct DeclarationMetrics {
     /// The measured encoding's logical byte length.
     pub(crate) input_bytes: u64,
-    /// The number of base writes performed.
-    pub(crate) work_budget: u64,
 }
 
 /// Resolves conversion targets measured against the package's [`Scope`].
@@ -939,17 +916,23 @@ pub(crate) struct TargetTypes<'a> {
     /// The source unit whose model aliases the targets are written under.
     source: Option<&'a fsl_foundation::source::provenance::RawSourceRef>,
     location: &'a CheckLocation,
-    cancel: Option<&'a filament_exact::Cancel>,
+    exec: &'a Exec<'a>,
 }
 
 impl<'a> TargetTypes<'a> {
-    /// Resolve targets against `scope`, refusing at `location`.
-    pub(crate) fn new(scope: &'a Scope, location: &'a CheckLocation) -> Self {
+    /// Resolve targets against `scope`, refusing at `location`, with the
+    /// measure pass polling the route `exec` at every node it measures
+    /// (FR-276).
+    pub(crate) fn new(
+        scope: &'a Scope,
+        location: &'a CheckLocation,
+        exec: &'a Exec<'a>,
+    ) -> Self {
         Self {
             scope,
             source: None,
             location,
-            cancel: None,
+            exec,
         }
     }
 
@@ -960,14 +943,6 @@ impl<'a> TargetTypes<'a> {
         source: Option<&'a fsl_foundation::source::provenance::RawSourceRef>,
     ) -> Self {
         self.source = source;
-        self
-    }
-
-    /// These targets, with the measure pass polling `cancel` at every node
-    /// it measures (FR-276).
-    #[must_use]
-    pub(crate) fn with_cancel(mut self, cancel: Option<&'a filament_exact::Cancel>) -> Self {
-        self.cancel = cancel;
         self
     }
 
@@ -1654,9 +1629,9 @@ pub(crate) fn check_declaration_body(
         input.checking_limits,
         &mut nodes,
         form.clause_kind(),
+        input.exec,
     )
     .with_source_owner(input.source_owner.clone())
-    .with_cancel(input.cancel)
     .with_complete_value(input.complete_value)
     .with_authoring_spans(form.spans().map(|spans| &spans.body))
     .with_context(cx.reborrow(input.scope))
@@ -1694,9 +1669,9 @@ pub(crate) fn check_declaration_body(
                 input.checking_limits,
                 &mut nodes,
                 ClauseKind::Body,
+                input.exec,
             )
             .with_source_owner(input.source_owner.clone())
-            .with_cancel(input.cancel)
             .with_complete_value(input.complete_value)
             .with_authoring_spans(form.spans().and_then(|spans| spans.measure.as_ref()))
             .with_context(cx.reborrow(input.scope));
@@ -2198,9 +2173,9 @@ pub struct ValueDeclarations<'a> {
     /// through which a limit's locus resolves. `None` for declarations not
     /// read from a unit, whose positions no region names.
     pub(crate) regions: Option<&'a DeclarationRegions>,
-    /// The caller's cancellation handle, polled at every node and measure
-    /// charge of this declaration's check (FR-276).
-    pub(crate) cancel: Option<&'a filament_exact::Cancel>,
+    /// The route this declaration is checked under: its cancellation handle
+    /// is polled at every node and measure step (FR-276).
+    pub(crate) exec: &'a Exec<'a>,
 }
 
 impl ValueDeclarations<'_> {
@@ -2298,18 +2273,14 @@ impl crate::family::FamilyContract for ValueFunctionFamily {
         let measured = measure_declaration(
             form,
             declarations.own_signature,
-            &TargetTypes::new(declarations.scope, declarations.location)
-                .with_source(declarations.source_owner.as_ref())
-                .with_cancel(declarations.cancel),
+            &TargetTypes::new(declarations.scope, declarations.location, cx.exec)
+                .with_source(declarations.source_owner.as_ref()),
         );
         let metrics = match measured {
             Ok(metrics) => metrics,
             Err(refusal) => {
                 cx.scopes.leave();
-                if let Some(cause) = declarations
-                    .cancel
-                    .and_then(filament_exact::Cancel::tripped)
-                {
+                if let Some(cause) = cx.exec.bounds().cancel().tripped() {
                     return Err(StageFailure::Cancelled(cause));
                 }
                 return Err(StageFailure::Refused(refusal));
@@ -2321,53 +2292,19 @@ impl crate::family::FamilyContract for ValueFunctionFamily {
         // check: the package-wide `nodes` budget is charged per node, at the
         // node, by `check_declaration_body`'s own `Typer` counter below,
         // through `ValueDeclarations::nodes_used`/
-        // `CheckedDeclarationBody::nodes_used`. This check (and the meter
-        // charge below) runs *before* `check_declaration_body` -- the real
+        // `CheckedDeclarationBody::nodes_used`. This check (and the poll
+        // below) runs *before* `check_declaration_body` -- the real
         // typing/definedness pass -- ever starts, since it guards the work
         // that pass is about to do, not a check on its output.
         if let Err(exceeded) = cx.check_input_bytes(metrics.input_bytes) {
             cx.scopes.leave();
             return Err(located(exceeded));
         }
-        // PR #302 review finding 3: `WorkBudget` is a `Limit` outcome
-        // produced by a denied charge against `cx.meter` -- the *shared
-        // kernel* budget every family's `check` already receives -- not by
-        // comparing the preimage's own write count against a `FamilyContractStageLimits`
-        // field (that field's meaning was "how many times the encoder
-        // wrote," never a caller-configured budget). One
-        // `ChargePoint::DeclarationCheck` per checked declaration, sized by
-        // the same preimage pass's field-write count, charged cumulatively
-        // against `cx.meter`'s own `work_units` bound (`FamilyContractStageLimits`'s own
-        // doc: this is the checking stage's total spend, not one
-        // declaration's own shape). This bounds `work_budget` alone --
-        // `nodes` has its own separate, package-wide accounting, restored in
-        // `check_declaration_body` (PR #303 review round 3, finding F1),
-        // not this charge.
-        if let Err(incomplete) = cx.meter.charge(
-            filament_exact::Charge::new(filament_exact::ChargePoint::DeclarationCheck)
-                .work(filament_exact::Integer::from(metrics.work_budget)),
-        ) {
+        // FR-276: a cancelled or expired route stops the check before the
+        // declaration is typed, and reports the observed cause.
+        if let Err(Stop::Cancelled { cause }) = cx.exec.bounds().poll() {
             cx.scopes.leave();
-            // The meter's own report: the charge carries work units only, so
-            // the denied counter is `work_units`, and the refused charge
-            // would have taken its cumulative spend to what was consumed
-            // plus the denied amount -- this declaration's charge, a `u64`.
-            debug_assert_eq!(
-                incomplete.limit_kind,
-                filament_exact::LimitKind::WorkUnits,
-                "a declaration-check charge carries work units only"
-            );
-            let denied = incomplete.next_charge.to_u64();
-            debug_assert_eq!(
-                denied,
-                Some(metrics.work_budget),
-                "the denied amount is this declaration's charge"
-            );
-            return Err(located(LimitExceeded::new(
-                Setting::S3WorkUnits,
-                incomplete.limit,
-                u128::from(incomplete.consumed) + u128::from(denied.unwrap_or(metrics.work_budget)),
-            )));
+            return Err(StageFailure::Cancelled(cause));
         }
         // The real typing and static-definedness verdict, made
         // here -- inside the contract's own `check` -- rather than by a
@@ -2398,11 +2335,10 @@ impl crate::family::FamilyContract for ValueFunctionFamily {
             cx.diagnostics.record(
                 cx.scopes,
                 format!(
-                    "{}: checked function declaration {} (node limit={}, meter admissions={})",
+                    "{}: checked function declaration {} (node limit={})",
                     crate::family::FamilyKind::Value.catalog_code_prefix(),
                     form.name,
                     cx.limits().node_count,
-                    cx.meter.admission_count(),
                 ),
             );
         }
@@ -2515,7 +2451,6 @@ pub(super) mod fixtures {
     }
     use super::*;
     use crate::family::{CheckContext, DiagnosticSink, FamilyContractStageLimits, ScopeStack};
-    use filament_exact::Meter;
     use filament_semantic_value::location::ExpressionOwner as CheckOrigin;
 
     /// The source reference of the empty unit admitted as (`a`, `u`,
@@ -2566,19 +2501,88 @@ pub(super) mod fixtures {
         deepest
     }
 
-    /// `check`'s unbounded scalar limits (`pub(crate)`).
-    pub const SCALAR_LIMITS_UNLIMITED: filament_exact::ScalarLimits =
-        super::SCALAR_LIMITS_UNLIMITED;
+    /// The route root the fixtures run under: finite value limits, a
+    /// storage owner and a cancellation handle that is live unless the
+    /// fixture trips it.
+    pub struct TestRoute {
+        bounds: filament_exact::Bounds,
+    }
+
+    impl TestRoute {
+        /// A route whose limits are far above anything a fixture builds.
+        pub fn new() -> Self {
+            Self::with_cancel(filament_exact::Cancel::new())
+        }
+
+        /// The same limits under the caller's cancellation handle.
+        pub fn with_cancel(cancel: filament_exact::Cancel) -> Self {
+            Self {
+                bounds: filament_exact::Bounds::new(Self::LIMITS, cancel),
+            }
+        }
+
+        /// The same limits with one value limit replaced.
+        pub fn with_limits(limits: filament_exact::ValueLimits) -> Self {
+            Self {
+                bounds: filament_exact::Bounds::new(limits, filament_exact::Cancel::new()),
+            }
+        }
+
+        const LIMITS: filament_exact::ValueLimits = filament_exact::ValueLimits {
+            integer_bits: 1 << 20,
+            decimal_digits: 1 << 20,
+            scale_expansion: 1 << 20,
+            text_input_bytes: 1 << 24,
+            text_scalars: 1 << 24,
+            normalized_scalars: 1 << 24,
+            unit_edges: 1 << 12,
+            value_occurrences: 1 << 24,
+        };
+
+        /// The route's value bounds.
+        pub fn bounds(&self) -> &filament_exact::Bounds {
+            &self.bounds
+        }
+
+        /// The execution context a checker call borrows.
+        pub fn exec(&self) -> fsl_foundation::exec::Exec<'_> {
+            fsl_foundation::exec::Exec::route_root(
+                &self.bounds,
+                fsl_foundation::exec::StorageOwner::new(
+                    filament_exact::StorageBudget::new(
+                        filament_exact::StorageClass::Builder,
+                        1 << 30,
+                    ),
+                    "storage.builder_bytes",
+                ),
+            )
+        }
+    }
+
+    impl Default for TestRoute {
+        fn default() -> Self {
+            Self::new()
+        }
+    }
+
+    /// A route context that lives as long as the test process, for fixtures
+    /// that hand a checker the context by reference. Each call makes its own
+    /// route, so tests stay independent; the few bytes it holds are the cost
+    /// of a fixture that owns no stack frame.
+    pub fn leaked_exec() -> &'static fsl_foundation::exec::Exec<'static> {
+        let route: &'static TestRoute = Box::leak(Box::new(TestRoute::new()));
+        Box::leak(Box::new(route.exec()))
+    }
 
     /// A family check context, through `CheckContext::new` (`pub(crate)`).
     pub(in crate::check) fn check_context<'a, D>(
         declarations: &'a D,
         limits: FamilyContractStageLimits,
-        meter: &'a mut Meter,
+        exec: &'a fsl_foundation::exec::Exec<'a>,
         diagnostics: &'a mut DiagnosticSink,
         scopes: &'a mut ScopeStack,
     ) -> CheckContext<'a, D> {
-        CheckContext::new(declarations, limits, meter, diagnostics, scopes)
+        CheckContext::new(declarations, limits, exec, diagnostics, scopes)
     }
 
     /// `declaration`'s [`DeclarationMetrics`] as `ValueFunctionFamily::check`
@@ -2681,7 +2685,7 @@ pub(super) mod fixtures {
             nodes_used: 0,
             source_owner: None,
             regions: None,
-            cancel: None,
+            exec: leaked_exec(),
         }
     }
     /// The contract-level stage limits these tests check under: nothing
@@ -2714,26 +2718,24 @@ pub(crate) mod checking_tests {
     //! code's shape or where it lives.
     use super::fixtures::{
         boolean_signature, boolean_type_form, declaration, declaration_signature, declarations_for,
-        empty_scope, fill_key, limits, measure_resolved, root_location,
+        empty_scope, fill_key, leaked_exec, limits, measure_resolved, root_location,
     };
     use super::*;
     use crate::family::{
         CheckContext, DiagnosticSink, FamilyContract, FamilyContractStageLimits, ScopeStack,
     };
-    use filament_exact::Meter;
     use ix_trace_rs::trace;
 
     fn check_declaration_body(
         input: &ValueDeclarations<'_>,
         form: &FunctionDeclaration,
     ) -> Result<CheckedDeclarationBody, SemanticCheckRefusal> {
-        let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
         let mut diagnostics = DiagnosticSink::default();
         let mut scopes = ScopeStack::default();
         let mut cx = CheckContext::new(
             input.scope,
             limits(),
-            &mut meter,
+            input.exec,
             &mut diagnostics,
             &mut scopes,
         );
@@ -2781,6 +2783,7 @@ pub(crate) mod checking_tests {
             CheckingLimits::default(),
             &mut nodes,
             ClauseKind::Body,
+            crate::check::family::fixtures::leaked_exec(),
         );
         let location = root_location();
         let arguments = vec![Expression::boolean(true)];
@@ -2808,6 +2811,7 @@ pub(crate) mod checking_tests {
             CheckingLimits::default(),
             &mut nodes,
             ClauseKind::Body,
+            crate::check::family::fixtures::leaked_exec(),
         );
         let location = root_location();
         let arguments = vec![Expression::boolean(true), Expression::boolean(false)];
@@ -2834,6 +2838,7 @@ pub(crate) mod checking_tests {
             CheckingLimits::default(),
             &mut nodes,
             ClauseKind::Body,
+            crate::check::family::fixtures::leaked_exec(),
         );
         let location = root_location();
         let refusal = check_application(&mut typer, "nowhere", &[], &location)
@@ -2861,6 +2866,7 @@ pub(crate) mod checking_tests {
             CheckingLimits::default(),
             &mut nodes,
             ClauseKind::Body,
+            crate::check::family::fixtures::leaked_exec(),
         );
         let location = root_location();
         let arguments = vec![Expression::integer(1_i64)];
@@ -2914,6 +2920,7 @@ pub(crate) mod checking_tests {
             CheckingLimits::default(),
             &mut nodes,
             ClauseKind::Body,
+            crate::check::family::fixtures::leaked_exec(),
         );
         let checked = check_application(&mut typer, callee, arguments, &root_location())
             .expect("the call is admitted");
@@ -3136,13 +3143,13 @@ pub(crate) mod checking_tests {
             CheckingLimits::default(),
             &location,
         );
-        let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+        let meter = leaked_exec();
         let mut diagnostics = DiagnosticSink::default();
         let mut scopes = ScopeStack::default();
         let mut cx = CheckContext::new(
             &declarations,
             limits(),
-            &mut meter,
+            meter,
             &mut diagnostics,
             &mut scopes,
         );
@@ -3216,7 +3223,6 @@ pub(crate) mod checking_tests {
     #[trace("TC-160", "FR-062-AC-3")]
     #[test]
     fn two_contexts_from_the_same_declarations_check_identically() {
-        let scalar_limits = SCALAR_LIMITS_UNLIMITED;
         let form = FunctionDeclaration::new(
             "f",
             vec![("p0".to_owned(), boolean_type_form())],
@@ -3237,13 +3243,13 @@ pub(crate) mod checking_tests {
             CheckingLimits::default(),
             &location_a,
         );
-        let mut meter_a = Meter::new(scalar_limits);
+        let meter_a = leaked_exec();
         let mut diagnostics_a = DiagnosticSink::default();
         let mut scopes_a = ScopeStack::default();
         let mut cx_a = CheckContext::new(
             &declarations_a,
             limits(),
-            &mut meter_a,
+            meter_a,
             &mut diagnostics_a,
             &mut scopes_a,
         );
@@ -3272,13 +3278,13 @@ pub(crate) mod checking_tests {
             CheckingLimits::default(),
             &location_b,
         );
-        let mut meter_b = Meter::new(scalar_limits);
+        let meter_b = leaked_exec();
         let mut diagnostics_b = DiagnosticSink::default();
         let mut scopes_b = ScopeStack::default();
         let mut cx_b = CheckContext::new(
             &declarations_b,
             limits(),
-            &mut meter_b,
+            meter_b,
             &mut diagnostics_b,
             &mut scopes_b,
         );
@@ -3325,12 +3331,12 @@ pub(crate) mod checking_tests {
     }
 
     /// Checks `form` (one `Boolean` declaration named `f`) through
-    /// `ValueFunctionFamily::check` against the caller's own `meter`,
+    /// `ValueFunctionFamily::check` against the caller's own route `exec`,
     /// `diagnostics` and `scopes`, and returns only the outcome, so a test
     /// varies exactly one of the three and reads the difference back.
     fn check_f_with(
         form: &FunctionDeclaration,
-        meter: &mut Meter,
+        exec: &Exec<'_>,
         diagnostics: &mut DiagnosticSink,
         scopes: &mut ScopeStack,
     ) -> crate::family::CheckOutcome<CheckedDeclaration, SemanticCheckRefusal> {
@@ -3346,70 +3352,8 @@ pub(crate) mod checking_tests {
             CheckingLimits::default(),
             &location,
         );
-        let mut cx = CheckContext::new(&declarations, limits(), meter, diagnostics, scopes);
+        let mut cx = CheckContext::new(&declarations, limits(), exec, diagnostics, scopes);
         ValueFunctionFamily::check(form, &mut cx)
-    }
-
-    /// FR-062-AC-3 clause 2, meter: mutating only the context's meter shows
-    /// up in the outcome. A meter that has already admitted `k` charges
-    /// makes the sink's recorded `meter admissions=` figure `k` higher
-    /// (`check` reads `cx.meter`, not a private counter), and a meter whose
-    /// work bound is one below the declaration's charge turns the same
-    /// form's outcome into a `WorkBudget` `Limit`.
-    #[trace("TC-160", "FR-062-AC-3")]
-    #[test]
-    fn a_mutated_meter_is_reflected_in_the_check_outcome() {
-        let form = declaration("f", Expression::boolean(true));
-        let admissions = |pre_admitted: u64| {
-            let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
-            for _ in 0..pre_admitted {
-                meter
-                    .charge(filament_exact::Charge::new(
-                        filament_exact::ChargePoint::FunctionCall,
-                    ))
-                    .expect("an unlimited meter admits");
-            }
-            let mut diagnostics = DiagnosticSink::default();
-            let mut scopes = ScopeStack::default();
-            let outcome = check_f_with(&form, &mut meter, &mut diagnostics, &mut scopes);
-            assert!(outcome.is_ok(), "the fixture checks: {outcome:?}");
-            let [entry] = diagnostics.entries() else {
-                panic!(
-                    "one check records one diagnostic: {:?}",
-                    diagnostics.entries()
-                );
-            };
-            entry.message.clone()
-        };
-        let fresh = admissions(0);
-        let used = admissions(5);
-        // The declaration's own charge is admitted first, so the recorded
-        // figure is `pre-admitted + 1` for a fresh meter's single charge.
-        assert!(
-            fresh.contains("meter admissions=1)"),
-            "a fresh meter shows the check's own one admission: {fresh}"
-        );
-        assert!(
-            used.contains("meter admissions=6)"),
-            "five earlier admissions show in the outcome: {used}"
-        );
-
-        let charge = measure_resolved(&empty_scope(), &form).work_budget;
-        let mut tight = Meter::new(filament_exact::ScalarLimits {
-            work_units: charge - 1,
-            ..SCALAR_LIMITS_UNLIMITED
-        });
-        let mut diagnostics = DiagnosticSink::default();
-        let mut scopes = ScopeStack::default();
-        let outcome = check_f_with(&form, &mut tight, &mut diagnostics, &mut scopes);
-        let Err(StageFailure::Limit(exceeded)) = outcome else {
-            panic!("a meter one unit short must yield a Limit outcome: {outcome:?}");
-        };
-        assert_eq!(exceeded.kind(), LimitKind::WorkBudget);
-        assert!(
-            diagnostics.entries().is_empty(),
-            "a denied check is not diagnosed as checked"
-        );
     }
 
     /// FR-062-AC-3 clause 2, diagnostic sink: entries already in the sink
@@ -3419,12 +3363,12 @@ pub(crate) mod checking_tests {
     #[test]
     fn a_mutated_diagnostic_sink_is_reflected_in_the_check_outcome() {
         let form = declaration("f", Expression::boolean(true));
-        let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+        let meter = leaked_exec();
         let mut diagnostics = DiagnosticSink::default();
         let mut scopes = ScopeStack::default();
         diagnostics.record(&scopes, "seeded before the check");
         let seeded = diagnostics.entries().to_vec();
-        let outcome = check_f_with(&form, &mut meter, &mut diagnostics, &mut scopes);
+        let outcome = check_f_with(&form, meter, &mut diagnostics, &mut scopes);
         assert!(outcome.is_ok(), "{outcome:?}");
         let entries = diagnostics.entries();
         assert_eq!(entries.len(), 2, "the seeded entry plus the check's own");
@@ -3446,11 +3390,11 @@ pub(crate) mod checking_tests {
     #[test]
     fn a_mutated_scope_stack_is_reflected_in_the_check_outcome() {
         let good = declaration("f", Expression::boolean(true));
-        let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+        let meter = leaked_exec();
         let mut diagnostics = DiagnosticSink::default();
         let mut scopes = ScopeStack::default();
         scopes.enter("caller-frame");
-        let outcome = check_f_with(&good, &mut meter, &mut diagnostics, &mut scopes);
+        let outcome = check_f_with(&good, meter, &mut diagnostics, &mut scopes);
         assert!(outcome.is_ok(), "{outcome:?}");
         assert_eq!(
             diagnostics.entries()[0].scope,
@@ -3465,7 +3409,7 @@ pub(crate) mod checking_tests {
 
         // A refusal (`Integer` body, `Boolean` result) restores it too.
         let bad = declaration("f", Expression::integer(1_i64));
-        let refused = check_f_with(&bad, &mut meter, &mut diagnostics, &mut scopes);
+        let refused = check_f_with(&bad, meter, &mut diagnostics, &mut scopes);
         assert!(
             matches!(refused, Err(StageFailure::Refused(_))),
             "{refused:?}"
@@ -3477,7 +3421,7 @@ pub(crate) mod checking_tests {
         // scope name comes from the check, and the base is `<root>`.
         let mut bare = ScopeStack::default();
         let mut sink = DiagnosticSink::default();
-        let again = check_f_with(&good, &mut meter, &mut sink, &mut bare);
+        let again = check_f_with(&good, meter, &mut sink, &mut bare);
         assert!(again.is_ok());
         assert_eq!(bare.path(), "<root>");
         assert_eq!(
@@ -3738,11 +3682,8 @@ pub(crate) mod checking_tests {
     /// configured one below the real, measured metric refuses with `Limit`
     /// naming that exact kind; the same limit at the metric itself admits --
     /// the limit varies by exactly one, so the limit (not the fixture) is
-    /// shown to be the proximate cause. `work_budget` is a real producer and
-    /// consumer too, but through the shared kernel meter's own `work_units`
-    /// charge (PR #302 review finding 3), not a `FamilyContractStageLimits` field -- see
-    /// `work_budget_kind_refuses_from_a_denied_meter_charge`. The node count
-    /// has no stage-entry check: `Typer` charges it at the node
+    /// shown to be the proximate cause. The node count has no stage-entry
+    /// check: `Typer` charges it at the node
     /// (`real_checker_node_limit_is_the_proximate_cause`).
     #[trace("TC-160", "FR-062-AC-5")]
     #[trace("TC-432", "FR-062-AC-12")]
@@ -3769,13 +3710,13 @@ pub(crate) mod checking_tests {
             node_count: u64::MAX,
         };
         let check_kind = |limits: FamilyContractStageLimits, expected: LimitExceeded| {
-            let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+            let meter = leaked_exec();
             let mut diagnostics = DiagnosticSink::default();
             let mut scopes = ScopeStack::default();
             let mut cx = CheckContext::new(
                 &declarations,
                 limits,
-                &mut meter,
+                meter,
                 &mut diagnostics,
                 &mut scopes,
             );
@@ -3787,13 +3728,13 @@ pub(crate) mod checking_tests {
             }
         };
         let admits = |limits: FamilyContractStageLimits| {
-            let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+            let meter = leaked_exec();
             let mut diagnostics = DiagnosticSink::default();
             let mut scopes = ScopeStack::default();
             let mut cx = CheckContext::new(
                 &declarations,
                 limits,
-                &mut meter,
+                meter,
                 &mut diagnostics,
                 &mut scopes,
             );
@@ -3829,7 +3770,7 @@ pub(crate) mod checking_tests {
         );
         let measured = measure_resolved(&empty_scope(), &larger);
         assert!(measured.input_bytes > 1);
-        let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+        let meter = leaked_exec();
         let mut diagnostics = DiagnosticSink::default();
         let mut scopes = ScopeStack::default();
         let mut cx = CheckContext::new(
@@ -3838,7 +3779,7 @@ pub(crate) mod checking_tests {
                 input_bytes: 0,
                 ..base
             },
-            &mut meter,
+            meter,
             &mut diagnostics,
             &mut scopes,
         );
@@ -3851,90 +3792,11 @@ pub(crate) mod checking_tests {
         assert_eq!(bytes.actual(), u128::from(measured.input_bytes));
     }
 
-    /// PR #302 review finding 3: `WorkBudget` is a `Limit` outcome from a
-    /// denied `cx.meter` charge, cumulative across every declaration
-    /// checked against one meter. A budget one below one declaration's
-    /// charge `w`, and a budget of 0, each refuse with actual counter `w`;
-    /// a budget of exactly `w` admits the first check and refuses the
-    /// second with actual counter `2w`.
-    #[trace("TC-432", "FR-062-AC-12")]
-    #[test]
-    fn work_budget_kind_refuses_from_a_denied_meter_charge() {
-        let scope = empty_scope();
-        let location = root_location();
-        let own_signature = declaration_signature("f");
-        let signatures = Signatures::default();
-        let declarations = declarations_for(
-            &scope,
-            &signatures,
-            &own_signature,
-            &[],
-            CheckingLimits::default(),
-            &location,
-        );
-        let form = declaration("f", Expression::boolean(true));
-        let charge = measure_resolved(&empty_scope(), &form).work_budget;
-        assert!(charge > 0);
-        let limits = FamilyContractStageLimits {
-            input_bytes: u64::MAX,
-            node_count: u64::MAX,
-        };
-        // The stage limit `check` reached against `meter`, or `None` when
-        // it admitted the declaration.
-        let limit_of = |meter: &mut Meter| {
-            let mut diagnostics = DiagnosticSink::default();
-            let mut scopes = ScopeStack::default();
-            let mut cx =
-                CheckContext::new(&declarations, limits, meter, &mut diagnostics, &mut scopes);
-            match ValueFunctionFamily::check(&form, &mut cx) {
-                Ok(_) => None,
-                Err(
-                    StageFailure::Limit(exceeded) | StageFailure::LimitWithPayload(exceeded, ()),
-                ) => Some(exceeded),
-                Err(StageFailure::Refused(refusal)) => panic!("unexpected refusal {refusal:?}"),
-                Err(StageFailure::RefusedWithPayload(refusal, ())) => {
-                    panic!("unexpected refusal {refusal:?}")
-                }
-                Err(StageFailure::Cancelled(cause)) => panic!("unexpected cancellation {cause:?}"),
-                Err(StageFailure::Fault(fault)) => panic!("unexpected fault {fault:?}"),
-            }
-        };
-        let budget = |work_units| {
-            Meter::new(filament_exact::ScalarLimits {
-                work_units,
-                ..SCALAR_LIMITS_UNLIMITED
-            })
-        };
-        let work_limit = |bound: u64, actual: u128| {
-            Some(LimitExceeded::new(Setting::S3WorkUnits, bound, actual))
-        };
-
-        assert_eq!(
-            limit_of(&mut budget(charge - 1)),
-            work_limit(charge - 1, u128::from(charge))
-        );
-        // A budget of 0, below the charge: the counter is the charge, not
-        // the budget plus one.
-        let empty = limit_of(&mut budget(0)).expect("a zero budget refuses");
-        assert_eq!(empty.kind(), LimitKind::WorkBudget);
-        assert_eq!(empty.actual(), u128::from(charge));
-
-        let mut meter = budget(charge);
-        assert_eq!(limit_of(&mut meter), None);
-        assert_eq!(
-            limit_of(&mut meter),
-            work_limit(charge, 2 * u128::from(charge))
-        );
-    }
-
     /// FR-062-AC-5 third clause, `check` half (TC-160 step 6): across one
     /// fixture set, `check` returns a checked node, a typed refusal or a
     /// `Limit` outcome, and never `Incomplete`. The fixture set has one
     /// admitted declaration, one refused declaration and one declaration
-    /// that reaches each of the four stage-entry limits; the last, a
-    /// work-budget denial, is the meter state that makes `evaluate` return
-    /// `Incomplete`, so `check` is shown to answer the same exhausted meter
-    /// with a `Limit`. `classify` matches `CheckOutcome` and `StageFailure`
+    /// that reaches the input-byte stage-entry limit. `classify` matches `CheckOutcome` and `StageFailure`
     /// with no wildcard arm: a variant added to either, such as an
     /// `Incomplete`, stops this test compiling until `classify` says what
     /// `check` does with it, and the exact expected classification per
@@ -3982,17 +3844,14 @@ pub(crate) mod checking_tests {
             input_bytes: u64::MAX,
             node_count: u64::MAX,
         };
-        let seen = |form: &FunctionDeclaration, stage: FamilyContractStageLimits, work_units: u64| {
-            let mut meter = Meter::new(filament_exact::ScalarLimits {
-                work_units,
-                ..SCALAR_LIMITS_UNLIMITED
-            });
+        let seen = |form: &FunctionDeclaration, stage: FamilyContractStageLimits| {
+            let meter = leaked_exec();
             let mut diagnostics = DiagnosticSink::default();
             let mut scopes = ScopeStack::default();
             let mut cx = CheckContext::new(
                 &declarations,
                 stage,
-                &mut meter,
+                meter,
                 &mut diagnostics,
                 &mut scopes,
             );
@@ -4000,9 +3859,8 @@ pub(crate) mod checking_tests {
         };
         let good = declaration("f", Expression::boolean(true));
         let ill_typed = declaration("f", Expression::integer(1_i64));
-        let unlimited = SCALAR_LIMITS_UNLIMITED.work_units;
-        assert_eq!(seen(&good, roomy, unlimited), Seen::Checked);
-        assert_eq!(seen(&ill_typed, roomy, unlimited), Seen::Refused);
+        assert_eq!(seen(&good, roomy), Seen::Checked);
+        assert_eq!(seen(&ill_typed, roomy), Seen::Refused);
         assert_eq!(
             seen(
                 &good,
@@ -4010,11 +3868,9 @@ pub(crate) mod checking_tests {
                     input_bytes: 0,
                     ..roomy
                 },
-                unlimited
             ),
             Seen::Limit(LimitKind::InputBytes)
         );
-        assert_eq!(seen(&good, roomy, 0), Seen::Limit(LimitKind::WorkBudget));
     }
 
     /// FR-062-AC-7: a body of N = 4 expression nodes nested 4 deep
@@ -4040,13 +3896,13 @@ pub(crate) mod checking_tests {
         let signatures = Signatures::default();
         let declarations =
             declarations_for(&scope, &signatures, &own_signature, &[], tight, &location);
-        let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+        let meter = leaked_exec();
         let mut diagnostics = DiagnosticSink::default();
         let mut scopes = ScopeStack::default();
         let mut cx = CheckContext::new(
             &declarations,
             limits(),
-            &mut meter,
+            meter,
             &mut diagnostics,
             &mut scopes,
         );
@@ -4068,7 +3924,7 @@ pub(crate) mod checking_tests {
         let mut cx = CheckContext::new(
             &declarations,
             limits(),
-            &mut meter,
+            meter,
             &mut diagnostics,
             &mut scopes,
         );
@@ -4098,6 +3954,7 @@ pub(crate) mod checking_tests {
                 CheckMode::Linked,
                 CheckingLimits::default(),
                 &crate::check::test_support::ZeroRewardEvaluator,
+                &crate::check::TestRoute::new().exec(),
             )
             .expect("the fixture checks")
             .function_identity(name)
@@ -4222,6 +4079,7 @@ pub(crate) mod checking_tests {
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
+            &crate::check::TestRoute::new().exec(),
         )
         .expect_err("repeated names are refused");
         let at = |index: usize| {
@@ -4284,7 +4142,6 @@ mod locus_tests {
     use crate::family::{
         CheckContext, DiagnosticSink, FamilyContract, FamilyContractStageLimits, ScopeStack,
     };
-    use filament_exact::{Meter, ScalarLimits};
     use filament_semantic_value::catalog::{CatalogCode, CatalogCoded};
     use filament_semantic_value::location::ExpressionOwner as CheckOrigin;
     use fsl_forms::build_unit;
@@ -4320,6 +4177,7 @@ mod locus_tests {
             forms,
             Vec::new(),
             Vec::new(),
+            &crate::check::TestRoute::new().exec(),
         )
         .expect("the unit assembles")
     }
@@ -4343,12 +4201,12 @@ mod locus_tests {
     }
 
     /// The outcome of checking function 0 of `unit` under `checking`,
-    /// `stage` and `meter`, located through `unit`'s regions.
+    /// `stage` and the route `exec`, located through `unit`'s regions.
     fn check_unit(
         unit: &PackageDeclarations,
         checking: CheckingLimits,
         stage: FamilyContractStageLimits,
-        meter: &mut Meter,
+        exec: &Exec<'_>,
     ) -> crate::family::CheckOutcome<CheckedDeclaration, SemanticCheckRefusal> {
         let scope = empty_scope();
         let signatures = Signatures::default();
@@ -4368,7 +4226,7 @@ mod locus_tests {
         };
         let mut diagnostics = DiagnosticSink::default();
         let mut scopes = ScopeStack::default();
-        let mut cx = CheckContext::new(&declarations, stage, meter, &mut diagnostics, &mut scopes);
+        let mut cx = CheckContext::new(&declarations, stage, exec, &mut diagnostics, &mut scopes);
         ValueFunctionFamily::check(&unit.functions[0], &mut cx)
     }
 
@@ -4381,8 +4239,8 @@ mod locus_tests {
         }
     }
 
-    fn unlimited() -> Meter {
-        Meter::new(SCALAR_LIMITS_UNLIMITED)
+    fn unlimited() -> &'static Exec<'static> {
+        leaked_exec()
     }
 
     /// FR-096-AC-11: `Typer`'s node stop on `not not not true` (four
@@ -4396,7 +4254,7 @@ mod locus_tests {
     fn the_typer_node_stop_is_located_at_the_node_whose_entry_failed() {
         let unit = unit();
         let tight = CheckingLimits::new(3);
-        let exceeded = limit(check_unit(&unit, tight, limits(), &mut unlimited()));
+        let exceeded = limit(check_unit(&unit, tight, limits(), unlimited()));
         assert_eq!(exceeded.kind(), LimitKind::NodeCount);
         assert_eq!(exceeded.configured_bound(), 3);
         assert_eq!(exceeded.actual(), 4);
@@ -4407,7 +4265,7 @@ mod locus_tests {
         );
 
         let wide = CheckingLimits::new(4);
-        assert!(check_unit(&unit, wide, limits(), &mut unlimited()).is_ok());
+        assert!(check_unit(&unit, wide, limits(), unlimited()).is_ok());
 
         let scope = empty_scope();
         let signatures = Signatures::default();
@@ -4415,13 +4273,13 @@ mod locus_tests {
         let location = body_location();
         let synthesized =
             declarations_for(&scope, &signatures, &own_signature, &[], tight, &location);
-        let mut meter = unlimited();
+        let meter = unlimited();
         let mut diagnostics = DiagnosticSink::default();
         let mut scopes = ScopeStack::default();
         let mut cx = CheckContext::new(
             &synthesized,
             limits(),
-            &mut meter,
+            meter,
             &mut diagnostics,
             &mut scopes,
         );
@@ -4457,6 +4315,7 @@ mod locus_tests {
             forms,
             Vec::new(),
             Vec::new(),
+            &crate::check::TestRoute::new().exec(),
         )
         .expect("the unit assembles");
         (unit, text)
@@ -4482,59 +4341,22 @@ mod locus_tests {
             .check(
                 CheckMode::Linked,
                 CheckingLimits::new(5_000),
-                &crate::check::test_support::ZeroRewardEvaluator
+                &crate::check::test_support::ZeroRewardEvaluator,
+                &crate::check::TestRoute::new().exec(),
             )
             .is_ok());
     }
 
-    /// TC-727 step 3: the same sum, through package checking, under a work
-    /// budget one below the declaration's measured work `w` stops on the work
-    /// budget, bound `w - 1`, count `w`, at the declaration's span (the
-    /// charge is made once per declaration, not per node). At `w` the
-    /// declaration's own charge is admitted: the stop is a later lowering
-    /// charge, located at a node.
-    #[trace("TC-727", "FR-258-AC-4")]
-    #[test]
-    fn a_1000_term_sum_stops_on_a_work_budget_one_below_its_work() {
-        let (unit, text) = sum_unit();
-        let work = measure_resolved(&empty_scope(), &unit.functions[0]).work_budget;
-        let checking = |work_units| CheckingLimits::new(5_000).with_work_budget(work_units);
-        let (exceeded, region) = package_limit(unit, checking(work - 1));
-        assert_eq!(exceeded.kind, CheckingLimitKind::WorkBudget);
-        assert_eq!(
-            (exceeded.limit, exceeded.actual),
-            (work - 1, u128::from(work))
-        );
-        let region = region.expect("the stop is located at the declaration");
-        let start = usize::try_from(region.start()).unwrap();
-        let end = usize::try_from(region.end()).unwrap();
-        assert!(
-            text[start..end].starts_with("function f using v()"),
-            "the declaration's span, not a node's"
-        );
-
-        let (unit, _) = sum_unit();
-        let (admitted, _) = package_limit(unit, checking(work));
-        assert_eq!(admitted.kind, CheckingLimitKind::WorkBudget);
-        assert_eq!(admitted.limit, work);
-        assert!(admitted.actual > u128::from(work), "a lowering charge");
-        assert_eq!(admitted.region, None, "a lowering stop names no region");
-    }
-
-    /// TC-727 step 1: `CheckingLimits::default()` holds 100,000 nodes,
-    /// 16,777,216 preimage bytes and 16,777,216 work units, and a node
-    /// limit of 0, 1 or `u64::MAX` builds.
+    /// TC-727 step 1: `CheckingLimits::default()` holds 100,000 nodes and
+    /// 16,777,216 preimage bytes, and a node limit of 0, 1 or `u64::MAX`
+    /// builds.
     #[trace("TC-727", "FR-258-AC-3")]
     #[test]
     fn the_checking_defaults_hold_no_depth() {
         let defaults = CheckingLimits::default();
         assert_eq!(
-            (
-                defaults.nodes(),
-                defaults.input_bytes(),
-                defaults.work_budget()
-            ),
-            (100_000, 16_777_216, 16_777_216)
+            (defaults.nodes(), defaults.input_bytes()),
+            (100_000, 16_777_216)
         );
         for nodes in [0, 1, u64::MAX] {
             assert_eq!(CheckingLimits::new(nodes).nodes(), nodes);
@@ -4559,7 +4381,7 @@ mod locus_tests {
             &unit,
             CheckingLimits::default(),
             stage,
-            &mut unlimited(),
+            unlimited(),
         ));
         assert_eq!(exceeded.kind(), LimitKind::InputBytes);
         assert_eq!(exceeded.configured_bound(), bound);
@@ -4586,13 +4408,13 @@ mod locus_tests {
             input_bytes: 0,
             ..limits()
         };
-        let mut meter = unlimited();
+        let meter = unlimited();
         let mut diagnostics = DiagnosticSink::default();
         let mut scopes = ScopeStack::default();
         let mut cx = CheckContext::new(
             &synthesized,
             stage,
-            &mut meter,
+            meter,
             &mut diagnostics,
             &mut scopes,
         );
@@ -4613,6 +4435,7 @@ mod locus_tests {
                 CheckMode::Linked,
                 limits,
                 &crate::check::test_support::ZeroRewardEvaluator,
+                &crate::check::TestRoute::new().exec(),
             )
             .expect_err("the limit stops package checking");
         let [refusal] = refusals.as_slice() else {
@@ -4655,17 +4478,10 @@ mod locus_tests {
         assert_eq!(input.kind, CheckingLimitKind::InputBytes);
         assert_eq!(unit_text(region), declaration);
 
-        let charge = measure_resolved(&empty_scope(), &unit().functions[0]).work_budget;
-        let (work, region) = package_limit(
-            unit(),
-            CheckingLimits::default().with_work_budget(charge - 1),
-        );
-        assert_eq!(work.kind, CheckingLimitKind::WorkBudget);
-        assert_eq!(unit_text(region), declaration);
     }
 
-    /// The optional type form of `size<N>` is included in both the declaration
-    /// input-byte limit and its work budget before the declaration is typed.
+    /// The optional type form of `size<N>` is included in the declaration
+    /// input-byte limit before the declaration is typed.
     #[trace("TC-427", "FR-096-AC-4", "FR-096-AC-5")]
     #[test]
     fn typed_size_type_argument_counts_toward_declaration_limits() {
@@ -4682,7 +4498,7 @@ mod locus_tests {
         let untyped_metrics = measure_resolved(&empty_scope(), &untyped.functions[0]);
         let typed_metrics = measure_resolved(&empty_scope(), &typed.functions[0]);
         assert!(typed_metrics.input_bytes > untyped_metrics.input_bytes);
-        assert!(typed_metrics.work_budget > untyped_metrics.work_budget);
+
 
         let (input, input_region) = package_limit(
             unit_from_text(&typed_text),
@@ -4692,13 +4508,6 @@ mod locus_tests {
         assert_eq!(input.actual, u128::from(typed_metrics.input_bytes));
         assert!(input_region.is_some(), "the refusal is at the declaration");
 
-        let (work, work_region) = package_limit(
-            unit_from_text(&typed_text),
-            CheckingLimits::default().with_work_budget(untyped_metrics.work_budget),
-        );
-        assert_eq!(work.kind, CheckingLimitKind::WorkBudget);
-        assert_eq!(work.actual, u128::from(typed_metrics.work_budget));
-        assert!(work_region.is_some(), "the refusal is at the declaration");
     }
 
     /// FR-096 through package checking: a function with no form spans (one
@@ -4719,42 +4528,10 @@ mod locus_tests {
         assert_eq!(region, None);
     }
 
-    /// FR-096-AC-5: a declaration whose work charge a budget `W` denies
-    /// stops with kind work budget, bound `W`, the spend the denied charge
-    /// would have reached, and the declaration's span.
-    #[trace("TC-427", "FR-096-AC-5")]
-    #[test]
-    fn a_denied_work_charge_is_located_at_the_declaration() {
-        let unit = unit();
-        let charge = measure_resolved(&empty_scope(), &unit.functions[0]).work_budget;
-        let bound = charge - 1;
-        let mut meter = Meter::new(ScalarLimits {
-            work_units: bound,
-            ..SCALAR_LIMITS_UNLIMITED
-        });
-        let exceeded = limit(check_unit(
-            &unit,
-            CheckingLimits::default(),
-            limits(),
-            &mut meter,
-        ));
-        assert_eq!(exceeded.kind(), LimitKind::WorkBudget);
-        assert_eq!(exceeded.configured_bound(), bound);
-        assert_eq!(exceeded.actual(), u128::from(charge));
-        let region: &SourceRegion = match exceeded.locus() {
-            Some(Locus::Region(region)) => region,
-            other => panic!("expected a region, got {other:?}"),
-        };
-        assert_eq!(unit.regions().declaration_region(0).as_ref(), Some(region));
-        assert_eq!(
-            text(exceeded.locus(), &unit),
-            "function f using v(): Boolean pure { not not not true }"
-        );
-    }
-    fn measured(value_type: &ValueType) -> (u64, u64) {
+    fn measured(value_type: &ValueType) -> u64 {
         let mut meter = DeclarationMeter::new();
         encode_value_type(&mut meter, value_type);
-        (meter.writes, meter.input_bytes)
+        meter.input_bytes
     }
 
     fn metre() -> filament_exact::UnitId {
@@ -4835,8 +4612,7 @@ mod locus_tests {
             rational((-3, 7), (1, 1200)),
         ] {
             let wider = measured(&wider);
-            assert_eq!(wider.0, base.0, "the same fields are written");
-            assert!(wider.1 > base.1, "{wider:?} against {base:?}");
+            assert!(wider > base, "{wider:?} against {base:?}");
         }
         // Four bounds are written where an integer carrier writes two.
         let integer = measured(&ValueType::CarriedQuantity(std::sync::Arc::new(
@@ -4849,7 +4625,7 @@ mod locus_tests {
             ),
         )));
         assert_ne!(base, integer);
-        assert!(base.0 > integer.0, "{base:?} against {integer:?}");
+        assert!(base > integer, "{base:?} against {integer:?}");
     }
 
     /// A bounded quantity is its own type, not a `Quantity` (filament-exact
@@ -4858,19 +4634,18 @@ mod locus_tests {
     /// this type.
     #[test]
     fn a_bounded_quantity_is_encoded_with_its_own_tag_and_bound_presence() {
-        let (quantity_writes, quantity_bytes) = measured(&ValueType::Quantity(metre()));
-        let (open_writes, open_bytes) = measured(&bounded(None, None));
+        let quantity_bytes = measured(&ValueType::Quantity(metre()));
+        let open_bytes = measured(&bounded(None, None));
         // "quantity" -> "bounded-quantity" (+8 bytes), plus two "unbounded".
-        assert_eq!(open_writes, quantity_writes + 2);
         assert_eq!(open_bytes, quantity_bytes + 8 + 2 * (8 + 9));
         let five = filament_exact::Quantity::new(
             filament_exact::Rational::from_integer(filament_exact::Integer::from(5_i64)),
             metre(),
         );
-        let (min_writes, min_bytes) = measured(&bounded(Some(five.clone()), None));
+        let min_bytes = measured(&bounded(Some(five.clone()), None));
         let magnitude = five.magnitude().to_string().len() as u64;
         // "unbounded" is replaced by "bounded" and the magnitude text.
-        assert_eq!(min_writes, open_writes + 1);
+
         assert_eq!(min_bytes, open_bytes - (8 + 9) + (8 + 7) + (8 + magnitude));
     }
 
@@ -4888,12 +4663,12 @@ mod locus_tests {
         let map = |bound| keyed(ValueType::Boolean, bound);
         // "map" (3), the key "boolean" (7), the value "boolean" (7) and
         // "unbounded" (9), each behind a length.
-        assert_eq!(measured(&map(None)), (4, 4 * 8 + 3 + 7 + 7 + 9));
+        assert_eq!(measured(&map(None)), 4 * 8 + 3 + 7 + 7 + 9);
         // "bounded" (7) and two `u64` bounds replace "unbounded".
         let bound = filament_exact::CardinalityBound::new(1, 4).expect("a bound");
         assert_eq!(
             measured(&map(Some(bound))),
-            (6, 4 * 8 + 3 + 7 + 7 + 7 + 2 * 8)
+            4 * 8 + 3 + 7 + 7 + 7 + 2 * 8
         );
         // Two maps differing only by key type measure differently.
         assert_ne!(

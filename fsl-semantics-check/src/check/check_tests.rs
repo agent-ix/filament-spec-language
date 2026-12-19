@@ -18,6 +18,7 @@ mod tests {
                 CheckMode::Linked,
                 CheckingLimits::default(),
                 &crate::check::test_support::ZeroRewardEvaluator,
+                &crate::check::TestRoute::new().exec(),
             )
             .unwrap();
         let leaf = NodeKey::new(
@@ -184,6 +185,7 @@ mod tests {
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
+            &crate::check::TestRoute::new().exec(),
         )
         .expect("the actual checked graph");
         let refusals = ["first", "second"].map(|name| SemanticCheckRefusal {
@@ -292,6 +294,7 @@ mod tests {
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
+            &crate::check::TestRoute::new().exec(),
         )
         .expect("one record declaration checks cleanly");
 
@@ -355,6 +358,7 @@ mod tests {
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
+            &crate::check::TestRoute::new().exec(),
         )
         .expect("a package-qualified declared name checks cleanly");
 
@@ -462,6 +466,7 @@ mod tests {
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
+            &crate::check::TestRoute::new().exec(),
         )
         .expect("one enum declaration checks cleanly");
 
@@ -472,6 +477,7 @@ mod tests {
             CheckingLimits::default(),
             &mut checked_nodes,
             fsl_forms::ClauseKind::Body,
+            crate::check::family::fixtures::leaked_exec(),
         );
         let declared = ValueType::Enum(graph.scope.enums()[0].shape());
         assert!(typer
@@ -548,6 +554,7 @@ mod tests {
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
+            &crate::check::TestRoute::new().exec(),
         )
         .expect("two callers of one no-argument function check cleanly");
 
@@ -615,6 +622,7 @@ mod tests {
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
+            &crate::check::TestRoute::new().exec(),
         )
         .expect("renaming the callers changes no checking outcome");
         assert!(
@@ -680,6 +688,7 @@ mod tests {
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
+            &crate::check::TestRoute::new().exec(),
         )
         .expect("a caller of a one-parameter function checks");
         let mut nodes = 0;
@@ -713,6 +722,7 @@ mod tests {
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
+            &crate::check::TestRoute::new().exec(),
         )
         .expect_err("index 0 names no function");
         assert!(matches!(

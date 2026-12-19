@@ -44,9 +44,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use filament_checked::key::DeclarationKey;
-use filament_exact::{
-    Charge, ChargePoint, EffectiveId, Integer, Meter, NodeKey, Rational, ValueType,
-};
+use filament_exact::{EffectiveId, Integer, NodeKey, Rational, ValueType};
+use fsl_foundation::exec::Exec;
 use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
 use filament_semantic_value::temporal::StateClauseKind;
 use filament_walk::drop_children;
@@ -1404,7 +1403,7 @@ pub(crate) struct ClaimClockInput<'a> {
 #[implements("FR-254-AC-19")]
 pub(crate) fn claim_clock_parts(
     input: &ClaimClockInput<'_>,
-    meter: &mut Meter,
+    exec: &Exec<'_>,
 ) -> Result<Option<Vec<ClaimPartDraft>>, CheckCause> {
     let form = input.form;
     let Some(read) = first_clock_read_of_binder(
@@ -1478,7 +1477,7 @@ pub(crate) fn claim_clock_parts(
     let mut budget = PartBudget {
         limit: input.nodes,
         used: 0,
-        meter,
+        exec,
         locate: input.locate,
     };
     // A read the guard reading cannot place is a misused clock only where it
@@ -2427,12 +2426,12 @@ type Dnf = Vec<(Vec<(DataLiteral, bool)>, Vec<ClockConstraintDraft>)>;
 
 /// The parts of a guard's disjunctive forms, counted against the package's
 /// node limit: a guard whose disjunctive form grows past it is refused, as
-/// a body with that many nodes would be. It also charges each unfolding of a
-/// clock-reading declaration to the checker's work meter.
+/// a body with that many nodes would be. It also polls the route at each unfolding of a
+/// clock-reading declaration.
 struct PartBudget<'m> {
     limit: u64,
     used: u64,
-    meter: &'m mut Meter,
+    exec: &'m Exec<'m>,
     /// The source region of a span, for a refusal located at a call.
     locate: &'m dyn Fn(Span) -> Option<SourceRegion>,
 }
@@ -2457,19 +2456,15 @@ impl PartBudget<'_> {
         Ok(())
     }
 
-    /// Charge one unfolding of the clock-reading declaration called at
-    /// `call` to the work meter.
-    fn unfold(&mut self, call: Span) -> Result<(), CheckCause> {
-        self.meter
-            .charge(Charge::new(ChargePoint::DeclarationCheck).work(Integer::from(1_u64)))
-            .map_err(|incomplete| {
-                limit_exceeded(
-                    super::refusal::CheckingLimitKind::WorkBudget,
-                    incomplete.limit,
-                    u128::from(incomplete.consumed) + 1,
-                    (self.locate)(call),
-                )
-            })
+    /// One unfolding of a clock-reading declaration: a cancelled or expired
+    /// route stops it, and the unfolding counts as one part against the node
+    /// limit, so a recursive reading ends there.
+    fn unfold(&mut self) -> Result<(), CheckCause> {
+        self.exec
+            .bounds()
+            .poll()
+            .map_err(|_| super::check::cancelled_cause())?;
+        self.charge(1)
     }
 
     /// The refusal of a constant of `bits` bits past the rational-bit
@@ -4418,7 +4413,7 @@ fn urgency(
 pub(crate) fn prepare(
     inputs: &Inputs<'_>,
     state_clauses: &mut [StateClauseDeclaration],
-    meter: &mut Meter,
+    exec: &Exec<'_>,
 ) -> Result<TimedDrafts, SemanticCheckRefusal> {
     // FR-146 over the clock-reading declarations, which have no function
     // node for the value checker's measure check to reach (FR-091-AC-30).
@@ -4435,7 +4430,7 @@ pub(crate) fn prepare(
             }),
         });
     }
-    prepare_models(inputs, state_clauses, meter)
+    prepare_models(inputs, state_clauses, exec)
 }
 
 /// A timed predicate's spans are relative to the declaration's own unit.
@@ -4708,12 +4703,12 @@ fn note_parameter_ranges(
 fn prepare_models(
     inputs: &Inputs<'_>,
     state_clauses: &mut [StateClauseDeclaration],
-    meter: &mut Meter,
+    exec: &Exec<'_>,
 ) -> Result<TimedDrafts, SemanticCheckRefusal> {
     let mut budget = PartBudget {
         limit: inputs.nodes,
         used: 0,
-        meter,
+        exec,
         locate: inputs.locate,
     };
     // FR-230 "Clock-reading declarations": each body is checked once. A call

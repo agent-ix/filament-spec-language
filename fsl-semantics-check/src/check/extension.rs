@@ -13,6 +13,7 @@
 //! parameter's type uses. A type that names a node kind of the catalog is
 //! checked as that node kind's declaration reference.
 
+use fsl_foundation::exec::Exec;
 use filament_checked::node::{CheckedLiteral, NodeKind};
 use filament_exact::{FloatType, IeeeWidth, IntegerInterval, RoundingMode, Value, ValueType};
 use filament_semantic_value::checking::CheckingLimits;
@@ -211,7 +212,7 @@ pub(crate) struct ExtensionInput<'a> {
     pub(crate) signatures: &'a Signatures,
     pub(crate) held: &'a HeldExtensions,
     pub(crate) limits: CheckingLimits,
-    pub(crate) cancel: &'a filament_exact::Cancel,
+    pub(crate) exec: &'a Exec<'a>,
 }
 
 /// The forms of the unit by declared name: the form's index, node kind and
@@ -455,8 +456,8 @@ impl Builder<'_, '_, '_> {
             input.limits,
             nodes,
             ClauseKind::Body,
+            input.exec,
         )
-        .with_cancel(Some(input.cancel))
         .with_context(cx.reborrow(input.scope))
     }
 

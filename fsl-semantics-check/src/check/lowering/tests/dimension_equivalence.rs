@@ -42,12 +42,14 @@ fn check(text: &str) -> SourceCheckedGraph {
         unit,
         crate::model::intake::SelectedModels::default(),
         Vec::new(),
+        &crate::check::TestRoute::new().exec(),
     )
     .expect("the unit assembles")
     .check(
         CheckMode::Linked,
         CheckingLimits::default(),
         &crate::check::test_support::ZeroRewardEvaluator,
+        &crate::check::TestRoute::new().exec(),
     )
     .expect("the unit checks")
 }

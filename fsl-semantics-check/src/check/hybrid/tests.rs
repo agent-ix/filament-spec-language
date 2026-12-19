@@ -78,6 +78,7 @@ fn assemble(declarations: &str) -> (String, PackageDeclarations) {
         unit,
         crate::model::intake::SelectedModels::default(),
         Vec::new(),
+        &crate::check::TestRoute::new().exec(),
     )
     .unwrap_or_else(|refusal| panic!("{text}: the unit assembles: {refusal:?}"));
     (text, package)
@@ -92,6 +93,7 @@ fn check(declarations: &str) -> Result<SourceCheckedGraph, Refusals> {
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
+            &crate::check::TestRoute::new().exec(),
         )
         .map_err(|refusals| {
             refusals

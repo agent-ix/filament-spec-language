@@ -28,12 +28,14 @@ fn source(text: &str) -> SourceCheckedGraph {
         unit,
         crate::model::intake::SelectedModels::default(),
         Vec::new(),
+        &crate::check::TestRoute::new().exec(),
     )
     .expect("the source assembles")
     .check(
         CheckMode::Linked,
         CheckingLimits::default(),
         &crate::check::test_support::ZeroRewardEvaluator,
+        &crate::check::TestRoute::new().exec(),
     )
     .expect("the source checks")
 }
@@ -250,7 +252,8 @@ fn a_cloned_body_keeps_its_owning_graph_context_without_shared_mutation() {
     let scope = empty_scope();
     let owner = SourceOwner::new("different", "owner").expect("valid source owner");
     let mut occurrences = DeclarationOccurrences::default();
-    let mut meter = Meter::new(crate::check::family::SCALAR_LIMITS_UNLIMITED);
+    let route = crate::check::TestRoute::new();
+    let exec = route.exec();
     let mut lowering = Lowering::new_with_source_owners(
         &scope,
         &owner,
@@ -261,7 +264,7 @@ fn a_cloned_body_keeps_its_owning_graph_context_without_shared_mutation() {
         None,
         0,
         &mut occurrences,
-        &mut meter,
+        &exec,
         "different-package",
     );
     let changed = lowering
@@ -320,7 +323,8 @@ fn resolution_visits(functions: usize, pending: bool) -> usize {
     let scope = empty_scope();
     let owner = SourceOwner::new("node-keys", "unit").expect("valid source owner");
     let mut occurrences = DeclarationOccurrences::default();
-    let mut meter = Meter::new(crate::check::family::SCALAR_LIMITS_UNLIMITED);
+    let route = crate::check::TestRoute::new();
+    let exec = route.exec();
     let mut lowering = Lowering::new_with_source_owners(
         &scope,
         &owner,
@@ -331,7 +335,7 @@ fn resolution_visits(functions: usize, pending: bool) -> usize {
         None,
         0,
         &mut occurrences,
-        &mut meter,
+        &exec,
         "fixture",
     );
     let mut visits = 0;

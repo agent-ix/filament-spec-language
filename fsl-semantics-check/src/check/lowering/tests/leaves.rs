@@ -64,6 +64,7 @@ fn declared_point_identity_uses_its_path_not_its_caller_handle() {
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
+            &crate::check::TestRoute::new().exec(),
         )
         .expect("Point checks");
     let declared = checked
@@ -161,6 +162,7 @@ fn equality_leaves(records: Vec<CompositeDeclaration>, compared: &str) -> Vec<St
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
+            &crate::check::TestRoute::new().exec(),
         )
         .unwrap_or_else(|refusals| panic!("eq over {compared} checks: {refusals:?}"));
     let node = application(checked.semantic_graph(), "filament.op.structural.eq");
@@ -199,6 +201,7 @@ fn union_comparison_leaf_json(
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
+            &crate::check::TestRoute::new().exec(),
         )
         .unwrap_or_else(|refusals| panic!("union equality checks: {refusals:?}"));
     application(checked.semantic_graph(), operation)["body"]["operation"]["leaves"].clone()
@@ -247,6 +250,7 @@ fn collection_leaf_json(
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
+            &crate::check::TestRoute::new().exec(),
         )
         .unwrap_or_else(|refusals| panic!("collection expression checks: {refusals:?}"));
     application(checked.semantic_graph(), operation)["body"]["operation"]["leaves"].clone()
@@ -444,6 +448,7 @@ fn leaf_paths_follow_fr093_text_leaves() {
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
+            &crate::check::TestRoute::new().exec(),
         )
         .expect("contains over List checks");
     let contains = application(checked.semantic_graph(), "filament.op.collection.contains");
@@ -582,12 +587,14 @@ fn union_leaf_vectors_match_the_complete_ordered_contract() {
             unit,
             crate::model::intake::SelectedModels::default(),
             Vec::new(),
+            &crate::check::TestRoute::new().exec(),
         )
         .expect("the source assembles")
         .check(
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
+            &crate::check::TestRoute::new().exec(),
         )
         .expect("the source checks");
         application(checked.semantic_graph(), "filament.op.structural.eq")["body"]["operation"]
@@ -796,6 +803,7 @@ fn eq_over(
         CheckMode::Linked,
         limits,
         &crate::check::test_support::ZeroRewardEvaluator,
+        &crate::check::TestRoute::new().exec(),
     )
 }
 
@@ -807,9 +815,6 @@ fn node_limit(nodes: u64) -> CheckingLimits {
     CheckingLimits::new(nodes)
 }
 
-fn work_limit(work: u64) -> CheckingLimits {
-    CheckingLimits::default().with_work_budget(work)
-}
 
 /// The smallest node limit `checks` passes under.
 fn smallest_limit(checks: impl Fn(u64) -> bool) -> u64 {
@@ -866,159 +871,35 @@ fn a_leaf_walk_charges_the_node_limit() {
     }
 }
 
-/// Walk `union U { M(Text[0, 8; nfc]), Empty }` on its own work meter.
-fn walk_one_union_text_leaf(work: u64) -> (Result<(), SemanticCheckRefusal>, u64, usize) {
-    let types = TypeEnvironment::new(
+/// FR-093-AC-26 (TC-757): a cancelled route stops the Union text-leaf walk
+/// without returning a partial checked graph. The stop is the route's, read
+/// from its cancellation handle, and no verdict is reached.
+#[trace("FR-093-AC-26", "TC-757")]
+#[test]
+fn a_cancelled_route_stops_the_union_leaf_walk() {
+    let declarations = package(
         vec![union_declaration(
             "U",
             vec![("M", vec![text(8, TextProfile::Nfc)]), ("Empty", vec![])],
         )],
-        [],
-    )
-    .expect("the union is well formed");
-    let location = Location::root(filament_semantic_value::location::ExpressionOwner::Expression);
-    let mut meter = Meter::new(ScalarLimits {
-        work_units: work,
-        ..crate::check::family::SCALAR_LIMITS_UNLIMITED
-    });
-    let mut reach = HashMap::new();
-    let compared = ValueType::Composite(handle("U"));
-    let (result, leaves) = {
-        let mut walk = LeafWalk {
-            types: &types,
-            location: &location,
-            meter: &mut meter,
-            reach: &mut reach,
-            stack: Vec::new(),
-            prefixes: Vec::new(),
-            leaves: Vec::new(),
-            open: Vec::new(),
-            entered_at: HashMap::new(),
-            budget: 1,
-            limit: 1,
-        };
-        let result = walk.run(&compared);
-        (result, walk.leaves.len())
-    };
-    (result, meter.consumed(MeterLimitKind::WorkUnits), leaves)
-}
-
-#[trace("FR-093-AC-25", "TC-415")]
-#[test]
-fn an_union_leaf_walk_charges_its_composite_and_full_path_bytes() {
-    // One entered union, then the 8-byte `member:M` and 10-byte `position:0`.
-    let (admitted, consumed, leaves) = walk_one_union_text_leaf(19);
-    admitted.expect("19 units admit the composite and full leaf path");
-    assert_eq!(consumed, 19);
-    assert_eq!(leaves, 1, "the nullary member adds no leaf");
-
-    let (denied, consumed, leaves) = walk_one_union_text_leaf(18);
-    let refusal = denied.expect_err("the union composite and text leaf path each charge work");
-    assert_eq!(consumed, 1, "only the composite charge fits");
-    assert_eq!(leaves, 0, "the denied leaf is not appended");
-    assert_eq!(refusal.cause.code().as_str(), "stage_limit_exceeded");
-    assert_eq!(refusal.cause.cause(), Some("work-budget-exceeded"));
-    assert!(matches!(
-        refusal.cause.as_ref(),
-        CheckCause::ResourceExhausted(ref limit)
-            if limit.stage == CheckingStage::Typing
-                && limit.kind == CheckingLimitKind::WorkBudget
-                && limit.limit == 18
-                && limit.actual == 19
-    ));
-}
-
-/// FR-093-AC-26 (TC-757): cancellation and the one-below work limit stop the
-/// same Union text-leaf walk without returning a partial checked graph.
-#[trace("FR-093-AC-26", "TC-757")]
-#[test]
-fn a_cancelled_union_leaf_walk_stops_at_the_next_charge() {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::{Arc, OnceLock};
-
-    let declarations = || {
-        package(
-            vec![union_declaration(
-                "U",
-                vec![("M", vec![text(8, TextProfile::Nfc)]), ("Empty", vec![])],
-            )],
-            vec![equality("eq", ("a", "b"), named("U"))],
-        )
-    };
-
-    let limit_cancel = filament_exact::Cancel::new();
-    let limit_refusals = declarations()
-        .check_with_cancel(
-            CheckMode::Linked,
-            work_limit(51),
-            &crate::check::test_support::ZeroRewardEvaluator,
-            &limit_cancel,
-        )
-        .expect_err("one unit below the 52-unit Union leaf walk refuses");
-    assert_eq!(limit_cancel.tripped(), None);
-    assert_eq!(limit_refusals.len(), 1);
-    assert_eq!(
-        limit_refusals[0].cause.code().as_str(),
-        "stage_limit_exceeded"
+        vec![equality("eq", ("a", "b"), named("U"))],
     );
-    assert_eq!(
-        limit_refusals[0].cause.cause(),
-        Some("work-budget-exceeded")
-    );
-    assert!(matches!(
-        limit_refusals[0].cause.as_ref(),
-        CheckCause::ResourceExhausted(ref limit)
-            if limit.stage == CheckingStage::Typing
-                && limit.kind == CheckingLimitKind::WorkBudget
-                && limit.limit == 51
-                && limit.actual == 52
-    ));
-
-    let charges = Arc::new(AtomicUsize::new(0));
-    let cancel_slot = Arc::new(OnceLock::<filament_exact::Cancel>::new());
-    let observed_charges = Arc::clone(&charges);
-    let observed_cancel = Arc::clone(&cancel_slot);
-    let cancel = filament_exact::Cancel::observing(move || {
-        if observed_charges.fetch_add(1, Ordering::Relaxed) + 1 == 31 {
-            observed_cancel
-                .get()
-                .expect("the checking handle is installed")
-                .cancel(filament_exact::CancelCause::Requested);
-        }
-    });
-    cancel_slot
-        .set(cancel.clone())
-        .expect("the observing handle is installed once");
-    let cancelled_refusals = declarations()
-        .check_with_cancel(
+    let cancel = filament_exact::Cancel::new();
+    cancel.cancel(filament_exact::CancelCause::Requested);
+    let route = crate::check::TestRoute::with_cancel(cancel.clone());
+    let refusals = declarations
+        .check(
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
-            &cancel,
+            &route.exec(),
         )
-        .expect_err("cancellation denies the next Union leaf-walk charge");
-    assert_eq!(charges.load(Ordering::Relaxed), 31);
+        .expect_err("a cancelled route returns no checked graph");
     assert_eq!(
         cancel.tripped(),
         Some(filament_exact::CancelCause::Requested)
     );
-    assert_eq!(cancelled_refusals.len(), 1);
-    assert_eq!(
-        cancelled_refusals[0].cause.code().as_str(),
-        "stage_limit_exceeded"
-    );
-    assert_eq!(
-        cancelled_refusals[0].cause.cause(),
-        Some("work-budget-exceeded")
-    );
-    assert!(matches!(
-        cancelled_refusals[0].cause.as_ref(),
-        CheckCause::ResourceExhausted(ref limit)
-            if limit.stage == CheckingStage::Typing
-                && limit.kind == CheckingLimitKind::WorkBudget
-                && limit.limit == 51
-                && limit.actual == 52
-    ));
+    assert!(!refusals.is_empty());
 }
 
 /// `n` records `R0` .. `R{n-1}`, each with a `label` text field and an
@@ -1100,6 +981,7 @@ fn a_checked_result_records_its_effective_limits() {
                 None,
                 CheckMode::Linked,
                 limits,
+                &crate::check::TestRoute::new().exec(),
             )
             .expect("a Boolean name checks");
         assert_eq!(expression.effective_limits(), limits);
@@ -1107,78 +989,15 @@ fn a_checked_result_records_its_effective_limits() {
 }
 
 /// TC-423 step 3 (NFR-011-M-3, NFR-011-M-4): `CheckingLimits::new` sets the
-/// node ceiling and keeps the default input-byte and work ceilings.
+/// node ceiling and keeps the default input-byte ceiling.
 #[trace("NFR-011-M-3", "NFR-011-M-4", "TC-423")]
 #[test]
-fn new_keeps_the_default_byte_and_work_ceilings() {
+fn new_keeps_the_default_byte_ceiling() {
     let limits = CheckingLimits::new(7);
     assert_eq!(
-        (limits.nodes(), limits.input_bytes(), limits.work_budget()),
-        (7, 16_777_216, 16_777_216)
+        (limits.nodes(), limits.input_bytes()),
+        (7, 16_777_216)
     );
-}
-
-/// A `chain`-record chain of optional fields named `name` into a binary
-/// tree of `levels` levels of optional fields, whose last level holds a
-/// text field: `2^(levels - 1)` text leaves, each under a path of about
-/// `2 * (chain + levels)` segments.
-fn deep_wide(chain: usize, levels: usize, name: &str) -> Vec<CompositeDeclaration> {
-    let link = |to: String| ValueType::Composite(handle(&to));
-    let mut records: Vec<CompositeDeclaration> = (0..chain)
-        .map(|at| {
-            let next = if at + 1 < chain {
-                format!("C{}", at + 1)
-            } else {
-                "T0".to_owned()
-            };
-            record(&format!("C{at}"), vec![optional(name, link(next))])
-        })
-        .collect();
-    records.extend((0..levels).map(|level| {
-        let fields = if level + 1 < levels {
-            let next = format!("T{}", level + 1);
-            vec![
-                optional(&format!("{name}l"), link(next.clone())),
-                optional(&format!("{name}r"), link(next)),
-            ]
-        } else {
-            vec![required(name, text(8, TextProfile::Nfc))]
-        };
-        record(&format!("T{level}"), fields)
-    }));
-    records
-}
-
-/// TC-423 step 5 (NFR-011-M-4): a leaf list whose count fits the node
-/// ceiling but whose paths are long -- 65,536 text leaves under 256-byte
-/// field names, each path 35 segments -- refuses at the default ceilings
-/// on the work budget, which each leaf's materialized key bytes are
-/// charged to, and yields no node. (The chain is one record long: a
-/// 30-record chain overflows a debug test thread's 2 MiB stack in
-/// composite lowering, before any leaf walk; `fsl-bench`'s `deep-wide`
-/// probe runs the reviewer's 46-record chain in release.)
-#[trace("FR-093-AC-25", "NFR-011-M-4", "TC-423")]
-#[test]
-fn long_leaf_paths_refuse_on_the_default_work_budget() {
-    let name = format!("n{}", "x".repeat(255));
-    let refusals = eq_over(deep_wide(1, 17, &name), "C0", CheckingLimits::default())
-        .expect_err("the leaves' key bytes pass the default work budget");
-    assert!(
-        matches!(
-            *refusals[0].cause,
-            CheckCause::ResourceExhausted(ref exceeded)
-                if exceeded.stage == CheckingStage::Typing
-                    && exceeded.kind == CheckingLimitKind::WorkBudget
-                    && exceeded.limit == 16_777_216
-        ),
-        "{:?}",
-        refusals[0]
-    );
-    assert_eq!(refusals[0].cause.code().as_str(), "stage_limit_exceeded");
-    assert_eq!(refusals[0].cause.cause(), Some("work-budget-exceeded"));
-    // The same shape with one-letter names and a shorter tree fits.
-    eq_over(deep_wide(4, 5, "n"), "C0", CheckingLimits::default())
-        .expect("sixteen short leaves check");
 }
 
 /// TC-415 step 8 (FR-093-AC-11): `eq`, `has`, `eqa` and `eqo` check over
@@ -1197,6 +1016,7 @@ fn recursive_text_leaf_functions_check_and_key_in_either_order() {
                 CheckMode::Linked,
                 CheckingLimits::default(),
                 &crate::check::test_support::ZeroRewardEvaluator,
+                &crate::check::TestRoute::new().exec(),
             )
             .unwrap_or_else(|refusals| panic!("the recursive functions check: {refusals:?}"));
         keys.push(
@@ -1222,6 +1042,7 @@ fn an_in_group_type_is_its_member_in_every_declaration_order() {
                 CheckMode::Linked,
                 CheckingLimits::default(),
                 &crate::check::test_support::ZeroRewardEvaluator,
+                &crate::check::TestRoute::new().exec(),
             )
             .unwrap_or_else(|refusals| panic!("the functions check: {refusals:?}"));
         let graph = checked.semantic_graph();

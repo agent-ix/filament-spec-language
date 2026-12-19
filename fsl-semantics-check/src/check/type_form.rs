@@ -768,11 +768,13 @@ fn quantity_bound(
     let source = units
         .resolve(&source_quantity)
         .ok_or_else(|| malformed(&TypeForm::name(bound.unit.name.clone(), bound.unit.span)))?;
+    let probe = ProbeRoute::new();
     let converted = convert_quantity(
         source,
         target_unit,
         &QuantityTarget::Exact,
-        &mut filament_exact::Meter::new(super::family::SCALAR_LIMITS_UNLIMITED),
+        &probe.bounds,
+        &probe.storage,
     )
     .map_err(|_| TypeFormError {
         fault: TypeFormFault::Malformed,
@@ -803,9 +805,43 @@ pub(crate) fn is_clock_type_form(form: &TypeForm) -> bool {
         )
 }
 
+/// The bounds a type-form unit probe runs under. A probe converts or raises
+/// one unit of authored size, so its work is bounded by the unit's own size;
+/// resolution of a type name carries no route context to borrow, and no
+/// cancellation can reach it.
+struct ProbeRoute {
+    bounds: filament_exact::Bounds,
+    storage: filament_exact::StorageBudget,
+}
+
+impl ProbeRoute {
+    fn new() -> Self {
+        Self {
+            bounds: filament_exact::Bounds::new(
+                filament_exact::ValueLimits {
+                    integer_bits: 1 << 20,
+                    decimal_digits: 1 << 20,
+                    scale_expansion: 1 << 20,
+                    text_input_bytes: 1 << 16,
+                    text_scalars: 1 << 16,
+                    normalized_scalars: 1 << 16,
+                    unit_edges: 1 << 12,
+                    value_occurrences: 1 << 16,
+                },
+                filament_exact::Cancel::new(),
+            ),
+            storage: filament_exact::StorageBudget::new(
+                filament_exact::StorageClass::Builder,
+                1 << 24,
+            ),
+        }
+    }
+}
+
 /// Resolve each named factor, including factors raised to zero.
 #[implements("FR-091-AC-44")]
 pub(super) fn quantity_unit(
+
     names: &impl TypeNames,
     target: &TypeForm,
 ) -> Result<UnitId, TypeFormError> {
@@ -873,9 +909,12 @@ pub(super) fn quantity_unit(
             id,
         );
         let base = table.resolve(&probe).ok_or_else(|| malformed(target))?;
+        let probe = ProbeRoute::new();
         let (_, powered) = evaluate_quantity_unit(
             QuantityOperation::Power(base, &exponent),
-            &mut filament_exact::Meter::new(super::check::NO_CHARGE),
+            filament_semantic_value::semantic_node::IDENTITY_LIMITS,
+            &probe.bounds,
+            &probe.storage,
         )
         .map_err(|refusal| {
             fault(
@@ -885,7 +924,9 @@ pub(super) fn quantity_unit(
                     QuantityRefusal::Identity(cause) => TypeFormFault::UnitIdentity(cause),
                 },
             )
-        })?;
+        })?
+        .completed()
+        .ok_or_else(|| malformed(target))?;
         result = Some(match result {
             None => powered.unit().clone(),
             Some(previous) => result_unit(UnitOperation::Multiply, &previous, powered.unit())

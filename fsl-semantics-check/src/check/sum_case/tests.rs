@@ -72,6 +72,7 @@ fn unit(declarations: &str) -> Unit {
         unit,
         crate::model::intake::SelectedModels::default(),
         Vec::new(),
+        &crate::check::TestRoute::new().exec(),
     )
     .unwrap_or_else(|refusal| panic!("the unit assembles: {refusal:?}"));
     Unit { package }
@@ -137,7 +138,7 @@ impl Unit {
         let function = &package.functions[0];
         let signatures = Signatures::default();
         let mut nodes = 0;
-        let mut typer = Typer::new(scope, &signatures, limits, &mut nodes, clause);
+        let mut typer = Typer::new(scope, &signatures, limits, &mut nodes, clause, crate::check::family::fixtures::leaked_exec());
         let location = Self::body();
         let typed = bind_parameters(&mut typer, &parameters, &location)
             .and_then(|()| typer.check_as(&function.body, &result, &location));
@@ -446,6 +447,7 @@ fn nesting_is_bounded_only_by_the_node_ceiling() {
             CheckMode::Linked,
             CheckingLimits::default().with_nodes(needed - 1),
             &crate::check::test_support::ZeroRewardEvaluator,
+            &crate::check::TestRoute::new().exec(),
         )
         .expect_err("one node short");
     let [refusal] = refusals.as_slice() else {
@@ -621,6 +623,7 @@ fn type_measure(unit: &Unit) -> Result<CheckedBody, SemanticCheckRefusal> {
         CheckingLimits::default(),
         &mut nodes,
         ClauseKind::Body,
+        crate::check::family::fixtures::leaked_exec(),
     );
     let measure = function.measure.as_ref().expect("f has a measure");
     typer.check_as(measure, &ValueType::Integer, &Unit::body())

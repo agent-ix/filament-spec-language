@@ -491,7 +491,7 @@ fn check_predicate<'a>(
         checking_limits: declarations.checking_limits,
         location: &location,
         nodes_used,
-        cancel: declarations.cancel,
+        exec: declarations.exec,
         staged: declarations.staged,
         preconditions: &[],
     };

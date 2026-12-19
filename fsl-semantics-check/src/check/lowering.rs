@@ -45,12 +45,13 @@ use filament_semantic_value::node_table::{
 };
 
 use filament_exact::{
-    ArithmeticOperator, CardinalityBound, Charge, ChargePoint, CollectionKind, CollectionType,
-    DecimalType, EffectiveId, Identifier, Integer, MapType, Meter, NodeKey, OrderingOperator,
+    ArithmeticOperator, CardinalityBound, CollectionKind, CollectionType,
+    DecimalType, EffectiveId, Identifier, Integer, MapType, NodeKey, OrderingOperator,
     Origin as OccurrenceOrigin, Presence, TextProfile, Value, ValueType,
 };
 
-use super::check::{EnumBinding, Scope};
+use super::check::{cancelled_refusal, EnumBinding, Scope};
+use fsl_foundation::exec::Exec;
 use super::claims::BinderSite;
 use super::family::{DeclarationOccurrences, OccurrenceRole};
 use super::ir::DispatchProducerDecision;
@@ -1222,9 +1223,9 @@ pub(crate) struct Lowering<'a> {
     source_value_member_nodes: BTreeMap<(NodeKey, String), NodeKey>,
     retained_record_value_nodes: BTreeSet<NodeKey>,
     source_result_nodes: BTreeMap<(NodeKey, String), NodeKey>,
-    /// The checking stage's work meter (`CheckingLimits::work_budget`):
-    /// each node built and each group keyed charges it.
-    meter: &'a mut Meter,
+    /// The route the lowering runs under: each node built and each group
+    /// keyed polls its cancellation handle.
+    exec: &'a Exec<'a>,
     /// The check stage's node limit (`CheckingLimits::nodes`), and the
     /// units typing left of it: each text, float or recursion leaf costs one
     /// (FR-093 "Text leaves" and FR-397 structural IEEE equality).
@@ -1422,32 +1423,16 @@ fn union_fault(location: &Location, invariant: &'static str) -> SemanticCheckRef
     )
 }
 
-/// Charge `work` units to `meter` at `declaration.check`.
-fn charge_work(meter: &mut Meter, work: u64) -> Result<(), NodeKeyRefusal> {
-    meter
-        .charge(Charge::new(ChargePoint::DeclarationCheck).work(Integer::from(work)))
-        .map_err(|incomplete| NodeKeyRefusal::WorkBudget {
-            limit: incomplete.limit,
-            // The meter's own report: the denied charge carries work units
-            // only, so the refused charge would have taken the cumulative
-            // spend to what was consumed plus this one charge (`work`),
-            // matching `ValueFunctionFamily::check`'s own `WorkBudget` charge.
-            actual: u128::from(incomplete.consumed) + u128::from(work),
-        })
+/// Poll the route's cancellation handle while keying.
+fn poll_route(exec: &Exec<'_>) -> Result<(), NodeKeyRefusal> {
+    exec.bounds()
+        .poll()
+        .map_err(|_| NodeKeyRefusal::Cancelled)
 }
 
 fn preimage_refusal(location: &Location, refusal: NodeKeyRefusal) -> SemanticCheckRefusal {
     match refusal {
-        NodeKeyRefusal::WorkBudget { limit, actual } => refuse(
-            location,
-            CheckCause::ResourceExhausted(Box::new(StageLimitCause {
-                stage: CheckingStage::Typing,
-                kind: CheckingLimitKind::WorkBudget,
-                limit,
-                actual,
-                region: None,
-            })),
-        ),
+        NodeKeyRefusal::Cancelled => cancelled_refusal(location),
         NodeKeyRefusal::InvalidGroup => fault(location, KeyFault::InvalidGroup),
         NodeKeyRefusal::Identity(identity) => refuse(location, CheckCause::Identity(identity)),
         refusal => refuse(location, CheckCause::NodePreimage(refusal)),
@@ -1909,9 +1894,9 @@ struct LeafWalk<'w> {
     types: &'w TypeEnvironment,
     /// Where the walked type is compared: every refusal names it.
     location: &'w Location,
-    /// The checking work meter: each composite the walk enters charges one
-    /// unit, and each leaf charges its materialized key bytes.
-    meter: &'w mut Meter,
+    /// The route the walk runs under: each composite entered and each leaf
+    /// appended polls its cancellation handle.
+    exec: &'w Exec<'w>,
     /// Whether a text or float profile leaf is reachable from each composite asked so far.
     reach: &'w mut HashMap<NodeKey, bool>,
     /// The path from the compared type.
@@ -2122,7 +2107,7 @@ impl<'w> LeafWalk<'w> {
                         KeyFault::UnknownComposite(declaration.clone()),
                     ));
                 };
-                charge_work(self.meter, 1)
+                poll_route(self.exec)
                     .map_err(|refusal| preimage_refusal(location, refusal))?;
                 let open = self.open.len();
                 self.open.push(declaration.clone());
@@ -2296,7 +2281,7 @@ impl<'w> LeafWalk<'w> {
     }
 
     /// Append `leaf` at the current path, charging one unit of the node
-    /// limit and then the leaf's materialized key bytes to the work meter.
+    /// limit and then polling the route.
     fn append(&mut self, leaf: Leaf, location: &Location) -> Result<(), SemanticCheckRefusal> {
         self.budget = self.budget.checked_sub(1).ok_or_else(|| {
             refuse(
@@ -2323,7 +2308,7 @@ impl<'w> LeafWalk<'w> {
         let bytes = path
             .map_or(0, |node| self.prefixes[node].key_bytes)
             .saturating_add(tail);
-        charge_work(self.meter, bytes).map_err(|refusal| preimage_refusal(location, refusal))?;
+        poll_route(self.exec).map_err(|refusal| preimage_refusal(location, refusal))?;
         self.leaves.push((path, leaf));
         Ok(())
     }
@@ -2372,7 +2357,7 @@ impl<'a> Lowering<'a> {
         protocol_profile: Option<&'a DefinitionReference>,
         function_count: usize,
         occurrences: &'a mut DeclarationOccurrences<Location>,
-        meter: &'a mut Meter,
+        exec: &'a Exec<'a>,
         package_name: &str,
     ) -> Self {
         Self {
@@ -2417,7 +2402,7 @@ impl<'a> Lowering<'a> {
             source_value_member_nodes: BTreeMap::new(),
             retained_record_value_nodes: BTreeSet::new(),
             source_result_nodes: BTreeMap::new(),
-            meter,
+            exec,
             node_limit: u64::MAX,
             node_budget: u64::MAX,
             profile_leaf_reach: HashMap::new(),
@@ -2456,10 +2441,10 @@ impl<'a> Lowering<'a> {
         self
     }
 
-    /// Charge `work` units of checking work (`declaration.check`), refusing
-    /// `stage_limit_exceeded` on the work budget at `location`.
-    fn charge(&mut self, work: u64, location: &Location) -> Result<(), SemanticCheckRefusal> {
-        charge_work(self.meter, work).map_err(|refusal| preimage_refusal(location, refusal))
+    /// Poll the route's cancellation handle at `location`, refusing as an
+    /// interrupted check once it is cancelled or its deadline has passed.
+    fn poll(&self, location: &Location) -> Result<(), SemanticCheckRefusal> {
+        poll_route(self.exec).map_err(|refusal| preimage_refusal(location, refusal))
     }
 
     /// The finished graph, its model correspondence and each
@@ -2726,7 +2711,7 @@ impl<'a> Lowering<'a> {
         role: OccurrenceRole,
         location: &Location,
     ) -> Result<usize, SemanticCheckRefusal> {
-        self.charge(1, location)?;
+        self.poll(location)?;
         let at = self.use_captures.records.len();
         let origin = self.record_capture(node.clone(), role, location.clone(), Some(at));
         self.use_captures
@@ -2755,11 +2740,7 @@ impl<'a> Lowering<'a> {
         follow_children: bool,
         location: &Location,
     ) -> Result<usize, SemanticCheckRefusal> {
-        self.charge(
-            u64::try_from(children.len().saturating_add(parts.len()).saturating_add(1))
-                .unwrap_or(u64::MAX),
-            location,
-        )?;
+        self.poll(location)?;
         let at = self.use_captures.edges.len();
         self.use_captures.edges.push(use_capture::Edge {
             record,
@@ -2782,10 +2763,7 @@ impl<'a> Lowering<'a> {
         formula: Option<usize>,
         location: &Location,
     ) -> Result<(), SemanticCheckRefusal> {
-        self.charge(
-            u64::try_from(direct.len().saturating_add(1)).unwrap_or(u64::MAX),
-            location,
-        )?;
+        self.poll(location)?;
         self.use_captures.owners.push(use_capture::Owner {
             claim,
             direct,
@@ -3013,7 +2991,7 @@ impl<'a> Lowering<'a> {
         location: &Location,
         content: NodeContent,
     ) -> Result<NodeRef, SemanticCheckRefusal> {
-        self.charge(1, location)?;
+        self.poll(location)?;
         let mut names_pending = content.semantic_type.as_ref().is_some_and(Self::pending);
         content
             .body
@@ -4062,7 +4040,7 @@ impl<'a> Lowering<'a> {
         content: NodeContent,
         nominal: Option<NominalPayload>,
     ) -> Result<bool, SemanticCheckRefusal> {
-        self.charge(1, location)?;
+        self.poll(location)?;
         match self.graph.nodes.entry(key.clone()) {
             hash_map::Entry::Occupied(slot) => {
                 let held = &slot.get().content;
@@ -4144,7 +4122,7 @@ impl<'a> Lowering<'a> {
         let mut walk = LeafWalk {
             types: self.scope.types(),
             location,
-            meter: &mut *self.meter,
+            exec: self.exec,
             reach: &mut self.profile_leaf_reach,
             stack: Vec::new(),
             prefixes: Vec::new(),
@@ -4429,7 +4407,7 @@ impl<'a> Lowering<'a> {
             .iter()
             .enumerate()
             .map(|(at, draft)| {
-                if let Err(refusal) = charge_work(self.meter, 1) {
+                if let Err(refusal) = poll_route(self.exec) {
                     graph_refusal = Some(preimage_refusal(&draft.location, refusal));
                     return Vec::new();
                 }
@@ -4438,7 +4416,7 @@ impl<'a> Lowering<'a> {
                     if graph_refusal.is_some() {
                         return;
                     }
-                    if let Err(refusal) = charge_work(self.meter, 1) {
+                    if let Err(refusal) = poll_route(self.exec) {
                         graph_refusal = Some(preimage_refusal(&drafts[at].location, refusal));
                         return;
                     }
@@ -4463,7 +4441,7 @@ impl<'a> Lowering<'a> {
         // every draft outside a component before the component.
         let unresolved = |location: &Location| fault(location, KeyFault::UnresolvedDraft);
         let components = strongly_connected_metered(&edges, |node| {
-            charge_work(self.meter, 1)
+            poll_route(self.exec)
                 .map_err(|refusal| preimage_refusal(&drafts[node].location, refusal))
         })?;
         for component in components {
@@ -6172,7 +6150,7 @@ impl<'a> Lowering<'a> {
                             _ => None,
                         };
                         if let Some(place) = place {
-                            self.charge(1, node.location())?;
+                            self.poll(node.location())?;
                             self.graph.clock_size_places.insert(place);
                         }
                     }
@@ -10012,8 +9990,6 @@ pub(crate) mod test_support;
 #[cfg(all(test, feature = "test-heavy"))]
 mod tests;
 
-#[cfg(test)]
-mod funded_diagnostic_tests;
 
 /// FR-356-AC-9: the lowering walks over operands, member terms and map key
 /// types keep the native stack constant, and agree with the recursive walks
@@ -10547,7 +10523,8 @@ mod stack_safe {
     fn with_lowering<T>(scope: &Scope, body: impl FnOnce(&mut Lowering<'_>) -> T) -> T {
         let owner = SourceOwner::from(&fixture_source());
         let mut occurrences = DeclarationOccurrences::default();
-        let mut meter = filament_exact::Meter::new(crate::check::family::SCALAR_LIMITS_UNLIMITED);
+        let route = crate::check::TestRoute::new();
+        let exec = route.exec();
         let mut lowering = Lowering::new_with_source_owners(
             scope,
             &owner,
@@ -10558,7 +10535,7 @@ mod stack_safe {
             None,
             0,
             &mut occurrences,
-            &mut meter,
+            &exec,
             "fixture",
         );
         body(&mut lowering)

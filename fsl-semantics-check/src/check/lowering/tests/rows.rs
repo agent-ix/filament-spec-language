@@ -596,7 +596,8 @@ fn a_second_binding_of_one_enum_keeps_the_first_owner_in_its_row() {
     let scope = crate::check::family::fixtures::empty_scope();
     let unit = SourceOwner::from(&fixture_source());
     let mut occurrences = DeclarationOccurrences::default();
-    let mut meter = filament_exact::Meter::new(crate::check::family::SCALAR_LIMITS_UNLIMITED);
+    let route = crate::check::TestRoute::new();
+    let exec = route.exec();
     let mut lowering = Lowering::new_with_source_owners(
         &scope,
         &unit,
@@ -607,7 +608,7 @@ fn a_second_binding_of_one_enum_keeps_the_first_owner_in_its_row() {
         None,
         0,
         &mut occurrences,
-        &mut meter,
+        &exec,
         "fixture",
     );
     lowering
@@ -677,6 +678,7 @@ fn preimage_bytes_bind_before_the_work_budget() {
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
+            &crate::check::TestRoute::new().exec(),
         )
         .expect("4,000 enum-parameter functions check at the default ceilings");
     let bytes = 10_000;
@@ -687,6 +689,7 @@ fn preimage_bytes_bind_before_the_work_budget() {
                 .with_input_bytes(bytes)
                 .with_work_budget(bytes),
             &crate::check::test_support::ZeroRewardEvaluator,
+            &crate::check::TestRoute::new().exec(),
         )
         .expect_err("one declaration's preimage passes 10,000 bytes");
     assert!(
@@ -725,6 +728,7 @@ fn assert_rows(rows: Vec<Row>) {
                 CheckMode::Linked,
                 CheckingLimits::default(),
                 &crate::check::test_support::ZeroRewardEvaluator,
+                &crate::check::TestRoute::new().exec(),
             )
             .unwrap_or_else(|refusals| panic!("{name}: {refusals:?}"));
         let node = application(graph.semantic_graph(), row.identity);
@@ -846,6 +850,7 @@ fn a_tuple_value_is_a_value_node_over_its_arguments() {
         CheckMode::Linked,
         CheckingLimits::default(),
         &crate::check::test_support::ZeroRewardEvaluator,
+        &crate::check::TestRoute::new().exec(),
     )
     .expect("the tuple fixture checks");
     let graph = checked.semantic_graph();
@@ -1015,6 +1020,7 @@ fn rational_literal_normalization_exhausting_the_bits_limit_is_a_stage_limit() {
             CheckMode::Linked,
             CheckingLimits::default().with_rational_bits(64),
             &crate::check::test_support::ZeroRewardEvaluator,
+            &crate::check::TestRoute::new().exec(),
         )
     };
     let exhausted = |actual: u128| {

@@ -1213,7 +1213,7 @@ mod stack_safe_tests {
     use filament_checked::model::domain_package::DomainPackageRef;
     use filament_checked::model::probabilistic::{ModelSubjectRef, ProbScheduler};
     use filament_checked::model::timed::ClockId;
-    use filament_exact::{Meter, Origin, Role};
+    use filament_exact::{Origin, Role};
     use filament_semantic_value::selection::DefinitionRef;
     use ix_trace_rs::trace;
     use std::collections::BTreeSet;
@@ -1403,12 +1403,14 @@ mod stack_safe_tests {
                     unit,
                     crate::model::intake::SelectedModels::default(),
                     Vec::new(),
+                    &crate::check::TestRoute::new().exec(),
                 )
                 .expect("the source assembles")
                 .check(
                     filament_semantic_value::checking::CheckMode::Linked,
                     filament_semantic_value::checking::CheckingLimits::default(),
                     &crate::check::test_support::ZeroRewardEvaluator,
+                    &crate::check::TestRoute::new().exec(),
                 )
                 .expect("the source checks");
                 graph.checked().functions().function_state(0).expect("f").body().body().clone()
@@ -1628,7 +1630,8 @@ mod stack_safe_tests {
             Vec::new()
         };
         let mut occurrences = DeclarationOccurrences::default();
-        let mut meter = Meter::new(crate::check::family::SCALAR_LIMITS_UNLIMITED);
+        let route = crate::check::TestRoute::new();
+        let exec = route.exec();
         let mut lowering = Lowering::new_with_source_owners(
             &scope,
             &owner,
@@ -1639,7 +1642,7 @@ mod stack_safe_tests {
             None,
             0,
             &mut occurrences,
-            &mut meter,
+            &exec,
             "test-package",
         );
         let at = root_location();

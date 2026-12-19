@@ -232,6 +232,7 @@ fn check_over(
         unit,
         models,
         Vec::new(),
+        &crate::check::TestRoute::new().exec(),
     )
     .unwrap_or_else(|refusal| panic!("{text}: the assembler refuses: {refusal:?}"))
     .with_unwritten_refinements()
@@ -245,6 +246,7 @@ fn check_over(
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
+            &crate::check::TestRoute::new().exec(),
         )
         .map_err(|refusals| {
             refusals
@@ -2549,6 +2551,7 @@ fn check_written(text: &str) -> Result<SourceCheckedGraph, Vec<SemanticCheckRefu
         unit,
         vec![concrete_model(), abstract_model()],
         Vec::new(),
+        &crate::check::TestRoute::new().exec(),
     )
     .unwrap_or_else(|refusal| panic!("{text}: the assembler refuses: {refusal:?}"))
     .with_unwritten_refinements()
@@ -2556,6 +2559,7 @@ fn check_written(text: &str) -> Result<SourceCheckedGraph, Vec<SemanticCheckRefu
         CheckMode::Linked,
         CheckingLimits::default(),
         &crate::check::test_support::ZeroRewardEvaluator,
+        &crate::check::TestRoute::new().exec(),
     )
 }
 

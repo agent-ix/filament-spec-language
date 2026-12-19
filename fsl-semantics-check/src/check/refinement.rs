@@ -3063,8 +3063,8 @@ impl<'c, 'a> Checker<'c, 'a> {
                         fsl_forms::ClauseKind::Postcondition
                     }
                 },
+                declarations.exec,
             )
-            .with_cancel(declarations.cancel)
             .with_context(cx.reborrow(declarations.scope))
             .with_populations(populations.clone())
             .with_history(self.history.clone());

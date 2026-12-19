@@ -3483,6 +3483,15 @@ impl<'a> Typer<'a> {
         })
     }
 
+    /// The refusal that unwinds the typer once its route is cancelled or its
+    /// deadline has passed; the cause is read from the route's handle.
+    fn poll_cancel(&self, location: &Location) -> Result<(), SemanticCheckRefusal> {
+        if self.exec.bounds().cancel().poll() {
+            return Err(super::cancelled_refusal(location));
+        }
+        Ok(())
+    }
+
     /// The checker-visible result range of Euclidean `mod` (FR-495).
     fn modulo_result_type(
         &mut self,
@@ -3497,31 +3506,7 @@ impl<'a> Typer<'a> {
             divisor,
             dividend_range,
             divisor_range,
-            || {
-                if self.cancel.is_some_and(Cancel::poll) {
-                    return Err(super::cancelled_refusal(location));
-                }
-                if let Some(context) = self.context.as_mut() {
-                    if let Err(incomplete) = context.meter.charge(
-                        filament_exact::Charge::new(filament_exact::ChargePoint::DeclarationCheck)
-                            .work(Integer::one()),
-                    ) {
-                        return Err(SemanticCheckRefusal {
-                            location: location.clone(),
-                            cause: Box::new(CheckCause::ResourceExhausted(Box::new(
-                                StageLimitCause {
-                                    stage: CheckingStage::Typing,
-                                    kind: CheckingLimitKind::WorkBudget,
-                                    limit: incomplete.limit,
-                                    actual: u128::from(incomplete.consumed) + 1,
-                                    region: None,
-                                },
-                            ))),
-                        });
-                    }
-                }
-                Ok(())
-            },
+            || self.poll_cancel(location),
         );
 
         match result {
@@ -4770,53 +4755,13 @@ impl<'a> Typer<'a> {
                             let range = if let Some(selection) = selection {
                                 let dividend = self.static_range(&left);
                                 let divisor = self.static_range(&right);
-                                let mut charge = || {
-                                    if self.cancel.is_some_and(filament_exact::Cancel::poll) {
-                                        return Err(super::cancelled_refusal(&location));
-                                    }
-                                    let denied =
-                                        if let Some(context) = &mut self.context {
-                                            context
-                                    .meter
-                                    .charge(
-                                        filament_exact::Charge::new(
-                                            filament_exact::ChargePoint::DeclarationCheck,
-                                        )
-                                        .work(Integer::one()),
-                                    )
-                                    .err()
-                                    .map(|denial| (denial.limit, u128::from(denial.consumed) + 1))
-                                        } else {
-                                            self.integer_division_work =
-                                                self.integer_division_work.saturating_add(1);
-                                            (self.integer_division_work > self.limits.work_budget())
-                                                .then_some((
-                                                    self.limits.work_budget(),
-                                                    u128::from(self.integer_division_work),
-                                                ))
-                                        };
-                                    match denied {
-                                        Some((limit, actual)) => Err(refuse(
-                                            &location,
-                                            CheckCause::ResourceExhausted(Box::new(
-                                                super::StageLimitCause {
-                                                    stage: super::CheckingStage::Typing,
-                                                    kind: super::CheckingLimitKind::WorkBudget,
-                                                    limit,
-                                                    actual,
-                                                    region: None,
-                                                },
-                                            )),
-                                        )),
-                                        None => Ok(()),
-                                    }
-                                };
+                                let mut poll = || self.poll_cancel(&location);
                                 super::integer_division_range::infer(
                                     operator,
                                     selection.profile(),
                                     dividend,
                                     divisor,
-                                    &mut charge,
+                                    &mut poll,
                                     &location,
                                 )?
                             } else {

@@ -15,6 +15,7 @@
 //! label is a `String` there, `stutter` and a label constant are `String`
 //! literals.
 
+use fsl_foundation::exec::Exec;
 use filament_checked::model::operation::OperationKey;
 use filament_checked::node::NodeKind;
 use std::collections::{BTreeMap, BTreeSet};
@@ -114,7 +115,7 @@ pub(crate) struct Typing<'a> {
     pub(crate) dispatch_tables: &'a [DispatchTable],
     pub(crate) models: &'a [AdmittedModel],
     pub(crate) limits: CheckingLimits,
-    pub(crate) cancel: Option<&'a Cancel>,
+    pub(crate) exec: &'a Exec<'a>,
     /// The source unit declaring the clause, whose populations it may name.
     pub(crate) unit: Option<fsl_foundation::source::provenance::RawSourceRef>,
 }
@@ -350,8 +351,8 @@ fn typer<'a>(
         typing.limits,
         nodes,
         fsl_forms::ClauseKind::Invariant,
+        typing.exec,
     )
-    .with_cancel(typing.cancel)
     .with_context(cx.reborrow(typing.scope))
     .with_named_populations(named)
     .with_hyper(hyper);

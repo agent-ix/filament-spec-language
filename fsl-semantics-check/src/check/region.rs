@@ -1173,6 +1173,7 @@ mod tests {
                 CheckMode::Linked,
                 CheckingLimits::default(),
                 &crate::check::test_support::ZeroRewardEvaluator,
+                &crate::check::TestRoute::new().exec(),
             )
             .expect("the unit checks");
         for (location, expected) in &cases {
@@ -1215,6 +1216,7 @@ mod tests {
                     fsl_forms::build_unit(&parsed).expect("the source forms build"),
                     Vec::new(),
                     Vec::new(),
+                    &crate::check::TestRoute::new().exec(),
                 )
                 .expect("the declarations assemble");
                 let prefix = "# Notes\n\n```fsl\n";
@@ -1274,6 +1276,7 @@ mod tests {
                         CheckMode::Kernel,
                         CheckingLimits::default(),
                         &crate::check::test_support::ZeroRewardEvaluator,
+                        &crate::check::TestRoute::new().exec(),
                     )
                     .expect_err("integer slash without a rational context refuses");
                 let [refusal] = refusals.as_slice() else {
@@ -1350,6 +1353,7 @@ mod tests {
                 CheckMode::Linked,
                 CheckingLimits::default(),
                 &crate::check::test_support::ZeroRewardEvaluator,
+                &crate::check::TestRoute::new().exec(),
             )
             .expect("the unit checks");
         for location in &unresolved {
@@ -1376,6 +1380,7 @@ mod tests {
                 CheckMode::Linked,
                 CheckingLimits::default(),
                 &crate::check::test_support::ZeroRewardEvaluator,
+                &crate::check::TestRoute::new().exec(),
             )
             .unwrap();
         assert_eq!(checked.region(&body(&[])), None);
@@ -1454,6 +1459,7 @@ mod tests {
                 CheckMode::Linked,
                 CheckingLimits::default(),
                 &crate::check::test_support::ZeroRewardEvaluator,
+                &crate::check::TestRoute::new().exec(),
             )
             .expect("the unit checks");
         let cases = [
@@ -1617,17 +1623,13 @@ mod tests {
         .is_some());
     }
 
-    /// FR-096 (SR-745 FND-003): each of node count, input bytes and work
-    /// budget is a `SemanticCheckRefusal` with code `stage_limit_exceeded`, carrying
-    /// its kind, bound and counter, located at a specific source text. Input
-    /// bytes and the declaration's own work charge are the family's
-    /// per-declaration stage-entry checks
-    /// (`check_input_bytes`/`ValueFunctionFamily::check`'s own work charge),
-    /// fired before `Typer` starts, and located at the whole declaration's
-    /// span. The node count is `Typer`'s package-wide charge and is located
-    /// at the node whose entry failed it. Lowering's own work charge locates
-    /// at a node too, in a separate case below
-    /// (`a_lowering_stop_is_located_by_its_location`).
+    /// FR-096 (SR-745 FND-003): each of node count and input bytes is a
+    /// `SemanticCheckRefusal` with code `stage_limit_exceeded`, carrying its
+    /// kind, bound and counter, located at a specific source text. Input
+    /// bytes is the family's per-declaration stage-entry check, fired before
+    /// `Typer` starts, and located at the whole declaration's span. The node
+    /// count is `Typer`'s package-wide charge and is located at the node
+    /// whose entry failed it.
     #[trace("TC-427", "FR-096-AC-4", "FR-096-AC-5", "FR-096-AC-11")]
     #[test]
     fn a_checking_limit_stop_is_located_at_its_node() {
@@ -1642,14 +1644,7 @@ mod tests {
                 u128::from(metrics.input_bytes),
                 declaration_text,
             ),
-            (
-                CheckingLimits::default().with_work_budget(metrics.work_budget - 1),
-                CheckingLimitKind::WorkBudget,
-                "work-budget-exceeded",
-                metrics.work_budget - 1,
-                u128::from(metrics.work_budget),
-                declaration_text,
-            ),
+
             (
                 CheckingLimits::new(2),
                 CheckingLimitKind::Nodes,
@@ -1666,6 +1661,7 @@ mod tests {
                     CheckMode::Linked,
                     limits,
                     &crate::check::test_support::ZeroRewardEvaluator,
+                    &crate::check::TestRoute::new().exec(),
                 )
                 .expect_err("the limit stops checking");
             let [refusal] = refusals.as_slice() else {
@@ -1683,75 +1679,6 @@ mod tests {
                 .refusal_region(refusal)
                 .expect("the position was read from the unit");
             assert_eq!(text(&region), expected_text, "{kind:?}");
-        }
-    }
-
-    /// FR-096 (SR-745 FND-004): the second budget below is
-    /// discovered, not a hard-coded offset. It is the smallest work budget
-    /// past `declared` whose lowering stop locates at the `c + d` node
-    /// (path `[2]`), found by scanning upward from `declared + 1` -- so a
-    /// change to the lowering cost model that moves this budget shows up as
-    /// a bound scan finding a different value, not as a silently-passing
-    /// magic number.
-    fn budget_located_at_c_plus_d(declared: u64) -> u64 {
-        for budget in (declared + 1)..(declared + 1000) {
-            let unit = unit();
-            let regions = unit.regions();
-            let Err(refusals) = unit.check(
-                CheckMode::Linked,
-                CheckingLimits::default().with_work_budget(budget),
-                &crate::check::test_support::ZeroRewardEvaluator,
-            ) else {
-                continue;
-            };
-            let [refusal] = refusals.as_slice() else {
-                continue;
-            };
-            let Some(region) = regions.refusal_region(refusal) else {
-                continue;
-            };
-            if text(&region) == "c + d" {
-                return budget;
-            }
-        }
-        panic!("no budget in range locates the lowering stop at c + d");
-    }
-
-    /// FR-096: a lowering stop (`CheckingLimits` work budget spent
-    /// past the declaration's own charge) carries no region of its own
-    /// (`StageLimitCause::region` is `None`) and is located by its
-    /// `location`: the body root for the first lowering charge past the
-    /// declaration's, and the `c + d` node (path `[2]`) for a later one.
-    #[trace("TC-427", "FR-096-AC-16")]
-    #[test]
-    fn a_lowering_stop_is_located_by_its_location() {
-        let declared = measure_resolved(&empty_scope(), &unit().functions[0]).work_budget;
-        let c_plus_d = budget_located_at_c_plus_d(declared);
-        for (budget, path, node_text) in [
-            (declared, &[][..], "if a then b else c + d"),
-            (c_plus_d, &[2][..], "c + d"),
-        ] {
-            let unit = unit();
-            let regions = unit.regions();
-            let refusals = unit
-                .check(
-                    CheckMode::Linked,
-                    CheckingLimits::default().with_work_budget(budget),
-                    &crate::check::test_support::ZeroRewardEvaluator,
-                )
-                .expect_err("lowering spends past the budget");
-            let [refusal] = refusals.as_slice() else {
-                panic!("one refusal, got {refusals:?}");
-            };
-            let CheckCause::ResourceExhausted(limit) = refusal.cause.as_ref() else {
-                panic!("a stage limit, got {refusal:?}");
-            };
-            assert_eq!(limit.kind, CheckingLimitKind::WorkBudget);
-            assert_eq!(limit.region, None, "a lowering stop names no region");
-            assert_eq!(refusal.location, body(path));
-            assert_eq!(regions.refusal_region(refusal), regions.region(&body(path)));
-            let region = regions.refusal_region(refusal).expect("a node of the unit");
-            assert_eq!(text(&region), node_text);
         }
     }
 
@@ -1835,6 +1762,7 @@ mod tests {
                 CheckMode::Linked,
                 CheckingLimits::new(g1_count + 1),
                 &crate::check::test_support::ZeroRewardEvaluator,
+                &crate::check::TestRoute::new().exec(),
             )
             .expect_err("g2's Typer walk crosses the package-wide node bound");
         let [refusal] = refusals.as_slice() else {

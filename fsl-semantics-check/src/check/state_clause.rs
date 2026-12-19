@@ -18,6 +18,7 @@
 //! [`StateClauseForm`]: fsl_forms::StateClauseForm
 //! [`PackageDeclarations::check`]: super::PackageDeclarations::check
 
+use fsl_foundation::exec::Exec;
 use crate::check::node_walk::NodeWalk;
 use crate::check::Edge;
 use filament_checked::model::operation::ClauseOperation;
@@ -468,9 +469,9 @@ pub struct ClauseDeclarations<'a> {
     pub(crate) location: &'a Location,
     /// The package's running expression-node total before this clause.
     pub(crate) nodes_used: u64,
-    /// The caller's cancellation handle, polled at every node charge of
+    /// The route this clause is checked under; its cancellation handle is polled at every node of
     /// this clause's check (FR-276).
-    pub(crate) cancel: Option<&'a filament_exact::Cancel>,
+    pub(crate) exec: &'a Exec<'a>,
     /// The staged model type admission, which the clause reads through its
     /// immediate parents while the conformance stage has not yet judged them.
     pub(crate) staged: Option<
@@ -498,7 +499,7 @@ impl<'a> ClauseDeclarations<'a> {
             checking_limits: self.checking_limits,
             location: self.location,
             nodes_used: self.nodes_used,
-            cancel: self.cancel,
+            exec: self.exec,
             staged: self.staged,
             unit: self.unit,
             preconditions: self.preconditions,
@@ -888,10 +889,10 @@ fn check_clause_typed(
         input.checking_limits,
         &mut nodes,
         form.clause_kind(),
+        input.exec,
     )
     .with_source_owner(form.source_owner.cloned())
     .with_domain_owner(form.domain_owner)
-    .with_cancel(input.cancel)
     .with_complete_value(form.complete_value)
     .with_authoring_spans(authoring_spans)
     .with_context(cx.reborrow(input.scope));

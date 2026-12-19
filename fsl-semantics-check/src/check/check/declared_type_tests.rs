@@ -49,6 +49,7 @@ fn owner_traversal_denial_retains_request_and_allows_identical_retry() {
         CheckingLimits::default(),
         &mut nodes,
         ClauseKind::Body,
+        crate::check::family::fixtures::leaked_exec(),
     );
     let ty = ValueType::option(ValueType::Integer);
     let location = Location::at(Origin::Expression, &[2, 4]);
@@ -107,6 +108,7 @@ fn local_clock_type_walk_denial_is_a_typed_refusal() {
         CheckingLimits::default(),
         &mut nodes,
         ClauseKind::Body,
+        crate::check::family::fixtures::leaked_exec(),
     );
     let ty = ValueType::option(ValueType::Reference(
         crate::model::clock_reference::clock_reference_target(),
@@ -218,6 +220,7 @@ fn declared_types_admit_float_keyed_collections_and_keep_missing_declaration_ref
         CheckingLimits::default(),
         &mut nodes,
         ClauseKind::Body,
+        crate::check::family::fixtures::leaked_exec(),
     );
     let location = Location::at(Origin::Expression, &[5, 2]);
     for ty in [

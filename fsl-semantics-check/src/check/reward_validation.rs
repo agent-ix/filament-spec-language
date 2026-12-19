@@ -4,12 +4,10 @@
 use crate::check::node_walk::NodeWalk;
 use filament_checked::model::probabilistic::CheckedReward;
 use filament_checked::node::NodeKind;
-use filament_exact::{Charge, ChargePoint, Integer, Meter, Value, ValueType};
+use filament_exact::{Integer, Value, ValueType};
+use fsl_foundation::exec::Exec;
 
-use super::{
-    CheckCause, CheckingLimitKind, CheckingStage, SemanticCheckRefusal, SourceCheckedGraph,
-    StageLimitCause,
-};
+use super::{CheckCause, SemanticCheckRefusal, SourceCheckedGraph};
 use crate::model::reward::RewardEvaluator;
 
 enum Domain {
@@ -59,11 +57,10 @@ impl Domain {
 pub(super) fn check_reward_signs(
     graph: &SourceCheckedGraph,
     evaluator: &dyn RewardEvaluator,
-    meter: &mut Meter,
-    work_limit: u64,
+    exec: &Exec<'_>,
 ) -> Result<(), Vec<SemanticCheckRefusal>> {
     for reward in graph.checked().probabilistic_model().rewards() {
-        check_reward(graph, reward, evaluator, meter, work_limit)?;
+        check_reward(graph, reward, evaluator, exec)?;
     }
     Ok(())
 }
@@ -72,8 +69,7 @@ fn check_reward(
     graph: &SourceCheckedGraph,
     reward: &CheckedReward,
     evaluator: &dyn RewardEvaluator,
-    meter: &mut Meter,
-    work_limit: u64,
+    exec: &Exec<'_>,
 ) -> Result<(), Vec<SemanticCheckRefusal>> {
     let parameter_count = reward.parameters().len();
     let mut read = vec![false; parameter_count];
@@ -123,25 +119,13 @@ fn check_reward(
     }
 
     loop {
-        let denied = meter
-            .charge(Charge::new(ChargePoint::DeclarationCheck).work(Integer::one()))
-            .err();
-        if let Some(denied) = denied {
-            let refusal = SemanticCheckRefusal {
-                location: crate::check::probabilistic::evaluation_location(reward.declared()),
-                cause: Box::new(CheckCause::ResourceExhausted(Box::new(StageLimitCause {
-                    stage: CheckingStage::Typing,
-                    kind: CheckingLimitKind::WorkBudget,
-                    limit: work_limit,
-                    actual: u128::from(denied.consumed)
-                        + denied.next_charge.to_u64().unwrap_or(u64::MAX) as u128,
-                    region: None,
-                }))),
-            };
-            return Err(vec![refusal]);
+        if exec.bounds().cancel().poll() {
+            return Err(vec![crate::check::cancelled_refusal(
+                &crate::check::probabilistic::evaluation_location(reward.declared()),
+            )]);
         }
 
-        match evaluator.evaluate(&graph.checked, reward, arguments.clone(), meter) {
+        match evaluator.evaluate(&graph.checked, reward, arguments.clone(), exec) {
             Ok(Value::Integer(value)) if value.is_negative() => {
                 return Err(vec![negative_refusal(reward, &arguments)]);
             }

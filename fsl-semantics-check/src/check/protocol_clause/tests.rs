@@ -70,6 +70,7 @@ fn assemble_with(header: &str, declarations: &str) -> (String, PackageDeclaratio
         unit,
         vec![m_actor_model()],
         Vec::new(),
+        &crate::check::TestRoute::new().exec(),
     )
     .unwrap_or_else(|refusal| panic!("{declarations}: the assembler refuses: {refusal:?}"));
     (text, assembled)
@@ -151,6 +152,7 @@ fn check_refusals(
         CheckMode::Linked,
         CheckingLimits::default(),
         &crate::check::test_support::ZeroRewardEvaluator,
+        &crate::check::TestRoute::new().exec(),
     ) {
         Ok(graph) => {
             let has_refusal = graph
@@ -217,6 +219,7 @@ fn assembly_errors(declarations: &str) -> Vec<crate::check::AssemblyError> {
         unit,
         vec![m_actor_model()],
         Vec::new(),
+        &crate::check::TestRoute::new().exec(),
     )
     .map(|_| ())
     .expect_err("the assembler refuses")

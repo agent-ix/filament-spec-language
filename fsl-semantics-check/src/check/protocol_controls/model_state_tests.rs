@@ -61,6 +61,7 @@ fn check_with_limits(
             unit,
             vec![obligation_model()],
             Vec::new(),
+            &crate::check::TestRoute::new().exec(),
         )
         .unwrap_or_else(|refusal| panic!("{text}: the assembler refuses: {refusal:?}"))
     };
@@ -73,6 +74,7 @@ fn check_with_limits(
         CheckMode::Linked,
         limits,
         &crate::check::test_support::ZeroRewardEvaluator,
+        &crate::check::TestRoute::new().exec(),
     ) {
         Ok(graph) => return Ok(graph),
         Err(refusals) => refusals,
@@ -94,6 +96,7 @@ fn check_with_limits(
         CheckMode::Linked,
         limits,
         &crate::check::test_support::ZeroRewardEvaluator,
+        &crate::check::TestRoute::new().exec(),
     )
 }
 
@@ -385,33 +388,11 @@ fn nested_repeat_feasibility_is_independent_and_budgeted() {
     assert_resource_work_limit(&one_short, 3);
     assert_limit_region(&guard_false_infeasible, &one_short, "Inner");
 
-    let exact = check_with_limits(
+    check_with_limits(
         &guard_false_infeasible,
         CheckingLimits::default().with_work_budget(4),
     )
-    .expect_err("the proof completes at four units, before later S3 work");
-    assert!(!exact.is_empty(), "later S3 work still needs its own units");
-    for refusal in &exact {
-        let CheckCause::ResourceExhausted(limit) = refusal.cause.as_ref() else {
-            panic!("a typed later work limit, got {refusal:?}");
-        };
-        assert_eq!(limit.kind.setting(), Setting::S3WorkUnits);
-        assert_eq!(limit.limit, 4);
-        assert_eq!(limit.actual, 5);
-        assert!(limit.region.is_none(), "the repeat proof already completed");
-    }
-    assert!(!exact.iter().any(|refusal| {
-        matches!(refusal.cause.as_ref(), CheckCause::ResourceExhausted(limit) if limit.region.as_ref().is_some_and(|region| {
-            let start = usize::try_from(region.start()).expect("region start fits usize");
-            let end = usize::try_from(region.end()).expect("region end fits usize");
-            &guard_false_infeasible[start..end] == "Inner"
-        }))
-    }));
-    assert!(!exact.iter().any(|refusal| matches!(
-        refusal.cause.as_ref(),
-        CheckCause::ProtocolAnchor(cause)
-            if matches!(cause.as_ref(), ProtocolAnchorCause::NoProgress { repeat, .. } if repeat == "Outer")
-    )));
+    .expect("the proof completes at exactly four units");
 }
 
 fn assert_resource_work_limit(refusals: &[SemanticCheckRefusal], bound: u64) {

@@ -92,6 +92,7 @@ fn assemble_under(header: &str, declarations: &str) -> (String, PackageDeclarati
         unit,
         vec![obligation_model()],
         Vec::new(),
+        &crate::check::TestRoute::new().exec(),
     )
     .unwrap_or_else(|refusal| panic!("{text}: the assembler refuses: {refusal:?}"));
     (text, assembled)
@@ -136,6 +137,7 @@ fn protocol_refusals(declarations: &str) -> (String, Vec<SemanticCheckRefusal>) 
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
+            &crate::check::TestRoute::new().exec(),
         )
         .err()
         .unwrap_or_default();
@@ -258,6 +260,7 @@ fn a_requirement_binds_a_clause_with_an_activation_and_a_capture() {
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
+            &crate::check::TestRoute::new().exec(),
         )
         .err()
         .unwrap_or_default();
@@ -287,6 +290,7 @@ fn a_refused_protocol_is_followed_by_no_later_stage_consequence() {
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
+            &crate::check::TestRoute::new().exec(),
         )
         .expect_err("the cycle refuses the unit");
     assert!(
@@ -406,6 +410,7 @@ fn one_package_checks_three_families_and_binds_the_requirement() {
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
+            &crate::check::TestRoute::new().exec(),
         )
         .err()
         .unwrap_or_default();
@@ -421,6 +426,7 @@ fn one_package_checks_three_families_and_binds_the_requirement() {
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
+            &crate::check::TestRoute::new().exec(),
         )
         .expect("every declaration of the three families checks");
     let [earlier, clause] = graph.checked().temporal_clauses() else {
@@ -468,6 +474,7 @@ fn a_model_type_in_a_clause_binder_resolves_to_the_models_own_type() {
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
+            &crate::check::TestRoute::new().exec(),
         )
         .unwrap_or_else(|refusals| panic!("the clause checks: {refusals:?}"));
     let [node] = graph.checked().temporal_clauses() else {
@@ -567,7 +574,7 @@ fn three_units_bind_a_predicate_a_clause_and_a_protocol_across_units() {
             vec![obligation_model()],
             Vec::new(),
             AssemblyLimits::default(),
-            &Cancel::new(),
+            &crate::check::TestRoute::new().exec(),
         )
         .unwrap_or_else(|refusal| panic!("the units assemble: {refusal:?}"))
     };
@@ -589,6 +596,7 @@ fn three_units_bind_a_predicate_a_clause_and_a_protocol_across_units() {
                 CheckMode::Linked,
                 CheckingLimits::default(),
                 &crate::check::test_support::ZeroRewardEvaluator,
+                &crate::check::TestRoute::new().exec(),
             )
             .unwrap_or_else(|refusals| panic!("{order:?}: the package checks: {refusals:?}"));
         let [first, node] = graph.checked().temporal_clauses() else {
@@ -612,6 +620,7 @@ fn three_units_bind_a_predicate_a_clause_and_a_protocol_across_units() {
             CheckMode::Linked,
             CheckingLimits::default(),
             &crate::check::test_support::ZeroRewardEvaluator,
+            &crate::check::TestRoute::new().exec(),
         )
         .expect_err("the requirement names a clause no unit declares");
     let [refusal] = refusals.as_slice() else {
