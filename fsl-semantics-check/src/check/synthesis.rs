@@ -296,7 +296,13 @@ pub(crate) fn check_forms(
         let named = NamedScope::of(models, scope, source_owners.get(&form.name.name));
         let random_parameters =
             random_parameter_positions(scope, source_owners.get(&form.name.name), probabilistic);
-        let Some(domain) = named_type(scope, source_owners.get(&form.name.name), &form.domain.name)
+        let Some(domain) = named_type(
+            scope,
+            source_owners.get(&form.name.name),
+            &form.domain.name,
+            super::exact_ops::Exact::new(sealing_exec.bounds(), sealing_exec.storage()),
+        )
+        .map_err(|stop| vec![super::stage_exec::stop_refusal(&location, &stop)])?
         else {
             return Err(vec![SemanticCheckRefusal {
                 location,
@@ -320,7 +326,10 @@ pub(crate) fn check_forms(
                 scope,
                 source_owners.get(&form.name.name),
                 &form.grammar.name,
-            ) else {
+                super::exact_ops::Exact::new(sealing_exec.bounds(), sealing_exec.storage()),
+            )
+            .map_err(|stop| vec![super::stage_exec::stop_refusal(&location, &stop)])?
+            else {
                 return Err(vec![SemanticCheckRefusal {
                     location,
                     cause: Box::new(CheckCause::MissingQualifiedName(form.grammar.clone())),
@@ -408,6 +417,12 @@ pub(crate) fn check_forms(
                         (name.clone(), super::node_key::SourceOwner::from(source))
                     })
                     .collect();
+                let units = facts
+                    .scope
+                    .types()
+                    .units()
+                    .checked_copy(sealing_exec.bounds(), sealing_exec.storage())
+                    .map_err(|stop| vec![super::stage_exec::stop_refusal(&location, &stop)])?;
                 let mut occurrences = super::family::DeclarationOccurrences::default();
                 let mut sealing = super::lowering::Lowering::new_with_source_owners(
                     &facts.scope,
@@ -415,7 +430,7 @@ pub(crate) fn check_forms(
                     &owners,
                     models,
                     dispatch_tables,
-                    facts.scope.types().units().clone(),
+                    units,
                     None,
                     0,
                     &mut occurrences,
@@ -464,7 +479,9 @@ pub(crate) fn check_forms(
         }
         let candidate_type = match &plan {
             Some((plan, _)) => ValueType::Composite(plan.shape().plan().clone()),
-            None => domain.clone(),
+            None => domain
+                .checked_copy(sealing_exec.bounds(), sealing_exec.storage())
+                .map_err(|stop| vec![super::stage_exec::stop_refusal(&location, &stop)])?,
         };
         let scope = plan.as_ref().map_or(scope, |(_, facts)| &facts.scope);
         let parameters = vec![(form.name.name.clone(), candidate_type)];
@@ -501,6 +518,7 @@ pub(crate) fn check_forms(
         } else {
             (None, Vec::new())
         };
+        let (plan, plan_facts) = plan.unzip();
         checked.push(CheckedSynthesis {
             source_index: index,
             form: form.clone(),
@@ -514,8 +532,8 @@ pub(crate) fn check_forms(
             objective,
             slot_names,
             objective_slot_names,
-            plan: plan.as_ref().map(|(plan, _)| plan.clone()),
-            plan_facts: plan.map(|(_, facts)| facts),
+            plan,
+            plan_facts,
         });
     }
     Ok((checked, nodes_used))
@@ -600,11 +618,14 @@ fn named_type(
     scope: &Scope,
     unit: Option<&fsl_foundation::source::provenance::RawSourceRef>,
     name: &str,
-) -> Option<ValueType> {
+    exact: super::exact_ops::Exact<'_>,
+) -> Result<Option<ValueType>, filament_exact::Stop> {
     let [value_type] = scope.named_types(unit, name) else {
-        return None;
+        return Ok(None);
     };
-    Some(value_type.clone())
+    value_type
+        .checked_copy(exact.bounds(), exact.storage())
+        .map(Some)
 }
 
 /// Whether `value_type` is a numeric type an objective may rank candidates by.

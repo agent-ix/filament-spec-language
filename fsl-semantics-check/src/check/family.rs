@@ -1763,7 +1763,8 @@ pub(crate) fn check_declaration_body(
 ///
 /// Keyed by identity, then role: each role's value holds its spans in
 /// ordinal order, so the next ordinal is its length and an ordinal's span
-/// is an index. Neither `record` nor `resolve` scans another entry, and
+/// is an index; each holds the kernel `Origin` it was recorded under. Neither
+/// `record` nor `resolve` scans another entry, and
 /// neither compares node keys beyond a hash and an equality test, so a key's
 /// nesting depth never multiplies their cost. The ascending iterations rank
 /// the keys once per call (`super::key_order`).
@@ -1780,7 +1781,7 @@ type Roles<S> = BTreeMap<OccurrenceRole, Spans<S>>;
 /// ordinal ([`DeclarationOccurrences::record_at`]), so a placed ordinal costs one
 /// entry however large it is.
 #[derive(Clone, Eq, PartialEq)]
-struct Spans<S>(Vec<(u64, S)>);
+struct Spans<S>(Vec<(Origin, S)>);
 
 impl<S> Spans<S> {
     /// An empty list with room for the one occurrence most nodes have.
@@ -1792,7 +1793,7 @@ impl<S> Spans<S> {
     fn next_ordinal(&self) -> u64 {
         self.0
             .last()
-            .map_or(0, |(ordinal, _)| ordinal.saturating_add(1))
+            .map_or(0, |(origin, _)| origin.ordinal().saturating_add(1))
     }
 
     /// The span at exactly `ordinal`.
@@ -1800,19 +1801,19 @@ impl<S> Spans<S> {
         // Counted occurrences sit at their own index.
         let at = usize::try_from(ordinal).ok()?;
         if let Some((held, span)) = self.0.get(at) {
-            if *held == ordinal {
+            if held.ordinal() == ordinal {
                 return Some(span);
             }
         }
         let at = self
             .0
-            .binary_search_by_key(&ordinal, |(held, _)| *held)
+            .binary_search_by_key(&ordinal, |(held, _)| held.ordinal())
             .ok()?;
         self.0.get(at).map(|(_, span)| span)
     }
 
-    fn iter(&self) -> impl Iterator<Item = (u64, &S)> {
-        self.0.iter().map(|(ordinal, span)| (*ordinal, span))
+    fn iter(&self) -> impl Iterator<Item = (&Origin, &S)> {
+        self.0.iter().map(|(origin, span)| (origin, span))
     }
 }
 
@@ -1826,9 +1827,15 @@ pub(crate) struct OrdinalTaken;
 /// [`scoped`] call no node's text repeats.
 impl<S: fmt::Debug> DebugWith for DeclarationOccurrences<S> {
     fn fmt_with(&self, f: &mut std::fmt::Formatter<'_>, table: &DebugTable) -> std::fmt::Result {
+        // Debug output has no stage bounds to rank the keys under; it orders
+        // them by `NodeKey`'s public `Ord`, each node's occurrences in
+        // (role, ordinal) order.
+        let mut entries: Vec<_> = self.iter_any_order().collect();
+        entries.sort_by(|(left, ..), (right, ..)| left.cmp(right));
         f.debug_list()
             .entries(
-                self.iter()
+                entries
+                    .into_iter()
                     .map(|(node, origin, span)| (NodeKeyDebugOwned(node, table), origin, span)),
             )
             .finish()
@@ -1875,15 +1882,26 @@ pub(crate) enum OccurrenceRole {
 
 impl OccurrenceRole {
     /// The kernel role this role is carried as.
-    pub(crate) fn kernel_role(self) -> Role {
-        Role::new(match self {
+    pub(crate) fn kernel_role(self, exact: Exact<'_>) -> Result<Role, Stop> {
+        let spelling = match self {
             Self::Anchor => "anchor",
             Self::Claim => "claim",
             Self::Declaration => "declaration",
             Self::Expression => "expression",
             Self::Generated => "generated",
             Self::Type => "type",
-        })
+        };
+        Role::construct(spelling.to_owned(), exact.bounds(), exact.storage())
+    }
+
+    /// The kernel origin of this role's occurrence at `ordinal`.
+    pub(crate) fn origin(self, ordinal: u64, exact: Exact<'_>) -> Result<Origin, Stop> {
+        Origin::construct(
+            self.kernel_role(exact)?,
+            ordinal,
+            exact.bounds(),
+            exact.storage(),
+        )
     }
 
     /// The role a kernel role carries, or `None` for a spelling FSL never
@@ -1936,7 +1954,17 @@ impl<S> DeclarationOccurrences<S> {
     /// ordinal disambiguating repeated occurrences of that role on the same
     /// node") -- reordering *other* nodes' occurrences never changes this
     /// one's ordinal, only its own role's own repeat count does.
-    pub(crate) fn record(&mut self, identity: NodeKey, role: OccurrenceRole, span: S) -> Origin {
+    ///
+    /// # Errors
+    ///
+    /// The kernel [`Stop`] of minting the occurrence's origin under `exact`.
+    pub(crate) fn record(
+        &mut self,
+        identity: NodeKey,
+        role: OccurrenceRole,
+        span: S,
+        exact: Exact<'_>,
+    ) -> Result<Origin, Stop> {
         // Most (identity, role) pairs occur once; a capacity of one keeps a
         // single occurrence from reserving a vector's default four slots.
         let spans = self
@@ -1945,9 +1973,9 @@ impl<S> DeclarationOccurrences<S> {
             .or_default()
             .entry(role)
             .or_insert_with(Spans::new);
-        let ordinal = spans.next_ordinal();
-        spans.0.push((ordinal, span));
-        Origin::new(role.kernel_role(), ordinal)
+        let origin = role.origin(spans.next_ordinal(), exact)?;
+        spans.0.push((origin.clone(), span));
+        Ok(origin)
     }
 
     /// Record the occurrence of `identity` under `role` at exactly
@@ -1958,6 +1986,7 @@ impl<S> DeclarationOccurrences<S> {
     ///
     /// # Errors
     ///
+    /// The kernel [`Stop`] of minting the origin under `exact`; inside it,
     /// [`OrdinalTaken`] when `identity` already holds a `role` occurrence at
     /// `ordinal`, or at a greater one.
     pub(crate) fn record_at(
@@ -1966,18 +1995,24 @@ impl<S> DeclarationOccurrences<S> {
         role: OccurrenceRole,
         ordinal: u64,
         span: S,
-    ) -> Result<Origin, OrdinalTaken> {
+        exact: Exact<'_>,
+    ) -> Result<Result<Origin, OrdinalTaken>, Stop> {
         let spans = self
             .spans
             .entry(identity)
             .or_default()
             .entry(role)
             .or_insert_with(Spans::new);
-        if spans.0.last().is_some_and(|(last, _)| *last >= ordinal) {
-            return Err(OrdinalTaken);
+        if spans
+            .0
+            .last()
+            .is_some_and(|(last, _)| last.ordinal() >= ordinal)
+        {
+            return Ok(Err(OrdinalTaken));
         }
-        spans.0.push((ordinal, span));
-        Ok(Origin::new(role.kernel_role(), ordinal))
+        let origin = role.origin(ordinal, exact)?;
+        spans.0.push((origin.clone(), span));
+        Ok(Ok(origin))
     }
 
     /// Replace every recorded span for which `relocate` returns a new one,
@@ -1996,12 +2031,20 @@ impl<S> DeclarationOccurrences<S> {
 
     /// Collapse occurrences that lowering mapped to the same canonical
     /// source location, then restore the contiguous repeat ordinals.
-    pub(crate) fn deduplicate_locations(&mut self, is_canonical_location: impl Fn(&S) -> bool)
+    ///
+    /// # Errors
+    ///
+    /// The kernel [`Stop`] of minting a renumbered origin under `exact`.
+    pub(crate) fn deduplicate_locations(
+        &mut self,
+        is_canonical_location: impl Fn(&S) -> bool,
+        exact: Exact<'_>,
+    ) -> Result<(), Stop>
     where
         S: Clone + Eq,
     {
         for roles in self.spans.values_mut() {
-            for spans in roles.values_mut() {
+            for (role, spans) in roles.iter_mut() {
                 let original_len = spans.0.len();
                 let mut locations = Vec::new();
                 spans.0.retain(|(_, location)| {
@@ -2016,13 +2059,13 @@ impl<S> DeclarationOccurrences<S> {
                     }
                 });
                 if spans.0.len() != original_len {
-                    for (ordinal, (held, _)) in spans.0.iter_mut().enumerate() {
-                        *held = u64::try_from(ordinal)
-                            .expect("an occurrence vector fits its u64 ordinal");
+                    for (ordinal, (held, _)) in (0_u64..).zip(spans.0.iter_mut()) {
+                        *held = role.origin(ordinal, exact)?;
                     }
                 }
             }
         }
+        Ok(())
     }
 
     /// Renumber the `role` occurrences of each node of `nodes` into
@@ -2031,12 +2074,17 @@ impl<S> DeclarationOccurrences<S> {
     /// occurrences take their ordinals in source order, whichever writer
     /// recorded them first). Only meant to run once lowering is done and
     /// nothing holds an ordinal it returned.
+    ///
+    /// # Errors
+    ///
+    /// The kernel [`Stop`] of minting a renumbered origin under `exact`.
     pub(crate) fn order_by<K: Ord>(
         &mut self,
         role: OccurrenceRole,
         nodes: &BTreeSet<NodeKey>,
         position: impl Fn(&S) -> K,
-    ) {
+        exact: Exact<'_>,
+    ) -> Result<(), Stop> {
         for node in nodes {
             if let Some(spans) = self
                 .spans
@@ -2046,9 +2094,14 @@ impl<S> DeclarationOccurrences<S> {
                 // The counted ordinals `0..n` follow the spans' new order.
                 let mut ordered: Vec<S> = spans.0.drain(..).map(|(_, span)| span).collect();
                 ordered.sort_by_key(&position);
-                spans.0 = (0_u64..).zip(ordered).collect();
+                let mut renumbered = Vec::with_capacity(ordered.len());
+                for (ordinal, span) in (0_u64..).zip(ordered) {
+                    renumbered.push((role.origin(ordinal, exact)?, span));
+                }
+                spans.0 = renumbered;
             }
         }
+        Ok(())
     }
 
     /// Whether any occurrence of `identity` is recorded.
@@ -2058,10 +2111,18 @@ impl<S> DeclarationOccurrences<S> {
 
     /// Every recorded occurrence, ascending by (identity, role), each role's
     /// occurrences in ordinal order.
-    pub(crate) fn iter(&self) -> impl Iterator<Item = (NodeKey, Origin, &S)> {
-        self.ascending(|_| true)
+    ///
+    /// # Errors
+    ///
+    /// The kernel [`Stop`] of ranking the identities under `exact`.
+    pub(crate) fn iter(
+        &self,
+        exact: Exact<'_>,
+    ) -> Result<impl Iterator<Item = (NodeKey, Origin, &S)>, Stop> {
+        Ok(self
+            .ascending(|_| true, exact)?
             .into_iter()
-            .flat_map(|(identity, roles)| occurrences_of(identity, roles))
+            .flat_map(|(identity, roles)| occurrences_of(identity, roles)))
     }
 
     /// Every recorded occurrence, each node's in (role, ordinal) order but
@@ -2075,18 +2136,22 @@ impl<S> DeclarationOccurrences<S> {
 
     /// Every recorded occurrence of exactly `role`, ascending by identity,
     /// each identity's occurrences in ordinal order.
+    ///
+    /// # Errors
+    ///
+    /// The kernel [`Stop`] of ranking the identities under `exact`.
     pub(crate) fn iter_role(
         &self,
         role: OccurrenceRole,
-    ) -> impl Iterator<Item = (NodeKey, Origin, &S)> {
-        self.ascending(|roles| roles.contains_key(&role))
+        exact: Exact<'_>,
+    ) -> Result<impl Iterator<Item = (NodeKey, Origin, &S)>, Stop> {
+        Ok(self
+            .ascending(|roles| roles.contains_key(&role), exact)?
             .into_iter()
             .flat_map(move |(identity, roles)| {
                 let spans = roles.get(&role);
-                spans
-                    .into_iter()
-                    .flat_map(move |spans| role_occurrences(identity, role, spans))
-            })
+                spans.into_iter().flat_map(move |spans| role_occurrences(identity, spans))
+            }))
     }
 
     /// The `Origin` of the first `role` occurrence of `identity` whose span
@@ -2098,8 +2163,8 @@ impl<S> DeclarationOccurrences<S> {
         at: impl Fn(&S) -> bool,
     ) -> Option<Origin> {
         let spans = self.spans.get(identity)?.get(&role)?;
-        let (ordinal, _) = spans.iter().find(|(_, span)| at(span))?;
-        Some(Origin::new(role.kernel_role(), ordinal))
+        let (origin, _) = spans.iter().find(|(_, span)| at(span))?;
+        Some(origin.clone())
     }
 
     /// The span recorded for `identity` at exactly `origin`, if any.
@@ -2111,13 +2176,22 @@ impl<S> DeclarationOccurrences<S> {
     }
 
     /// The nodes whose roles `admits`, ascending by key.
-    fn ascending(&self, admits: impl Fn(&Roles<S>) -> bool) -> Vec<(&NodeKey, &Roles<S>)> {
+    fn ascending(
+        &self,
+        admits: impl Fn(&Roles<S>) -> bool,
+        exact: Exact<'_>,
+    ) -> Result<Vec<(&NodeKey, &Roles<S>)>, Stop> {
         let nodes = self
             .spans
             .iter()
             .filter(|(_, roles)| admits(roles))
             .collect();
-        super::key_order::sorted_by_key(nodes, |(identity, _)| identity)
+        super::key_order::sorted_by_key(
+            nodes,
+            |(identity, _)| identity,
+            exact.bounds(),
+            exact.storage(),
+        )
     }
 }
 
@@ -2128,22 +2202,17 @@ fn occurrences_of<'m, S>(
 ) -> impl Iterator<Item = (NodeKey, Origin, &'m S)> + 'm {
     roles
         .iter()
-        .flat_map(move |(role, spans)| role_occurrences(identity, *role, spans))
+        .flat_map(move |(_, spans)| role_occurrences(identity, spans))
 }
 
 /// `identity`'s `role` occurrences in ordinal order.
 fn role_occurrences<'m, S>(
     identity: &'m NodeKey,
-    role: OccurrenceRole,
     spans: &'m Spans<S>,
 ) -> impl Iterator<Item = (NodeKey, Origin, &'m S)> + 'm {
-    spans.iter().map(move |(ordinal, span)| {
-        (
-            identity.clone(),
-            Origin::new(role.kernel_role(), ordinal),
-            span,
-        )
-    })
+    spans
+        .iter()
+        .map(move |(origin, span)| (identity.clone(), origin.clone(), span))
 }
 
 /// [`ValueFunctionFamily`]'s [`crate::family::FamilyContract::Declarations`]:
