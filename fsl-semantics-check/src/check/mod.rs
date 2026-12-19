@@ -2733,6 +2733,8 @@ impl SourceCheckedGraph {
                 .into_iter()
                 .map(|refusal| match *refusal.cause {
                     CheckCause::Abstraction(cause) => *cause,
+                    // A stop is the observed cause, never a finding.
+                    CheckCause::Stopped(stop) => AbstractionRefusal::Stopped(stop),
                     // Every other refusal of the derivation is an invariant.
                     _ => AbstractionRefusal::Internal(
                         filament_semantic_value::catalog::InternalFault::new(
