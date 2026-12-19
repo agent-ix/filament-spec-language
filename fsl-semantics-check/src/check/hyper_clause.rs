@@ -29,7 +29,7 @@ use std::sync::Arc;
 
 use crate::check::fault::hyper_clause as fault;
 use filament_checked::model::observation::Observation;
-use filament_exact::{CollectionKind, EffectiveId, Identifier, NodeKey, Stop, ValueType};
+use filament_exact::{CollectionKind, EffectiveId, NodeKey, Stop, ValueType};
 use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::fairness::{FairnessConstraint, FairnessOperation};

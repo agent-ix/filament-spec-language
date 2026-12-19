@@ -2,8 +2,7 @@
 //! Checked argument identity for source and package match conjuncts.
 
 use super::{
-    identifier, ArgumentRead, EffectiveId, Exact, OperationKey, StateModel, StepRead, Stop,
-    ValueType,
+    ArgumentRead, EffectiveId, Exact, OperationKey, StateModel, StepRead, Stop, ValueType,
 };
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::operation::{OperationDeclaration, OperationTable};
@@ -97,7 +96,7 @@ pub fn package_argument_read<E: From<Stop>>(
         .saturating_add(operation.len())
         .saturating_add(parameter.len());
     charge(bytes, bytes.saturating_add(size_of::<ArgumentRead>()))?;
-    let Some(operation) = identifier(operation, exact)? else {
+    let Some(operation) = exact.identifier(operation)? else {
         return Ok(None);
     };
     Ok(Some(read(
