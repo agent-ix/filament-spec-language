@@ -17,14 +17,14 @@ use serde_json::{json, Value as Json};
 
 use super::super::test_support::view::{node_ref, preimage};
 use super::super::{generated_location, type_declaration, Lowering, SemanticGraph, SemanticNode};
-use crate::check::test_exact::{
-    bounds, collection_of, copied, exact, key_text, map_of as map_type_of, option_of, storage,
-    type_environment,
-};
 use super::*;
 use crate::check::checked_dispatch::{checked_dispatch_operation, DispatchRoot, OperationClauses};
 use crate::check::family::fixtures::{empty_scope, fixture_source};
 use crate::check::family::{DeclarationOccurrences, OccurrenceRole};
+use crate::check::test_exact::{
+    bounds, collection_of, copied, exact, key_text, map_of as map_type_of, option_of, storage,
+    type_environment,
+};
 use crate::check::{CheckCause, PackageDeclarations, Scope, SourceCheckedGraph};
 use crate::model::accounting::ModelNormalizationLimits;
 use crate::model::dispatch::GeneralizationClosure;
@@ -141,9 +141,12 @@ fn lower_external_object_references(self_reference: bool, mutual_reference: bool
         },
         records,
     );
-    let NormalizeOutcome::Completed(view) =
-        normalize(&package, ModelNormalizationLimits::UNLIMITED, bounds(), storage())
-    else {
+    let NormalizeOutcome::Completed(view) = normalize(
+        &package,
+        ModelNormalizationLimits::UNLIMITED,
+        bounds(),
+        storage(),
+    ) else {
         panic!("the cyclic object fixture normalizes");
     };
     let model = AdmittedModel::new(&package, &view, bounds(), storage())
@@ -179,15 +182,13 @@ fn lower_external_object_references(self_reference: bool, mutual_reference: bool
                     )],
                 ),
             ],
-        )
-        ;
+        );
         lower_external_object_graph(model, types, &a);
     } else {
         let types = type_environment(
             [],
             [ObjectTypeDeclaration::new(a_id, "M::CycleA", a_fields)],
-        )
-        ;
+        );
         lower_external_object_graph(model, types, &a);
     }
 }
@@ -417,12 +418,16 @@ fn admitted(version: &str) -> Acme {
 }
 
 fn admitted_package(version: &str, package: DomainPackage) -> Acme {
-    let NormalizeOutcome::Completed(view) =
-        normalize(&package, ModelNormalizationLimits::UNLIMITED, bounds(), storage())
-    else {
+    let NormalizeOutcome::Completed(view) = normalize(
+        &package,
+        ModelNormalizationLimits::UNLIMITED,
+        bounds(),
+        storage(),
+    ) else {
         panic!("acme/orders {version} normalizes");
     };
-    let model = AdmittedModel::new(&package, &view, bounds(), storage()).expect("the view is the package's own");
+    let model = AdmittedModel::new(&package, &view, bounds(), storage())
+        .expect("the view is the package's own");
     let id = |name: &str| view.type_identities()[&key(name)].clone();
     Acme {
         order: id("Order"),
@@ -500,7 +505,6 @@ fn types(acme: &Acme) -> TypeEnvironment {
                 .with_supertypes(vec![acme.order.clone()]),
         ],
     )
-
 }
 
 fn named(name: &str) -> TypeForm {
@@ -753,12 +757,16 @@ fn model_union_refusal(
         },
         records,
     );
-    let NormalizeOutcome::Completed(view) =
-        normalize(&package, ModelNormalizationLimits::default(), bounds(), storage())
-    else {
+    let NormalizeOutcome::Completed(view) = normalize(
+        &package,
+        ModelNormalizationLimits::default(),
+        bounds(),
+        storage(),
+    ) else {
         panic!("the malformed lowering fixture still normalizes")
     };
-    let mut model = AdmittedModel::new(&package, &view, bounds(), storage()).expect("the admitted model is indexed");
+    let mut model = AdmittedModel::new(&package, &view, bounds(), storage())
+        .expect("the admitted model is indexed");
     if !retain_variant_record {
         assert!(model.declarations.records.remove(&case_key).is_some());
     }
@@ -770,7 +778,7 @@ fn model_union_refusal(
         bounds(),
         storage(),
     )
-        .expect("the model union handle is well formed");
+    .expect("the model union handle is well formed");
     let member = UnionMember::construct(handle.clone(), "On".to_owned(), bounds(), storage())
         .expect("a case identity");
     let types = type_environment(
@@ -974,7 +982,8 @@ fn selected_relationships_are_rooted_in_the_checked_graph() {
         .collect();
     assert_eq!(relations.len(), 1, "billedTo is one relation node");
     assert_eq!(relations[0].semantic_form(), "relationship");
-    let generated: Vec<_> = occurrences.iter_role(OccurrenceRole::Generated, exact())
+    let generated: Vec<_> = occurrences
+        .iter_role(OccurrenceRole::Generated, exact())
         .expect("within the fixture limits")
         .collect();
     assert_eq!(generated.len(), 1, "the unreferenced relation has one root");
@@ -1007,7 +1016,8 @@ fn repeated_aliases_root_each_relationship_once_at_the_first_alias() {
         .filter(|node| node.node_tag() == NodeTag::Relation)
         .collect();
     assert_eq!(relations.len(), 1, "billedTo is one relation node");
-    let generated: Vec<_> = occurrences.iter_role(OccurrenceRole::Generated, exact())
+    let generated: Vec<_> = occurrences
+        .iter_role(OccurrenceRole::Generated, exact())
         .expect("within the fixture limits")
         .collect();
     assert_eq!(
@@ -1184,7 +1194,8 @@ fn unmappable_model_inputs_are_internal_faults() {
     let acme = admitted("1.0.0");
     let models = std::slice::from_ref(&acme.model);
     let location = generated_location();
-    let unknown = crate::check::test_exact::effective_id(None, "acme/unknown", "ix://acme/unknown/Missing");
+    let unknown =
+        crate::check::test_exact::effective_id(None, "acme/unknown", "ix://acme/unknown/Missing");
     let other = DeclarationKey {
         package: "acme/other".to_owned(),
         node: "ix://acme/other/Order".to_owned(),
@@ -1501,8 +1512,12 @@ mod quantities {
             node_key(dimension),
             None,
             (
-                &exact().of_integer(&Integer::from(1_i64)).expect("within the fixture limits"),
-                &exact().of_integer(&Integer::from(0_i64)).expect("within the fixture limits"),
+                &exact()
+                    .of_integer(&Integer::from(1_i64))
+                    .expect("within the fixture limits"),
+                &exact()
+                    .of_integer(&Integer::from(0_i64))
+                    .expect("within the fixture limits"),
             ),
             bounds(),
             storage(),
@@ -1733,28 +1748,43 @@ mod quantities {
             table
                 .get(UnitId::Declared(node_key(hex)))
                 .expect("an admitted unit")
-                .clone()
+                .checked_copy(bounds(), storage())
+                .expect("within the fixture limits")
         };
         let (metre, second) = (unit(METRE), unit(SECOND));
         let form = |operation, left: &QuantityUnit, right: &QuantityUnit| {
-            result_unit(operation, left, right).expect("the unit forms")
+            result_unit(operation, left, right, bounds(), storage())
+                .expect("within the fixture limits")
+                .expect("the unit forms")
         };
         let per_second = form(UnitOperation::Divide, &metre, &second);
         let ratio = form(UnitOperation::Divide, &metre, &metre);
         let square = form(UnitOperation::Multiply, &metre, &metre);
         let back = form(UnitOperation::Divide, &square, &metre);
         let inverse = form(UnitOperation::Divide, &ratio, &metre);
-        let mut formed = table.clone();
+        let mut formed = table
+            .checked_copy(bounds(), storage())
+            .expect("within the fixture limits");
         for unit in [&per_second, &ratio, &back, &square, &inverse] {
             formed
-                .insert(unit.clone())
+                .insert(
+                    unit.checked_copy(bounds(), storage())
+                        .expect("within the fixture limits"),
+                    bounds(),
+                    storage(),
+                )
+                .expect("within the fixture limits")
                 .expect("a compound unit has an id");
         }
         let (keys, graph) = lower(&[], formed, |lowering| {
             [&per_second, &ratio, &back, &square, &inverse].map(|unit| {
                 lowering
                     .type_node(
-                        &ValueType::Quantity(unit.id().expect("a compound unit has an id")),
+                        &ValueType::Quantity(
+                            unit.id(exact().canonical_limits(), bounds(), storage())
+                                .expect("within the fixture limits")
+                                .expect("a compound unit has an id"),
+                        ),
                         &generated_location(),
                     )
                     .expect("a held compound unit keys")
@@ -1766,7 +1796,7 @@ mod quantities {
         let u2 = preimage(graph.node(keys[0].clone()).unwrap());
         assert_eq!(
             u2["body"]["members"][0]["members"][0]["value"]["target"]["digest"],
-            json!(node_key(METRE).to_string())
+            json!(key_text(&node_key(METRE)))
         );
         assert_ne!(keys[2], node_key(METRE));
     }
@@ -1783,29 +1813,45 @@ mod quantities {
                 owner(),
                 vec!["Example".to_owned(), "Derived".to_owned()],
                 terms,
+                bounds(),
+                storage(),
             )
             .expect("a derived dimension")
         };
         let empty = derived(Vec::new());
-        let empty_key = empty.key().expect("the dimension keys");
+        let empty_key = empty.key(bounds(), storage()).expect("the dimension keys");
         let squared = DimensionPreimage::new_derived(
             owner(),
             vec!["Example".to_owned(), "Squared".to_owned()],
             vec![(node_key(LENGTH), Integer::from(2_i64))],
+            bounds(),
+            storage(),
         )
         .expect("a derived dimension");
-        let squared_key = squared.key().expect("the dimension keys");
+        let squared_key = squared
+            .key(bounds(), storage())
+            .expect("the dimension keys");
         let unit_of = |name: &str, dimension: &DimensionPreimage| {
             let preimage = UnitPreimage::new(
                 owner(),
                 vec!["Example".to_owned(), name.to_owned()],
-                dimension.key().expect("the dimension keys"),
+                dimension
+                    .key(bounds(), storage())
+                    .expect("the dimension keys"),
                 None,
-                &filament_exact::Rational::from_integer(Integer::from(1_i64)),
-                &filament_exact::Rational::from_integer(Integer::from(0_i64)),
+                (
+                    &exact()
+                        .of_integer(&Integer::from(1_i64))
+                        .expect("within the fixture limits"),
+                    &exact()
+                        .of_integer(&Integer::from(0_i64))
+                        .expect("within the fixture limits"),
+                ),
+                bounds(),
+                storage(),
             )
             .expect("a root unit");
-            let key = preimage.key().expect("the unit keys");
+            let key = preimage.key(bounds(), storage()).expect("the unit keys");
             (preimage, key)
         };
         let (one, one_key) = unit_of("one", &empty);
@@ -1827,7 +1873,10 @@ mod quantities {
         )
         .expect("the unit nodes admit");
         let checked = check_declarations(PackageDeclarations {
-            types: TypeEnvironment::default().with_units(UnitTable::declared(&graph, bounds(), storage()).expect("within the fixture limits")),
+            types: TypeEnvironment::default().with_units(
+                UnitTable::declared(&graph, bounds(), storage())
+                    .expect("within the fixture limits"),
+            ),
             aliases: vec![
                 ("Length".to_owned(), quantity(METRE)),
                 (
@@ -1887,7 +1936,10 @@ mod quantities {
                 builtin(BuiltinType::Boolean),
                 Expression::binary(
                     BinaryOperator::Equal,
-                    Expression::power(name("a"), Integer::from(2_i64)),
+                    Expression::power(
+                        name("a"),
+                        fsl_forms::IntegerLiteral::parse("2").expect("a literal"),
+                    ),
                     Expression::binary(BinaryOperator::Multiply, name("a"), name("a")),
                 ),
             )],
@@ -1945,15 +1997,15 @@ mod quantities {
                 &exact()
                     .of_integer(&Integer::from(1000_i64))
                     .expect("within the fixture limits"),
-                &exact().of_integer(&Integer::from(0_i64)).expect("within the fixture limits"),
+                &exact()
+                    .of_integer(&Integer::from(0_i64))
+                    .expect("within the fixture limits"),
             ),
             bounds(),
             storage(),
         )
         .expect("a derived unit");
-        let km = kilometre
-            .key(bounds(), storage())
-            .expect("the unit keys");
+        let km = kilometre.key(bounds(), storage()).expect("the unit keys");
         let graph = admit_unit_graph(
             [
                 (dimension("Length"), node_key(LENGTH)),
@@ -1971,7 +2023,10 @@ mod quantities {
         .expect("metre, second and kilometre admit");
         let km_type = ValueType::Quantity(UnitId::Declared(km.clone()));
         let checked = check_declarations(PackageDeclarations {
-            types: TypeEnvironment::default().with_units(UnitTable::declared(&graph, bounds(), storage()).expect("within the fixture limits")),
+            types: TypeEnvironment::default().with_units(
+                UnitTable::declared(&graph, bounds(), storage())
+                    .expect("within the fixture limits"),
+            ),
             aliases: vec![
                 ("Length".to_owned(), quantity(METRE)),
                 ("Km".to_owned(), km_type),
@@ -2012,10 +2067,11 @@ mod quantities {
     fn a_carried_quantity_conversion_uses_the_target_rounding_mode() {
         use filament_exact::{CarriedQuantityType, IntegerInterval, QuantityCarrier, RoundingMode};
 
-        let carried = ValueType::carried_quantity(CarriedQuantityType::new(
+        let carried = crate::check::test_exact::carried_quantity_of(CarriedQuantityType::new(
             UnitId::Declared(node_key(METRE)),
             QuantityCarrier::Integer {
-                domain: IntegerInterval::new(Integer::from(-2_i64), Integer::from(2_i64))
+                domain: exact()
+                    .interval(Integer::from(-2_i64), Integer::from(2_i64))
                     .expect("ordered bounds"),
                 rounding: RoundingMode::NearestEven,
             },
@@ -2024,7 +2080,7 @@ mod quantities {
             types: TypeEnvironment::default().with_units(units()),
             aliases: vec![
                 ("Length".to_owned(), quantity(METRE)),
-                ("CarriedLength".to_owned(), carried.clone()),
+                ("CarriedLength".to_owned(), copied(&carried)),
             ],
             functions: vec![function(
                 "to_carried",
@@ -2052,7 +2108,7 @@ mod quantities {
         let target_node = checked
             .semantic_graph()
             .nodes()
-            .find(|node| node.key().to_string() == target)
+            .find(|node| key_text(&node.key()) == target)
             .expect("the target carried type node");
         assert_eq!(target_node.semantic_form(), "carried_quantity");
     }
@@ -2068,16 +2124,19 @@ mod quantities {
         use filament_exact::{CarriedQuantityType, DecimalType, QuantityCarrier, RoundingMode};
 
         let carried = |rounding| {
-            ValueType::carried_quantity(CarriedQuantityType::new(
+            crate::check::test_exact::carried_quantity_of(CarriedQuantityType::new(
                 UnitId::Declared(node_key(METRE)),
                 QuantityCarrier::Decimal(
-                    DecimalType::new(
+                    DecimalType::from_bounds(
                         Integer::from(-100_i64),
                         Integer::from(100_i64),
                         2,
                         2,
                         rounding,
+                        bounds(),
+                        storage(),
                     )
+                    .expect("within the fixture limits")
                     .expect("ordered bounds"),
                 ),
             ))
@@ -2127,7 +2186,7 @@ mod quantities {
             let target_node = checked
                 .semantic_graph()
                 .nodes()
-                .find(|node| node.key().to_string() == target)
+                .find(|node| key_text(&node.key()) == target)
                 .expect("the result carried type node");
             assert_eq!(target_node.semantic_form(), "carried_quantity");
             let target_preimage = preimage(target_node);
@@ -2151,49 +2210,65 @@ mod quantities {
 
         let unit = UnitId::Declared(node_key(METRE));
         let integer_carrier = QuantityCarrier::Integer {
-            domain: IntegerInterval::new(Integer::from(-2_i64), Integer::from(2_i64))
+            domain: exact()
+                .interval(Integer::from(-2_i64), Integer::from(2_i64))
                 .expect("ordered bounds"),
             rounding: RoundingMode::Exact,
         };
-        let exact = ValueType::carried_quantity(CarriedQuantityType::new(
+        let exact = crate::check::test_exact::carried_quantity_of(CarriedQuantityType::new(
             unit.clone(),
-            integer_carrier.clone(),
+            integer_carrier,
         ));
-        let same = exact.clone();
-        let rounded = ValueType::carried_quantity(CarriedQuantityType::new(
+        let same = copied(&exact);
+        let rounded = crate::check::test_exact::carried_quantity_of(CarriedQuantityType::new(
             unit,
             QuantityCarrier::Integer {
-                domain: IntegerInterval::new(Integer::from(-2_i64), Integer::from(2_i64))
+                domain: exact()
+                    .interval(Integer::from(-2_i64), Integer::from(2_i64))
                     .expect("ordered bounds"),
                 rounding: RoundingMode::NearestEven,
             },
         ));
-        let decimal = ValueType::carried_quantity(CarriedQuantityType::new(
+        let decimal = crate::check::test_exact::carried_quantity_of(CarriedQuantityType::new(
             UnitId::Declared(node_key(METRE)),
             QuantityCarrier::Decimal(
-                DecimalType::new(
+                DecimalType::from_bounds(
                     Integer::from(-100_i64),
                     Integer::from(100_i64),
                     2,
                     2,
                     RoundingMode::Exact,
+                    bounds(),
+                    storage(),
                 )
+                .expect("within the fixture limits")
                 .expect("ordered bounds"),
             ),
         ));
-        let rational_domain = filament_exact::RationalDomain::new(
-            IntegerInterval::spanning(Integer::from(-3_i64), Integer::from(7_i64)),
-            IntegerInterval::spanning(Integer::one(), Integer::from(12_i64)),
+        let rational_domain = filament_exact::RationalDomain::construct(
+            exact()
+                .interval(Integer::from(-3_i64), Integer::from(7_i64))
+                .expect("ordered bounds"),
+            exact()
+                .interval(Integer::one(), Integer::from(12_i64))
+                .expect("ordered bounds"),
+            bounds(),
+            storage(),
         )
         .expect("valid rational bounds");
-        let rational = ValueType::carried_quantity(CarriedQuantityType::new(
+        let rational = crate::check::test_exact::carried_quantity_of(CarriedQuantityType::new(
             UnitId::Declared(node_key(METRE)),
-            QuantityCarrier::Rational(rational_domain.clone()),
+            QuantityCarrier::Rational(
+                rational_domain
+                    .checked_copy(bounds(), storage())
+                    .expect("within the fixture limits"),
+            ),
         ));
-        let same_rational = ValueType::carried_quantity(CarriedQuantityType::new(
-            UnitId::Declared(node_key(METRE)),
-            QuantityCarrier::Rational(rational_domain),
-        ));
+        let same_rational =
+            crate::check::test_exact::carried_quantity_of(CarriedQuantityType::new(
+                UnitId::Declared(node_key(METRE)),
+                QuantityCarrier::Rational(rational_domain),
+            ));
         let (keys, graph) = lower(&[], units(), |lowering| {
             [&exact, &same, &rounded, &decimal, &rational, &same_rational].map(|value_type| {
                 lowering
@@ -2235,15 +2310,19 @@ mod quantities {
         use filament_exact::{CarriedQuantityType, QuantityCarrier, RationalDomain};
 
         let interval = |low: i64, high: i64| {
-            IntegerInterval::new(Integer::from(low), Integer::from(high)).expect("ordered bounds")
+            exact()
+                .interval(Integer::from(low), Integer::from(high))
+                .expect("ordered bounds")
         };
         let carried = |numerator: (i64, i64), denominator: (i64, i64)| {
-            ValueType::carried_quantity(CarriedQuantityType::new(
+            crate::check::test_exact::carried_quantity_of(CarriedQuantityType::new(
                 UnitId::Declared(node_key(METRE)),
                 QuantityCarrier::Rational(
-                    RationalDomain::new(
+                    RationalDomain::construct(
                         interval(numerator.0, numerator.1),
                         interval(denominator.0, denominator.1),
+                        bounds(),
+                        storage(),
                     )
                     .expect("a positive denominator"),
                 ),
@@ -2298,14 +2377,18 @@ mod quantities {
     fn a_rational_carried_conversion_uses_exact_rounding() {
         use filament_exact::{CarriedQuantityType, QuantityCarrier, RationalDomain};
 
-        let carried = ValueType::carried_quantity(CarriedQuantityType::new(
+        let carried = crate::check::test_exact::carried_quantity_of(CarriedQuantityType::new(
             UnitId::Declared(node_key(METRE)),
             QuantityCarrier::Rational(
-                RationalDomain::new(
-                    IntegerInterval::new(Integer::from(-3_i64), Integer::from(7_i64))
+                RationalDomain::construct(
+                    exact()
+                        .interval(Integer::from(-3_i64), Integer::from(7_i64))
                         .expect("ordered bounds"),
-                    IntegerInterval::new(Integer::from(1_i64), Integer::from(12_i64))
+                    exact()
+                        .interval(Integer::from(1_i64), Integer::from(12_i64))
                         .expect("ordered bounds"),
+                    bounds(),
+                    storage(),
                 )
                 .expect("a positive denominator"),
             ),
@@ -2342,10 +2425,15 @@ mod quantities {
     #[trace("FR-094-AC-7", "TC-419")]
     #[test]
     fn an_unheld_compound_unit_is_an_internal_fault() {
-        let unheld = UnitId::compound(vec![(
-            super::super::super::test_support::fixture_key("unheld"),
-            Integer::from(2_i64),
-        )]);
+        let unheld = UnitId::from_compound_terms(
+            vec![(
+                super::super::super::test_support::fixture_key("unheld"),
+                Integer::from(2_i64),
+            )],
+            bounds(),
+            storage(),
+        )
+        .expect("within the fixture limits");
         let (result, graph) = lower(&[], units(), |lowering| {
             lowering.type_node(&ValueType::Quantity(unheld.clone()), &generated_location())
         });
@@ -2363,9 +2451,19 @@ mod quantities {
     #[test]
     fn a_declared_unit_with_no_admitted_node_is_an_internal_fault() {
         let mut table = UnitTable::default();
-        for unit in unit_graph().units() {
+        let declared = units();
+        for id in declared.ids() {
             table
-                .insert(QuantityUnit::Declared(Box::new(unit.clone())))
+                .insert(
+                    declared
+                        .get(id)
+                        .expect("a declared unit")
+                        .checked_copy(bounds(), storage())
+                        .expect("within the fixture limits"),
+                    bounds(),
+                    storage(),
+                )
+                .expect("within the fixture limits")
                 .expect("a declared unit's id is its key");
         }
         assert!(table.get(UnitId::Declared(node_key(METRE))).is_some());
@@ -2406,7 +2504,15 @@ mod quantities {
         assert_eq!(record_form(&record), Some(("model", "record_value_type")));
         assert_eq!(record_form(&event), Some(("model", "event_type")));
         let keyed = |record: &DomainPackageRecord, form| {
-            model_declaration_key(&record.key().package, "model", form, &record.key().node).unwrap()
+            model_declaration_key(
+                &record.key().package,
+                "model",
+                form,
+                &record.key().node,
+                bounds(),
+                storage(),
+            )
+            .unwrap()
         };
         let record_key = keyed(&record, "record_value_type");
         let event_key = keyed(&event, "event_type");
@@ -2449,12 +2555,16 @@ fn state_machine_declaration_keys_as_a_state_machine_model_node() {
             query("Lifecycle/place", "Lifecycle", None),
         ],
     );
-    let NormalizeOutcome::Completed(view) =
-        normalize(&package, ModelNormalizationLimits::UNLIMITED, bounds(), storage())
-    else {
+    let NormalizeOutcome::Completed(view) = normalize(
+        &package,
+        ModelNormalizationLimits::UNLIMITED,
+        bounds(),
+        storage(),
+    ) else {
         panic!("the state machine normalizes");
     };
-    let model = AdmittedModel::new(&package, &view, bounds(), storage()).expect("the view is the package's own");
+    let model = AdmittedModel::new(&package, &view, bounds(), storage())
+        .expect("the view is the package's own");
     let models = std::slice::from_ref(&model);
     let location = generated_location();
     let (node, graph) = lower(models, Default::default(), |lowering| {
@@ -2507,12 +2617,16 @@ fn keyed_form(records: Vec<DomainPackageRecord>, name: &str) -> (NodeTag, String
         },
         records,
     );
-    let NormalizeOutcome::Completed(view) =
-        normalize(&package, ModelNormalizationLimits::UNLIMITED, bounds(), storage())
-    else {
+    let NormalizeOutcome::Completed(view) = normalize(
+        &package,
+        ModelNormalizationLimits::UNLIMITED,
+        bounds(),
+        storage(),
+    ) else {
         panic!("the package normalizes");
     };
-    let model = AdmittedModel::new(&package, &view, bounds(), storage()).expect("the view is the package's own");
+    let model = AdmittedModel::new(&package, &view, bounds(), storage())
+        .expect("the view is the package's own");
     let location = generated_location();
     let (node, graph) = lower(
         std::slice::from_ref(&model),

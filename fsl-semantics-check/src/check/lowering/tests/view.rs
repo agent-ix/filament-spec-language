@@ -8,11 +8,11 @@
 use serde_json::{json, Value as Json};
 
 use super::*;
-use crate::check::test_exact::exact;
 use crate::check::node_key::{
     BindingValue, GroupMember, LeafSegment, LeafTerm, LiteralValue, MemberTerm, NodeRef,
     OperationMode, TupleMember,
 };
+use crate::check::test_exact::exact;
 
 /// The node's content as JSON: `version`, `node_tag`, `semantic_form`,
 /// `semantic_type`, `declaration`, `owner`, `owner_model`, `recursion` and
@@ -130,21 +130,29 @@ fn literal_json(value: &LiteralValue) -> (&'static str, Json) {
         LiteralValue::Count(value) => ("integer", json!(value)),
         LiteralValue::Rational(value) => (
             "rational",
-            json!(exact().rational_text(value).expect("within the fixture limits")),
+            json!(exact()
+                .rational_text(value)
+                .expect("within the fixture limits")),
         ),
         LiteralValue::Decimal(text) => ("decimal", json!(text)),
         LiteralValue::Float32Bits(bits) => ("float32_bits", json!(format!("{bits:08x}"))),
         LiteralValue::Float64Bits(bits) => ("float64_bits", json!(format!("{bits:016x}"))),
         LiteralValue::Quantity(value) => (
             "quantity",
-            json!(exact().rational_text(value).expect("within the fixture limits")),
+            json!(exact()
+                .rational_text(value)
+                .expect("within the fixture limits")),
         ),
         LiteralValue::ClockBound(value) => (
             "quantity",
             json!(format!(
                 "{}/{}",
-                exact().text(value.numerator()).expect("within the fixture limits"),
-                exact().text(value.denominator()).expect("within the fixture limits")
+                exact()
+                    .text(value.numerator())
+                    .expect("within the fixture limits"),
+                exact()
+                    .text(value.denominator())
+                    .expect("within the fixture limits")
             )),
         ),
         LiteralValue::Text(text) => ("text", json!(text)),

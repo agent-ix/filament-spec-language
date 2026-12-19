@@ -96,14 +96,12 @@ fn a_package_map_of_clocks_lists_a_key_selected_place() {
             }),
         ],
     );
-    let NormalizeOutcome::Completed(view) =
-        normalize(
-            &package,
-            ModelNormalizationLimits::UNLIMITED,
-            crate::check::test_exact::bounds(),
-            crate::check::test_exact::storage(),
-        )
-    else {
+    let NormalizeOutcome::Completed(view) = normalize(
+        &package,
+        ModelNormalizationLimits::UNLIMITED,
+        crate::check::test_exact::bounds(),
+        crate::check::test_exact::storage(),
+    ) else {
         panic!("the package normalizes");
     };
     let model = AdmittedModel::new(
@@ -191,14 +189,12 @@ fn a_map_slot_selector_is_the_key_node_of_the_map_type() {
         },
         records,
     );
-    let NormalizeOutcome::Completed(view) =
-        normalize(
-            &package,
-            ModelNormalizationLimits::UNLIMITED,
-            crate::check::test_exact::bounds(),
-            crate::check::test_exact::storage(),
-        )
-    else {
+    let NormalizeOutcome::Completed(view) = normalize(
+        &package,
+        ModelNormalizationLimits::UNLIMITED,
+        crate::check::test_exact::bounds(),
+        crate::check::test_exact::storage(),
+    ) else {
         panic!("the package normalizes");
     };
     let model = AdmittedModel::new(
@@ -255,19 +251,23 @@ fn a_map_slot_selector_is_the_key_node_of_the_map_type() {
         .clock_places(&fields, model_node, &location)
         .expect("the places lower");
     let expected = |lowering: &mut Lowering<'_>, keys: &ValueType| {
-        crate::check::test_exact::key_text(&lowering
-            .map_key_node(keys, &location)
-            .expect("the key node")
-            .admitted()
-            .cloned()
-            .expect("an admitted key node"))
+        crate::check::test_exact::key_text(
+            &lowering
+                .map_key_node(keys, &location)
+                .expect("the key node")
+                .admitted()
+                .cloned()
+                .expect("an admitted key node"),
+        )
     };
     let text = expected(&mut lowering, &ValueType::String);
     let integer = expected(&mut lowering, &ValueType::Integer);
     let boolean = expected(&mut lowering, &ValueType::Boolean);
-    let native_string = crate::check::test_exact::key_text(&lowering
-        .type_node(&ValueType::String, &location)
-        .expect("the native string node"));
+    let native_string = crate::check::test_exact::key_text(
+        &lowering
+            .type_node(&ValueType::String, &location)
+            .expect("the native string node"),
+    );
     assert_ne!(text, native_string, "Text is not the native string node");
     let graph = lowering.finish(&location).expect("lowering finishes").graph;
     // Each place's field name and the digest its slot step's selector

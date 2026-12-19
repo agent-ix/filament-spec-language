@@ -1444,7 +1444,10 @@ mod stack_safe_tests {
     }
 
     fn occurrence() -> OccurrenceKey {
-        OccurrenceKey::new(fixture_key("claim"), crate::check::test_exact::origin("claim", 0))
+        OccurrenceKey::new(
+            fixture_key("claim"),
+            crate::check::test_exact::origin("claim", 0),
+        )
     }
 
     fn constraint(
@@ -1618,14 +1621,12 @@ mod stack_safe_tests {
             },
             records,
         );
-        let NormalizeOutcome::Completed(view) =
-            normalize(
-                &package,
-                ModelNormalizationLimits::UNLIMITED,
-                crate::check::test_exact::bounds(),
-                crate::check::test_exact::storage(),
-            )
-        else {
+        let NormalizeOutcome::Completed(view) = normalize(
+            &package,
+            ModelNormalizationLimits::UNLIMITED,
+            crate::check::test_exact::bounds(),
+            crate::check::test_exact::storage(),
+        ) else {
             panic!("the package normalizes");
         };
         AdmittedModel::new(
@@ -1634,8 +1635,8 @@ mod stack_safe_tests {
             crate::check::test_exact::bounds(),
             crate::check::test_exact::storage(),
         )
-            .expect("the view is the package's own")
-            .with_alias("m")
+        .expect("the view is the package's own")
+        .with_alias("m")
     }
 
     fn claim(context: Context) -> ClaimDraft {

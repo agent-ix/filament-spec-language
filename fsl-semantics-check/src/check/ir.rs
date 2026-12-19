@@ -590,7 +590,8 @@ pub(crate) fn coerce_builds_narrow(
 ) -> Result<bool, Stop> {
     Ok(match operand {
         ValueType::Int(source) => {
-            !(exact.contains(interval, source.lower())? && exact.contains(interval, source.upper())?)
+            !(exact.contains(interval, source.lower())?
+                && exact.contains(interval, source.upper())?)
         }
         _ => true,
     })
@@ -710,8 +711,14 @@ mod tests {
         assert!(!same(&nan, &CheckedLiteral(float(0x7ff8_0000_0000_0002))));
         assert!(!same(&nan, &CheckedLiteral(float(0x3ff0_0000_0000_0000))));
         let nested = CheckedLiteral(option(0x7ff8_0000_0000_0001));
-        assert!(same(&nested, &CheckedLiteral(option(0x7ff8_0000_0000_0001))));
-        assert!(!same(&nested, &CheckedLiteral(option(0x7ff8_0000_0000_0002))));
+        assert!(same(
+            &nested,
+            &CheckedLiteral(option(0x7ff8_0000_0000_0001))
+        ));
+        assert!(!same(
+            &nested,
+            &CheckedLiteral(option(0x7ff8_0000_0000_0002))
+        ));
         // A population has no canonical key and is compared by identity.
         let population = |byte: u8| {
             Value::Population(
