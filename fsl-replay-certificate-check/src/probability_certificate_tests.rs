@@ -7,7 +7,8 @@ mod tests {
     #[trace("FR-203-AC-12")]
     #[test]
     fn checked_mixed_initial_entries_reject_missing_duplicate_and_nonactivation_values() {
-        let value = Rational::new(Integer::from(3_i64), Integer::from(4_i64)).expect("three quarters is a valid rational");
+        let value = Rational::new(Integer::from(3_i64), Integer::from(4_i64))
+            .expect("three quarters is a valid rational");
         let accepted = ExactProbabilityAcceptance {
             value: value.clone(),
             side: ProbabilityBoundSide::AtMost,
@@ -36,7 +37,6 @@ mod tests {
         let mut nonactivating = entry;
         nonactivating.initial = 0;
         assert!(!accepted.initial_entries_match(&[nonactivating]));
-
     }
 
     fn key(value: u8) -> ProbabilityProductKey {
@@ -1284,26 +1284,37 @@ mod tests {
         );
     }
 
-    /// FR-921-AC-23: with a work budget of 0 units each graph pass stops at
-    /// the first edge it reads, with the meter's own work-unit refusal.
+    /// FR-921-AC-23: with a visit bound of 0 each graph pass stops at
+    /// the first edge it reads, with the visit bound's search-limit stop.
     #[trace("TC-2490", "FR-921-AC-23")]
     #[test]
-    fn a_spent_work_budget_stops_each_graph_pass() {
+    fn a_spent_visit_bound_stops_each_graph_pass() {
         let graph = hand_graph(&[(0, vec![vec![edge(0, 1, 2), edge(1, 1, 2)]])], &[1]);
         let values: BTreeMap<_, _> = [(key(0), rational(1)), (key(1), rational(1))]
             .into_iter()
             .collect();
         let stopped = |pass: &dyn Fn(&mut GraphWork<'_>) -> Option<ExactProbabilityGraphError>| {
-            let mut limits = crate::AccountingLimits::default().0;
-            limits.work_units = 0;
-            let mut meter = filament_exact::Meter::new(limits);
-            let mut work = GraphWork::metered(&mut meter);
+            let limits = ProbabilityDocumentLimits {
+                bytes: 1_000_000,
+                storage_bytes: 1_000_000,
+                states: 100,
+                edges: 100,
+                scalar_bits: 128,
+                state_edge_visits: 0,
+            };
+            let bounds = ProbabilityBounds::new(&limits, &Cancel::new());
+            let check = ProbabilityCheck::start(&bounds);
+            let mut work = GraphWork::metered(&check);
             assert_eq!(
                 pass(&mut work),
                 Some(ExactProbabilityGraphError::LimitReached)
             );
-            let spent = work.spent.expect("the meter refused");
-            assert_eq!(spent.limit_kind, filament_exact::LimitKind::WorkUnits);
+            let spent = work.spent.expect("the visit bound refused");
+            assert!(matches!(
+                spent,
+                ProbabilityDocumentError::Stopped(record)
+                    if record.setting == Some(MAX_STATE_EDGE_VISITS)
+            ));
         };
         stopped(&|work| nonprogressive_end_components(&graph, &Cancel::new(), None, work).err());
         stopped(&|work| stops_for_every_scheduler(&graph, &[], &Cancel::new(), work).err());

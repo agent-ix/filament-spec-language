@@ -1366,13 +1366,13 @@ pub(in crate::probability_certificate) fn on_each_outcome_with_work_scope(
         RootsOutcome::Undefined(evidence) => return Ok(OnEachOutcome::Undefined { evidence }),
     };
     if subject.workload.is_none() {
-        return reset_optimum_outcome(system, item, &subject, &found, limits, cancel);
+        return reset_optimum_outcome(system, item, &subject, &found, limits, cancel, work);
     }
     let own_bounds = ProbabilityBounds::new(&limits, cancel);
     let own_check = ProbabilityCheck::start(&own_bounds);
     let meter = work.unwrap_or(&own_check);
     let mut arith = Arith {
-        meter: meter,
+        meter,
         cancel,
         limits,
     };
@@ -1417,6 +1417,7 @@ fn reset_optimum_outcome(
     roots: &[Root],
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
+    work: Option<&ProbabilityCheck<'_>>,
 ) -> Result<OnEachOutcome, ProbabilityDocumentError> {
     let minimum = matches!(subject.bound, Bound::AtLeast(_));
     let mut post_values = BTreeMap::new();
@@ -1425,7 +1426,9 @@ fn reset_optimum_outcome(
     let mut reset_ranks = BTreeMap::new();
     let mut reset_policy = BTreeMap::new();
     let mut any_activation = false;
-    let mut reset_meter = filament_exact::Meter::new(limits.accounting).with_cancel(cancel.clone());
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let reset_meter = work.unwrap_or(&own_check);
     let mut reset_process = false;
     let mut failing: Option<&Root> = None;
     for root in roots {
@@ -1474,7 +1477,7 @@ fn reset_optimum_outcome(
             root.walk.clone()
         };
         let (active_memo, active_ranks) =
-            post_graph_optimum(&walk, minimum, limits, &mut reset_meter, cancel)?;
+            post_graph_optimum(&walk, minimum, limits, reset_meter, cancel)?;
         if walk
             .states
             .get(&walk.root)
@@ -1510,7 +1513,7 @@ fn reset_optimum_outcome(
                 minimum,
             },
             limits,
-            &mut reset_meter,
+            reset_meter,
             cancel,
         )?;
         if failing.is_none_or(|known| {
@@ -2807,7 +2810,7 @@ pub(crate) fn replay_on_each_witness_with_work_scope(
     let own_check = ProbabilityCheck::start(&own_bounds);
     let meter = work.unwrap_or(&own_check);
     let mut arith = Arith {
-        meter: meter,
+        meter,
         cancel,
         limits,
     };
@@ -5096,8 +5099,8 @@ fn check_optimum_document(
     let Some(value) = least else {
         return Err(ProbabilityDocumentError::Malformed);
     };
-    Ok(ExactProbabilityCertificateCheck::Accepted(
-        Box::new(ExactProbabilityAcceptance {
+    Ok(ExactProbabilityCertificateCheck::Accepted(Box::new(
+        ExactProbabilityAcceptance {
             initial_values: Some(CheckedInitialValues {
                 values: coverage,
                 bindings,
@@ -5111,8 +5114,8 @@ fn check_optimum_document(
                 values: rows_of(&reset_values),
             },
             document: Some(bytes.into()),
-        }),
-    ))
+        },
+    )))
 }
 
 fn expectation(
@@ -5316,7 +5319,7 @@ fn check_in_role(
             bytes,
             limits,
             cancel,
-            meter: meter,
+            meter,
             role,
         });
     }
@@ -5366,7 +5369,7 @@ fn check_in_role(
         Mode::Optimum { .. } => return Err(ProbabilityDocumentError::Malformed),
     };
     let mut arith = Arith {
-        meter: meter,
+        meter,
         cancel,
         limits,
     };
@@ -5499,8 +5502,8 @@ fn check_in_role(
     let Some(least) = least else {
         return Err(ProbabilityDocumentError::Malformed);
     };
-    Ok(ExactProbabilityCertificateCheck::Accepted(
-        Box::new(ExactProbabilityAcceptance {
+    Ok(ExactProbabilityCertificateCheck::Accepted(Box::new(
+        ExactProbabilityAcceptance {
             initial_values: Some(CheckedInitialValues {
                 values: coverage,
                 bindings,
@@ -5514,8 +5517,8 @@ fn check_in_role(
                 values: rows_of(&numerator),
             },
             document: Some(bytes.into()),
-        }),
-    ))
+        },
+    )))
 }
 
 #[implements("FR-204-AC-57")]
@@ -5736,8 +5739,8 @@ fn check_timed_windows_mode(
             },
         ));
     };
-    Ok(ExactProbabilityCertificateCheck::Accepted(
-        Box::new(ExactProbabilityAcceptance {
+    Ok(ExactProbabilityCertificateCheck::Accepted(Box::new(
+        ExactProbabilityAcceptance {
             initial_values: Some(CheckedInitialValues {
                 values: coverage,
                 bindings,
@@ -5749,8 +5752,8 @@ fn check_timed_windows_mode(
             side,
             certificate: ExactProbabilityCertificate { values: Vec::new() },
             document: Some(bytes.into()),
-        }),
-    ))
+        },
+    )))
 }
 
 /// Whether the claim `item` names is read under a scheduler choice rather
@@ -5828,7 +5831,7 @@ mod tests {
             states: 10_000,
             edges: 100_000,
             scalar_bits: 512,
-            accounting: crate::AccountingLimits::default().0,
+            state_edge_visits: 10_000_000,
         }
     }
 
@@ -5892,14 +5895,12 @@ mod tests {
                 vec![vec![(u.clone(), rational(1))], vec![(active, rational(1))]],
             ),
         ]);
+        let own_limits = test_limits();
+        let own_bounds = ProbabilityBounds::new(&own_limits, &Cancel::new());
+        let own_check = ProbabilityCheck::start(&own_bounds);
         assert_eq!(
-            waiting_end_component_members(
-                &waiting,
-                &choices,
-                &mut filament_exact::Meter::new(crate::AccountingLimits::default().0),
-                &Cancel::new(),
-            )
-            .expect("the two-state SCC is finite"),
+            waiting_end_component_members(&waiting, &choices, &own_check, &Cancel::new(),)
+                .expect("the two-state SCC is finite"),
             waiting,
             "u and v each have a closed action inside the same waiting SCC"
         );
@@ -5938,11 +5939,14 @@ mod tests {
             ),
             (dead.clone(), vec![vec![(active, rational(1))]]),
         ]);
+        let own_limits = test_limits();
+        let own_bounds = ProbabilityBounds::new(&own_limits, &Cancel::new());
+        let own_check = ProbabilityCheck::start(&own_bounds);
         assert_eq!(
             waiting_end_component_members(
                 &waiting,
                 &choices,
-                &mut filament_exact::Meter::new(crate::AccountingLimits::default().0),
+                &own_check,
                 &Cancel::new(),
             )
             .expect("the closed supports are finite"),
@@ -5969,8 +5973,10 @@ mod tests {
             states: 10,
             edges: 10,
             scalar_bits: 64,
-            accounting: crate::AccountingLimits::default().0,
+            state_edge_visits: 10_000_000,
         };
+        let own_bounds = ProbabilityBounds::new(&limits, &Cancel::new());
+        let own_check = ProbabilityCheck::start(&own_bounds);
         assert!(matches!(
             evaluate_reset_policy(
                 &waiting,
@@ -5978,7 +5984,7 @@ mod tests {
                 &policy,
                 &post,
                 limits,
-                &mut filament_exact::Meter::new(limits.accounting),
+                &own_check,
                 &Cancel::new(),
             ),
             Err(ProbabilityDocumentError::Limit {
@@ -6007,20 +6013,14 @@ mod tests {
             states: 10,
             edges: 10,
             scalar_bits: 64,
-            accounting: crate::AccountingLimits::default().0,
+            state_edge_visits: 10_000_000,
         };
         let cancel = Cancel::new();
         cancel.cancel(filament_exact::CancelCause::Deadline);
+        let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+        let own_check = ProbabilityCheck::start(&own_bounds);
         assert!(matches!(
-            evaluate_reset_policy(
-                &waiting,
-                &choices,
-                &policy,
-                &post,
-                limits,
-                &mut filament_exact::Meter::new(limits.accounting).with_cancel(cancel.clone()),
-                &cancel,
-            ),
+            evaluate_reset_policy(&waiting, &choices, &policy, &post, limits, &own_check, &cancel,),
             Err(ProbabilityDocumentError::Cancelled(
                 filament_exact::CancelCause::Deadline
             ))
@@ -6046,11 +6046,12 @@ mod tests {
         };
         let forged = BTreeMap::from([(state.clone(), rational(1))]);
         let limits = test_limits();
-        let mut meter = filament_exact::Meter::new(limits.accounting);
-        let rejection =
-            check_cyclic_post_values(&graph, &forged, false, meter, &Cancel::new())
-                .expect("the finite cyclic checker settles")
-                .expect("a positive fixed point in a closed non-target component is rejected");
+        let own_bounds = ProbabilityBounds::new(&limits, &Cancel::new());
+        let own_check = ProbabilityCheck::start(&own_bounds);
+        let meter = &own_check;
+        let rejection = check_cyclic_post_values(&graph, &forged, false, meter, &Cancel::new())
+            .expect("the finite cyclic checker settles")
+            .expect("a positive fixed point in a closed non-target component is rejected");
         assert_eq!(
             rejection.rule,
             ProbabilityCertificateRule::InequalityFails,
@@ -6095,7 +6096,9 @@ mod tests {
         ]);
         let walk = test_walk(states.clone(), x.clone());
         let limits = test_limits();
-        let mut meter = filament_exact::Meter::new(limits.accounting);
+        let own_bounds = ProbabilityBounds::new(&limits, &Cancel::new());
+        let own_check = ProbabilityCheck::start(&own_bounds);
+        let meter = &own_check;
         let (maximum, maximum_ranks) =
             post_graph_optimum(&walk, false, limits, meter, &Cancel::new())
                 .expect("maximum on the active cycle is finite");
@@ -6139,15 +6142,11 @@ mod tests {
             ]),
             roots: Vec::new(),
         };
-        assert!(check_cyclic_post_values(
-            &rebuilt_graph,
-            &maximum,
-            false,
-            meter,
-            &Cancel::new(),
-        )
-        .expect("independent maximum post check")
-        .is_none());
+        assert!(
+            check_cyclic_post_values(&rebuilt_graph, &maximum, false, meter, &Cancel::new(),)
+                .expect("independent maximum post check")
+                .is_none()
+        );
 
         let (minimum, minimum_ranks) =
             post_graph_optimum(&walk, true, limits, meter, &Cancel::new())
@@ -6164,14 +6163,9 @@ mod tests {
         let positive_minimum_walk = test_walk(states, x.clone());
         rebuilt_graph.nodes.get_mut(&x).expect("rebuilt x").choices =
             positive_minimum_walk.states[&x].choices.clone();
-        let (positive_minimum, positive_minimum_ranks) = post_graph_optimum(
-            &positive_minimum_walk,
-            true,
-            limits,
-            meter,
-            &Cancel::new(),
-        )
-        .expect("minimum positive cyclic reachability value is finite");
+        let (positive_minimum, positive_minimum_ranks) =
+            post_graph_optimum(&positive_minimum_walk, true, limits, meter, &Cancel::new())
+                .expect("minimum positive cyclic reachability value is finite");
         assert_eq!(positive_minimum[&x], quarter);
         assert_eq!(positive_minimum_ranks[&x], 1);
         assert!(check_cyclic_post_values(
@@ -6255,7 +6249,7 @@ mod window_root_tests {
                 states: 100,
                 edges: 100,
                 scalar_bits: 128,
-                accounting: crate::AccountingLimits::default().0,
+                state_edge_visits: 10_000_000,
             },
             &cancel,
         )
@@ -6353,7 +6347,7 @@ mod window_root_tests {
             states: 100,
             edges: 100,
             scalar_bits: 128,
-            accounting: crate::AccountingLimits::default().0,
+            state_edge_visits: 10_000_000,
         };
         let cancel = Cancel::new();
         let bytes = write_on_each_window_document(&document, limits, &cancel).unwrap();

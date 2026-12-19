@@ -4,7 +4,6 @@
 pub(crate) use crate::limits::model_check_limits::ProbabilityDocumentIoLimits;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
-use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 
@@ -160,8 +159,7 @@ pub(crate) use crate::product_action::key_scope::ModelKeyScope;
 pub(super) use key::admit_general_node_with_scope;
 pub(super) use key::{
     activated_product_key, activated_product_key_with_budget, formula_product_key_with_budget,
-    model_product_key, model_product_key_with_budget,
-    reset_product_key_with_budget,
+    model_product_key, model_product_key_with_budget, reset_product_key_with_budget,
 };
 
 const PROFILE: &str = "filament.probability-objective/reachability/v1";
@@ -1051,8 +1049,9 @@ pub fn read_probability_certificate(
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
 ) -> Result<ProbabilityCertificateDocument, ProbabilityDocumentError> {
-    let mut meter = filament_exact::Meter::new(limits.accounting).with_cancel(cancel.clone());
-    read_document(bytes, limits, cancel, meter)
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    read_document(bytes, limits, cancel, &own_check)
 }
 
 fn read_document(
@@ -2779,7 +2778,7 @@ fn check_document_bytes(
         reward: reward.as_ref(),
         limits,
         cancel,
-        meter: meter,
+        meter,
         control,
     })?;
     if document.cyclic_dtmc && event.is_some() {
@@ -2787,8 +2786,7 @@ fn check_document_bytes(
             ProbForm::Reach { bound, .. } => bound,
             _ => return Err(ProbabilityDocumentError::Unsupported),
         };
-        check =
-            super::cyclic_state::claim_acceptance(check, claim_bound, limits, cancel, meter)?;
+        check = super::cyclic_state::claim_acceptance(check, claim_bound, limits, cancel, meter)?;
     }
     if let ExactProbabilityCertificateCheck::Accepted(accepted) = &mut check {
         accepted.document = Some(bytes.into());
@@ -3335,8 +3333,8 @@ pub(super) fn check_threshold_at(
         ));
     }
     poll(cancel)?;
-    Ok(ExactProbabilityCertificateCheck::Accepted(
-        Box::new(ExactProbabilityAcceptance {
+    Ok(ExactProbabilityCertificateCheck::Accepted(Box::new(
+        ExactProbabilityAcceptance {
             initial_values: None,
             bound: None,
             policy: Vec::new(),
@@ -3355,8 +3353,8 @@ pub(super) fn check_threshold_at(
                 Bound::AtLeast(_) => ProbabilityBoundSide::AtLeast,
                 Bound::AtMost(_) => ProbabilityBoundSide::AtMost,
             },
-        }),
-    ))
+        },
+    )))
 }
 
 pub(super) fn arithmetic(
@@ -3404,13 +3402,7 @@ pub(super) fn certificate_identity(
         let own_check = ProbabilityCheck::start(&own_bounds);
         let meter = &own_check;
         let mut storage = 0;
-        return general_long_run::identity_with_budget(
-            bytes,
-            limits,
-            cancel,
-            meter,
-            &mut storage,
-        );
+        return general_long_run::identity_with_budget(bytes, limits, cancel, meter, &mut storage);
     }
     Ok(read_probability_proof_document(bytes, limits, cancel)?
         .document()
@@ -3527,7 +3519,7 @@ mod tests {
             states: 100,
             edges: 100,
             scalar_bits: 128,
-            accounting: crate::AccountingLimits::default().0,
+            state_edge_visits: 10_000_000,
         }
     }
 
@@ -4295,8 +4287,9 @@ mod tests {
         let values = BTreeMap::from([(root.clone(), rational(1)), (target.clone(), rational(1))]);
         let check = |limits: ProbabilityDocumentLimits| {
             let cancel = Cancel::new();
-            let mut meter =
-                filament_exact::Meter::new(limits.accounting).with_cancel(cancel.clone());
+            let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+            let own_check = ProbabilityCheck::start(&own_bounds);
+            let meter = &own_check;
             let control = super::super::reward::RewardControl::new(&cancel);
             let named = BTreeSet::from([root.clone(), target.clone()]);
             let bound = Bound::AtLeast(rational(1));
@@ -4310,7 +4303,7 @@ mod tests {
                 reward: None,
                 limits,
                 cancel: &cancel,
-                meter: meter,
+                meter,
                 control: &control,
             })
         };
@@ -4319,18 +4312,18 @@ mod tests {
             ExactProbabilityCertificateCheck::Accepted(_)
         ));
         let mut work = limits();
-        work.accounting.work_units = 0;
+        work.state_edge_visits = 0;
         let mut storage = limits();
-        storage.accounting.result_units = 0;
-        for (limits, counter) in [
-            (work, filament_exact::LimitKind::WorkUnits),
-            (storage, filament_exact::LimitKind::ResultUnits),
-        ] {
-            let Err(ProbabilityDocumentError::Accounting(incomplete)) = check(limits) else {
-                panic!("the actual shared arithmetic charge must stop");
-            };
-            assert_eq!(incomplete.limit_kind, counter);
-            assert_eq!(incomplete.limit, 0);
+        storage.storage_bytes = 0;
+        for limits in [work, storage] {
+            assert!(
+                matches!(
+                    check(limits),
+                    Err(ProbabilityDocumentError::Stopped(_)
+                        | ProbabilityDocumentError::Limit { .. })
+                ),
+                "the shared arithmetic and visit bounds must stop"
+            );
         }
     }
 

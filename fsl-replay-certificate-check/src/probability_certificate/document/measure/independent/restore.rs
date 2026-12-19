@@ -122,11 +122,7 @@ pub(in crate::probability_certificate) fn preflight(
         return Err(Stop::Malformed("accumulator"));
     }
     if let Some(threshold) = threshold.filter(|_| expected_activation) {
-        if !completed(filament_exact::order_numbers(
-            OrderingOperator::LessOrEqual,
-            OrderedOperands::Rationals(&amount, threshold),
-            budget.meter(),
-        ))? {
+        if !less_or_equal(&amount, threshold, budget)? {
             return Err(Stop::Malformed("accumulator"));
         }
     }
@@ -243,11 +239,7 @@ fn fraction_fields(
             let total_sum = rational(total, max_bytes, budget)?;
             let zero = Rational::from_integer(Integer::zero());
             for (left, right) in [(&zero, &true_sum), (&true_sum, &total_sum)] {
-                if !completed(filament_exact::order_numbers(
-                    OrderingOperator::LessOrEqual,
-                    OrderedOperands::Rationals(left, right),
-                    budget.meter(),
-                ))? {
+                if !less_or_equal(left, right, budget)? {
                     return Err(Stop::Malformed("control"));
                 }
             }
@@ -290,9 +282,37 @@ fn text(node: NodeRef<'_>) -> Result<&str, Stop> {
 fn completed<T>(outcome: Outcome<T>) -> Result<T, Stop> {
     match outcome {
         Outcome::Completed(value) => Ok(value),
-        Outcome::Incomplete(error) => Err(Stop::Accounting(Box::new(error))),
-        Outcome::Undefined(_) | Outcome::Refused(_) => Err(Stop::Malformed("accumulator")),
+        Outcome::Stopped(filament_exact::Stop::Semantic(_)) => Err(Stop::Malformed("accumulator")),
+        Outcome::Stopped(stop) => Err(Stop::KernelStop(Box::new(stop))),
     }
+}
+
+fn less_or_equal(
+    left: &Rational,
+    right: &Rational,
+    budget: &mut dyn ModelRestoreBudget,
+) -> Result<bool, Stop> {
+    let (bounds, storage) = budget.bounds();
+    completed(filament_exact::order_numbers(
+        OrderingOperator::LessOrEqual,
+        OrderedOperands::Rationals(left, right),
+        bounds,
+        storage,
+    ))
+}
+
+fn divide(
+    numerator: &Rational,
+    denominator: &Rational,
+    budget: &mut dyn ModelRestoreBudget,
+) -> Result<Rational, Stop> {
+    let (bounds, storage) = budget.bounds();
+    completed(filament_exact::evaluate_rational_arithmetic(
+        RationalArithmetic::Divide(numerator, denominator),
+        None,
+        bounds,
+        storage,
+    ))
 }
 
 #[implements("FR-196-AC-9")]
@@ -326,11 +346,7 @@ fn rational(
     let original_denominator = text(denominator)?;
     let numerator = Rational::from_integer(integer(numerator, budget)?);
     let denominator = Rational::from_integer(integer(denominator, budget)?);
-    let value = completed(filament_exact::evaluate_rational_arithmetic(
-        RationalArithmetic::Divide(&numerator, &denominator),
-        None,
-        budget.meter(),
-    ))?;
+    let value = divide(&numerator, &denominator, budget)?;
     for (value, original) in [
         (value.numerator(), original_numerator),
         (value.denominator(), original_denominator),

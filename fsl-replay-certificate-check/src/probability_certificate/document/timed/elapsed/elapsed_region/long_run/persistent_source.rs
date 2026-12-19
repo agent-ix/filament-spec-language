@@ -129,7 +129,6 @@ pub(super) fn derive(
 
 #[cfg(test)]
 mod tests {
-use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
     use super::*;
     use ix_trace_rs::trace;
 
@@ -208,7 +207,6 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
         let cancel = filament_exact::Cancel::new();
         let limits = crate::probability_certificate::document::ProbabilityDocumentLimits::for_exact(
             &crate::ExactProbLimits::default(),
-            system.meter_limits(),
         );
         let own_bounds = ProbabilityBounds::new(&limits, &cancel);
         let own_check = ProbabilityCheck::start(&own_bounds);
@@ -217,7 +215,7 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
         let mut budget = Budget {
             limits,
             cancel: &cancel,
-            meter: meter,
+            meter,
             storage: &mut storage,
         };
         let grid = grid::reconstruct(&timed, original, &mut budget).unwrap();
@@ -272,7 +270,6 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
             let limits =
                 crate::probability_certificate::document::ProbabilityDocumentLimits::for_exact(
                     &crate::ExactProbLimits::default(),
-                    system.meter_limits(),
                 );
             let own_bounds = ProbabilityBounds::new(&limits, &cancel);
             let own_check = ProbabilityCheck::start(&own_bounds);
@@ -281,7 +278,7 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
             let mut budget = Budget {
                 limits,
                 cancel: &cancel,
-                meter: meter,
+                meter,
                 storage: &mut storage,
             };
             let grid = grid::reconstruct(&timed, original, &mut budget).unwrap();

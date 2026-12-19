@@ -1581,7 +1581,7 @@ fn follow_operations(
     let mut keep = |state: &TimedState,
                     discrete: &JsonValue,
                     steps: Option<StepsPhase>,
-                    meter: &mut filament_exact::Meter|
+                    meter: &ProbabilityCheck<'_>|
      -> Result<(), ProbabilityDocumentError> {
         let reached = Reached {
             discrete: discrete.clone(),

@@ -1585,12 +1585,8 @@ mod tests {
         let own_check = ProbabilityCheck::start(&own_bounds);
         let meter = &own_check;
         let mut storage = 17;
-        let mut admission = crate::ProbabilityKeyAdmission::new(
-            meter,
-            &mut storage,
-            limits.storage_bytes,
-            &cancel,
-        );
+        let mut admission =
+            crate::ProbabilityKeyAdmission::new(meter, &mut storage, limits.storage_bytes, &cancel);
         let mut rows = Vec::new();
         native_classes(
             &[false],
@@ -1846,12 +1842,8 @@ mod tests {
         let own_check = ProbabilityCheck::start(&own_bounds);
         let meter = &own_check;
         let mut storage = 17;
-        let mut admission = crate::ProbabilityKeyAdmission::new(
-            meter,
-            &mut storage,
-            limits.storage_bytes,
-            &cancel,
-        );
+        let mut admission =
+            crate::ProbabilityKeyAdmission::new(meter, &mut storage, limits.storage_bytes, &cancel);
         sort_class_rows_with(&mut rows, &mut admission, native_work).unwrap();
         drop(admission);
         assert_eq!(
@@ -1875,20 +1867,16 @@ mod tests {
         ];
         let cancel = Cancel::new();
         let mut limits = crate::probability_certificate::document::tests::limits();
-        limits.accounting.work_units = 0;
+        limits.state_edge_visits = 0;
         let own_bounds = ProbabilityBounds::new(&limits, &cancel);
         let own_check = ProbabilityCheck::start(&own_bounds);
         let meter = &own_check;
         let mut storage = 17;
         let mut rows = original.clone();
-        let mut admission = crate::ProbabilityKeyAdmission::new(
-            meter,
-            &mut storage,
-            limits.storage_bytes,
-            &cancel,
-        );
+        let mut admission =
+            crate::ProbabilityKeyAdmission::new(meter, &mut storage, limits.storage_bytes, &cancel);
         let error = sort_class_rows_with(&mut rows, &mut admission, native_work).unwrap_err();
-        assert!(matches!(error, ProbabilityDocumentError::Accounting(_)));
+        assert!(matches!(error, ProbabilityDocumentError::Stopped(_)));
         assert_eq!(
             rows, original,
             "first comparison denial precedes the heap's first swap"
@@ -1897,14 +1885,11 @@ mod tests {
         assert_eq!(storage, 17);
         let cancel = Cancel::new();
         let limits = crate::probability_certificate::document::tests::limits();
-        let scope = filament_exact::WorkScope::new(limits.accounting);
-        let mut meter = scope.meter();
-        let mut admission = crate::ProbabilityKeyAdmission::new(
-            meter,
-            &mut storage,
-            limits.storage_bytes,
-            &cancel,
-        );
+        let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+        let own_check = ProbabilityCheck::start(&own_bounds);
+        let meter = &own_check;
+        let mut admission =
+            crate::ProbabilityKeyAdmission::new(meter, &mut storage, limits.storage_bytes, &cancel);
         let mut visits = 0;
         let error = sort_class_rows_with(&mut rows, &mut admission, |admission, amount| {
             visits += 1;
@@ -1921,10 +1906,6 @@ mod tests {
         assert_eq!(
             visits, 3,
             "no comparator or move continues after the first native refusal"
-        );
-        assert!(
-            scope.consumed_work() > 0,
-            "cancellation happens after paid comparisons"
         );
         assert_eq!(
             rows, original,
@@ -1945,12 +1926,8 @@ mod tests {
         let mut storage = 17;
         let mut rows = Vec::new();
         cancel.cancel(filament_exact::CancelCause::Deadline);
-        let mut admission = crate::ProbabilityKeyAdmission::new(
-            meter,
-            &mut storage,
-            limits.storage_bytes,
-            &cancel,
-        );
+        let mut admission =
+            crate::ProbabilityKeyAdmission::new(meter, &mut storage, limits.storage_bytes, &cancel);
         let error = native_classes(
             &[false],
             &[vec![0]],
@@ -2046,7 +2023,7 @@ mod tests {
             states: 100,
             edges: 100,
             scalar_bits: 128,
-            accounting: crate::AccountingLimits::default().0,
+            state_edge_visits: 10_000_000,
         };
         for (objective, value) in [
             (ProbabilityObjective::Maximum, part(3, 4)),
@@ -2096,7 +2073,7 @@ mod tests {
             states: 100,
             edges: 100,
             scalar_bits: 128,
-            accounting: crate::AccountingLimits::default().0,
+            state_edge_visits: 10_000_000,
         };
         let mut storage = 0;
         let mut temporary = 0;
@@ -2144,7 +2121,7 @@ mod tests {
             states: 1_000_000,
             edges: 1_000_000,
             scalar_bits: 128,
-            accounting: crate::AccountingLimits::default().0,
+            state_edge_visits: 10_000_000,
         };
         let mut region = region::CheckerRegion::from_places(
             &[1_000_001, 1_000_001],

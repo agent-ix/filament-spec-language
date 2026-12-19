@@ -26,7 +26,9 @@ fn buffer<T>(len: usize, budget: &mut Budget<'_>) -> Result<Vec<T>, Error> {
     budget.retain(bytes)?;
     let mut result = Vec::new();
     result.try_reserve_exact(len).map_err(|_| {
-        Error::KeyEncoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested: bytes })
+        Error::KeyEncoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
+            requested: bytes,
+        })
     })?;
     Ok(result)
 }
@@ -614,7 +616,6 @@ pub(super) fn dispatch(
 
 #[cfg(test)]
 pub(in crate::probability_certificate) mod tests {
-use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
     use super::*;
     use ix_trace_rs::trace;
 
@@ -678,7 +679,6 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
             let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
             let cancel = crate::Cancel::new();
             let mut limits = crate::probability_certificate::document::tests::limits();
-            limits.accounting = system.meter_limits();
             let own_bounds = ProbabilityBounds::new(&limits, &cancel);
             let own_check = ProbabilityCheck::start(&own_bounds);
             let meter = &own_check;
@@ -686,7 +686,7 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
             let mut budget = Budget {
                 limits,
                 cancel: &cancel,
-                meter: meter,
+                meter,
                 storage: &mut storage,
             };
             let grid = grid::reconstruct(&timed, claim, &mut budget).unwrap();
@@ -910,7 +910,6 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
         let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
         let cancel = crate::Cancel::new();
         let mut limits = crate::probability_certificate::document::tests::limits();
-        limits.accounting = system.meter_limits();
         let own_bounds = ProbabilityBounds::new(&limits, &cancel);
         let own_check = ProbabilityCheck::start(&own_bounds);
         let meter = &own_check;
@@ -918,7 +917,7 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
         let mut budget = Budget {
             limits,
             cancel: &cancel,
-            meter: meter,
+            meter,
             storage: &mut storage,
         };
         let grid = grid::reconstruct(&timed, claim, &mut budget).unwrap();
@@ -1094,7 +1093,6 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
         let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
         let cancel = crate::Cancel::new();
         let mut limits = crate::probability_certificate::document::tests::limits();
-        limits.accounting = system.meter_limits();
         let own_bounds = ProbabilityBounds::new(&limits, &cancel);
         let own_check = ProbabilityCheck::start(&own_bounds);
         let meter = &own_check;
@@ -1102,7 +1100,7 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
         let mut budget = Budget {
             limits,
             cancel: &cancel,
-            meter: meter,
+            meter,
             storage: &mut storage,
         };
         let grid = grid::reconstruct(&timed, claim, &mut budget).unwrap();
@@ -1263,7 +1261,6 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
         let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
         let cancel = crate::Cancel::new();
         let mut limits = crate::probability_certificate::document::tests::limits();
-        limits.accounting = system.meter_limits();
         let own_bounds = ProbabilityBounds::new(&limits, &cancel);
         let own_check = ProbabilityCheck::start(&own_bounds);
         let meter = &own_check;
@@ -1271,7 +1268,7 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
         let mut budget = Budget {
             limits,
             cancel: &cancel,
-            meter: meter,
+            meter,
             storage: &mut storage,
         };
         let initial = budget.initial_states(&timed).unwrap().remove(0);
@@ -1458,7 +1455,6 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
         let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
         let cancel = crate::Cancel::new();
         let mut limits = crate::probability_certificate::document::tests::limits();
-        limits.accounting = system.meter_limits();
         let own_bounds = ProbabilityBounds::new(&limits, &cancel);
         let own_check = ProbabilityCheck::start(&own_bounds);
         let meter = &own_check;
@@ -1466,7 +1462,7 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
         let mut budget = Budget {
             limits,
             cancel: &cancel,
-            meter: meter,
+            meter,
             storage: &mut storage,
         };
         let initial = budget.initial_states(&timed).unwrap().remove(0);
@@ -1542,7 +1538,6 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
         let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
         let cancel = crate::Cancel::new();
         let mut limits = crate::probability_certificate::document::tests::limits();
-        limits.accounting = system.meter_limits();
         let own_bounds = ProbabilityBounds::new(&limits, &cancel);
         let own_check = ProbabilityCheck::start(&own_bounds);
         let meter = &own_check;
@@ -1550,7 +1545,7 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
         let mut budget = Budget {
             limits,
             cancel: &cancel,
-            meter: meter,
+            meter,
             storage: &mut storage,
         };
         let initial = budget.initial_states(&timed).unwrap().remove(0);
@@ -1667,7 +1662,6 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
         let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
         let cancel = crate::Cancel::new();
         let mut limits = crate::probability_certificate::document::tests::limits();
-        limits.accounting = system.meter_limits();
         limits.states = 16384;
         limits.edges = 65536;
         limits.storage_bytes = 512_000_000;
@@ -1678,7 +1672,7 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
         let mut budget = Budget {
             limits,
             cancel: &cancel,
-            meter: meter,
+            meter,
             storage: &mut storage,
         };
         let grid = grid::reconstruct(&timed, claim, &mut budget).unwrap();
@@ -1786,7 +1780,6 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
             let timed = TimedSystem::for_subject(&system, original.subject()).unwrap();
             let cancel = crate::Cancel::new();
             let mut limits = crate::probability_certificate::document::tests::limits();
-            limits.accounting = system.meter_limits();
             limits.states = 16384;
             limits.edges = 65536;
             limits.storage_bytes = 512_000_000;
@@ -1797,7 +1790,7 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
             let mut budget = Budget {
                 limits,
                 cancel: &cancel,
-                meter: meter,
+                meter,
                 storage: &mut storage,
             };
             let grid = grid::reconstruct(&timed, original, &mut budget).unwrap();

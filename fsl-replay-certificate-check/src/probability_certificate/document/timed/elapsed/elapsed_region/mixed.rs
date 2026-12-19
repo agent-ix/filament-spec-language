@@ -1453,10 +1453,7 @@ mod tests {
             .expect("the checked quantile");
         let timed = TimedSystem::new(&system, &claim.subject().alias).expect("timed model");
         let cancel = Cancel::new();
-        let limits = ProbabilityDocumentLimits::for_exact(
-            &crate::ExactProbLimits::default(),
-            system.meter_limits(),
-        );
+        let limits = ProbabilityDocumentLimits::for_exact(&crate::ExactProbLimits::default());
         let scale =
             certificate_scale(&system, &timed, claim, TimedProbabilityRoute::Region).expect("LCD");
         let delays = super::super::super::super::admission::delays_of(&system, claim)
@@ -1489,7 +1486,7 @@ mod tests {
                 threshold_negative: false,
                 limits,
                 cancel: &cancel,
-                meter: meter,
+                meter,
                 storage: &mut storage,
                 edges: 0,
             };
@@ -1555,10 +1552,7 @@ mod tests {
         let timed =
             TimedSystem::new(&system, &claim.subject().alias).expect("the timed hand model");
         let cancel = Cancel::new();
-        let limits = ProbabilityDocumentLimits::for_exact(
-            &crate::ExactProbLimits::default(),
-            system.meter_limits(),
-        );
+        let limits = ProbabilityDocumentLimits::for_exact(&crate::ExactProbLimits::default());
         let route = TimedProbabilityRoute::Region;
         let scale = certificate_scale(&system, &timed, claim, route).expect("exact LCD");
         let own_bounds = ProbabilityBounds::new(&limits, &cancel);

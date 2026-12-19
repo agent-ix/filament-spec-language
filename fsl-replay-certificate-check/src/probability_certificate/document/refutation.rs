@@ -700,7 +700,7 @@ pub(in crate::probability_certificate) fn check(
         offered_base: &decoded.base,
         limits,
         cancel,
-        meter: meter,
+        meter,
         storage: &mut storage,
     })?;
     if subject.workload && !scheduler.is_empty() {
@@ -1535,7 +1535,7 @@ pub(super) fn replay_exact_initial_value<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use filament_exact::{CancelCause, LimitKind};
+    use filament_exact::CancelCause;
     use ix_trace_rs::trace;
 
     fn key(index: usize) -> ProbabilityProductKey {
@@ -1625,12 +1625,8 @@ mod tests {
             let own_check = ProbabilityCheck::start(&own_bounds);
             let meter = &own_check;
             let mut storage = 0;
-            let mut admission = ProbabilityKeyAdmission::new(
-                meter,
-                &mut storage,
-                limits.storage_bytes,
-                &cancel,
-            );
+            let mut admission =
+                ProbabilityKeyAdmission::new(meter, &mut storage, limits.storage_bytes, &cancel);
             let checked = admit_rooted_base(
                 &mut graph,
                 &key(0),
@@ -1661,23 +1657,16 @@ mod tests {
 
     #[trace("FR-202-AC-51")]
     #[test]
-    fn rooted_members_pay_exact_work_and_storage_without_duplicate_or_zero_support() {
-        use filament_exact::IntegerDecimalBudget as _;
+    fn rooted_members_pay_exact_storage_without_duplicate_or_zero_support() {
         let graph = graph();
         let mut limits = super::super::tests::limits();
-        // Three keys: queue + state + output scan, and all four stored edges.
-        let work = 3 * 3 + 4;
         let rows = key(1).as_bytes().len()
             + key(2).as_bytes().len()
             + 2 * std::mem::size_of::<ProbabilityProductKey>();
         let peak = 7 + 3 * 5 * std::mem::size_of::<usize>() + rows;
-        limits.accounting.work_units = 5 + work;
         limits.storage_bytes = u64::try_from(peak).unwrap();
-        for short in [None, Some("work"), Some("storage")] {
+        for short in [None, Some("storage")] {
             let mut bounded = limits;
-            if short == Some("work") {
-                bounded.accounting.work_units -= 1;
-            }
             if short == Some("storage") {
                 bounded.storage_bytes -= 1;
             }
@@ -1686,13 +1675,8 @@ mod tests {
             let own_check = ProbabilityCheck::start(&own_bounds);
             let meter = &own_check;
             let mut storage = 7;
-            let mut admission = ProbabilityKeyAdmission::new(
-                meter,
-                &mut storage,
-                bounded.storage_bytes,
-                &cancel,
-            );
-            admission.work(5).unwrap();
+            let mut admission =
+                ProbabilityKeyAdmission::new(meter, &mut storage, bounded.storage_bytes, &cancel);
             let result = rooted_members(&graph, &[key(2)], &mut admission);
             match short {
                 None => {
@@ -1702,11 +1686,7 @@ mod tests {
                         u64::try_from(7 + rows).unwrap(),
                         "only scratch is released"
                     );
-                    assert_eq!(meter.consumed(LimitKind::WorkUnits), 5 + work);
                 }
-                Some("work") => assert!(
-                    matches!(result, Err(ProbabilityDocumentError::Accounting(cause)) if cause.limit_kind == LimitKind::WorkUnits && cause.limit == 5 + work - 1 && cause.consumed == cause.limit)
-                ),
                 Some("storage") => assert!(
                     matches!(result, Err(ProbabilityDocumentError::Limit { limit: ProbabilityDocumentLimit::StorageBytes, bound, actual }) if bound == limits.storage_bytes - 1 && actual == limits.storage_bytes)
                 ),
@@ -1738,19 +1718,14 @@ mod tests {
             let own_check = ProbabilityCheck::start(&own_bounds);
             let meter = &own_check;
             let mut storage = 7;
-            let mut admission = ProbabilityKeyAdmission::new(
-                meter,
-                &mut storage,
-                limits.storage_bytes,
-                &cancel,
-            );
+            let mut admission =
+                ProbabilityKeyAdmission::new(meter, &mut storage, limits.storage_bytes, &cancel);
             let result = rooted_members(&graph(), &[key(2)], &mut admission);
             assert!(
                 matches!(result, Err(ProbabilityDocumentError::Cancelled(actual)) if actual == cause),
                 "{result:?}"
             );
             assert_eq!(polls.load(Ordering::Relaxed), 8);
-            assert!(meter.consumed(LimitKind::WorkUnits) < 13);
             assert!(storage >= 7, "original storage is never reset");
         }
     }

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The closed General initial-envelope document. Decoding establishes no source premise.
 
-use crate::probability_certificate::ProbabilityCheck;
 use super::super::scheduler_choice::{read_scheduler_choice, write_scheduler_choice};
 use super::super::{
     canonical, check_scalar, exceeded, fairness, long_run, ratio_checked, ExactProbabilityValue,
@@ -13,11 +12,11 @@ use super::super::{
 };
 use super::GeneralLongRunControl;
 use super::NativeGeneralLongRunControl;
+use crate::probability_certificate::ProbabilityCheck;
 use crate::{Cancel, ProductAction};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
-use filament_exact::{NodeKey};
-use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
+use filament_exact::NodeKey;
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
@@ -867,7 +866,7 @@ fn write_role(
     let mut cx = Context {
         limits,
         cancel,
-        meter: meter,
+        meter,
         storage: &mut storage,
         reset_roots,
         reset_fair: !document.certificate.fairness.is_empty(),

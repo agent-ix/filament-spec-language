@@ -3,7 +3,6 @@
 //! core. The bounded graph adapter below enumerates a checker-owned model
 //! graph through `fsl-eval::ModelSystem`; it does not consume analyzer output.
 
-use fsl_replay_base::probability_certificate::vocabulary::DigitalTailExt as _;
 pub(crate) use crate::proof_result::certificate_refusals::ExactProbabilityGraphError;
 pub(crate) use crate::proof_result::claim_forms::ProbabilityBoundSide;
 use filament_checked::model::probabilistic::Bound;
@@ -11,6 +10,7 @@ use filament_checked::model::task::Workload;
 #[cfg(test)]
 use filament_exact::CancelCause;
 use filament_exact::{Cancel, Integer, Rational};
+use fsl_replay_base::probability_certificate::vocabulary::DigitalTailExt as _;
 use std::collections::VecDeque;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -79,13 +79,13 @@ pub use source::*;
 pub use subject::PhaseProbe;
 pub use subject::{ProbabilityCheckSubject, ProbabilitySubjectInput};
 pub mod witness;
-pub use witness::*;
-use fsl_replay_base::probability_certificate::monitor_member;
-pub use monitor_member::MonitorMember;
-use fsl_replay_base::probability_certificate::vocabulary;
 pub use self::vocabulary::{
     ActivationPhase, DigitalClockKey, DigitalDeadlineKey, DigitalProductKeyInput, DigitalTail,
 };
+use fsl_replay_base::probability_certificate::monitor_member;
+use fsl_replay_base::probability_certificate::vocabulary;
+pub use monitor_member::MonitorMember;
+pub use witness::*;
 mod region_key;
 mod timed_axes;
 pub use region_key::{ClaimClock, ClockPlace, Corner, NativeRegionKey, RegionClock, RegionKey};
@@ -97,10 +97,10 @@ pub use timed_chain::{
 pub use crate::exact_probabilistic::{
     ProbabilityCertificateLocus, ProbabilityCertificateRejection, ProbabilityCertificateRule,
 };
+pub use crate::product_action::ProbabilityProductKey;
 pub(crate) use fsl_replay_base::probability_certificate_data::{
     ExactProbabilityCertificate, ExactProbabilityValue, ProbabilityCertificatePart,
 };
-pub use crate::product_action::ProbabilityProductKey;
 
 /// Encode the FR-196 canonical ProductKey for one admitted digital state.
 ///
@@ -446,8 +446,7 @@ fn digital_product_key_members(root: &Value) -> Option<DigitalProductKeyInput> {
     if model_tag.as_str()? != "filament.simulation.state-key/v1" {
         return None;
     }
-    let [digital, discrete, unit, scale, clocks, claim_clock, tail] =
-        state.as_array()?.as_slice()
+    let [digital, discrete, unit, scale, clocks, claim_clock, tail] = state.as_array()?.as_slice()
     else {
         return None;
     };
@@ -615,8 +614,13 @@ impl ExactProbabilityAcceptance {
     #[implements("FR-1042-AC-37")]
     pub fn is_counterpart_of(&self, claim: &Self) -> bool {
         let (Some(counterpart), Some(claim)) = (
-            self.bound.as_ref().and_then(|bound| bound.settlement.as_ref()),
-            claim.bound.as_ref().and_then(|bound| bound.settlement.as_ref()),
+            self.bound
+                .as_ref()
+                .and_then(|bound| bound.settlement.as_ref()),
+            claim
+                .bound
+                .as_ref()
+                .and_then(|bound| bound.settlement.as_ref()),
         ) else {
             return false;
         };
@@ -1906,13 +1910,15 @@ impl<'a> GraphWork<'a> {
         let Some(check) = self.check else {
             return Ok(());
         };
-        check.visit_edges(edges).map_err(|stop| match cancel.tripped() {
-            Some(cause) => ExactProbabilityGraphError::Cancelled(cause),
-            None => {
-                self.spent = Some(stop);
-                ExactProbabilityGraphError::LimitReached
-            }
-        })
+        check
+            .visit_edges(edges)
+            .map_err(|stop| match cancel.tripped() {
+                Some(cause) => ExactProbabilityGraphError::Cancelled(cause),
+                None => {
+                    self.spent = Some(stop);
+                    ExactProbabilityGraphError::LimitReached
+                }
+            })
     }
 }
 
@@ -2276,8 +2282,8 @@ fn check_reachability_values(
         ));
     }
     poll_cancel(cancel)?;
-    Ok(ExactProbabilityCertificateCheck::Accepted(
-        Box::new(ExactProbabilityAcceptance {
+    Ok(ExactProbabilityCertificateCheck::Accepted(Box::new(
+        ExactProbabilityAcceptance {
             initial_values: None,
             bound: None,
             policy: Vec::new(),
@@ -2288,8 +2294,8 @@ fn check_reachability_values(
                 Bound::AtLeast(_) => ProbabilityBoundSide::AtLeast,
                 Bound::AtMost(_) => ProbabilityBoundSide::AtMost,
             },
-        }),
-    ))
+        },
+    )))
 }
 
 /// How the certificate's values relate to the terminal-reward equations.
@@ -2457,8 +2463,8 @@ fn check_exact_terminal_rewards(
         }
     };
     let accepted = |value: &Rational| {
-        Ok(ExactProbabilityCertificateCheck::Accepted(
-            Box::new(ExactProbabilityAcceptance {
+        Ok(ExactProbabilityCertificateCheck::Accepted(Box::new(
+            ExactProbabilityAcceptance {
                 initial_values: None,
                 bound: None,
                 policy: Vec::new(),
@@ -2466,8 +2472,8 @@ fn check_exact_terminal_rewards(
                 value: value.clone(),
                 certificate: certificate.clone(),
                 side,
-            }),
-        ))
+            },
+        )))
     };
     if meets_bound || !relation.tests_threshold() {
         return accepted(initial);

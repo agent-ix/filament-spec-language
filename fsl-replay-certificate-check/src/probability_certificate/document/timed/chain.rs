@@ -158,25 +158,31 @@ mod tests {
         assert_eq!(value, ratio(98, 25));
     }
 
-    /// The retry loop's solve is 10 units: two rows of width 3, two row
-    /// rewrites and two pivot columns. One under that, the checker's meter
-    /// stops the solve with its accounting limit.
+    /// A solve under the state and edge visit bound completes; under a zero
+    /// bound the checker stops it with a search-limit record.
     #[trace("FR-922-AC-6")]
     #[test]
-    fn the_chain_solve_stops_at_the_accounting_work_limit() {
-        let solve = |work_units: u64| {
-            let mut scalar = crate::AccountingLimits::default().0;
-            scalar.work_units = work_units;
-            let mut meter = filament_exact::Meter::new(scalar);
+    fn the_chain_solve_stops_at_the_visit_bound() {
+        let solve = |visits: u64| {
+            let limits = crate::ProbabilityDocumentLimits {
+                bytes: 1_000_000,
+                storage_bytes: 1_000_000,
+                states: 100,
+                edges: 100,
+                scalar_bits: 128,
+                state_edge_visits: visits,
+            };
             let cancel = filament_exact::Cancel::new();
+            let bounds = crate::probability_certificate::ProbabilityBounds::new(&limits, &cancel);
+            let meter = crate::probability_certificate::ProbabilityCheck::start(&bounds);
             expected_elapsed(&retry_loop(ratio(49, 25)), 0, |units| {
-                super::super::charge_work(meter, &cancel, units)
+                super::super::charge_work(&meter, &cancel, units)
             })
         };
-        assert!(matches!(solve(10), Ok(value) if value == ratio(98, 25)));
-        let stopped = solve(9);
+        assert!(matches!(solve(1_000), Ok(value) if value == ratio(98, 25)));
+        let stopped = solve(0);
         assert!(
-            matches!(stopped, Err(crate::ProbabilityDocumentError::Accounting(_))),
+            matches!(stopped, Err(crate::ProbabilityDocumentError::Stopped(_))),
             "{stopped:?}"
         );
     }

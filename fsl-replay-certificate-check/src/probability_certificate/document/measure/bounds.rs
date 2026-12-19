@@ -236,14 +236,7 @@ pub(super) fn check(
     if document.objective != selected.objective {
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     }
-    preflight_document(
-        &document,
-        &selected,
-        limits,
-        cancel,
-        meter,
-        &mut storage,
-    )?;
+    preflight_document(&document, &selected, limits, cancel, meter, &mut storage)?;
     validate_ranges(&document, cancel, meter)?;
     let named = document
         .values
@@ -347,9 +340,12 @@ pub(super) fn check(
             .get(key)
             .ok_or(ProbabilityDocumentError::MalformedMember("values"))?;
         if lower {
-            meter.visit_edges(usize::try_from(u64::from(
-                            usize::BITS.saturating_sub(document.ranking.len().leading_zeros()),
-                        )).unwrap_or(usize::MAX))?;
+            meter.visit_edges(
+                usize::try_from(u64::from(
+                    usize::BITS.saturating_sub(document.ranking.len().leading_zeros()),
+                ))
+                .unwrap_or(usize::MAX),
+            )?;
         }
         if lower
             && document

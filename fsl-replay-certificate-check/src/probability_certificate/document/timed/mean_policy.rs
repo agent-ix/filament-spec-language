@@ -143,7 +143,7 @@ pub(in crate::probability_certificate) fn replay(
             relation: ValueRelation::Lower(super::super::super::CertificateRole::Counterpart),
             limits: document_limits,
             cancel,
-            meter: meter,
+            meter,
             storage: &mut storage,
         },
     )

@@ -252,7 +252,6 @@ pub(super) fn joint_draws(
 mod tests {
     use super::*;
     use crate::probability_certificate::document::tests::limits;
-    use filament_exact::{ChargePoint, Incomplete, LimitKind, Meter};
     use ix_trace_rs::trace;
 
     fn equal_weights(width: usize) -> Vec<Weighted> {
@@ -280,10 +279,12 @@ mod tests {
             let mut limits = limits();
             limits.storage_bytes = bytes;
             let cancel = Cancel::new();
-            let mut meter = Meter::new(limits.accounting).with_cancel(cancel.clone());
+            let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+            let own_check = ProbabilityCheck::start(&own_bounds);
+            let meter = &own_check;
             let mut storage = 37;
             let mut work = window::Arithmetic {
-                meter: meter,
+                meter,
                 storage: &mut storage,
                 limits,
                 cancel: &cancel,
@@ -348,10 +349,12 @@ mod tests {
         let run = |units, bytes| {
             let mut limits = limits();
             limits.edges = 40_320;
-            limits.accounting.work_units = units;
+            limits.state_edge_visits = units;
             limits.storage_bytes = bytes;
             let cancel = Cancel::new();
-            let mut meter = Meter::new(limits.accounting).with_cancel(cancel.clone());
+            let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+            let own_check = ProbabilityCheck::start(&own_bounds);
+            let meter = &own_check;
             charge_work(meter, &cancel, 1).expect("caller work prefix");
             let mut storage = 37;
             let mut out = Vec::new();
@@ -362,7 +365,7 @@ mod tests {
                 &mut out,
                 limits.edges,
                 Some(&mut window::Arithmetic {
-                    meter: meter,
+                    meter,
                     storage: &mut storage,
                     limits,
                     cancel: &cancel,
@@ -377,19 +380,14 @@ mod tests {
         // needs one more unit, before even one output prefix can be copied.
         let (stop, frames, retained) = run(9, limits().storage_bytes);
         assert_eq!(retained, 0);
-        let ProbabilityDocumentError::Accounting(cause) = stop else {
+        let ProbabilityDocumentError::Stopped(record) = stop else {
             panic!("expected an unpaid order, got {stop:?}");
         };
         assert_eq!(
-            *cause,
-            Incomplete {
-                limit_kind: LimitKind::WorkUnits,
-                limit: 9,
-                consumed: 9,
-                next_charge: Integer::from(1_u64),
-                charge_point: ChargePoint::GraphEdge,
-            }
+            record.setting,
+            Some(crate::probability_certificate::MAX_STATE_EDGE_VISITS)
         );
+        assert_eq!(record.bound, Some(9));
         let first = frames
             + u64::try_from(size_of::<Order<usize>>() + size_of::<[usize; 8]>())
                 .expect("small order");

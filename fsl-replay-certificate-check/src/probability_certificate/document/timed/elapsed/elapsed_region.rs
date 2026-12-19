@@ -872,7 +872,7 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
                 if let Some(finding) = refused {
                     if matches!(
                         finding.refused_evaluation(),
-                        Some(fsl_eval::simulation::model::ClauseOutcome::Incomplete(_))
+                        Some(fsl_eval::simulation::model::ClauseOutcome::Stopped(_))
                     ) {
                         return Err(crate::probability_certificate::document::reset_long_run::refused_finding(&finding, self.cancel));
                     }
@@ -2454,8 +2454,8 @@ pub(super) fn check(
             graph.keys[initial_root].clone(),
         ));
     }
-    Ok(ExactProbabilityCertificateCheck::Accepted(
-        Box::new(ExactProbabilityAcceptance {
+    Ok(ExactProbabilityCertificateCheck::Accepted(Box::new(
+        ExactProbabilityAcceptance {
             initial_values: None,
             bound: None,
             policy: Vec::new(),
@@ -2469,8 +2469,8 @@ pub(super) fn check(
             } else {
                 ProbabilityBoundSide::AtLeast
             },
-        }),
-    ))
+        },
+    )))
 }
 
 #[string_edge]
@@ -3344,10 +3344,7 @@ mod tests {
                 .expect("the real checked quantile claim");
             let timed = TimedSystem::new(&system, &claim.subject().alias)
                 .expect("the real timed subject admits");
-            let limits = ProbabilityDocumentLimits::for_exact(
-                &crate::ExactProbLimits::default(),
-                system.meter_limits(),
-            );
+            let limits = ProbabilityDocumentLimits::for_exact(&crate::ExactProbLimits::default());
             let route = super::super::super::admission::certificate_route(
                 &system, &timed, claim, limits, &cancel,
             )

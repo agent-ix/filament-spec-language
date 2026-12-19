@@ -208,12 +208,9 @@ mod tests {
         ]);
         let bytes = write_scheduler_choice(&offered, limits, &cancel).unwrap();
         let read = |bytes: &[u8], limits: ProbabilityDocumentLimits, cancel: &Cancel| {
-            read_scheduler_choice(
-                bytes,
-                limits,
-                cancel,
-                (&mut limits.accounting_meter(cancel), &mut 0),
-            )
+            let bounds = ProbabilityBounds::new(&limits, cancel);
+            let meter = ProbabilityCheck::start(&bounds);
+            read_scheduler_choice(bytes, limits, cancel, (&meter, &mut 0))
         };
         assert_eq!(read(&bytes, limits, &cancel).unwrap(), offered);
         let mut unknown: serde_json::Value = serde_json::from_slice(&bytes).unwrap();

@@ -13,7 +13,7 @@ impl Context<'_, '_, '_> {
         use fsl_eval::simulation::model::TimedStop;
         match error {
             TimedStop::Expansion(_)
-            | TimedStop::PredicateAccounting(_)
+            | TimedStop::PredicateStopped(_)
             | TimedStop::PredicateAllocation { .. }
             | TimedStop::MaxClocks { .. } => {
                 crate::probability_certificate::document::reset_long_run::timed_stop(error)
@@ -474,7 +474,7 @@ impl Context<'_, '_, '_> {
         for finding in &findings {
             if matches!(
                 finding.refused_evaluation(),
-                Some(fsl_eval::simulation::model::ClauseOutcome::Incomplete(_))
+                Some(fsl_eval::simulation::model::ClauseOutcome::Stopped(_))
             ) {
                 return Err(
                     crate::probability_certificate::document::reset_long_run::refused_finding(
@@ -868,12 +868,8 @@ pub(super) mod tests {
         let own_check = ProbabilityCheck::start(&own_bounds);
         let meter = &own_check;
         let mut storage = 0;
-        let mut admission = crate::ProbabilityKeyAdmission::new(
-            meter,
-            &mut storage,
-            limits.storage_bytes,
-            &cancel,
-        );
+        let mut admission =
+            crate::ProbabilityKeyAdmission::new(meter, &mut storage, limits.storage_bytes, &cancel);
         let projected = project(&native, &[4, 4], &[4, 2], 2, &mut admission, &cancel)
             .unwrap()
             .unwrap();
@@ -920,8 +916,7 @@ pub(super) mod tests {
         );
         drop(admission);
         let before = storage;
-        let mut denied =
-            crate::ProbabilityKeyAdmission::new(meter, &mut storage, before, &cancel);
+        let mut denied = crate::ProbabilityKeyAdmission::new(meter, &mut storage, before, &cancel);
         let error = project(&native, &[4, 4], &[4, 2], 2, &mut denied, &cancel).unwrap_err();
         assert!(
             matches!(denied.refusal(error), Error::Limit { limit: ProbabilityDocumentLimit::StorageBytes, bound, .. } if bound == before)
@@ -971,10 +966,7 @@ pub(super) mod tests {
             .unwrap();
         let timed = TimedSystem::for_subject(&system, original.subject()).unwrap();
         let cancel = Cancel::new();
-        let limits = ProbabilityDocumentLimits::for_exact(
-            &crate::ExactProbLimits::default(),
-            system.meter_limits(),
-        );
+        let limits = ProbabilityDocumentLimits::for_exact(&crate::ExactProbLimits::default());
         let own_bounds = ProbabilityBounds::new(&limits, &cancel);
         let own_check = ProbabilityCheck::start(&own_bounds);
         let meter = &own_check;
@@ -1080,10 +1072,7 @@ pub(super) mod tests {
             .unwrap();
         let timed = TimedSystem::for_subject(&system, original.subject()).unwrap();
         let cancel = Cancel::new();
-        let limits = ProbabilityDocumentLimits::for_exact(
-            &crate::ExactProbLimits::default(),
-            system.meter_limits(),
-        );
+        let limits = ProbabilityDocumentLimits::for_exact(&crate::ExactProbLimits::default());
         let own_bounds = ProbabilityBounds::new(&limits, &cancel);
         let own_check = ProbabilityCheck::start(&own_bounds);
         let meter = &own_check;

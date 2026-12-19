@@ -558,8 +558,6 @@ pub(super) fn laws_at_fire(
     Ok(result)
 }
 
-
-
 /// Each returned Fire target has a full strictly lawful assignment to EVERY
 /// eligible original racer. All original minimum ties and every ordered
 /// current-draw/post tree are fixed before closure. Candidate cells sharing
@@ -803,7 +801,6 @@ mod tests {
     use super::*;
     use filament_exact::Integer;
     use fsl_eval::simulation::model::ClockValuation;
-    use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
     use ix_trace_rs::trace;
 
     fn fraction(numerator: u64, denominator: u64) -> Rational {
@@ -830,7 +827,6 @@ mod tests {
         let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
         let cancel = crate::Cancel::new();
         let mut limits = crate::probability_certificate::document::tests::limits();
-        limits.accounting = system.meter_limits();
         let own_bounds = ProbabilityBounds::new(&limits, &cancel);
         let own_check = ProbabilityCheck::start(&own_bounds);
         let meter = &own_check;
@@ -838,7 +834,7 @@ mod tests {
         let mut budget = Budget {
             limits,
             cancel: &cancel,
-            meter: meter,
+            meter,
             storage: &mut storage,
         };
         let initial = budget.initial_states(&timed).unwrap().remove(0);
@@ -951,7 +947,6 @@ mod tests {
         let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
         let cancel = crate::Cancel::new();
         let mut limits = crate::probability_certificate::document::tests::limits();
-        limits.accounting = system.meter_limits();
         let own_bounds = ProbabilityBounds::new(&limits, &cancel);
         let own_check = ProbabilityCheck::start(&own_bounds);
         let meter = &own_check;
@@ -959,7 +954,7 @@ mod tests {
         let mut budget = Budget {
             limits,
             cancel: &cancel,
-            meter: meter,
+            meter,
             storage: &mut storage,
         };
         let initial = budget.initial_states(&timed).unwrap().remove(0);
@@ -1076,7 +1071,6 @@ mod tests {
             let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
             let cancel = crate::Cancel::new();
             let mut limits = crate::probability_certificate::document::tests::limits();
-            limits.accounting = system.meter_limits();
             let own_bounds = ProbabilityBounds::new(&limits, &cancel);
             let own_check = ProbabilityCheck::start(&own_bounds);
             let meter = &own_check;
@@ -1084,7 +1078,7 @@ mod tests {
             let mut budget = Budget {
                 limits,
                 cancel: &cancel,
-                meter: meter,
+                meter,
                 storage: &mut storage,
             };
             let initial = budget.initial_states(&timed).unwrap().remove(0);
@@ -1174,7 +1168,6 @@ mod tests {
         let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
         let cancel = crate::Cancel::new();
         let mut limits = crate::probability_certificate::document::tests::limits();
-        limits.accounting = system.meter_limits();
         let own_bounds = ProbabilityBounds::new(&limits, &cancel);
         let own_check = ProbabilityCheck::start(&own_bounds);
         let meter = &own_check;
@@ -1182,7 +1175,7 @@ mod tests {
         let mut budget = Budget {
             limits,
             cancel: &cancel,
-            meter: meter,
+            meter,
             storage: &mut storage,
         };
         let initial = budget.initial_states(&timed).unwrap().remove(0);
@@ -1300,7 +1293,6 @@ mod tests {
             let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
             let cancel = crate::Cancel::new();
             let mut limits = crate::probability_certificate::document::tests::limits();
-            limits.accounting = system.meter_limits();
             let own_bounds = ProbabilityBounds::new(&limits, &cancel);
             let own_check = ProbabilityCheck::start(&own_bounds);
             let meter = &own_check;
@@ -1308,7 +1300,7 @@ mod tests {
             let mut budget = Budget {
                 limits,
                 cancel: &cancel,
-                meter: meter,
+                meter,
                 storage: &mut storage,
             };
             let initial = budget.initial_states(&timed).unwrap().remove(0);
@@ -1433,7 +1425,6 @@ mod tests {
         let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
         let cancel = crate::Cancel::new();
         let mut limits = crate::probability_certificate::document::tests::limits();
-        limits.accounting = system.meter_limits();
         let own_bounds = ProbabilityBounds::new(&limits, &cancel);
         let own_check = ProbabilityCheck::start(&own_bounds);
         let meter = &own_check;
@@ -1441,7 +1432,7 @@ mod tests {
         let mut budget = Budget {
             limits,
             cancel: &cancel,
-            meter: meter,
+            meter,
             storage: &mut storage,
         };
         let grid = super::super::grid::reconstruct(&timed, claim, &mut budget).unwrap();
@@ -1526,7 +1517,6 @@ mod tests {
         let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
         let cancel = crate::Cancel::new();
         let mut limits = crate::probability_certificate::document::tests::limits();
-        limits.accounting = system.meter_limits();
         let own_bounds = ProbabilityBounds::new(&limits, &cancel);
         let own_check = ProbabilityCheck::start(&own_bounds);
         let meter = &own_check;
@@ -1534,7 +1524,7 @@ mod tests {
         let mut budget = Budget {
             limits,
             cancel: &cancel,
-            meter: meter,
+            meter,
             storage: &mut storage,
         };
         let grid = super::super::grid::reconstruct(&timed, claim, &mut budget).unwrap();
@@ -1595,7 +1585,6 @@ mod tests {
             // The reset branch retains 8,042,973 bytes, above the shared 8,000,000-byte test
             // default; that default is a test constant, not a spec value.
             limits.storage_bytes = 512_000_000;
-            limits.accounting = system.meter_limits();
             let own_bounds = ProbabilityBounds::new(&limits, &cancel);
             let own_check = ProbabilityCheck::start(&own_bounds);
             let meter = &own_check;
@@ -1603,7 +1592,7 @@ mod tests {
             let mut budget = Budget {
                 limits,
                 cancel: &cancel,
-                meter: meter,
+                meter,
                 storage: &mut storage,
             };
             let grid = super::super::grid::reconstruct(&timed, claim, &mut budget).unwrap();
@@ -1741,7 +1730,6 @@ mod tests {
             let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
             let cancel = crate::Cancel::new();
             let mut limits = crate::probability_certificate::document::tests::limits();
-            limits.accounting = system.meter_limits();
             let own_bounds = ProbabilityBounds::new(&limits, &cancel);
             let own_check = ProbabilityCheck::start(&own_bounds);
             let meter = &own_check;
@@ -1749,7 +1737,7 @@ mod tests {
             let mut budget = Budget {
                 limits,
                 cancel: &cancel,
-                meter: meter,
+                meter,
                 storage: &mut storage,
             };
             let grid = super::super::grid::reconstruct(&timed, claim, &mut budget).unwrap();

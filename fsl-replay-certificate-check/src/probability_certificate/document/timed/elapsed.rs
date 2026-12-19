@@ -598,9 +598,7 @@ pub(super) fn replay(
         window_horizon: None,
         steps: None,
     };
-    if !super::run::paths_run(&subject, witness, &kept, cancel, meter)
-        .map_err(from_document)?
-    {
+    if !super::run::paths_run(&subject, witness, &kept, cancel, meter).map_err(from_document)? {
         return Ok(Replay::Parity);
     }
     let mut validated = witness.clone();

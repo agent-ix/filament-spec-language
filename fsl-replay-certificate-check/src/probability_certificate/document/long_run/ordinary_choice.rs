@@ -146,7 +146,9 @@ pub(super) fn write(
     cancel: &Cancel,
 ) -> Result<Vec<u8>, ProbabilityDocumentError> {
     let bytes = super::super::scheduler_choice::write_using(choice, limits, cancel, write_action)?;
-    let mut cx = Context::new(limits, cancel);
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let mut cx = Context::new(limits, cancel, &own_check);
     read(&bytes, &mut cx)?;
     Ok(bytes)
 }

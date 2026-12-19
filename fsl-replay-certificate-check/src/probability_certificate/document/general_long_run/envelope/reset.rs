@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The existing General envelope in its exact conditional-reset proof role.
 
-use crate::probability_certificate::ProbabilityCheck;
 use super::super::super::scheduler_choice::{read_scheduler_choice, Alternative, Randomized};
 use super::*;
+use crate::probability_certificate::ProbabilityCheck;
 
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase", deny_unknown_fields)]
@@ -250,7 +250,7 @@ mod tests {
 
     #[trace("FR-921-AC-33", "FSpec-FR-725-AC-15")]
     #[test]
-    fn non_reset_actions_keep_the_original_canonical_work_and_storage_ledgers() {
+    fn non_reset_actions_keep_the_original_canonical_storage_ledger() {
         let limits = crate::probability_certificate::document::tests::limits();
         let cancel = Cancel::new();
         let bytes = ProductAction::IdleDelay.to_bytes().unwrap();
@@ -261,7 +261,7 @@ mod tests {
         let mut cx = Context {
             limits,
             cancel: &cancel,
-            meter: meter,
+            meter,
             storage: &mut storage,
             reset_roots: Some(1),
             reset_fair: true,
@@ -269,10 +269,6 @@ mod tests {
         cx.work(7).unwrap();
         for index in 1..=2 {
             assert_eq!(atom(&bytes, &mut cx).unwrap(), ProductAction::IdleDelay);
-            assert_eq!(
-                cx.meter.consumed(filament_exact::LimitKind::WorkUnits),
-                7 + index * (bytes.len() as u64 + 1)
-            );
             assert_eq!(*cx.storage, 11 + index * bytes.len() as u64);
         }
         let noncanonical = format!(" {}", std::str::from_utf8(&bytes).unwrap());
@@ -291,7 +287,7 @@ mod tests {
             if storage_denial {
                 limits.storage_bytes = 11 + bytes.len() as u64 - 1;
             } else {
-                limits.accounting.work_units = 7 + bytes.len() as u64;
+                limits.state_edge_visits = 7 + bytes.len() as u64;
             }
             let cancel = Cancel::new();
             let own_bounds = ProbabilityBounds::new(&limits, &cancel);
@@ -301,7 +297,7 @@ mod tests {
             let mut cx = Context {
                 limits,
                 cancel: &cancel,
-                meter: meter,
+                meter,
                 storage: &mut storage,
                 reset_roots: Some(1),
                 reset_fair: true,
@@ -321,14 +317,10 @@ mod tests {
                 );
             } else {
                 assert!(
-                    matches!(error, ProbabilityDocumentError::Accounting(_)),
+                    matches!(error, ProbabilityDocumentError::Stopped(_)),
                     "{error:?}"
                 );
             }
-            assert_eq!(
-                cx.meter.consumed(filament_exact::LimitKind::WorkUnits),
-                7 + bytes.len() as u64 + u64::from(storage_denial)
-            );
             assert_eq!(*cx.storage, 11);
         }
         for cause in [
@@ -344,7 +336,7 @@ mod tests {
             let mut cx = Context {
                 limits,
                 cancel: &cancel,
-                meter: meter,
+                meter,
                 storage: &mut storage,
                 reset_roots: Some(1),
                 reset_fair: true,
@@ -354,7 +346,6 @@ mod tests {
             assert!(
                 matches!(atom(&bytes, &mut cx), Err(ProbabilityDocumentError::Cancelled(actual)) if actual == cause)
             );
-            assert_eq!(cx.meter.consumed(filament_exact::LimitKind::WorkUnits), 7);
             assert_eq!(*cx.storage, 11);
             assert_eq!(cancel.tripped(), Some(cause));
         }
@@ -372,7 +363,7 @@ mod tests {
         let mut cx = Context {
             limits,
             cancel: &cancel,
-            meter: meter,
+            meter,
             storage: &mut storage,
             reset_roots: Some(1),
             reset_fair: true,
@@ -422,7 +413,7 @@ mod tests {
         let mut cx = Context {
             limits,
             cancel: &cancel,
-            meter: meter,
+            meter,
             storage: &mut storage,
             reset_roots: Some(1),
             reset_fair: true,

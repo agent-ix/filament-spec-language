@@ -1130,7 +1130,6 @@ fn ratio(
 
 #[cfg(test)]
 mod tests {
-use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
     use super::*;
     use ix_trace_rs::trace;
 
@@ -1176,32 +1175,19 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
     #[trace("FR-204-AC-45")]
     #[test]
     fn native_product_key_copy_stops_first_work_then_original_deadline() {
-        use filament_exact::{CancelCause, Charge, ChargePoint, LimitKind};
+        use filament_exact::CancelCause;
         workload_stop(0, true, |graph, _, _, _, budget| {
             let key = &graph.roots[0].1;
             assert!(!key.as_bytes().is_empty());
-            let remaining = budget
-                .limits
-                .accounting
-                .work_units
-                .checked_sub(budget.meter.consumed(LimitKind::WorkUnits))
-                .unwrap();
-            budget
-                .meter
-                .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(remaining)))
-                .unwrap();
+            while budget.meter.visit().is_ok() {}
             let spent = *budget.storage;
             budget.limits.storage_bytes = spent;
             let error = budget.key_copy(key).unwrap_err();
             assert!(
-                matches!(error, Error::Accounting(record) if record.limit_kind == LimitKind::WorkUnits),
+                matches!(error, Error::Stopped(record) if record.setting == Some(crate::probability_certificate::MAX_STATE_EDGE_VISITS)),
                 "copy work must stop before the starved storage reservation"
             );
             assert_eq!(*budget.storage, spent);
-            assert_eq!(
-                budget.meter.consumed(LimitKind::WorkUnits),
-                budget.limits.accounting.work_units
-            );
             budget.cancel.cancel(CancelCause::Deadline);
             budget.cancel.cancel(CancelCause::Requested);
             assert!(matches!(
@@ -1418,10 +1404,8 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
             .unwrap();
         let timed = TimedSystem::for_subject(&system, original.subject()).unwrap();
         let cancel = filament_exact::Cancel::new();
-        let limits = crate::ProbabilityDocumentLimits::for_exact(
-            &crate::ExactProbLimits::default(),
-            system.meter_limits(),
-        );
+        let limits =
+            crate::ProbabilityDocumentLimits::for_exact(&crate::ExactProbLimits::default());
         let own_bounds = ProbabilityBounds::new(&limits, &cancel);
         let own_check = ProbabilityCheck::start(&own_bounds);
         let meter = &own_check;
@@ -1429,7 +1413,7 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
         let mut budget = Budget {
             limits,
             cancel: &cancel,
-            meter: meter,
+            meter,
             storage: &mut storage,
         };
         let grid = grid::reconstruct(&timed, original, &mut budget).unwrap();
@@ -1524,10 +1508,8 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
             .unwrap();
         let timed = TimedSystem::for_subject(&system, original.subject()).unwrap();
         let cancel = filament_exact::Cancel::new();
-        let limits = crate::ProbabilityDocumentLimits::for_exact(
-            &crate::ExactProbLimits::default(),
-            system.meter_limits(),
-        );
+        let limits =
+            crate::ProbabilityDocumentLimits::for_exact(&crate::ExactProbLimits::default());
         let own_bounds = ProbabilityBounds::new(&limits, &cancel);
         let own_check = ProbabilityCheck::start(&own_bounds);
         let meter = &own_check;
@@ -1535,7 +1517,7 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
         let mut budget = Budget {
             limits,
             cancel: &cancel,
-            meter: meter,
+            meter,
             storage: &mut storage,
         };
         let grid = grid::reconstruct(&timed, original, &mut budget).unwrap();
@@ -1748,10 +1730,8 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
             .unwrap();
         let timed = TimedSystem::for_subject(&system, original.subject()).unwrap();
         let cancel = crate::Cancel::new();
-        let limits = crate::ProbabilityDocumentLimits::for_exact(
-            &crate::ExactProbLimits::default(),
-            system.meter_limits(),
-        );
+        let limits =
+            crate::ProbabilityDocumentLimits::for_exact(&crate::ExactProbLimits::default());
         let own_bounds = ProbabilityBounds::new(&limits, &cancel);
         let own_check = ProbabilityCheck::start(&own_bounds);
         let meter = &own_check;
@@ -1759,7 +1739,7 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
         let mut budget = Budget {
             limits,
             cancel: &cancel,
-            meter: meter,
+            meter,
             storage: &mut storage,
         };
         let grid = grid::reconstruct(&timed, original, &mut budget).unwrap();
@@ -2003,7 +1983,6 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
         let timed = TimedSystem::for_subject(&system, original.subject()).unwrap();
         let cancel = crate::Cancel::new();
         let mut limits = crate::probability_certificate::document::tests::limits();
-        limits.accounting = system.meter_limits();
         limits.states = 16384;
         limits.edges = 65536;
         limits.storage_bytes = 512_000_000;
@@ -2014,7 +1993,7 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
         let mut budget = Budget {
             limits,
             cancel: &cancel,
-            meter: meter,
+            meter,
             storage: &mut storage,
         };
         let grid = grid::reconstruct(&timed, original, &mut budget).unwrap();
@@ -2164,7 +2143,6 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
         limits.states = 16384;
         limits.edges = 65536;
         limits.storage_bytes = 512_000_000;
-        limits.accounting = source.meter_limits();
         let own_bounds = ProbabilityBounds::new(&limits, &cancel);
         let own_check = ProbabilityCheck::start(&own_bounds);
         let meter = &own_check;
@@ -2172,7 +2150,7 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
         let mut budget = Budget {
             limits,
             cancel: &cancel,
-            meter: meter,
+            meter,
             storage: &mut storage,
         };
         let mut graph = fixture(&world, &mut budget);
@@ -2302,7 +2280,6 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
         limits.states = 16384;
         limits.edges = 65536;
         limits.storage_bytes = 512_000_000;
-        limits.accounting = source.meter_limits();
         let own_bounds = ProbabilityBounds::new(&limits, &cancel);
         let own_check = ProbabilityCheck::start(&own_bounds);
         let meter = &own_check;
@@ -2310,7 +2287,7 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
         let mut budget = Budget {
             limits,
             cancel: &cancel,
-            meter: meter,
+            meter,
             storage: &mut storage,
         };
         let mut graph = fixture(&world, &mut budget);
@@ -2435,10 +2412,8 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
             .unwrap();
         let timed = TimedSystem::for_subject(&system, original.subject()).unwrap();
         let cancel = filament_exact::Cancel::new();
-        let limits = crate::ProbabilityDocumentLimits::for_exact(
-            &crate::ExactProbLimits::default(),
-            system.meter_limits(),
-        );
+        let limits =
+            crate::ProbabilityDocumentLimits::for_exact(&crate::ExactProbLimits::default());
         let own_bounds = ProbabilityBounds::new(&limits, &cancel);
         let own_check = ProbabilityCheck::start(&own_bounds);
         let meter = &own_check;
@@ -2446,7 +2421,7 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
         let mut budget = Budget {
             limits,
             cancel: &cancel,
-            meter: meter,
+            meter,
             storage: &mut storage,
         };
         let mut graph = fixture(&world, &mut budget);

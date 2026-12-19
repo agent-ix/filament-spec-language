@@ -155,7 +155,7 @@ pub(super) fn check(
                     relation,
                     limits,
                     cancel,
-                    meter: meter,
+                    meter,
                     storage: &mut storage,
                 },
             );
@@ -172,7 +172,7 @@ pub(super) fn check(
                 relation,
                 limits,
                 cancel,
-                meter: meter,
+                meter,
                 storage: &mut storage,
             },
         );
@@ -703,7 +703,7 @@ fn fields_index<const N: usize>(
 #[cfg(test)]
 mod formula_admission_tests {
     use super::*;
-    use filament_exact::{CancelCause, Charge, ChargePoint, Incomplete, LimitKind, Meter};
+    use filament_exact::CancelCause;
     use ix_trace_rs::trace;
 
     fn monitor_key(index: usize) -> ProbabilityProductKey {
@@ -722,15 +722,13 @@ mod formula_admission_tests {
         limits.storage_bytes = storage_bytes;
         let keys = (0..count).map(monitor_key).collect::<Vec<_>>();
         let cancel = Cancel::new();
-        let mut meter = Meter::new(limits.accounting);
+        let own_bounds = ProbabilityBounds::new(&limits, &Cancel::new());
+        let own_check = ProbabilityCheck::start(&own_bounds);
+        let meter = &own_check;
         let mut storage = 0;
         let admitted = {
-            let mut admission = ProbabilityKeyAdmission::new(
-                meter,
-                &mut storage,
-                limits.storage_bytes,
-                &cancel,
-            );
+            let mut admission =
+                ProbabilityKeyAdmission::new(meter, &mut storage, limits.storage_bytes, &cancel);
             fields_admitted(
                 keys.iter(),
                 std::iter::empty(),
@@ -770,11 +768,12 @@ mod formula_admission_tests {
         let mut limits = crate::probability_certificate::document::tests::limits();
         let key = monitor_key(0);
         let cancel = Cancel::new();
-        let mut meter = Meter::new(limits.accounting);
+        let own_bounds = ProbabilityBounds::new(&limits, &Cancel::new());
+        let own_check = ProbabilityCheck::start(&own_bounds);
+        let meter = &own_check;
         let mut storage = 0;
         {
-            let mut admission =
-                ProbabilityKeyAdmission::new(meter, &mut storage, 1 << 40, &cancel);
+            let mut admission = ProbabilityKeyAdmission::new(meter, &mut storage, 1 << 40, &cancel);
             key_fields(&key, [5], KeyField::Formula, limits, &mut admission)
                 .unwrap()
                 .expect("a formula key");
@@ -782,7 +781,9 @@ mod formula_admission_tests {
         let peak = storage;
         assert!(peak > 0);
         limits.storage_bytes = peak - 1;
-        let mut meter = Meter::new(limits.accounting);
+        let own_bounds = ProbabilityBounds::new(&limits, &Cancel::new());
+        let own_check = ProbabilityCheck::start(&own_bounds);
+        let meter = &own_check;
         let mut storage = 0;
         let mut admission =
             ProbabilityKeyAdmission::new(meter, &mut storage, limits.storage_bytes, &cancel);
@@ -809,49 +810,41 @@ mod formula_admission_tests {
 
     #[trace("FR-196-AC-9")]
     #[test]
-    fn formula_key_search_keeps_the_original_meter_prefix_and_cancellation() {
+    fn formula_key_search_keeps_the_original_visit_prefix_and_cancellation() {
         let monitors = vec![[b"original formula".to_vec()]];
         let key = [b"original formula".to_vec()];
         let cancel = Cancel::new();
-        let mut limits = crate::AccountingLimits::default().0;
-        limits.work_units = 1;
-        let mut meter = Meter::new(limits).with_cancel(cancel.clone());
-        meter.visit_edges(usize::try_from(1_u64)))
-            .expect("original caller prefix");
+        let mut limits = crate::probability_certificate::document::tests::limits();
+        limits.state_edge_visits = 1;
+        let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+        let meter = ProbabilityCheck::start(&own_bounds);
+        meter.visit().expect("original caller prefix");
         let mut storage = 0;
         let result = {
-            let mut admission =
-                ProbabilityKeyAdmission::new(meter, &mut storage, 4096, &cancel);
+            let mut admission = ProbabilityKeyAdmission::new(&meter, &mut storage, 4096, &cancel);
             fields_index(&monitors, &key, &mut admission)
         };
-        let Err(ProbabilityDocumentError::Accounting(error)) = result else {
-            panic!("the exhausted original meter refuses the key search: {result:?}");
+        let Err(ProbabilityDocumentError::Stopped(record)) = result else {
+            panic!("the exhausted original count refuses the key search: {result:?}");
         };
         assert_eq!(
-            *error,
-            Incomplete {
-                limit_kind: LimitKind::WorkUnits,
-                limit: 1,
-                consumed: 1,
-                next_charge: Integer::from(1_u64),
-                charge_point: ChargePoint::GraphEdge,
-            }
+            record.setting,
+            Some(crate::probability_certificate::MAX_STATE_EDGE_VISITS)
         );
-        assert_eq!(meter.consumed(LimitKind::WorkUnits), 1);
+        assert_eq!(record.bound, Some(1));
         assert_eq!(storage, 0);
 
         for cause in [CancelCause::Requested, CancelCause::Deadline] {
             let cancel = Cancel::new();
-            let mut meter =
-                Meter::new(crate::AccountingLimits::default().0).with_cancel(cancel.clone());
-            meter
-                .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(2_u64)))
-                .expect("original caller prefix");
+            let limits = crate::probability_certificate::document::tests::limits();
+            let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+            let meter = ProbabilityCheck::start(&own_bounds);
+            meter.visit_edges(2).expect("original caller prefix");
             cancel.cancel(cause);
             let mut storage = 0;
             let result = {
                 let mut admission =
-                    ProbabilityKeyAdmission::new(meter, &mut storage, 4096, &cancel);
+                    ProbabilityKeyAdmission::new(&meter, &mut storage, 4096, &cancel);
                 fields_index(&monitors, &key, &mut admission)
             };
             assert!(
@@ -859,7 +852,6 @@ mod formula_admission_tests {
                 "the same original cancellation refuses key search: {result:?}"
             );
             assert_eq!(cancel.tripped(), Some(cause));
-            assert_eq!(meter.consumed(LimitKind::WorkUnits), 2);
             assert_eq!(storage, 0);
         }
     }
@@ -1704,8 +1696,8 @@ fn check_mean_time_values(
             graph.initial.clone(),
         ));
     }
-    Ok(ExactProbabilityCertificateCheck::Accepted(
-        Box::new(ExactProbabilityAcceptance {
+    Ok(ExactProbabilityCertificateCheck::Accepted(Box::new(
+        ExactProbabilityAcceptance {
             initial_values: None,
             bound: None,
             policy: Vec::new(),
@@ -1718,8 +1710,8 @@ fn check_mean_time_values(
                 values: document.values.clone(),
             },
             document: None,
-        }),
-    ))
+        },
+    )))
 }
 
 #[cfg(test)]
@@ -1756,7 +1748,9 @@ mod missing_ranking_tests {
         certificate.ranking.clear();
         let limits = limits();
         let cancel = Cancel::new();
-        let mut meter = filament_exact::Meter::new(limits.accounting).with_cancel(cancel.clone());
+        let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+        let own_check = ProbabilityCheck::start(&own_bounds);
+        let meter = &own_check;
 
         let ExactProbabilityCertificateCheck::Rejected(rejection) = check_mean_time_values(
             &graph,
@@ -10780,7 +10774,9 @@ mod quiescent_infinity_tests {
     }
 
     fn reaches_initial(graph: &CheckerGraph) -> bool {
-        let mut meter = filament_exact::Meter::new(limits().accounting);
+        let own_bounds = ProbabilityBounds::new(&limits(), &Cancel::new());
+        let own_check = ProbabilityCheck::start(&own_bounds);
+        let meter = &own_check;
         some_policy_reaches_almost_surely(graph, &Cancel::new(), meter)
             .expect("the graph is small")
             .contains(&graph.initial)

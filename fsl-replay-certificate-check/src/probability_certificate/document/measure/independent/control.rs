@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Read-position semantics owned by the finite-horizon certificate checker.
 
-use crate::probability_certificate::ProbabilityCheck;
 use super::{arithmetic, completed, tick, zero};
+use crate::probability_certificate::ProbabilityCheck;
 use filament_exact::{
-    Identifier, Integer, OrderedOperands, OrderingOperator, Rational, RationalArithmetic,
-    Value,
+    Identifier, Integer, OrderedOperands, OrderingOperator, Rational, RationalArithmetic, Value,
 };
 use fsl_eval::probabilistic::{
     Accumulator, Amount, DeadlinePhase, FormulaState, MeasureError, MeasurePhase, MeasurePlan,
@@ -274,7 +273,7 @@ fn position(
             let above = completed(meter.order(
                 OrderingOperator::Greater,
                 OrderedOperands::Rationals(&value, threshold),
-                ))?;
+            ))?;
             if above {
                 Amount::AboveBound
             } else {

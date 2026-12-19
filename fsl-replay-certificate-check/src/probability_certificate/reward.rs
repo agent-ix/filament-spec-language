@@ -194,7 +194,6 @@ pub(super) fn enumerate(
     let failure = std::cell::RefCell::new(None);
     let issue = std::cell::RefCell::new(None);
     let mut remaining_edges = limits.edges;
-    let meter = std::cell::RefCell::new(meter);
     let key_of = |state: &ModelSimState, binding: Option<&ObjectReference>| {
         control
             .phase(RewardProbabilityPhase::Key)
@@ -202,7 +201,6 @@ pub(super) fn enumerate(
                 *failure.borrow_mut() = Some(error);
                 ExactProbabilityGraphError::ExpansionRefused
             })?;
-        let mut meter = meter.borrow_mut();
         let mut storage = storage.borrow_mut();
         let mut admission =
             ProbabilityKeyAdmission::new(meter, &mut storage, limits.storage_bytes, cancel);
@@ -242,14 +240,9 @@ pub(super) fn enumerate(
                 })
             },
             &mut |state, _| {
-                let mut meter = meter.borrow_mut();
                 let mut storage = storage.borrow_mut();
-                let mut admission = ProbabilityKeyAdmission::new(
-                    meter,
-                    &mut storage,
-                    limits.storage_bytes,
-                    cancel,
-                );
+                let mut admission =
+                    ProbabilityKeyAdmission::new(meter, &mut storage, limits.storage_bytes, cancel);
                 model_distributions_with_budget(
                     system,
                     state,
@@ -299,7 +292,7 @@ pub(super) fn enumerate(
                         cancel,
                         identity,
                         &mut storage,
-                        meter.borrow_mut(),
+                        meter,
                         &mut remaining_edges,
                         control,
                     )
@@ -355,7 +348,7 @@ pub(super) fn enumerate(
             limits,
             cancel,
             &mut storage.borrow_mut(),
-            meter.borrow_mut(),
+            meter,
             control,
         )?;
         return Ok((graph, ranks, RewardGraph { objective, costs }));

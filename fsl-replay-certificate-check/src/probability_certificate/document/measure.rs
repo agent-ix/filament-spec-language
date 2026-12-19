@@ -622,7 +622,7 @@ fn restore_error(
             fsl_foundation::diagnostic::EncodingRefusal::NoEncoding(_),
         )) => ProbabilityDocumentError::MalformedMember("values"),
         ModelRestoreError::Key(error) => admission.refusal(error),
-        ModelRestoreError::Accounting(error) => ProbabilityDocumentError::Accounting(error),
+        ModelRestoreError::KernelStop(stop) => admission.stop_error(*stop),
     }
 }
 
@@ -1668,7 +1668,7 @@ fn read_wire(
     if reward.is_none() && measure.unit.get() != "null" {
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     }
-    let parse_rational = |wire, meter: &mut filament_exact::Meter| {
+    let parse_rational = |wire, meter: &ProbabilityCheck<'_>| {
         ratio_checked(wire, limits.scalar_bits, meter, cancel, false)
     };
     let comparison = measure
@@ -1866,8 +1866,7 @@ pub fn read_measure_probability_certificate(
     let own_bounds = ProbabilityBounds::new(&limits, cancel);
     let own_check = ProbabilityCheck::start(&own_bounds);
     let meter = &own_check;
-    let document =
-        decode_measure_probability_certificate(bytes, limits, cancel, meter, &mut 0)?;
+    let document = decode_measure_probability_certificate(bytes, limits, cancel, meter, &mut 0)?;
     validate_ranges(&document, cancel, meter)?;
     Ok(document)
 }
@@ -1876,13 +1875,10 @@ pub(super) fn identity(
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
 ) -> Result<ObligationIdentity, ProbabilityDocumentError> {
-    let document = decode_measure_probability_certificate(
-        bytes,
-        limits,
-        cancel,
-        &mut limits.accounting_meter(cancel),
-        &mut 0,
-    )?;
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let document =
+        decode_measure_probability_certificate(bytes, limits, cancel, &own_check, &mut 0)?;
     Ok(document.identity.clone())
 }
 fn validate_ranges(
@@ -2329,16 +2325,11 @@ pub(super) fn check(
     let own_check = ProbabilityCheck::start(&own_bounds);
     let meter = work.unwrap_or(&own_check);
     let mut storage = 0;
-    let document = match decode_measure_probability_certificate(
-        bytes,
-        limits,
-        cancel,
-        meter,
-        &mut storage,
-    ) {
-        Ok(document) => document,
-        Err(error) => return document_admission_error(error),
-    };
+    let document =
+        match decode_measure_probability_certificate(bytes, limits, cancel, meter, &mut storage) {
+            Ok(document) => document,
+            Err(error) => return document_admission_error(error),
+        };
     let claim = checked_measure_claim(system, claims, item, &document.identity, cancel)?;
     if fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity())
         == Some(filament_checked::model::temporal::TemporalProfile::Timed)
@@ -2725,9 +2716,7 @@ pub(super) fn check(
         .ok_or(ProbabilityDocumentError::Malformed)?
         .clone();
     let (holds, side) = if document.payoff == MeasurePayoffKind::Shifted {
-        if let Some(key) =
-            tight_zero_activation(&plan, &graph, &values, &value, meter, cancel)?
-        {
+        if let Some(key) = tight_zero_activation(&plan, &graph, &values, &value, meter, cancel)? {
             return Ok(rejected(ProbabilityCertificateRule::InequalityFails, key));
         }
         (
@@ -3150,14 +3139,7 @@ pub(in crate::probability_certificate) fn check_mean_refutation(
     if selected.objective != document.objective {
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     }
-    preflight_document(
-        &document,
-        &selected,
-        limits,
-        cancel,
-        meter,
-        &mut storage,
-    )?;
+    preflight_document(&document, &selected, limits, cancel, meter, &mut storage)?;
     validate_ranges(&document, cancel, meter)?;
     let graph = enumerate(
         system,

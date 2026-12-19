@@ -1018,21 +1018,30 @@ mod tests {
         activated_product_key, activated_product_key_with_budget, ActivationPhase,
         ProbabilityDocumentError, ProbabilityKeyAdmission,
     };
-    use filament_exact::{CancelCause, Meter, ObjectId, ObjectReference};
+    use filament_exact::{CancelCause, ObjectId, ObjectReference};
     use ix_trace_rs::trace;
     use serde_json::json;
 
     fn funded<T>(
         storage_bound: u64,
-        accounting: filament_exact::ScalarLimits,
+        visits: u64,
         cancel: &Cancel,
         operation: impl FnOnce(&mut dyn ModelKeyBudget) -> Result<T, ModelKeyError>,
     ) -> (Result<T, ProbabilityDocumentError>, u64) {
-        let mut meter = Meter::new(accounting).with_cancel(cancel.clone());
+        let limits = crate::ProbabilityDocumentLimits {
+            bytes: u64::MAX,
+            storage_bytes: u64::MAX,
+            states: 1024,
+            edges: 1024,
+            scalar_bits: 1 << 20,
+            state_edge_visits: visits,
+        };
+        let bounds = ProbabilityBounds::new(&limits, cancel);
+        let meter = ProbabilityCheck::start(&bounds);
         let mut storage = 0;
         let result = {
             let mut admission =
-                ProbabilityKeyAdmission::new(meter, &mut storage, storage_bound, cancel);
+                ProbabilityKeyAdmission::new(&meter, &mut storage, storage_bound, cancel);
             operation(&mut admission).map_err(|error| admission.refusal(error))
         };
         (result, storage)
@@ -1091,7 +1100,7 @@ mod tests {
         let control = GeneralLongRunControl::Ready { held: false };
         let cancel = Cancel::new();
         let identity = IdentityLimits::default();
-        let accounting = crate::AccountingLimits::default().0;
+        let accounting = u64::MAX;
         let (expected, _) = funded(u64::MAX, accounting, &cancel, |budget| {
             original.encode_general_with_budget(&control, None, identity, budget, &cancel)
         });
@@ -1163,7 +1172,7 @@ mod tests {
         let key = with_clock(ClockPlace::Integer(1), 3);
         let expected = key.encode().unwrap();
         let cancel = Cancel::new();
-        let accounting = crate::AccountingLimits::default().0;
+        let accounting = u64::MAX;
         let identity = IdentityLimits::default();
         let (actual, used) = funded(u64::MAX, accounting, &cancel, |budget| {
             key.encode_with_budget(identity, budget, &cancel)
@@ -1202,7 +1211,7 @@ mod tests {
         let expected = legacy.encode().unwrap();
         let identity = IdentityLimits::default();
         let cancel = Cancel::new();
-        let accounting = crate::AccountingLimits::default().0;
+        let accounting = u64::MAX;
         let (key, _) = funded(u64::MAX, accounting, &cancel, |budget| {
             source.encode_general_with_budget(&control, None, identity, budget, &cancel)
         });
@@ -1261,7 +1270,7 @@ mod tests {
         let control = GeneralLongRunControl::Ready { held: false };
         let identity = IdentityLimits::default();
         let cancel = Cancel::new();
-        let accounting = crate::AccountingLimits::default().0;
+        let accounting = u64::MAX;
         let (storage, _) = funded(0, accounting, &cancel, |budget| {
             source.encode_general_with_budget(&control, None, identity, budget, &cancel)
         });
@@ -1272,12 +1281,10 @@ mod tests {
                 ..
             })
         ));
-        let mut no_work = accounting;
-        no_work.work_units = 0;
-        let (work, _) = funded(u64::MAX, no_work, &cancel, |budget| {
+        let (work, _) = funded(u64::MAX, 0, &cancel, |budget| {
             source.encode_general_with_budget(&control, None, identity, budget, &cancel)
         });
-        assert!(matches!(work, Err(ProbabilityDocumentError::Accounting(_))));
+        assert!(matches!(work, Err(ProbabilityDocumentError::Stopped(_))));
         let mut small = identity;
         small.input_bytes = 1;
         let (bytes, _) = funded(u64::MAX, accounting, &cancel, |budget| {

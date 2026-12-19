@@ -141,10 +141,17 @@ impl<'a> ProbabilityCheck<'a> {
     pub fn finish<T>(&self, outcome: Outcome<T>) -> Result<T, ProbabilityDocumentError> {
         match outcome {
             Outcome::Completed(value) => Ok(value),
-            Outcome::Stopped(stop) => match self.exec.stop_record(stop) {
-                Ok(record) => Err(ProbabilityDocumentError::Stopped(record)),
-                Err(_) => Err(ProbabilityDocumentError::Malformed),
-            },
+            Outcome::Stopped(stop) => Err(self.stop_error(stop)),
+        }
+    }
+
+    /// A kernel stop as the error that carries its record, or `Malformed` for a
+    /// semantic refusal.
+    #[must_use]
+    pub fn stop_error(&self, stop: filament_exact::Stop) -> ProbabilityDocumentError {
+        match self.exec.stop_record(stop) {
+            Ok(record) => ProbabilityDocumentError::Stopped(record),
+            Err(_) => ProbabilityDocumentError::Malformed,
         }
     }
 
@@ -164,5 +171,105 @@ impl<'a> ProbabilityCheck<'a> {
     #[must_use]
     pub fn exec(&self) -> &Exec<'a> {
         &self.exec
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use filament_exact::CancelCause;
+    use fsl_foundation::stop_record::StopCause;
+    use ix_trace_rs::trace;
+
+    fn limits(visits: u64) -> ProbabilityDocumentLimits {
+        ProbabilityDocumentLimits {
+            bytes: 1_000_000,
+            storage_bytes: 1_000_000,
+            states: 100,
+            edges: 100,
+            scalar_bits: 128,
+            state_edge_visits: visits,
+        }
+    }
+
+    fn stopped(
+        result: Result<(), ProbabilityDocumentError>,
+    ) -> Box<fsl_foundation::stop_record::StopRecord> {
+        match result {
+            Err(ProbabilityDocumentError::Stopped(record)) => record,
+            other => panic!("expected a stop, got {other:?}"),
+        }
+    }
+
+    #[trace("FR-203-AC-29")]
+    #[test]
+    fn visits_fit_exactly_and_one_over_is_a_search_limit_stop() {
+        let bounds = ProbabilityBounds::new(&limits(5), &Cancel::new());
+        let check = ProbabilityCheck::start(&bounds);
+        check.visit_edges(5).expect("the exact fit passes");
+        let record = stopped(check.visit());
+        assert_eq!(record.cause, StopCause::SearchLimit);
+        assert_eq!(record.setting, Some(MAX_STATE_EDGE_VISITS));
+        assert_eq!(record.bound, Some(5));
+    }
+
+    #[trace("FR-203-AC-29")]
+    #[test]
+    fn a_batch_of_edges_stops_at_the_first_visit_over_the_bound() {
+        let bounds = ProbabilityBounds::new(&limits(3), &Cancel::new());
+        let check = ProbabilityCheck::start(&bounds);
+        let record = stopped(check.visit_edges(4));
+        assert_eq!(record.setting, Some(MAX_STATE_EDGE_VISITS));
+        assert_eq!(record.bound, Some(3));
+    }
+
+    #[trace("FR-203-AC-29")]
+    #[test]
+    fn a_standalone_check_starts_fresh_while_an_item_check_shares_its_count() {
+        let bounds = ProbabilityBounds::new(&limits(4), &Cancel::new());
+        let item = ProbabilityCheck::start(&bounds);
+        item.visit_edges(3).unwrap();
+
+        // A check that borrows the item's count spends what the item has left.
+        let shared = &item;
+        shared.visit().expect("the fourth visit fits");
+        assert_eq!(
+            stopped(shared.visit()).setting,
+            Some(MAX_STATE_EDGE_VISITS),
+            "production, checking and replay in one item never reset the count"
+        );
+
+        // A standalone check begins at zero under the same bounds.
+        let standalone = ProbabilityCheck::start(&bounds);
+        standalone.visit_edges(4).expect("a fresh count");
+        stopped(standalone.visit());
+    }
+
+    #[trace("FR-203-AC-29")]
+    #[test]
+    fn cancellation_and_deadline_are_stops_never_a_verdict_or_a_visit_limit() {
+        for (cause, expected) in [
+            (CancelCause::Requested, StopCause::Cancelled),
+            (CancelCause::Deadline, StopCause::Deadline),
+        ] {
+            let cancel = Cancel::new();
+            let bounds = ProbabilityBounds::new(&limits(1_000), &cancel);
+            let check = ProbabilityCheck::start(&bounds);
+            check.visit().unwrap();
+            cancel.cancel(cause);
+            let record = stopped(check.poll());
+            assert_eq!(record.cause, expected);
+            assert_eq!(record.setting, None);
+            assert_eq!(stopped(check.visit()).cause, expected);
+
+            let one = Rational::from_integer(filament_exact::Integer::from(1_u64));
+            let outcome = check.arithmetic(RationalArithmetic::Add(&one, &one));
+            match check.finish(outcome) {
+                Err(ProbabilityDocumentError::Stopped(record)) => {
+                    assert_eq!(record.cause, expected)
+                }
+                other => panic!("arithmetic under a tripped cancel must stop: {other:?}"),
+            }
+        }
     }
 }

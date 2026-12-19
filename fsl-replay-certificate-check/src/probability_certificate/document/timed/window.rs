@@ -26,7 +26,6 @@
 //! and a positive-time closed class would be made a time-lock, valued, and
 //! then pass the absorption search. The `timed_axes` window-slot tests guard this reading.
 
-use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::model::probabilistic::Bound;
@@ -2193,9 +2192,7 @@ pub(in crate::probability_certificate) fn replay(
         window_horizon: Some(measure.watch.query.horizon),
         steps: super::run::steps_watch(claim),
     };
-    if !super::run::paths_run(&subject, witness, &kept, cancel, meter)
-        .map_err(from_document)?
-    {
+    if !super::run::paths_run(&subject, witness, &kept, cancel, meter).map_err(from_document)? {
         return Ok(Replay::Parity);
     }
     let mut validated = witness.clone();
@@ -2354,15 +2351,8 @@ pub(in crate::probability_certificate) fn replay_undefined(
     // the path reaches at its last position (UE-2): a forged valuation under
     // a true timestamp is refused.
     let mut reached = Vec::new();
-    if !super::run::paths_run_clocks(
-        &subject,
-        evidence,
-        &[0],
-        cancel,
-        meter,
-        Some(&mut reached),
-    )
-    .map_err(from_document)?
+    if !super::run::paths_run_clocks(&subject, evidence, &[0], cancel, meter, Some(&mut reached))
+        .map_err(from_document)?
         || !site
             .time
             .as_ref()

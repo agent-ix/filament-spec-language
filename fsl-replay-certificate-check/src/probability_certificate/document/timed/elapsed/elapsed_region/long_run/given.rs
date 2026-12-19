@@ -1918,7 +1918,6 @@ fn queue_symbolic_post(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
     use ix_trace_rs::trace;
 
     fn fraction(numerator: u64, denominator: u64) -> Rational {
@@ -1951,7 +1950,6 @@ mod tests {
         let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
         let cancel = crate::Cancel::new();
         let mut limits = crate::probability_certificate::document::tests::limits();
-        limits.accounting = system.meter_limits();
         let own_bounds = ProbabilityBounds::new(&limits, &cancel);
         let own_check = ProbabilityCheck::start(&own_bounds);
         let meter = &own_check;
@@ -1959,7 +1957,7 @@ mod tests {
         let mut budget = Budget {
             limits,
             cancel: &cancel,
-            meter: meter,
+            meter,
             storage: &mut storage,
         };
         let grid = super::super::grid::reconstruct(&timed, claim, &mut budget).unwrap();

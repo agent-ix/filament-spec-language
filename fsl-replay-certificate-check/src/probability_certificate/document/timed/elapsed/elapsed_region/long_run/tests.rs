@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 use super::*;
 use crate::probability_certificate::document::general_long_run::NativeGeneralLongRunControl;
-use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
 use ix_trace_rs::trace;
 
 #[trace("FR-204-AC-45", "FR-921-AC-33", "FSpec-FR-725-AC-16")]
@@ -21,13 +20,14 @@ fn native_guarded_query_uses_original_spent_prefix_and_cancel_owner() {
     let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
     let cancel = crate::Cancel::new();
     let mut limits = crate::probability_certificate::document::tests::limits();
-    limits.accounting = system.meter_limits();
-    let mut meter = limits.accounting_meter(&cancel);
+    let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let meter = &own_check;
     let mut storage = 23;
     let mut budget = Budget {
         limits,
         cancel: &cancel,
-        meter: &mut meter,
+        meter,
         storage: &mut storage,
     };
     let initial = budget.initial_states(&timed).unwrap().remove(0);
@@ -91,13 +91,14 @@ fn native_undefined_post_candidate_key_keeps_first_storage_stop_and_cancel() {
     let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
     let cancel = crate::Cancel::new();
     let mut limits = crate::probability_certificate::document::tests::limits();
-    limits.accounting = system.meter_limits();
-    let mut meter = limits.accounting_meter(&cancel);
+    let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let meter = &own_check;
     let mut storage = 23;
     let mut budget = Budget {
         limits,
         cancel: &cancel,
-        meter: &mut meter,
+        meter,
         storage: &mut storage,
     };
     let grid = grid::reconstruct(&timed, claim, &mut budget).unwrap();
@@ -166,16 +167,15 @@ fn general_actual_ready_frame_keeps_fraction_order_and_original_physical_clocks(
     let claim = &world.package.checked().probabilistic_model().claims()[0];
     let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
     let cancel = crate::Cancel::new();
-    let limits = crate::ProbabilityDocumentLimits::for_exact(
-        &crate::ExactProbLimits::default(),
-        system.meter_limits(),
-    );
-    let mut meter = limits.accounting_meter(&cancel);
+    let limits = crate::ProbabilityDocumentLimits::for_exact(&crate::ExactProbLimits::default());
+    let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let meter = &own_check;
     let mut storage = 0;
     let mut budget = Budget {
         limits,
         cancel: &cancel,
-        meter: &mut meter,
+        meter,
         storage: &mut storage,
     };
     let fraction = |n, d| Rational::new(Integer::from(n), Integer::from(d)).unwrap();
@@ -290,10 +290,11 @@ fn general_fairness_enabledness_requires_every_original_positive_draw() {
     );
     let base = world.system();
     let cancel = filament_exact::Cancel::new();
-    let work = filament_exact::WorkScope::new(base.meter_limits());
-    let system = base
-        .scoped_probability_worker(work.clone(), &cancel)
-        .unwrap();
+    let early = crate::ProbabilityDocumentLimits::for_exact(&crate::ExactProbLimits::default());
+    let own_bounds = ProbabilityBounds::new(&early, &cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let meter = &own_check;
+    let system = base.scoped_probability_worker(meter.exec()).unwrap();
     let claim = world
         .package
         .checked()
@@ -303,16 +304,12 @@ fn general_fairness_enabledness_requires_every_original_positive_draw() {
         .find(|claim| claim.name() == "Lower")
         .unwrap();
     let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
-    let limits = crate::ProbabilityDocumentLimits::for_exact(
-        &crate::ExactProbLimits::default(),
-        system.meter_limits(),
-    );
-    let mut meter = work.meter().with_cancel(cancel.clone());
+    let limits = crate::ProbabilityDocumentLimits::for_exact(&crate::ExactProbLimits::default());
     let mut storage = 0;
     let mut budget = Budget {
         limits,
         cancel: &cancel,
-        meter: &mut meter,
+        meter,
         storage: &mut storage,
     };
     let grid = grid::reconstruct(&timed, claim, &mut budget).unwrap();
@@ -367,10 +364,11 @@ fn general_reused_race_templates_requalify_each_actual_clock_point() {
     let world = crate::timed_world::world(&document, crate::timed_hand_models::PROFILES, &body);
     let base = world.system();
     let cancel = filament_exact::Cancel::new();
-    let work = filament_exact::WorkScope::new(base.meter_limits());
-    let system = base
-        .scoped_probability_worker(work.clone(), &cancel)
-        .unwrap();
+    let early = crate::ProbabilityDocumentLimits::for_exact(&crate::ExactProbLimits::default());
+    let own_bounds = ProbabilityBounds::new(&early, &cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let meter = &own_check;
+    let system = base.scoped_probability_worker(meter.exec()).unwrap();
     let claim = world
         .package
         .checked()
@@ -382,14 +380,12 @@ fn general_reused_race_templates_requalify_each_actual_clock_point() {
     let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
     let limits = crate::probability_certificate::document::ProbabilityDocumentLimits::for_exact(
         &crate::ExactProbLimits::default(),
-        system.meter_limits(),
     );
-    let mut meter = work.meter().with_cancel(cancel.clone());
     let mut storage = 0;
     let mut budget = Budget {
         limits,
         cancel: &cancel,
-        meter: &mut meter,
+        meter,
         storage: &mut storage,
     };
     let initial = budget.initial_states(&timed).unwrap().remove(0);
@@ -578,10 +574,11 @@ fn original_node_copy_source(
         "<= rational(1,4)",
     );
     let base = world.system();
-    let work = filament_exact::WorkScope::new(base.meter_limits());
-    let system = base
-        .scoped_probability_worker(work.clone(), cancel)
-        .unwrap();
+    let early = crate::ProbabilityDocumentLimits::for_exact(&crate::ExactProbLimits::default());
+    let own_bounds = ProbabilityBounds::new(&early, &cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let meter = &own_check;
+    let system = base.scoped_probability_worker(meter.exec()).unwrap();
     let original = world
         .package
         .checked()
@@ -591,16 +588,12 @@ fn original_node_copy_source(
         .find(|claim| claim.name() == "Lower")
         .unwrap();
     let timed = TimedSystem::for_subject(&system, original.subject()).unwrap();
-    let limits = crate::ProbabilityDocumentLimits::for_exact(
-        &crate::ExactProbLimits::default(),
-        system.meter_limits(),
-    );
-    let mut meter = work.meter().with_cancel(cancel.clone());
+    let limits = crate::ProbabilityDocumentLimits::for_exact(&crate::ExactProbLimits::default());
     let mut storage = 0;
     let mut budget = Budget {
         limits,
         cancel,
-        meter: &mut meter,
+        meter,
         storage: &mut storage,
     };
     let grid = grid::reconstruct(&timed, original, &mut budget).unwrap();
@@ -728,7 +721,7 @@ fn general_source_clock_cache_preserves_distinct_and_known_whole_keys() {
 #[trace("FR-204-AC-45")]
 #[test]
 fn general_source_clock_cache_retains_spent_storage_work_and_precancel() {
-    use filament_exact::{CancelCause, Charge, ChargePoint, LimitKind};
+    use filament_exact::CancelCause;
     for case in 0..4 {
         let cancel = crate::Cancel::new();
         original_node_copy_source(&cancel, |_, source, budget| {
@@ -745,12 +738,7 @@ fn general_source_clock_cache_retains_spent_storage_work_and_precancel() {
                 budget.limits.storage_bytes = prefix + u64::try_from(descriptors).unwrap();
             }
             if case == 1 {
-                let remaining = budget.limits.accounting.work_units
-                    - budget.meter.consumed(LimitKind::WorkUnits);
-                budget
-                    .meter
-                    .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(remaining)))
-                    .unwrap();
+                while budget.meter.visit().is_ok() {}
             }
             if case == 2 {
                 cancel.cancel(CancelCause::Deadline);
@@ -768,8 +756,11 @@ fn general_source_clock_cache_retains_spent_storage_work_and_precancel() {
                         ..
                     },
                 ) => assert_eq!(actual_bound, bound),
-                (1, Error::Accounting(record)) => {
-                    assert_eq!(record.limit_kind, LimitKind::WorkUnits)
+                (1, Error::Stopped(record)) => {
+                    assert_eq!(
+                        record.setting,
+                        Some(crate::probability_certificate::MAX_STATE_EDGE_VISITS)
+                    )
                 }
                 (2, Error::Cancelled(CancelCause::Deadline)) => (),
                 (_, error) => panic!("the original metadata refusal survives: {error:?}"),
@@ -806,11 +797,12 @@ fn general_source_clock_cache_stops_a_slot_visit_before_the_next_identity() {
         ),
     );
     let base = world.system();
-    let work = filament_exact::WorkScope::new(base.meter_limits());
     let cancel = crate::Cancel::new();
-    let system = base
-        .scoped_probability_worker(work.clone(), &cancel)
-        .unwrap();
+    let early = crate::ProbabilityDocumentLimits::for_exact(&crate::ExactProbLimits::default());
+    let own_bounds = ProbabilityBounds::new(&early, &cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let meter = &own_check;
+    let system = base.scoped_probability_worker(meter.exec()).unwrap();
     let original = world
         .package
         .checked()
@@ -820,16 +812,12 @@ fn general_source_clock_cache_stops_a_slot_visit_before_the_next_identity() {
         .find(|claim| claim.name() == "Q")
         .unwrap();
     let timed = TimedSystem::for_subject(&system, original.subject()).unwrap();
-    let limits = crate::ProbabilityDocumentLimits::for_exact(
-        &crate::ExactProbLimits::default(),
-        system.meter_limits(),
-    );
-    let mut meter = work.meter().with_cancel(cancel.clone());
+    let limits = crate::ProbabilityDocumentLimits::for_exact(&crate::ExactProbLimits::default());
     let mut storage = 0;
     let mut budget = Budget {
         limits,
         cancel: &cancel,
-        meter: &mut meter,
+        meter,
         storage: &mut storage,
     };
     let grid = grid::reconstruct(&timed, original, &mut budget).unwrap();
@@ -1345,16 +1333,15 @@ fn original_action_copy_source(
         .find(|claim| claim.name() == "Lower")
         .unwrap();
     let timed = TimedSystem::for_subject(&system, original.subject()).unwrap();
-    let limits = crate::ProbabilityDocumentLimits::for_exact(
-        &crate::ExactProbLimits::default(),
-        system.meter_limits(),
-    );
-    let mut meter = limits.accounting_meter(cancel);
+    let limits = crate::ProbabilityDocumentLimits::for_exact(&crate::ExactProbLimits::default());
+    let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let meter = &own_check;
     let mut storage = 0;
     let mut budget = Budget {
         limits,
         cancel,
-        meter: &mut meter,
+        meter,
         storage: &mut storage,
     };
     let grid = grid::reconstruct(&timed, original, &mut budget).unwrap();
@@ -1668,13 +1655,14 @@ fn general_every_free_source_graph_rereads_clock_p_on_noop_and_qualified_idle_ob
     limits.states = 2048;
     limits.edges = 16384;
     limits.storage_bytes = 256_000_000;
-    limits.accounting = system.meter_limits();
-    let mut meter = limits.accounting_meter(&cancel);
+    let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let meter = &own_check;
     let mut storage = 0;
     let mut budget = Budget {
         limits,
         cancel: &cancel,
-        meter: &mut meter,
+        meter,
         storage: &mut storage,
     };
     let graph = enumerate_every_free(&timed, claim, 1, &[2], &mut budget).unwrap();
@@ -2050,13 +2038,14 @@ fn general_lock_requires_an_empty_original_race_inventory() {
         limits.states = 16384;
         limits.edges = 65536;
         limits.storage_bytes = 512_000_000;
-        limits.accounting = system.meter_limits();
-        let mut meter = limits.accounting_meter(&cancel);
+        let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+        let own_check = ProbabilityCheck::start(&own_bounds);
+        let meter = &own_check;
         let mut storage = 0;
         let mut budget = Budget {
             limits,
             cancel: &cancel,
-            meter: &mut meter,
+            meter,
             storage: &mut storage,
         };
         let grid = grid::reconstruct(&timed, claim, &mut budget).unwrap();
@@ -2213,13 +2202,14 @@ fn general_source_activation_reads_original_instance_only_at_actual_positions() 
     limits.states = 16384;
     limits.edges = 65536;
     limits.storage_bytes = 512_000_000;
-    limits.accounting = system.meter_limits();
-    let mut meter = limits.accounting_meter(&cancel);
+    let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let meter = &own_check;
     let mut storage = 0;
     let mut budget = Budget {
         limits,
         cancel: &cancel,
-        meter: &mut meter,
+        meter,
         storage: &mut storage,
     };
     let graph = enumerate_every_free(&timed, claim, 1, &[2], &mut budget).unwrap();
@@ -2312,13 +2302,14 @@ fn general_given_source_publishes_whole_vectors_then_waits_and_keeps_original_du
     limits.states = 16384;
     limits.edges = 65536;
     limits.storage_bytes = 512_000_000;
-    limits.accounting = system.meter_limits();
-    let mut meter = limits.accounting_meter(&cancel);
+    let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let meter = &own_check;
     let mut storage = 0;
     let mut budget = Budget {
         limits,
         cancel: &cancel,
-        meter: &mut meter,
+        meter,
         storage: &mut storage,
     };
     let reconstructed_grid = grid::reconstruct(&timed, claim, &mut budget).unwrap();
@@ -2603,13 +2594,14 @@ fn general_grid_keeps_reset_and_given_denominators_out_of_constraint_caps() {
     let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
     let cancel = filament_exact::Cancel::new();
     let mut limits = crate::probability_certificate::document::tests::limits();
-    limits.accounting = system.meter_limits();
-    let mut meter = limits.accounting_meter(&cancel);
+    let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let meter = &own_check;
     let mut storage = 0;
     let mut budget = Budget {
         limits,
         cancel: &cancel,
-        meter: &mut meter,
+        meter,
         storage: &mut storage,
     };
     let grid = grid::reconstruct(&timed, claim, &mut budget).unwrap();

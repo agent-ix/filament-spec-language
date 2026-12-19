@@ -2,10 +2,7 @@
 //! One borrowed caller scope for model identity work, storage and representation.
 
 use super::{ProbabilityCheck, ProbabilityDocumentError};
-use filament_exact::{
-    Cancel, Integer, IntegerDecimalBudget, Reservation,
-    ReservationDenied,
-};
+use filament_exact::{Cancel, Integer, IntegerDecimalBudget, Reservation, ReservationDenied};
 use filament_semantic_value::model_transition::TransitionCause;
 use filament_semantic_value::semantic_node::IdentityRefusal;
 use fsl_eval::simulation::model::{ModelKeyBudget, ModelKeyError};
@@ -57,6 +54,11 @@ impl<'a> ProbabilityKeyAdmission<'a> {
             cancel,
             stopped: None,
         }
+    }
+
+    /// A kernel stop as the error that carries its record.
+    pub fn stop_error(&self, stop: filament_exact::Stop) -> ProbabilityDocumentError {
+        self.meter.stop_error(stop)
     }
 
     /// The original cancellation handle used by every operation in this view.
@@ -270,9 +272,18 @@ mod tests {
     #[test]
     fn release_to_refunds_to_an_earlier_mark_and_never_raises_the_count() {
         let cancel = Cancel::new();
-        let mut meter = Meter::new(crate::AccountingLimits::default().0);
+        let limits = ProbabilityDocumentLimits {
+            bytes: 1000,
+            storage_bytes: 1000,
+            states: 10,
+            edges: 10,
+            scalar_bits: 64,
+            state_edge_visits: 1000,
+        };
+        let bounds = ProbabilityBounds::new(&limits, &cancel);
+        let meter = ProbabilityCheck::start(&bounds);
         let mut storage = 0;
-        let mut admission = ProbabilityKeyAdmission::new(meter, &mut storage, 1000, &cancel);
+        let mut admission = ProbabilityKeyAdmission::new(&meter, &mut storage, 1000, &cancel);
         admission.reserve_storage(100).unwrap();
         let low = admission.storage_mark();
         admission.reserve_storage(50).unwrap();

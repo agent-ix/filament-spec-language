@@ -184,7 +184,7 @@ mod tests {
         digital_probability_product_key, DigitalClockKey, DigitalTail, ProbabilityDocumentError,
         ProbabilityDocumentLimit, ProbabilityKeyAdmission,
     };
-    use filament_exact::{CancelCause, Meter};
+    use filament_exact::CancelCause;
     use ix_trace_rs::trace;
     use serde_json::json;
 
@@ -229,17 +229,29 @@ mod tests {
         }
     }
 
+    fn limits(visits: u64, scalar_bits: u64) -> crate::ProbabilityDocumentLimits {
+        crate::ProbabilityDocumentLimits {
+            bytes: u64::MAX,
+            storage_bytes: u64::MAX,
+            states: 1024,
+            edges: 1024,
+            scalar_bits,
+            state_edge_visits: visits,
+        }
+    }
+
     fn funded<T>(
         bound: u64,
         work: u64,
         cancel: &Cancel,
         operation: impl FnOnce(&mut dyn ModelKeyBudget) -> Result<T, ModelKeyError>,
     ) -> (Result<T, ProbabilityDocumentError>, u64) {
-        let mut meter =
-            Meter::new(crate::spine::default_accounting(work)).with_cancel(cancel.clone());
+        let bounds_limits = limits(work, 1 << 20);
+        let bounds = ProbabilityBounds::new(&bounds_limits, cancel);
+        let meter = ProbabilityCheck::start(&bounds);
         let mut storage = 0;
         let result = {
-            let mut budget = ProbabilityKeyAdmission::new(meter, &mut storage, bound, cancel);
+            let mut budget = ProbabilityKeyAdmission::new(&meter, &mut storage, bound, cancel);
             operation(&mut budget).map_err(|error| budget.refusal(error))
         };
         (result, storage)
@@ -319,7 +331,7 @@ mod tests {
         let cancel = Cancel::new();
         assert!(matches!(
             encode(1, u64::MAX, 0, &cancel).0,
-            Err(ProbabilityDocumentError::Accounting(_))
+            Err(ProbabilityDocumentError::Stopped(_))
         ));
         cancel.cancel(CancelCause::Deadline);
         let (result, used) = encode(1, u64::MAX, u64::MAX, &cancel);
@@ -377,11 +389,11 @@ mod tests {
         });
         let value: Value = serde_json::from_slice(key.unwrap().as_bytes()).unwrap();
         assert_eq!(value[6][3][0], digits);
-        let mut accounting = crate::spine::default_accounting(u64::MAX);
-        accounting.integer_bits = 64;
-        let mut meter = Meter::new(accounting);
+        let narrow = limits(u64::MAX, 64);
+        let narrow_bounds = ProbabilityBounds::new(&narrow, &cancel);
+        let meter = ProbabilityCheck::start(&narrow_bounds);
         let mut used = 0;
-        let mut budget = ProbabilityKeyAdmission::new(meter, &mut used, u64::MAX, &cancel);
+        let mut budget = ProbabilityKeyAdmission::new(&meter, &mut used, u64::MAX, &cancel);
         let result = digital_probability_product_key_with_delay(
             input(1),
             &crate::fixture_node(2),
@@ -392,7 +404,7 @@ mod tests {
             &cancel,
         );
         let error = budget.refusal(result.unwrap_err());
-        assert!(matches!(error, ProbabilityDocumentError::Accounting(_)));
+        assert!(matches!(error, ProbabilityDocumentError::Stopped(_)));
         assert_eq!(used, 0, "scalar denial precedes decimal buffer retention");
         let (result, _) = funded(u64::MAX, u64::MAX, &cancel, |budget| {
             digital_probability_product_key_with_delay(

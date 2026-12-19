@@ -46,7 +46,7 @@ fn checked_subject(
     }
     let original = document::bind_claim(claims, item, budget.cancel)?;
     let worker = system
-        .scoped_probability_worker(scope.clone(), budget.cancel)
+        .scoped_probability_worker(scope.exec())
         .map_err(|failure| reset_long_run::worker_failure(failure, budget.cancel))?;
     if let Some(outcome) = crate::probability_certificate::instancing_outcome(&worker, original)? {
         return Ok(Err(outcome));
@@ -224,8 +224,6 @@ fn check_graph_rows(
     Ok(None)
 }
 
-
-
 #[implements("FR-921-AC-33", "FR-924-AC-10", "FSpec-FR-725-AC-16")]
 pub(in crate::probability_certificate) fn check(
     system: &ModelSystem<'_>,
@@ -236,20 +234,18 @@ pub(in crate::probability_certificate) fn check(
     cancel: &crate::Cancel,
     work: Option<&ProbabilityCheck<'_>>,
 ) -> Result<ExactProbabilityCertificateCheck, Error> {
-    let scope = work.map_or_else(
-        || filament_exact::WorkScope::new(limits.accounting),
-        |scope| scope.narrow(limits.accounting),
-    );
-    let mut meter = scope.meter().with_cancel(cancel.clone());
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let scope = work.unwrap_or(&own_check);
     let mut storage = 0;
     let mut budget = Budget {
         limits,
         cancel,
-        meter: meter,
+        meter: scope,
         storage: &mut storage,
     };
     let (offered, graph, bound) =
-        match checked_subject(system, claims, item, bytes, &mut budget, &scope) {
+        match checked_subject(system, claims, item, bytes, &mut budget, scope) {
             Ok(Ok(checked)) => checked,
             Ok(Err(outcome)) => return Ok(outcome),
             Err(error) => return document::document_admission_error(error),
@@ -321,8 +317,8 @@ pub(in crate::probability_certificate) fn check(
         });
     }
     document::poll(cancel)?;
-    Ok(ExactProbabilityCertificateCheck::Accepted(
-        Box::new(ExactProbabilityAcceptance {
+    Ok(ExactProbabilityCertificateCheck::Accepted(Box::new(
+        ExactProbabilityAcceptance {
             initial_values: Some(CheckedInitialValues {
                 instances: Some(instances),
                 values: coverage,
@@ -339,8 +335,8 @@ pub(in crate::probability_certificate) fn check(
             document: Some(bytes.into()),
             bound: None,
             policy: Vec::new(),
-        }),
-    ))
+        },
+    )))
 }
 
 /// Rebuild the same original source before minting a strict counterexample.
@@ -366,16 +362,14 @@ pub(in crate::probability_certificate) fn replay(
         .source_probabilistic
         .ok_or(Error::IdentityMismatch)?
         .claims();
-    let scope = work.map_or_else(
-        || filament_exact::WorkScope::new(limits.accounting),
-        |scope| scope.narrow(limits.accounting),
-    );
-    let mut meter = scope.meter().with_cancel(cancel.clone());
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let scope = work.unwrap_or(&own_check);
     let mut storage = 0;
     let mut budget = Budget {
         limits,
         cancel,
-        meter: meter,
+        meter: scope,
         storage: &mut storage,
     };
     let (offered, graph, bound) = match checked_subject(
@@ -384,7 +378,7 @@ pub(in crate::probability_certificate) fn replay(
         &witness.item,
         subsystem.as_bytes(),
         &mut budget,
-        &scope,
+        scope,
     )? {
         Ok(checked) => checked,
         Err(ExactProbabilityCertificateCheck::Rejected(rejection)) => {
@@ -428,7 +422,6 @@ pub(in crate::probability_certificate) fn replay(
 
 #[cfg(test)]
 mod tests {
-use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
     use super::*;
     use ix_trace_rs::trace;
 
@@ -461,7 +454,6 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
         limits.states = 16384;
         limits.edges = 65536;
         limits.storage_bytes = 512_000_000;
-        limits.accounting = system.meter_limits();
         let own_bounds = ProbabilityBounds::new(&limits, &cancel);
         let own_check = ProbabilityCheck::start(&own_bounds);
         let meter = &own_check;
@@ -469,7 +461,7 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
         let mut budget = Budget {
             limits,
             cancel: &cancel,
-            meter: meter,
+            meter,
             storage: &mut storage,
         };
         let grid = grid::reconstruct(&timed, original, &mut budget).unwrap();

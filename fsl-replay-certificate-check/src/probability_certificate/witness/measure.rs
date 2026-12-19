@@ -328,7 +328,7 @@ pub(super) fn replay(
                 edges: &mut edges,
                 execution: limits,
                 limits: document_limits,
-                meter: meter,
+                meter,
                 storage: &mut storage,
                 cancel,
             })?;
@@ -480,7 +480,7 @@ pub(super) fn replay(
     if scheduler.keys().any(|key| !used.contains(*key)) {
         return Err(ProbabilityWitnessError::Refused);
     }
-    let one_minus = |value: &Rational, meter: &mut filament_exact::Meter| {
+    let one_minus = |value: &Rational, meter: &ProbabilityCheck<'_>| {
         bounded::arithmetic(
             filament_exact::RationalArithmetic::Subtract(&rational(1), value),
             meter,
@@ -500,14 +500,10 @@ pub(super) fn replay(
                 cancel,
             )?;
             match threshold {
-                Bound::AtMost(_) => ordered(
-                    Order::Greater,
-                    &violating,
-                    &threshold_mass,
-                    meter,
-                    cancel,
-                )
-                .map_err(bounded::document_error)?,
+                Bound::AtMost(_) => {
+                    ordered(Order::Greater, &violating, &threshold_mass, meter, cancel)
+                        .map_err(bounded::document_error)?
+                }
                 Bound::AtLeast(_) => {
                     ordered(Order::Greater, &violating, &rational(0), meter, cancel)
                         .map_err(bounded::document_error)?
@@ -652,8 +648,8 @@ pub(super) fn replay_undefined(
     let [initial] = initials.as_slice() else {
         return Err(ExactProbabilityGraphError::UnsupportedInitial.into());
     };
-    let (control, sums) = independent::control::initial_control(&selected.control, meter)
-        .map_err(measure_error)?;
+    let (control, sums) =
+        independent::control::initial_control(&selected.control, meter).map_err(measure_error)?;
     let mut control = control.ok_or(ProbabilityWitnessError::Refused)?;
     let mut sums = sums.ok_or(ProbabilityWitnessError::Refused)?;
     if key(
@@ -865,7 +861,7 @@ pub(super) fn replay_undefined(
             edges: &mut edges,
             execution: limits,
             limits: document_limits,
-            meter: meter,
+            meter,
             storage: &mut storage,
             cancel,
         })?;
@@ -977,8 +973,8 @@ pub(super) fn replay_subsystem(
         return Err(ExactProbabilityGraphError::UnsupportedInitial.into());
     };
     let truths = read(system, &selected.predicates, reference, initial, cancel)?;
-    let (control, sums) = independent::control::start(&selected.control, &truths, meter)
-        .map_err(measure_error)?;
+    let (control, sums) =
+        independent::control::start(&selected.control, &truths, meter).map_err(measure_error)?;
     let control = control.ok_or(ProbabilityWitnessError::Refused)?;
     let sums = sums.ok_or(ProbabilityWitnessError::Refused)?;
     let initial_key = key(

@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Checker-owned projection of source identity facts into timed action fields.
 
-use fsl_replay_base::product_action::ScheduleExt as _;
 use crate::probability_certificate::ModelKeyScope;
 use crate::{FreeDelayActionRow, FreeDelayRow, ProductAction, Schedule};
 use filament_canonical::{Encode, Node, NodeRef, Sink, Writer};
 use filament_exact::{Cancel, ObjectReference};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{ModelKeyBudget, ModelKeyError, ModelSystem, ScheduledIdentity};
+use fsl_replay_base::product_action::ScheduleExt as _;
 use ix_trace_rs::implements;
 use std::cmp::Ordering;
 
@@ -256,20 +256,29 @@ fn compare_rows(
 mod tests {
     use super::*;
     use crate::{ProbabilityDocumentError, ProbabilityDocumentLimit, ProbabilityKeyAdmission};
-    use filament_exact::{CancelCause, Meter, ObjectId, ScalarLimits};
+    use filament_exact::{CancelCause, ObjectId};
     use ix_trace_rs::trace;
 
     fn funded<T>(
         storage_bound: u64,
         identity: IdentityLimits,
-        accounting: ScalarLimits,
+        visits: u64,
         cancel: &Cancel,
         operation: impl FnOnce(&ModelKeyScope<'_>) -> Result<T, ModelKeyError>,
     ) -> Result<T, ProbabilityDocumentError> {
-        let mut meter = Meter::new(accounting).with_cancel(cancel.clone());
+        let limits = crate::ProbabilityDocumentLimits {
+            bytes: u64::MAX,
+            storage_bytes: u64::MAX,
+            states: 1024,
+            edges: 1024,
+            scalar_bits: 1 << 20,
+            state_edge_visits: visits,
+        };
+        let bounds = ProbabilityBounds::new(&limits, cancel);
+        let meter = ProbabilityCheck::start(&bounds);
         let mut storage = 0;
         let mut admission =
-            ProbabilityKeyAdmission::new(meter, &mut storage, storage_bound, cancel);
+            ProbabilityKeyAdmission::new(&meter, &mut storage, storage_bound, cancel);
         let result = {
             let scope = ModelKeyScope::new(identity, &mut admission, cancel);
             operation(&scope)
@@ -289,7 +298,7 @@ mod tests {
     #[trace("FR-196-AC-25")]
     fn source_fields_keep_typed_arguments_and_distinct_opaque_clock_selectors() {
         let cancel = Cancel::new();
-        funded(u64::MAX, IdentityLimits::default(), crate::AccountingLimits::default().0, &cancel, |scope| {
+        funded(u64::MAX, IdentityLimits::default(), u64::MAX, &cancel, |scope| {
             let receiver = receiver();
             let receiver_bytes = scope.encode(&Receiver(&receiver))?;
             let receiver_text = std::str::from_utf8(&receiver_bytes).expect("canonical UTF-8");
@@ -319,20 +328,15 @@ mod tests {
         let source = b"unread source facts";
         let cancel = Cancel::new();
         assert!(matches!(
-            funded(
-                0,
-                IdentityLimits::default(),
-                crate::AccountingLimits::default().0,
-                &cancel,
-                |scope| { project(scope, operation, &receiver, 0, source) }
-            ),
+            funded(0, IdentityLimits::default(), u64::MAX, &cancel, |scope| {
+                project(scope, operation, &receiver, 0, source)
+            }),
             Err(ProbabilityDocumentError::Limit {
                 limit: ProbabilityDocumentLimit::StorageBytes,
                 ..
             })
         ));
-        let mut no_work = crate::AccountingLimits::default().0;
-        no_work.work_units = 0;
+        let no_work = 0;
         assert!(matches!(
             funded(
                 u64::MAX,
@@ -341,13 +345,13 @@ mod tests {
                 &cancel,
                 |scope| project(scope, operation, &receiver, 0, source)
             ),
-            Err(ProbabilityDocumentError::Accounting(_))
+            Err(ProbabilityDocumentError::Stopped(_))
         ));
         assert!(matches!(
             funded(
                 u64::MAX,
                 IdentityLimits { input_bytes: 1 },
-                crate::AccountingLimits::default().0,
+                u64::MAX,
                 &cancel,
                 |scope| project(scope, operation, &receiver, 0, source),
             ),
@@ -358,7 +362,7 @@ mod tests {
             funded(
                 u64::MAX,
                 IdentityLimits::default(),
-                crate::AccountingLimits::default().0,
+                u64::MAX,
                 &cancel,
                 |scope| { project(scope, operation, &receiver, 0, source) }
             ),

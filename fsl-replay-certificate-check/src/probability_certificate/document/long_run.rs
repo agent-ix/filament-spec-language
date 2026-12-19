@@ -384,12 +384,7 @@ fn read(bytes: &[u8], cx: &mut Context<'_>) -> Result<Decoded, ProbabilityDocume
     let mut components = Vec::new();
     for component in wire.components {
         cx.work(1)?;
-        let value = ratio(
-            component.value,
-            cx.limits.scalar_bits,
-            cx.meter,
-            cx.cancel,
-        )?;
+        let value = ratio(component.value, cx.limits.scalar_bits, cx.meter, cx.cancel)?;
         let gain = ratio_checked(
             component.gain,
             cx.limits.scalar_bits,
@@ -2196,8 +2191,8 @@ fn check_graph(
         return Ok(rejected(rule, initial_state.clone()));
     }
     poll(cx.cancel)?;
-    Ok(ExactProbabilityCertificateCheck::Accepted(
-        Box::new(ExactProbabilityAcceptance {
+    Ok(ExactProbabilityCertificateCheck::Accepted(Box::new(
+        ExactProbabilityAcceptance {
             initial_values: None,
             bound: None,
             policy: Vec::new(),
@@ -2210,8 +2205,8 @@ fn check_graph(
                 Bound::AtLeast(_) => ProbabilityBoundSide::AtLeast,
                 Bound::AtMost(_) => ProbabilityBoundSide::AtMost,
             },
-        }),
-    ))
+        },
+    )))
 }
 
 /// The maximal end components of an MDP given as, per state, each action's
@@ -2867,8 +2862,8 @@ fn check_mdp(
         ));
     }
     poll(cx.cancel)?;
-    Ok(ExactProbabilityCertificateCheck::Accepted(
-        Box::new(ExactProbabilityAcceptance {
+    Ok(ExactProbabilityCertificateCheck::Accepted(Box::new(
+        ExactProbabilityAcceptance {
             initial_values: None,
             bound: None,
             certificate: ExactProbabilityCertificate {
@@ -2881,8 +2876,8 @@ fn check_mdp(
                 Bound::AtLeast(_) => ProbabilityBoundSide::AtLeast,
                 Bound::AtMost(_) => ProbabilityBoundSide::AtMost,
             },
-        }),
-    ))
+        },
+    )))
 }
 
 /// FR-412-AC-27: a refutation document's component policy rows are the

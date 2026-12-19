@@ -224,11 +224,10 @@ struct Context<'a, 'control> {
     fair_mdp: bool,
     bound_side: Option<SubsystemBoundKind>,
     expanded: Option<BTreeSet<ProbabilityProductKey>>,
-    meter: filament_exact::Meter,
+    meter: &'a ProbabilityCheck<'a>,
     storage: u64,
     reward: bool,
     reward_control: Option<&'a super::super::reward::RewardControl<'control>>,
-    work: Option<&'a ProbabilityCheck<'a>>,
     identity: filament_semantic_value::identity_limits::IdentityLimits,
     observe: Option<&'a mut dyn FnMut(CyclicMdpProbabilityPhase)>,
 }
@@ -269,7 +268,7 @@ fn fair_minimum_zero_states(
         cx.limits,
         cx.cancel,
         cx.identity,
-        &mut cx.meter,
+        cx.meter,
         &mut cx.storage,
         cx.expanded.as_ref(),
     )
@@ -301,7 +300,9 @@ pub(super) fn fair_scheduler_is_fair(
     {
         return Err(ProbabilityDocumentError::Unsupported);
     }
-    let mut cx = Context::new(limits, cancel, None);
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let mut cx = Context::new(limits, cancel, &own_check, None);
     cx.fair_mdp = true;
     let (graph, _, _, _, _) = subject(system, claims, item, &mut cx, None)?;
     let binding = claim_binding(system, claim)?;
@@ -320,20 +321,12 @@ pub(super) fn fair_scheduler_is_fair(
     ))
 }
 impl<'a, 'control> Context<'a, 'control> {
+    #[implements("FR-203-AC-29")]
     fn new(
         limits: ProbabilityDocumentLimits,
         cancel: &'a Cancel,
+        meter: &'a ProbabilityCheck<'a>,
         observe: Option<&'a mut dyn FnMut(CyclicMdpProbabilityPhase)>,
-    ) -> Self {
-        Self::new_with_work(limits, cancel, observe, None)
-    }
-
-    #[implements("FR-203-AC-29")]
-    fn new_with_work(
-        limits: ProbabilityDocumentLimits,
-        cancel: &'a Cancel,
-        observe: Option<&'a mut dyn FnMut(CyclicMdpProbabilityPhase)>,
-        work: Option<&'a ProbabilityCheck<'a>>,
     ) -> Self {
         Self {
             limits,
@@ -341,11 +334,10 @@ impl<'a, 'control> Context<'a, 'control> {
             fair_mdp: false,
             bound_side: None,
             expanded: None,
-            meter: limits.accounting_meter_in_scope(cancel, work),
+            meter,
             storage: 0,
             reward: false,
             reward_control: None,
-            work,
             identity: filament_semantic_value::identity_limits::IdentityLimits::default(),
             observe,
         }
@@ -367,11 +359,11 @@ impl<'a, 'control> Context<'a, 'control> {
                 })?;
             }
         }
-        super::super::reward::visit(self.cancel, &mut self.meter)
+        super::super::reward::visit(self.cancel, self.meter)
     }
     fn reserve(&mut self, bytes: usize) -> Result<(), ProbabilityDocumentError> {
         let mut admission = ProbabilityKeyAdmission::new(
-            &mut self.meter,
+            self.meter,
             &mut self.storage,
             self.limits.storage_bytes,
             self.cancel,
@@ -541,7 +533,7 @@ fn subject(
                 cx.limits,
                 cx.cancel,
                 cx.identity,
-                &mut cx.meter,
+                cx.meter,
                 &mut cx.storage,
                 control,
                 cx.expanded.as_ref(),
@@ -554,7 +546,7 @@ fn subject(
                 cx.limits,
                 cx.cancel,
                 cx.identity,
-                &mut cx.meter,
+                cx.meter,
                 &mut cx.storage,
                 &super::super::reward::RewardControl::new(cx.cancel),
                 cx.expanded.as_ref(),
@@ -577,7 +569,7 @@ fn subject(
             cx.limits,
             cx.cancel,
             cx.identity,
-            &mut cx.meter,
+            cx.meter,
             &mut cx.storage,
             &mut |stage| {
                 if let Some(observe) = observe.borrow_mut().as_mut() {
@@ -603,7 +595,7 @@ fn subject(
             &found.bound,
             cx.limits,
             cx.cancel,
-            &mut cx.meter,
+            cx.meter,
         )?;
         return Ok((
             found.graph,
@@ -646,7 +638,7 @@ fn subject(
         cx.limits,
         cx.cancel,
         cx.identity,
-        &mut cx.meter,
+        cx.meter,
         &mut cx.storage,
         false,
         cx.expanded.is_some(),
@@ -664,7 +656,7 @@ fn subject(
                 check_scalar(&edge.probability, cx.limits)?;
                 mass = arithmetic(
                     filament_exact::RationalArithmetic::Add(&mass, &edge.probability),
-                    &mut cx.meter,
+                    cx.meter,
                     cx.cancel,
                 )?;
                 check_scalar(&mass, cx.limits)?;
@@ -684,7 +676,7 @@ fn subject(
         cx.limits,
         cx.cancel,
         cx.identity,
-        &mut cx.meter,
+        cx.meter,
         &mut cx.storage,
         true,
         true,
@@ -1080,7 +1072,7 @@ fn check_expected_reward_exact(
                             &sum,
                             &edge.probability.mul(&cost.add(continuation)),
                         ),
-                        &mut cx.meter,
+                        cx.meter,
                         cx.cancel,
                     )?;
                 }
@@ -1262,7 +1254,7 @@ fn sums(
                 reward,
                 cx.limits,
                 cx.cancel,
-                &mut cx.meter,
+                cx.meter,
                 &super::super::reward::RewardControl::new(cx.cancel),
             )?;
             cx.reserve(
@@ -1630,13 +1622,15 @@ pub(super) fn check<'a>(
     cancel: &'a Cancel,
     observe: Option<&'a mut dyn FnMut(CyclicMdpProbabilityPhase)>,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
     check_with_context(
         system,
         claims,
         item,
         bytes,
         Offer::exact(),
-        Context::new(limits, cancel, observe),
+        Context::new(limits, cancel, &own_check, observe),
     )
 }
 
@@ -1653,9 +1647,9 @@ pub(super) fn check_with_reward_control<'a, 'control>(
     control: &'a super::super::reward::RewardControl<'control>,
     work: Option<&'a ProbabilityCheck<'a>>,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
-    let mut cx = Context::new(limits, cancel, None);
-    cx.meter = limits.accounting_meter_in_scope(cancel, work);
-    cx.work = work;
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let mut cx = Context::new(limits, cancel, work.unwrap_or(&own_check), None);
     cx.reward_control = Some(control);
     check_with_context(system, claims, item, bytes, offer, cx)
 }
@@ -1669,11 +1663,14 @@ pub(super) fn check_with_value_bound_control<'a, 'control>(
     offer: Offer<'_>,
     control: ValueBoundControl<'a, 'control>,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
-    let mut cx = Context::new(control.limits, control.cancel, None);
-    cx.meter = control
-        .limits
-        .accounting_meter_in_scope(control.cancel, control.work);
-    cx.work = control.work;
+    let own_bounds = ProbabilityBounds::new(&control.limits, control.cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let mut cx = Context::new(
+        control.limits,
+        control.cancel,
+        control.work.unwrap_or(&own_check),
+        None,
+    );
     cx.reward_control = Some(control.reward);
     cx.bound_side = offer.side;
     check_with_context(system, claims, item, bytes, offer, cx)
@@ -1706,7 +1703,7 @@ fn check_with_context(
         bytes,
         limits,
         cancel,
-        &mut cx.meter,
+        cx.meter,
         !fair_mdp,
         Some(&mut fairness_records),
         &mut cx.storage,
@@ -1720,20 +1717,14 @@ fn check_with_context(
     }
     if fair_mdp {
         let claim = bind_claim(claims, item, cancel)?;
-        let expected = super::fairness::checked(
-            system,
-            claim,
-            limits,
-            cancel,
-            &mut cx.meter,
-            &mut cx.storage,
-        )?;
+        let expected =
+            super::fairness::checked(system, claim, limits, cancel, cx.meter, &mut cx.storage)?;
         if !super::fairness::same(
             &expected,
             &fairness_records,
             limits,
             cancel,
-            &mut cx.meter,
+            cx.meter,
             &mut cx.storage,
         )? {
             return Err(ProbabilityDocumentError::ObjectiveMismatch);
@@ -2038,13 +2029,8 @@ fn check_with_context(
         let ProbForm::Reach { bound, .. } = &bind_claim(claims, item, cancel)?.form() else {
             return Err(ProbabilityDocumentError::Unsupported);
         };
-        result = super::super::cyclic_state::claim_acceptance(
-            result,
-            bound,
-            limits,
-            cancel,
-            &mut cx.meter,
-        )?;
+        result =
+            super::super::cyclic_state::claim_acceptance(result, bound, limits, cancel, cx.meter)?;
     }
     if let ExactProbabilityCertificateCheck::Accepted(accepted) = &mut result {
         accepted.document = Some(bytes.into());
@@ -2126,7 +2112,7 @@ fn schedules_at(
         .cloned()
         .ok_or(ProbabilityDocumentError::Malformed)?;
     let mut admission = ProbabilityKeyAdmission::new(
-        &mut cx.meter,
+        cx.meter,
         &mut cx.storage,
         cx.limits.storage_bytes,
         cx.cancel,
@@ -2519,7 +2505,9 @@ pub(crate) fn check_cyclic_mdp_probability_certificate_with_identity(
     cancel: &Cancel,
     identity: filament_semantic_value::identity_limits::IdentityLimits,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
-    let mut cx = Context::new(limits, cancel, None);
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let mut cx = Context::new(limits, cancel, &own_check, None);
     cx.identity = identity;
     check_with_context(system, claims, item, bytes, Offer::exact(), cx)
 }

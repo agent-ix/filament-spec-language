@@ -788,12 +788,8 @@ pub fn write_value_bounds_measure_certificate(
     cancel: &Cancel,
 ) -> Result<Vec<u8>, ProbabilityDocumentError> {
     let exact = measure::encode(document, limits, cancel)?;
-    measure::decode_measure_probability_certificate(
-        &exact,
-        limits,
-        cancel,
-        &mut filament_exact::Meter::new(limits.accounting).with_cancel(cancel.clone()),
-        &mut 0,
-    )?;
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    measure::decode_measure_probability_certificate(&exact, limits, cancel, &own_check, &mut 0)?;
     encode(&exact, side, members, limits)
 }

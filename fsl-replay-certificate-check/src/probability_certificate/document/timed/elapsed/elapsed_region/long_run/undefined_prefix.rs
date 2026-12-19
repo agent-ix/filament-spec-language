@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The existing complete original-plan law for a first undefined race.
 
-use crate::probability_certificate::ProbabilityCheck;
 use super::*;
 use crate::probability_certificate::document::ProbabilityDocumentLimits;
-use filament_exact::{Cancel};
+use crate::probability_certificate::ProbabilityCheck;
+use filament_exact::Cancel;
 use ix_trace_rs::implements;
 
 /// A sufficient first-race proof. The initial point is independently obtained

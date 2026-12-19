@@ -29,9 +29,9 @@ fn measure_stop(error: super::super::super::ProbabilityDocumentError) -> Measure
 fn completed<T>(outcome: Outcome<T>) -> Result<T, MeasureError> {
     match outcome {
         Outcome::Completed(value) => Ok(value),
-        Outcome::Stopped(filament_exact::Stop::Semantic(filament_exact::SemanticStop::Undefined(
-            cause,
-        ))) => Err(MeasureError::Undefined(Box::new(cause))),
+        Outcome::Stopped(filament_exact::Stop::Semantic(
+            filament_exact::SemanticStop::Undefined(cause),
+        )) => Err(MeasureError::Undefined(Box::new(cause))),
         Outcome::Stopped(filament_exact::Stop::Semantic(_)) => {
             Err(MeasureError::Broken("measure-arithmetic-defined"))
         }

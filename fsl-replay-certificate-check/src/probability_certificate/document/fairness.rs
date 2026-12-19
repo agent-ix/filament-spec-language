@@ -1097,7 +1097,7 @@ pub(super) fn admit_encoding(
     let mut cx = Admission {
         limits,
         cancel,
-        meter: meter,
+        meter,
         storage: &mut storage,
     };
     for record in records {
@@ -1162,15 +1162,13 @@ mod tests {
     use ix_trace_rs::trace;
 
     fn limits() -> ProbabilityDocumentLimits {
-        let mut accounting = crate::AccountingLimits::default().0;
-        accounting.work_units = u64::MAX;
         ProbabilityDocumentLimits {
             bytes: 1_000_000,
             storage_bytes: 64_000_000,
             states: 128,
             edges: 1024,
             scalar_bits: 128,
-            accounting,
+            state_edge_visits: u64::MAX,
         }
     }
 
@@ -1227,7 +1225,9 @@ mod tests {
                 whole: true,
                 identity: None,
             };
-            let mut meter = filament_exact::Meter::new(limits().accounting);
+            let own_bounds = ProbabilityBounds::new(&limits(), &Cancel::new());
+            let own_check = ProbabilityCheck::start(&own_bounds);
+            let meter = &own_check;
             let result = reconstructed_components(
                 &nodes,
                 &[obligation],
@@ -1256,19 +1256,21 @@ mod tests {
         }];
         let cancel = Cancel::new();
         let mut limits = limits();
-        limits.accounting.work_units = 0;
-        let mut meter = filament_exact::Meter::new(limits.accounting);
+        limits.state_edge_visits = 0;
+        let own_bounds = ProbabilityBounds::new(&limits, &Cancel::new());
+        let own_check = ProbabilityCheck::start(&own_bounds);
+        let meter = &own_check;
         let mut storage = 0;
         let mut admission = Admission {
             limits,
             cancel: &cancel,
-            meter: meter,
+            meter,
             storage: &mut storage,
         };
 
         assert!(matches!(
             maximal_mecs(&nodes, [0].into_iter().collect(), &mut admission),
-            Err(ProbabilityDocumentError::Accounting(_))
+            Err(ProbabilityDocumentError::Stopped(_))
         ));
     }
 
@@ -1300,12 +1302,14 @@ mod tests {
             }
         });
         slot.set(cancel.clone()).expect("initialize once");
-        let mut meter = filament_exact::Meter::new(limits().accounting).with_cancel(cancel.clone());
+        let own_bounds = ProbabilityBounds::new(&limits(), &cancel);
+        let own_check = ProbabilityCheck::start(&own_bounds);
+        let meter = &own_check;
         let mut storage = 0;
         let mut admission = Admission {
             limits: limits(),
             cancel: &cancel,
-            meter: meter,
+            meter,
             storage: &mut storage,
         };
 
@@ -1327,18 +1331,20 @@ mod tests {
         let enabled = [true, false, true];
         let cancel = Cancel::new();
         let mut bounded = limits();
-        bounded.accounting.work_units = 2;
-        let mut meter = filament_exact::Meter::new(bounded.accounting);
+        bounded.state_edge_visits = 2;
+        let own_bounds = ProbabilityBounds::new(&bounded, &Cancel::new());
+        let own_check = ProbabilityCheck::start(&own_bounds);
+        let meter = &own_check;
         let mut storage = 0;
         let mut admission = Admission {
             limits: bounded,
             cancel: &cancel,
-            meter: meter,
+            meter,
             storage: &mut storage,
         };
         assert!(matches!(
             retain_disabled_states(&candidate, &enabled, &mut admission),
-            Err(ProbabilityDocumentError::Accounting(_))
+            Err(ProbabilityDocumentError::Stopped(_))
         ));
 
         let slot = Arc::new(OnceLock::<Cancel>::new());
@@ -1355,12 +1361,14 @@ mod tests {
         });
         slot.set(cancel.clone()).expect("initialize once");
         let limits = limits();
-        let mut meter = filament_exact::Meter::new(limits.accounting).with_cancel(cancel.clone());
+        let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+        let own_check = ProbabilityCheck::start(&own_bounds);
+        let meter = &own_check;
         let mut storage = 0;
         let mut admission = Admission {
             limits,
             cancel: &cancel,
-            meter: meter,
+            meter,
             storage: &mut storage,
         };
         assert!(matches!(
@@ -1396,12 +1404,14 @@ mod tests {
                     name: Identifier::new("tick").unwrap(),
                 };
                 let cancel = Cancel::new();
-                let mut meter = filament_exact::Meter::new(limits().accounting);
+                let own_bounds = ProbabilityBounds::new(&limits(), &Cancel::new());
+                let own_check = ProbabilityCheck::start(&own_bounds);
+                let meter = &own_check;
                 let mut storage = 0;
                 let bytes = Admission {
                     limits: limits(),
                     cancel: &cancel,
-                    meter: meter,
+                    meter,
                     storage: &mut storage,
                 }
                 .bytes(&record)
@@ -1424,33 +1434,37 @@ mod tests {
                     match cap {
                         0 => bound.bytes = 32,
                         1 => bound.storage_bytes = 0,
-                        2 => bound.accounting.work_units = 10,
+                        2 => bound.state_edge_visits = 10,
                         _ => unreachable!(),
                     }
-                    let mut meter = filament_exact::Meter::new(bound.accounting);
+                    let own_bounds = ProbabilityBounds::new(&bound, &Cancel::new());
+                    let own_check = ProbabilityCheck::start(&own_bounds);
+                    let meter = &own_check;
                     let mut storage = 0;
                     assert!(matches!(
                         Admission {
                             limits: bound,
                             cancel: &cancel,
-                            meter: meter,
+                            meter,
                             storage: &mut storage
                         }
                         .bytes(&record),
                         Err(ProbabilityDocumentError::Limit { .. }
-                            | ProbabilityDocumentError::Accounting(_))
+                            | ProbabilityDocumentError::Stopped(_))
                     ));
                 }
                 let text =
                     fsl_foundation::node_wire::node_key_to_text(&record.declaration).unwrap();
                 let mut bound = limits();
                 bound.storage_bytes = 0;
-                let mut meter = filament_exact::Meter::new(bound.accounting);
+                let own_bounds = ProbabilityBounds::new(&bound, &Cancel::new());
+                let own_check = ProbabilityCheck::start(&own_bounds);
+                let meter = &own_check;
                 assert!(matches!(
                     Admission {
                         limits: bound,
                         cancel: &cancel,
-                        meter: meter,
+                        meter,
                         storage: &mut 0
                     }
                     .declaration(&text),
@@ -1462,11 +1476,13 @@ mod tests {
                 for cause in [CancelCause::Requested, CancelCause::Deadline] {
                     let cancel = Cancel::new();
                     cancel.cancel(cause);
-                    let mut meter = filament_exact::Meter::new(limits().accounting);
+                    let own_bounds = ProbabilityBounds::new(&limits(), &Cancel::new());
+                    let own_check = ProbabilityCheck::start(&own_bounds);
+                    let meter = &own_check;
                     assert!(matches!(Admission {
                             limits: limits(),
                             cancel: &cancel,
-                            meter: meter,
+                            meter,
                             storage: &mut 0
                         }
                         .declaration(&text), Err(ProbabilityDocumentError::Cancelled(actual)) if actual == cause));

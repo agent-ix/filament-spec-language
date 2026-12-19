@@ -1457,12 +1457,13 @@ mod tests {
             &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
         ) -> Result<T, fsl_eval::simulation::model::ModelKeyError>,
     ) -> (Result<T, ProbabilityDocumentError>, u64) {
-        let mut meter = filament_exact::Meter::new(crate::AccountingLimits::default().0)
-            .with_cancel(cancel.clone());
+        let limits = super::super::tests::limits();
+        let bounds = ProbabilityBounds::new(&limits, cancel);
+        let meter = ProbabilityCheck::start(&bounds);
         let mut used = 0;
         let result = {
             let mut admission =
-                crate::ProbabilityKeyAdmission::new(meter, &mut used, bound, cancel);
+                crate::ProbabilityKeyAdmission::new(&meter, &mut used, bound, cancel);
             operation(&mut admission).map_err(|error| admission.refusal(error))
         };
         (result, used)
@@ -1530,11 +1531,13 @@ mod tests {
             pending_product_key_with_budget(&key, pending, identity, budget, &cancel)
         });
         assert!(first.is_ok() && required > 0);
-        let mut meter = filament_exact::Meter::new(crate::AccountingLimits::default().0);
+        let limits = super::super::tests::limits();
+        let bounds = ProbabilityBounds::new(&limits, &cancel);
+        let meter = ProbabilityCheck::start(&bounds);
         let mut used = 0;
         {
             let mut admission =
-                crate::ProbabilityKeyAdmission::new(meter, &mut used, required, &cancel);
+                crate::ProbabilityKeyAdmission::new(&meter, &mut used, required, &cancel);
             pending_product_key_with_budget(&key, pending, identity, &mut admission, &cancel)
                 .unwrap();
             assert!(matches!(

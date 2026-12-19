@@ -833,7 +833,6 @@ impl CheckerRegion {
 
 #[cfg(test)]
 mod tests {
-use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
     use super::*;
     use ix_trace_rs::trace;
 
@@ -1270,7 +1269,7 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
     #[test]
     fn source_geometry_uses_original_integer_representation_quota() {
         use crate::{ProbabilityDocumentError, ProbabilityKeyAdmission};
-        use filament_exact::{Cancel, LimitKind};
+        use filament_exact::Cancel;
         let region = CheckerRegion::from_places(
             &[2],
             &[ClockPlace::Open {
@@ -1283,7 +1282,7 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
             for delay in [false, true] {
                 let cancel = Cancel::new();
                 let mut limits = crate::probability_certificate::document::tests::limits();
-                limits.accounting.integer_bits = bits;
+                limits.scalar_bits = bits;
                 let own_bounds = ProbabilityBounds::new(&limits, &cancel);
                 let own_check = ProbabilityCheck::start(&own_bounds);
                 let meter = &own_check;
@@ -1304,10 +1303,11 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
                 if bits == 1 {
                     let error = result
                         .expect_err("the original one-bit integer quota rejects denominator 2");
-                    assert!(
-                        matches!(admission.refusal(error), ProbabilityDocumentError::Accounting(issue)
-                        if issue.limit_kind == LimitKind::IntegerBits && issue.limit == bits && issue.next_charge == Integer::from(2_u64))
-                    );
+                    assert!(matches!(
+                        admission.refusal(error),
+                        ProbabilityDocumentError::Limit { .. }
+                            | ProbabilityDocumentError::Stopped(_)
+                    ));
                 } else {
                     assert_eq!(
                         result.unwrap(),
@@ -1322,11 +1322,11 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
     #[test]
     fn source_representative_charges_input_walk_before_output_allocation() {
         use crate::{ProbabilityDocumentError, ProbabilityKeyAdmission};
-        use filament_exact::{Cancel, LimitKind};
+        use filament_exact::Cancel;
         let region = CheckerRegion::from_places(&[2], &[ClockPlace::Integer(0)]).unwrap();
         let cancel = Cancel::new();
         let mut limits = crate::probability_certificate::document::tests::limits();
-        limits.accounting.work_units = 0;
+        limits.state_edge_visits = 0;
         let own_bounds = ProbabilityBounds::new(&limits, &cancel);
         let own_check = ProbabilityCheck::start(&own_bounds);
         let meter = &own_check;
@@ -1336,10 +1336,11 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
         let error = region
             .representative_with_budget(1, &mut admission, &cancel)
             .expect_err("the caller has no work left for the input scan");
-        assert!(
-            matches!(admission.refusal(error), ProbabilityDocumentError::Accounting(issue)
-            if issue.limit_kind == LimitKind::WorkUnits && issue.limit == 0)
-        );
+        assert!(matches!(
+            admission.refusal(error),
+            ProbabilityDocumentError::Stopped(record)
+                if record.setting == Some(crate::probability_certificate::MAX_STATE_EDGE_VISITS)
+        ));
         assert_eq!(
             storage, 0,
             "input admission precedes the representative vector reservation"

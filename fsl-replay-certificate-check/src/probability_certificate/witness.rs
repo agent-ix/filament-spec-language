@@ -276,8 +276,18 @@ mod randomized_entry_tests {
         enabled: &[ProductAction],
         max_bits: u64,
     ) -> Result<(), ProbabilityWitnessError> {
-        let mut meter = filament_exact::Meter::new(crate::spine::default_accounting(1_000_000));
-        validate_randomized_entry(distribution, enabled, max_bits, meter, &Cancel::new())
+        let cancel = Cancel::new();
+        let limits = ProbabilityDocumentLimits {
+            bytes: 1_000_000,
+            storage_bytes: 1_000_000,
+            states: 100,
+            edges: 100,
+            scalar_bits: 1_000_000,
+            state_edge_visits: 1_000_000,
+        };
+        let bounds = ProbabilityBounds::new(&limits, &cancel);
+        let meter = ProbabilityCheck::start(&bounds);
+        validate_randomized_entry(distribution, enabled, max_bits, &meter, &cancel)
     }
 
     fn both() -> Vec<ProductAction> {

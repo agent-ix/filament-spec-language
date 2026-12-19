@@ -352,7 +352,7 @@ fn read_rows(
         let value = ratio_checked(
             row.value,
             cx.limits.scalar_bits,
-            &mut cx.meter,
+            cx.meter,
             cx.cancel,
             probability,
         )?;
@@ -369,7 +369,9 @@ pub fn write_reset_long_run_probability_certificate(
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
 ) -> Result<Vec<u8>, ProbabilityDocumentError> {
-    let mut cx = Context::new(limits, cancel, None);
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let mut cx = Context::new(limits, cancel, &own_check);
     // Admit transport storage before constructing owned wire leaves.
     let size = document_size(document, &mut cx)?;
     cx.reserve(size)?;
@@ -491,7 +493,9 @@ pub fn read_reset_long_run_probability_certificate(
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
 ) -> Result<ResetLongRunDocument, ProbabilityDocumentError> {
-    read(bytes, &mut Context::new(limits, cancel, None))
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    read(bytes, &mut Context::new(limits, cancel, &own_check))
 }
 
 #[implements("FR-920-AC-7", "FR-920-AC-8")]
@@ -595,16 +599,11 @@ fn read_with_metadata(
     cx.rows(wire.components.len())?;
     for component in wire.components {
         cx.work(1)?;
-        let value = ratio(
-            component.value,
-            cx.limits.scalar_bits,
-            &mut cx.meter,
-            cx.cancel,
-        )?;
+        let value = ratio(component.value, cx.limits.scalar_bits, cx.meter, cx.cancel)?;
         let gain = ratio_checked(
             component.gain,
             cx.limits.scalar_bits,
-            &mut cx.meter,
+            cx.meter,
             cx.cancel,
             false,
         )?;
@@ -685,7 +684,7 @@ fn read_with_metadata(
                 let anchor = ratio_checked(
                     anchor.anchor,
                     cx.limits.scalar_bits,
-                    &mut cx.meter,
+                    cx.meter,
                     cx.cancel,
                     false,
                 )?;
@@ -834,8 +833,7 @@ fn action_size(action: &ProductAction) -> Result<usize, ProbabilityDocumentError
 struct Context<'a> {
     limits: ProbabilityDocumentLimits,
     cancel: &'a Cancel,
-    meter: filament_exact::Meter,
-    scope: filament_exact::WorkScope,
+    meter: &'a ProbabilityCheck<'a>,
     storage: u64,
     retained_fields: Vec<bool>,
 }
@@ -845,24 +843,20 @@ impl<'a> Context<'a> {
     fn new(
         limits: ProbabilityDocumentLimits,
         cancel: &'a Cancel,
-        work: Option<&ProbabilityCheck<'_>>,
+        meter: &'a ProbabilityCheck<'a>,
     ) -> Self {
-        let scope = work.map_or_else(
-            || filament_exact::WorkScope::new(limits.accounting),
-            |scope| scope.narrow(limits.accounting),
-        );
         Self {
             limits,
             cancel,
-            meter: scope.meter().with_cancel(cancel.clone()),
-            scope,
+            meter,
             storage: 0,
             retained_fields: Vec::new(),
         }
     }
     fn work(&mut self, count: u64) -> Result<(), ProbabilityDocumentError> {
         poll(self.cancel)?;
-        self.meter.visit_edges(usize::try_from(count).unwrap_or(usize::MAX))
+        self.meter
+            .visit_edges(usize::try_from(count).unwrap_or(usize::MAX))
     }
     fn reserve(&mut self, bytes: usize) -> Result<(), ProbabilityDocumentError> {
         poll(self.cancel)?;
@@ -893,7 +887,7 @@ impl<'a> Context<'a> {
         &mut self,
         operation: filament_exact::RationalArithmetic<'_>,
     ) -> Result<Rational, ProbabilityDocumentError> {
-        let value = super::arithmetic(operation, &mut self.meter, self.cancel)?;
+        let value = super::arithmetic(operation, self.meter, self.cancel)?;
         check_scalar(&value, self.limits)?;
         Ok(value)
     }
@@ -992,9 +986,7 @@ pub(super) fn timed_stop(error: TimedStop) -> ProbabilityDocumentError {
         TimedStop::PredicateReadingRefused(_) => ProbabilityDocumentError::Build(Box::new(
             crate::ExactProbBuildIssue::UndecidedSuccessor,
         )),
-        TimedStop::PredicateAccounting(original) => {
-            ProbabilityDocumentError::Accounting(Box::new(original))
-        }
+        TimedStop::PredicateStopped(record) => ProbabilityDocumentError::Stopped(record),
         TimedStop::PredicateAllocation { requested, .. } => timed_stop(TimedStop::Expansion(
             fsl_eval::simulation::ExpansionStop::allocation(requested),
         )),
@@ -1031,7 +1023,7 @@ fn source_scale(
     model: &filament_checked::model::timed::CheckedTimedModel,
     cx: &mut Context<'_>,
 ) -> Result<u64, ProbabilityDocumentError> {
-    source_scale_with_budget(model, cx.limits, cx.cancel, &mut cx.meter, &mut cx.storage)
+    source_scale_with_budget(model, cx.limits, cx.cancel, cx.meter, &mut cx.storage)
 }
 
 pub(super) struct ScaleAdmission<'a> {
@@ -1216,7 +1208,7 @@ impl Context<'_> {
             -> Result<T, fsl_eval::simulation::model::ModelKeyExpansionError>,
     ) -> Result<T, ProbabilityDocumentError> {
         let mut admission = ProbabilityKeyAdmission::new(
-            &mut self.meter,
+            self.meter,
             &mut self.storage,
             self.limits.storage_bytes,
             self.cancel,
@@ -1650,7 +1642,7 @@ fn scheduled_identities(
         steps,
         cx.limits,
         cx.cancel,
-        &mut cx.meter,
+        cx.meter,
         &mut cx.storage,
     )
 }
@@ -1894,13 +1886,8 @@ fn source_graph(
     projection: ResetLongRunProjection,
     cx: &mut Context<'_>,
 ) -> Result<Graph, ProbabilityDocumentError> {
-    let compared = source_constraints_with_budget(
-        timed,
-        cx.limits,
-        cx.cancel,
-        &mut cx.meter,
-        &mut cx.storage,
-    )?;
+    let compared =
+        source_constraints_with_budget(timed, cx.limits, cx.cancel, cx.meter, &mut cx.storage)?;
     let facts = source_clock_facts_with_budget(
         system,
         timed,
@@ -1909,7 +1896,7 @@ fn source_graph(
         &mut ScaleAdmission {
             limits: cx.limits,
             cancel: cx.cancel,
-            meter: &mut cx.meter,
+            meter: cx.meter,
             storage: &mut cx.storage,
         },
     )?;
@@ -2331,7 +2318,9 @@ pub(super) fn fairness_premises_hold(
     {
         return Ok(false);
     }
-    let mut cx = Context::new(limits, cancel, work);
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let mut cx = Context::new(limits, cancel, work.unwrap_or(&own_check));
     let input = system.input();
     let Some(model) =
         input.timed_model_in(&claim.subject().alias, &claim.subject().package.identity)
@@ -2369,7 +2358,7 @@ pub(super) fn fairness_premises_hold(
         Err(error) => return outside(error),
     };
     let worker = system
-        .scoped_probability_worker(cx.scope.clone(), cx.cancel)
+        .scoped_probability_worker(cx.meter.exec())
         .map_err(|failure| worker_failure(failure, cx.cancel))?;
     let Ok(timed) = TimedSystem::for_subject(&worker, claim.subject()) else {
         return Ok(false);
@@ -3145,8 +3134,8 @@ pub(super) fn worker_failure(
         fsl_eval::simulation::model::ProbabilityAdmissionFailure::Admission(failure) => {
             ProbabilityDocumentError::Subject(Box::new(failure))
         }
-        fsl_eval::simulation::model::ProbabilityAdmissionFailure::Evaluation(incomplete) => {
-            ProbabilityDocumentError::Accounting(Box::new(incomplete))
+        fsl_eval::simulation::model::ProbabilityAdmissionFailure::Evaluation(record) => {
+            ProbabilityDocumentError::Stopped(record)
         }
     }
 }
@@ -3220,7 +3209,7 @@ fn checked_subject(
         },
     )?;
     let worker = system
-        .scoped_probability_worker(cx.scope.clone(), cx.cancel)
+        .scoped_probability_worker(cx.meter.exec())
         .map_err(|failure| worker_failure(failure, cx.cancel))?;
     let timed = TimedSystem::for_subject(&worker, claim.subject()).map_err(|_| general_route())?;
     let graph = source_graph(
@@ -3253,7 +3242,9 @@ pub(super) fn check(
     cancel: &Cancel,
     work: Option<&ProbabilityCheck<'_>>,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
-    let mut cx = Context::new(limits, cancel, work);
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let mut cx = Context::new(limits, cancel, work.unwrap_or(&own_check));
     let (document, graph, bound) = match checked_subject(system, claims, item, bytes, &mut cx) {
         Ok(SubjectCheck::Checked(document, graph, bound)) => (document, graph, bound),
         Ok(SubjectCheck::Rejected(rejection)) => {
@@ -3297,8 +3288,8 @@ pub(super) fn check(
         });
     }
     poll(cancel)?;
-    Ok(ExactProbabilityCertificateCheck::Accepted(
-        Box::new(ExactProbabilityAcceptance {
+    Ok(ExactProbabilityCertificateCheck::Accepted(Box::new(
+        ExactProbabilityAcceptance {
             initial_values: Some(CheckedInitialValues {
                 instances: Some(vec![None; coverage.len()]),
                 values: coverage,
@@ -3316,8 +3307,8 @@ pub(super) fn check(
             document: Some(bytes.into()),
             bound: None,
             policy: Vec::new(),
-        }),
-    ))
+        },
+    )))
 }
 
 /// Identify only the exact joint profile/form; old timed families keep their codec.
@@ -3355,7 +3346,9 @@ pub(in crate::probability_certificate) fn replay(
         .source_probabilistic
         .ok_or(ProbabilityDocumentError::IdentityMismatch)?
         .claims();
-    let mut cx = Context::new(limits, cancel, work);
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let mut cx = Context::new(limits, cancel, work.unwrap_or(&own_check));
     let (document, graph, bound) =
         match checked_subject(system, claims, &witness.item, subsystem.as_bytes(), &mut cx)? {
             SubjectCheck::Checked(document, graph, bound) => (document, graph, bound),
@@ -3375,7 +3368,7 @@ pub(in crate::probability_certificate) fn replay(
         &mut ScaleAdmission {
             limits,
             cancel,
-            meter: &mut cx.meter,
+            meter: cx.meter,
             storage: &mut cx.storage,
         },
     )
@@ -3563,6 +3556,28 @@ mod tests {
     use ix_trace_rs::trace;
 
     mod key_decode;
+
+    /// A check over the limits and cancellation, kept for the rest of the test process
+    /// so the contexts built inline can borrow it.
+    fn check_for(
+        limits: &ProbabilityDocumentLimits,
+        cancel: &Cancel,
+    ) -> &'static ProbabilityCheck<'static> {
+        let bounds: &'static ProbabilityBounds =
+            Box::leak(Box::new(ProbabilityBounds::new(limits, cancel)));
+        Box::leak(Box::new(ProbabilityCheck::start(bounds)))
+    }
+
+    /// The record of a visit refused by a zero bound.
+    fn exhausted_visit_record() -> Box<fsl_foundation::stop_record::StopRecord> {
+        let mut limits = limits();
+        limits.state_edge_visits = 0;
+        let cancel = Cancel::new();
+        match check_for(&limits, &cancel).visit() {
+            Err(ProbabilityDocumentError::Stopped(record)) => record,
+            other => panic!("a zero bound refuses the first visit: {other:?}"),
+        }
+    }
 
     fn limits() -> ProbabilityDocumentLimits {
         super::super::tests::limits()
@@ -3843,7 +3858,7 @@ mod tests {
             validate_graph(
                 &document,
                 &graph,
-                &mut Context::new(limits(), &cancel, None),
+                &mut Context::new(limits(), &cancel, check_for(&limits(), &cancel)),
             )
             .unwrap(),
             None
@@ -3853,7 +3868,7 @@ mod tests {
             validate_graph(
                 &document,
                 &graph,
-                &mut Context::new(limits(), &cancel, None)
+                &mut Context::new(limits(), &cancel, check_for(&limits(), &cancel))
             )
             .unwrap(),
             failed(&state(0))
@@ -3873,7 +3888,7 @@ mod tests {
             validate_graph(
                 &document,
                 &graph,
-                &mut Context::new(limits(), &cancel, None)
+                &mut Context::new(limits(), &cancel, check_for(&limits(), &cancel))
             ),
             Err(ProbabilityDocumentError::MalformedMember("values"))
         ));
@@ -3901,7 +3916,7 @@ mod tests {
             validate_graph(
                 &document,
                 &graph,
-                &mut Context::new(limits(), &cancel, None)
+                &mut Context::new(limits(), &cancel, check_for(&limits(), &cancel))
             )
             .unwrap(),
             failed(&state(0))
@@ -3972,7 +3987,7 @@ mod tests {
             realization(
                 &document,
                 &graph,
-                &mut Context::new(limits(), &cancel, None)
+                &mut Context::new(limits(), &cancel, check_for(&limits(), &cancel))
             ),
             Err(ProbabilityDocumentError::MalformedMember("anchors"))
         ));
@@ -3987,7 +4002,7 @@ mod tests {
         realization(
             &document,
             &graph,
-            &mut Context::new(limits(), &cancel, None),
+            &mut Context::new(limits(), &cancel, check_for(&limits(), &cancel)),
         )
         .unwrap();
         if let ResetLongRunRealization::Epsilon(anchors) = &mut document.realization {
@@ -3997,7 +4012,7 @@ mod tests {
             realization(
                 &document,
                 &graph,
-                &mut Context::new(limits(), &cancel, None)
+                &mut Context::new(limits(), &cancel, check_for(&limits(), &cancel))
             ),
             Err(ProbabilityDocumentError::MalformedMember("anchor"))
         ));
@@ -4042,7 +4057,7 @@ mod tests {
         assert!(matches!(
             read_with_metadata(
                 &bytes,
-                &mut Context::new(limits(), &cancel, None),
+                &mut Context::new(limits(), &cancel, check_for(&limits(), &cancel)),
                 |_, _, _, _| { Err(ProbabilityDocumentError::ObjectiveMismatch) }
             ),
             Err(ProbabilityDocumentError::ObjectiveMismatch)
@@ -4051,197 +4066,31 @@ mod tests {
 
     #[trace("FR-921-AC-29")]
     #[test]
-    fn checker_scope_retains_prefix_and_is_owned_without_an_external_caller() {
+    fn checker_context_shares_the_item_visit_count_and_owns_a_fresh_one_alone() {
         let cancel = Cancel::new();
         let mut limits = limits();
-        limits.accounting.work_units = 10;
-        let scope = filament_exact::WorkScope::new(limits.accounting);
-        let mut prefix = scope.meter();
-        prefix
-            .charge(
-                filament_exact::Charge::new(filament_exact::ChargePoint::GraphEdge)
-                    .work(Integer::from(4_u64)),
-            )
-            .unwrap();
-        let mut cx = Context::new(limits, &cancel, Some(&scope));
-        cx.work(3).unwrap();
-        let mut worker_meter = cx.scope.meter();
-        worker_meter
-            .charge(
-                filament_exact::Charge::new(filament_exact::ChargePoint::GraphEdge)
-                    .work(Integer::from(3_u64)),
-            )
-            .unwrap();
-        assert_eq!(scope.consumed_work(), 10);
+        limits.state_edge_visits = 10;
+        let item_bounds = ProbabilityBounds::new(&limits, &cancel);
+        let item = ProbabilityCheck::start(&item_bounds);
+        item.visit_edges(4).unwrap();
+        let mut cx = Context::new(limits, &cancel, &item);
+        cx.work(6).unwrap();
         assert!(matches!(
             cx.work(1),
-            Err(ProbabilityDocumentError::Accounting(_))
+            Err(ProbabilityDocumentError::Stopped(_))
         ));
-        assert_eq!(scope.consumed_work(), 10);
 
-        let mut private = Context::new(limits, &cancel, None);
+        let mut private = Context::new(limits, &cancel, check_for(&limits, &cancel));
         private.work(10).unwrap();
-        assert!(private
-            .scope
-            .meter()
-            .charge(filament_exact::Charge::new(
-                filament_exact::ChargePoint::GraphEdge
-            ))
-            .is_err());
+        assert!(matches!(
+            private.work(1),
+            Err(ProbabilityDocumentError::Stopped(_))
+        ));
     }
 
     #[trace("FR-921-AC-29")]
     #[test]
-    fn document_scope_intersects_all_scalar_ceilings_without_widening_the_caller() {
-        use filament_exact::{Charge, ChargePoint, LimitKind, ScalarLimits, WorkScope};
-        let caller = ScalarLimits {
-            integer_bits: 100,
-            decimal_digits: 100,
-            scale_expansion: 100,
-            text_input_bytes: 100,
-            text_scalars: 50,
-            normalized_scalars: 100,
-            unit_edges: 100,
-            value_occurrences: 100,
-            work_units: 100,
-            result_units: 100,
-            projection_bytes: 100,
-        };
-        let doc = ScalarLimits {
-            integer_bits: 60,
-            decimal_digits: 60,
-            scale_expansion: 60,
-            text_input_bytes: 60,
-            text_scalars: 60,
-            normalized_scalars: 60,
-            unit_edges: 60,
-            value_occurrences: 60,
-            work_units: 60,
-            result_units: 60,
-            projection_bytes: 60,
-        };
-        let cancel = Cancel::new();
-        let scope = WorkScope::new(caller);
-        scope
-            .meter()
-            .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(40_u64)))
-            .unwrap();
-        let mut limits = limits();
-        limits.accounting = doc;
-        let mut cx = Context::new(limits, &cancel, Some(&scope));
-        assert_eq!(
-            *cx.meter.limits(),
-            ScalarLimits {
-                text_scalars: 50,
-                ..doc
-            }
-        );
-        for (kind, bound) in [
-            (LimitKind::IntegerBits, 60),
-            (LimitKind::DecimalDigits, 60),
-            (LimitKind::ScaleExpansion, 60),
-            (LimitKind::TextInputBytes, 60),
-            (LimitKind::TextScalars, 50),
-            (LimitKind::NormalizedScalars, 60),
-            (LimitKind::UnitEdges, 60),
-            (LimitKind::ValueOccurrences, 60),
-        ] {
-            let error = cx
-                .meter
-                .charge(Charge::new(ChargePoint::GraphEdge).size(kind, bound + 1))
-                .unwrap_err();
-            assert_eq!(error.limit_kind, kind);
-            assert_eq!(error.limit, bound);
-            assert_eq!(error.next_charge, Integer::from(bound + 1));
-            assert_eq!(
-                scope.consumed_work(),
-                40,
-                "denied requests commit no counter"
-            );
-        }
-        assert_eq!(
-            *scope.meter().limits(),
-            caller,
-            "the parent remains independently bounded"
-        );
-    }
-
-    #[trace("FR-921-AC-29")]
-    #[test]
-    fn document_scope_keeps_work_prefix_and_worker_scalar_ceilings() {
-        use filament_exact::{Charge, ChargePoint, LimitKind, WorkScope};
-        let cancel = Cancel::new();
-        let mut limits = limits();
-        limits.accounting.work_units = 100;
-        limits.accounting.result_units = 100;
-        let scope = WorkScope::new(limits.accounting);
-        scope
-            .meter()
-            .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(40_u64)))
-            .unwrap();
-        limits.accounting.work_units = 60;
-        limits.accounting.result_units = 60;
-        let mut cx = Context::new(limits, &cancel, Some(&scope));
-        let mut worker = cx.scope.meter();
-        cx.work(10).unwrap();
-        worker
-            .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(10_u64)))
-            .unwrap();
-        assert_eq!(scope.consumed_work(), 60);
-        let Err(ProbabilityDocumentError::Accounting(error)) = cx.work(1) else {
-            panic!("a document ceiling60 after caller prefix40 permits only20 further units");
-        };
-        assert_eq!(error.limit_kind, LimitKind::WorkUnits);
-        assert_eq!(error.limit, 60);
-        assert_eq!(error.consumed, 60);
-        assert_eq!(error.next_charge, Integer::one());
-        let error = worker
-            .charge(Charge::new(ChargePoint::GraphEdge))
-            .unwrap_err();
-        assert_eq!(error.limit_kind, LimitKind::WorkUnits);
-        assert_eq!(error.limit, 60);
-        worker
-            .charge(
-                Charge::new(ChargePoint::GraphEdge)
-                    .work(Integer::zero())
-                    .results(60),
-            )
-            .unwrap();
-        let error = worker
-            .charge(
-                Charge::new(ChargePoint::GraphEdge)
-                    .work(Integer::zero())
-                    .results(1),
-            )
-            .unwrap_err();
-        assert_eq!(error.limit_kind, LimitKind::ResultUnits);
-        assert_eq!(error.limit, 60);
-        assert_eq!(error.consumed, 60);
-        assert_eq!(error.next_charge, Integer::one());
-        assert_eq!(worker.consumed(LimitKind::ResultUnits), 60);
-        assert_eq!(cx.meter.limits().result_units, 60);
-        assert_eq!(scope.consumed_work(), 60);
-
-        let mut caller = limits.accounting;
-        caller.work_units = 100;
-        let spent = WorkScope::new(caller);
-        spent
-            .meter()
-            .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(70_u64)))
-            .unwrap();
-        let mut exhausted = Context::new(limits, &cancel, Some(&spent));
-        let Err(ProbabilityDocumentError::Accounting(error)) = exhausted.work(0) else {
-            panic!("a document ceiling below the existing prefix cannot restart accounting");
-        };
-        assert_eq!(error.limit_kind, LimitKind::WorkUnits);
-        assert_eq!(error.limit, 60);
-        assert_eq!(error.consumed, 70);
-        assert_eq!(spent.consumed_work(), 70);
-    }
-
-    #[trace("FR-921-AC-29")]
-    #[test]
-    fn scoped_worker_failures_retain_native_admission_accounting_and_cancel_causes() {
+    fn scoped_worker_failures_retain_native_admission_stop_and_cancel_causes() {
         use fsl_eval::simulation::model::ProbabilityAdmissionFailure;
         use fsl_semantics::model::observation::AdmissionFailure;
 
@@ -4267,20 +4116,14 @@ mod tests {
         };
         assert_eq!(std::ptr::from_ref(actual.as_ref()), original);
 
-        let mut limits = limits();
-        limits.accounting.work_units = 0;
-        let incomplete = filament_exact::WorkScope::new(limits.accounting)
-            .meter()
-            .charge(filament_exact::Charge::new(
-                filament_exact::ChargePoint::GraphEdge,
-            ))
-            .unwrap_err();
+        let record = exhausted_visit_record();
         assert!(matches!(
             worker_failure(
-                ProbabilityAdmissionFailure::Evaluation(incomplete.clone()),
+                ProbabilityAdmissionFailure::Evaluation(record.clone()),
                 &cancel
             ),
-            ProbabilityDocumentError::Accounting(actual) if *actual == incomplete
+            ProbabilityDocumentError::Stopped(actual)
+                if actual.setting == record.setting && actual.bound == record.bound
         ));
         for cause in [CancelCause::Requested, CancelCause::Deadline] {
             let cancel = Cancel::new();
@@ -4297,17 +4140,10 @@ mod tests {
 
     #[trace("FR-187-AC-8", "FR-921-AC-29")]
     #[test]
-    fn original_refused_guard_retains_its_accounting_or_family_stop() {
+    fn original_refused_guard_retains_its_stop_or_family_stop() {
         use fsl_eval::simulation::model::{ClauseOutcome, ModelFinding};
 
-        let mut limits = limits();
-        limits.accounting.work_units = 0;
-        let incomplete = filament_exact::WorkScope::new(limits.accounting)
-            .meter()
-            .charge(filament_exact::Charge::new(
-                filament_exact::ChargePoint::GraphEdge,
-            ))
-            .unwrap_err();
+        let record = exhausted_visit_record();
         let transition = ModelTransition::new(
             "\"operation\"".to_owned(),
             None,
@@ -4316,7 +4152,7 @@ mod tests {
         )
         .unwrap();
         for evaluation in [
-            ClauseOutcome::Incomplete(incomplete),
+            ClauseOutcome::Stopped(record),
             ClauseOutcome::FamilyRefused(filament_semantic_value::catalog::CatalogCode::new(
                 "resource_exhausted",
                 "insufficient-next-charge",
@@ -4458,7 +4294,7 @@ mod tests {
                 &current_draw,
                 &scheduled_x,
                 1,
-                &mut Context::new(limits(), &cancel, None)
+                &mut Context::new(limits(), &cancel, check_for(&limits(), &cancel))
             )
             .unwrap(),
             full_x
@@ -4470,11 +4306,15 @@ mod tests {
     fn checker_must_admit_component_work_before_using_candidate_ratios() {
         let (document, graph) = two_phase();
         let mut bounded = limits();
-        bounded.accounting.work_units = 0;
+        bounded.state_edge_visits = 0;
         let cancel = Cancel::new();
         assert!(matches!(
-            validate_graph(&document, &graph, &mut Context::new(bounded, &cancel, None)),
-            Err(ProbabilityDocumentError::Accounting(_))
+            validate_graph(
+                &document,
+                &graph,
+                &mut Context::new(bounded, &cancel, check_for(&bounded, &cancel))
+            ),
+            Err(ProbabilityDocumentError::Stopped(_))
         ));
     }
 }

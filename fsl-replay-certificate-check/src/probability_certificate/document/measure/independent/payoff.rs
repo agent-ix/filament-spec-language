@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Checker terminal valuation, including strict lower quantiles.
 
-use crate::probability_certificate::ProbabilityCheck;
 use super::{arithmetic, completed, control, tick, zero};
-use filament_exact::{
-    Integer, OrderedOperands, OrderingOperator, Rational, RationalArithmetic,
-};
+use crate::probability_certificate::ProbabilityCheck;
+use filament_exact::{Integer, OrderedOperands, OrderingOperator, Rational, RationalArithmetic};
 use fsl_eval::probabilistic::{
     Accumulator, Amount, MeasureComparison, MeasureError, MeasurePayoff, MonitorState,
 };
@@ -52,17 +50,13 @@ pub(in crate::probability_certificate) fn terminal(
         MeasureComparison::Ge => OrderingOperator::GreaterOrEqual,
     };
     let satisfies = match amount {
-        Some(Amount::Exact(value)) => completed(meter.order(
-            operator,
-            OrderedOperands::Rationals(value, bound),
-            ))?,
+        Some(Amount::Exact(value)) => {
+            completed(meter.order(operator, OrderedOperands::Rationals(value, bound)))?
+        }
         Some(Amount::AboveBound | Amount::Censored) => comparison == MeasureComparison::Ge,
         None => {
             let value = fraction(sums, meter)?;
-            completed(meter.order(
-                operator,
-                OrderedOperands::Rationals(&value, bound),
-                ))?
+            completed(meter.order(operator, OrderedOperands::Rationals(&value, bound)))?
         }
     };
     let indicator = if satisfies { one } else { zero() };
