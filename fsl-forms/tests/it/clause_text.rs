@@ -34,8 +34,12 @@ fn unit_clause_body(body: &str) -> Expression {
 fn clause_text_parses_as_a_unit_clause_body() {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     for text in ["not self.placed", "self.placed and not pre(self.placed)"] {
-        let parsed = parse_clause_text(&qsl3309_parser_context, text, fsl_cst::SyntaxLimits::default())
-            .expect("parses");
+        let parsed = parse_clause_text(
+            &qsl3309_parser_context,
+            text,
+            fsl_cst::SyntaxLimits::default(),
+        )
+        .expect("parses");
         assert_eq!(parsed, unit_clause_body(text), "{text}");
     }
 }
