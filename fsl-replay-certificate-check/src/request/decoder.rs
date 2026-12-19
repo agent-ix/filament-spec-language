@@ -43,7 +43,7 @@ use super::*;
 use filament_contract_model::CheckedRefinementInternal;
 use fsl_replay_base::identity::DefinitionSourceRefExt as _;
 use fsl_replay_base::limits::spine_limits::StageLimitsExt as _;
-use fsl_replay_base::limits::AccountingLimitsExt as _;
+use fsl_replay_base::limits::ValueLimitsExt as _;
 use fsl_replay_base::request::package;
 use fsl_replay_base::request::package::ReplayPackageExt as _;
 use fsl_replay_base::request::ByteProvisionExt as _;
@@ -51,7 +51,7 @@ use fsl_replay_base::result::ReplaySourceExt as _;
 use fsl_replay_base::target::ReplayTargetMembersExt as _;
 use std::collections::BTreeMap;
 
-use filament_exact::ScalarLimits;
+use filament_exact::ValueLimits;
 
 use crate::bounds::{BoundExceeded, ReplayLimits};
 use crate::identity::{DeclaredDomain, DefinitionSourceRef, ProfileSelection, SourceRefWire};
@@ -76,17 +76,17 @@ impl ReplayRequestWire {
         self.package.package_id()
     }
 
-    /// The accounting limits the replay runs under and any identity binds
-    /// (FR-255 Behavior 10): `accounting_limits` with each counter a
+    /// The value limits the replay runs under and any identity binds
+    /// (FR-255 Behavior 10): `value_limits` with each counter a
     /// `stage_limits` entry names replaced by the entry's bound. Computed
-    /// here once; [`ReplayRequest::accounting_limits`] returns it, so the
+    /// here once; [`ReplayRequest::value_limits`] returns it, so the
     /// split between the two members never reaches a claim.
-    pub fn effective_accounting_limits(&self) -> ScalarLimits {
-        crate::limits::AccountingLimits::with_entries(
-            self.accounting_limits,
+    pub fn effective_value_limits(&self) -> ValueLimits {
+        <filament_exact::ValueLimits as fsl_replay_base::limits::ValueLimitsExt>::with_entries(
+            self.value_limits,
             self.stage_limits.iter().filter_map(|(name, bound)| {
                 match SettingName::from_name(name) {
-                    Some(SettingName::Accounting(setting)) => Some((setting, *bound)),
+                    Some(SettingName::Value(setting)) => Some((setting, *bound)),
                     _ => None,
                 }
             }),
@@ -134,12 +134,12 @@ pub struct ReplayRequestWire {
     pub backend: String,
     /// The scalar environment the replay starts from.
     pub state_environment: StateEnvironment,
-    /// The accounting limits the replay run itself is charged against.
-    pub accounting_limits: ScalarLimits,
+    /// The value limits the replay run itself is charged against.
+    pub value_limits: ValueLimits,
     /// The stage limits copied from the proving run: setting name (FR-255)
     /// to bound. Decode refuses a name that is no setting of either table,
-    /// and `replay.input_bytes` or `format.output_bytes`. A name that is an accounting counter
-    /// replaces that counter of `accounting_limits`.
+    /// and `replay.input_bytes` or `format.output_bytes`. A name that is a value counter
+    /// replaces that counter of `value_limits`.
     pub stage_limits: BTreeMap<String, u64>,
     /// The supplied-value helper ceilings (FSpec FR-323 `limits.supplied`),
     /// not a stage setting. `None` is a caller who stated none: each ceiling
@@ -340,7 +340,7 @@ pub struct ReplayRequest {
     obligation_identity: ObligationIdentity,
     backend: BackendId,
     state_environment: StateEnvironment,
-    accounting_limits: ScalarLimits,
+    value_limits: ValueLimits,
     stage_limits: StageLimits,
     supplied_limits: SuppliedLimits,
     object_environment: Option<ObjectEnvironmentRef>,
@@ -431,11 +431,35 @@ impl ReplayRequest {
     pub fn state_environment(&self) -> &StateEnvironment {
         &self.state_environment
     }
-    /// The accounting limits the replay run itself is charged against: the
-    /// wire's `accounting_limits` with each counter its `stage_limits` names
+    /// The value limits the replay run itself is charged against: the
+    /// wire's `value_limits` with each counter its `stage_limits` names
     /// replaced by the entry (FR-255 Behavior 10).
-    pub fn accounting_limits(&self) -> ScalarLimits {
-        self.accounting_limits
+    pub fn value_limits(&self) -> ValueLimits {
+        self.value_limits
+    }
+    /// The step count of a hybrid trace replay (`hybrid.max_replay_steps`):
+    /// the request's `stage_limits` entry, else the published default.
+    pub fn hybrid_replay_steps(&self) -> u64 {
+        self.stage_bound(fsl_foundation::Setting::HybridMaxReplaySteps)
+    }
+    /// The finite counts and coefficient size cap of a hybrid certificate
+    /// check (`hybrid.max_boxes`, `hybrid.max_constraints`,
+    /// `hybrid.max_witnesses`, `hybrid.max_coefficient_bits`): each the
+    /// request's `stage_limits` entry, else its published default.
+    pub fn hybrid_check_limits(&self) -> crate::hybrid_replay::HybridCheckLimits {
+        use fsl_foundation::Setting;
+        crate::hybrid_replay::HybridCheckLimits {
+            max_boxes: self.stage_bound(Setting::HybridMaxBoxes),
+            max_constraints: self.stage_bound(Setting::HybridMaxConstraints),
+            max_witnesses: self.stage_bound(Setting::HybridMaxWitnesses),
+            max_coefficient_bits: self.stage_bound(Setting::HybridMaxCoefficientBits),
+        }
+    }
+    fn stage_bound(&self, setting: fsl_foundation::Setting) -> u64 {
+        self.stage_limits
+            .bound(setting)
+            .or_else(|| setting.default_bound())
+            .unwrap_or(u64::MAX)
     }
     /// The stage limits copied from the proving run, by setting.
     pub fn stage_limits(&self) -> &StageLimits {
@@ -795,7 +819,7 @@ fn decode_with_target(
     let (replay_target, over) = validate_wire_target(&wire, model_subject_target.as_ref())?;
     // Once, before the wire is taken apart: this is the value the call
     // runs under and any claim binds (FR-255 Behavior 10).
-    let accounting_limits = wire.effective_accounting_limits();
+    let value_limits = wire.effective_value_limits();
     let model_graph_certificate = match &wire.source {
         ReplaySource::ModelGraph(envelope) => envelope.zone_certificate().is_some(),
         _ => false,
@@ -878,7 +902,7 @@ fn decode_with_target(
         obligation_identity: wire.obligation_identity.clone(),
         backend: BackendId::new(wire.backend),
         state_environment: wire.state_environment,
-        accounting_limits,
+        value_limits,
         stage_limits,
         supplied_limits,
         object_environment: wire.object_environment,
@@ -933,7 +957,7 @@ pub fn to_wire(
         obligation_identity: request.obligation_identity(),
         backend: request.backend().as_str().to_owned(),
         state_environment: request.state_environment().clone(),
-        accounting_limits: request.accounting_limits(),
+        value_limits: request.value_limits(),
         stage_limits: request.stage_limits().to_wire(),
         supplied_limits: Some(request.supplied_limits()),
         object_environment: request.object_environment().cloned(),
@@ -968,7 +992,7 @@ impl ValueClaimSource for ReplayRequestWire {
             function: self.replay_target.members.function.clone(),
             occurrence_key: self.replay_target.occurrence_key.clone(),
             source: self.source.clone(),
-            limits: self.effective_accounting_limits(),
+            limits: self.effective_value_limits(),
             supplied: self.supplied_limits.unwrap_or_default(),
             generated: claim.generated.clone(),
         }

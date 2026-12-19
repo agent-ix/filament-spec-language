@@ -249,6 +249,16 @@ fn source_intern_denies_node_capacity_before_mutating_the_index_or_queue() {
     );
 }
 
+#[trace("FR-877-AC-10")]
+#[test]
+fn builder_visits_stop_at_the_item_bound_exact_fit_and_one_over() {
+    let world = source_prefix_world();
+    run(
+        "builder_visits_stop_at_the_item_bound_exact_fit_and_one_over",
+        &[(&world, "Q", false)],
+    );
+}
+
 fn observer_world(activation: &str, predicate: &str) -> crate::timed_world::World {
     observer_world_with_post(activation, predicate, "self.phase = 1 and self.late = true")
 }
