@@ -710,10 +710,9 @@ impl PackageDeclarations {
             rows,
         } = selected.into_parts();
         let mut declarations = Self::new(source, package_name, identity);
-        let exact = super::exact_ops::Exact::new(bounds, storage);
         declarations.models = entries
             .iter()
-            .map(|entry| super::AdmittedModel::from_view(&entry.view, exact))
+            .map(|entry| super::AdmittedModel::from_view(&entry.view, bounds, storage))
             .collect::<Result<_, _>>()?;
         declarations.model_inputs = Some((entries, versions, meter));
         declarations.selected_rows = rows;

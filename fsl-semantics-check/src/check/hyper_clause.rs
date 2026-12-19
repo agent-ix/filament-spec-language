@@ -4406,7 +4406,12 @@ pub fn check_hyper_clauses(
     )
     .expect("a roomy context keys the clock places")
     .with_complete_model(!package.models.is_empty())
-    .with_model_spellings(package.model_spellings.clone())
+    .with_model_spellings(
+        package
+            .model_spellings
+            .checked_copy(bounds, storage)
+            .expect("a roomy context copies the model spellings"),
+    )
     .with_source_owners(package.source_owners.clone())
     .with_untyped_members(package.untyped_members.clone())
     .with_declared_units(&package.units, bounds, storage)
@@ -4420,7 +4425,13 @@ pub fn check_hyper_clauses(
             .filter_map(|function| {
                 let location = super::root_location();
                 let (parameters, result) =
-                    super::resolve_signature(&scope, function, &location).ok()?;
+                    super::resolve_signature(
+                        &scope,
+                        function,
+                        &location,
+                        super::exact_ops::Exact::new(bounds, storage),
+                    )
+                    .ok()?;
                 Some(super::check::Signature {
                     name: function.name.clone(),
                     parameters,
