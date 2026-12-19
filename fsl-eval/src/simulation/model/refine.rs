@@ -10,7 +10,7 @@
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::refinement::CheckedRow;
 use filament_eval::{FamilyOutcome, FamilyResult};
-use filament_exact::{Meter, ObjectReference, Outcome, Value};
+use filament_exact::{ObjectReference, Outcome, SemanticStop, Stop, Value};
 use fsl_semantics::model::observation::AdmissionFailure;
 use fsl_semantics::model::state::{ModelState, StateField};
 use ix_trace_rs::implements;
@@ -26,6 +26,7 @@ use super::{
     admitted_types, encode, identity_limits, state_document, BoundedDomain, ClauseOutcome,
     ModelSimState, ModelSystem, BROKEN,
 };
+use crate::context::EvalContext;
 use crate::simulation::expansion::{ExpansionLimit, ExpansionStop};
 use crate::simulation::key;
 use crate::simulation::subject::InitialStateRefusal;
@@ -72,7 +73,7 @@ pub enum RowReading {
 #[derive(Clone, Debug)]
 pub struct StateObservation(
     fsl_semantics::model::observation::Observation,
-    std::sync::Arc<std::sync::Mutex<filament_exact::Meter>>,
+    std::sync::Arc<()>,
 );
 
 impl StateObservation {
@@ -85,8 +86,8 @@ impl StateObservation {
 
 impl ModelSystem<'_> {
     /// Borrow an observation's admitted environment only when this runtime
-    /// produced it. Each system constructs its own evaluation-meter Arc;
-    /// shared probability work and prepared model owners do not share it.
+    /// produced it. Each system constructs its own owner token; prepared model
+    /// owners do not share it.
     #[implements("FR-940-AC-61")]
     pub fn observation_environment<'observation>(
         &self,
@@ -103,18 +104,13 @@ impl ModelSystem<'_> {
         &self,
         observation: &'observation StateObservation,
     ) -> Option<&'observation fsl_semantics::model::observation::Observation> {
-        std::sync::Arc::ptr_eq(&self.shared_meter, &observation.1).then_some(&observation.0)
+        std::sync::Arc::ptr_eq(&self.observation_owner, &observation.1).then_some(&observation.0)
     }
 
     /// The identity of the one domain package this system is over; `None`
     /// for a system over several selected models.
     pub fn model(&self) -> Option<&str> {
         self.over.as_deref()
-    }
-
-    /// The evaluation meter budget each clause evaluation gets.
-    pub fn meter(&self) -> filament_exact::ScalarLimits {
-        self.meter
     }
 
     /// The most candidates one expansion may generate.
@@ -804,8 +800,7 @@ impl ModelSystem<'_> {
     }
 
     /// Evaluate `row` over `observed`, with `bindings` for
-    /// its parameters (`self` first) and a fresh meter of this system's
-    /// budget.
+    /// its parameters (`self` first), under the caller's context.
     ///
     /// # Errors
     ///
@@ -816,15 +811,11 @@ impl ModelSystem<'_> {
         row: &CheckedRow,
         observed: &StateObservation,
         bindings: Vec<Value>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<RowReading, ExpansionStop> {
         let evaluation = self
             .evaluator()
-            .evaluate_refinement_row(
-                row,
-                &observed.0.environment,
-                bindings,
-                &mut Meter::new(self.meter),
-            )
+            .evaluate_refinement_row(row, &observed.0.environment, bindings, ctx)
             .map_err(|_| stop(BROKEN))?;
         reading(evaluation.outcome, evaluation.location.as_ref())
     }
@@ -840,13 +831,14 @@ impl ModelSystem<'_> {
         expression: &fsl_package_read::reader_protocol_projection::ReaderProtocolProjection,
         observed: &StateObservation,
         bindings: Vec<Value>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<RowReading, ExpansionStop> {
         let evaluation = crate::value::evaluate_bare_refinement_row(
             world,
             expression,
             observed.environment(),
             bindings,
-            &mut Meter::new(self.meter),
+            ctx,
         )
         .map_err(|_| stop(BROKEN))?;
         reading(evaluation.outcome, evaluation.location.as_ref())
@@ -882,14 +874,16 @@ impl ModelSystem<'_> {
             .observation(state, state_document())
             .map_err(|_| stop(BROKEN))?;
         observation.environment = observation.environment.with_history(history);
-        Ok(StateObservation(observation, self.shared_meter.clone()))
+        Ok(StateObservation(
+            observation,
+            self.observation_owner.clone(),
+        ))
     }
 
     /// Evaluate the history update `row` of one step (FR-138): its reads of
     /// `self` and of the step's arguments observe `post`, and `pre(..)`
     /// operands observe `pre`. `bindings` fill the row's parameters, the
-    /// receiver first, and the evaluation gets a fresh meter of this
-    /// system's budget.
+    /// receiver first, and the evaluation runs under the caller's context.
     ///
     /// # Errors
     ///
@@ -900,6 +894,7 @@ impl ModelSystem<'_> {
         row: &CheckedRow,
         (pre, post): (&StateObservation, &StateObservation),
         bindings: Vec<Value>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<RowReading, ExpansionStop> {
         let evaluation = self
             .evaluator()
@@ -907,7 +902,7 @@ impl ModelSystem<'_> {
                 row,
                 (&pre.0.environment, &post.0.environment),
                 bindings,
-                &mut Meter::new(self.meter),
+                ctx,
             )
             .map_err(|_| stop(BROKEN))?;
         reading(evaluation.outcome, evaluation.location.as_ref())
@@ -926,6 +921,7 @@ impl ModelSystem<'_> {
         (pre, post): (&StateObservation, &StateObservation),
         bindings: &[Value],
         input_slots: &[usize],
+        ctx: &mut EvalContext<'_>,
     ) -> Result<RowReading, ExpansionStop> {
         let bindings = input_slots
             .iter()
@@ -936,7 +932,7 @@ impl ModelSystem<'_> {
             expression,
             (pre.environment(), post.environment()),
             bindings,
-            &mut Meter::new(self.meter),
+            ctx,
         )
         .map_err(|_| stop(BROKEN))?;
         reading(evaluation.outcome, evaluation.location.as_ref())
@@ -948,8 +944,14 @@ impl ModelSystem<'_> {
     /// # Errors
     ///
     /// [`fsl_foundation::diagnostic::EncodingRefusal`] when `value` has no encoding.
-    pub fn value_key(&self, value: &Value) -> Result<Vec<u8>, fsl_foundation::diagnostic::EncodingRefusal> {
-        key::canonical_bytes(&encode::value_enc(value, self.typing()), self.identity_limits())
+    pub fn value_key(
+        &self,
+        value: &Value,
+    ) -> Result<Vec<u8>, fsl_foundation::diagnostic::EncodingRefusal> {
+        key::canonical_bytes(
+            &encode::value_enc(value, self.typing()),
+            self.identity_limits(),
+        )
     }
 
     /// Whether the object type `concrete` is `ancestor` or a subtype of it;
@@ -1019,7 +1021,8 @@ impl ModelSystem<'_> {
     pub fn state_key_of(
         &self,
         state: &ModelState,
-    ) -> Result<(Vec<u8>, crate::simulation::StateKey), fsl_foundation::diagnostic::EncodingRefusal> {
+    ) -> Result<(Vec<u8>, crate::simulation::StateKey), fsl_foundation::diagnostic::EncodingRefusal>
+    {
         self.encode_state_key(state, identity_limits())
             .map(|key| (key.as_bytes().to_vec(), key))
     }
@@ -1052,6 +1055,8 @@ impl ModelSystem<'_> {
 
 /// Read a row evaluation's outcome.
 ///
+/// A cancelled evaluation is an error, never a reading.
+///
 /// A `match` over [`FamilyOutcome`] would have to name its probe-only
 /// variant (FR-063), so the two real arms are tested in turn.
 fn reading(
@@ -1061,15 +1066,18 @@ fn reading(
     match outcome {
         FamilyOutcome::Evaluated(kernel) => Ok(match kernel {
             Outcome::Completed(value) => RowReading::Value(value),
-            Outcome::Undefined(undefined) => {
+            Outcome::Stopped(Stop::Semantic(SemanticStop::Undefined(undefined))) => {
                 RowReading::Undefined(UndefinedCause::Kernel(undefined))
             }
-            Outcome::Refused(refusal) => {
+            Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(refusal))) => {
                 RowReading::Undetermined(ClauseOutcome::KernelRefused(refusal))
             }
-            Outcome::Incomplete(incomplete) => {
-                RowReading::Undetermined(ClauseOutcome::Incomplete(incomplete))
+            // A cancellation is never a reading: it ends the walk with the
+            // cause observed.
+            Outcome::Stopped(stop @ Stop::Cancelled { .. }) => {
+                return Err(super::walk::stopped(stop))
             }
+            Outcome::Stopped(stop) => RowReading::Undetermined(ClauseOutcome::KernelStopped(stop)),
         }),
         FamilyOutcome::FamilyEvaluated(family) => Ok(match family {
             FamilyResult::Refused(cause) => {

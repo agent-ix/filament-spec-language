@@ -1020,15 +1020,9 @@ impl<'s, 'a, 'b> Walk<'s, 'a, 'b> {
         let construct = self
             .diagnostic_value_constructor
             .ok_or_else(|| stop(BROKEN))?;
-        let record = |cause| self.record_scalar_stop(cause);
         let mut radices = None;
-        construct(&mut |ctx, _session, budget| {
-            let mut admission = super::domain::values::Values {
-                ctx,
-                budget,
-                record: &record,
-                stopped: None,
-            };
+        construct(&mut |ctx, _session, _budget| {
+            let mut admission = super::domain::values::Values::new(ctx);
             radices = admission.capacity(count);
             if let Some(error) = admission.stopped {
                 return Err(error);
@@ -1056,16 +1050,10 @@ impl<'s, 'a, 'b> Walk<'s, 'a, 'b> {
         let construct = self
             .diagnostic_value_constructor
             .ok_or_else(|| stop(BROKEN))?;
-        let record = |cause| self.record_scalar_stop(cause);
         let mut input = Some(radices);
         let mut odometer = None;
-        construct(&mut |ctx, _session, budget| {
-            let mut admission = super::domain::values::Values {
-                ctx,
-                budget,
-                record: &record,
-                stopped: None,
-            };
+        construct(&mut |ctx, _session, _budget| {
+            let mut admission = super::domain::values::Values::new(ctx);
             let radices = input
                 .take()
                 .ok_or_else(|| super::ModelKeyExpansionError::Expansion(stop(BROKEN)))?;
@@ -1085,15 +1073,9 @@ impl<'s, 'a, 'b> Walk<'s, 'a, 'b> {
         let construct = self
             .diagnostic_value_constructor
             .ok_or_else(|| stop(BROKEN))?;
-        let record = |cause| self.record_scalar_stop(cause);
         let mut digits = None;
-        construct(&mut |ctx, _session, budget| {
-            let mut admission = super::domain::values::Values {
-                ctx,
-                budget,
-                record: &record,
-                stopped: None,
-            };
+        construct(&mut |ctx, _session, _budget| {
+            let mut admission = super::domain::values::Values::new(ctx);
             digits = odometer.next_funded(&mut admission);
             if let Some(error) = admission.stopped {
                 return Err(error);
@@ -1114,15 +1096,9 @@ impl<'s, 'a, 'b> Walk<'s, 'a, 'b> {
             .diagnostic_value_constructor
             .ok_or_else(|| stop(BROKEN))?;
         let identity = self.diagnostic_identity.ok_or_else(|| stop(BROKEN))?;
-        let record = |cause| self.record_scalar_stop(cause);
         let mut keyed: Vec<(Vec<u8>, u128)> = Vec::new();
-        construct(&mut |ctx, _session, budget| {
-            let mut admission = Values {
-                ctx,
-                budget,
-                record: &record,
-                stopped: None,
-            };
+        construct(&mut |ctx, _session, _budget| {
+            let mut admission = Values::new(ctx);
             let prepared = admission.capacity(count);
             if let Some(error) = admission.stopped {
                 return Err(error);
@@ -1137,24 +1113,13 @@ impl<'s, 'a, 'b> Walk<'s, 'a, 'b> {
                 .chosen_origins(domain, index)?
                 .ok_or_else(|| stop(BROKEN))?;
             let mut encoded = None;
-            construct(&mut |ctx, _session, budget| {
-                let cancel = ctx.bounds().cancel().clone();
-                let mut admission = Values {
-                    ctx,
-                    budget,
-                    record: &record,
-                    stopped: None,
-                };
+            construct(&mut |ctx, _session, _budget| {
                 let result = super::encode::bounded::value_bytes(
                     &value,
                     self.system.typing(),
                     identity,
-                    &mut super::SingleOwnerRunBudget::new(&mut admission),
-                    &cancel,
+                    ctx,
                 );
-                if let Some(error) = admission.stopped {
-                    return Err(error);
-                }
                 encoded = Some(result?);
                 Ok(None)
             })?;
@@ -1168,13 +1133,8 @@ impl<'s, 'a, 'b> Walk<'s, 'a, 'b> {
             })?;
         }
         let mut ordered = None;
-        construct(&mut |ctx, _session, budget| {
-            let mut admission = Values {
-                ctx,
-                budget,
-                record: &record,
-                stopped: None,
-            };
+        construct(&mut |ctx, _session, _budget| {
+            let mut admission = Values::new(ctx);
             let sorted = (|| {
                 for at in 1..keyed.len() {
                     let mut next = at;
@@ -1764,24 +1724,13 @@ pub(super) fn prepare_diagnostic_metadata<T>(
         &mut super::domain::values::Values<'_>,
     ) -> Result<T, super::ModelKeyExpansionError>,
 ) -> Result<T, ExpansionStop> {
-    let accounting = system
+    system
         .diagnostic_budget
         .as_ref()
         .ok_or_else(|| stop(BROKEN))?;
-    let record = |cause| {
-        let mut first = accounting.stopped.lock().expect("diagnostic stop lock");
-        if first.is_none() {
-            *first = Some(cause);
-        }
-    };
     let mut prepared = None;
-    construct(&mut |ctx, _session, budget| {
-        let mut values = super::domain::values::Values {
-            ctx,
-            budget,
-            record: &record,
-            stopped: None,
-        };
+    construct(&mut |ctx, _session, _budget| {
+        let mut values = super::domain::values::Values::new(ctx);
         let result = prepare(&mut values);
         if let Some(error) = values.stopped {
             return Err(error);
@@ -2469,19 +2418,12 @@ pub(super) fn construct_native_value(
         &mut super::domain::values::Values<'_>,
     ) -> Result<Option<Value>, super::ModelKeyExpansionError>,
 ) -> Result<Option<Value>, ExpansionStop> {
-    let witness = &system
+    system
         .diagnostic_budget
         .as_ref()
-        .ok_or_else(|| stop(BROKEN))?
-        .stopped;
-    construct(&mut |ctx, _session, budget| {
-        let record = |cause| record_scalar_stop(system, Some(witness), cause);
-        let mut admission = super::domain::values::Values {
-            ctx,
-            budget,
-            record: &record,
-            stopped: None,
-        };
+        .ok_or_else(|| stop(BROKEN))?;
+    construct(&mut |ctx, _session, _budget| {
+        let mut admission = super::domain::values::Values::new(ctx);
         let result = build(&mut admission);
         if let Some(error) = admission.stopped {
             return Err(error);
@@ -2577,7 +2519,22 @@ mod selected_cache_tests {
             .expect("one population");
         let template = objects.get("a").expect("a exists").clone();
         Arc::make_mut(objects).insert(Arc::<str>::from("b"), template);
-        let walk = walk_of(&system, &state, None).expect("walk");
+        let bounds = filament_exact::Bounds::new(
+            crate::test_support::value_limits(),
+            filament_exact::Cancel::new(),
+        );
+        let mut ctx = EvalContext::route_root(
+            &bounds,
+            filament_eval::StorageLimits {
+                pending_bytes: 1 << 20,
+                builder_bytes: 1 << 20,
+            },
+            crate::context::StorageSettings {
+                builder: "storage.builder_bytes",
+                pending: "storage.pending_bytes",
+            },
+        );
+        let walk = walk_of(&system, &state, None, &mut ctx).expect("walk");
         assert_eq!(walk.rows.len(), 2);
         let first = &walk.rows[0];
         let second = &walk.rows[1];
