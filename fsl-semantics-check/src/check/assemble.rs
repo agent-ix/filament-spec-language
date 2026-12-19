@@ -33,8 +33,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use filament_exact::{
     Bounds, CardinalityBound, CarriedQuantityType, CollectionKind, CollectionType, EffectiveId,
     EnumShape, FloatType, Identifier, IeeeWidth, Integer, IntegerInterval, InvalidNodeKey, NodeKey,
-    LimitKind, Needed, PhysicalStop, Presence, QuantityCarrier, RoundingMode, Stop, StorageBudget,
-    ValueType,
+    LimitKind, Needed, PhysicalStop, Presence, QuantityCarrier, RoundingMode, Stop, StorageBox,
+    StorageBudget, ValueType,
 };
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::identity_limits::IdentityLimits;
@@ -122,6 +122,7 @@ use filament_semantic_value::semantic_node::{
     IdentityRefusal, InvalidSemanticGraph, SemanticGraphCause,
 };
 use fsl_foundation::selection::{AuthoredProfileSelection, SourceSelections};
+use super::exact_ops::Exact;
 use units::Assembled;
 
 /// What one assembly run carries besides its inputs: the caller's [`Cancel`]
@@ -268,9 +269,9 @@ pub enum TopologyRetained {
     /// A target name exactly as written.
     TargetName(String),
     /// A unit's reduced scale.
-    Scale(filament_exact::Rational),
+    Scale(StorageBox<filament_exact::Rational>),
     /// A unit's reduced offset.
-    Offset(filament_exact::Rational),
+    Offset(StorageBox<filament_exact::Rational>),
     /// A retained cycle edge, in the order required by FR-142.
     Edge {
         /// The declaring unit.
@@ -5528,6 +5529,7 @@ impl PackageDeclarations {
     ) -> Result<(AssemblyStage1, QuantityResult), AssemblyRefusal> {
         // The selected packages' dimensions, which a source dimension's
         // terms may name.
+        let exact = Exact::new(stage_0.bounds, stage_0.storage);
         let imported = units::Imported::new(
             &stage_0
                 .selections
@@ -5545,7 +5547,16 @@ impl PackageDeclarations {
                     ))
                 })
                 .collect::<Vec<_>>(),
-        );
+            exact,
+        )
+        .map_err(|stop| {
+            let span = stage_0
+                .selections
+                .models
+                .first()
+                .map_or(Span { start: 0, end: 0 }, |selection| selection.span);
+            stopped(span, stop)
+        })?;
         let quantity_result = units::assemble(
             &stage_0.unit.dimensions,
             &stage_0.unit.units,
@@ -5557,6 +5568,7 @@ impl PackageDeclarations {
             },
             &stage_0.package_name,
             stage_0.limits,
+            exact,
         );
         // Each `model` declaration's admitted domain package, and its
         // object types by name.
@@ -6104,6 +6116,7 @@ impl PackageDeclarations {
         // dimension equivalences over them and those of its selected
         // packages, in FR-091's phases: the base pairs before the first
         // dimension turn, every other pair after the last.
+        let exact = Exact::new(stage_0.bounds, stage_0.storage);
         let owners = std::mem::take(&mut stage_0.quantity_owners);
         let (quantities, equivalences) = match quantity_result {
             Ok(quantities) => {
@@ -6120,6 +6133,7 @@ impl PackageDeclarations {
                     },
                     stage_0.limits,
                     equivalence::Phase::All,
+                    exact,
                 )
                 .unwrap_or_else(|found| {
                     stage_0.errors.extend(found);
@@ -6141,6 +6155,7 @@ impl PackageDeclarations {
                     },
                     stage_0.limits,
                     equivalence::Phase::Base,
+                    exact,
                 )
                 .err()
                 .unwrap_or_default();
@@ -6156,19 +6171,29 @@ impl PackageDeclarations {
         };
 
         let runtime_units = if let Some(quantities) = quantities.as_ref() {
-            let classes = EquivalenceClasses::new(&equivalences);
+            let span = equivalences
+                .first()
+                .map_or(Span { start: 0, end: 0 }, |equivalence| equivalence.span);
+            let (bounds, storage) = (stage_0.bounds, stage_0.storage);
+            let memberships = EquivalenceClasses::new(&equivalences, bounds, storage)
+                .and_then(|classes| classes.memberships(bounds, storage))
+                .map_err(|stop| stopped(span, stop))?;
             let graph = quantities
                 .graph
-                .with_dimension_equivalences(&classes.memberships())
-                .map_err(|refusal| {
-                    AssemblyRefusal::one(AssemblyError {
-                        span: equivalences
-                            .first()
-                            .map_or(Span { start: 0, end: 0 }, |equivalence| equivalence.span),
-                        cause: AssemblyCause::DimensionClassProjection(refusal),
-                    })
+                .with_dimension_equivalences(&memberships, bounds, storage)
+                .map_err(|error| match error {
+                    filament_semantic_value::unit::DimensionEquivalenceError::Refused(refusal) => {
+                        AssemblyRefusal::one(AssemblyError {
+                            span,
+                            cause: AssemblyCause::DimensionClassProjection(refusal),
+                        })
+                    }
+                    filament_semantic_value::unit::DimensionEquivalenceError::Stopped(stop) => {
+                        stopped(span, stop)
+                    }
                 })?;
-            filament_semantic_value::quantity::UnitTable::declared(&graph)
+            filament_semantic_value::quantity::UnitTable::declared(&graph, bounds, storage)
+                .map_err(|stop| stopped(span, stop))?
         } else {
             filament_semantic_value::quantity::UnitTable::default()
         };

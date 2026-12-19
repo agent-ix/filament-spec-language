@@ -9,13 +9,14 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use filament_exact::{Integer, NodeKey, Rational};
+use filament_exact::{Integer, NodeKey, Rational, Stop, StorageBox};
 use fsl_forms::{DimensionForm, ExactNumberForm, ExactNumberKind, TermOperator, UnitForm};
 use fsl_foundation::diagnostic::LimitExceeded;
 use fsl_foundation::walk::{fold, Entered, Fold, Kids};
 use fsl_foundation::{Setting, Span};
 
 use super::{AssemblyCause, AssemblyError, AssemblyLimits, TopologyFault, TopologyRetained};
+use crate::check::exact_ops::Exact;
 use crate::check::lowering::AdmittedModel;
 use crate::check::lowering::{quantity_origin, strongly_connected, QuantityKind};
 use crate::check::node_key::SourceOwner;
@@ -33,7 +34,7 @@ pub(super) struct Assembled {
     pub(super) spans: BTreeMap<NodeKey, Span>,
     /// Each dimension's key and normalized base map (base-dimension key to
     /// exponent), by its declared name.
-    pub(super) dimensions: BTreeMap<String, (NodeKey, BTreeMap<NodeKey, Integer>)>,
+    pub(super) dimensions: BTreeMap<String, (NodeKey, BTreeMap<NodeKey, StorageBox<Integer>>)>,
     /// Each unit's dimension key, composed scale and composed offset to its
     /// canonical root, by its declared name.
     pub(super) units: BTreeMap<String, ComposedUnit>,
@@ -58,7 +59,7 @@ pub(super) struct Provisional {
     pub(super) derived: BTreeSet<String>,
     /// Each unit's dimension name and, when no row 1, 2, 3 or 6 defect
     /// breaks its target chain, its composed scale and offset to the root.
-    pub(super) units: BTreeMap<String, (UnitDimension, Option<(Rational, Rational)>)>,
+    pub(super) units: BTreeMap<String, (UnitDimension, Option<Composed>)>,
 }
 
 /// Why the declarations admit no unit graph.
@@ -80,6 +81,9 @@ pub(super) enum UnitDimension {
     Package(DeclarationKey),
 }
 
+/// A composed `(scale, offset)` edge to a canonical root.
+pub(super) type Composed = (StorageBox<Rational>, StorageBox<Rational>);
+
 /// A unit's dimension node and its composed edge to the canonical root of
 /// that dimension: `root = scale × value + offset`.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -89,13 +93,28 @@ pub(crate) struct ComposedUnit {
     /// The unit's dimension node.
     pub(crate) dimension: NodeKey,
     /// The composed scale to the root.
-    pub(crate) scale: Rational,
+    pub(crate) scale: StorageBox<Rational>,
     /// The composed offset to the root.
-    pub(crate) offset: Rational,
+    pub(crate) offset: StorageBox<Rational>,
 }
 
 fn error(cause: AssemblyCause, span: Span) -> AssemblyError {
     AssemblyError { cause, span }
+}
+
+/// The admission a nominal refusal is: a graph refusal is no admission, a
+/// kernel stop propagates.
+fn admitted<T>(result: Result<T, NominalRefusal>) -> Result<Option<T>, Stop> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(NominalRefusal::Graph(_)) => Ok(None),
+        Err(NominalRefusal::Stopped(stop)) => Err(stop),
+    }
+}
+
+/// Whether `value` is `1/1`.
+pub(super) fn is_one(value: &Rational) -> bool {
+    value.is_integer() && *value.numerator() == Integer::one()
 }
 
 /// The first declaration each name binds, and every duplicate refused.
@@ -125,16 +144,25 @@ fn index_names<'a>(
 
 /// The reduced value `number` writes (ADR-013 R-07), or the error it is:
 /// a zero denominator, or a decimal scale above the bound.
-fn reduce(number: &ExactNumberForm, limits: AssemblyLimits) -> Result<Rational, AssemblyError> {
+fn reduce(
+    number: &ExactNumberForm,
+    limits: AssemblyLimits,
+    exact: Exact<'_>,
+) -> Result<StorageBox<Rational>, AssemblyError> {
+    let stopped = |stop| error(AssemblyCause::Stopped(stop), number.span);
     let denominator = match number.kind {
-        ExactNumberKind::Rational => number.second.clone(),
+        ExactNumberKind::Rational => number
+            .second
+            .to_integer(exact.bounds(), exact.storage())
+            .map_err(stopped)?,
         ExactNumberKind::Decimal => {
             let scale = number
                 .second
                 .to_u64()
                 .filter(|scale| *scale <= limits.decimal_scale);
             match scale {
-                Some(scale) => Integer::power_of_ten(scale),
+                Some(scale) => Integer::power_of_ten(scale, exact.bounds(), exact.storage())
+                    .map_err(stopped)?,
                 None => {
                     let actual = number.second.to_u64().map_or(u128::MAX, u128::from);
                     return Err(error(
@@ -149,8 +177,17 @@ fn reduce(number: &ExactNumberForm, limits: AssemblyLimits) -> Result<Rational, 
             }
         }
     };
-    Rational::new(number.first.clone(), denominator)
-        .map_err(|_| error(AssemblyCause::ZeroDenominator, number.span))
+    if denominator.is_zero() {
+        return Err(error(AssemblyCause::ZeroDenominator, number.span));
+    }
+    let numerator = number
+        .first
+        .to_integer(exact.bounds(), exact.storage())
+        .map_err(stopped)?;
+    exact
+        .ratio(&numerator, &denominator)
+        .and_then(|value| exact.retain(value))
+        .map_err(stopped)
 }
 
 /// A base dimension a normalized map names: a base dimension of the unit,
@@ -178,18 +215,20 @@ fn normalized(
     by_name: &BTreeMap<&str, usize>,
     imported: &Imported,
     edges: &[Vec<usize>],
-) -> Vec<BTreeMap<BaseRef, Integer>> {
-    let mut maps: Vec<BTreeMap<BaseRef, Integer>> = vec![BTreeMap::new(); dimensions.len()];
+    exact: Exact<'_>,
+) -> Result<Vec<BTreeMap<BaseRef, StorageBox<Integer>>>, Stop> {
+    let mut maps: Vec<BTreeMap<BaseRef, StorageBox<Integer>>> =
+        (0..dimensions.len()).map(|_| BTreeMap::new()).collect();
     for component in strongly_connected(edges) {
         for index in component {
             let form = &dimensions[index];
             if form.terms.is_empty() {
-                maps[index].insert(BaseRef::Source(index), Integer::one());
+                maps[index].insert(BaseRef::Source(index), exact.retain(Integer::one())?);
                 continue;
             }
-            let mut sum: BTreeMap<BaseRef, Integer> = BTreeMap::new();
+            let mut sum: BTreeMap<BaseRef, StorageBox<Integer>> = BTreeMap::new();
             for term in &form.terms {
-                let named: Vec<(BaseRef, Integer)> = match by_name.get(term.name.name.as_str()) {
+                let named: Vec<(BaseRef, StorageBox<Integer>)> = match by_name.get(term.name.name.as_str()) {
                     Some(&named) => maps[named]
                         .iter()
                         .map(|(base, power)| (base.clone(), power.clone()))
@@ -203,24 +242,28 @@ fn normalized(
                         None => continue,
                     },
                 };
-                let exponent = term
-                    .exponent
-                    .as_ref()
-                    .map_or_else(Integer::one, |(exponent, _)| exponent.clone());
+                let exponent = match &term.exponent {
+                    Some((exponent, _)) => exponent.to_integer(exact.bounds(), exact.storage())?,
+                    None => Integer::one(),
+                };
                 let exponent = match term.operator {
-                    Some(TermOperator::Divide) => exponent.neg(),
+                    Some(TermOperator::Divide) => exact.neg(&exponent)?,
                     Some(TermOperator::Multiply) | None => exponent,
                 };
                 for (base, power) in named {
-                    let entry = sum.entry(base).or_insert_with(Integer::zero);
-                    *entry = entry.add(&power.mul(&exponent));
+                    let added = exact.mul(&power, &exponent)?;
+                    let total = match sum.get(&base) {
+                        Some(entry) => exact.add(entry, &added)?,
+                        None => added,
+                    };
+                    sum.insert(base, exact.retain(total)?);
                 }
             }
             sum.retain(|_, exponent| !exponent.is_zero());
             maps[index] = sum;
         }
     }
-    maps
+    Ok(maps)
 }
 
 /// A dimension of an admitted domain package, which a dimension term of
@@ -235,7 +278,7 @@ pub(super) struct ImportedDimension {
     /// Its declaration in its package.
     pub(super) declaration: DeclarationKey,
     /// Its normalized base map over imported base keys.
-    pub(super) map: BTreeMap<NodeKey, Integer>,
+    pub(super) map: BTreeMap<NodeKey, StorageBox<Integer>>,
     /// Whether its package declares a unit of it.
     pub(super) has_unit: bool,
     /// Root units admitted with this dimension, in package declaration order.
@@ -258,9 +301,9 @@ pub(super) struct ImportedUnit {
     /// The dimension node this unit belongs to.
     pub(super) dimension: NodeKey,
     /// The composed scale to the canonical root.
-    pub(super) root_scale: Rational,
+    pub(super) root_scale: StorageBox<Rational>,
     /// The composed offset to the canonical root.
-    pub(super) root_offset: Rational,
+    pub(super) root_offset: StorageBox<Rational>,
 }
 
 /// The dimensions of the unit's admitted domain packages, by `Alias::Name`,
@@ -277,22 +320,20 @@ pub(super) struct Imported {
 
 impl Imported {
     /// The dimensions of `models`, each selected at the matching span of
-    /// `selections`.
-    pub(super) fn new(models: &[(AdmittedModel, Span)]) -> Self {
+    /// `selections`, admitted under `exact`'s bounds.
+    pub(super) fn new(models: &[(AdmittedModel, Span)], exact: Exact<'_>) -> Result<Self, Stop> {
         let mut imported = Self::default();
         for (model, selection) in models {
             let Some(alias) = model.alias() else { continue };
             let mut dimension_keys = BTreeMap::new();
             for dimension in &model.dimensions {
                 let Some((key, map, preimage)) =
-                    package_dimension(model, dimension, &mut Vec::new())
+                    package_dimension(model, dimension, &mut Vec::new(), exact)?
                 else {
                     continue;
                 };
-                imported
-                    .dimensions_by_key
-                    .insert(key.clone(), preimage.clone());
                 imported.owners.push(preimage.owner().clone());
+                imported.dimensions_by_key.insert(key.clone(), preimage);
                 dimension_keys.insert(dimension.key.clone(), key.clone());
                 imported.dimensions.insert(
                     format!("{alias}::{}", dimension.name),
@@ -323,13 +364,17 @@ impl Imported {
                 let Some(dimension) = dimension_keys.get(&unit.dimension).cloned() else {
                     continue;
                 };
-                let Some((preimage, key)) = package_unit_preimage(model, unit, &dimension) else {
+                let Some((preimage, key)) = package_unit_preimage(model, unit, &dimension, exact)?
+                else {
                     continue;
                 };
                 let node_owner = preimage.owner().clone();
-                let Some((root_scale, root_offset)) = package_unit_scale(unit, &model.units) else {
+                let Some((root_scale, root_offset)) = package_unit_scale(unit, &model.units, exact)?
+                else {
                     continue;
                 };
+                let (root_scale, root_offset) =
+                    (exact.retain(root_scale)?, exact.retain(root_offset)?);
                 if unit.target.is_none() {
                     for imported_dimension in imported
                         .dimensions
@@ -367,7 +412,7 @@ impl Imported {
                 );
             }
         }
-        imported
+        Ok(imported)
     }
 }
 
@@ -377,10 +422,15 @@ fn package_unit_preimage(
     model: &AdmittedModel,
     unit: &PackageUnitRecord,
     dimension: &NodeKey,
-) -> Option<(UnitPreimage, NodeKey)> {
-    scalar_type_key(&unit.key, "unit")?;
-    let scale = rational(&unit.scale)?;
-    let offset = rational(&unit.offset)?;
+    exact: Exact<'_>,
+) -> Result<Option<(UnitPreimage, NodeKey)>, Stop> {
+    if scalar_type_key(&unit.key, "unit").is_none() {
+        return Ok(None);
+    }
+    let (Some(scale), Some(offset)) = (rational(&unit.scale, exact)?, rational(&unit.offset, exact)?)
+    else {
+        return Ok(None);
+    };
     let target = unit
         .target
         .as_ref()
@@ -389,27 +439,41 @@ fn package_unit_preimage(
         identity: model.selection().identity.clone(),
         node: unit.key.node.clone(),
     });
-    let preimage = UnitPreimage::new(
+    let Some(preimage) = admitted(UnitPreimage::new(
         node_owner,
         vec![unit.name.clone()],
         dimension.clone(),
         target,
-        &scale,
-        &offset,
-    )
-    .ok()?;
-    let key = preimage.key().ok()?;
-    Some((preimage, key))
+        (&scale, &offset),
+        exact.bounds(),
+        exact.storage(),
+    ))?
+    else {
+        return Ok(None);
+    };
+    let key = preimage.key(exact.bounds(), exact.storage())?;
+    Ok(Some((preimage, key)))
 }
 
-/// The node key of the unit `unit` an admitted domain package declares.
-pub(crate) fn package_unit_key(model: &AdmittedModel, unit: &PackageUnitRecord) -> Option<NodeKey> {
-    let dimension = model
+/// The node key of the unit `unit` an admitted domain package declares,
+/// computed under `exact`'s bounds.
+pub(crate) fn package_unit_key(
+    model: &AdmittedModel,
+    unit: &PackageUnitRecord,
+    exact: Exact<'_>,
+) -> Result<Option<NodeKey>, Stop> {
+    let Some(dimension) = model
         .dimensions
         .iter()
-        .find(|dimension| dimension.key == unit.dimension)?;
-    let (dimension_key, _, _) = package_dimension(model, dimension, &mut Vec::new())?;
-    package_unit_preimage(model, unit, &dimension_key).map(|(_, key)| key)
+        .find(|dimension| dimension.key == unit.dimension)
+    else {
+        return Ok(None);
+    };
+    let Some((dimension_key, _, _)) = package_dimension(model, dimension, &mut Vec::new(), exact)?
+    else {
+        return Ok(None);
+    };
+    Ok(package_unit_preimage(model, unit, &dimension_key, exact)?.map(|(_, key)| key))
 }
 
 /// A package dimension's key, normalized base map and preimage: a base
@@ -420,13 +484,28 @@ pub(crate) fn package_dimension(
     model: &AdmittedModel,
     dimension: &PackageDimensionRecord,
     visiting: &mut Vec<DeclarationKey>,
-) -> Option<(NodeKey, BTreeMap<NodeKey, Integer>, DimensionPreimage)> {
-    fold(
-        &mut DimensionWalk { model, visiting },
+    exact: Exact<'_>,
+) -> Result<Option<PackageDimension>, Stop> {
+    match fold(
+        &mut DimensionWalk {
+            model,
+            visiting,
+            exact,
+        },
         DimensionNode::Declared(dimension),
-    )
-    .ok()
+    ) {
+        Ok(dimension) => Ok(Some(dimension)),
+        Err(None) => Ok(None),
+        Err(Some(stop)) => Err(stop),
+    }
 }
+
+/// A package dimension's key, normalized base map and preimage.
+pub(crate) type PackageDimension = (
+    NodeKey,
+    BTreeMap<NodeKey, StorageBox<Integer>>,
+    DimensionPreimage,
+);
 
 /// A dimension the walk of [`package_dimension`] enters: the one asked for,
 /// or a term's declaration key, found among the package's dimensions when
@@ -438,34 +517,36 @@ enum DimensionNode<'a> {
 }
 
 /// What [`package_dimension`] computes, on the heap stack of [`fold`]: a
-/// term naming no dimension, or a cycle, ends the walk (`None`), with
-/// `visiting` left as the recursive body left it.
-struct DimensionWalk<'a> {
+/// term naming no dimension, or a cycle, ends the walk (`Err(None)`), with
+/// `visiting` left as the recursive body left it; a kernel stop ends it as
+/// `Err(Some(stop))`.
+struct DimensionWalk<'a, 'e> {
     model: &'a AdmittedModel,
     visiting: &'a mut Vec<DeclarationKey>,
+    exact: Exact<'e>,
 }
 
-impl<'a> Fold for DimensionWalk<'a> {
+impl<'a> Fold for DimensionWalk<'a, '_> {
     type Node = DimensionNode<'a>;
     /// The dimension the node is, kept to combine its terms at its exit.
     type Frame = &'a PackageDimensionRecord;
-    type Out = (NodeKey, BTreeMap<NodeKey, Integer>, DimensionPreimage);
-    type Err = ();
+    type Out = PackageDimension;
+    type Err = Option<Stop>;
 
     fn enter(
         &mut self,
         node: DimensionNode<'a>,
         kids: &mut Kids<'_, '_, DimensionNode<'a>>,
-    ) -> Result<Entered<&'a PackageDimensionRecord, Self::Out>, ()> {
+    ) -> Result<Entered<&'a PackageDimensionRecord, Self::Out>, Option<Stop>> {
         let dimension = match node {
             DimensionNode::Declared(dimension) => dimension,
             DimensionNode::Term(term) => {
                 let model = self.model;
-                model.dimensions.iter().find(|d| &d.key == term).ok_or(())?
+                model.dimensions.iter().find(|d| &d.key == term).ok_or(None)?
             }
         };
         if self.visiting.contains(&dimension.key) {
-            return Err(());
+            return Err(None);
         }
         self.visiting.push(dimension.key.clone());
         kids.extend(
@@ -481,33 +562,49 @@ impl<'a> Fold for DimensionWalk<'a> {
         &mut self,
         dimension: &'a PackageDimensionRecord,
         kids: &mut [Self::Out],
-    ) -> Result<Self::Out, ()> {
+    ) -> Result<Self::Out, Option<Stop>> {
+        let exact = self.exact;
         let owner = NodeOwner::Model(ModelSubject {
             identity: self.model.selection().identity.clone(),
             node: dimension.key.node.clone(),
         });
-        let mut map: BTreeMap<NodeKey, Integer> = BTreeMap::new();
+        let mut map: BTreeMap<NodeKey, StorageBox<Integer>> = BTreeMap::new();
         for ((_, exponent), (_, term_map, _)) in dimension.terms.iter().zip(kids.iter_mut()) {
             for (base, power) in std::mem::take(term_map) {
-                let entry = map.entry(base).or_insert_with(Integer::zero);
-                *entry = entry.add(&power.mul(exponent));
+                let added = exact.mul(&power, exponent)?;
+                let total = match map.get(&base) {
+                    Some(entry) => exact.add(entry, &added)?,
+                    None => added,
+                };
+                map.insert(base, exact.retain(total)?);
             }
         }
         self.visiting.pop();
         map.retain(|_, exponent| !exponent.is_zero());
-        let terms: Vec<(NodeKey, Integer)> = map.clone().into_iter().collect();
-        let preimage = if dimension.base {
-            DimensionPreimage::new(owner, vec![dimension.name.clone()], terms)
+        let terms = exponent_terms(&map, exact)?;
+        let (bounds, storage) = (exact.bounds(), exact.storage());
+        let preimage = admitted(if dimension.base {
+            DimensionPreimage::new(owner, vec![dimension.name.clone()], terms, bounds, storage)
         } else {
-            DimensionPreimage::new_derived(owner, vec![dimension.name.clone()], terms)
-        }
-        .map_err(|_| ())?;
-        let key = preimage.key().map_err(|_| ())?;
+            DimensionPreimage::new_derived(owner, vec![dimension.name.clone()], terms, bounds, storage)
+        })?
+        .ok_or(None)?;
+        let key = preimage.key(bounds, storage)?;
         if dimension.base {
-            map.insert(key.clone(), Integer::one());
+            map.insert(key.clone(), exact.retain(Integer::one())?);
         }
         Ok((key, map, preimage))
     }
+}
+
+/// The `(base, exponent)` terms of `map`, each exponent copied.
+fn exponent_terms(
+    map: &BTreeMap<NodeKey, StorageBox<Integer>>,
+    exact: Exact<'_>,
+) -> Result<Vec<(NodeKey, Integer)>, Stop> {
+    map.iter()
+        .map(|(key, exponent)| Ok((key.clone(), exact.copy(exponent)?)))
+        .collect()
 }
 
 /// What `dimensions` and `units` fix before the topology is decided.
@@ -518,13 +615,14 @@ fn provisional(
     unit_dimension: &[Option<usize>],
     unit_edges: &[Vec<usize>],
     unknown_target: &[bool],
-    scales: &[Option<Rational>],
-    offsets: &[Option<Rational>],
+    scales: &[Option<StorageBox<Rational>>],
+    offsets: &[Option<StorageBox<Rational>>],
     owner: &SourceOwner,
     owners: &BTreeMap<String, SourceOwner>,
     imported: &Imported,
     package_name: &str,
-) -> Provisional {
+    exact: Exact<'_>,
+) -> Result<Provisional, Stop> {
     let mut fixed = Provisional::default();
     for form in dimensions {
         let name = form.name.name.clone();
@@ -532,14 +630,15 @@ fn provisional(
             fixed.derived.insert(name);
             continue;
         }
-        let key = DimensionPreimage::new(
+        let preimage = admitted(DimensionPreimage::new(
             owners.get(&name).unwrap_or(owner).node_owner(package_name),
             vec![name.clone()],
             Vec::new(),
-        )
-        .ok()
-        .and_then(|preimage| preimage.key().ok());
-        if let Some(key) = key {
+            exact.bounds(),
+            exact.storage(),
+        ))?;
+        if let Some(preimage) = preimage {
+            let key = preimage.key(exact.bounds(), exact.storage())?;
             fixed.bases.entry(name).or_insert(key);
         }
     }
@@ -551,7 +650,8 @@ fn provisional(
             unknown_target,
             scales,
             offsets,
-        );
+            exact,
+        )?;
         fixed.units.entry(form.name.name.clone()).or_insert((
             match imported.dimensions.get(&form.dimension.name) {
                 Some(dimension) => UnitDimension::Package(dimension.declaration.clone()),
@@ -560,7 +660,7 @@ fn provisional(
             composed,
         ));
     }
-    fixed
+    Ok(fixed)
 }
 
 /// Unit `index`'s composed edge to its root along its target chain, or
@@ -571,35 +671,40 @@ fn compose(
     unit_dimension: &[Option<usize>],
     unit_edges: &[Vec<usize>],
     unknown_target: &[bool],
-    scales: &[Option<Rational>],
-    offsets: &[Option<Rational>],
-) -> Option<(Rational, Rational)> {
-    let dimension = (*unit_dimension.get(index)?)?;
+    scales: &[Option<StorageBox<Rational>>],
+    offsets: &[Option<StorageBox<Rational>>],
+    exact: Exact<'_>,
+) -> Result<Option<Composed>, Stop> {
+    let Some(&Some(dimension)) = unit_dimension.get(index) else {
+        return Ok(None);
+    };
     let mut chain = vec![index];
     let mut at = index;
-    while let Some(&target) = unit_edges.get(at)?.first() {
-        if chain.contains(&target) || *unit_dimension.get(target)? != Some(dimension) {
-            return None;
+    while let Some(&target) = unit_edges.get(at).and_then(|edges| edges.first()) {
+        if chain.contains(&target) || unit_dimension.get(target) != Some(&Some(dimension)) {
+            return Ok(None);
         }
         chain.push(target);
         at = target;
     }
-    if *unknown_target.get(at)? {
-        return None;
+    if unknown_target.get(at) != Some(&false) {
+        return Ok(None);
     }
     // Fold from the root: `root = s_t × (s × v + o) + o_t`.
-    let mut scale = Rational::from_integer(Integer::one());
-    let mut offset = Rational::from_integer(Integer::zero());
+    let mut scale = exact.rational_one()?;
+    let mut offset = exact.of_integer(&Integer::zero())?;
     for unit in chain.iter().rev() {
-        let unit_scale = scales.get(*unit)?.as_ref()?;
-        let unit_offset = offsets.get(*unit)?.as_ref()?;
+        let (Some(Some(unit_scale)), Some(Some(unit_offset))) = (scales.get(*unit), offsets.get(*unit))
+        else {
+            return Ok(None);
+        };
         if unit_scale.is_zero() {
-            return None;
+            return Ok(None);
         }
-        offset = scale.mul(unit_offset).add(&offset);
-        scale = scale.mul(unit_scale);
+        offset = exact.rational_add(&exact.rational_mul(&scale, unit_offset)?, &offset)?;
+        scale = exact.rational_mul(&scale, unit_scale)?;
     }
-    Some((scale, offset))
+    Ok(Some((exact.retain(scale)?, exact.retain(offset)?)))
 }
 
 /// A node of FR-142's turn list: a local dimension, or a dimension of an
@@ -633,10 +738,11 @@ struct Walk<'a> {
     package_targets: &'a [Option<ImportedUnit>],
     /// Whether a unit's target names no unit.
     unknown_target: &'a [bool],
-    scales: &'a [Rational],
-    offsets: &'a [Rational],
+    scales: &'a [StorageBox<Rational>],
+    offsets: &'a [StorageBox<Rational>],
     imported: &'a Imported,
-    maps: &'a [BTreeMap<BaseRef, Integer>],
+    maps: &'a [BTreeMap<BaseRef, StorageBox<Integer>>],
+    exact: Exact<'a>,
 }
 
 impl Walk<'_> {
@@ -776,25 +882,43 @@ impl Walk<'_> {
         }
     }
 
-    fn retained_dimension(&self, dimension: &DimensionRef) -> TopologyRetained {
-        match dimension {
+    fn retained_dimension(&self, dimension: &DimensionRef) -> Result<TopologyRetained, Stop> {
+        Ok(match dimension {
             DimensionRef::Local(index) => TopologyRetained::Dimension {
                 name: self.dimension_names[*index].to_owned(),
                 key: None,
             },
-            DimensionRef::Imported(key) => self
-                .imported
-                .dimensions
-                .values()
-                .find(|dimension| &dimension.key == key)
-                .map(|dimension| TopologyRetained::Dimension {
-                    name: dimension.identity.clone(),
-                    key: Some(key.clone()),
-                })
-                .unwrap_or_else(|| TopologyRetained::Dimension {
-                    name: key.to_string(),
-                    key: Some(key.clone()),
-                }),
+            DimensionRef::Imported(key) => {
+                match self
+                    .imported
+                    .dimensions
+                    .values()
+                    .find(|dimension| &dimension.key == key)
+                {
+                    Some(dimension) => TopologyRetained::Dimension {
+                        name: dimension.identity.clone(),
+                        key: Some(key.clone()),
+                    },
+                    None => TopologyRetained::Dimension {
+                        name: self.exact.key_text(key)?,
+                        key: Some(key.clone()),
+                    },
+                }
+            }
+        })
+    }
+
+    /// The topology error retaining `retained`, or the stop met while
+    /// retaining it.
+    fn topology_retaining(
+        &self,
+        fault: TopologyFault,
+        retained: Vec<Result<TopologyRetained, Stop>>,
+        span: Span,
+    ) -> AssemblyError {
+        match retained.into_iter().collect() {
+            Ok(retained) => self.topology(fault, retained, span),
+            Err(stop) => error(AssemblyCause::Stopped(stop), span),
         }
     }
 
@@ -933,20 +1057,20 @@ impl Walk<'_> {
                         || self.unit_names[unit].to_owned(),
                         |target| target.name.clone(),
                     );
-                    return Some(self.topology(
+                    return Some(self.topology_retaining(
                         TopologyFault::CrossDimensionTarget,
                         vec![
-                            TopologyRetained::Unit {
+                            Ok(TopologyRetained::Unit {
                                 name: self.unit_names[unit].to_owned(),
                                 key: None,
-                            },
-                            TopologyRetained::TargetName(target_name),
-                            TopologyRetained::Dimension {
+                            }),
+                            Ok(TopologyRetained::TargetName(target_name)),
+                            Ok(TopologyRetained::Dimension {
                                 name: dimension.identity.clone(),
                                 key: Some(dimension.key.clone()),
-                            },
+                            }),
                             self.retained_dimension(&target_dimension),
-                        ],
+],
                         self.unit_spans[unit],
                     ));
                 }
@@ -981,8 +1105,7 @@ impl Walk<'_> {
         }
         if dimension.roots.is_empty() {
             if let Some(&root) = local_roots.first() {
-                let one = Rational::from_integer(Integer::one());
-                if self.scales[root] != one || !self.offsets[root].is_zero() {
+                if !is_one(&self.scales[root]) || !self.offsets[root].is_zero() {
                     return Some(self.topology(
                         TopologyFault::NonIdentityRoot,
                         vec![
@@ -1084,39 +1207,39 @@ impl Walk<'_> {
             }
             if let Some(&target) = self.unit_edges[unit].first() {
                 if self.unit_dimension[target] != DimensionRef::Local(index) {
-                    return Some(self.topology(
+                    return Some(self.topology_retaining(
                         TopologyFault::CrossDimensionTarget,
                         vec![
-                            TopologyRetained::Unit {
+                            Ok(TopologyRetained::Unit {
                                 name: self.unit_names[unit].to_owned(),
                                 key: None,
-                            },
-                            TopologyRetained::TargetName(self.unit_names[target].to_owned()),
+                            }),
+                            Ok(TopologyRetained::TargetName(self.unit_names[target].to_owned())),
                             self.retained_dimension(&self.unit_dimension[unit]),
                             self.retained_dimension(&self.unit_dimension[target]),
-                        ],
+],
                         self.unit_spans[unit],
                     ));
                 }
             } else if let Some(target) = &self.package_targets[unit] {
                 let target_dimension = DimensionRef::Imported(target.dimension.clone());
                 if self.unit_dimension[unit] != target_dimension {
-                    return Some(self.topology(
+                    return Some(self.topology_retaining(
                         TopologyFault::CrossDimensionTarget,
                         vec![
-                            TopologyRetained::Unit {
+                            Ok(TopologyRetained::Unit {
                                 name: self.unit_names[unit].to_owned(),
                                 key: None,
-                            },
-                            TopologyRetained::TargetName(
+                            }),
+                            Ok(TopologyRetained::TargetName(
                                 self.units[unit].target.as_ref().map_or_else(
                                     || target.identity.clone(),
                                     |name| name.name.clone(),
                                 ),
-                            ),
+                            )),
                             self.retained_dimension(&self.unit_dimension[unit]),
                             self.retained_dimension(&target_dimension),
-                        ],
+],
                         self.unit_spans[unit],
                     ));
                 }
@@ -1133,8 +1256,7 @@ impl Walk<'_> {
         match roots.as_slice() {
             [] => {}
             [root] => {
-                let one = Rational::from_integer(Integer::one());
-                if self.scales[*root] != one || !self.offsets[*root].is_zero() {
+                if !is_one(&self.scales[*root]) || !self.offsets[*root].is_zero() {
                     return Some(self.topology(
                         TopologyFault::NonIdentityRoot,
                         vec![
@@ -1243,6 +1365,7 @@ pub(super) fn assemble(
     sources: &SourceDocuments<'_>,
     package_name: &str,
     limits: AssemblyLimits,
+    exact: Exact<'_>,
 ) -> Result<Assembled, Refused> {
     let owners = sources.owners;
     let source_order = sources.order;
@@ -1256,6 +1379,19 @@ pub(super) fn assemble(
             units: BTreeMap::new(),
         });
     }
+    let stopped = |stop: Stop| {
+        let span = dimensions
+            .iter()
+            .map(|dimension| dimension.name.span)
+            .chain(units.iter().map(|unit| unit.name.span))
+            .min_by_key(|span| span.start)
+            .unwrap_or(Span { start: 0, end: 0 });
+        Refused {
+            errors: vec![error(AssemblyCause::Stopped(stop), span)],
+            topology: false,
+            provisional: Provisional::default(),
+        }
+    };
     let mut errors = Vec::new();
     let dimension_names: Vec<&str> = dimensions.iter().map(|d| d.name.name.as_str()).collect();
     let dimension_spans: Vec<Span> = dimensions.iter().map(|d| d.name.span).collect();
@@ -1331,17 +1467,22 @@ pub(super) fn assemble(
     let mut scales = Vec::with_capacity(units.len());
     let mut offsets = Vec::with_capacity(units.len());
     for form in units {
-        let mut kept = |value: Result<Rational, AssemblyError>| match value {
+        let mut kept = |value: Result<StorageBox<Rational>, AssemblyError>| match value {
             Ok(value) => Some(value),
             Err(refusal) => {
                 errors.push(refusal);
                 None
             }
         };
-        scales.push(kept(reduce(&form.scale, limits)));
+        scales.push(kept(reduce(&form.scale, limits, exact)));
         offsets.push(match &form.offset {
-            Some(offset) => kept(reduce(offset, limits)),
-            None => Some(Rational::from_integer(Integer::zero())),
+            Some(offset) => kept(reduce(offset, limits, exact)),
+            None => Some(
+                exact
+                    .of_integer(&Integer::zero())
+                    .and_then(|zero| exact.retain(zero))
+                    .map_err(stopped)?,
+            ),
         });
     }
     let fixed = provisional(
@@ -1356,7 +1497,9 @@ pub(super) fn assemble(
         owners,
         imported,
         package_name,
-    );
+        exact,
+    )
+    .map_err(stopped)?;
     if !errors.is_empty() {
         return Err(Refused {
             errors,
@@ -1364,13 +1507,14 @@ pub(super) fn assemble(
             provisional: fixed,
         });
     }
-    let scales: Vec<Rational> = scales.into_iter().flatten().collect();
-    let offsets: Vec<Rational> = offsets.into_iter().flatten().collect();
+    let scales: Vec<StorageBox<Rational>> = scales.into_iter().flatten().collect();
+    let offsets: Vec<StorageBox<Rational>> = offsets.into_iter().flatten().collect();
     let unit_dimension: Vec<DimensionRef> = unit_dimension;
 
     // Unit-graph topology (FR-091-AC-35): FR-142's turn list, the first
     // defect of the first node that has one, and no other.
-    let maps = normalized(dimensions, &dimension_index, imported, &dimension_edges);
+    let maps = normalized(dimensions, &dimension_index, imported, &dimension_edges, exact)
+        .map_err(stopped)?;
     let document = |kind: QuantityKind, name: &str| {
         owners
             .get(&quantity_origin(kind, name))
@@ -1413,6 +1557,7 @@ pub(super) fn assemble(
         offsets: &offsets,
         imported,
         maps: &maps,
+        exact,
     };
     if let Some(defect) = walk.first_defect() {
         return Err(Refused {
@@ -1454,7 +1599,7 @@ pub(super) fn assemble(
                         BaseRef::Imported(key) => Some(key.clone()),
                     };
                     if let Some(key) = key {
-                        terms.push((key, exponent.clone()));
+                        terms.push((key, exact.copy(exponent).map_err(stopped)?));
                     }
                 }
                 terms.sort();
@@ -1463,15 +1608,15 @@ pub(super) fn assemble(
                 .get(&form.name.name)
                 .unwrap_or(owner)
                 .node_owner(package_name);
+            let (bounds, storage) = (exact.bounds(), exact.storage());
+            let declaration = vec![form.name.name.clone()];
             let preimage = if derived {
-                DimensionPreimage::new_derived(node_owner, vec![form.name.name.clone()], terms)
+                DimensionPreimage::new_derived(node_owner, declaration, terms, bounds, storage)
             } else {
-                DimensionPreimage::new(node_owner, vec![form.name.name.clone()], terms)
+                DimensionPreimage::new(node_owner, declaration, terms, bounds, storage)
             }
-            .map_err(|refusal| fault(refusal.into()))?;
-            let key = preimage
-                .key()
-                .map_err(|refusal| fault(super::nominal_key_refusal(refusal)))?;
+            .map_err(fault)?;
+            let key = preimage.key(bounds, storage).map_err(stopped)?;
             dimension_keys[index] = Some(key.clone());
             dimension_nodes.push((preimage, key));
         }
@@ -1521,14 +1666,22 @@ pub(super) fn assemble(
                 vec![units[index].name.name.clone()],
                 dimension.clone(),
                 target,
-                &scales[index],
-                &offsets[index],
+                (&scales[index], &offsets[index]),
+                exact.bounds(),
+                exact.storage(),
             )
-            .map_err(|refusal| fault(refusal.into()))?;
+            .map_err(fault)?;
             let key = preimage
-                .key()
-                .map_err(|refusal| fault(super::nominal_key_refusal(refusal)))?;
+                .key(exact.bounds(), exact.storage())
+                .map_err(stopped)?;
             unit_keys[index] = Some(key.clone());
+            // `to_scale × value + to_offset` after this unit's own edge.
+            let compose = |to_scale: &Rational, to_offset: &Rational| {
+                let scale = exact.rational_mul(to_scale, &scales[index])?;
+                let offset =
+                    exact.rational_add(&exact.rational_mul(to_scale, &offsets[index])?, to_offset)?;
+                Ok::<_, Stop>((exact.retain(scale)?, exact.retain(offset)?))
+            };
             // `root = s_t × (s × v + o) + o_t` along the target's edge.
             composed[index] = Some(match unit_edges[index].first() {
                 Some(target) => {
@@ -1540,20 +1693,25 @@ pub(super) fn assemble(
                             .into(),
                         )
                     })?;
+                    let (scale, offset) = compose(&to.scale, &to.offset).map_err(stopped)?;
                     ComposedUnit {
                         named: named.clone(),
                         dimension: dimension.clone(),
-                        scale: to.scale.mul(&scales[index]),
-                        offset: to.scale.mul(&offsets[index]).add(&to.offset),
+                        scale,
+                        offset,
                     }
                 }
                 None => match &package_targets[index] {
-                    Some(to) => ComposedUnit {
-                        named: named.clone(),
-                        dimension: dimension.clone(),
-                        scale: to.root_scale.mul(&scales[index]),
-                        offset: to.root_scale.mul(&offsets[index]).add(&to.root_offset),
-                    },
+                    Some(to) => {
+                        let (scale, offset) =
+                            compose(&to.root_scale, &to.root_offset).map_err(stopped)?;
+                        ComposedUnit {
+                            named: named.clone(),
+                            dimension: dimension.clone(),
+                            scale,
+                            offset,
+                        }
+                    }
                     None => ComposedUnit {
                         named: named.clone(),
                         dimension: dimension.clone(),
@@ -1586,16 +1744,31 @@ pub(super) fn assemble(
         .collect();
     for key in named_dimensions {
         if let Some(preimage) = imported.dimensions_by_key.get(&key) {
-            dimension_nodes.push((preimage.clone(), key));
+            let preimage = preimage
+                .checked_copy(exact.bounds(), exact.storage())
+                .map_err(stopped)?;
+            dimension_nodes.push((preimage, key));
         }
     }
-    unit_nodes.extend(imported.unit_nodes.iter().cloned());
+    for (preimage, key) in &imported.unit_nodes {
+        let preimage = preimage
+            .checked_copy(exact.bounds(), exact.storage())
+            .map_err(stopped)?;
+        unit_nodes.push((preimage, key.clone()));
+    }
     let owners = OwnerSelection::new(
         node_owners
             .into_iter()
             .chain(imported.owners.iter().cloned()),
     );
-    let graph = admit_unit_graph(dimension_nodes, unit_nodes, &owners).map_err(fault)?;
+    let graph = admit_unit_graph(
+        dimension_nodes,
+        unit_nodes,
+        &owners,
+        exact.bounds(),
+        exact.storage(),
+    )
+    .map_err(fault)?;
     let mut spans = BTreeMap::new();
     for (key, span) in dimension_keys.iter().zip(&dimension_spans) {
         if let Some(key) = key {
