@@ -176,14 +176,18 @@ impl BarePackage<'_> {
     /// # Errors
     /// An internal fault if admitted owner or declaration metadata no longer
     /// agrees with the package's checked structural node correspondence.
-    pub fn clock_declarations(&self) -> Result<ClockDeclarations, BareSelectionFailure> {
+    pub fn clock_declarations(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<ClockDeclarations, BareSelectionFailure> {
         let graph = crate::read::wire_graph(self.package())
             .map_err(|_| fault("admitted-clock-graph-has-structural-keys"))?;
         let mut nodes = BTreeMap::new();
         for node in &self.package().resolved_graph().nodes {
-            let key = graph
-                .key(&node.node_id)
-                .map_err(|_| fault("admitted-clock-node-has-structural-key"))?;
+            let key = graph.key(&node.node_id, bounds, storage).map_err(
+                crate::BareSelectionFailure::wire("admitted-clock-node-has-structural-key"),
+            )?;
             nodes.insert(node.node_id.clone(), key);
         }
         let mut source = Vec::new();

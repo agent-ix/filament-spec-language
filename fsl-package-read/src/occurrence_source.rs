@@ -85,6 +85,9 @@ pub enum OccurrenceSourceRefusal {
     /// The admitted consuming-use reader refused the exact root or visit.
     #[error(transparent)]
     Use(#[from] filament_contract_model::CheckedUseLocationReadError),
+    /// The caller's bounds, cancellation or storage stopped the read.
+    #[error("occurrence source read stopped: {0:?}")]
+    Stopped(filament_exact::Stop),
 }
 
 /// The complete selection of one consuming-use source row.
