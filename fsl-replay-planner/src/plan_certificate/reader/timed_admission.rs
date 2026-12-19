@@ -1,49 +1,50 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Check the selected timed plan forms under the existing model allowance.
+//! Check the selected timed plan forms under the checker's visit bound.
 
 use filament_checked::model::temporal::{
     BinaryTemporal, CheckedInterval, CheckedTemporalClause, FormulaNode, TimeSourceKind,
     UnaryTemporal,
 };
-use filament_exact::{Charge, ChargePoint, Meter};
+use fsl_foundation::exec::Exec;
 use fsl_eval::automaton::{
     grow_policy_storage, Atom, AutomatonError, PolicyStateError, TimedClaim,
 };
 
+use super::admit_visit;
 use crate::plan_certificate::RuleStop;
 
+/// Admit one selected timed clause: its dense negation program, or for a
+/// sampled clock only its shape. Each formula node counts one checker visit
+/// against `check_work`.
 pub(super) fn admit_timed_policy(
     clause: &CheckedTemporalClause,
     clock: &TimeSourceKind,
-    meter: &mut Meter,
+    exec: &Exec<'_>,
+    check_work: u64,
 ) -> Result<Option<TimedClaim>, RuleStop> {
     match clock {
         TimeSourceKind::Dense => Ok(Some(
-            TimedClaim::prepare_plan_negation(clause, meter).map_err(PolicyStateError::from)?,
+            TimedClaim::prepare_plan_negation(clause, exec).map_err(PolicyStateError::from)?,
         )),
         TimeSourceKind::Tick { .. } => {
-            sampled_shape(clause, meter)?;
+            sampled_shape(clause, exec, check_work)?;
             Ok(None)
         }
     }
 }
 
-fn sampled_shape(clause: &CheckedTemporalClause, meter: &mut Meter) -> Result<(), RuleStop> {
+fn sampled_shape(
+    clause: &CheckedTemporalClause,
+    exec: &Exec<'_>,
+    check_work: u64,
+) -> Result<(), RuleStop> {
     let nodes = clause.formula().nodes();
     let mut only_past = Vec::new();
-    grow_policy_storage(&mut only_past, nodes.len(), meter)?;
-    meter
-        .charge(
-            Charge::new(ChargePoint::ModelCandidate)
-                .work(filament_exact::Integer::from(nodes.len())),
-        )
-        .map_err(PolicyStateError::Accounting)?;
+    grow_policy_storage(&mut only_past, nodes.len(), exec)?;
     only_past.resize(nodes.len(), false);
     let mut atoms = 0;
     for (index, node) in nodes.iter().enumerate().rev() {
-        meter
-            .charge(Charge::new(ChargePoint::TemporalVisit))
-            .map_err(PolicyStateError::Accounting)?;
+        admit_visit(exec, check_work)?;
         let (future, past, interval) = match node {
             FormulaNode::Holds => {
                 Atom::new(atoms)?;

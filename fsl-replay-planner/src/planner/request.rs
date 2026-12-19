@@ -488,14 +488,14 @@ pub fn charge_original_json(
     cancel: &filament_exact::Cancel,
 ) -> Result<(), RequestRefusal> {
     use filament_contract_model::{NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource};
-    struct Meter<'a> {
+    struct BudgetedWriter<'a> {
         budget: &'a mut NativeJoinBudget,
         failure: Option<RequestRefusal>,
         bytes: u64,
         limit: Option<u64>,
         cancel: &'a filament_exact::Cancel,
     }
-    impl std::io::Write for Meter<'_> {
+    impl std::io::Write for BudgetedWriter<'_> {
         fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
             if self.cancel.poll() {
                 self.failure = Some(RequestRefusal::Cancelled(
@@ -547,7 +547,7 @@ pub fn charge_original_json(
             Ok(())
         }
     }
-    let mut meter = Meter {
+    let mut meter = BudgetedWriter {
         budget,
         failure: None,
         bytes: 0,

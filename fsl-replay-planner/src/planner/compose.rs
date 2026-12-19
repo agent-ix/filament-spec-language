@@ -162,13 +162,13 @@ enum Exhausted {
 
 /// FSpec FR-492 `limits.max_work`: slot reads, pool comparisons, SCC groups,
 /// local rounds and checked fixed-point results.
-struct Meter<'a> {
+struct SettlementWork<'a> {
     context: Option<&'a super::accounting::AccountingContext>,
     spent: u64,
     max: u64,
 }
 
-impl Meter<'_> {
+impl SettlementWork<'_> {
     #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     fn exhausted_n(&mut self, units: u64) -> Result<bool, SettleRefusal> {
         match self.charge_n(units) {
@@ -403,7 +403,7 @@ pub(super) fn settle_composition(
     // mismatch settles `refuted` with every slot only when the work limit
     // suffices, and `incomplete` with the slots read so far otherwise.
     let max_work = request.effective_max_work(budget);
-    let mut meter = Meter {
+    let mut meter = SettlementWork {
         context: request.context.as_ref(),
         spent: 0,
         max: max_work,
@@ -528,7 +528,7 @@ fn settle_fixed_point(
         supplies,
     };
     let max_work = request.effective_max_work(budget);
-    let mut meter = Meter {
+    let mut meter = SettlementWork {
         context: request.context.as_ref(),
         spent: 0,
         max: max_work,
@@ -972,7 +972,7 @@ impl Composition<'_> {
         &self,
         index: usize,
         derived: &DerivedSlot,
-        meter: &mut Meter,
+        meter: &mut SettlementWork,
     ) -> Result<Settled, Exhausted> {
         // One work unit per slot read.
         meter.charge()?;
@@ -1157,7 +1157,7 @@ impl Composition<'_> {
         &self,
         index: usize,
         derived: &DerivedSlot,
-        meter: &mut Meter,
+        meter: &mut SettlementWork,
     ) -> Result<Settled, Exhausted> {
         if let Some(peer) =
             ag1::peer_slot(self.declaration, index).filter(|_| !self.declaration.cyclic)

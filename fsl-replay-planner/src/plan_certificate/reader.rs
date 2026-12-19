@@ -7,12 +7,14 @@
 //! and objective were typed over the plan value (`fsl_semantics`'s
 //! `CheckedPlan`); here the plan the search is judging is written as that
 //! value (`length`, `final`, `initial`, `steps`) and the checked bodies are
-//! evaluated over it under one evaluation meter. An evaluation that is
+//! evaluated over it under one execution context. An evaluation that is
 //! undefined does not reach the goal and ranks no plan (FSpec FR-800, FR-802);
-//! one the meter denies stops the search `incomplete` (FSpec FR-801).
+//! one a bound or the deadline stops ends the search `stopped` (FSpec FR-801).
 
 mod dense_words;
 mod timed_admission;
+#[cfg(test)]
+mod visit_tests;
 
 use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use filament_checked::model::timed::CheckedTimeSourceRef;
@@ -30,11 +32,11 @@ use filament_checked::node::{Arithmetic, NodeKind};
 use filament_checked::CheckedBody;
 use filament_exact::{
     from_admitted, from_admitted_slots, CollectionKind, CollectionType, EnumMember, FieldValue,
-    Integer, Outcome, Rational, ScalarLimits, UnionValue, Value, ValueType,
+    Integer, Outcome, Rational, SemanticStop, Stop, UnionValue, Value, ValueType,
 };
+use fsl_foundation::exec::Exec;
 use filament_semantic_value::declaration::CompositeShape;
 use filament_semantic_value::model_transition::ModelTransition;
-use filament_semantic_value::stop::Stop as ValueStop;
 use fsl_eval::automaton::{PolicyContext, PolicyState, PolicyStateError, StepPolicy};
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::model_subject::{AtomStop, ModelLetters};
@@ -59,6 +61,25 @@ use super::types::{
 
 use fsl_replay_base::plan_certificate::reader::vocabulary;
 pub use vocabulary::PlanReaderError;
+
+/// The setting a checker visit stop names: the plan certificate checker's own
+/// count of discrete visits (rule R4).
+const CHECK_WORK_SETTING: &str = fsl_foundation::Setting::PlanSearchMaxCheckWork.name();
+
+/// Admit one discrete checker visit (a model candidate or a temporal
+/// position): observe cancellation and the deadline, then count the visit
+/// against `check_work`.
+///
+/// # Errors
+///
+/// The `cancelled`, `deadline` or `search-limit` record of the stop.
+pub(crate) fn admit_visit(
+    exec: &Exec<'_>,
+    check_work: u64,
+) -> Result<(), Box<fsl_foundation::stop_record::StopRecord>> {
+    exec.poll()?;
+    exec.visit(CHECK_WORK_SETTING, check_work)
+}
 
 /// One step argument in its canonical value order (FSpec FR-804).
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -106,7 +127,10 @@ pub struct CheckedPlanReader<
     random_parameters: Cow<'a, [Vec<usize>]>,
     /// The model over which these original terms are evaluated.
     system: &'a ModelSystem<'a>,
-    limits: ScalarLimits,
+    /// The route's execution context: bounds, storage and cancellation.
+    exec: &'a Exec<'a>,
+    /// The `plan_search.max_check_work` bound on this checker's visits.
+    check_work: u64,
     /// The index in the plan value's operation list of each operation text a
     /// transition carries.
     operations: BTreeMap<String, usize>,
@@ -145,8 +169,6 @@ pub struct CheckedPlanReader<
 }
 
 struct PreparedTimedPolicies {
-    epoch: u64,
-    limits: ScalarLimits,
     programs: Vec<Option<fsl_eval::automaton::TimedClaim>>,
 }
 
@@ -181,7 +203,9 @@ impl<'a> CheckedPlanReader<'a> {
         }
     }
 
-    /// The rules of `synthesis` over `system`, evaluating under `limits`.
+    /// The rules of `synthesis` over `system`, evaluating under `exec`. The
+    /// checker counts its discrete visits (model candidates and temporal
+    /// positions) against `check_work`, the `plan_search.max_check_work` bound.
     ///
     /// # Errors
     /// [`PlanReaderError`] when the declaration is not a plan synthesis,
@@ -208,35 +232,8 @@ impl<'a> CheckedPlanReader<'a> {
         synthesis: &'a CheckedSynthesis,
         system: &'a ModelSystem<'a>,
         policies: Vec<&'a CheckedTemporalClauseNode>,
-        limits: ScalarLimits,
-    ) -> Result<Self, PlanReaderError> {
-        Self::from_source(package, synthesis, system, policies, limits, true)
-    }
-
-    /// Open the checked plan reader on the caller's active policy selection ledger.
-    ///
-    /// # Errors
-    /// The original plan reader admission failure.
-    #[implements("FR-1011-AC-2", "FR-1012-AC-15")]
-    pub fn with_shared_meter(
-        package: &'a CheckedPackage,
-        synthesis: &'a CheckedSynthesis,
-        system: &'a ModelSystem<'a>,
-        policies: Vec<&'a CheckedTemporalClauseNode>,
-        limits: ScalarLimits,
-    ) -> Result<Self, PlanReaderError> {
-        Self::from_source(package, synthesis, system, policies, limits, false)
-    }
-
-    #[implements("FR-1011-AC-2", "FR-1012-AC-15")]
-    #[ix_trace_rs::string_edge]
-    fn from_source(
-        package: &'a CheckedPackage,
-        synthesis: &'a CheckedSynthesis,
-        system: &'a ModelSystem<'a>,
-        policies: Vec<&'a CheckedTemporalClauseNode>,
-        limits: ScalarLimits,
-        start_new_session: bool,
+        exec: &'a Exec<'a>,
+        check_work: u64,
     ) -> Result<Self, PlanReaderError> {
         let plan = synthesis
             .plan()
@@ -259,9 +256,6 @@ impl<'a> CheckedPlanReader<'a> {
                     .to_owned(),
                 location: synthesis.satisfies().root().location().clone(),
             });
-        }
-        if start_new_session {
-            system.share_evaluation_meter(limits);
         }
         let shape = plan.shape();
         let mut operations = BTreeMap::new();
@@ -472,7 +466,8 @@ impl<'a> CheckedPlanReader<'a> {
             synthesis: (synthesis.satisfies(), synthesis.objective()),
             plan: Cow::Borrowed(plan),
             system,
-            limits,
+            exec,
+            check_work,
             operations,
             native_operations,
             native_timed_guards,
@@ -513,6 +508,8 @@ impl<'a> CheckedPlanReader<'a, &'a fsl_package::BareSynthesis> {
         system: &'a ModelSystem<'a>,
         policies: Vec<ClauseSource<'a>>,
         time_source: Option<&'a CheckedTimeSourceRef>,
+        exec: &'a Exec<'a>,
+        check_work: u64,
     ) -> Result<Self, PlanReaderError> {
         if !synthesis.belongs_to(input.package()) {
             return Err(PlanReaderError::NotAPlan(declaration.to_owned()));
@@ -646,7 +643,8 @@ impl<'a> CheckedPlanReader<'a, &'a fsl_package::BareSynthesis> {
             has_probability,
             random_parameters: Cow::Owned(random_parameters),
             system,
-            limits: system.meter_limits(),
+            exec,
+            check_work,
             kind,
             merges,
             objective_is_elapsed,
@@ -717,7 +715,7 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
     /// Read the timing comparisons of the plan's admitted Boolean goal.
     ///
     /// # Errors
-    /// The originating meter stop or the first unsupported time expression.
+    /// The originating bound stop or the first unsupported time expression.
     #[implements("FR-1012-AC-19")]
     pub fn timed_goal_bounds(&self) -> Result<Vec<(bool, Rational)>, RuleStop> {
         if !self.goal_reads_time {
@@ -754,7 +752,7 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
         for state in initial {
             if self.same_state(state.discrete(), first)? {
                 fsl_eval::automaton::grow_policy_storage(
-                    &mut frontier, 1, &mut self.system.evaluation_meter(),
+                    &mut frontier, 1, self.exec,
                 ).map_err(|stop| self.policy_stop(stop))?;
                 frontier.push(state);
             }
@@ -780,7 +778,7 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
             self.system,
             left,
             right,
-            &mut self.system.evaluation_meter(),
+            self.exec,
         )
         .map_err(|error| self.policy_stop(error))
     }
@@ -1212,25 +1210,10 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
         object.fields.get(&field.key).cloned()
     }
 
-    fn evaluation_stop(&self, counter: &'static str, value: u64) -> RuleStop {
-        match self.system.plan_cancel_cause() {
-            Some(cause) => RuleStop::Cancelled(cause),
-            None => RuleStop::Accounting { counter, value },
-        }
-    }
-
-    /// Literal and implicit objective values can return without a charge.
-    /// Observe the shared meter's cancellation without consuming its budget.
+    /// Literal and implicit objective values can return without a visit, so
+    /// observe cancellation and the deadline here.
     fn poll_cancellation(&self) -> Result<(), RuleStop> {
-        match self
-            .system
-            .evaluation_meter()
-            .cancel()
-            .and_then(filament_exact::Cancel::cause)
-        {
-            Some(cause) => Err(RuleStop::Cancelled(cause)),
-            None => Ok(()),
-        }
+        self.exec.poll().map_err(RuleStop::from)
     }
 
     #[implements("FSpec-FR-802-AC-7", "FR-1011-AC-2")]
@@ -1254,24 +1237,26 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
             &self.context,
             node,
             frame,
-            &mut self.system.evaluation_meter(),
+            self.exec,
         );
         match evaluation {
             Ok(evaluation) => match evaluation.outcome {
                 filament_eval::FamilyOutcome::Evaluated(Outcome::Completed(value)) => {
                     Ok(Evaluated::Value(value))
                 }
-                filament_eval::FamilyOutcome::Evaluated(Outcome::Incomplete(incomplete)) => {
-                    Err(self.evaluation_stop(incomplete.limit_kind.as_str(), incomplete.limit))
-                }
-                filament_eval::FamilyOutcome::Evaluated(Outcome::Undefined(_)) => {
-                    Ok(Evaluated::Undefined)
-                }
-                filament_eval::FamilyOutcome::Evaluated(Outcome::Refused(_)) => {
+                filament_eval::FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(
+                    SemanticStop::Undefined(_),
+                ))) => Ok(Evaluated::Undefined),
+                filament_eval::FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(
+                    SemanticStop::Refused(_),
+                ))) => {
                     self.fault.get_or_insert_with(|| {
                         "a checked plan expression refused evaluation".to_owned()
                     });
                     Err(RuleStop::Cancelled(filament_exact::CancelCause::Requested))
+                }
+                filament_eval::FamilyOutcome::Evaluated(Outcome::Stopped(stop)) => {
+                    Err(RuleStop::from_stop(self.exec, stop))
                 }
                 filament_eval::FamilyOutcome::FamilyEvaluated(
                     filament_eval::FamilyResult::Undefined(_),
@@ -1303,7 +1288,7 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
                 ),
             ),
             PolicyStateError::IdentityLimit { value } => RuleStop::IdentityLimit { value },
-            PolicyStateError::Cancelled(cause) => RuleStop::Cancelled(cause),
+            PolicyStateError::Stopped(record) => record.into(),
             PolicyStateError::NativeKey(fsl_eval::simulation::model::ModelKeyError::Cancelled(
                 cause,
             )) => RuleStop::Cancelled(cause),
@@ -1326,31 +1311,17 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
         }
     }
 
+    /// Count one discrete visit of this checker against `plan_search.max_check_work`,
+    /// observing cancellation and the deadline first.
     #[implements("FR-1011-AC-2", "FR-1012-AC-19")]
-    fn policy_charge(&self, charge: filament_exact::Charge) -> Result<(), RuleStop> {
-        let mut meter = self.system.evaluation_meter();
-        if let Some(cause) = meter.cancel().and_then(filament_exact::Cancel::cause) {
-            return Err(RuleStop::Cancelled(cause));
-        }
-        meter.charge(charge).map_err(|incomplete| {
-            match meter.cancel().and_then(filament_exact::Cancel::cause) {
-                Some(cause) => RuleStop::Cancelled(cause),
-                None => self.policy_stop(PolicyStateError::Accounting(incomplete)),
-            }
-        })?;
-        if let Some(cause) = meter.cancel().and_then(filament_exact::Cancel::cause) {
-            return Err(RuleStop::Cancelled(cause));
-        }
-        Ok(())
+    fn policy_visit(&self) -> Result<(), RuleStop> {
+        admit_visit(self.exec, self.check_work).map_err(RuleStop::from)
     }
 
     #[implements("FR-1011-AC-2", "FR-1012-AC-19")]
     fn policy_capacity<V>(&mut self, values: &mut Vec<V>, extra: usize) -> Result<(), RuleStop> {
-        let grown = {
-            let mut meter = self.system.evaluation_meter();
-            fsl_eval::automaton::grow_policy_storage(values, extra, &mut meter)
-        };
-        grown.map_err(|error| self.policy_stop(error))
+        fsl_eval::automaton::grow_policy_storage(values, extra, self.exec)
+            .map_err(|error| self.policy_stop(error))
     }
 
     fn compiled_policy(&mut self, index: usize) -> Result<StepPolicy, RuleStop> {
@@ -1377,16 +1348,13 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
         index: usize,
         node: ClauseSource<'a>,
     ) -> Result<PreparedClauseLetters<'a, 'a>, RuleStop> {
-        self.policy_charge(
-            filament_exact::Charge::new(filament_exact::ChargePoint::ModelCandidate)
-                .work(Integer::from(1_i64)),
-        )?;
+        self.policy_visit()?;
         if let Some(letters) = self.policy_letters.get_mut(index).and_then(Option::take) {
             return Ok(letters);
         }
         let prepared = match self
             .system
-            .prepare_plan_clause_letters(node, &mut self.system.evaluation_meter())
+            .prepare_plan_clause_letters(node, self.exec)
         {
             Ok(letters) => letters,
             Err(fsl_eval::simulation::model::LettersPreparationError::Policy(error)) => {
@@ -1399,10 +1367,7 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
         while self.policy_letters.len() <= index {
             let mut cache = std::mem::take(&mut self.policy_letters);
             let admitted = self.policy_capacity(&mut cache, 1).and_then(|()| {
-                self.policy_charge(
-                    filament_exact::Charge::new(filament_exact::ChargePoint::ModelCandidate)
-                        .work(Integer::from(1_i64)),
-                )
+                self.policy_visit()
             });
             if admitted.is_ok() {
                 cache.push(None);
@@ -1467,12 +1432,12 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
                     policy.admit_source_monitor(
                         instances.len(),
                         bytes,
-                        &mut self.system.evaluation_meter(),
+                        self.exec,
                     )
                 } else {
                     match contexts.as_deref() {
                         Some(contexts) => {
-                            policy.admit(contexts, bytes, &mut self.system.evaluation_meter())
+                            policy.admit(contexts, bytes, self.exec)
                         }
                         None => {
                             return Err(RuleStop::Cancelled(filament_exact::CancelCause::Requested))
@@ -1506,7 +1471,7 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
                             policy.atom(),
                             instance,
                             state,
-                            &mut self.system.evaluation_meter(),
+                            self.exec,
                         );
                         if let Some(original) = letters.take_use_failure() {
                             return Err(RuleStop::NativeUse(
@@ -1522,11 +1487,7 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
                             Ok(AtomReading::True) => true,
                             Ok(AtomReading::False) => false,
                             Ok(AtomReading::Undefined(_)) => return Ok(MonitorStep::Reject),
-                            Err(AtomStop::Incomplete(incomplete)) => {
-                                return Err(
-                                    self.policy_stop(PolicyStateError::Accounting(incomplete))
-                                )
-                            }
+                            Err(AtomStop::Stopped(record)) => return Err(record.into()),
                             Err(AtomStop::Encoding(original)) => {
                                 return Err(RuleStop::Temporal(
                                     fsl_eval::temporal::TemporalRefusal::Encoding(original),
@@ -1556,14 +1517,14 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
                             return Ok(MonitorStep::Reject);
                         };
                         if !policy
-                            .terminal(old, holds, &mut self.system.evaluation_meter())
+                            .terminal(old, holds, self.exec)
                             .map_err(|error| self.policy_stop(error))?
                         {
                             return Ok(MonitorStep::Reject);
                         }
                     } else {
                         let next = policy
-                            .advance(old, holds, &mut self.system.evaluation_meter())
+                            .advance(old, holds, self.exec)
                             .map_err(|error| self.policy_stop(error))?;
                         if policy.rejects(next) {
                             return Ok(MonitorStep::Reject);
@@ -1578,12 +1539,12 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
                     policy.encode_source_monitor(
                         instances.len(),
                         &after,
-                        &mut self.system.evaluation_meter(),
+                        self.exec,
                     )
                 } else {
                     match contexts.as_deref() {
                         Some(contexts) => {
-                            policy.encode(contexts, &after, &mut self.system.evaluation_meter())
+                            policy.encode(contexts, &after, self.exec)
                         }
                         None => {
                             return Err(RuleStop::Cancelled(filament_exact::CancelCause::Requested))
@@ -1619,7 +1580,7 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
         let result = fsl_eval::automaton::copy_policy_trace(
             self.system,
             prefix,
-            &mut self.system.evaluation_meter(),
+            self.exec,
         );
         result.map_err(|error| self.policy_stop(error))
     }
@@ -1632,9 +1593,7 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
         match refusal {
             fsl_eval::temporal::TemporalRefusal::Fault(fault) => RuleStop::Fault(fault),
             fsl_eval::temporal::TemporalRefusal::NativeConstruction(outcome) => match *outcome {
-                fsl_eval::simulation::model::ClauseOutcome::Incomplete(incomplete) => {
-                    self.policy_stop(PolicyStateError::Accounting(incomplete))
-                }
+                fsl_eval::simulation::model::ClauseOutcome::Stopped(record) => record.into(),
                 fsl_eval::simulation::model::ClauseOutcome::FamilyIncomplete(cause) => {
                     RuleStop::FamilyIncomplete(cause)
                 }
@@ -1694,16 +1653,16 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
                 let timed = self.timed.as_ref().ok_or(PolicyStateError::Invalid)?;
                 let period = if closed {
                     let period = timed.tick_period().ok_or(PolicyStateError::Invalid)?;
-                    Some(fsl_eval::automaton::copy_policy_delay(self.system, period, &mut self.system.evaluation_meter())
+                    Some(fsl_eval::automaton::copy_policy_delay(self.system, period, self.exec)
                         .map_err(|error| self.policy_stop(error))?)
                 } else {
                     None
                 };
-                let trace = fsl_eval::automaton::policy_tick_trace(self.system, stamps, period, &mut self.system.evaluation_meter())
+                let trace = fsl_eval::automaton::policy_tick_trace(self.system, stamps, period, self.exec)
                     .map_err(|error| self.policy_stop(error))??;
-                fsl_eval::simulation::model::read_prepared_tick_plan_clause::<RuleStop>(&prepared, instances, states, &trace, &mut self.system.evaluation_meter())
+                fsl_eval::simulation::model::read_prepared_tick_plan_clause::<RuleStop>(&prepared, instances, states, &trace, self.exec)
             } else {
-                read_prepared_plan_clause::<RuleStop>(&prepared, instances, states, closed, &mut self.system.evaluation_meter())
+                read_prepared_plan_clause::<RuleStop>(&prepared, instances, states, closed, self.exec)
             };
             if let Some(slot) = self.policy_letters.get_mut(policy) {
                 *slot = Some(prepared);
@@ -1715,9 +1674,7 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
                 TemporalOutcome::Undefined(_)
                 | TemporalOutcome::InsufficientData(_)
                 | TemporalOutcome::Pending => Ok(!closed),
-                TemporalOutcome::Incomplete(incomplete) => {
-                    Err(self.policy_stop(PolicyStateError::Accounting(incomplete)))
-                }
+                TemporalOutcome::Stopped(record) => Err(record.into()),
                 TemporalOutcome::FamilyIncomplete(cause) => Err(RuleStop::FamilyIncomplete(cause)),
                 TemporalOutcome::FamilyIncompleteShared(cause) => {
                     Err(RuleStop::SharedFamilyIncomplete(cause))
@@ -1742,14 +1699,14 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
         elapsed: &Rational,
     ) -> Result<MonitorStep, RuleStop> {
         if self.reads_policy_time(policy) {
-            fsl_eval::automaton::append_policy_stamp(self.system, &mut stamps, elapsed, &mut self.system.evaluation_meter())
+            fsl_eval::automaton::append_policy_stamp(self.system, &mut stamps, elapsed, self.exec)
                 .map_err(|error| self.policy_stop(error))?;
         }
         let appended = fsl_eval::automaton::append_policy_state(
             self.system,
             &mut prefix,
             state,
-            &mut self.system.evaluation_meter(),
+            self.exec,
         );
         appended.map_err(|error| self.policy_stop(error))?;
         if !self.history_reading(policy, &prefix, &stamps, false)? {
@@ -1762,7 +1719,7 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
             stamps,
             &mut self.traces,
             &mut self.trace_ids,
-            &mut self.system.evaluation_meter(),
+            self.exec,
         );
         retained
             .map(MonitorStep::Continue)
@@ -1778,7 +1735,7 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
         if !self.reads_policy_time(policy) {
             return Ok(Vec::new());
         }
-        fsl_eval::automaton::copy_policy_stamps(self.system, policy, monitor, &self.trace_ids, &mut self.system.evaluation_meter())
+        fsl_eval::automaton::copy_policy_stamps(self.system, policy, monitor, &self.trace_ids, self.exec)
             .map_err(|error| self.policy_stop(error))
     }
 
@@ -2011,14 +1968,14 @@ impl<'a, T: PlanTerms<'a>> PlanRules for CheckedPlanReader<'a, T> {
     ) -> Result<Rational, RuleStop> {
         self.poll_cancellation()?;
         let elapsed = fsl_eval::automaton::copy_policy_delay(
-            self.system, endpoint, &mut self.system.evaluation_meter(),
+            self.system, endpoint, self.exec,
         ).map_err(|stop| self.policy_stop(stop))?;
         if let Some((original, input)) = self.synthesis.objective_node().zip(
             self.build_plan(plan, 0, Some(elapsed)),
         ) {
             if let Evaluated::Value(Value::Quantity(value)) = self.evaluate_node(original, input)? {
                 return fsl_eval::automaton::copy_policy_delay(
-                    self.system, value.magnitude(), &mut self.system.evaluation_meter(),
+                    self.system, value.magnitude(), self.exec,
                 ).map_err(|stop| self.policy_stop(stop));
             }
         }
@@ -2052,7 +2009,7 @@ impl<'a, T: PlanTerms<'a>> PlanRules for CheckedPlanReader<'a, T> {
             let copied = fsl_eval::automaton::copy_policy_delay(
                 self.system,
                 step.delay(),
-                &mut self.system.evaluation_meter(),
+                self.exec,
             );
             Some(copied.map_err(|error| self.policy_stop(error))?)
         } else {
@@ -2111,7 +2068,7 @@ impl<'a, T: PlanTerms<'a>> PlanRules for CheckedPlanReader<'a, T> {
                 let elapsed = fsl_eval::automaton::policy_tick_duration(
                     timed,
                     step.invocation().operation(),
-                    &mut self.system.evaluation_meter(),
+                    self.exec,
                 );
                 let elapsed = elapsed.map_err(|error| self.policy_stop(error))?;
                 Some((Rational::from_integer(Integer::zero()), elapsed, true))
@@ -2167,7 +2124,7 @@ impl<'a, T: PlanTerms<'a>> PlanRules for CheckedPlanReader<'a, T> {
         let exact = fsl_eval::automaton::copy_policy_delay(
             self.system,
             delay,
-            &mut self.system.evaluation_meter(),
+            self.exec,
         )
         .map_err(|error| self.policy_stop(error))?;
         Ok(Some(step.clone().with_delay(exact)))
@@ -2219,7 +2176,7 @@ impl<'a, T: PlanTerms<'a>> PlanRules for CheckedPlanReader<'a, T> {
         if !self.positive_policies || monitors.is_empty() {
             return Ok(monitors.to_vec());
         }
-        StepPolicy::copy_states(monitors, &mut self.system.evaluation_meter())
+        StepPolicy::copy_states(monitors, self.exec)
             .map_err(|error| self.policy_stop(error))
     }
 
@@ -2231,16 +2188,13 @@ impl<'a, T: PlanTerms<'a>> PlanRules for CheckedPlanReader<'a, T> {
         if !self.positive_policies || self.policies.is_empty() {
             return Ok(left.cmp(right));
         }
-        StepPolicy::compare_states(left, right, &mut self.system.evaluation_meter())
+        StepPolicy::compare_states(left, right, self.exec)
             .map_err(|error| self.policy_stop(error))
     }
 
     fn push_policy_index(&mut self, bucket: &mut Vec<usize>, node: usize) -> Result<(), RuleStop> {
         if self.positive_policies && !self.policies.is_empty() {
-            self.policy_charge(
-                filament_exact::Charge::new(filament_exact::ChargePoint::ModelCandidate)
-                    .work(Integer::from(1_i64)),
-            )?;
+            self.policy_visit()?;
             self.policy_capacity(bucket, 1)?;
         }
         bucket.push(node);
@@ -2271,7 +2225,7 @@ impl<'a, T: PlanTerms<'a>> PlanRules for CheckedPlanReader<'a, T> {
             let instances = if matches!(over, ValueType::Reference(_)) {
                 let instances = self
                     .system
-                    .instances_with_meter(over, &mut self.system.evaluation_meter())
+                    .instances_with_meter(over, self.exec)
                     .map_err(|error| self.policy_stop(error))?;
                 has_empty |= instances.is_empty();
                 Some(instances)
@@ -2333,7 +2287,7 @@ impl<'a, T: PlanTerms<'a>> PlanRules for CheckedPlanReader<'a, T> {
         let elapsed = fsl_eval::automaton::policy_tick_duration(
             timed,
             step.invocation().operation(),
-            &mut self.system.evaluation_meter(),
+            self.exec,
         );
         elapsed
             .map(Cow::Owned)
@@ -2469,11 +2423,11 @@ impl<'a, T: PlanTerms<'a>> PlanRules for CheckedPlanReader<'a, T> {
             &value_type,
             fsl_replay_base::plan_certificate::types::vocabulary::retained_value(total).cloned(),
             summand,
-            &mut self.system.evaluation_meter(),
+            self.exec,
         );
         let retained = match added {
             Some(Ok((value, _loss))) => {
-                collections::retain_accumulator(value, &mut self.system.evaluation_meter())
+                collections::retain_accumulator(value, self.exec)
                     .map_err(Halt::from)
             }
             Some(Err(stop)) => Err(stop),
@@ -2493,16 +2447,16 @@ impl<'a, T: PlanTerms<'a>> PlanRules for CheckedPlanReader<'a, T> {
                     ),
                 ))
             }
-            Err(Halt::Stop(ValueStop::Incomplete(incomplete))) => {
-                Err(self.evaluation_stop(incomplete.limit_kind.as_str(), incomplete.limit))
+            Err(Halt::Stop(Stop::Semantic(SemanticStop::Undefined(_))) | Halt::SumSeedOutOfDomain) => {
+                Ok(None)
             }
-            Err(Halt::Stop(ValueStop::Undefined(_)) | Halt::SumSeedOutOfDomain) => Ok(None),
-            Err(Halt::Stop(ValueStop::Refused(_)) | Halt::Fault(_) | Halt::OnlyNotOne { .. }) => {
+            Err(Halt::Stop(Stop::Semantic(_)) | Halt::Fault(_) | Halt::OnlyNotOne { .. }) => {
                 self.fault.get_or_insert_with(|| {
                     "a checked objective addition refused its evaluation contract".to_owned()
                 });
                 Err(RuleStop::Cancelled(filament_exact::CancelCause::Requested))
             }
+            Err(Halt::Stop(stop)) => Err(RuleStop::from_stop(self.exec, stop)),
         }
     }
 
@@ -2514,19 +2468,17 @@ impl<'a, T: PlanTerms<'a>> PlanRules for CheckedPlanReader<'a, T> {
         match filament_exact::evaluate_rational_arithmetic(
             filament_exact::RationalArithmetic::Add(left, right),
             None,
-            &mut self.system.evaluation_meter(),
+            self.exec,
         ) {
             Outcome::Completed(value) => Ok(Some(value)),
-            Outcome::Incomplete(incomplete) => {
-                Err(self.evaluation_stop(incomplete.limit_kind.as_str(), incomplete.limit))
-            }
-            Outcome::Undefined(_) => Ok(None),
-            Outcome::Refused(_) => {
+            Outcome::Stopped(Stop::Semantic(SemanticStop::Undefined(_))) => Ok(None),
+            Outcome::Stopped(Stop::Semantic(_)) => {
                 self.fault.get_or_insert_with(|| {
                     "a checked objective addition refused evaluation".to_owned()
                 });
                 Err(RuleStop::Cancelled(filament_exact::CancelCause::Requested))
             }
+            Outcome::Stopped(stop) => Err(RuleStop::from_stop(self.exec, stop)),
         }
     }
 
@@ -2618,11 +2570,6 @@ impl<'a, T: PlanTerms<'a>> PlanRules for CheckedPlanReader<'a, T> {
     #[implements("FR-1011-AC-2", "FSpec-FR-803-AC-3")]
     fn begin_replay(&mut self) {
         self.policy_letters = Vec::new();
-        let before = ModelSystem::plan_evaluation_epoch(self.system);
-        self.system.begin_plan_replay(self.limits);
-        if ModelSystem::plan_evaluation_epoch(self.system) != before {
-            self.timed_policies = None;
-        }
     }
 }
 

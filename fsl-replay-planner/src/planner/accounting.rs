@@ -94,13 +94,13 @@ impl AccountingContext {
         value: &T,
         form: &'static str,
     ) -> Result<(), RequestRefusal> {
-        struct Meter<'a> {
+        struct BudgetedWriter<'a> {
             context: &'a AccountingContext,
             form: &'static str,
             bytes: u64,
             failure: Option<RequestRefusal>,
         }
-        impl std::io::Write for Meter<'_> {
+        impl std::io::Write for BudgetedWriter<'_> {
             #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
             fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
                 let result = (|| {
@@ -121,7 +121,7 @@ impl AccountingContext {
                 Ok(())
             }
         }
-        let mut meter = Meter {
+        let mut meter = BudgetedWriter {
             context: self,
             form,
             bytes: 0,

@@ -2,12 +2,12 @@
 //! Producer timed-negation letters on the original model history.
 
 use filament_checked::model::temporal::Activation;
-use filament_exact::{Charge, ChargePoint, Meter};
+use fsl_foundation::exec::Exec;
 use fsl_eval::automaton::{
     grow_policy_storage, Atom, AutomatonError, Letter, PolicyStateError, TimedClaim,
 };
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters};
-use fsl_eval::simulation::model::{ClauseLetters, ModelSimState, ModelSystem, PreparedClauseLetters};
+use fsl_eval::simulation::model::{ClauseLetters, ModelSimState, PreparedClauseLetters};
 use fsl_eval::temporal::{
     AtomReading, CaptureReading, TemporalOutcome, TemporalPosition, UndefinedCause,
     UndefinedEvaluation,
@@ -31,7 +31,8 @@ pub(super) fn timed_plan_negation_words<'state, E>(
     states: impl ExactSizeIterator<Item = &'state ModelSimState> + Clone,
     negation: &TimedClaim,
     maximum: u64,
-    meter: &mut Meter,
+    exec: &Exec<'_>,
+    check_work: u64,
 ) -> Result<Vec<Vec<Letter>>, E>
 where
     E: From<AtomStop>
@@ -44,16 +45,14 @@ where
     let letters = prepared.reader();
     let mut environments = Vec::new();
     for (index, state) in states.clone().enumerate() {
-        meter
-            .charge(Charge::new(ChargePoint::TemporalVisit))
-            .map_err(PolicyStateError::Accounting)?;
+        admit_visit(exec, check_work)?;
         original_letter::<_, E>(&letters, letters.begin_position(state))?;
         let position = TemporalPosition::new(index as u64);
         let active = match clause.activation() {
             Activation::Origin => index == 0,
             Activation::Each { guarded: false } => true,
             Activation::Each { guarded: true } => native_boolean(
-                original_letter::<_, E>(&letters, letters.activation(instance, state, meter))?,
+                original_letter::<_, E>(&letters, letters.activation(instance, state, exec))?,
                 position,
             )?,
         };
@@ -64,13 +63,13 @@ where
             Vec::new()
         } else {
             let (reading, values) =
-                original_letter::<_, E>(&letters, letters.capture_values(instance, state, meter))?;
+                original_letter::<_, E>(&letters, letters.capture_values(instance, state, exec))?;
             if let CaptureReading::Undefined { cause, .. } = reading {
                 return Err(E::from(undefined(position, cause)));
             }
             values
         };
-        grow_policy_storage(&mut environments, 1, meter)?;
+        grow_policy_storage(&mut environments, 1, exec)?;
         environments.push((index, values));
     }
 
@@ -78,21 +77,19 @@ where
     if !environments.is_empty() && maximum == 0 {
         return Err(AutomatonError::StateLimit { limit: 0 }.into());
     }
-    grow_policy_storage(&mut words, environments.len(), meter)?;
+    grow_policy_storage(&mut words, environments.len(), exec)?;
     for (activation, captures) in environments {
         let mut word = Vec::new();
-        grow_policy_storage(&mut word, states.len(), meter)?;
+        grow_policy_storage(&mut word, states.len(), exec)?;
         for (index, state) in states.clone().enumerate() {
             original_letter::<_, E>(&letters, letters.begin_position(state))?;
             let position = TemporalPosition::new(index as u64);
             let mut letter = Letter::default();
             for (at, &atom) in negation.atoms().iter().enumerate() {
-                meter
-                    .charge(Charge::new(ChargePoint::TemporalVisit))
-                    .map_err(PolicyStateError::Accounting)?;
+                admit_visit(exec, check_work)?;
                 let reading = original_letter::<_, E>(
                     &letters,
-                    letters.atom_under(atom, instance, state, &captures, meter),
+                    letters.atom_under(atom, instance, state, &captures, exec),
                 )?;
                 if native_boolean(reading, position)? {
                     letter = letter.with(Atom::new(at)?);
@@ -141,7 +138,7 @@ fn undefined(at: TemporalPosition, cause: UndefinedCause) -> TemporalOutcome {
 
 use filament_checked::model::temporal::{CheckedInterval, FormulaNode, TemporalProfile};
 
-use super::{CheckedPlanReader, PlanRules, RuleStop};
+use super::{admit_visit, CheckedPlanReader, PlanRules, RuleStop};
 
 impl<'a, T: fsl_eval::value::PlanTerms<'a>> CheckedPlanReader<'a, T> {
     pub(super) fn prepare_timed_policies(&mut self) -> Result<(), RuleStop> {
@@ -155,43 +152,24 @@ impl<'a, T: fsl_eval::value::PlanTerms<'a>> CheckedPlanReader<'a, T> {
         let Some(clock) = self.time_source else {
             return Err(self.policy_stop(PolicyStateError::Invalid));
         };
-        let mut meter = self.system.evaluation_meter();
-        if let Some(cancel) = meter.cancel() {
-            cancel.poll();
-            if let Some(cause) = cancel.cause() {
-                return Err(RuleStop::Cancelled(cause));
-            }
-        }
-        let epoch = ModelSystem::plan_evaluation_epoch(self.system);
-        let limits = *meter.limits();
-        if self
-            .timed_policies
-            .as_ref()
-            .is_some_and(|admitted| admitted.epoch == epoch && admitted.limits == limits)
-        {
+        self.exec.poll()?;
+        if self.timed_policies.is_some() {
             return Ok(());
         }
-        self.timed_policies = None;
         let mut programs = Vec::new();
-        grow_policy_storage(&mut programs, self.policies.len(), &mut meter)?;
+        grow_policy_storage(&mut programs, self.policies.len(), self.exec)?;
         for (ordinal, policy) in self.policies.iter().enumerate() {
-            meter
-                .charge(Charge::new(ChargePoint::TemporalVisit))
-                .map_err(PolicyStateError::Accounting)?;
+            admit_visit(self.exec, self.check_work)?;
             let clause = policy.clause();
             let program = if clause.profile() == TemporalProfile::Timed {
-                super::timed_admission::admit_timed_policy(clause, clock.source(), &mut meter)
+                super::timed_admission::admit_timed_policy(clause, clock.source(), self.exec, self.check_work)
                     .map_err(|original| named_timed_form(ordinal, original))?
             } else {
                 None
             };
             programs.push(program);
         }
-        self.timed_policies = Some(super::PreparedTimedPolicies {
-            epoch,
-            limits,
-            programs,
-        });
+        self.timed_policies = Some(super::PreparedTimedPolicies { programs });
         Ok(())
     }
     /// Original dense policy endpoints for the producer's exact time scale.
@@ -291,7 +269,8 @@ impl<'a, T: fsl_eval::value::PlanTerms<'a>> CheckedPlanReader<'a, T> {
                 states.iter().copied(),
                 negation,
                 maximum,
-                &mut self.system.evaluation_meter(),
+                self.exec,
+                self.check_work,
             );
             self.policy_letters[policy] = Some(letters);
             match result {
