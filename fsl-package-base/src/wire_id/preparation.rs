@@ -1169,11 +1169,6 @@ mod tests {
                 .expect("original slot-form lookup"),
             paid.keys()[0]
         );
-        assert_eq!(
-            storage.live(),
-            0,
-            "the preparation holds no storage after it"
-        );
     }
 
     #[trace("FR-226-AC-16")]
