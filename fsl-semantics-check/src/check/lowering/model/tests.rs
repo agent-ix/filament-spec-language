@@ -7,7 +7,7 @@
 use filament_semantic_value::checking::CheckMode;
 use std::collections::{BTreeMap, BTreeSet};
 
-use filament_exact::{Integer, IntegerInterval, NodeKey, Presence, UnionMember};
+use filament_exact::{Integer, NodeKey, Presence, UnionMember};
 use fsl_forms::{
     BinaryOperator, BuiltinType, DeclaredClauseKind, Expression, FunctionDeclaration, TypeForm,
     TypeFormHead,
@@ -22,7 +22,7 @@ use crate::check::checked_dispatch::{checked_dispatch_operation, DispatchRoot, O
 use crate::check::family::fixtures::{empty_scope, fixture_source};
 use crate::check::family::{DeclarationOccurrences, OccurrenceRole};
 use crate::check::test_exact::{
-    bounds, collection_of, copied, exact, key_text, map_of as map_type_of, option_of, storage,
+    bounds, copied, exact, key_text, storage,
     type_environment,
 };
 use crate::check::{CheckCause, PackageDeclarations, Scope, SourceCheckedGraph};
@@ -2065,7 +2065,7 @@ mod quantities {
     #[trace("FR-497-AC-3", "TC-1287")]
     #[test]
     fn a_carried_quantity_conversion_uses_the_target_rounding_mode() {
-        use filament_exact::{CarriedQuantityType, IntegerInterval, QuantityCarrier, RoundingMode};
+        use filament_exact::{CarriedQuantityType, QuantityCarrier, RoundingMode};
 
         let carried = crate::check::test_exact::carried_quantity_of(CarriedQuantityType::new(
             UnitId::Declared(node_key(METRE)),

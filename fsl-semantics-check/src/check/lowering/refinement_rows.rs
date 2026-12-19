@@ -362,9 +362,7 @@ fn rows_fault(location: &Location, invariant: &'static str) -> SemanticCheckRefu
 
 #[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
-    use std::sync::Arc;
-
-    use filament_exact::{Integer, IntegerInterval, OptionValue};
+    use filament_exact::{Integer, OptionValue};
     use serde_json::json;
 
     use super::*;

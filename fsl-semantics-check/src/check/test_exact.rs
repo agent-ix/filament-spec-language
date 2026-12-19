@@ -77,11 +77,6 @@ pub(crate) fn copied(value_type: &ValueType) -> ValueType {
         .expect("within the fixture limits")
 }
 
-/// The decimal text of `value`.
-pub(crate) fn integer_text(value: &Integer) -> String {
-    exact().text(value).expect("within the fixture limits")
-}
-
 /// The `numerator/denominator` text of `value`.
 pub(crate) fn rational_text(value: &Rational) -> String {
     exact()

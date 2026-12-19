@@ -2877,7 +2877,7 @@ mod stack_safe_protocol_object_type_tests {
     use super::object_type;
     use crate::small_stack::on_small_stack;
     use filament_exact::{
-        CollectionKind, CollectionType, EffectiveId, OriginalDeclarationKey, ValueType,
+        CollectionKind, CollectionType, EffectiveId, ValueType,
     };
     use ix_trace_rs::trace;
 

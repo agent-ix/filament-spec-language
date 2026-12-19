@@ -820,7 +820,7 @@ mod stack_safe_history_tests {
         for literal in &literals {
             for leaf in &declared_leaves {
                 for layers in 0..4 {
-                    let declared = options(crate::check::test_exact::copied(&leaf), layers);
+                    let declared = options(crate::check::test_exact::copied(leaf), layers);
                     for name in writtens {
                         // The form has as many layers as the type, one
                         // fewer, or none, so the hand-down runs out too.

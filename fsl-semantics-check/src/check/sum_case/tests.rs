@@ -476,7 +476,7 @@ fn a_case_adds_no_claim_and_its_arm_bodies_are_claim_sites() {
         .expect("f's signature");
     let claims = crate::check::claims::claims_of(
         body.root(),
-        &parameters,
+        parameters,
         &Unit::body(),
         &unit.package.types,
         &crate::check::source_facts::SourceFactsCell::default(),
@@ -919,12 +919,11 @@ fn a_union_member_variant_id_is_its_member_key_and_selects_only_its_union() {
     for (position, member) in ["Empty", "Circle", "Rect"].into_iter().enumerate() {
         let variant = mint_union_variant_id(shape.clone(), member, bounds(), storage()).expect("a member name");
         let member_key = mint_union_member_key(&shape, member, bounds(), storage()).expect("a member key");
-        assert_eq!(
+        assert!(
             matches!(
                 member_key.view().path().last(),
                 Some(filament_exact::PathSegmentView::Text(text)) if text == member
             ),
-            true,
             "{member}"
         );
         let (found, declared) = types
