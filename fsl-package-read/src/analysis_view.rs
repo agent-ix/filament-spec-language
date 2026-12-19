@@ -143,6 +143,8 @@ pub trait AnalysisView: sealed::Sealed {
         application: &CheckedNodeId,
         occurrence: &filament_contract_model::CheckedOccurrence,
         selected: Option<&fsl_foundation::source::provenance::SourceRegion>,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<
         crate::occurrence_source::OccurrenceSource,
         crate::occurrence_source::OccurrenceSourceRefusal,
@@ -152,6 +154,8 @@ pub trait AnalysisView: sealed::Sealed {
             application,
             occurrence,
             selected,
+            bounds,
+            storage,
         )
     }
 
