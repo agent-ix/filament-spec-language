@@ -84,6 +84,8 @@ mod model_state_tests;
 mod node_path_tests;
 #[cfg(all(test, not(feature = "test-heavy")))]
 mod refusal_region_tests;
+#[cfg(test)]
+mod test_exact;
 #[cfg(all(test, not(feature = "test-heavy")))]
 mod retained_debug_tests;
 use filament_checked::model::protocol::ProtocolNodeId;
