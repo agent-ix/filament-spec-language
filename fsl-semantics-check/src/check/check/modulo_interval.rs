@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Exact type intervals for Euclidean integer modulus (FR-495).
 
-use super::exact_ops::ExactOps;
+use crate::check::exact_ops::Exact;
 use filament_exact::{DivisionProfile, Integer, OrderingOperator, Stop, ValueType};
 
 /// An impossible arithmetic or interval invariant failed while deriving a
@@ -15,7 +15,7 @@ pub(crate) fn result_type(
     right: &ValueType,
     left_range: Option<&(Integer, Integer)>,
     right_range: Option<&(Integer, Integer)>,
-    ops: ExactOps<'_>,
+    ops: Exact<'_>,
     mut charge: impl FnMut() -> Result<(), crate::check::SemanticCheckRefusal>,
 ) -> Result<ValueType, ModuloRangeError> {
     let left_bounds = bounded(left, left_range);
@@ -62,8 +62,8 @@ pub(crate) fn result_type(
                 left_upper,
                 &mut charge,
             )?;
-            let lower = ops.min(left_lower, &walk_lower)?;
-            let upper = ops.max(left_upper, &walk_upper)?;
+            let lower = ops.min_copy(left_lower, &walk_lower)?;
+            let upper = ops.max_copy(left_upper, &walk_upper)?;
             interval_type(ops, lower, upper)
         }
     }
@@ -99,7 +99,7 @@ fn bounded<'a>(
 }
 
 fn interval_type(
-    ops: ExactOps<'_>,
+    ops: Exact<'_>,
     lower: Integer,
     upper: Integer,
 ) -> Result<ValueType, ModuloRangeError> {
@@ -109,20 +109,20 @@ fn interval_type(
     Ok(ValueType::Int(ops.interval(lower, upper)?))
 }
 
-fn max_abs(ops: ExactOps<'_>, left: &Integer, right: &Integer) -> Result<Integer, Stop> {
-    ops.max(&ops.abs(left)?, &ops.abs(right)?)
+fn max_abs(ops: Exact<'_>, left: &Integer, right: &Integer) -> Result<Integer, Stop> {
+    ops.max_copy(&ops.abs(left)?, &ops.abs(right)?)
 }
 
 /// Magnitudes of every nonzero member of one integer interval.
 fn nonzero_magnitudes(
-    ops: ExactOps<'_>,
+    ops: Exact<'_>,
     lower: &Integer,
     upper: &Integer,
 ) -> Result<(Integer, Integer), Stop> {
     let minimum = if (lower.is_negative() || lower.is_zero()) && !upper.is_negative() {
         Integer::one()
     } else {
-        ops.min(&ops.abs(lower)?, &ops.abs(upper)?)?
+        ops.min_copy(&ops.abs(lower)?, &ops.abs(upper)?)?
     };
     Ok((minimum, max_abs(ops, lower, upper)?))
 }
@@ -130,7 +130,7 @@ fn nonzero_magnitudes(
 /// The exact Euclidean remainder interval for a finite dividend range and a
 /// finite positive divisor-magnitude range.
 pub(super) fn exact_interval<F>(
-    ops: ExactOps<'_>,
+    ops: Exact<'_>,
     lower: &Integer,
     upper: &Integer,
     divisor_lower: &Integer,
@@ -161,7 +161,7 @@ where
         let upper_quotient = floor_quotient(ops, upper, &current)?;
         let lower_run = quotient_run_lower(ops, lower, &lower_quotient)?;
         let upper_run = quotient_run_lower(ops, upper, &upper_quotient)?;
-        let run_lower = ops.max(divisor_lower, &ops.max(&lower_run, &upper_run)?)?;
+        let run_lower = ops.max_copy(divisor_lower, &ops.max_copy(&lower_run, &upper_run)?)?;
 
         let (run_result_lower, run_result_upper) = if lower_quotient == upper_quotient {
             let lower_at_start = ops.sub(lower, &ops.mul(&lower_quotient, &run_lower)?)?;
@@ -169,8 +169,8 @@ where
             let upper_at_start = ops.sub(upper, &ops.mul(&upper_quotient, &run_lower)?)?;
             let upper_at_end = ops.sub(upper, &ops.mul(&upper_quotient, &current)?)?;
             (
-                ops.min(&lower_at_start, &lower_at_end)?,
-                ops.max(&upper_at_start, &upper_at_end)?,
+                ops.min_copy(&lower_at_start, &lower_at_end)?,
+                ops.max_copy(&upper_at_start, &upper_at_end)?,
             )
         } else {
             (Integer::zero(), ops.sub(&current, &one)?)
@@ -196,7 +196,7 @@ where
 }
 
 fn floor_quotient(
-    ops: ExactOps<'_>,
+    ops: Exact<'_>,
     value: &Integer,
     positive_divisor: &Integer,
 ) -> Result<Integer, ModuloRangeError> {
@@ -209,7 +209,7 @@ fn floor_quotient(
 /// Smallest positive divisor magnitude for which `floor(value / d)` remains
 /// equal to `quotient` as `d` descends from the current run's upper endpoint.
 fn quotient_run_lower(
-    ops: ExactOps<'_>,
+    ops: Exact<'_>,
     value: &Integer,
     quotient: &Integer,
 ) -> Result<Integer, ModuloRangeError> {
@@ -233,7 +233,7 @@ fn quotient_run_lower(
 
 /// Widen `bound` to `value` when `value` lies past it by `beyond`.
 fn include(
-    ops: ExactOps<'_>,
+    ops: Exact<'_>,
     bound: &mut Option<Integer>,
     value: Integer,
     beyond: OrderingOperator,
