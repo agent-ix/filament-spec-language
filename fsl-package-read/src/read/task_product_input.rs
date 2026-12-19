@@ -41,8 +41,8 @@ pub enum TaskInputRefusal {
     #[error("task input preparation was cancelled: {0:?}")]
     Cancelled(filament_exact::CancelCause),
     /// The unchanged original native preparation stop.
-    #[error(transparent)]
-    Preparation(#[from] InputPreparationStop),
+    #[error("task input preparation stopped: {0:?}")]
+    Preparation(InputPreparationStop),
     /// The canonical admitted structural codec refused.
     #[error(transparent)]
     Graph(NativeWireGraphError<InputPreparationStop>),
@@ -72,6 +72,12 @@ fn fund(
     Ok(())
 }
 
+impl From<InputPreparationStop> for TaskInputRefusal {
+    fn from(stop: InputPreparationStop) -> Self {
+        Self::Preparation(stop)
+    }
+}
+
 /// Successful existing native task values and occurrence-local conversion faults.
 pub type TaskProductInputs<'a> = (
     Vec<CheckedTaskSets>,
@@ -92,12 +98,10 @@ impl BarePackage<'_> {
         model: &StateModel,
         operations: &OperationTable,
         selected: &[(&CheckedNodeId, u64)],
-        budget: Option<&mut NativeJoinBudget>,
-        cancel: &filament_exact::Cancel,
+        budget: &NativeJoinBudget,
     ) -> Result<TaskProductInputs<'a>, TaskInputRefusal> {
-        let mut context = InputPreparation::new(
+        let mut context = InputPreparation::of(
             budget,
-            cancel,
             NativeJoinLocus {
                 source: NativeJoinLocusSource::Package,
                 form: "task-product-input",
@@ -127,12 +131,10 @@ impl BarePackage<'_> {
         operations: &OperationTable,
         selected: &[(&CheckedNodeId, u64)],
         keys: &WireGraph,
-        budget: Option<&mut NativeJoinBudget>,
-        cancel: &filament_exact::Cancel,
+        budget: &NativeJoinBudget,
     ) -> Result<TaskProductInputs<'a>, TaskInputRefusal> {
-        let mut context = InputPreparation::new(
+        let mut context = InputPreparation::of(
             budget,
-            cancel,
             NativeJoinLocus {
                 source: NativeJoinLocusSource::Package,
                 form: "task-product-input",
@@ -406,7 +408,9 @@ fn bound_operation(
         operations,
         &declaring,
         member,
-        &mut |kind, amount| fund(context, kind, amount),
+        context.bounds(),
+        context.storage_owner(),
+        &mut |units| -> Result<(), TaskInputRefusal> { Ok(context.work(units)?) },
     )?;
     context.work(1 + operation.key().package.len() as u128 + selected_model.len() as u128)?;
     if operation.key().package != selected_model {

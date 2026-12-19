@@ -13,7 +13,7 @@ use filament_checked::model::timed::ClockId;
 use filament_contract_model::{
     CheckedNodeId, CheckedNodeKind, CheckedOccurrenceRole, TimedModelForm, ValueForm,
 };
-use filament_exact::{Integer, NodeKey, Rational, ValueType};
+use filament_exact::{NodeKey, Rational, ValueType};
 use fsl_semantics::check::{package_clause_operation, package_predicate_node, StateModelAssembly};
 use fsl_semantics::model::state::StateModel;
 use fsl_semantics::source::ModelTimeSource;
@@ -22,13 +22,11 @@ use fsl_semantics::source::{
     package_parameter_constraint, package_parameter_reset, package_part, package_predicate,
     package_reset, package_resets, PredicateEntry, TimedModelFacts,
 };
-use std::str::FromStr;
 
 use crate::{
     bare_slot::BareSelectionFailure,
     bare_state_graph::BareStatePredicate,
     bare_term::{fault, walk_failure},
-    protocol_selection::SlotSelectionFailure,
     protocol_view::{group_member, text},
     reader_protocol_projection::BareWalker,
     BarePackage, CheckedConstraintTarget, CheckedResetTarget, CheckedTimeSourceKind,
@@ -59,7 +57,7 @@ pub enum BareTimedModelFailure {
     #[error("timed guard families at {0:?} are not directly readable")]
     GuardFamilies(CheckedNodeId),
     /// The original native preparation allowance or cancellation stopped the read.
-    #[error(transparent)]
+    #[error("timed model read stopped: {0:?}")]
     Stopped(crate::input_preparation::InputPreparationStop),
     /// The original admitted expression or identity projection refusal.
     #[error("timed model projection refused: {0:?}")]
@@ -150,7 +148,9 @@ impl BarePackage<'_> {
                     .and_then(text)
                     .is_some_and(is_self_name)
                 {
-                    if self.protocol_parameter_type(&id)? != ValueType::Reference(context.clone()) {
+                    if self.protocol_parameter_type(&id, bounds, storage)?
+                        != ValueType::Reference(context.clone())
+                    {
                         return Err(fault("timed-predicate-self-has-model-context"));
                     }
                     binders.push(key);
@@ -468,11 +468,13 @@ impl BarePackage<'_> {
                 }
             }
         }
+        let bounds = preparation.bounds();
+        let storage = preparation.storage_owner();
         let declarations = self
-            .clock_declarations()
+            .clock_declarations(bounds, storage)
             .map_err(|error| BareTimedModelFailure::Selection(Box::new(error)))?;
         let state_clauses = self
-            .state_clause_declarations()
+            .state_clause_declarations(bounds, storage)
             .map_err(|error| BareTimedModelFailure::Selection(Box::new(error)))?;
         let graph_nodes: std::collections::BTreeMap<_, _> = self
             .package()
@@ -532,7 +534,10 @@ impl BarePackage<'_> {
                     .map(BareTimedModelFailure::Stopped)
                     .unwrap_or_else(bad)
             })?;
-            let model = state.direct_dense_model(&model_node).ok_or_else(bad)?;
+            let model = state
+                .direct_dense_model(&model_node, bounds, storage)
+                .map_err(BareTimedModelFailure::Stopped)?
+                .ok_or_else(bad)?;
             if !selections.insert(model.model().to_owned()) {
                 return Err(bad());
             }
@@ -543,12 +548,29 @@ impl BarePackage<'_> {
                 state,
                 operation_table,
                 shared_region,
+                bounds,
+                storage,
             )?;
             self.join_selected_model_clock_places(root, &graph_nodes, preparation)?;
             let (places, place_clocks, joined) =
-                self.timed_places(root, &model, &declarations, &clock_size_places)?;
+                self.timed_places(
+                    root,
+                    &model,
+                    &declarations,
+                    &clock_size_places,
+                    bounds,
+                    storage,
+                )?;
             let parameter_ranges =
-                self.timed_parameter_ranges(root, &model, state, operation_table, &state_clauses)?;
+                self.timed_parameter_ranges(
+                    root,
+                    &model,
+                    state,
+                    operation_table,
+                    &state_clauses,
+                    bounds,
+                    storage,
+                )?;
             let clauses = clauses::TimedClauses {
                 package: self,
                 root,
@@ -559,11 +581,14 @@ impl BarePackage<'_> {
                 place_clocks: &place_clocks,
                 graph_nodes: &graph_nodes,
                 graph_ids_by_key: &graph_ids_by_key,
+                value_bounds: bounds,
+                storage,
             };
             let guards = clauses.guards()?;
             let resets = clauses.resets()?;
             let context = state
-                .direct_dense_model_context(&model_node)
+                .direct_dense_model_context(&model_node, bounds, storage)
+                .map_err(BareTimedModelFailure::Stopped)?
                 .ok_or_else(bad)?;
             let invariants = clauses.invariants(&context)?;
             let (urgencies, urgency_nodes) = clauses.urgencies(&context)?;
@@ -599,7 +624,8 @@ impl BarePackage<'_> {
             }
             let model = model.with_package_places(places).ok_or_else(bad)?;
             let model = model
-                .with_package_clock_parameters(&parameter_ranges)
+                .with_package_clock_parameters(&parameter_ranges, bounds, storage)
+                .map_err(BareTimedModelFailure::Stopped)?
                 .ok_or_else(bad)?;
             models.push(
                 model
@@ -656,11 +682,17 @@ impl BarePackage<'_> {
     }
 }
 
-fn package_rational(value: &str) -> Option<Rational> {
-    let (numerator, denominator) = value.split_once('/')?;
-    Rational::new(
-        Integer::from_str(numerator).ok()?,
-        Integer::from_str(denominator).ok()?,
-    )
-    .ok()
+/// The reduced rational a package `numerator/denominator` spelling names,
+/// `None` when it is not one.
+fn package_rational(
+    value: &str,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<Option<Rational>, filament_exact::Stop> {
+    match value.split_once('/') {
+        Some((numerator, denominator)) => {
+            crate::bare_probability::spelled_ratio(numerator, denominator, bounds, storage)
+        }
+        None => Ok(None),
+    }
 }

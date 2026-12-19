@@ -5,7 +5,7 @@
 //! The schema holds no concrete value and the key borrows every one it
 //! retains: nothing is defaulted, generated or read from the package.
 
-use filament_exact::{Integer, NodeKey};
+use filament_exact::{Bounds, Integer, NodeKey, Stop, StorageBudget};
 
 use crate::protocol_occurrence::{ControlOwner, ProtocolOccurrenceSchema, RepeatDimension};
 
@@ -72,7 +72,7 @@ impl<'a> ProtocolOccurrenceKey<'a> {
 }
 
 /// Why a caller-supplied key component was refused.
-#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+#[derive(Debug, Eq, PartialEq, thiserror::Error)]
 #[non_exhaustive]
 pub enum OccurrenceKeyError {
     /// The workflow identity is empty.
@@ -114,6 +114,9 @@ pub enum OccurrenceKeyError {
         /// The refused ordinal.
         value: Integer,
     },
+    /// The caller's bounds stopped copying the refused ordinal.
+    #[error("occurrence key binding stopped: {0:?}")]
+    Stopped(Stop),
 }
 
 impl ProtocolOccurrenceSchema {
@@ -121,13 +124,17 @@ impl ProtocolOccurrenceSchema {
     /// them as one key (FR-384 "Runtime key binding").
     ///
     /// The first refusal, in order: unknown control, wrong owner, wrong
-    /// ordinal count, ordinal outside its dimension.
+    /// ordinal count, ordinal outside its dimension. The refused ordinal is
+    /// copied under the caller's bounds; a stop there is
+    /// [`OccurrenceKeyError::Stopped`].
     pub fn bind<'a>(
         &self,
         workflow: WorkflowInstanceIdentity<'a>,
         control: &NodeKey,
         owner: &ControlOwner,
         repeat_ordinals: &'a [Integer],
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<ProtocolOccurrenceKey<'a>, OccurrenceKeyError> {
         let entry = self
             .controls
@@ -166,7 +173,9 @@ impl ProtocolOccurrenceSchema {
             if !inside {
                 return Err(OccurrenceKeyError::RepeatOrdinal {
                     dimension,
-                    value: ordinal.clone(),
+                    value: ordinal
+                        .checked_copy(bounds, storage)
+                        .map_err(OccurrenceKeyError::Stopped)?,
                 });
             }
         }

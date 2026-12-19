@@ -22,8 +22,9 @@ use filament_contract_model::{
     CheckedSemanticNodeV2, CheckedTerm, TemporalForm,
 };
 
+use crate::read::unless_stopped;
 use crate::wire_id::WireGraph;
-use filament_exact::{NodeKey, Origin, Role};
+use filament_exact::{Bounds, NodeKey, StorageBudget};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
 
@@ -62,20 +63,34 @@ impl ClauseRoot {
 fn capture_parameters(
     package: &CheckedPackageV2,
     declaration: &filament_contract_model::CheckedNodeId,
-) -> Result<Vec<Option<NodeKey>>, InternalFault> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Stopped<Result<Vec<Option<NodeKey>>, InternalFault>> {
     use crate::checked_views::temporal_subject;
-    let subject = temporal_subject(package, declaration).map_err(|_| NODE_ID_FAULT)?;
-    let graph = super::wire_graph(package).map_err(|_| NODE_ID_FAULT)?;
-    subject
-        .capture_parameters()
-        .iter()
-        .map(|parameter| {
-            parameter
-                .map(|parameter| graph.key(parameter).map_err(|_| NODE_ID_FAULT))
-                .transpose()
-        })
-        .collect()
+    let Ok(subject) = temporal_subject(package, declaration) else {
+        return Ok(Err(NODE_ID_FAULT));
+    };
+    let graph = match unless_stopped(super::wire_graph(package, bounds, storage), || NODE_ID_FAULT)? {
+        Ok(graph) => graph,
+        Err(fault) => return Ok(Err(fault)),
+    };
+    let mut captures = Vec::new();
+    for parameter in subject.capture_parameters() {
+        captures.push(match parameter {
+            Some(parameter) => {
+                match unless_stopped(graph.key(parameter, bounds, storage), || NODE_ID_FAULT)? {
+                    Ok(key) => Some(key),
+                    Err(fault) => return Ok(Err(fault)),
+                }
+            }
+            None => None,
+        });
+    }
+    Ok(Ok(captures))
 }
+
+/// A lookup's stop is the caller's (outer); its result is inner.
+type Stopped<T> = Result<T, filament_exact::Stop>;
 
 pub use crate::read::ClauseRootUnresolved;
 
@@ -97,10 +112,15 @@ fn is_clause(node: &CheckedSemanticNodeV2) -> bool {
 fn over_of(
     graph: &WireGraph,
     node: &CheckedSemanticNodeV2,
-) -> Result<Option<NodeKey>, InternalFault> {
-    over_target(node)
-        .map(|target| graph.key(target).map_err(|_| NODE_ID_FAULT))
-        .transpose()
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Stopped<Result<Option<NodeKey>, InternalFault>> {
+    Ok(match over_target(node) {
+        Some(target) => {
+            unless_stopped(graph.key(target, bounds, storage), || NODE_ID_FAULT)?.map(Some)
+        }
+        None => Ok(None),
+    })
 }
 
 #[implements("FR-621-AC-31")]
@@ -120,24 +140,35 @@ pub fn emitted_identity(
     graph: &WireGraph,
     holder: usize,
     node: &CheckedSemanticNodeV2,
-) -> Result<Option<fsl_package_base::EmissionIdentity>, InternalFault> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Stopped<Result<Option<fsl_package_base::EmissionIdentity>, InternalFault>> {
     if !is_clause(node) {
-        return Ok(None);
+        return Ok(Ok(None));
     }
-    let over = over_target(node)
-        .map(|target| graph.key_in_row(holder, target).map_err(|_| NODE_ID_FAULT))
-        .transpose()?;
-    Ok(Some(fsl_package_base::internal::emission_identity(
+    let over = match over_target(node) {
+        Some(target) => {
+            match unless_stopped(graph.key_in_row(holder, target, bounds, storage), || {
+                NODE_ID_FAULT
+            })? {
+                Ok(key) => Some(key),
+                Err(fault) => return Ok(Err(fault)),
+            }
+        }
+        None => None,
+    };
+    Ok(Ok(Some(fsl_package_base::internal::emission_identity(
         fsl_package_base::EmissionIdentityKind::Temporal,
         over,
-    )))
+    ))))
 }
 
 /// Bind a graph-only row to the original checked declaration. The writer
 /// cannot choose a parameter or make an unconfigured clock available.
 ///
 /// # Errors
-/// Refuses a different occurrence, parameter or missing declaration clock.
+/// Refuses a different occurrence, parameter or missing declaration clock
+/// (inner); a stop of `bounds` or `storage` is outer.
 #[implements("FR-337-AC-5", "FR-621-AC-31")]
 pub fn retained_temporal_over(
     package: &fsl_package_base::CheckedPackage,
@@ -145,29 +176,61 @@ pub fn retained_temporal_over(
     occurrence: &OccurrenceKey,
     identity: &fsl_package_base::EmissionIdentity,
     selections: &[fsl_package_base::TemporalClockSelection],
-) -> Result<NodeKey, ClauseRootUnresolved> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Stopped<Result<NodeKey, ClauseRootUnresolved>> {
     let unresolved = || ClauseRootUnresolved {
         root: occurrence.clone(),
     };
     if *occurrence != OccurrenceKey::new(node.identity().clone(), node.claim().clone())
         || identity.over() != Some(node.over())
     {
-        return Err(unresolved());
+        return Ok(Err(unresolved()));
     }
-    validate_temporal_clock_selection(package, node, occurrence, selections)?;
-    Ok(node.over().clone())
+    if let Err(refused) =
+        validate_temporal_clock_selection(package, node, occurrence, selections, bounds, storage)?
+    {
+        return Ok(Err(refused));
+    }
+    Ok(Ok(node.over().clone()))
 }
 
 /// Validate the selected declaration's clock even when root lookup uses a held
 /// read, package view or reference literal instead of the retained graph route.
 ///
 /// # Errors
-/// Preserves the unresolved declaration and required configuration identity.
+/// Preserves the unresolved declaration and required configuration identity
+/// (inner); a stop of `bounds` or `storage` is outer.
 pub fn validate_temporal_clock_selection(
     package: &fsl_package_base::CheckedPackage,
     node: &filament_checked::model::temporal::CheckedTemporalClauseNode,
     occurrence: &OccurrenceKey,
     selections: &[fsl_package_base::TemporalClockSelection],
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Stopped<Result<(), ClauseRootUnresolved>> {
+    let stopped = std::cell::Cell::new(None);
+    let checked = clock_selection(package, node, occurrence, selections, &|unit, timestamp| {
+        fsl_semantics::check::is_clock_unit_node(unit, timestamp, bounds, storage)
+            .unwrap_or_else(|stop| {
+                stopped.set(Some(stop));
+                false
+            })
+    });
+    match stopped.into_inner() {
+        Some(stop) => Err(stop),
+        None => Ok(checked),
+    }
+}
+
+/// The clock-selection check, with `is_clock_unit` deciding each duration
+/// window unit; a unit it records a stop for counts as no clock unit.
+fn clock_selection(
+    package: &fsl_package_base::CheckedPackage,
+    node: &filament_checked::model::temporal::CheckedTemporalClauseNode,
+    occurrence: &OccurrenceKey,
+    selections: &[fsl_package_base::TemporalClockSelection],
+    is_clock_unit: &dyn Fn(&NodeKey, &str) -> bool,
 ) -> Result<(), ClauseRootUnresolved> {
     use filament_checked::model::temporal::TemporalProfile;
     use filament_contract_model::ClockConfiguration;
@@ -218,7 +281,7 @@ pub fn validate_temporal_clock_selection(
         }
         if let ClockConfiguration::TimestampedEvent { timestamp_unit } = &selection.clock {
             if fsl_semantics::source::duration_window_units(node.clause())
-                .any(|unit| !fsl_semantics::check::is_clock_unit_node(unit, timestamp_unit))
+                .any(|unit| !is_clock_unit(unit, timestamp_unit))
             {
                 return Err(unresolved());
             }
@@ -231,29 +294,44 @@ fn root(
     occurrence: &CheckedOccurrence,
     over: Option<NodeKey>,
     captures: Vec<Option<NodeKey>>,
-) -> ClauseRoot {
-    ClauseRoot {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Stopped<ClauseRoot> {
+    Ok(ClauseRoot {
         occurrence: OccurrenceKey::new(
             node,
-            Origin::new(
-                Role::new(CheckedOccurrenceRole::Claim.as_wire()),
+            crate::exact::origin(
+                CheckedOccurrenceRole::Claim.as_wire(),
                 occurrence.ordinal,
-            ),
+                bounds,
+                storage,
+            )?,
         ),
         over,
         captures,
-    }
+    })
 }
 
 /// Every declaration of every temporal clause of `package`: one
 /// [`ClauseRoot`] per `claim` occurrence, in graph order and then
 /// occurrence order.
-pub fn clause_roots(package: &CheckedPackageV2) -> Result<Vec<ClauseRoot>, InternalFault> {
+///
+/// # Errors
+/// A broken admission invariant (inner); a stop of `bounds` or `storage`
+/// (outer).
+pub fn clause_roots(
+    package: &CheckedPackageV2,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Stopped<Result<Vec<ClauseRoot>, InternalFault>> {
     let mut roots = Vec::new();
     // A hyper clause's body wrapper is a `temporal_clause` node that is no
     // clause root of its own (FR-488 "Outputs").
     let wrappers = super::hyper_wrappers(package);
-    let graph = super::wire_graph(package).map_err(|_| NODE_ID_FAULT)?;
+    let graph = match unless_stopped(super::wire_graph(package, bounds, storage), || NODE_ID_FAULT)? {
+        Ok(graph) => graph,
+        Err(fault) => return Ok(Err(fault)),
+    };
     for (node, id) in package
         .resolved_graph()
         .nodes
@@ -261,16 +339,28 @@ pub fn clause_roots(package: &CheckedPackageV2) -> Result<Vec<ClauseRoot>, Inter
         .zip(graph.keys())
         .filter(|(node, _)| is_clause(node) && !wrappers.contains(&node.node_id))
     {
-        let over = over_of(&graph, node)?;
-        let captures = capture_parameters(package, &node.node_id)?;
-        roots.extend(
-            node.occurrences
-                .iter()
-                .filter(|occurrence| occurrence.role == CheckedOccurrenceRole::Claim)
-                .map(|occurrence| root(id.clone(), occurrence, over.clone(), captures.clone())),
-        );
+        let over = match over_of(&graph, node, bounds, storage)? {
+            Ok(over) => over,
+            Err(fault) => return Ok(Err(fault)),
+        };
+        let captures = match capture_parameters(package, &node.node_id, bounds, storage)? {
+            Ok(captures) => captures,
+            Err(fault) => return Ok(Err(fault)),
+        };
+        for occurrence in &node.occurrences {
+            if occurrence.role == CheckedOccurrenceRole::Claim {
+                roots.push(root(
+                    id.clone(),
+                    occurrence,
+                    over.clone(),
+                    captures.clone(),
+                    bounds,
+                    storage,
+                )?);
+            }
+        }
     }
-    Ok(roots)
+    Ok(Ok(roots))
 }
 
 /// Resolve the clause root `triple` in `package`: the declaration it names,
@@ -278,11 +368,44 @@ pub fn clause_roots(package: &CheckedPackageV2) -> Result<Vec<ClauseRoot>, Inter
 pub(crate) fn resolve_clause_root_base(
     package: &CheckedPackageV2,
     triple: &OccurrenceKey,
-) -> Result<ClauseRoot, ClauseRootUnresolved> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Stopped<Result<ClauseRoot, ClauseRootUnresolved>> {
     let unresolved = || ClauseRootUnresolved {
         root: triple.clone(),
     };
-    let graph = super::wire_graph(package).map_err(|_| unresolved())?;
+    let Ok(graph) = unless_stopped(super::wire_graph(package, bounds, storage), unresolved)? else {
+        return Ok(Err(unresolved()));
+    };
+    let Some(node) = clause_node(package, &graph, triple) else {
+        return Ok(Err(unresolved()));
+    };
+    let Some(occurrence) = node.occurrences.iter().find(|occurrence| {
+        occurrence.role == CheckedOccurrenceRole::Claim
+            && occurrence.ordinal == triple.origin().ordinal()
+    }) else {
+        return Ok(Err(unresolved()));
+    };
+    let Ok(over) = over_of(&graph, node, bounds, storage)? else {
+        return Ok(Err(unresolved()));
+    };
+    Ok(Ok(root(
+        triple.node().clone(),
+        occurrence,
+        over,
+        Vec::new(),
+        bounds,
+        storage,
+    )?))
+}
+
+/// The `temporal_clause` node `triple` names with a `claim` role, when it is
+/// a clause root (no hyper wrapper).
+fn clause_node<'p>(
+    package: &'p CheckedPackageV2,
+    graph: &WireGraph,
+    triple: &OccurrenceKey,
+) -> Option<&'p CheckedSemanticNodeV2> {
     let node = graph
         .index_of(triple.node())
         .and_then(|at| {
@@ -291,54 +414,49 @@ pub(crate) fn resolve_clause_root_base(
                 .nodes
                 .get(usize::try_from(at).ok()?)
         })
-        .filter(|node| is_clause(node))
-        .ok_or_else(unresolved)?;
-    if super::hyper_wrappers(package).contains(&node.node_id) {
-        return Err(unresolved());
-    }
-    if CheckedOccurrenceRole::from_wire(triple.origin().role().as_str())
-        != Some(CheckedOccurrenceRole::Claim)
+        .filter(|node| is_clause(node))?;
+    if super::hyper_wrappers(package).contains(&node.node_id)
+        || CheckedOccurrenceRole::from_wire(triple.origin().role().as_str())
+            != Some(CheckedOccurrenceRole::Claim)
     {
-        return Err(unresolved());
+        return None;
     }
-    let occurrence = node
-        .occurrences
-        .iter()
-        .find(|occurrence| {
-            occurrence.role == CheckedOccurrenceRole::Claim
-                && occurrence.ordinal == triple.origin().ordinal()
-        })
-        .ok_or_else(unresolved)?;
-    Ok(root(
-        triple.node().clone(),
-        occurrence,
-        over_of(&graph, node).map_err(|_| unresolved())?,
-        Vec::new(),
-    ))
+    Some(node)
 }
 
 /// Resolve an admitted clause occurrence and its read capture parameters.
 /// The occurrence-only lookup also serves the temporal view's own validation,
 /// keeping capture projection from recursively resolving the same view.
+///
+/// # Errors
+/// [`ClauseRootUnresolved`] (inner); a stop of `bounds` or `storage` (outer).
 #[implements("FR-338-AC-27")]
 pub fn resolve_clause_root(
     package: &CheckedPackageV2,
     triple: &OccurrenceKey,
-) -> Result<ClauseRoot, ClauseRootUnresolved> {
-    let mut root = resolve_clause_root_base(package, triple)?;
-    let graph = super::wire_graph(package).map_err(|_| ClauseRootUnresolved {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Stopped<Result<ClauseRoot, ClauseRootUnresolved>> {
+    let unresolved = || ClauseRootUnresolved {
         root: triple.clone(),
-    })?;
-    let node = graph
+    };
+    let mut root = match resolve_clause_root_base(package, triple, bounds, storage)? {
+        Ok(root) => root,
+        Err(refused) => return Ok(Err(refused)),
+    };
+    let Ok(graph) = unless_stopped(super::wire_graph(package, bounds, storage), unresolved)? else {
+        return Ok(Err(unresolved()));
+    };
+    let Some(node) = graph
         .index_of(triple.node())
         .and_then(|slot| usize::try_from(slot).ok())
         .and_then(|slot| package.resolved_graph().nodes.get(slot))
-        .ok_or_else(|| ClauseRootUnresolved {
-            root: triple.clone(),
-        })?;
-    root.captures =
-        capture_parameters(package, &node.node_id).map_err(|_| ClauseRootUnresolved {
-            root: triple.clone(),
-        })?;
-    Ok(root)
+    else {
+        return Ok(Err(unresolved()));
+    };
+    let Ok(captures) = capture_parameters(package, &node.node_id, bounds, storage)? else {
+        return Ok(Err(unresolved()));
+    };
+    root.captures = captures;
+    Ok(Ok(root))
 }
