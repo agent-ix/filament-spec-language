@@ -224,9 +224,9 @@ pub(super) fn with_checking<R>(
     use fsl_forms::DeclarationSpans;
     use fsl_foundation::selection::AuthoredProfileSelection;
 
-    use super::super::family::fixtures::{empty_scope, root_location, SCALAR_LIMITS_UNLIMITED};
+    use super::super::family::fixtures::{empty_scope, root_location};
     use super::{Checking, ClauseDeclarations, StateClauseDeclaration};
-    use crate::family::{CheckContext, DiagnosticSink, ScopeStack, FamilyContractStageLimits};
+    use crate::family::{CheckContext, DiagnosticSink, FamilyContractStageLimits, ScopeStack};
 
     let scope = empty_scope();
     let signatures = Default::default();
@@ -293,7 +293,7 @@ pub(super) fn with_checking<R>(
             filament_checked::model::domain_package::OperationEffect::default(),
         ),
     );
-    let mut meter = filament_exact::Meter::new(SCALAR_LIMITS_UNLIMITED);
+    let mut exec = crate::check::stage_exec::StageExec::roomy();
     let mut diagnostics = DiagnosticSink::default();
     let mut scopes = ScopeStack::default();
     let mut cx = CheckContext::new(
@@ -302,7 +302,7 @@ pub(super) fn with_checking<R>(
             input_bytes: u64::MAX,
             node_count: u64::MAX,
         },
-        &mut meter,
+        &mut exec,
         &mut diagnostics,
         &mut scopes,
     );

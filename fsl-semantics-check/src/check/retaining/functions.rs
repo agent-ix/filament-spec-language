@@ -5,7 +5,7 @@
 use super::super::*;
 use super::environment::{Declarations, Environment, FunctionInputs, Remaining};
 use super::{Budget, CheckRun};
-use filament_exact::{Meter, NodeKey};
+use filament_exact::NodeKey;
 
 /// What the function bodies typed to.
 pub(in crate::check) struct Functions {
@@ -60,7 +60,7 @@ impl Functions {
 }
 
 /// Type every function of `inputs` against `environment`, sealing the unions
-/// of its scope first, and open the [`Budget`] on the admission meter.
+/// of its scope first, and open the [`Budget`] on the admission context.
 ///
 /// # Errors
 ///
@@ -78,7 +78,7 @@ pub(in crate::check) fn check(
         functions,
         function_modes,
         function_selections,
-        meter,
+        exec,
     } = inputs;
     let unit = &remaining.declarations;
     let mut refusals = Vec::new();
@@ -87,7 +87,7 @@ pub(in crate::check) fn check(
     let mut claims: Vec<claims::ValueClaim> = Vec::new();
     let type_nodes = enum_type_nodes(&environment.scope);
     // NFR-011: `node_count` is the ceiling claim classification walks under.
-    // The work budget has no field here; the budget's meter holds it.
+    // The work budget has no field here; the budget's context holds it.
     let contract_limits = crate::family::FamilyContractStageLimits {
         input_bytes: run.limits.input_bytes(),
         node_count: run.limits.nodes(),
@@ -97,7 +97,7 @@ pub(in crate::check) fn check(
     // `nodes` bound. The synthesis claim bodies are checked first and count
     // against it too (FR-255-AC-54).
     let mut budget = Budget {
-        contract_meter: meter,
+        contract_exec: exec,
         contract_limits,
         contract_diagnostics: crate::family::DiagnosticSink::default(),
         contract_scopes: crate::family::ScopeStack::default(),
@@ -215,7 +215,7 @@ pub(in crate::check) fn check(
         let mut contract_cx = crate::family::CheckContext::new(
             &declarations,
             budget.contract_limits,
-            &mut budget.contract_meter,
+            &mut budget.contract_exec,
             &mut budget.contract_diagnostics,
             &mut budget.contract_scopes,
         );
@@ -362,7 +362,7 @@ fn seal_unions(
     environment: &mut Environment,
     run: &CheckRun<'_>,
 ) -> Result<(), Vec<SemanticCheckRefusal>> {
-    let mut sealing_meter = Meter::new(run.meter_limits()).with_cancel(run.cancel.clone());
+    let mut sealing_exec = run.stage_exec();
     let mut sealing_occurrences = family::DeclarationOccurrences::default();
     let mut sealing = lowering::Lowering::new_with_source_owners(
         &environment.scope,
@@ -374,7 +374,7 @@ fn seal_unions(
         environment.protocol_profile.as_ref(),
         0,
         &mut sealing_occurrences,
-        &mut sealing_meter,
+        &mut sealing_exec,
         &environment.package_name,
     );
     let mut sealed_refusals = Vec::new();
@@ -452,7 +452,7 @@ fn refinement_refusals(
         let mut contract_cx = crate::family::CheckContext::new(
             &declarations,
             budget.contract_limits,
-            &mut budget.contract_meter,
+            &mut budget.contract_exec,
             &mut budget.contract_diagnostics,
             &mut budget.contract_scopes,
         )

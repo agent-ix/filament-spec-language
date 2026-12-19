@@ -31,11 +31,9 @@ use filament_checked::construct;
 use filament_checked::model::operation::ClauseOperation;
 use filament_checked::model::task::ClockOp;
 use filament_checked::model::timed::{
-    CheckedClockAlternative, CheckedClockCollectionWrite,
-    CheckedClockGuard, CheckedClockGuardPart, CheckedClockParameterRange, CheckedClockResets,
-    CheckedTimedPredicate,
-    CheckedUrgency, ClockCollectionShape, ClockElementBinding, ClockId, ClockPlaceStep,
-    ClockSlotRef,
+    CheckedClockAlternative, CheckedClockCollectionWrite, CheckedClockGuard, CheckedClockGuardPart,
+    CheckedClockParameterRange, CheckedClockResets, CheckedTimedPredicate, CheckedUrgency,
+    ClockCollectionShape, ClockElementBinding, ClockId, ClockPlaceStep, ClockSlotRef,
 };
 use filament_semantic_value::node_table::{
     standalone, DebugTable, DebugWith, NodeKeyDebug, NodeList, With,
@@ -43,10 +41,9 @@ use filament_semantic_value::node_table::{
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
+use super::stage_exec::StageExec;
 use filament_checked::key::DeclarationKey;
-use filament_exact::{
-    Charge, ChargePoint, EffectiveId, Integer, Meter, NodeKey, Rational, ValueType,
-};
+use filament_exact::{EffectiveId, Integer, NodeKey, Rational, ValueType};
 use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
 use filament_semantic_value::temporal::StateClauseKind;
 use filament_walk::drop_children;
@@ -1131,16 +1128,14 @@ impl Clocks<'_> {
     /// Whether this path ends at the collection immediately enclosing a clock.
     #[implements("FSpec-FR-772-AC-5")]
     fn names_slot_domain(&self, form: &ExpressionForm, id: ExprId, context: &EffectiveId) -> bool {
-        let Some(path) = slot_domain_path(form, id).or_else(|| self_path(form, id))
-        else {
+        let Some(path) = slot_domain_path(form, id).or_else(|| self_path(form, id)) else {
             return false;
         };
         self.fields.iter().any(|clock| {
             let Some((ClockPlaceStep::Slot(_), prefix)) = clock.path.split_last() else {
                 return false;
             };
-            same_place(prefix, &path)
-                && self.model.conforms(context.clone(), clock.owner.clone())
+            same_place(prefix, &path) && self.model.conforms(context.clone(), clock.owner.clone())
         })
     }
 
@@ -1404,7 +1399,7 @@ pub(crate) struct ClaimClockInput<'a> {
 #[implements("FR-254-AC-19")]
 pub(crate) fn claim_clock_parts(
     input: &ClaimClockInput<'_>,
-    meter: &mut Meter,
+    exec: &mut StageExec,
 ) -> Result<Option<Vec<ClaimPartDraft>>, CheckCause> {
     let form = input.form;
     let Some(read) = first_clock_read_of_binder(
@@ -1478,7 +1473,7 @@ pub(crate) fn claim_clock_parts(
     let mut budget = PartBudget {
         limit: input.nodes,
         used: 0,
-        meter,
+        exec,
         locate: input.locate,
     };
     // A read the guard reading cannot place is a misused clock only where it
@@ -2428,11 +2423,11 @@ type Dnf = Vec<(Vec<(DataLiteral, bool)>, Vec<ClockConstraintDraft>)>;
 /// The parts of a guard's disjunctive forms, counted against the package's
 /// node limit: a guard whose disjunctive form grows past it is refused, as
 /// a body with that many nodes would be. It also charges each unfolding of a
-/// clock-reading declaration to the checker's work meter.
+/// clock-reading declaration to the checker's work count.
 struct PartBudget<'m> {
     limit: u64,
     used: u64,
-    meter: &'m mut Meter,
+    exec: &'m mut StageExec,
     /// The source region of a span, for a refusal located at a call.
     locate: &'m dyn Fn(Span) -> Option<SourceRegion>,
 }
@@ -2458,18 +2453,16 @@ impl PartBudget<'_> {
     }
 
     /// Charge one unfolding of the clock-reading declaration called at
-    /// `call` to the work meter.
+    /// `call` to the stage's work count.
     fn unfold(&mut self, call: Span) -> Result<(), CheckCause> {
-        self.meter
-            .charge(Charge::new(ChargePoint::DeclarationCheck).work(Integer::from(1_u64)))
-            .map_err(|incomplete| {
-                limit_exceeded(
-                    super::refusal::CheckingLimitKind::WorkBudget,
-                    incomplete.limit,
-                    u128::from(incomplete.consumed) + 1,
-                    (self.locate)(call),
-                )
-            })
+        self.exec.charge_work(1).map_err(|denied| {
+            limit_exceeded(
+                super::refusal::CheckingLimitKind::WorkBudget,
+                denied.limit,
+                denied.actual,
+                (self.locate)(call),
+            )
+        })
     }
 
     /// The refusal of a constant of `bits` bits past the rational-bit
@@ -3831,8 +3824,7 @@ fn unchecked_selector(
         let ExprNode::Size { operand, .. } = node.node() else {
             continue;
         };
-        if place_key(form, *operand).is_none()
-            && !clocks.names_slot_domain(form, *operand, context)
+        if place_key(form, *operand).is_none() && !clocks.names_slot_domain(form, *operand, context)
         {
             continue;
         }
@@ -4418,7 +4410,7 @@ fn urgency(
 pub(crate) fn prepare(
     inputs: &Inputs<'_>,
     state_clauses: &mut [StateClauseDeclaration],
-    meter: &mut Meter,
+    exec: &mut StageExec,
 ) -> Result<TimedDrafts, SemanticCheckRefusal> {
     // FR-146 over the clock-reading declarations, which have no function
     // node for the value checker's measure check to reach (FR-091-AC-30).
@@ -4435,7 +4427,7 @@ pub(crate) fn prepare(
             }),
         });
     }
-    prepare_models(inputs, state_clauses, meter)
+    prepare_models(inputs, state_clauses, exec)
 }
 
 /// A timed predicate's spans are relative to the declaration's own unit.
@@ -4708,12 +4700,12 @@ fn note_parameter_ranges(
 fn prepare_models(
     inputs: &Inputs<'_>,
     state_clauses: &mut [StateClauseDeclaration],
-    meter: &mut Meter,
+    exec: &mut StageExec,
 ) -> Result<TimedDrafts, SemanticCheckRefusal> {
     let mut budget = PartBudget {
         limit: inputs.nodes,
         used: 0,
-        meter,
+        exec,
         locate: inputs.locate,
     };
     // FR-230 "Clock-reading declarations": each body is checked once. A call

@@ -222,7 +222,7 @@ fn type_state_clauses(
             let mut contract_cx = crate::family::CheckContext::new(
                 &declarations,
                 budget.contract_limits,
-                &mut budget.contract_meter,
+                &mut budget.contract_exec,
                 &mut budget.contract_diagnostics,
                 &mut budget.contract_scopes,
             );
@@ -371,7 +371,7 @@ fn type_operation_clauses(
         let mut contract_cx = crate::family::CheckContext::new(
             &declarations,
             budget.contract_limits,
-            &mut budget.contract_meter,
+            &mut budget.contract_exec,
             &mut budget.contract_diagnostics,
             &mut budget.contract_scopes,
         );
@@ -462,7 +462,7 @@ fn type_type_invariants(
         let mut contract_cx = crate::family::CheckContext::new(
             &declarations,
             budget.contract_limits,
-            &mut budget.contract_meter,
+            &mut budget.contract_exec,
             &mut budget.contract_diagnostics,
             &mut budget.contract_scopes,
         );
@@ -558,7 +558,7 @@ fn type_terminals(
         let mut contract_cx = crate::family::CheckContext::new(
             &declarations,
             budget.contract_limits,
-            &mut budget.contract_meter,
+            &mut budget.contract_exec,
             &mut budget.contract_diagnostics,
             &mut budget.contract_scopes,
         )
@@ -678,7 +678,7 @@ fn type_timed_models(
         let mut contract_cx = crate::family::CheckContext::new(
             &declarations,
             budget.contract_limits,
-            &mut budget.contract_meter,
+            &mut budget.contract_exec,
             &mut budget.contract_diagnostics,
             &mut budget.contract_scopes,
         );

@@ -14,8 +14,8 @@
 use std::collections::BTreeMap;
 
 use filament_exact::{
-    admit_text, Decimal, EffectiveId, EnumMember, IllTypedCause, Meter, OptionValue, Outcome,
-    Rational, TextPayload, Value, ValueType,
+    admit_text, Decimal, EffectiveId, EnumMember, IllTypedCause, OptionValue, Outcome, Rational,
+    TextPayload, Value, ValueType,
 };
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
@@ -24,8 +24,8 @@ use fsl_forms::{
     ExactNumberKind, HistoryLiteralForm, HistoryRowForm, NameForm, RefinementForm,
     RefinementRowForm, TypeForm, TypeFormHead,
 };
-use ix_trace_rs::implements;
 use fsl_foundation::Span;
+use ix_trace_rs::implements;
 
 use super::{Checker, RefinementCause, RowContext, RowDraft};
 use crate::check::check::ScopedHistory;
@@ -272,11 +272,8 @@ impl<'c, 'a> Checker<'c, 'a> {
                 }
                 (HistoryLiteralForm::Text(text), ValueType::Text(text_type)) => {
                     let payload = TextPayload::from_source_literal(text.text(), text.spelling());
-                    match admit_text(
-                        &payload,
-                        text_type,
-                        &mut Meter::new(crate::check::UNBOUNDED_SCALAR_LIMITS),
-                    ) {
+                    let exec = crate::check::stage_exec::StageExec::roomy();
+                    match admit_text(&payload, text_type, exec.bounds(), exec.storage()) {
                         Outcome::Completed(text) => Ok(Value::Text(text)),
                         _ => Err(mismatch()),
                     }
@@ -512,11 +509,8 @@ mod stack_safe_history_tests {
             }
             (HistoryLiteralForm::Text(text), ValueType::Text(text_type)) => {
                 let payload = TextPayload::from_source_literal(text.text(), text.spelling());
-                match admit_text(
-                    &payload,
-                    text_type,
-                    &mut Meter::new(crate::check::UNBOUNDED_SCALAR_LIMITS),
-                ) {
+                let exec = crate::check::stage_exec::StageExec::roomy();
+                match admit_text(&payload, text_type, exec.bounds(), exec.storage()) {
                     Outcome::Completed(text) => Ok(Value::Text(text)),
                     _ => Err(mismatch()),
                 }

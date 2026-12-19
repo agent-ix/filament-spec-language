@@ -27,8 +27,8 @@ use ix_trace_rs::implements;
 
 use super::reading::free_occurrences;
 use super::{
-    self_path, timed, ClockConstraintDraft, Clocks, DataLiteral, Dnf, ClockElementBinding, FamilyDraft,
-    Located, PartBudget, ResetDraft, ClockSlotRef,
+    self_path, timed, ClockConstraintDraft, ClockElementBinding, ClockSlotRef, Clocks, DataLiteral,
+    Dnf, FamilyDraft, Located, PartBudget, ResetDraft,
 };
 use crate::check::check::reserved_slot_cause;
 use crate::check::refusal::{CheckCause, TemporalCause};
@@ -299,10 +299,10 @@ pub(super) fn invariant_bound(
         .collect::<Option<Vec<_>>>()
         .ok_or_else(|| timed(TemporalCause::TimeInvariantShape { span: form.span }))?;
     let binding = filament_checked::construct::clock_element_binding(
-            form.binder.name.clone(),
-            path.clone(),
-            ClockSlotRef::Family,
-        );
+        form.binder.name.clone(),
+        path.clone(),
+        ClockSlotRef::Family,
+    );
     let quantifier = Quantifier {
         query: BinderQuery::Forall,
         binder: &form.binder.name,
@@ -1065,15 +1065,18 @@ mod tests {
             body: form.expression.root_id(),
             span: Span { start: 0, end: 0 },
         };
-        let binding = filament_checked::construct::clock_element_binding("e".to_owned(), vec!["g".to_owned()], ClockSlotRef::Held(0));
+        let binding = filament_checked::construct::clock_element_binding(
+            "e".to_owned(),
+            vec!["g".to_owned()],
+            ClockSlotRef::Held(0),
+        );
         fixture.with_clocks(&[], vec![place], |clocks| {
-            let mut meter =
-                filament_exact::Meter::new(crate::check::family::SCALAR_LIMITS_UNLIMITED);
+            let mut exec = crate::check::stage_exec::StageExec::roomy();
             let locate = |_: Span| None;
             let mut budget = PartBudget {
                 limit,
                 used: 0,
-                meter: &mut meter,
+                exec: &mut exec,
                 locate: &locate,
             };
             body(&located, &quantifier, &binding, clocks, &mut budget)

@@ -1919,8 +1919,7 @@ pub fn check_clauses(
         .temporal_clauses
         .iter()
         .map(|clause| {
-            let mut meter =
-                filament_exact::Meter::new(crate::check::family::SCALAR_LIMITS_UNLIMITED);
+            let mut exec = crate::check::stage_exec::StageExec::roomy();
             let mut diagnostics = crate::family::DiagnosticSink::default();
             let mut scopes = crate::family::ScopeStack::default();
             let mut cx = CheckContext::new(
@@ -1929,7 +1928,7 @@ pub fn check_clauses(
                     input_bytes: u64::MAX,
                     node_count: u64::MAX,
                 },
-                &mut meter,
+                &mut exec,
                 &mut diagnostics,
                 &mut scopes,
             );
@@ -2267,9 +2266,7 @@ impl PropertyProvision for MeteredProperty<'_> {
 pub(crate) fn package_horizon(nodes: &[FormulaNode]) -> Result<u64, PackageClauseRefusal> {
     let rows = nodes.iter().enumerate().filter_map(|(index, node)| {
         let (operands, interval) = match node {
-            FormulaNode::Constant(_)
-            | FormulaNode::Holds
-            | FormulaNode::Aggregate => return None,
+            FormulaNode::Constant(_) | FormulaNode::Holds | FormulaNode::Aggregate => return None,
             FormulaNode::Not(operand) => (vec![operand.index()], None),
             FormulaNode::And(left, right)
             | FormulaNode::Or(left, right)

@@ -677,16 +677,14 @@ fn resolve_builtin<'f>(
             };
             let object = names.object_type_named(&name.name);
             names.observe_object_type(name, object.as_ref());
-            object
-                .map(ValueType::Reference)
-                .ok_or_else(|| {
-                    let cause = if name.is_qualified() {
-                        TypeFormFault::MissingQualifiedName(name.clone())
-                    } else {
-                        TypeFormFault::MissingName(name.name.clone())
-                    };
-                    fault(target, cause)
-                })
+            object.map(ValueType::Reference).ok_or_else(|| {
+                let cause = if name.is_qualified() {
+                    TypeFormFault::MissingQualifiedName(name.clone())
+                } else {
+                    TypeFormFault::MissingName(name.name.clone())
+                };
+                fault(target, cause)
+            })
         }
         BuiltinType::Quantity => {
             let (target, carrier) = match form.arguments.as_slice() {
@@ -768,11 +766,13 @@ fn quantity_bound(
     let source = units
         .resolve(&source_quantity)
         .ok_or_else(|| malformed(&TypeForm::name(bound.unit.name.clone(), bound.unit.span)))?;
+    let exec = super::stage_exec::StageExec::roomy();
     let converted = convert_quantity(
         source,
         target_unit,
         &QuantityTarget::Exact,
-        &mut filament_exact::Meter::new(super::family::SCALAR_LIMITS_UNLIMITED),
+        exec.bounds(),
+        exec.storage(),
     )
     .map_err(|_| TypeFormError {
         fault: TypeFormFault::Malformed,
@@ -873,9 +873,12 @@ pub(super) fn quantity_unit(
             id,
         );
         let base = table.resolve(&probe).ok_or_else(|| malformed(target))?;
+        let exec = super::stage_exec::StageExec::admitting_nothing();
         let (_, powered) = evaluate_quantity_unit(
             QuantityOperation::Power(base, &exponent),
-            &mut filament_exact::Meter::new(super::check::NO_CHARGE),
+            exec.canonical_limits(),
+            exec.bounds(),
+            exec.storage(),
         )
         .map_err(|refusal| {
             fault(

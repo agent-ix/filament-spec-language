@@ -101,7 +101,7 @@ impl<'a> Typing<'a, '_> {
         crate::family::CheckContext::new(
             declarations,
             self.budget.contract_limits,
-            &mut self.budget.contract_meter,
+            &mut self.budget.contract_exec,
             &mut self.budget.contract_diagnostics,
             &mut self.budget.contract_scopes,
         )
@@ -761,7 +761,13 @@ fn check_protocol<'a>(
                 &declarations,
                 content_refused,
             );
-            check_controls(typing, protocol, &mut checked, &declarations, context.profile);
+            check_controls(
+                typing,
+                protocol,
+                &mut checked,
+                &declarations,
+                context.profile,
+            );
             if typing.refusals.len() > refusals_before {
                 found.refused.insert(protocol.name.name.as_str());
                 protocol_check_refusals.push(refused(typing.refusals.split_off(refusals_before)));

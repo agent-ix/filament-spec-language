@@ -482,20 +482,27 @@ impl Checker<'_, '_> {
             .or(role_bound.as_deref())
             .unwrap_or(&self.bound);
         if let (Some(query), Some(profile), Some(span)) = (
-            self.declarations.scope.authoring.as_ref().filter(|query|
-                self.declarations.unit.is_none_or(|owner| owner == query.source().reference())
-            ),
+            self.declarations.scope.authoring.as_ref().filter(|query| {
+                self.declarations
+                    .unit
+                    .is_none_or(|owner| owner == query.source().reference())
+            }),
             self.profile,
             slot.form.spans.at(&[]),
         ) {
             let mut profile = profile;
             if slot.kind == SlotKind::Condition {
                 if let SlotOwner::Node(node) = slot.owner {
-                    if let Some(check) = self.protocol.checks.iter()
+                    if let Some(check) = self
+                        .protocol
+                        .checks
+                        .iter()
                         .take_while(|_| query.admit_source_work())
                         .find(|check| check.declaration == node)
                     {
-                        if let Some(selected) = self.profiles.iter()
+                        if let Some(selected) = self
+                            .profiles
+                            .iter()
                             .take_while(|_| query.admit_source_work())
                             .find(|selection| selection.selection.alias == check.using.alias)
                         {
@@ -508,16 +515,42 @@ impl Checker<'_, '_> {
             let reads: Box<dyn Iterator<Item = (usize, crate::check::claims::BinderSite)> + '_> =
                 if let SlotOwner::Role(index) = slot.owner {
                     let role = self.protocol.roles.get(index);
-                    Box::new((0..self.roots).map(|index| {
-                        (index, crate::check::authoring::binding_site(&canonical, index))
-                    }).chain(role.map(|role| {
-                        let at = protocol_location(&self.protocol.name.name, ProtocolSite::Role(&role.name.name));
-                        (self.roots, crate::check::authoring::binding_site(&at, self.roots))
-                    })))
+                    Box::new(
+                        (0..self.roots)
+                            .map(|index| {
+                                (
+                                    index,
+                                    crate::check::authoring::binding_site(&canonical, index),
+                                )
+                            })
+                            .chain(role.map(|role| {
+                                let at = protocol_location(
+                                    &self.protocol.name.name,
+                                    ProtocolSite::Role(&role.name.name),
+                                );
+                                (
+                                    self.roots,
+                                    crate::check::authoring::binding_site(&at, self.roots),
+                                )
+                            })),
+                    )
                 } else {
-                    Box::new(slot.readable.iter().copied().filter(|index|
-                        self.binders.get(*index).is_some_and(|binder| binder.unreadable.is_none())
-                    ).map(|index| (index, crate::check::authoring::binding_site(&canonical, index))))
+                    Box::new(
+                        slot.readable
+                            .iter()
+                            .copied()
+                            .filter(|index| {
+                                self.binders
+                                    .get(*index)
+                                    .is_some_and(|binder| binder.unreadable.is_none())
+                            })
+                            .map(|index| {
+                                (
+                                    index,
+                                    crate::check::authoring::binding_site(&canonical, index),
+                                )
+                            }),
+                    )
                 };
             query.protocol_scope(declarations.location, span, profile, reads);
         }
@@ -1209,31 +1242,41 @@ pub(crate) fn check(
             ))
         })
         .collect();
-    if let Some(query) = declarations.scope.authoring.as_ref().filter(|query|
-        declarations.unit.is_none_or(|owner| owner == query.source().reference())
-    ) {
+    if let Some(query) = declarations.scope.authoring.as_ref().filter(|query| {
+        declarations
+            .unit
+            .is_none_or(|owner| owner == query.source().reference())
+    }) {
         let canonical = protocol_location(&protocol.name.name, ProtocolSite::Declaration);
         for (index, binder) in binders.iter().enumerate() {
-            if !query.admit_source_work() { break; }
+            if !query.admit_source_work() {
+                break;
+            }
             if let Some(span) = binder_span(protocol, binder) {
                 if let Some(profile) = profile {
                     query.direct_context(span, profile, profile);
                 }
-                query.definition_with(span, || crate::check::authoring::Target::Binder(
-                    crate::check::authoring::binding_site(&canonical, index),
-                ));
+                query.definition_with(span, || {
+                    crate::check::authoring::Target::Binder(crate::check::authoring::binding_site(
+                        &canonical, index,
+                    ))
+                });
             }
         }
         for &index in role_binders.keys() {
-            if !query.admit_source_work() { break; }
+            if !query.admit_source_work() {
+                break;
+            }
             let role = &protocol.roles[index];
             let at = protocol_location(&protocol.name.name, ProtocolSite::Role(&role.name.name));
             if let Some(profile) = profile {
                 query.direct_context(role.name.span, profile, profile);
             }
-            query.definition_with(role.name.span, || crate::check::authoring::Target::Binder(
-                crate::check::authoring::binding_site(&at, roots),
-            ));
+            query.definition_with(role.name.span, || {
+                crate::check::authoring::Target::Binder(crate::check::authoring::binding_site(
+                    &at, roots,
+                ))
+            });
         }
     }
     let mut checker = Checker {
@@ -1781,18 +1824,10 @@ pub(crate) fn check(
             let mut scratch = EvaluationScratch::default();
             let mut can_exit = false;
             loop {
-                if let Err(incomplete) = cx.meter.charge(
-                    filament_exact::Charge::new(filament_exact::ChargePoint::DeclarationCheck)
-                        .work(filament_exact::Integer::from(1_u64)),
-                ) {
+                if let Err(denied) = cx.exec.charge_work(1) {
                     checker.refusals.push((
                         repeat.name.span,
-                        work_limit(
-                            incomplete.limit,
-                            incomplete.consumed,
-                            repeat.name.span,
-                            regions,
-                        ),
+                        work_limit(denied.limit, denied.actual, repeat.name.span, regions),
                     ));
                     break;
                 }
@@ -1975,7 +2010,7 @@ fn nested_repeats(
 
 fn work_limit(
     limit: u64,
-    consumed: u64,
+    actual: u128,
     span: Span,
     regions: &crate::check::DeclarationRegions,
 ) -> SemanticCheckRefusal {
@@ -1985,7 +2020,7 @@ fn work_limit(
             &fsl_foundation::diagnostic::LimitExceeded::new(
                 fsl_foundation::Setting::S3WorkUnits,
                 limit,
-                u128::from(consumed) + 1,
+                actual,
             )
             .at(regions.at_span(span).map(Locus::Region)),
         )),
@@ -2132,13 +2167,13 @@ fn partition(
         .iter()
         .map(|guard| atom_indices(guard, &atoms))
         .collect::<Vec<_>>();
-    let too_large = |limit: u64, consumed: u64| SemanticCheckRefusal {
+    let too_large = |limit: u64, actual: u128| SemanticCheckRefusal {
         location: Location::root(Origin::Expression),
         cause: Box::new(super::limit_cause(
             &fsl_foundation::diagnostic::LimitExceeded::new(
                 fsl_foundation::Setting::S3WorkUnits,
                 limit,
-                u128::from(consumed) + 1,
+                actual,
             )
             .at(regions.at_span(choice.name.span).map(Locus::Region)),
         )),
@@ -2149,11 +2184,8 @@ fn partition(
     let mut valuation = vec![false; atoms.expressions.len()];
     let mut scratch = EvaluationScratch::default();
     loop {
-        if let Err(incomplete) = cx.meter.charge(
-            filament_exact::Charge::new(filament_exact::ChargePoint::DeclarationCheck)
-                .work(filament_exact::Integer::from(1_u64)),
-        ) {
-            return Err(too_large(incomplete.limit, incomplete.consumed));
+        if let Err(denied) = cx.exec.charge_work(1) {
+            return Err(too_large(denied.limit, denied.actual));
         }
         let mut covering = Vec::new();
         for (index, guard) in guards.iter().enumerate() {

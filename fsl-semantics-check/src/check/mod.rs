@@ -115,11 +115,11 @@ mod rust_syntax;
 mod scc;
 mod type_environment_owner;
 pub use abstraction::{
-    AbstractionKey, AbstractionRefusal, AuthoredBinding, CheckedAbstractionRelation,
-    BindingValueViews, CheckedBinding, CheckedFrameBinding, CheckedOperationContractReferences,
-    CheckedOperationPopulation, FrameBinding, FrameNodes, MalformedEntry, ObjectBinding,
-    PopulationBinding, RustField, RustIdentifier, RustMemberName, RustParameter, RustPath,
-    RustReceiver, ValueView, ValueViewMember,
+    AbstractionKey, AbstractionRefusal, AuthoredBinding, BindingValueViews,
+    CheckedAbstractionRelation, CheckedBinding, CheckedFrameBinding,
+    CheckedOperationContractReferences, CheckedOperationPopulation, FrameBinding, FrameNodes,
+    MalformedEntry, ObjectBinding, PopulationBinding, RustField, RustIdentifier, RustMemberName,
+    RustParameter, RustPath, RustReceiver, ValueView, ValueViewMember,
 };
 pub use abstraction::{AbstractionNodeRefusal, AbstractionNodes};
 pub use clock_order::{clock_part_order, ClockConstraintOrder, ClockStepOrder, SlotMaximum};
@@ -145,9 +145,6 @@ pub use induction::{CheckedInduction, InductionName, InductionRefusal};
 pub use rust_syntax::{field_defect, identifier_defect, path_defect, PathDefect};
 mod facts;
 mod family;
-// The scalar limits of a caller that bounds nothing itself, for the model
-// layer's kernel admissions (a Text snapshot value's retention).
-pub(crate) use crate::value::limits::SCALAR_LIMITS_UNLIMITED as UNBOUNDED_SCALAR_LIMITS;
 mod field_refinement;
 mod identity;
 mod model_conformance;
@@ -258,7 +255,7 @@ pub(crate) mod step_read;
 #[cfg(any(test, feature = "test-support"))]
 /// Test-only helpers for S3 check fixtures.
 pub mod test_support {
-    use filament_exact::{Integer, Meter, Value};
+    use filament_exact::{Bounds, Integer, StorageBudget, Value};
 
     /// Text of a value's `Debug` rendering. `CheckCause` carries no value
     /// equality (its `Debug` is the stack-safe typed-graph rendering), so
@@ -306,17 +303,38 @@ pub mod test_support {
     pub fn check_context<'a, D>(
         declarations: &'a D,
         limits: StageLimits,
-        meter: &'a mut Meter,
+        exec: &'a mut TestExec,
         diagnostics: &'a mut crate::family::test_support::DiagnosticSink,
         scopes: &'a mut crate::family::test_support::ScopeStack,
     ) -> crate::family::CheckContext<'a, D> {
         super::family::fixtures::check_context(
             declarations,
             limits.0,
-            meter,
+            &mut exec.0,
             diagnostics.inner_mut(),
             scopes.inner_mut(),
         )
+    }
+
+    /// The stage context a direct family check runs under: value limits no
+    /// fixture reaches, and an unbounded work count.
+    pub struct TestExec(super::stage_exec::StageExec);
+
+    impl TestExec {
+        /// A context whose value limits and work count no fixture reaches.
+        pub fn roomy() -> Self {
+            Self(super::stage_exec::StageExec::roomy())
+        }
+
+        /// The immutable value limits and cancellation handle.
+        pub fn bounds(&self) -> &Bounds {
+            self.0.bounds()
+        }
+
+        /// The live byte owner of values built under the bounds.
+        pub fn storage(&self) -> &StorageBudget {
+            self.0.storage()
+        }
     }
 
     /// A `Boolean`-result fixture signature for [`declarations_for`].
@@ -367,7 +385,8 @@ pub mod test_support {
             _graph: &filament_checked::CheckedGraph,
             _reward: &CheckedReward,
             _arguments: Vec<Value>,
-            _meter: &mut Meter,
+            _bounds: &Bounds,
+            _storage: &StorageBudget,
         ) -> Result<Value, RewardEvaluationFailure> {
             Ok(Value::Integer(Integer::from(0_i64)))
         }
@@ -378,6 +397,7 @@ pub(crate) mod node_walk;
 mod settings;
 pub(crate) mod source_facts;
 mod source_model;
+pub(crate) mod stage_exec;
 pub use source_model::{
     package_of_source_rows, package_of_source_rows_with_funding, source_identity,
     source_type_node_key, SourceRowField, SourceRowFunding, SourceRowObject, SourceRowOperation,
@@ -708,13 +728,13 @@ pub fn builtin_text_type_key(
 // F6): the same duplication, for a `ValueDeclarations` test fixture, with
 // two different parameter shapes.
 //
-// `check_context` and the constant are test-support views of
-// `pub(crate)` items (`CheckContext::new`, `SCALAR_LIMITS_UNLIMITED`), so
+// `check_context` is a test-support view of
+// a `pub(crate)` item (`CheckContext::new`), so
 // the layer-5 evaluator's tests reach them without widening the items.
 #[cfg(any(test, feature = "test-support"))]
 pub use family::fixtures::{
     admitted_source, declaration, empty_scope, fixture_source, json_depth, received_kernel_causes,
-    root_location, scope_with, SCALAR_LIMITS_UNLIMITED,
+    root_location, scope_with,
 };
 pub use ir::{
     EqualityConversionEdgeIdentity, EqualityDimensionIdentity, EqualityDimensionRole,
@@ -1259,8 +1279,7 @@ pub struct SourceCheckedGraph {
     /// type's node.
     source_parameter_nodes:
         BTreeMap<(filament_exact::NodeKey, String, String), filament_exact::NodeKey>,
-    source_value_member_nodes:
-        BTreeMap<(filament_exact::NodeKey, String), filament_exact::NodeKey>,
+    source_value_member_nodes: BTreeMap<(filament_exact::NodeKey, String), filament_exact::NodeKey>,
     source_result_nodes: BTreeMap<(filament_exact::NodeKey, String), filament_exact::NodeKey>,
     clock_declaration_table: crate::model::clock_reference::normalization::ClockDeclarationTable,
     /// The FSL-only facts of each checked refinement, index-aligned with
@@ -1549,7 +1568,10 @@ impl DebugWith for SourceCheckedGraph {
             .field("time_sources", &Seq(time_sources, table))
             .field("time_units", &With(time_units, table))
             .field("source_parameter_nodes", &source_parameter_nodes.len())
-            .field("source_value_member_nodes", &source_value_member_nodes.len())
+            .field(
+                "source_value_member_nodes",
+                &source_value_member_nodes.len(),
+            )
             .field("source_result_nodes", &source_result_nodes.len())
             .field(
                 "source_clock_members",
@@ -3661,7 +3683,7 @@ impl SourceCheckedGraph {
             &mut nodes,
             clause_kind,
         );
-        let mut meter = filament_exact::Meter::new(family::SCALAR_LIMITS_UNLIMITED);
+        let mut exec = stage_exec::StageExec::roomy();
         let mut diagnostics = crate::family::DiagnosticSink::default();
         let mut scopes = crate::family::ScopeStack::default();
         let stage_limits = crate::family::FamilyContractStageLimits {
@@ -3671,7 +3693,7 @@ impl SourceCheckedGraph {
         let mut cx = crate::family::CheckContext::new(
             &self.scope,
             stage_limits,
-            &mut meter,
+            &mut exec,
             &mut diagnostics,
             &mut scopes,
         );

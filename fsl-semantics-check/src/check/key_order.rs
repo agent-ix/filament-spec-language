@@ -1417,7 +1417,7 @@ mod tests {
             (wrap("a", 1), 1),
             (leaf("q", "a", 0), 2),
             (leaf("p", "ab", 0), 3),
-            (wrap("a", 1).try_clone().unwrap(), 4),
+            (wrap("a", 1).clone(), 4),
             (leaf("p", "a", 1), 5),
             (inner.clone(), 6),
             (leaf("p", "", 0), 7),
@@ -1471,11 +1471,7 @@ mod tests {
     fn ranks_agree_with_node_key_order() {
         let mut input = keys(400);
         // Rebuild some keys independently so equal keys need not share storage.
-        let rebuilt: Vec<NodeKey> = input
-            .iter()
-            .step_by(7)
-            .map(|key| key.try_clone().unwrap())
-            .collect();
+        let rebuilt: Vec<NodeKey> = input.iter().step_by(7).map(|key| key.clone()).collect();
         input.extend(rebuilt);
         input.reverse();
         let mut expected = input.clone();
@@ -1496,7 +1492,7 @@ mod tests {
             (b.clone(), 0),
             (a.clone(), 1),
             (b.clone(), 2),
-            (a.try_clone().unwrap(), 3),
+            (a.clone(), 3),
         ];
         let order: Vec<i32> = sorted_by_key(items, |(key, _)| key)
             .into_iter()

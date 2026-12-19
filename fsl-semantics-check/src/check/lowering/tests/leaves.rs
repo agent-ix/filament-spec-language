@@ -866,7 +866,7 @@ fn a_leaf_walk_charges_the_node_limit() {
     }
 }
 
-/// Walk `union U { M(Text[0, 8; nfc]), Empty }` on its own work meter.
+/// Walk `union U { M(Text[0, 8; nfc]), Empty }` on its own work count.
 fn walk_one_union_text_leaf(work: u64) -> (Result<(), SemanticCheckRefusal>, u64, usize) {
     let types = TypeEnvironment::new(
         vec![union_declaration(
@@ -877,17 +877,14 @@ fn walk_one_union_text_leaf(work: u64) -> (Result<(), SemanticCheckRefusal>, u64
     )
     .expect("the union is well formed");
     let location = Location::root(filament_semantic_value::location::ExpressionOwner::Expression);
-    let mut meter = Meter::new(ScalarLimits {
-        work_units: work,
-        ..crate::check::family::SCALAR_LIMITS_UNLIMITED
-    });
+    let mut exec = crate::check::stage_exec::StageExec::roomy_with_work(work);
     let mut reach = HashMap::new();
     let compared = ValueType::Composite(handle("U"));
     let (result, leaves) = {
         let mut walk = LeafWalk {
             types: &types,
             location: &location,
-            meter: &mut meter,
+            exec: &mut exec,
             reach: &mut reach,
             stack: Vec::new(),
             prefixes: Vec::new(),
@@ -900,7 +897,7 @@ fn walk_one_union_text_leaf(work: u64) -> (Result<(), SemanticCheckRefusal>, u64
         let result = walk.run(&compared);
         (result, walk.leaves.len())
     };
-    (result, meter.consumed(MeterLimitKind::WorkUnits), leaves)
+    (result, exec.work_used(), leaves)
 }
 
 #[trace("FR-093-AC-25", "TC-415")]

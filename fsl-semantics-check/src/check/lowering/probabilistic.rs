@@ -1213,7 +1213,7 @@ mod stack_safe_tests {
     use filament_checked::model::domain_package::DomainPackageRef;
     use filament_checked::model::probabilistic::{ModelSubjectRef, ProbScheduler};
     use filament_checked::model::timed::ClockId;
-    use filament_exact::{Meter, Origin, Role};
+    use filament_exact::{Origin, Role};
     use filament_semantic_value::selection::DefinitionRef;
     use ix_trace_rs::trace;
     use std::collections::BTreeSet;
@@ -1628,7 +1628,7 @@ mod stack_safe_tests {
             Vec::new()
         };
         let mut occurrences = DeclarationOccurrences::default();
-        let mut meter = Meter::new(crate::check::family::SCALAR_LIMITS_UNLIMITED);
+        let mut exec = crate::check::stage_exec::StageExec::roomy();
         let mut lowering = Lowering::new_with_source_owners(
             &scope,
             &owner,
@@ -1639,7 +1639,7 @@ mod stack_safe_tests {
             None,
             0,
             &mut occurrences,
-            &mut meter,
+            &mut exec,
             "test-package",
         );
         let at = root_location();

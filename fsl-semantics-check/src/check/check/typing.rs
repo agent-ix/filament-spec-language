@@ -2858,9 +2858,11 @@ impl<'a> Typer<'a> {
                     &location,
                 )));
             }
-            if self.scope.authoring.is_some() && self.hyper.as_ref().is_some_and(|hyper|
-                hyper.finite_traces.contains_key(&execution.name)
-                    || hyper.executions.contains_key(&execution.name))
+            if self.scope.authoring.is_some()
+                && self.hyper.as_ref().is_some_and(|hyper| {
+                    hyper.finite_traces.contains_key(&execution.name)
+                        || hyper.executions.contains_key(&execution.name)
+                })
             {
                 self.observe_missing_record_field(*member_span);
             }
@@ -3502,18 +3504,15 @@ impl<'a> Typer<'a> {
                     return Err(super::cancelled_refusal(location));
                 }
                 if let Some(context) = self.context.as_mut() {
-                    if let Err(incomplete) = context.meter.charge(
-                        filament_exact::Charge::new(filament_exact::ChargePoint::DeclarationCheck)
-                            .work(Integer::one()),
-                    ) {
+                    if let Err(denied) = context.exec.charge_work(1) {
                         return Err(SemanticCheckRefusal {
                             location: location.clone(),
                             cause: Box::new(CheckCause::ResourceExhausted(Box::new(
                                 StageLimitCause {
                                     stage: CheckingStage::Typing,
                                     kind: CheckingLimitKind::WorkBudget,
-                                    limit: incomplete.limit,
-                                    actual: u128::from(incomplete.consumed) + 1,
+                                    limit: denied.limit,
+                                    actual: denied.actual,
                                     region: None,
                                 },
                             ))),
@@ -4774,27 +4773,21 @@ impl<'a> Typer<'a> {
                                     if self.cancel.is_some_and(filament_exact::Cancel::poll) {
                                         return Err(super::cancelled_refusal(&location));
                                     }
-                                    let denied =
-                                        if let Some(context) = &mut self.context {
-                                            context
-                                    .meter
-                                    .charge(
-                                        filament_exact::Charge::new(
-                                            filament_exact::ChargePoint::DeclarationCheck,
-                                        )
-                                        .work(Integer::one()),
-                                    )
-                                    .err()
-                                    .map(|denial| (denial.limit, u128::from(denial.consumed) + 1))
-                                        } else {
-                                            self.integer_division_work =
-                                                self.integer_division_work.saturating_add(1);
-                                            (self.integer_division_work > self.limits.work_budget())
-                                                .then_some((
-                                                    self.limits.work_budget(),
-                                                    u128::from(self.integer_division_work),
-                                                ))
-                                        };
+                                    let denied = if let Some(context) = &mut self.context {
+                                        context
+                                            .exec
+                                            .charge_work(1)
+                                            .err()
+                                            .map(|denied| (denied.limit, denied.actual))
+                                    } else {
+                                        self.integer_division_work =
+                                            self.integer_division_work.saturating_add(1);
+                                        (self.integer_division_work > self.limits.work_budget())
+                                            .then_some((
+                                                self.limits.work_budget(),
+                                                u128::from(self.integer_division_work),
+                                            ))
+                                    };
                                     match denied {
                                         Some((limit, actual)) => Err(refuse(
                                             &location,

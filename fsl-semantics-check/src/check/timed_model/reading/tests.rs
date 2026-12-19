@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-use filament_exact::Meter;
 use fsl_forms::{ArmForm, BuiltinType, CaseForm, DeclaredName, FunctionDeclaration, TypeForm};
 use ix_trace_rs::trace;
 
 use super::super::stack_safe_fixture::{located, Fixture, Tree};
 use super::*;
-use crate::check::family::SCALAR_LIMITS_UNLIMITED;
 use crate::small_stack::on_small_stack;
 
 /// How deep the deep tests nest: a native frame per level overflows the
@@ -1710,15 +1708,12 @@ fn over_site<R>(
             declarations: clocks.declarations,
             context: fixture.context.clone(),
         };
-        let mut meter = Meter::new(filament_exact::ScalarLimits {
-            work_units: work,
-            ..SCALAR_LIMITS_UNLIMITED
-        });
+        let mut exec = crate::check::stage_exec::StageExec::roomy_with_work(work);
         let locate = |_: Span| None;
         let mut budget = PartBudget {
             limit: u64::MAX,
             used: 0,
-            meter: &mut meter,
+            exec: &mut exec,
             locate: &locate,
         };
         body(&expansion, root, &mut budget)

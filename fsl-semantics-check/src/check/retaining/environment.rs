@@ -2,6 +2,7 @@
 //! The Environment stage of the checking pass: the scope, signatures and
 //! model tables that the later stages type against.
 
+use super::super::stage_exec::StageExec;
 use super::super::*;
 use super::admission::Admitted;
 use super::CheckRun;
@@ -11,7 +12,7 @@ use crate::library::extension::HeldExtensions;
 use crate::model::normalize::EffectiveView;
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::dispatch::DispatchTable;
-use filament_exact::{EffectiveId, Meter, NodeKey};
+use filament_exact::{EffectiveId, NodeKey};
 use filament_semantic_value::declaration::PendingTypeEnvironment;
 use filament_semantic_value::selection::DefinitionRef;
 use filament_semantic_value::unit::UnitGraph;
@@ -203,12 +204,12 @@ pub(in crate::check) struct Declarations<T = Vec<ModelTimeSource>> {
 }
 
 /// What only the Functions stage takes: the functions it consumes and the
-/// admission meter it opens the budget on.
+/// admission context it opens the budget on.
 pub(in crate::check) struct FunctionInputs {
     pub(in crate::check) functions: Vec<FunctionDeclaration>,
     pub(in crate::check) function_modes: BTreeMap<String, CheckMode>,
     pub(in crate::check) function_selections: BTreeMap<usize, AuthoredProfileSelection>,
-    pub(in crate::check) meter: Meter,
+    pub(in crate::check) exec: StageExec,
 }
 
 /// What only the Clauses stage takes.
@@ -395,7 +396,7 @@ pub(in crate::check) fn build(
 ) -> Result<BuiltEnvironment, Vec<SemanticCheckRefusal>> {
     let Admitted {
         mut declarations,
-        mut meter,
+        mut exec,
         timed_drafts,
         regions,
         checked_task_sets,
@@ -425,7 +426,7 @@ pub(in crate::check) fn build(
             time_sources: &declarations.time_sources,
             hybrids: &declarations.hybrids,
             dispatch_tables: &dispatch_tables,
-            sealing_meter: &mut meter,
+            sealing_exec: &mut exec,
             limits: run.limits,
         },
     )?;
@@ -539,7 +540,7 @@ pub(in crate::check) fn build(
         extension_definitions,
     };
     let (declarations, function_inputs, clause_inputs) =
-        later_declarations(declarations, meter, timed_drafts);
+        later_declarations(declarations, exec, timed_drafts);
     let remaining = Remaining {
         declarations,
         regions,
@@ -563,7 +564,7 @@ pub(in crate::check) fn build(
 /// The pattern names every field, so a new one must be placed.
 fn later_declarations(
     declarations: PackageDeclarations,
-    meter: Meter,
+    exec: StageExec,
     timed_drafts: TimedDrafts,
 ) -> (Declarations, FunctionInputs, ClauseInputs) {
     let PackageDeclarations {
@@ -699,7 +700,7 @@ fn later_declarations(
         functions,
         function_modes,
         function_selections,
-        meter,
+        exec,
     };
     let clause_inputs = ClauseInputs {
         state_clauses,

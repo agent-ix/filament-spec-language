@@ -16,14 +16,14 @@
 
 use super::source_facts::{HyperClauseFacts, MatchConjunctFacts, RelationFacts};
 use crate::check::Edge;
-use filament_checked::model::hyper::{
-    self as provider, ArgumentRead, AtomSlot, CheckedAtomCondition, CheckedHyperClause,
-    CheckedQuantifier, CheckedStepPredicate, CopyGenerator, CopyGroup,
-    HyperForm, HyperIdentity, HyperUnsupported, ObjectParameter, StepRead,
-};
-use filament_checked::model::operation::OperationKey;
 #[cfg(any(test, feature = "test-support"))]
 use filament_checked::model::hyper::CheckedModelRelation;
+use filament_checked::model::hyper::{
+    self as provider, ArgumentRead, AtomSlot, CheckedAtomCondition, CheckedHyperClause,
+    CheckedQuantifier, CheckedStepPredicate, CopyGenerator, CopyGroup, HyperForm, HyperIdentity,
+    HyperUnsupported, ObjectParameter, StepRead,
+};
+use filament_checked::model::operation::OperationKey;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
@@ -64,8 +64,8 @@ use crate::model::state::StateModel;
 use filament_checked::model::capability::Capability;
 use filament_checked::model::operation::OperationLookup;
 use filament_checked::model::population::PopulationDomain;
-use filament_checked::model::temporal::TemporalProfile;
 use filament_checked::model::temporal::TemporalClaim;
+use filament_checked::model::temporal::TemporalProfile;
 use filament_checked::CheckedBody;
 
 mod argument;
@@ -1483,17 +1483,21 @@ fn check_finite(
     let body_location = Location::root(Origin::TypeDeclaration {
         name: format!("finite hyper {} body", form.name.name),
     });
-    if let Some(query) = scope.authoring.as_ref().filter(|query|
-        source.as_ref().unwrap_or(temporal.source) == query.source().reference()
-    ) {
-        if let Some(selected) = temporal.selections.iter()
-            .find(|selection| selection.alias == form.profile.alias && selection.profile == Some(profile))
-        {
+    if let Some(query) = scope
+        .authoring
+        .as_ref()
+        .filter(|query| source.as_ref().unwrap_or(temporal.source) == query.source().reference())
+    {
+        if let Some(selected) = temporal.selections.iter().find(|selection| {
+            selection.alias == form.profile.alias && selection.profile == Some(profile)
+        }) {
             let profile = &selected.identity;
             query.direct_context(form.span, profile, profile);
         }
         for (index, quantifier) in form.quantifiers.iter().enumerate() {
-            if !query.admit_source_work() { break; }
+            if !query.admit_source_work() {
+                break;
+            }
             query.hyper_binding(
                 &body_location,
                 &quantifier.variable,
@@ -1609,26 +1613,40 @@ fn check_behaviours<'a>(
     // parameters resolved, and it checked clean before.
     let resolved = found.is_empty();
     let source = declarations.clause_source.borrow();
-    let authoring = scope.authoring.as_ref().filter(|query|
-        source.as_ref().unwrap_or(temporal.source) == query.source().reference()
-    );
+    let authoring = scope
+        .authoring
+        .as_ref()
+        .filter(|query| source.as_ref().unwrap_or(temporal.source) == query.source().reference());
     let claim = authoring.map(|_| lowering::hyper_location(clause_index, lowering::Site::Claim));
     let authoring = authoring.zip(claim.as_ref());
     if let Some((query, claim)) = authoring.filter(|_| resolved) {
-        if let Some(selected) = temporal.selections.iter()
-            .find(|selection| selection.alias == form.profile.alias && selection.profile == Some(profile))
-        {
+        if let Some(selected) = temporal.selections.iter().find(|selection| {
+            selection.alias == form.profile.alias && selection.profile == Some(profile)
+        }) {
             query.direct_context(form.span, &selected.identity, &selected.identity);
         }
         for (index, (token, checked)) in form.quantifiers.iter().zip(&quantifiers).enumerate() {
-            if !query.admit_source_work() { break; }
-            query.hyper_binding(claim, &token.variable, super::HyperBindingSlot::Trace(index), None, Some(checked.model_alias()));
+            if !query.admit_source_work() {
+                break;
+            }
+            query.hyper_binding(
+                claim,
+                &token.variable,
+                super::HyperBindingSlot::Trace(index),
+                None,
+                Some(checked.model_alias()),
+            );
         }
         for (index, (token, checked)) in form.parameters.iter().zip(&parameters).enumerate() {
-            if !query.admit_source_work() { break; }
+            if !query.admit_source_work() {
+                break;
+            }
             query.hyper_binding(
-                claim, &token.name, super::HyperBindingSlot::Parameter(index),
-                Some(&ValueType::Reference(checked.object().clone())), Some(checked.alias()),
+                claim,
+                &token.name,
+                super::HyperBindingSlot::Parameter(index),
+                Some(&ValueType::Reference(checked.object().clone())),
+                Some(checked.alias()),
             );
         }
     }
@@ -3871,9 +3889,10 @@ fn check_relation(
         name: format!("relation {} body", form.name.name),
     });
     let source = declarations.clause_source.borrow();
-    let authoring = scope.authoring.as_ref().filter(|query|
-        source.as_ref().unwrap_or(temporal.source) == query.source().reference()
-    );
+    let authoring = scope
+        .authoring
+        .as_ref()
+        .filter(|query| source.as_ref().unwrap_or(temporal.source) == query.source().reference());
     let mut found: Vec<Found> = Vec::new();
     let mut executions = Vec::with_capacity(form.executions.len());
     let mut execution_aliases = Vec::with_capacity(form.executions.len());
@@ -3919,8 +3938,11 @@ fn check_relation(
         let self_type = ValueType::Reference(operation.declaring_type());
         if let Some(query) = authoring {
             query.hyper_binding(
-                &body_location, &binding.variable, super::HyperBindingSlot::Execution(executions.len()),
-                Some(&self_type), None,
+                &body_location,
+                &binding.variable,
+                super::HyperBindingSlot::Execution(executions.len()),
+                Some(&self_type),
+                None,
             );
         }
         fields.insert("self".to_owned(), (self_slot, self_type.clone()));
@@ -4056,11 +4078,8 @@ fn relation_component_reads(
         .enumerate()
         .map(|(index, execution)| (execution.variable.name.as_str(), index))
         .collect();
-    let observations = crate::check::observations_of(
-        typed_body.root(),
-        Observation::Current,
-        parameter_count,
-    );
+    let observations =
+        crate::check::observations_of(typed_body.root(), Observation::Current, parameter_count);
     let mut reads = BTreeMap::new();
     let mut pending = vec![(expression.root(), Vec::<usize>::new())];
     while let Some((node, path)) = pending.pop() {
@@ -4176,8 +4195,7 @@ pub fn check_hyper_clauses(
         .hyper_clauses
         .iter()
         .map(|clause| {
-            let mut meter =
-                filament_exact::Meter::new(crate::check::family::SCALAR_LIMITS_UNLIMITED);
+            let mut exec = crate::check::stage_exec::StageExec::roomy();
             let mut diagnostics = crate::family::DiagnosticSink::default();
             let mut scopes = crate::family::ScopeStack::default();
             let mut cx = CheckContext::new(
@@ -4186,7 +4204,7 @@ pub fn check_hyper_clauses(
                     input_bytes: u64::MAX,
                     node_count: u64::MAX,
                 },
-                &mut meter,
+                &mut exec,
                 &mut diagnostics,
                 &mut scopes,
             )
