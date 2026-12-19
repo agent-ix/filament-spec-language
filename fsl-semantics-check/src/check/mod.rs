@@ -4453,15 +4453,86 @@ impl SourceCheckedGraph {
     /// conjunction.
     #[cfg(any(test, feature = "test-support"))]
     pub fn drop_temporal_guard_left_conjunct_after_s3(&mut self, clause: usize) {
-        // The kernel offers no copy of a checked temporal clause, its
-        // aggregate conditions or its node, and the graph shares its clause
-        // list behind an `Arc`, so the one clause cannot be rebuilt with its
-        // guard cut back. Until the kernel gives a copy, a test that needs a
-        // cut guard stops here rather than check a guard that was not cut.
-        let _ = clause;
-        panic!(
-            "no kernel copy of a checked temporal clause: the guard cannot be cut back after S3"
+        let values = filament_exact::ValueLimits {
+            integer_bits: 1 << 16,
+            decimal_digits: 1 << 16,
+            scale_expansion: 1 << 16,
+            text_input_bytes: 1 << 16,
+            text_scalars: 1 << 16,
+            normalized_scalars: 1 << 16,
+            unit_edges: 1 << 16,
+            value_occurrences: 1 << 16,
+        };
+        let bounds = filament_exact::Bounds::new(values, filament_exact::Cancel::new());
+        let storage =
+            filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, 1 << 30);
+        let exact = exact_ops::Exact::new(&bounds, &storage);
+        let node = &self.checked.temporal_clauses()[clause];
+        let (guard, slots) = node.guard().expect("a guarded clause");
+        let filament_checked::node::NodeKind::Connective(
+            filament_checked::node::Connective::And,
+            _,
+            _,
+            right,
+        ) = *guard.root().kind()
+        else {
+            panic!("the guard is a conjunction");
+        };
+        let cut = self
+            .scope
+            .facts
+            .cut_back_to(guard, right, exact)
+            .expect("the guard copies within the fixture limits");
+        let slotted = |(body, slots): &(filament_checked::node::CheckedBody, usize)| {
+            (
+                body.checked_copy(&bounds, &storage)
+                    .expect("a body copies within the fixture limits"),
+                *slots,
+            )
+        };
+        let rebuilt = filament_checked::construct::checked_temporal_clause_node(
+            node.clause()
+                .checked_copy(&bounds, &storage)
+                .expect("the clause copies within the fixture limits"),
+            node.identity().clone(),
+            node.claim().clone(),
+            node.over().clone(),
+            node.formula_nodes().to_vec(),
+            node.conditions()
+                .iter()
+                .map(|(index, condition)| (*index, slotted(condition)))
+                .collect(),
+            node.aggregates()
+                .iter()
+                .map(|(index, aggregate)| {
+                    (
+                        *index,
+                        aggregate
+                            .checked_copy(&bounds, &storage)
+                            .expect("the aggregates copy within the fixture limits"),
+                    )
+                })
+                .collect(),
+            Some((cut, slots)),
+            node.captures().iter().map(slotted).collect(),
         );
+        let mut rebuilt = Some(rebuilt);
+        let mut clauses = Vec::with_capacity(self.checked.temporal_clauses().len());
+        for (index, other) in self.checked.temporal_clauses().iter().enumerate() {
+            clauses.push(match (index == clause, rebuilt.take()) {
+                (true, Some(replacement)) => replacement,
+                (_, taken) => {
+                    rebuilt = taken;
+                    other
+                        .checked_copy(&bounds, &storage)
+                        .expect("a clause copies within the fixture limits")
+                }
+            });
+        }
+        self.checked = std::sync::Arc::new(filament_checked::construct::replace_temporal_clauses(
+            &self.checked,
+            clauses,
+        ));
     }
 
     /// FR-383: typed refusals attributed to individual protocol declarations.
