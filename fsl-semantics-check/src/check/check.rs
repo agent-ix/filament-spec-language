@@ -3991,8 +3991,12 @@ impl<'a> Typer<'a> {
     pub(crate) fn include_formed_units(
         &mut self,
         formed: &filament_checked::model::function::FormedUnits,
-    ) {
-        formed.seed(&mut self.units);
+        location: &Location,
+    ) -> Result<(), SemanticCheckRefusal> {
+        let units = std::mem::replace(&mut self.units, UnitScope::new(self.scope.types.units()));
+        let seeded = units.seed(formed.units(), self.exec.bounds(), self.exec.storage());
+        self.units = seeded.map_err(|stop| self.stopped(location, &stop))?;
+        Ok(())
     }
 
     /// Every compound unit this pass formed (FR-094: kept until lowering
@@ -4702,7 +4706,7 @@ impl<'a> Typer<'a> {
         if let Some(local) = self.local(name) {
             return Ok(node(
                 NodeKind::Local(local.slot),
-                local.value_type.clone(),
+                self.copy_type(&local.value_type, location)?,
                 location,
             ));
         }
@@ -4721,7 +4725,7 @@ impl<'a> Typer<'a> {
                 {
                     return Ok(node(
                         NodeKind::Local(local.slot),
-                        local.value_type.clone(),
+                        self.copy_type(&local.value_type, location)?,
                         location,
                     ));
                 }
@@ -4786,11 +4790,10 @@ impl<'a> Typer<'a> {
         if let Some((shape, member)) = names.variant_case_named(name) {
             let rank = u32::try_from(member.position())
                 .expect("an admitted variant type has far fewer than u32::MAX members");
+            let member = EnumMember::construct(member.variant(), rank, self.bounds(), self.storage())
+                .map_err(|stop| self.stopped(location, &stop))?;
             return Ok(node(
-                NodeKind::Literal(CheckedLiteral(Value::Enum(EnumMember::new(
-                    member.variant(),
-                    rank,
-                )))),
+                NodeKind::Literal(CheckedLiteral(Value::Enum(member))),
                 ValueType::Enum(shape),
                 location,
             ));
@@ -5142,7 +5145,8 @@ impl<'a> Typer<'a> {
                 let (Some(l), Some(r)) = (uncarried_quantity_unit(l).and_then(|id| self.units.get(id.clone())), uncarried_quantity_unit(r).and_then(|id| self.units.get(id.clone()))) else {
                     return Err(mismatch(location));
                 };
-                check_comparable(l, r)
+                check_comparable(l, r, self.bounds(), self.storage())
+                    .map_err(|stop| self.stopped(location, &stop))?
                     .map_err(|refusal| SemanticCheckRefusal::from_ill_typed(location, refusal))?;
                 OrderedKind::Quantities
             }
@@ -5190,16 +5194,16 @@ impl<'a> Typer<'a> {
             return Err(operand_mismatch(
                 location,
                 ordering_binary_operator(operator),
-                left.value_type.clone(),
-                right.value_type.clone(),
+                self.copy_type(&left.value_type, location)?,
+                self.copy_type(&right.value_type, location)?,
             ));
         };
         if left_type != right_type {
             return Err(operand_mismatch(
                 location,
                 ordering_binary_operator(operator),
-                left.value_type.clone(),
-                right.value_type.clone(),
+                self.copy_type(&left.value_type, location)?,
+                self.copy_type(&right.value_type, location)?,
             ));
         }
         // Each operand is evaluated once and read by every part of the
@@ -5209,15 +5213,15 @@ impl<'a> Typer<'a> {
         let mut bindings = Vec::new();
         let mut operand = |this: &mut Self, operand: NodeDraft| {
             if matches!(operand.kind, NodeKind::Local(_) | NodeKind::Literal(_)) {
-                return this.push(operand);
+                return Ok(this.push(operand));
             }
-            let value_type = operand.value_type.clone();
+            let value_type = this.copy_type(&operand.value_type, location)?;
             let value = this.push(operand);
             let slot = this.fresh_slot("#ieee_operand");
             bindings.push((slot, value));
-            this.push(node(NodeKind::Local(slot), value_type, location))
+            Ok::<_, SemanticCheckRefusal>(this.push(node(NodeKind::Local(slot), value_type, location)))
         };
-        let (left, right) = (operand(self, left), operand(self, right));
+        let (left, right) = (operand(self, left)?, operand(self, right)?);
         let (lesser, greater, strict) = match operator {
             OrderingOperator::Less => (left, right, true),
             OrderingOperator::LessOrEqual => (left, right, false),
