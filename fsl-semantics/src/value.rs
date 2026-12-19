@@ -8,7 +8,7 @@ pub use fsl_semantics_value::value::{
     DimensionEquivalencePreimage, DimensionPreimage, FairnessTarget, HeaderLayer, LayerForm,
     Member, ModelRole, ModelSubject, NATIVE_DIAGNOSTICS_IDENTITY, NodeOwner, NominalRefusal,
     OwnerSelection, OwnerSubject, TemporalRole, Trigger, TypeArgumentAlias, UnitPreimage,
-    WitnessKind, WitnessRequest, identity_limit,
+    WitnessKind, WitnessRequest,
 };
 
 /// Closed enumeration identities and declaration admission.

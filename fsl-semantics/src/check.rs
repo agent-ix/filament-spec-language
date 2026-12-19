@@ -14,6 +14,7 @@ pub use fsl_semantics_check::check::{
     claim_over_location, claim_reads, claim_reads_clock, claim_requirements,
     claim_requirements_over, claim_reward_read, classify_package_hyper_facts,
     clock_field_member_type, clock_part_order, clock_predicate_operands, clock_reference_target,
+    sort_clock_constraints,
     collection_kind, composition_components, declaration_location, delay_node_key,
     derived_node_key, duration_window_model_nodes, duration_window_units, environment_bounds,
     field_defect, formula_member_path, fsl_population, granularity_spelling, has_existential_match,
