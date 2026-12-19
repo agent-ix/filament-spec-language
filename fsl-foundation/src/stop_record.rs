@@ -172,31 +172,6 @@ pub struct CallFrame {
     pub location: Option<Location>,
 }
 
-/// The evaluator's own position and frames, read only when a stop is built.
-///
-/// A route implements this over the state it already holds, so a location is
-/// cloned when a stop reports one and never once per step.
-pub trait StopSource {
-    /// The source location of the operation that stopped.
-    fn location(&self) -> Option<Location>;
-    /// The live call frames, outermost first.
-    fn call_stack(&self) -> Vec<CallFrame>;
-}
-
-/// A [`StopSource`] for a stop that arises outside any evaluator frame.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct NoSource;
-
-impl StopSource for NoSource {
-    fn location(&self) -> Option<Location> {
-        None
-    }
-
-    fn call_stack(&self) -> Vec<CallFrame> {
-        Vec::new()
-    }
-}
-
 /// The route's own search position: a state index, step, sample, candidate or
 /// replay event.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
