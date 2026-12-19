@@ -32,16 +32,17 @@ mod funded_population_tests {
             fsl_foundation::IntakeLimits::default(),
         )
         .unwrap();
-        let package = crate::model::intake::read_domain_package(selection, &document).unwrap();
-        let limits = crate::model::accounting::ModelNormalizationLimits::default();
         let (bounds, storage) = context();
+        let package = crate::model::intake::read_domain_package(selection, &document, &bounds, &storage)
+            .unwrap()
+            .unwrap();
+        let limits = crate::model::accounting::ModelNormalizationLimits::default();
         let crate::model::normalize::NormalizeOutcome::Completed(view) =
             crate::model::normalize::normalize(&package, limits, &bounds, &storage)
         else {
             panic!("real model fixture normalizes");
         };
-        let types = TypeEnvironment::default();
-        StateModel::from_views([view], &types, limits)
+        StateModel::from_views([view], TypeEnvironment::default(), limits)
     }
 
     fn assert_owner_rows(model: &StateModel, actual: &[PopulationTypes<'_>]) {
@@ -299,7 +300,7 @@ mod stack_safe {
         let types = TypeEnvironment::default();
         let model = StateModel::from_views(
             std::iter::empty(),
-            &types,
+            TypeEnvironment::default(),
             ModelNormalizationLimits::default(),
         );
         let (bounds, storage) = fsl_semantics_value::test_context::context();

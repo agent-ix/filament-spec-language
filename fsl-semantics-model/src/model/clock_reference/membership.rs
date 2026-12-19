@@ -202,42 +202,6 @@ impl<'a> Check<'a> {
         Ok(types.conforms(actual, target, self.bounds, self.storage)?)
     }
 
-    #[implements("FR-1040-AC-9", "FR-226-AC-13")]
-    #[cfg(any(test, feature = "test-support"))]
-    pub(super) fn owner_scope(
-        &mut self,
-        scope: &DeclarationScope,
-        owner: &ObjectReference,
-        declarations: &ClockDeclarationTable,
-        types: &TypeEnvironment,
-    ) -> Result<bool, IdentityError> {
-        self.work()?;
-        let mut declarations_iter = types.object_types();
-        loop {
-            self.work()?;
-            let Some(declaration) = declarations_iter.next() else {
-                return Ok(false);
-            };
-            let target = declaration.key_ref();
-            let original = target.original();
-            let actual_scope = declarations
-                .source_declarations()
-                .catalog_scope_parts_with(
-                    original.package(),
-                    original.node(),
-                    self.bounds,
-                    self.storage,
-                )?;
-            if let Some(actual_scope) = actual_scope {
-                if self.scope(actual_scope, scope)?
-                    && self.conforms(types, owner.object_type(), target)?
-                {
-                    return Ok(true);
-                }
-            }
-        }
-    }
-
     #[implements("FR-230-AC-45", "FR-226-AC-13")]
     pub(super) fn declared_template(
         &mut self,

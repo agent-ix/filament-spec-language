@@ -568,12 +568,18 @@ mod tests {
             (holder.clone(), "o".into(), field_b.clone(), origin(&old)),
         ]);
         let base = environment.into_reference_origin_indices();
-        let first = ObjectEnvironment::default().with_reference_origin_indices_delta(
-            &base,
-            vec![(holder.clone(), "o".into(), field_a.clone(), origin(&chosen))],
-        );
+        let (bounds, storage) = fsl_semantics_value::test_context::context();
+        let first = ObjectEnvironment::default()
+            .with_reference_origin_indices_delta_with_budget(
+                &base,
+                vec![(holder.clone(), "o".into(), field_a.clone(), origin(&chosen))],
+                &bounds,
+                &storage,
+            )
+            .unwrap();
         let first = first.into_reference_origin_indices();
-        let overlaid = ObjectEnvironment::default().with_reference_origin_indices_delta(
+        let overlaid = ObjectEnvironment::default()
+            .with_reference_origin_indices_delta_with_budget(
             &first,
             vec![
                 (holder.clone(), "o".into(), field_a.clone(), origin(&chosen)),
@@ -584,7 +590,10 @@ mod tests {
                     ReferenceOrigins::default(),
                 ),
             ],
-        );
+            &bounds,
+            &storage,
+        )
+        .unwrap();
         assert!(Arc::ptr_eq(
             overlaid.field_origins.as_ref().expect("original base"),
             base.fields.as_ref().expect("base")

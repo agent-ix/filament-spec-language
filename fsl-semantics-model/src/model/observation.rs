@@ -4455,7 +4455,7 @@ fn check_argument_bounds(
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<(), AdmissionFailure> {
-    let member_bounds = crate::model::state::member_bounds(views, bounds, storage)?;
+    let member_bounds = crate::model::state::member_bounds(views);
     if member_bounds.is_empty() {
         return Ok(());
     }

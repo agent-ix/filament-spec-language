@@ -2549,7 +2549,7 @@ mod tests {
         assert_eq!(
             *binding.universe(),
             view.object_universe()
-                .identity()
+                .identity(&bounds, &storage)
                 .expect("a populated universe"),
             "the binding's universe is the view's own"
         );

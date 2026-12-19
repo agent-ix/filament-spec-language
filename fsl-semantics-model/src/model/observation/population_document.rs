@@ -564,6 +564,8 @@ mod tests {
             GeneralizationClosure::Closed,
             Some(3),
             &mut meter,
+            &fsl_semantics_value::test_context::context().0,
+            &fsl_semantics_value::test_context::context().1,
         );
         assert_eq!(meter.admission_count(), expected_charges);
         assert_eq!(
@@ -836,6 +838,8 @@ mod tests {
                 &mut pre_meter,
                 &mut post_meter,
                 &mut frame_meter,
+                &fsl_semantics_value::test_context::context().0,
+                &fsl_semantics_value::test_context::context().1,
             );
             assert_eq!(pre_meter.admission_count(), 2);
             assert_eq!(post_meter.admission_count(), 2);

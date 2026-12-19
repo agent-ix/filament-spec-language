@@ -5903,7 +5903,7 @@ fn reserve_composite<T>(buffer: &mut Vec<T>, count: usize) -> Result<(), ModelRe
     })
 }
 
-fn checked_cycle_detail_size<'a>(
+fn checked_cycle_detail_size(
     locus_bytes: usize,
     prefix_bytes: usize,
     identity_bytes: impl IntoIterator<Item = usize>,
@@ -6209,7 +6209,10 @@ mod composite_cycle_size_tests {
             &[(0, 1, false), (1, 2, false), (2, 3, false), (3, 0, false)],
             4,
         );
-        let records = super::read_records("test/composite", &ordinary).unwrap();
+        let (bounds, storage) = fsl_semantics_value::test_context::context();
+        let records = super::read_records("test/composite", &ordinary, &bounds, &storage)
+            .unwrap()
+            .unwrap();
         let bits: Vec<_> = records
             .iter()
             .filter_map(|record| match record {
@@ -6223,7 +6226,9 @@ mod composite_cycle_size_tests {
             &[(0, 1, true), (1, 2, false), (2, 3, true), (3, 0, true)],
             4,
         );
-        let records = super::read_records("test/composite", &mixed).unwrap();
+        let records = super::read_records("test/composite", &mixed, &bounds, &storage)
+            .unwrap()
+            .unwrap();
         let bits: Vec<_> = records
             .iter()
             .filter_map(|record| match record {
@@ -6246,8 +6251,7 @@ fn semantic_ir_preflight(document: &Value, records: &[DomainPackageRecord]) -> V
     let mut first_record_is_package_shell = HashMap::new();
     let classification_index_bytes = records
         .len()
-        .checked_mul(std::mem::size_of::<(&str, bool)>())
-        .unwrap_or(usize::MAX);
+        .saturating_mul(std::mem::size_of::<(&str, bool)>());
     if classification_index_bytes == usize::MAX {
         return vec![allocation_refusal(
             classification_index_bytes,

@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #![cfg_attr(not(test), deny(unreachable_pub))]
+// Every kernel operation takes the caller's bounds and storage owner as its
+// last two parameters, so admission and observation entry points exceed the
+// default argument count.
+#![allow(clippy::too_many_arguments)]
 //! ADR-041 rank-1 domain model semantics.
 
 use fsl_semantics_value::value;

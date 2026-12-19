@@ -585,19 +585,15 @@ impl<'a> ViolationWalk<'a> {
 #[implements("FR-106-AC-85")]
 #[implements("FR-106-AC-87")]
 #[implements("FR-106-AC-89")]
-pub(crate) fn member_bounds(
-    views: &[ModelView],
-    limits: &Bounds,
-    storage: &StorageBudget,
-) -> Result<Vec<MemberBound>, Stop> {
+pub(crate) fn member_bounds(views: &[ModelView]) -> Vec<MemberBound> {
     let mut bounds = Vec::new();
     for view in views {
         let records = &view.view.domain_package().records;
-        let walk = Walk::new(records, true, limits, storage);
+        let walk = Walk::new(records, true);
         for record in records {
             match record {
                 DomainPackageRecord::FieldMember(field) => {
-                    walk.member(&field.key, &field.value_type, &mut Vec::new(), &mut bounds)?;
+                    walk.member(&field.key, &field.value_type, &mut Vec::new(), &mut bounds);
                 }
                 DomainPackageRecord::OperationMember(operation) => {
                     for parameter in &operation.parameters {
@@ -606,7 +602,7 @@ pub(crate) fn member_bounds(
                             &parameter.value_type,
                             &mut Vec::new(),
                             &mut bounds,
-                        )?;
+                        );
                     }
                     if let Some(result) = &operation.result {
                         walk.member(
@@ -614,14 +610,14 @@ pub(crate) fn member_bounds(
                             &result.value_type,
                             &mut Vec::new(),
                             &mut bounds,
-                        )?;
+                        );
                     }
                 }
                 _ => {}
             }
         }
     }
-    Ok(bounds)
+    bounds
 }
 
 /// The unit bounds on the slots of each model composite of some packages: a
@@ -680,19 +676,19 @@ impl CompositeBounds {
             {
                 continue;
             }
-            let walk = Walk::new(records, false, limits, storage);
+            let walk = Walk::new(records, false);
             for record in records {
                 if let DomainPackageRecord::AliasType(alias) = record {
                     let mut bounds = Vec::new();
                     let held = ValueTypeRef::Package(alias.key.clone());
-                    walk.member(&alias.key, &held, &mut Vec::new(), &mut bounds)?;
+                    walk.member(&alias.key, &held, &mut Vec::new(), &mut bounds);
                     if !bounds.is_empty() {
                         aliases.insert(alias.key.node.clone(), bounds);
                     }
                 }
                 if let DomainPackageRecord::FieldMember(field) = record {
                     let mut bounds = Vec::new();
-                    walk.member(&field.key, &field.value_type, &mut Vec::new(), &mut bounds)?;
+                    walk.member(&field.key, &field.value_type, &mut Vec::new(), &mut bounds);
                     if !bounds.is_empty() {
                         fields.insert(field.key.node.clone(), bounds);
                     }
@@ -705,13 +701,13 @@ impl CompositeBounds {
                             &parameter.value_type,
                             &mut Vec::new(),
                             &mut bounds,
-                        )?;
+                        );
                         if !bounds.is_empty() {
                             parameters.insert(parameter.key.node.clone(), bounds);
                         }
                     }
                 }
-                let bounds = walk.slots(record)?;
+                let bounds = walk.slots(record);
                 if bounds.is_empty() {
                     continue;
                 }
@@ -850,17 +846,10 @@ struct Walk<'r> {
     fields: BTreeMap<&'r DeclarationKey, Vec<&'r FieldMemberRecord>>,
     /// Whether a member's bounds reach into the records it holds.
     into_records: bool,
-    limits: &'r Bounds,
-    storage: &'r StorageBudget,
 }
 
 impl<'r> Walk<'r> {
-    fn new(
-        records: &'r [DomainPackageRecord],
-        into_records: bool,
-        limits: &'r Bounds,
-        storage: &'r StorageBudget,
-    ) -> Self {
+    fn new(records: &'r [DomainPackageRecord], into_records: bool) -> Self {
         let by_key = records
             .iter()
             .map(|record| (record.key(), record))
@@ -876,8 +865,6 @@ impl<'r> Walk<'r> {
             by_key,
             fields,
             into_records,
-            limits,
-            storage,
         }
     }
 
@@ -918,15 +905,15 @@ impl<'r> Walk<'r> {
 
     /// The bounds on the quantities the slots of the composite `record`
     /// declares; empty for a record that declares no composite.
-    fn slots(&self, record: &'r DomainPackageRecord) -> Result<Vec<MemberBound>, Stop> {
+    fn slots(&self, record: &'r DomainPackageRecord) -> Vec<MemberBound> {
         let mut bounds = Vec::new();
         let mut slot = |member: &DeclarationKey, value_type: &ValueTypeRef, name: String| {
-            self.member(member, value_type, &mut vec![name], &mut bounds)
+            self.member(member, value_type, &mut vec![name], &mut bounds);
         };
         match record {
             DomainPackageRecord::RecordValueType(_) | DomainPackageRecord::EventType(_) => {
                 for (name, field) in self.record_fields(record.key()) {
-                    slot(&field.key, &field.value_type, name.to_owned())?;
+                    slot(&field.key, &field.value_type, name.to_owned());
                 }
             }
             DomainPackageRecord::TupleValueType(tuple) => {
@@ -947,13 +934,13 @@ impl<'r> Walk<'r> {
                     crate::model::domain_package::tuple_data_projection(self.records, &tuple.key);
                 for (position, data) in positions.into_iter().zip(slots) {
                     if let Some(data) = data {
-                        slot(&position.key, &position.value_type, data.to_string())?;
+                        slot(&position.key, &position.value_type, data.to_string());
                     }
                 }
             }
             _ => {}
         }
-        Ok(bounds)
+        bounds
     }
 
     /// The bounds on the quantities a value of `value_type` holds at
@@ -964,14 +951,14 @@ impl<'r> Walk<'r> {
         value_type: &ValueTypeRef,
         path: &mut Vec<String>,
         bounds: &mut Vec<MemberBound>,
-    ) -> Result<(), Stop> {
+    ) {
         let mut walk = MemberWalk {
             records: self,
             member,
             path,
             bounds,
         };
-        fold(&mut walk, (value_type, None))
+        let Ok(()) = fold(&mut walk, (value_type, None));
     }
 }
 
@@ -992,21 +979,21 @@ impl<'w, 'r: 'w> Fold for MemberWalk<'w, 'r> {
     /// Whether the node's field name is on `path`.
     type Frame = bool;
     type Out = ();
-    type Err = Stop;
+    type Err = std::convert::Infallible;
 
     fn enter(
         &mut self,
         (value_type, name): (&'w ValueTypeRef, Option<&'w str>),
         kids: &mut Kids<'_, '_, (&'w ValueTypeRef, Option<&'w str>)>,
-    ) -> Result<Entered<bool, ()>, Stop> {
+    ) -> Result<Entered<bool, ()>, std::convert::Infallible> {
         if let Some(name) = name {
             self.path.push(name.to_owned());
         }
-        self.read(value_type, kids)?;
+        self.read(value_type, kids);
         Ok(Entered::Open(name.is_some()))
     }
 
-    fn exit(&mut self, named: bool, _: &mut [()]) -> Result<(), Stop> {
+    fn exit(&mut self, named: bool, _: &mut [()]) -> Result<(), std::convert::Infallible> {
         if named {
             self.path.pop();
         }
@@ -1022,7 +1009,7 @@ impl<'w, 'r: 'w> MemberWalk<'w, 'r> {
         &mut self,
         value_type: &'w ValueTypeRef,
         kids: &mut Kids<'_, '_, (&'w ValueTypeRef, Option<&'w str>)>,
-    ) -> Result<(), Stop> {
+    ) {
         let records = self.records;
         let mut aliases = Vec::new();
         let mut value_type = value_type;
@@ -1030,10 +1017,10 @@ impl<'w, 'r: 'w> MemberWalk<'w, 'r> {
         while let ValueTypeRef::Package(key) = value_type {
             steps += 1;
             if steps > records.records.len() {
-                return Ok(());
+                return;
             }
             let Some((&key, &record)) = records.by_key.get_key_value(key) else {
-                return Ok(());
+                return;
             };
             value_type = match record {
                 DomainPackageRecord::AliasType(alias) => {
@@ -1052,13 +1039,13 @@ impl<'w, 'r: 'w> MemberWalk<'w, 'r> {
                             .into_iter()
                             .map(|(name, field)| (&field.value_type, Some(name))),
                     );
-                    return Ok(());
+                    return;
                 }
-                _ => return Ok(()),
+                _ => return,
             };
         }
         let ValueTypeRef::Unit(unit) = value_type else {
-            return Ok(());
+            return;
         };
         for record in records.records {
             let DomainPackageRecord::ValueBound(bound) = record else {
@@ -1074,15 +1061,10 @@ impl<'w, 'r: 'w> MemberWalk<'w, 'r> {
                     path: self.path.clone(),
                     constraint: bound.key.clone(),
                     upper: bound.upper,
-                    bound: StorageBox::admitted(
-                        bound.value.checked_copy(records.limits, records.storage)?,
-                        records.limits,
-                        records.storage,
-                    )?,
+                    bound: bound.value.clone(),
                 });
             }
         }
-        Ok(())
     }
 }
 
@@ -2010,15 +1992,8 @@ impl StateModel {
 
     /// The `min`/`max` bounds on the quantities each member of the
     /// selected models holds (the `member_bounds` of its views).
-    ///
-    /// # Errors
-    /// The kernel stop of copying a bound.
-    pub fn member_bounds(
-        &self,
-        bounds: &Bounds,
-        storage: &StorageBudget,
-    ) -> Result<Vec<MemberBound>, Stop> {
-        member_bounds(&self.views, bounds, storage)
+    pub fn member_bounds(&self) -> Vec<MemberBound> {
+        member_bounds(&self.views)
     }
 
     /// Each selected record value type's field names in declaration order
