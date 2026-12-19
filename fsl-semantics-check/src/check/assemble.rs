@@ -1780,6 +1780,7 @@ fn source_model(
             identity: &identity,
             declared_types,
             foreign,
+            exact,
         },
     ) {
         Ok(built) => built,

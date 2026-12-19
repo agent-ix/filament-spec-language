@@ -4208,22 +4208,37 @@ impl SourceCheckedGraph {
     }
 
     /// FR-898: the checked finite-hyper body as a standalone expression
-    /// owned by this graph, ready for one tuple's field values.
-    pub fn finite_hyper_expression(&self, name: &str) -> Option<ExpressionRecord> {
-        let clause = self
+    /// owned by this graph, ready for one tuple's field values, copied under
+    /// `bounds` and `storage`. `Ok(None)` when no finite hyper clause is
+    /// named `name`.
+    ///
+    /// # Errors
+    ///
+    /// The [`filament_exact::Stop`] of the copy.
+    pub fn finite_hyper_expression(
+        &self,
+        name: &str,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Option<ExpressionRecord>, filament_exact::Stop> {
+        let Some(clause) = self
             .finite_hyper_nodes
             .iter()
-            .find(|clause| clause.name() == name)?;
-        Some(filament_checked::construct::expression_record(
+            .find(|clause| clause.name() == name)
+        else {
+            return Ok(None);
+        };
+        let exact = exact_ops::Exact::new(bounds, storage);
+        Ok(Some(filament_checked::construct::expression_record(
             self.checked.identity().clone(),
             filament_checked::construct::checked_expression(
-                clause.body_parameters().to_vec(),
-                clause.typed_body().clone(),
+                declaration_copy::parameters(clause.body_parameters(), bounds, storage)?,
+                source_facts::copy_body(clause.typed_body(), exact)?,
                 clause.body_slots(),
                 self.evaluation_units.clone(),
             ),
             self.checked.effective_limits(),
-        ))
+        )))
     }
 
     /// What the checker keeps beside each step relation, in the order of
@@ -4406,31 +4421,43 @@ impl SourceCheckedGraph {
     /// The checked anchor of the operation named by `object` and
     /// `operation_name` in this unit's source model, when a clause or attempt
     /// admitted one. The caller supplies the checked declaration key and the
-    /// operation name retained by its source package record.
+    /// operation name retained by its source package record. The
+    /// operation is resolved under `bounds` and `storage`.
+    ///
+    /// # Errors
+    ///
+    /// The [`filament_exact::Stop`] of the resolution.
     pub fn source_operation_anchor(
         &self,
         object: &filament_checked::key::DeclarationKey,
         operation_name: &str,
-    ) -> Option<filament_exact::NodeKey> {
-        let context = self.checked.owner_types().get(object)?.clone();
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Option<filament_exact::NodeKey>, filament_exact::Stop> {
+        let Some(context) = self.checked.owner_types().get(object) else {
+            return Ok(None);
+        };
         let filament_checked::model::operation::OperationLookup::Declared {
             declaring,
             operation,
-        } = self
-            .scope
-            .operations()
-            .resolve(self.scope.types(), context, operation_name)
+        } = self.scope.operations().resolve(
+            self.scope.types(),
+            context.clone(),
+            operation_name,
+            bounds,
+            storage,
+        )?
         else {
-            return None;
+            return Ok(None);
         };
-        self.checked
+        Ok(self.checked
             .operation_frames()
             .iter()
             .find(|frame| {
                 frame.operation().declaring() == &declaring
                     && frame.operation().declaration().name() == operation.name()
             })
-            .map(CheckedOperationFrame::anchor)
+            .map(CheckedOperationFrame::anchor))
     }
 
     /// FR-116, FR-121: whether `object` names a declaration of the `model`
@@ -4570,11 +4597,22 @@ impl SourceCheckedGraph {
     /// graph.operation_frame(&format!("Config::ConfigVersion::attemptUpdate"));
     /// # }
     /// ```
+    ///
+    /// The operation is resolved under `bounds` and `storage`.
+    ///
+    /// # Errors
+    ///
+    /// The [`filament_exact::Stop`] of the resolution.
     pub fn operation_frame(
         &self,
         selection: &OperationSelection,
-    ) -> Option<(filament_exact::EffectiveId, &CheckedOperationFrame)> {
-        let context = self.checked.owner_types().get(selection.object())?.clone();
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Option<(filament_exact::EffectiveId, &CheckedOperationFrame)>, filament_exact::Stop>
+    {
+        let Some(context) = self.checked.owner_types().get(selection.object()) else {
+            return Ok(None);
+        };
         let filament_checked::model::operation::OperationLookup::Declared {
             declaring,
             operation,
@@ -4582,36 +4620,51 @@ impl SourceCheckedGraph {
             self.scope.types(),
             context.clone(),
             selection.operation().as_str(),
-        )
+            bounds,
+            storage,
+        )?
         else {
-            return None;
+            return Ok(None);
         };
-        self.checked
+        Ok(self
+            .checked
             .operation_frames()
             .iter()
             .find(|frame| {
                 frame.operation().declaring() == &declaring
                     && frame.operation().declaration().name() == operation.name()
             })
-            .map(|frame| (context, frame))
+            .map(|frame| (context.clone(), frame)))
     }
 
     /// FR-116: whether the operation `selection` names resolves to no single
     /// operation because two supertypes of its owner expose that name
     /// and neither is more derived than the other (FSpec FR-342
-    /// `ambiguous_declaration`).
-    pub fn operation_is_ambiguous(&self, selection: &OperationSelection) -> bool {
+    /// `ambiguous_declaration`). The operation is resolved under `bounds`
+    /// and `storage`.
+    ///
+    /// # Errors
+    ///
+    /// The [`filament_exact::Stop`] of the resolution.
+    pub fn operation_is_ambiguous(
+        &self,
+        selection: &OperationSelection,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<bool, filament_exact::Stop> {
         let Some(context) = self.checked.owner_types().get(selection.object()) else {
-            return false;
+            return Ok(false);
         };
-        matches!(
+        Ok(matches!(
             self.scope.operations().resolve(
                 self.scope.types(),
                 context.clone(),
                 selection.operation().as_str(),
-            ),
+                bounds,
+                storage,
+            )?,
             filament_checked::model::operation::OperationLookup::Ambiguous(_)
-        )
+        ))
     }
 
     /// FSpec FR-485 "Forms": the operation frame whose
@@ -4700,11 +4753,21 @@ impl SourceCheckedGraph {
 
     /// ADR-013 O-07: every occurrence `check` recorded, as (node, origin,
     /// location), ascending by node and role, each role in ordinal order.
-    /// FR-093: every lowered node has at least one.
+    /// FR-093: every lowered node has at least one. The nodes are ordered
+    /// under `bounds` and `storage`.
+    ///
+    /// # Errors
+    ///
+    /// The [`filament_exact::Stop`] of the ordering.
     pub fn occurrences(
         &self,
-    ) -> impl Iterator<Item = (filament_exact::NodeKey, filament_exact::Origin, &Location)> {
-        self.occurrences.iter()
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<
+        impl Iterator<Item = (filament_exact::NodeKey, filament_exact::Origin, &Location)>,
+        filament_exact::Stop,
+    > {
+        self.occurrences.iter(exact_ops::Exact::new(bounds, storage))
     }
 
     /// This package's requirement records (ADR-012 §13.5, ADR-011 E7): one

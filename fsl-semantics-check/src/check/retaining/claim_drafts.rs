@@ -787,6 +787,10 @@ fn check_hybrids(
             scope,
             source_owners: &unit.source_owners,
             node_limit: run.limits.nodes(),
+            exact: crate::check::exact_ops::Exact::new(
+                budget.contract_exec.bounds(),
+                budget.contract_exec.storage(),
+            ),
         },
         &mut budget.nodes_used,
     )

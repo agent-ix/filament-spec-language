@@ -180,12 +180,21 @@ impl<'a> Admission<'a> {
         model: &crate::model::state::StateModel,
         key: &DeclarationKey,
     ) -> Result<std::sync::Arc<Vec<StateField>>, Refused> {
-        model
-            .prepared_fields(key, self.bounds)?
-            .map_err(|original| {
-                Refused::Admission(PackagePlanAdmissionFailure::FieldProduct(original))
-            })?
-            .ok_or_else(|| malformed("original-plan-field-product"))
+        use crate::model::observation::ObservationPreparationError as Preparation;
+        match model.prepared_fields_with_budget(key, self.bounds) {
+            Ok(fields) => fields.ok_or_else(|| malformed("original-plan-field-product")),
+            Err(Preparation::Stopped(stop)) => Err(Refused::Stopped(stop)),
+            Err(Preparation::Native(original)) => Err(Refused::Admission(
+                PackagePlanAdmissionFailure::FieldProduct(original),
+            )),
+            // Reading a prepared field product prepares no clock identity,
+            // origin or object closure.
+            Err(
+                Preparation::ClockIdentity(_)
+                | Preparation::Origins(_)
+                | Preparation::ObjectClosure(_),
+            ) => Err(malformed("original-plan-field-product")),
+        }
     }
 
     fn snapshot_bindings(
