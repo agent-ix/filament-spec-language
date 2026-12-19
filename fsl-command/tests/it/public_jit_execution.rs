@@ -92,7 +92,13 @@ fn refusal(error: &RunError, exit: u8, code: &str, cause: &str) -> Value {
     assert_eq!(document.get("result"), Some(&Value::Null), "{document}");
     assert_eq!(document["diagnostics"].as_array().unwrap().len(), 1);
     let diagnostic = &document["diagnostics"][0];
-    assert_eq!(diagnostic.get("locus"), Some(&Value::Null), "{document}");
+    let expected_locus = match &error.cause {
+        command::RunCause::InputCancelled { operand, .. } => {
+            json!({"kind":"input", "operand":operand, "member":null, "pointer":null})
+        }
+        _ => Value::Null,
+    };
+    assert_eq!(diagnostic.get("locus"), Some(&expected_locus), "{document}");
     assert_eq!(diagnostic["code"], code, "{document}");
     assert_eq!(diagnostic["cause"], cause, "{document}");
     let envelope = error.value().unwrap();
@@ -199,6 +205,11 @@ fn execution_deadline_wins() {
                 let doc = refusal(&error, 22, "cancelled", cause);
                 assert_eq!(doc["category"], "incomplete");
                 assert_eq!(doc.get("last_stage"), Some(&Value::Null));
+                assert_eq!(
+                    doc["diagnostics"][0]["locus"],
+                    json!({"kind":"input", "operand":path.to_string_lossy(),
+                        "member":null, "pointer":null})
+                );
                 assert!(arithmetic().is_empty());
             }
         }

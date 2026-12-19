@@ -219,7 +219,11 @@ fn evaluate_snapshots(
     }
 
     let mut meter = Meter::new(accounting).with_cancel(cancel.clone());
-    let progressed = match super::package_window::progressed(clause, trace, &mut meter) {
+    let progressed = super::package_window::progressed(clause, trace, &mut meter);
+    if let Some(cause) = cancel.tripped() {
+        return early(ClauseDisposition::Temporal(TemporalVerdict::Cancelled(cause)));
+    }
+    let progressed = match progressed {
         Ok(progressed) => progressed,
         Err(disposition) => return early(*disposition),
     };
@@ -345,7 +349,7 @@ fn evaluate_snapshots(
         over: &resolved,
     };
     if trace.carries_progress() {
-        let mut finished = super::package_window::run(
+        let result = super::package_window::run(
             &context,
             positions,
             trace,
@@ -355,7 +359,16 @@ fn evaluate_snapshots(
             progress_capacity,
             admitted,
             &mut meter,
-        )?;
+        );
+        if let Some(cause) = cancel.tripped() {
+            return Ok(finished(
+                ClauseDisposition::Temporal(TemporalVerdict::Cancelled(cause)),
+                (&meter, admitted),
+                None,
+                None,
+            ));
+        }
+        let mut finished = result?;
         finished.authenticated_temporal_selection = authenticated;
         return Ok(finished);
     }
@@ -429,6 +442,14 @@ fn evaluate_snapshots(
             ),
         }
     };
+    if let Some(cause) = cancel.tripped() {
+        return Ok(finished(
+            ClauseDisposition::Temporal(TemporalVerdict::Cancelled(cause)),
+            (&meter, admitted),
+            None,
+            None,
+        ));
+    }
     let inactive = observed.inactive;
     // FR-330 Outputs: a violation carries the decisive record of the atom the
     // search found; the package reads a search that found none, and a search

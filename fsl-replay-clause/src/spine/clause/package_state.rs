@@ -184,13 +184,17 @@ pub fn run_package_state_clause(
                 .map_err(|_| not_read("the clause name is not one identifier"))?;
             let mut derived = None;
             let mut consequent_source_events = ConsequentSourceEvents::Unavailable;
-            let disposition = match request.package.evaluate_clause_with_observation(
+            let evaluation = request.package.evaluate_clause_with_observation(
                 &qualified,
                 &observations,
                 &mut meter,
                 None,
-            ) {
-                Ok(evaluation) => {
+            );
+            let disposition = match (request.cancel.tripped(), evaluation) {
+                (Some(cause), _) => {
+                    ClauseDisposition::ArgumentRefusal(Box::new(RunRefusal::Cancelled(cause)))
+                }
+                (None, Ok(evaluation)) => {
                     consequent_source_events =
                         derive_consequent_source_events(request.package, projection, &evaluation);
                     match fsl_replay_engine::model_check::derivation::derive_package_separating_witness(
@@ -222,7 +226,7 @@ pub fn run_package_state_clause(
                         }
                     }
                 }
-                Err(failure) => state_clause_failure(failure),
+                (None, Err(failure)) => state_clause_failure(failure),
             };
             settle_state_clause_report(
                 undecided_report(disposition),
