@@ -102,34 +102,41 @@ mod source_journeys {
             "unit_edges",
             "value_occurrences",
         ];
-        let mut peak = [0_u64; 8];
-        let mut meter_run_count = 0;
+        let mut peak = [None; 8];
         for entry in consumed {
             if let Some(index) = kinds.iter().position(|kind| entry["kind"] == *kind) {
-                peak[index] = peak[index].max(
+                assert!(peak[index].is_none(), "duplicate Meter kind: {entry:?}");
+                peak[index] = Some(
                     entry["consumed"]
                         .as_u64()
                         .expect("Meter usage is an unsigned count"),
                 );
-                meter_run_count += 1;
             }
         }
         if matches!(expected, "tested" | "refuted" | "pending") {
             assert!(
-                meter_run_count == 8,
+                peak.iter().all(Option::is_some),
                 "successful example route {case} did not expose all eight Meter counters: {consumed:?}"
             );
         }
-        if meter_run_count == 8 {
+        if peak.iter().all(Option::is_some) {
             let [integer_bits, decimal_digits, scale_expansion, text_input_bytes, text_scalars, normalized_scalars, unit_edges, value_occurrences] = peak;
             println!(
-                "QSL4938 route=rover_example_command input={case} classification={expected} meter_run_count={} accounting_size_cap={} timing_scope=command_run integer_bits={integer_bits} decimal_digits={decimal_digits} scale_expansion={scale_expansion} text_input_bytes={text_input_bytes} text_scalars={text_scalars} normalized_scalars={normalized_scalars} unit_edges={unit_edges} value_occurrences={value_occurrences} elapsed_ns={elapsed_ns}",
-                1,
+                "QSL4938 route=rover_example_command input={case} classification={expected} accounting_size_cap={} timing_scope=command_run integer_bits={} decimal_digits={} scale_expansion={} text_input_bytes={} text_scalars={} normalized_scalars={} unit_edges={} value_occurrences={} elapsed_ns={elapsed_ns}",
                 1 << 30,
+                integer_bits.unwrap(),
+                decimal_digits.unwrap(),
+                scale_expansion.unwrap(),
+                text_input_bytes.unwrap(),
+                text_scalars.unwrap(),
+                normalized_scalars.unwrap(),
+                unit_edges.unwrap(),
+                value_occurrences.unwrap(),
             );
         } else {
             println!(
-                "QSL4938 route=rover_example_command input={case} classification={expected} measurement=none reason=no_meter_run timing_scope=command_run elapsed_ns={elapsed_ns}"
+                "QSL4938 route=rover_example_command input={case} classification={expected} accounting_size_cap={} timing_scope=command_run integer_bits=missing decimal_digits=missing scale_expansion=missing text_input_bytes=missing text_scalars=missing normalized_scalars=missing unit_edges=missing value_occurrences=missing elapsed_ns={elapsed_ns}",
+                1 << 30,
             );
         }
         (output.exit_code, document, output.value.as_value().clone())

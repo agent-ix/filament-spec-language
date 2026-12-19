@@ -207,28 +207,34 @@ fn parts_saga_observations_distinguish_tracked_untracked_and_third_rework() {
             "unit_edges",
             "value_occurrences",
         ];
-        let mut peak = [0_u64; 8];
-        let mut meter_run_count = 0;
+        let mut peak = [None; 8];
         for entry in consumed {
             if let Some(index) = kinds.iter().position(|kind| entry["kind"] == *kind) {
-                peak[index] = peak[index].max(
+                assert!(peak[index].is_none(), "duplicate Meter kind: {entry:?}");
+                peak[index] = Some(
                     entry["consumed"]
                         .as_u64()
                         .expect("Meter usage is an unsigned count"),
                 );
-                meter_run_count += 1;
             }
         }
         assert!(
-            meter_run_count == 8,
+            peak.iter().all(Option::is_some),
             "positive parts-saga route {name} did not expose all eight Meter counters: {consumed:?}"
         );
-        if meter_run_count == 8 {
+        if peak.iter().all(Option::is_some) {
             let [integer_bits, decimal_digits, scale_expansion, text_input_bytes, text_scalars, normalized_scalars, unit_edges, value_occurrences] = peak;
             println!(
-                "QSL4938 route=parts_saga_protocol_example input={name} classification={result} meter_run_count={} accounting_size_cap={} timing_scope=command_run integer_bits={integer_bits} decimal_digits={decimal_digits} scale_expansion={scale_expansion} text_input_bytes={text_input_bytes} text_scalars={text_scalars} normalized_scalars={normalized_scalars} unit_edges={unit_edges} value_occurrences={value_occurrences} elapsed_ns={elapsed_ns}",
-                1,
+                "QSL4938 route=parts_saga_protocol_example input={name} classification={result} accounting_size_cap={} timing_scope=command_run integer_bits={} decimal_digits={} scale_expansion={} text_input_bytes={} text_scalars={} normalized_scalars={} unit_edges={} value_occurrences={} elapsed_ns={elapsed_ns}",
                 1 << 30,
+                integer_bits.unwrap(),
+                decimal_digits.unwrap(),
+                scale_expansion.unwrap(),
+                text_input_bytes.unwrap(),
+                text_scalars.unwrap(),
+                normalized_scalars.unwrap(),
+                unit_edges.unwrap(),
+                value_occurrences.unwrap(),
             );
         }
         let native = output.value.as_value();
