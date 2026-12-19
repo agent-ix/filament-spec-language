@@ -4,7 +4,6 @@ use super::*;
 use filament_exact::Identifier;
 use fsl_foundation::SourceIdentity;
 use fsl_replay_base::bounds::ReplayLimits;
-use fsl_replay_base::limits::AccountingLimits;
 use fsl_replay_base::request::{ReplayPackage, StateEnvironment};
 use fsl_replay_base::result::ReplaySource;
 use fsl_replay_base::target::RequestTargetWire;
@@ -46,7 +45,7 @@ fn request() -> ReplayRequestWire {
         obligation_identity: site.site.obligation_identity().clone(),
         backend: "fixture".into(),
         state_environment: StateEnvironment::new(vec![]),
-        accounting_limits: AccountingLimits::default().0,
+        value_limits: fsl_replay_base::limits::default_value_limits(),
         stage_limits: BTreeMap::new(),
         supplied_limits: None,
         object_environment: None,

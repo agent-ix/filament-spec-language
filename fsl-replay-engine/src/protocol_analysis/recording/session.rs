@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use filament_exact::{Cancel, ScalarLimits};
+use filament_exact::{Cancel, ValueLimits};
 use fsl_foundation::WorkflowInstanceKey;
 use fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal;
 use ix_trace_rs::implements;
@@ -32,8 +32,8 @@ pub struct SessionOpen<'s> {
     pub workflow_bindings: Option<RecordingWorkflowBindings>,
     /// The FSpec FR-059 compensation scope limits.
     pub compensation_limits: RecordingCompensationLimits,
-    /// The accounting limits a requirement clause's meter observes.
-    pub accounting: ScalarLimits,
+    /// The value limits a requirement clause's bounds observe.
+    pub value_limits: ValueLimits,
     /// `monitor.retained_positions`: the most observations the session keeps.
     pub retained_positions: u64,
     /// `observation.input_bytes`: the most bytes one observation record has.
@@ -123,7 +123,7 @@ pub(super) struct NativeSessionBinding<'s, 'a> {
     name: String,
     compensation_limits: RecordingCompensationLimits,
     workflow_bindings: Option<RecordingWorkflowBindings>,
-    accounting: ScalarLimits,
+    value_limits: ValueLimits,
     execution_instance: Option<WorkflowInstanceKey>,
 }
 
@@ -234,7 +234,7 @@ impl<'s, 'a> ProtocolSession<'s, 'a> {
     /// Open the fixed native route, retaining the original selection before any step.
     ///
     /// # Errors
-    /// Returns the original selection, accounting or recording refusal.
+    /// Returns the original selection, value_limits or recording refusal.
     #[implements("FR-289-AC-3", "FR-895-AC-64")]
     pub fn open_native(
         input: &'s fsl_eval::simulation::model::ModelCheckInput<'a>,
@@ -284,7 +284,7 @@ impl<'s, 'a> ProtocolSession<'s, 'a> {
             name: open.protocol.to_owned(),
             compensation_limits: open.compensation_limits,
             workflow_bindings: open.workflow_bindings,
-            accounting: open.accounting,
+            value_limits: open.value_limits,
             execution_instance: open.execution_instance,
         };
         let mut session = Self {
@@ -557,7 +557,7 @@ impl<'s, 'a> ProtocolSession<'s, 'a> {
             execution_instance: self.selection.get().execution_instance.as_ref(),
             workflow_bindings: self.selection.get().workflow_bindings.as_ref(),
             cancel: self.cancel,
-            accounting: self.selection.get().accounting,
+            value_limits: self.selection.get().value_limits,
         };
         assess_with_input(
             &CheckedPackage::PackageBorrowed(self.input),

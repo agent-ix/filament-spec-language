@@ -14,7 +14,7 @@
 use fsl_replay_base::proof_result::scalar_agreement::ScalarAgreement;
 use fsl_replay_base::result::terminal_data::IncompleteCause;
 use filament_eval::FamilyOutcome;
-use filament_exact::{Cancel, Incomplete, Meter, ScalarLimits};
+use filament_exact::{Bounds, Cancel, Incomplete};
 use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::supplied_stop::{SuppliedFailure, SuppliedRun, SuppliedStop};
@@ -25,7 +25,7 @@ use fsl_semantics::model::object_environment::ObjectEnvironment;
 
 use super::argument::{self, Stopped};
 use super::{
-    arguments, call_failure_to_replay_refusal, consumed, function_target, recompile,
+    arguments, call_failure_to_replay_refusal, function_target, recompile,
     request_limits, select, Claim, ReplayRefusal, ScalarIdentityMismatch, Selected,
 };
 use fsl_replay_base::bounds::ReplayLimits;
@@ -53,8 +53,6 @@ pub enum ValueParityResult {
         fsl: ScalarOutcome,
         /// The generated outcome the witness carried.
         generated: ScalarOutcome,
-        /// The accounting charges the evaluation incurred.
-        charges: ScalarLimits,
     },
     /// FSL's outcome equals the generated one: the counterexample does not
     /// reproduce, which is `inconclusive` with
@@ -62,8 +60,6 @@ pub enum ValueParityResult {
     Agrees {
         /// The claim and the outcome both sides reached.
         agreement: ScalarAgreement,
-        /// The accounting charges the evaluation incurred.
-        charges: ScalarLimits,
     },
     /// The bindings fail S6a admission against the function's declared
     /// signature (a value of the wrong kind, or outside a parameter's
@@ -239,7 +235,7 @@ fn settle(
     }
     let limits = request_limits(
         request.stage_limits(),
-        request.accounting_limits(),
+        request.value_limits(),
         replay_limits,
     )?;
     crate::execute::admit_function_source_observation(
@@ -253,7 +249,7 @@ fn settle(
     let call = select(compiled.own(), function, Claim::ValueParity)?;
     check_identity(&request, package, &call, function)?;
     let joined = arguments(&call, request.source(), request.obligation_identity(), None)?;
-    let limits = request.accounting_limits();
+    let limits = request.value_limits();
     let mut run = SuppliedRun::new(request.supplied_limits(), Cancel::new())
         .map_err(ReplayRefusal::Supplied)?;
     let converted = match argument::convert_arguments(
@@ -268,12 +264,12 @@ fn settle(
         Err(Stopped::Refusal(refusal)) => return Err(*refusal),
         Err(Stopped::Supplied(failure)) => return pre_call(failure),
     };
-    let mut meter = Meter::new(limits);
+    let bounds = Bounds::new(limits, Cancel::new());
     let evaluation = match package.call_supplied(
         &call.name,
         converted.values,
         &ObjectEnvironment::default(),
-        &mut meter,
+        &bounds,
         &mut run,
     ) {
         Ok(evaluation) => evaluation,
@@ -304,13 +300,11 @@ fn settle(
         Evaluated::Outcome(fsl) => fsl,
         Evaluated::Incomplete(incomplete) => return Ok(ValueParityResult::Incomplete(incomplete)),
     };
-    let charges = consumed(&meter);
     Ok(match scalar_agreement(ScalarClaim::Function(Box::new(claim.clone())), fsl) {
-        Ok(agreement) => ValueParityResult::Agrees { agreement, charges },
+        Ok(agreement) => ValueParityResult::Agrees { agreement },
         Err(fsl) => ValueParityResult::Diverged {
             fsl,
             generated: claim.generated.clone(),
-            charges,
         },
     })
 }

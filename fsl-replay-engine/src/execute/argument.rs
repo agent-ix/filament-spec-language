@@ -8,11 +8,10 @@
 //! kernel's value constructors. A value the declared type does not admit, in
 //! shape, declaration, member, arity, range, length, scale or cardinality,
 //! refuses `WrongValueKind` naming the parameter's position, before any
-//! call and with no charge: the conversion runs over its own unlimited meter.
-//! The request's accounting limits bound it instead: a decimal quantity's
-//! scale expansion is checked against `scale_expansion`, and the caller
-//! checks the converted occurrence and node counts against
-//! `value_occurrences` and `work_units`.
+//! call; the conversion runs over unlimited bounds. The request's value limits
+//! bound it instead: a decimal quantity's scale expansion is checked against
+//! `scale_expansion`, and the caller checks the converted occurrence count
+//! against `value_occurrences`.
 //!
 //! FR-277/FR-098: every helper event is charged to the run's conversion
 //! budget H *before* its work, and the original `Cancel` is polled at each.
@@ -23,14 +22,13 @@
 //! `witness-materialization` per converted kernel node (a leaf before it is
 //! built, an option, record, union or collection after its children). Membership of
 //! an option payload or collection element is FSV's, spending H event by
-//! event. The semantic counters stay per argument and separate: converted
-//! nodes against `work_units` and occurrences against `value_occurrences`.
+//! event.
 
 use filament_exact::{
-    admit_text, form, from_admitted_slots, CollectionKind, CollectionType, ConstructionRefusal,
-    Decimal, EffectiveId, EnumMember, FieldValue, IeeeValue, IeeeWidth, Integer, Meter, NodeKey,
+    admit_text, Bounds, Cancel, ValueLimits, form, from_admitted_slots, CollectionKind, CollectionType, ConstructionRefusal,
+    Decimal, EffectiveId, EnumMember, FieldValue, IeeeValue, IeeeWidth, Integer, NodeKey,
     NumericMembershipFailure, ObjectId, ObjectReference, OptionValue, Outcome, Presence, Quantity,
-    Rational, ScalarLimits, TextPayload, Timestamp, UnionMember, UnionValue, UniverseId, Uuid,
+    Rational, TextPayload, Timestamp, UnionMember, UnionValue, UniverseId, Uuid,
     Value, ValueType,
 };
 use filament_semantic_value::call::InputRefusal;
@@ -51,8 +49,8 @@ use super::ReplayRefusal;
 use fsl_replay_spine::spine::run_value::unit_bound_defect;
 use fsl_replay_base::witness::{QuantityMagnitude, WitnessSlot, WitnessValue};
 
-/// The meter a conversion builds values under: no counter limits it.
-pub(crate) const UNLIMITED: ScalarLimits = ScalarLimits {
+/// The value limits a conversion builds values under: none binds.
+pub(crate) const UNLIMITED: ValueLimits = ValueLimits {
     integer_bits: u64::MAX,
     decimal_digits: u64::MAX,
     scale_expansion: u64::MAX,
@@ -61,9 +59,6 @@ pub(crate) const UNLIMITED: ScalarLimits = ScalarLimits {
     normalized_scalars: u64::MAX,
     unit_edges: u64::MAX,
     value_occurrences: u64::MAX,
-    work_units: u64::MAX,
-    result_units: u64::MAX,
-    projection_bytes: u64::MAX,
 };
 
 /// Why a conversion stopped.
@@ -222,13 +217,13 @@ struct Converter<'a, 'r> {
     position: u64,
     /// The latest event charged, which names an input refusal's event.
     last_event: SuppliedEvent,
-    /// Nodes converted in the current argument (FR-098's C).
+    /// Nodes numbered so far in the current argument, for loci.
     argument_nodes: u64,
     /// The checked composites by key bytes, built once: a record's wire
     /// declaration digest is resolved against it, never minted into a key.
     composites: BTreeMap<NodeKey, &'a CompositeDeclaration>,
     enums: Vec<EnumDeclaration>,
-    limits: &'a ScalarLimits,
+    limits: &'a ValueLimits,
     /// Where a reference's universe is read from.
     model: &'a ReferenceModel<'a>,
     /// The references converted so far, with their parameter positions.
@@ -353,7 +348,7 @@ pub(crate) fn convert_arguments(
     package: &CheckedPackage,
     declared: &[ValueType],
     values: &[WitnessValue],
-    limits: &ScalarLimits,
+    limits: &ValueLimits,
     run: &mut SuppliedRun,
     model: &ReferenceModel<'_>,
 ) -> Result<Converted, Stopped> {
@@ -377,7 +372,7 @@ pub(crate) fn convert_arguments_from_projection(
     enums: Vec<EnumDeclaration>,
     declared: &[ValueType],
     values: &[WitnessValue],
-    limits: &ScalarLimits,
+    limits: &ValueLimits,
     run: &mut SuppliedRun,
     model: &ReferenceModel<'_>,
 ) -> Result<Converted, Stopped> {
@@ -394,7 +389,7 @@ pub(super) fn convert_arguments_in(
     enums: Vec<EnumDeclaration>,
     declared: &[ValueType],
     values: &[WitnessValue],
-    limits: &ScalarLimits,
+    limits: &ValueLimits,
     run: &mut SuppliedRun,
     model: &ReferenceModel<'_>,
 ) -> Result<Converted, Stopped> {
@@ -540,37 +535,14 @@ impl<'a> Converter<'a, '_> {
         }
     }
 
-    /// Count one converted node against the argument's C bound
-    /// (`work_units`) before converting it.
-    fn count_node(&mut self, parameter: usize) -> Result<(), Stopped> {
-        let consumed = self.argument_nodes;
-        let attempted = consumed.checked_add(1);
-        match attempted {
-            Some(next) if next <= self.limits.work_units => {
-                self.argument_nodes = next;
-                Ok(())
-            }
-            Some(_) | None => Err(Box::new(SuppliedStop {
-                context: SuppliedContext {
-                    phase: SuppliedPhase::Conversion,
-                    parameter: Some(parameter),
-                    event: Some(SuppliedEvent::ConvertedNode),
-                    locus: Some(SuppliedLocus::Witness {
-                        argument: parameter,
-                        position: self.position,
-                    }),
-                    consumed,
-                },
-                cause: SuppliedCause::Limit(SuppliedLimit {
-                    limit_kind: SuppliedLimitKind::WorkUnits,
-                    limit: self.limits.work_units,
-                    next_charge: 1,
-                    counter: attempted.map_or(AttemptedCount::Overflow, AttemptedCount::Count),
-                    operand: None,
-                }),
-            })
-            .into()),
-        }
+    /// Number the next converted node in preorder; the position is a locus,
+    /// never a limit.
+    fn count_node(&mut self) -> Result<(), Stopped> {
+        self.argument_nodes = self
+            .argument_nodes
+            .checked_add(1)
+            .ok_or_else(|| invariant("witness-node-position"))?;
+        Ok(())
     }
 
     /// The converted argument's semantic occurrence count against
@@ -617,7 +589,7 @@ impl<'a> Converter<'a, '_> {
                 Step::Convert { value, declared } => {
                     self.position = self.argument_nodes;
                     self.charge(parameter, SuppliedEvent::WitnessPreflight)?;
-                    self.count_node(parameter)?;
+                    self.count_node()?;
                     if is_leaf(declared) {
                         self.charge(parameter, SuppliedEvent::WitnessMaterialization)?;
                     }
@@ -708,7 +680,7 @@ impl<'a> Converter<'a, '_> {
                         .checked_sub(count)
                         .ok_or_else(|| invariant("converted-elements"))?;
                     let elements = values.split_off(start);
-                    let mut meter = Meter::new(UNLIMITED);
+                    let bounds = Bounds::new(UNLIMITED, Cancel::new());
                     // Each element is admitted by conformance under the
                     // environment (FR-359 item 5), then formed: forming
                     // checks the declared cardinality and collapses a
@@ -719,7 +691,7 @@ impl<'a> Converter<'a, '_> {
                             self.admit(parameter, declared.element(), element)?;
                         }
                     }
-                    match form(declared, elements, &mut meter) {
+                    match form(declared, elements, &bounds) {
                         Outcome::Completed(Value::Collection(formed)) => {
                             let unique = matches!(
                                 declared.kind(),
@@ -856,8 +828,8 @@ impl<'a> Converter<'a, '_> {
             (ValueType::Text(text_type), WitnessValue::Text(text)) => {
                 let payload =
                     TextPayload::from_utf8(text.as_bytes()).map_err(|_| self.wrong(parameter))?;
-                let mut meter = Meter::new(UNLIMITED);
-                match admit_text(&payload, text_type, &mut meter) {
+                let bounds = Bounds::new(UNLIMITED, Cancel::new());
+                match admit_text(&payload, text_type, &bounds) {
                     Outcome::Completed(admitted) => values.push(Value::Text(admitted)),
                     _ => return Err(self.wrong(parameter)),
                 }

@@ -39,7 +39,7 @@ pub use induction::InductionObligation;
 use filament_checked::model::capability::Capability;
 use filament_eval::{CallFailure, FamilyOutcome};
 use filament_exact::{
-    Cancel, IntegerInterval, Meter, NodeKey, Outcome, Role, Undefined, Value, ValueType,
+    Bounds, Cancel, IntegerInterval, NodeKey, Outcome, Role, Undefined, Value, ValueLimits, ValueType,
 };
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
@@ -52,7 +52,7 @@ use fsl_package::{AnalysisView, BarePackage, BareSelectionFailure, CheckedPackag
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use std::sync::Arc;
 
-use fsl_replay_base::limits::AccountingLimits;
+use fsl_replay_base::limits::default_value_limits;
 use fsl_replay_base::outcome::label::kernel_undefined_reason;
 use ix_trace_rs::implements;
 
@@ -159,15 +159,15 @@ impl Evaluator<'_> {
         function: &QualifiedName,
         arguments: Vec<Value>,
         objects: &ObjectEnvironment,
-        meter: &mut Meter,
+        bounds: &Bounds,
         options: ApplicationObservationOptions,
     ) -> fsl_eval::value::ApplicationObservation {
         match self {
             Self::Source(package) => {
-                package.call_observing_applications(function, arguments, objects, meter, options)
+                package.call_observing_applications(function, arguments, objects, bounds, options)
             }
             Self::Package(package) => {
-                package.call_observing_applications(function, arguments, objects, meter, options)
+                package.call_observing_applications(function, arguments, objects, bounds, options)
             }
         }
     }
@@ -193,7 +193,7 @@ pub struct ValueTarget<'p> {
     result_bound: Option<ValueType>,
     extent: Option<fsl_semantics::family::ClaimExtent>,
     parameters: Vec<TargetParameter>,
-    limits: AccountingLimits,
+    limits: ValueLimits,
     scalar_smt_identity: Arc<()>,
     induction: Option<Box<InductionObligation>>,
 }
@@ -337,7 +337,7 @@ impl<'p> ValueTarget<'p> {
             result_bound,
             extent: None,
             parameters,
-            limits: AccountingLimits::default(),
+            limits: default_value_limits(),
             scalar_smt_identity: Arc::new(()),
         })
     }
@@ -478,7 +478,7 @@ impl<'p> ValueTarget<'p> {
             result_bound,
             extent,
             parameters,
-            limits: AccountingLimits::default(),
+            limits: default_value_limits(),
             scalar_smt_identity: Arc::new(()),
         })
     }
@@ -526,9 +526,9 @@ impl<'p> ValueTarget<'p> {
         self
     }
 
-    /// This target evaluating under `limits`, the call's accounting limits.
+    /// This target evaluating under `limits`, the call's value limits.
     #[must_use]
-    pub fn with_limits(mut self, limits: AccountingLimits) -> Self {
+    pub fn with_limits(mut self, limits: ValueLimits) -> Self {
         self.limits = limits;
         self
     }
@@ -621,13 +621,13 @@ impl<'p> ValueTarget<'p> {
         if function_case_limit == 0 {
             return Ok((ValueCheckVerdict::CaseLimit, 0));
         }
-        let mut meter = Meter::new(self.limits.0).with_cancel(cancel.clone());
+        let bounds = Bounds::new(self.limits, cancel.clone());
         let objects = ObjectEnvironment::default().with_unresolved_references();
         let call = self.evaluator.call_observing_applications(
             &self.name,
             assignment.to_vec(),
             &objects,
-            &mut meter,
+            &bounds,
             ApplicationObservationOptions {
                 function_case_limit,
                 // ValueValidity consumes completed applications, not an event

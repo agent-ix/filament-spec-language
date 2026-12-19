@@ -27,7 +27,7 @@ use filament_eval::{
     Signature,
 };
 use filament_exact::{
-    Identifier, Meter, NodeKey, Origin as OccurrenceOrigin, Presence, Role, UnionMember, Value,
+    Bounds, Identifier, NodeKey, Origin as OccurrenceOrigin, Presence, Role, UnionMember, Value,
     ValueType, VariantId,
 };
 use filament_semantic_value::declaration::CompositeShape;
@@ -873,7 +873,7 @@ impl ApplicationRegistry {
         arguments: Vec<Value>,
         limits: SessionLimits,
         environment: &'a ApplicationEnvironment,
-        meter: &'a mut Meter,
+        bounds: &'a Bounds,
     ) -> Result<CheckedApplicationSession<'a>, ApplicationBeginRefusal> {
         if !Arc::ptr_eq(&self.acquisition, &selection.acquisition) {
             return Err(ApplicationBeginRefusal::WrongAcquisition);
@@ -884,7 +884,7 @@ impl ApplicationRegistry {
                 arguments,
                 limits,
                 &environment.0,
-                meter,
+                bounds,
             )
             .map(|inner| CheckedApplicationSession { inner })
             .map_err(ApplicationBeginRefusal::Call)
@@ -900,14 +900,14 @@ impl ApplicationRegistry {
         selection: &CallableSelection,
         arguments: Vec<Value>,
         environment: &'a ApplicationEnvironment,
-        meter: &'a mut Meter,
+        bounds: &'a Bounds,
     ) -> Result<CheckedApplicationSession<'a>, ApplicationBeginRefusal> {
         self.begin_call(
             selection,
             arguments,
             SessionLimits::default(),
             environment,
-            meter,
+            bounds,
         )
     }
 
@@ -917,7 +917,7 @@ impl ApplicationRegistry {
     }
 }
 
-/// A live leaf application whose meter belongs to its caller.
+/// A live leaf application whose bounds belong to its caller.
 pub struct CheckedApplicationSession<'a> {
     inner: Session<'a, Adapter>,
 }

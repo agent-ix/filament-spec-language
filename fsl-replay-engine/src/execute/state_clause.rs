@@ -2,7 +2,7 @@
 //! Engine-side witness/separation helpers shared by replay and derivation.
 
 use filament_eval::{CallFailure, FamilyOutcome};
-use filament_exact::{Meter, Outcome};
+use filament_exact::{Bounds, Outcome};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::value::{CheckedPackageEvaluation, Separation, WitnessClaim};
@@ -56,8 +56,8 @@ pub fn separating_records_equal_with_funding(
 
 /// FR-269: the witness check of a matching `record` whose separation check
 /// ended `outcome`: it agrees when the check holds, disagrees naming the
-/// failing step and reason when it fails, and `None` when the meter was
-/// exhausted.
+/// failing step and reason when it fails, and `None` when the
+/// evaluation stopped.
 #[doc(hidden)]
 pub fn settle_separation(
     outcome: SeparationOutcome,
@@ -122,7 +122,7 @@ pub fn clone_witness_with_funding(
 }
 
 /// FR-268's separation check, settled: it holds, it fails at a step for a
-/// reason (FR-269), or the meter was exhausted (`NoValue`).
+/// reason (FR-269), or the evaluation stopped (`NoValue`).
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[doc(hidden)]
 pub enum SeparationOutcome {
@@ -130,15 +130,15 @@ pub enum SeparationOutcome {
     Holds,
     /// The step failed, for the reason.
     Failed(SeparationStep, SeparationReason),
-    /// The meter was exhausted during a step.
+    /// A bound stopped a step.
     Exhausted,
 }
 
 /// FR-268: run the separation check of `record` over the state clause
-/// named `clause` and its admitted `observations`, charged to `meter`, and
+/// named `clause` and its admitted `observations`, bounded by `bounds`, and
 /// settle the answer: an `undefined` step evaluation as
 /// `UndefinedEvaluation` naming the expression and its reason, a refused
-/// one as its refusal record, an exhausted meter as
+/// one as its refusal record, a stopped evaluation as
 /// [`SeparationOutcome::Exhausted`].
 #[doc(hidden)]
 pub fn separate(
@@ -147,7 +147,7 @@ pub fn separate(
     observations: &AdmittedObservations,
     record: &SeparatingWitnessRecord,
     sources: &[Source],
-    meter: &mut Meter,
+    bounds: &Bounds,
     output_admission: &mut OutputAdmission,
 ) -> Result<SeparationOutcome, ReplayRefusal> {
     let fault = |invariant| ReplayRefusal::Fault(InternalFault::new("replay", invariant));
@@ -157,7 +157,7 @@ pub fn separate(
             clause,
             observations,
             record,
-            meter,
+            bounds,
             output_admission,
         );
     }
@@ -186,7 +186,7 @@ pub fn separate(
         index,
         value_path: &record.value_path,
     };
-    let separation = match package.check_separation(&qualified, observations, claim, meter) {
+    let separation = match package.check_separation(&qualified, observations, claim, bounds) {
         Ok(separation) => separation,
         Err(CallFailure::Fault(fault)) => return Err(ReplayRefusal::Fault(fault)),
         // Separation evaluates the checked package through the interpreter;
@@ -207,8 +207,7 @@ pub fn separate(
         Err(CallFailure::Admission(_)) => {
             return Err(fault("separation-check-has-no-protocol-slot-admission"));
         }
-        // This meter holds no `Cancel` handle, so no charge is cancelled.
-        Err(CallFailure::Cancelled(_)) => return Err(fault("cancelled-without-a-handle")),
+        Err(CallFailure::Cancelled(cause)) => return Err(ReplayRefusal::Cancelled(cause)),
         // Clause separation admits no supplied-value argument: the admission
         // phase never runs here.
         Err(CallFailure::Supplied(_) | CallFailure::UnsupportedHelper(_)) => {
@@ -242,7 +241,7 @@ fn separate_comparison(
     clause: &str,
     observations: &AdmittedObservations,
     record: &SeparatingWitnessRecord,
-    meter: &mut Meter,
+    bounds: &Bounds,
     output_admission: &mut OutputAdmission,
 ) -> Result<SeparationOutcome, ReplayRefusal> {
     let failed = |step| SeparationOutcome::Failed(step, SeparationReason::Unmet);
@@ -260,9 +259,10 @@ fn separate_comparison(
     let name = QualifiedName::unqualified(clause).map_err(|_| {
         ReplayRefusal::Fault(InternalFault::new("replay", "state-clause-name-qualifies"))
     })?;
-    let evaluation = match package.evaluate_clause(&name, observations, meter) {
+    let evaluation = match package.evaluate_clause(&name, observations, bounds) {
         Ok(evaluation) => evaluation,
         Err(CallFailure::Fault(fault)) => return Err(ReplayRefusal::Fault(fault)),
+        Err(CallFailure::Cancelled(cause)) => return Err(ReplayRefusal::Cancelled(cause)),
         Err(_) => return Ok(failed(SeparationStep::Domain)),
     };
     if matches!(
@@ -316,7 +316,7 @@ fn separate_comparison(
 }
 
 /// FR-269: why a separation-check evaluation that completed no value
-/// fails its step; `None` for an exhausted meter, which is not a witness
+/// fails its step; `None` for a stopped evaluation, which is not a witness
 /// failure.
 #[implements("FR-090-AC-27")]
 #[doc(hidden)]

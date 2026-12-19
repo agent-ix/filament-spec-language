@@ -13,7 +13,7 @@ use filament_checked::CheckedNode;
 use filament_eval::FamilyOutcome;
 use filament_exact::NodeKey;
 use filament_exact::Origin as BodyKey;
-use filament_exact::{Meter, Outcome, Value, ValueType};
+use filament_exact::{Bounds, Cancel, Outcome, Value, ValueType};
 use filament_semantic_value::declaration::EqualityOperator;
 use filament_semantic_value::location::ExpressionOwner as BodyOrigin;
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -146,14 +146,14 @@ pub(crate) fn locate(
         if reads_a_local(checked) {
             return Err(refused());
         }
-        let mut meter = Meter::new(super::argument::UNLIMITED);
+        let bounds = Bounds::new(super::argument::UNLIMITED, Cancel::new());
         let evaluation = evaluate_closed_with_frame(
             package,
             checked,
             state.slots(),
             Vec::new(),
             state.formed_units(),
-            &mut meter,
+            &bounds,
         )
         .map_err(ReplayRefusal::Fault)?;
         let FamilyOutcome::Evaluated(Outcome::Completed(value)) = evaluation.outcome else {

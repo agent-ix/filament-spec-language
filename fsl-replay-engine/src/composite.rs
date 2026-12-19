@@ -10,7 +10,7 @@
 //! generated code, never a property of a spec, so no result here is
 //! `Refuted`.
 
-use filament_exact::{Incomplete, ScalarLimits};
+use filament_exact::Incomplete;
 
 use crate::execute::ReplayRefusal;
 use fsl_replay_base::proof_result::scalar_agreement::ScalarAgreement;
@@ -74,16 +74,12 @@ pub enum CompositeParityResult {
         exact: EqualityOutcome,
         /// The retained shadow outcome.
         shadow: EqualityOutcome,
-        /// The accounting charges the evaluation incurred.
-        charges: ScalarLimits,
     },
     /// Row F-7: the exact outcome equals the shadow's: the counterexample
     /// does not reproduce, `Inconclusive(ScalarAgrees)`.
     Agrees {
         /// The claim and the outcome both sides reached.
         agreement: ScalarAgreement,
-        /// The accounting charges the evaluation incurred.
-        charges: ScalarLimits,
     },
     /// A common step refused: the request is not this claim.
     Refused(Box<ReplayRefusal>),

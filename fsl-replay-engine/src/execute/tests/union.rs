@@ -10,7 +10,7 @@
 
 use std::cmp::Ordering;
 
-use filament_exact::{compare_keys, ScalarLimits, Value, ValueType};
+use filament_exact::{compare_keys, ValueLimits, Value, ValueType};
 use filament_semantic_value::supplied_stop::{SuppliedFailure, SuppliedLimitKind, SuppliedPhase};
 use fsl_semantics::check::union_fixture as fixture;
 use ix_trace_rs::trace;
@@ -50,7 +50,7 @@ fn tree(depth: usize) -> WitnessValue {
 fn convert(
     declared: &ValueType,
     value: &WitnessValue,
-    limits: &ScalarLimits,
+    limits: &ValueLimits,
 ) -> Result<Value, Stopped> {
     let types = fixture::types(fsl_replay_base::test_support::fixture_effective(9));
     convert_arguments_in(
@@ -155,7 +155,7 @@ fn a_ten_thousand_level_witness_tree_converts_and_is_bounded_by_occurrences() {
         assert!(equal(&kernel, &fixture::tree(10_000)));
         assert!(equal(&kernel, &kernel.clone()));
 
-        let limits = |value_occurrences| ScalarLimits {
+        let limits = |value_occurrences| ValueLimits {
             value_occurrences,
             ..UNLIMITED
         };

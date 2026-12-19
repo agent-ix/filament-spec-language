@@ -47,7 +47,7 @@ fn source_requirement(
     samples: &[filament_exact::Value],
     closed: bool,
     cancel: &filament_exact::Cancel,
-    accounting: filament_exact::ScalarLimits,
+    value_limits: filament_exact::ValueLimits,
 ) -> Result<RequirementVerdict, RecordingRefusal> {
     use crate::source_finite_subject::{
         run_source_subject, SourceSubjectRefusal, SubjectInput, SubjectSamples,
@@ -73,7 +73,7 @@ fn source_requirement(
         &subject,
         SubjectInput::Finite(SubjectSamples::Values(samples)),
         fsl_eval::temporal::DEFAULT_MAX_WINDOW_VALUES,
-        accounting,
+        value_limits,
         Some(cancel),
     );
     let candidate = match native {
@@ -87,7 +87,7 @@ fn source_requirement(
                 undefined_atom,
                 refused,
                 usage: _usage,
-                meter: _meter,
+                bounds: _bounds,
                 ..
             } = native;
             match (refused, result) {

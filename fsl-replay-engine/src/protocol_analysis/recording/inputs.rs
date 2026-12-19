@@ -35,7 +35,7 @@ pub enum RequirementRoute<'r, 'p> {
 }
 
 /// One `requires temporal` clause to read over the recording's records: the
-/// caller's cancellation and accounting limits travel with it.
+/// caller's cancellation and value limits travel with it.
 pub struct RequirementRun<'r, 'p> {
     /// The route form of the clause and its samples.
     pub route: RequirementRoute<'r, 'p>,
@@ -47,8 +47,8 @@ pub struct RequirementRun<'r, 'p> {
     pub closed: bool,
     /// The caller's cancellation handle.
     pub cancel: &'r filament_exact::Cancel,
-    /// The caller's accounting limits.
-    pub accounting: filament_exact::ScalarLimits,
+    /// The caller's value limits.
+    pub value_limits: filament_exact::ValueLimits,
 }
 
 /// The verdict a requirement clause gives over a recording, or `None` when the
@@ -73,17 +73,17 @@ pub struct RecordingSelection<'s> {
     pub population: Option<&'s [ActivatedRolePopulation]>,
     /// Selected channel capacity bindings.
     pub capacities: &'s [CapacityBinding],
-    /// Compensation accounting limits.
+    /// Compensation value limits.
     pub compensation_limits: &'s RecordingCompensationLimits,
     /// Workflow execution instance associated with this selection.
     pub execution_instance:
         Option<&'s fsl_foundation::WorkflowInstanceKey>,
     /// Workflow bindings associated with this selection.
     pub workflow_bindings: Option<&'s RecordingWorkflowBindings>,
-    /// The caller's cancellation handle, which a requirement clause's meter observes.
+    /// The caller's cancellation handle, which a requirement clause's bounds observe.
     pub cancel: &'s filament_exact::Cancel,
-    /// The accounting limits a requirement clause's meter observes.
-    pub accounting: filament_exact::ScalarLimits,
+    /// The value limits a requirement clause's bounds observe.
+    pub value_limits: filament_exact::ValueLimits,
 }
 
 /// The original native protocol subject, with the allowance, cancellation and
@@ -120,18 +120,18 @@ pub(super) struct RecordingCharges<'s, 'c> {
 
 
 /// The monitor a requirement obligation runs and the caller's cancellation and
-/// accounting limits it runs under.
+/// value limits it runs under.
 #[derive(Clone, Copy)]
 pub(super) struct RequirementEnv<'s> {
     pub(super) monitor: RequirementMonitor,
     pub(super) cancel: &'s filament_exact::Cancel,
-    pub(super) accounting: filament_exact::ScalarLimits,
+    pub(super) value_limits: filament_exact::ValueLimits,
     /// Whether the admitted closure record is `closed`, read once at admission.
     pub(super) closed: bool,
 }
 
-/// The published accounting limits (FR-100), for an entry that has no caller
+/// The published value limits (FR-100), for an entry that has no caller
 /// limits.
-pub fn published_accounting() -> filament_exact::ScalarLimits {
-    fsl_replay_base::limits::AccountingLimits::default().0
+pub fn published_value_limits() -> filament_exact::ValueLimits {
+    fsl_replay_base::limits::default_value_limits()
 }

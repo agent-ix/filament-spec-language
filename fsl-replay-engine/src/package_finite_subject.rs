@@ -46,10 +46,10 @@ pub struct PackageSampledRequest<'a> {
     pub authenticated: Option<&'a filament_contract_model::CheckedPackageV2>,
     /// The invocation's retained native join ledger, if the run charges one.
     pub native_join_budget: Option<std::sync::Arc<std::sync::Mutex<fsl_package::NativeJoinBudget>>>,
-    /// The caller's cancellation handle, observed by the evaluation meter.
+    /// The caller's cancellation handle, observed by the evaluation bounds.
     pub cancel: &'a filament_exact::Cancel,
-    /// The evaluation meter's accounting limits.
-    pub accounting: filament_exact::ScalarLimits,
+    /// The value limits the evaluation runs under.
+    pub limits: filament_exact::ValueLimits,
 }
 
 /// A run the package route reads no verdict for, and why.
@@ -199,8 +199,8 @@ pub struct PackageFiniteSubjectRun<'request, 'package> {
     pub context: PackageSubjectContext<'request, 'package>,
     /// The original evaluator observations and typed stop.
     pub observed: fsl_eval::temporal::ObservedRun,
-    /// The same meter, before diagnostic and counterexample work.
-    pub meter: filament_exact::Meter,
+    /// The same bounds, before diagnostic and counterexample work.
+    pub bounds: filament_exact::Bounds,
     /// The original admitted values, retained until the report is finished.
     pub samples: Vec<filament_exact::Value>,
 }
@@ -261,8 +261,7 @@ pub fn run_package_finite_subject<'request, 'package>(
     if documents.is_empty() {
         return Err(Refusal::Trace(site.empty_trace("finite")));
     }
-    let mut meter =
-        filament_exact::Meter::new(request.accounting).with_cancel(request.cancel.clone());
+    let bounds = filament_exact::Bounds::new(request.limits, request.cancel.clone());
     let (filament_exact::ValueType::Composite(record), Some(shape)) =
         (&clause.over().1, request.trace.shape())
     else {
@@ -291,7 +290,7 @@ pub fn run_package_finite_subject<'request, 'package>(
         key,
         positions: fsl_eval::temporal::PackagePositions::Samples(&samples),
         trace: shape,
-        meter: &mut meter,
+        bounds: &bounds,
     };
     let observed = if !clause.aggregates().is_empty() {
         fsl_eval::temporal::evaluate_package_positions_with_aggregates(
@@ -322,13 +321,13 @@ pub fn run_package_finite_subject<'request, 'package>(
             key,
             &samples,
             shape,
-            &mut meter,
+            &bounds,
         )
     };
     Ok(PackageFiniteSubjectRun {
         context,
         observed,
-        meter,
+        bounds,
         samples,
     })
 }

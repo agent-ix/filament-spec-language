@@ -9,7 +9,7 @@
 //! member as `invalid_runtime_input`/`missing-member` naming it, and nothing
 //! defaults a member. Display name, path, span, producing run and timestamp
 //! are not fields of the types, so they cannot change a key. Run limits
-//! (`max_states`, `max_transitions`, the evaluation meter) are outside the
+//! (`max_states`, `max_transitions`, the value bounds) are outside the
 //! key (PA-14).
 
 pub use fsl_replay_base::proof_result::native_prefix_refusal::admit_recording_read_charge;

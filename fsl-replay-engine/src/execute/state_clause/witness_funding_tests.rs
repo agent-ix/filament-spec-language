@@ -3,7 +3,7 @@
 
 use fsl_replay_base::bounds::DEFAULT_INPUT_BYTES;
 use fsl_replay_base::identity::TracePosition;
-use crate::result_fixtures::{agrees, charges, record, regions};
+use crate::result_fixtures::{agrees, record, regions};
 use fsl_replay_base::result::*;
 use filament_semantic_value::catalog::Category;
 use fsl_foundation::budget::OutputAdmission;
@@ -34,7 +34,6 @@ fn tc_191_round_trips_the_fr351_record_and_compares_structurally() {
         Some(EvaluatedValue::Boolean(true)),
         agrees(record(vec!["outer", "items", "member"])),
         regions(),
-        charges(),
     );
 
     // "Serialize": read the record's own typed fields back out.
@@ -51,7 +50,6 @@ fn tc_191_round_trips_the_fr351_record_and_compares_structurally() {
         Some(EvaluatedValue::Boolean(true)),
         agrees(crate::execute::clone_witness_with_funding(&read_back_record, &mut owner).unwrap()),
         regions(),
-        charges(),
     );
     assert!(crate::execute::separating_records_equal_with_funding(
         round_tripped
@@ -82,7 +80,6 @@ fn tc_191_round_trips_the_fr351_record_and_compares_structurally() {
         Some(EvaluatedValue::Boolean(true)),
         agrees(record(vec!["outer", "items", "other_member"])),
         regions(),
-        charges(),
     );
     // The whole records differ because their native value paths differ;
     // both decisions use typed funded comparisons, never rendered text.
@@ -112,7 +109,6 @@ fn tc_191_round_trips_the_fr351_record_and_compares_structurally() {
         Some(EvaluatedValue::Boolean(true)),
         agrees(record(vec![huge_segment.as_str()])),
         regions(),
-        charges(),
     );
     let oversized = read_bounded(
         ReplayResult::Witness(oversized_result),

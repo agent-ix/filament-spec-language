@@ -315,7 +315,7 @@ impl<'a> TraceReplayData<'a> {
             obligation_identity: envelope.obligation_identity(),
             backend: envelope.backend().as_str().to_owned(),
             state_environment: StateEnvironment::new(Vec::new()),
-            accounting_limits: selected.limits.meter,
+            value_limits: selected.limits.value_limits,
             stage_limits,
             supplied_limits: None,
             object_environment: None,

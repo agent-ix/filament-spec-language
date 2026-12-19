@@ -28,8 +28,7 @@ use crate::scalar::{
 };
 use fsl_replay_base::target::ReplayEntry;
 use filament_exact::{
-    evaluate_integer_arithmetic, Incomplete, Integer, IntegerArithmetic, Meter, Outcome, ScalarLimits,
-    Value,
+    evaluate_integer_arithmetic, Bounds, Cancel, Incomplete, Integer, IntegerArithmetic, Outcome, Value,
 };
 use filament_semantic_value::catalog::InternalFault;
 use fsl_package_base::ObligationIdentity;
@@ -47,8 +46,6 @@ pub enum OperatorParityResult {
         exact: ScalarOutcome,
         /// The generated outcome, on the proof projection.
         generated: ScalarOutcome,
-        /// The accounting charges the evaluation incurred.
-        charges: ScalarLimits,
     },
     /// The exact outcome equals the generated one: the counterexample does
     /// not reproduce, which is `inconclusive` with
@@ -56,8 +53,6 @@ pub enum OperatorParityResult {
     Agrees {
         /// The claim and the outcome both sides reached.
         agreement: ScalarAgreement,
-        /// The accounting charges the evaluation incurred.
-        charges: ScalarLimits,
     },
     /// The native run was incomplete or failed: a generated-artifact fault
     /// (`TerminalValue::Failed`), settled without any comparison.
@@ -162,31 +157,30 @@ fn compare(claim: &OperatorIdentity) -> Result<OperatorParityResult, InternalFau
             return Ok(OperatorParityResult::RefusedInput(OperandRefusal { index }));
         }
     }
-    let mut meter = Meter::new(claim.limits);
+    let bounds = Bounds::new(claim.limits, Cancel::new());
     let range = &claim.result_range;
     let outcome = match &claim.operation {
         ScalarOperation::Add { left, right } => evaluate_integer_arithmetic(
             IntegerArithmetic::Add(&left.exact(), &right.exact()),
             Some(range),
-            &mut meter,
+            &bounds,
         ),
         ScalarOperation::Subtract { left, right } => evaluate_integer_arithmetic(
             IntegerArithmetic::Subtract(&left.exact(), &right.exact()),
             Some(range),
-            &mut meter,
+            &bounds,
         ),
         ScalarOperation::Multiply { left, right } => evaluate_integer_arithmetic(
             IntegerArithmetic::Multiply(&left.exact(), &right.exact()),
             Some(range),
-            &mut meter,
+            &bounds,
         ),
         ScalarOperation::Negate { operand } => evaluate_integer_arithmetic(
             IntegerArithmetic::Negate(&operand.exact()),
             Some(range),
-            &mut meter,
+            &bounds,
         ),
     };
-    let charges = super::consumed(&meter);
     let exact = match evaluated(as_value(outcome))? {
         Evaluated::Outcome(exact) => exact,
         Evaluated::Incomplete(incomplete) => {
@@ -194,8 +188,8 @@ fn compare(claim: &OperatorIdentity) -> Result<OperatorParityResult, InternalFau
         }
     };
     Ok(match scalar_agreement(ScalarClaim::Operator(Box::new(claim.clone())), exact) {
-        Ok(agreement) => OperatorParityResult::Agrees { agreement, charges },
-        Err(exact) => OperatorParityResult::Diverged { exact, generated, charges },
+        Ok(agreement) => OperatorParityResult::Agrees { agreement },
+        Err(exact) => OperatorParityResult::Diverged { exact, generated },
     })
 }
 
@@ -298,7 +292,7 @@ fn settle(
     let function_name = function_target(request, ReplayEntry::ReplayOperatorParity)?;
     let limits = request_limits(
         request.stage_limits(),
-        request.accounting_limits(),
+        request.value_limits(),
         replay_limits,
     )?;
     crate::execute::admit_function_source_observation(

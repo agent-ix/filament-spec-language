@@ -48,7 +48,7 @@ fn prepare_closed_form<'a>(
     }
     let limits = request_limits(
         request.stage_limits(),
-        request.accounting_limits(),
+        request.value_limits(),
         request.limits(),
     )
     .map_err(CertificateRefusal::Recompile)?;

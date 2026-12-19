@@ -15,7 +15,7 @@
 use filament_exact::NodeKey;
 use std::collections::BTreeMap;
 
-use filament_exact::{plan_equality, planned_equality, Meter, Outcome, ScalarLimits, Value};
+use filament_exact::{plan_equality, planned_equality, Bounds, Outcome, Value, ValueLimits};
 use filament_exact::{Cancel, IntegerInterval};
 use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::declaration::EqualityOperator;
@@ -39,7 +39,7 @@ use crate::execute::refusal::fault;
 use crate::execute::scalar_site::operand_identities;
 use crate::execute::ScalarIdentityMismatch;
 use crate::execute::{
-    consumed, function_target, recompile, request_limits, Recompiled, ReplayRefusal,
+    function_target, recompile, request_limits, Recompiled, ReplayRefusal,
 };
 use fsl_replay_certificate_check::request::decoder::ReplayRequestWire;
 use fsl_replay_certificate_check::request::ReplayRequest;
@@ -73,7 +73,7 @@ fn prepare(
     let function = function_target(&request, ReplayEntry::ReplayCompositeParity)?;
     let limits = request_limits(
         request.stage_limits(),
-        request.accounting_limits(),
+        request.value_limits(),
         replay_limits,
     )?;
     crate::execute::admit_function_source_observation(
@@ -303,8 +303,8 @@ fn falsified_rows(
     };
     // F-5.
     let [left, right] = admitted.as_ref();
-    let (exact, charges) = match exact_equality(left, right, claim.operator, claim.limits)? {
-        Exact::Outcome(exact, charges) => (exact, charges),
+    let exact = match exact_equality(left, right, claim.operator, claim.limits)? {
+        Exact::Outcome(exact) => exact,
         Exact::Stopped(incomplete) => {
             return Ok(CompositeParityResult::Incomplete {
                 stage: IncompleteStage::ExactEvaluation(incomplete),
@@ -322,8 +322,8 @@ fn falsified_rows(
         ScalarClaim::CompositeEquality(Box::new(identity.clone())),
         ScalarOutcome::Equality(exact),
     ) {
-        Ok(agreement) => CompositeParityResult::Agrees { agreement, charges },
-        Err(_) => CompositeParityResult::Diverged { exact, shadow: falsified.shadow, charges },
+        Ok(agreement) => CompositeParityResult::Agrees { agreement },
+        Err(_) => CompositeParityResult::Diverged { exact, shadow: falsified.shadow },
     })
 }
 
@@ -342,7 +342,7 @@ enum Admission {
 /// package's literal under the kernel's equality relation.
 fn admit(prepared: &Prepared, operands: &[WitnessValue; 2]) -> Result<Admission, ReplayRefusal> {
     let package = prepared.compiled.checked.package();
-    let limits = prepared.request.accounting_limits();
+    let limits = prepared.request.value_limits();
     // One run for both operands: the helper budgets are cumulative.
     let mut run = SuppliedRun::new(prepared.request.supplied_limits(), Cancel::new())
         .map_err(ReplayRefusal::Supplied)?;
@@ -383,8 +383,8 @@ fn admit(prepared: &Prepared, operands: &[WitnessValue; 2]) -> Result<Admission,
             return stopped(index, failure);
         }
         if let Operand::Literal { value: literal, .. } = operand {
-            let mut meter = Meter::new(argument::UNLIMITED);
-            match planned_equality(&value, literal, &mut meter) {
+            let bounds = Bounds::new(argument::UNLIMITED, Cancel::new());
+            match planned_equality(&value, literal, &bounds) {
                 Outcome::Completed(true) => {}
                 Outcome::Completed(false)
                 | Outcome::Undefined(_)
@@ -418,7 +418,7 @@ fn stopped(index: usize, failure: SuppliedFailure) -> Result<Admission, ReplayRe
 
 /// FSL's exact equality.
 enum Exact {
-    Outcome(EqualityOutcome, ScalarLimits),
+    Outcome(EqualityOutcome),
     Stopped(Box<filament_exact::Incomplete>),
 }
 
@@ -430,10 +430,10 @@ fn exact_equality(
     left: &Value,
     right: &Value,
     operator: EqualityOperator,
-    limits: ScalarLimits,
+    limits: ValueLimits,
 ) -> Result<Exact, ReplayRefusal> {
-    let mut meter = Meter::new(limits);
-    let verdict = match planned_equality(left, right, &mut meter) {
+    let bounds = Bounds::new(limits, Cancel::new());
+    let verdict = match planned_equality(left, right, &bounds) {
         Outcome::Completed(verdict) => verdict,
         Outcome::Incomplete(incomplete) => return Ok(Exact::Stopped(Box::new(incomplete))),
         Outcome::Undefined(_) | Outcome::Refused(_) => {
@@ -449,13 +449,10 @@ fn exact_equality(
         EqualityOperator::Equal => verdict,
         EqualityOperator::NotEqual => !verdict,
     };
-    Ok(Exact::Outcome(
-        EqualityOutcome {
-            equal,
-            pair_count: pairs,
-        },
-        consumed(&meter),
-    ))
+    Ok(Exact::Outcome(EqualityOutcome {
+        equal,
+        pair_count: pairs,
+    }))
 }
 
 /// FR-358: settle a verified composite `bounded_shadow` item.

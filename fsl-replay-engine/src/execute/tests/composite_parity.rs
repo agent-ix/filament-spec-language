@@ -2,7 +2,7 @@
 //! FR-358 (TC-907): a composite equality-parity claim settles `Diverged`,
 //! `Agrees` or refused when falsified, and by rows V-1 to V-5 when verified.
 
-use filament_exact::{Integer, LimitKind, ScalarLimits};
+use filament_exact::{Integer, LimitKind, ValueLimits};
 use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::declaration::EqualityOperator;
 use fsl_foundation::bound::DomainKind;
@@ -277,7 +277,7 @@ impl Unit {
         let decoded = fsl_replay_certificate_check::request::decoder::decode(wire.clone(), ReplayLimits::default()).unwrap();
         let limits = request_limits(
             decoded.stage_limits(),
-            decoded.accounting_limits(),
+            decoded.value_limits(),
             ReplayLimits::default(),
         )
         .unwrap();
@@ -472,7 +472,7 @@ fn tc_907_the_falsified_rows_settle_in_order() {
             NativeParityObservation::ExecutionFault(NativeCause::new(cause.to_owned())),
         ]
     };
-    let tight = || ScalarLimits {
+    let tight = || ValueLimits {
         value_occurrences: 0,
         ..UNLIMITED
     };
@@ -513,7 +513,7 @@ fn tc_907_the_falsified_rows_settle_in_order() {
         evidence.native = native.clone();
         let claim = claim();
         let mut wire = unit.wire("f", &claim, vec![]);
-        wire.accounting_limits = tight();
+        wire.value_limits = tight();
         let report =
             replay_composite_parity_with_input(wire, claim, evidence, ReplayLimits::default());
         assert!(matches!(
@@ -546,7 +546,7 @@ fn tc_907_the_falsified_rows_settle_in_order() {
         evidence.refinement = refinement;
         let claim = claim();
         let mut wire = unit.wire("f", &claim, vec![]);
-        wire.accounting_limits = tight();
+        wire.value_limits = tight();
         let report =
             replay_composite_parity_with_input(wire, claim, evidence, ReplayLimits::default());
         let CompositeParityResult::Incomplete {
@@ -1180,7 +1180,7 @@ fn tc_907_a_refinement_disagreement_overrides_every_row() {
         replay_composite_parity_with_input(wire, claim, evidence, ReplayLimits::default())
     };
     let (left, right) = (unit.q(1, &[2]), unit.q(1, &[3]));
-    let tight = ScalarLimits {
+    let tight = ValueLimits {
         value_occurrences: 0,
         ..UNLIMITED
     };
@@ -1288,7 +1288,7 @@ fn prepared(
     let request = fsl_replay_certificate_check::request::decoder::decode(wire, ReplayLimits::default()).unwrap();
     let limits = request_limits(
         request.stage_limits(),
-        request.accounting_limits(),
+        request.value_limits(),
         ReplayLimits::default(),
     )
     .unwrap();
@@ -1495,7 +1495,7 @@ fn tc_907_every_outcome_carries_the_full_claim() {
     let claim = || unit.claim("f", EqualityOperator::Equal, unit.covering());
     let agreeing = outcome(false, 4);
     let base = || falsified(unit.q(1, &[2]), unit.q(1, &[3]), agreeing);
-    let tight = || ScalarLimits {
+    let tight = || ValueLimits {
         value_occurrences: 0,
         ..UNLIMITED
     };
@@ -1515,7 +1515,7 @@ fn tc_907_every_outcome_carries_the_full_claim() {
         ("F-3", Box::new(|_, _, e| e.operands[0] = unit.q(12, &[2]))),
         (
             "F-4",
-            Box::new(move |w, _, _| w.accounting_limits = tight()),
+            Box::new(move |w, _, _| w.value_limits = tight()),
         ),
         ("F-5", Box::new(move |_, c, _| c.limits = tight())),
         (

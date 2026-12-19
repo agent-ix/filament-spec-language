@@ -8,7 +8,7 @@ use filament_checked::model::temporal::{
 };
 use filament_checked::CheckedNode;
 use filament_eval::{FamilyOutcome, FamilyResult};
-use filament_exact::{Cancel, Meter, Outcome, Rational, ScalarLimits, Value, ValueType};
+use filament_exact::{Bounds, Cancel, Outcome, Rational, Value, ValueLimits, ValueType};
 use filament_semantic_value::declaration::CompositeShape;
 use fsl_eval::temporal::{
     AggregateAtom, AtomReading, CaptureReading, FirstUndefined, LetterStop, LetterTape,
@@ -96,7 +96,7 @@ pub fn read_subject_letter(
     samples: SubjectSamples<'_>,
     position: u64,
     max_window_values: u64,
-    meter: &mut Meter,
+    bounds: &Bounds,
 ) -> Option<(TapeLetter, Vec<Value>)> {
     let mut letters = TraceSubjectLetters {
         package,
@@ -119,7 +119,7 @@ pub fn read_subject_letter(
     };
     let activation = match clause.activation() {
         filament_checked::model::temporal::Activation::Each { guarded: true } => {
-            match letters.activation(at, meter).ok()? {
+            match letters.activation(at, bounds).ok()? {
                 AtomReading::True => Some(true),
                 AtomReading::False => Some(false),
                 AtomReading::Undefined(_) => return None,
@@ -139,7 +139,7 @@ pub fn read_subject_letter(
         return None;
     }
     let captures = if captured && activates {
-        match letters.captures(at, meter).ok()? {
+        match letters.captures(at, bounds).ok()? {
             CaptureReading::Fixed => true,
             CaptureReading::Undefined { .. } => return None,
         }
@@ -151,7 +151,7 @@ pub fn read_subject_letter(
     for (index, formula_node) in formula.nodes().iter().enumerate() {
         if matches!(formula_node, FormulaNode::Holds | FormulaNode::Aggregate) {
             let id = formula.node_id(index)?;
-            let reading = letters.read_atom(id, at, meter).ok()?;
+            let reading = letters.read_atom(id, at, bounds).ok()?;
             atoms.push((index, TapeReading::of(&reading)?));
         }
     }
@@ -222,7 +222,7 @@ fn carried_letters<'a>(
 ///
 /// # Errors
 ///
-/// [`StreamStop`](fsl_eval::temporal::StreamStop) when `meter` runs out; the
+/// [`StreamStop`](fsl_eval::temporal::StreamStop) when `bounds` stop it; the
 /// stream is unchanged.
 pub fn push_subject_sample(
     package: &fsl_package::CheckedPackage,
@@ -231,7 +231,7 @@ pub fn push_subject_sample(
     values: &BTreeMap<u64, Value>,
     captures: &[Value],
     max_window_values: u64,
-    meter: &mut Meter,
+    bounds: &Bounds,
 ) -> Result<SubjectRead, fsl_eval::temporal::StreamStop> {
     let empty = LetterTape::new();
     let position = stream.len();
@@ -249,7 +249,7 @@ pub fn push_subject_sample(
         evaluator_clause,
         &mut letters,
         TemporalPosition::new(position),
-        meter,
+        bounds,
     )?;
     Ok(SubjectRead {
         undefined_atom: letters.undefined_atom,
@@ -269,7 +269,7 @@ pub fn reread_subject_stop(
     values: &BTreeMap<u64, Value>,
     captures: &[Value],
     max_window_values: u64,
-    meter: &mut Meter,
+    bounds: &Bounds,
 ) -> SubjectRead {
     let Some(position) = stream.stopped() else {
         return SubjectRead::default();
@@ -289,7 +289,7 @@ pub fn reread_subject_stop(
         evaluator_clause,
         &mut letters,
         TemporalPosition::new(position),
-        meter,
+        bounds,
     );
     SubjectRead {
         undefined_atom: letters.undefined_atom,
@@ -391,7 +391,7 @@ impl TraceSubjectLetters<'_> {
         body: CheckedNode<'_>,
         slots: usize,
         bindings: Vec<Value>,
-        meter: &mut Meter,
+        bounds: &Bounds,
     ) -> Result<ExpressionReading, LetterStop> {
         let predicate = Predicate { body, slots };
         let environment = Default::default();
@@ -401,7 +401,7 @@ impl TraceSubjectLetters<'_> {
             &environment,
             None,
             bindings,
-            meter,
+            bounds,
         )
         .map_err(|_error| fault("record-expression-evaluation"))?;
         if let FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(cause)) = &evaluation.outcome {
@@ -467,7 +467,7 @@ impl TraceSubjectLetters<'_> {
         &mut self,
         atom: SourceFormulaNodeId,
         position: TemporalPosition,
-        meter: &mut Meter,
+        bounds: &Bounds,
     ) -> Result<AtomReading, LetterStop> {
         if let Some(letter) = self.samples.letter(position.index()) {
             let reading = letter
@@ -504,7 +504,7 @@ impl TraceSubjectLetters<'_> {
                 .ok_or_else(|| fault("aggregate-term-retained"))?;
             let bindings = self.bindings(position)?;
             let (threshold_body, threshold_slots) = expressions.threshold;
-            let threshold = match self.evaluate(threshold_body, threshold_slots, bindings, meter)? {
+            let threshold = match self.evaluate(threshold_body, threshold_slots, bindings, bounds)? {
                 ExpressionReading::Defined(value) => value,
                 ExpressionReading::Undefined(cause) => return Ok(AtomReading::Undefined(cause)),
             };
@@ -527,7 +527,7 @@ impl TraceSubjectLetters<'_> {
                 &mut source,
                 self.max_window_values,
                 position,
-                meter,
+                bounds,
             )?;
             if matches!(
                 &reading,
@@ -552,7 +552,7 @@ impl TraceSubjectLetters<'_> {
             .map(|(body, slots)| (body.root(), *slots))
             .ok_or_else(|| fault("holds-condition-retained"))?;
         let bindings = self.bindings(position)?;
-        let reading = match self.evaluate(body, slots, bindings, meter)? {
+        let reading = match self.evaluate(body, slots, bindings, bounds)? {
             ExpressionReading::Defined(Value::Boolean(true)) => Ok(AtomReading::True),
             ExpressionReading::Defined(Value::Boolean(false)) => Ok(AtomReading::False),
             ExpressionReading::Defined(_) => Err(fault("holds-condition-is-boolean")),
@@ -575,12 +575,12 @@ impl TemporalLetters for TraceSubjectLetters<'_> {
         &mut self,
         atom: FormulaNodeId,
         position: TemporalPosition,
-        meter: &mut Meter,
+        bounds: &Bounds,
     ) -> Result<AtomReading, LetterStop> {
         let reading = self.read_atom(
             SourceFormulaNodeId::from_arena_index(atom.index()),
             position,
-            meter,
+            bounds,
         )?;
         if let AtomReading::Undefined(cause) = &reading {
             if !matches!(cause, UndefinedCause::InsufficientData(_))
@@ -599,7 +599,7 @@ impl TemporalLetters for TraceSubjectLetters<'_> {
     fn activation(
         &mut self,
         position: TemporalPosition,
-        meter: &mut Meter,
+        bounds: &Bounds,
     ) -> Result<AtomReading, LetterStop> {
         let Some((guard, slots)) = self.node.guard().map(|(body, slots)| (body.root(), slots))
         else {
@@ -613,7 +613,7 @@ impl TemporalLetters for TraceSubjectLetters<'_> {
             };
         }
         let sample = self.sample(position)?;
-        match self.evaluate(guard, slots, vec![sample.clone(), sample], meter)? {
+        match self.evaluate(guard, slots, vec![sample.clone(), sample], bounds)? {
             ExpressionReading::Defined(Value::Boolean(true)) => Ok(AtomReading::True),
             ExpressionReading::Defined(Value::Boolean(false)) => Ok(AtomReading::False),
             ExpressionReading::Defined(_) => Err(fault("activation-guard-is-boolean")),
@@ -624,7 +624,7 @@ impl TemporalLetters for TraceSubjectLetters<'_> {
     fn captures(
         &mut self,
         position: TemporalPosition,
-        meter: &mut Meter,
+        bounds: &Bounds,
     ) -> Result<CaptureReading, LetterStop> {
         if let Some(letter) = self.samples.letter(position.index()) {
             // The captures were fixed when the tape read this position; the
@@ -651,7 +651,7 @@ impl TemporalLetters for TraceSubjectLetters<'_> {
             else {
                 return Err(fault("capture-expression-retained"));
             };
-            let value = self.evaluate(body, slots, bindings.clone(), meter)?;
+            let value = self.evaluate(body, slots, bindings.clone(), bounds)?;
             match value {
                 ExpressionReading::Defined(value) => {
                     self.captures.push(value.clone());
@@ -710,7 +710,7 @@ impl SubjectWindowSource<'_> {
         &mut self,
         expression: Option<(CheckedNode<'_>, usize)>,
         position: TemporalPosition,
-        meter: &mut Meter,
+        bounds: &Bounds,
     ) -> Result<WindowRead<Value>, LetterStop> {
         let (body, slots) = expression.ok_or_else(|| fault("aggregate-expression-present"))?;
         let Some(sample) = self.samples.get(position.index()).cloned() else {
@@ -729,7 +729,7 @@ impl SubjectWindowSource<'_> {
             &env,
             None,
             bindings,
-            meter,
+            bounds,
         )
         .map_err(|_| fault("aggregate-expression-call"))?;
         if let FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(cause)) = &evaluation.outcome {
@@ -769,12 +769,12 @@ impl WindowSource for SubjectWindowSource<'_> {
     fn admits(
         &mut self,
         position: TemporalPosition,
-        meter: &mut Meter,
+        bounds: &Bounds,
     ) -> Result<WindowRead<bool>, LetterStop> {
         let filter = self.expressions.filter;
         match filter {
             None => Ok(WindowRead::Defined(true)),
-            Some(expression) => match self.read(Some(expression), position, meter)? {
+            Some(expression) => match self.read(Some(expression), position, bounds)? {
                 WindowRead::Defined(Value::Boolean(value)) => Ok(WindowRead::Defined(value)),
                 WindowRead::Defined(_) => Err(fault("aggregate-filter-is-boolean")),
                 WindowRead::Undefined(cause) => Ok(WindowRead::Undefined(cause)),
@@ -786,10 +786,10 @@ impl WindowSource for SubjectWindowSource<'_> {
     fn value(
         &mut self,
         position: TemporalPosition,
-        meter: &mut Meter,
+        bounds: &Bounds,
     ) -> Result<WindowRead<Rational>, LetterStop> {
         let expression = self.expressions.value;
-        match self.read(expression, position, meter)? {
+        match self.read(expression, position, bounds)? {
             WindowRead::Defined(Value::Integer(value)) => {
                 Ok(WindowRead::Defined(Rational::from_integer(value)))
             }
@@ -803,10 +803,10 @@ impl WindowSource for SubjectWindowSource<'_> {
     fn predicate(
         &mut self,
         position: TemporalPosition,
-        meter: &mut Meter,
+        bounds: &Bounds,
     ) -> Result<WindowRead<bool>, LetterStop> {
         let expression = self.expressions.predicate;
-        match self.read(expression, position, meter)? {
+        match self.read(expression, position, bounds)? {
             WindowRead::Defined(Value::Boolean(value)) => Ok(WindowRead::Defined(value)),
             WindowRead::Defined(_) => Err(fault("aggregate-predicate-is-boolean")),
             WindowRead::Undefined(cause) => Ok(WindowRead::Undefined(cause)),
@@ -834,7 +834,7 @@ pub enum SourceSubjectRefusal {
     Cancelled(filament_exact::CancelCause),
 }
 
-/// The native evaluation and the same meter, before diagnostic work.
+/// The native evaluation and the same bounds, before diagnostic work.
 pub struct SourceSubjectRun<'a> {
     /// The same checked clause selected before evaluation.
     pub node: &'a CheckedTemporalClauseNode,
@@ -852,8 +852,8 @@ pub struct SourceSubjectRun<'a> {
     pub refused: Option<filament_eval::Evaluation>,
     /// The original usage snapshot taken before diagnostic work.
     pub usage: crate::clause_usage::ClauseRunUsage,
-    /// The original meter before any report or diagnostic work.
-    pub meter: Meter,
+    /// The original bounds before any report or diagnostic work.
+    pub bounds: Bounds,
 }
 
 /// Evaluate the original source clause over its admitted finite or carried input.
@@ -864,7 +864,7 @@ pub fn run_source_subject<'a>(
     subject: &ValueType,
     input: SubjectInput<'_>,
     max_window_values: u64,
-    accounting: ScalarLimits,
+    limits: ValueLimits,
     cancel: Option<&Cancel>,
 ) -> Result<SourceSubjectRun<'a>, SourceSubjectRefusal> {
     let Some(node) = package
@@ -913,10 +913,7 @@ pub fn run_source_subject<'a>(
         }
     }
     let len = samples.len();
-    let mut meter = Meter::new(accounting);
-    if let Some(cancel) = cancel {
-        meter = meter.with_cancel(cancel.clone());
-    }
+    let bounds = Bounds::new(limits, cancel.cloned().unwrap_or_else(Cancel::new));
     let mut letters = TraceSubjectLetters {
         package,
         node,
@@ -935,10 +932,10 @@ pub fn run_source_subject<'a>(
         evaluator_clause,
         TemporalTrace::Finite { len },
         &mut letters,
-        &mut meter,
+        &bounds,
     );
     let first_undefined = letters.first_undefined.take();
-    let usage = crate::clause_usage::ClauseRunUsage::from_meter(&meter, Default::default());
+    let usage = crate::clause_usage::ClauseRunUsage::default();
 
     Ok(SourceSubjectRun {
         node,
@@ -949,7 +946,7 @@ pub fn run_source_subject<'a>(
         atom_values: letters.atom_values,
         refused: letters.refused.take(),
         usage,
-        meter,
+        bounds,
     })
 }
 
@@ -961,7 +958,7 @@ pub fn run_source_finite_subject<'a>(
     subject: &ValueType,
     samples: &[Value],
     max_window_values: u64,
-    accounting: ScalarLimits,
+    limits: ValueLimits,
     cancel: &Cancel,
 ) -> Result<SourceSubjectRun<'a>, SourceSubjectRefusal> {
     if let Some(cause) = cancel.cause() {
@@ -973,7 +970,7 @@ pub fn run_source_finite_subject<'a>(
         subject,
         SubjectInput::Finite(SubjectSamples::Values(samples)),
         max_window_values,
-        accounting,
+        limits,
         Some(cancel),
     )
 }

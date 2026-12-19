@@ -158,7 +158,7 @@ impl GraphReplayData<'_> {
             dependencies,
             byte_provision,
             source: ReplaySource::ModelGraph(Box::new(envelope)),
-            accounting_limits: selected.limits.meter,
+            value_limits: selected.limits.value_limits,
             stage_limits,
             documents: crate::settlement_replay::documents(selected, &[], owner)?,
             certificate: None,
@@ -323,7 +323,7 @@ mod tests {
             normalization: Default::default(),
             observation: Default::default(),
             expansion: fsl_eval::simulation::model::ExpansionLimits { max_candidates: 97 },
-            meter: fsl_replay_base::limits::spine_limits::default_accounting(101),
+            value_limits: fsl_replay_base::limits::default_value_limits(),
             emit: fsl_package_base::EmitLimits::fixture(),
         }
     }
@@ -360,7 +360,7 @@ mod tests {
             fsl_replay_base::limits::spine_limits::StageLimits::decode(stage, true).unwrap();
         let caller = fsl_replay_certificate_check::execute::recompile::request_limits(
             &stage,
-            subject.meter,
+            subject.value_limits,
             ReplayLimits::default(),
         )
         .unwrap();

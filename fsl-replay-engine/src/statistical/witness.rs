@@ -128,7 +128,7 @@ const UNSUPPORTED: CatalogCode = NegotiationOutcome::UnsupportedRequestedCapabil
 const NOT_MARKOV: CatalogCode = CatalogCode::new("unsupported_projection", "not-markov");
 
 /// `resource_exhausted`/`max-automaton-states`: FR-126's limit on the bounded
-/// event's automaton, not the evaluation meter's.
+/// event's automaton, not the evaluation bounds.
 const AUTOMATON_STATES: CatalogCode =
     CatalogCode::new("resource_exhausted", "max-automaton-states");
 

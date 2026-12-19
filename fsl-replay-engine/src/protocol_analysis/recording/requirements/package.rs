@@ -53,7 +53,7 @@ pub(super) fn package_requirement(
     name: &str,
     closed: bool,
     cancel: &filament_exact::Cancel,
-    accounting: filament_exact::ScalarLimits,
+    value_limits: filament_exact::ValueLimits,
 ) -> Result<RequirementVerdict, RecordingRefusal> {
     use fsl_eval::temporal::HoldsStop;
     use PackageFiniteSubjectRefusal as Refusal;
@@ -80,10 +80,9 @@ pub(super) fn package_requirement(
         authenticated: None,
         native_join_budget: budget,
         cancel,
-        accounting,
+        value_limits,
     };
     let mut retained_counterexample = None;
-    let mut retained_usage = crate::clause_usage::ClauseRunUsage::default();
     let candidate = match run_package_finite_subject(&request) {
         Err(Refusal::Selection(error)) => return Err(selection_failure(name, error, cancel)),
         Err(Refusal::Trace(refusal)) => Err(RecordingRefusal::new(
@@ -107,13 +106,13 @@ pub(super) fn package_requirement(
         Ok(PackageFiniteSubjectRun {
             context,
             observed,
-            mut meter,
+            bounds: _bounds,
             samples: _samples,
         }) => {
             let candidate = match observed.stopped {
                 Some(HoldsStop::Refused { evaluation, .. }) => {
                     let outcome = context
-                        .refused(evaluation, &mut meter)
+                        .refused(evaluation)
                         .map_err(|error| selection_failure(name, error, cancel))?;
                     Err(super::non_temporal(name, format!("Evaluate({outcome:?})")))
                 }
@@ -121,7 +120,7 @@ pub(super) fn package_requirement(
                     evaluation, slot, ..
                 }) => {
                     let outcome = context
-                        .refused_at_slot(evaluation, &slot, &mut meter)
+                        .refused_at_slot(evaluation, &slot)
                         .map_err(|error| selection_failure(name, error, cancel))?;
                     Err(super::non_temporal(name, format!("Evaluate({outcome:?})")))
                 }
@@ -188,14 +187,12 @@ pub(super) fn package_requirement(
                     format!("EvaluateFault({fault:?})"),
                 )),
             };
-            retained_usage =
-                crate::clause_usage::ClauseRunUsage::from_meter(&meter, Default::default());
             candidate
         }
     };
     // The original report binds even an early admission refusal before interpretation.
     let _binding = admitted_binding(bare.package(), name, Some(key))
         .map_err(|error| selection_failure(name, error, cancel))?;
-    let _retained = (retained_counterexample, retained_usage);
+    let _retained = retained_counterexample;
     super::temporal_verdict(name, &candidate?, closed, cancel)
 }

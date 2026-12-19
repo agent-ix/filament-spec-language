@@ -4,11 +4,12 @@
 
 use super::{
     parameter_domain, ApplicationObservationOptions, Assignment, BarePackage, BudgetStop,
-    CallFailure, Cancel, CheckedPackage, ClaimForm, Evaluator, FamilyOutcome, InternalFault, Meter,
+    CallFailure, Cancel, CheckedPackage, ClaimForm, Evaluator, FamilyOutcome, InternalFault,
     NodeKey, ObjectEnvironment, Outcome, PackageSelection, QualifiedName, ReproducedViolation,
     TargetParameter, Value, ValueCheckSelection, ValueTarget, ValueType, Violation,
 };
 use filament_checked::node::{CheckedLiteral, NodeKind};
+use filament_exact::Bounds;
 use filament_contract_model::CheckedNodeId;
 use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::declaration::{CompositeShape, EqualityOperator, TypeEnvironment};
@@ -341,7 +342,7 @@ impl ValueTarget<'_> {
                 enums,
                 &domains,
                 values,
-                &self.limits.0,
+                &self.limits,
                 &mut run,
                 &argument::ReferenceModel::unselected(),
             )
@@ -501,7 +502,7 @@ impl ValueTarget<'_> {
         };
         let mut replay = Replay {
             evaluator: self.evaluator,
-            meter: Meter::new(self.limits.0).with_cancel(cancel.clone()),
+            bounds: Bounds::new(self.limits, cancel.clone()),
             cancel,
             remaining: function_case_limit,
         };
@@ -559,7 +560,7 @@ enum Halt {
 
 struct Replay<'p, 'c> {
     evaluator: Evaluator<'p>,
-    meter: Meter,
+    bounds: Bounds,
     cancel: &'c Cancel,
     remaining: u64,
 }
@@ -599,7 +600,7 @@ impl Replay<'_, '_> {
             &function.name,
             arguments.to_vec(),
             &ObjectEnvironment::default().with_unresolved_references(),
-            &mut self.meter,
+            &self.bounds,
             ApplicationObservationOptions {
                 function_case_limit: self.remaining,
                 max_events: 0,

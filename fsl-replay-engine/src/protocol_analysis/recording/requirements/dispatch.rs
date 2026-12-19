@@ -18,11 +18,11 @@ pub fn monitor_requirement(
         subject,
         closed,
         cancel,
-        accounting,
+        value_limits,
     } = run;
     let verdict = match route {
         RequirementRoute::Source { package, samples } => {
-            super::source_requirement(package, name, subject, &samples, closed, cancel, accounting)?
+            super::source_requirement(package, name, subject, &samples, closed, cancel, value_limits)?
         }
         RequirementRoute::Package {
             owner,
@@ -37,7 +37,7 @@ pub fn monitor_requirement(
             name,
             closed,
             cancel,
-            accounting,
+            value_limits,
         )?,
     };
     match cancel.cause() {

@@ -472,7 +472,7 @@ fn check_document(
                 normalization: limits.spine.model,
                 observation: limits.observation,
                 expansion: limits.expansion,
-                meter: limits.scalar,
+                value_limits: limits.value,
                 emit: limits.spine.package.emit(),
             },
         },

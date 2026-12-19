@@ -5,7 +5,7 @@
 
 use crate::execute::ReplayRefusal;
 use filament_checked::model::temporal::CheckedTemporalClause;
-use filament_exact::{Meter, ScalarLimits, ValueType};
+use filament_exact::{Bounds, Cancel, ValueLimits, ValueType};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::automaton::PolicyStateError;
 use fsl_eval::model_subject::{ModelInstance, ModelLetters};
@@ -29,7 +29,7 @@ use letters::{replayed_letters, ReplayedLetters};
 use prefix::{expand, replay_prefix_stopped, Position, MODEL_STEPS, PROTOCOL_STEPS};
 
 /// Reconstruct a supplied model behaviour, validate its binding and fair loop,
-/// and evaluate its clause with the supplied accounting limits.
+/// and evaluate its clause with the supplied value limits.
 ///
 /// # Errors
 /// Returns a replay refusal for an invalid behaviour or an internal evaluation fault.
@@ -48,7 +48,7 @@ pub fn evaluate_model_trace(
     payload: &TemporalCounterexample,
     clause: &CheckedTemporalClause,
     letters: &ClauseLetters<'_, '_>,
-    limits: ScalarLimits,
+    limits: ValueLimits,
 ) -> Result<ModelTraceEnd, ReplayRefusal> {
     // FR-330's admit reads the closed native alphabet: no item selects
     // `stutter_closure` here, so a listed closure step is refused at its
@@ -89,12 +89,12 @@ pub fn evaluate_model_trace(
         },
     };
     let mut replayed = replayed_letters(system, payload, &positions, letters)?;
-    let mut meter = Meter::new(limits);
+    let bounds = Bounds::new(limits, Cancel::new());
     let (outcome, decisive) = fsl_eval::temporal::evaluate_with_enabledness_decisive(
         clause,
         trace,
         &mut replayed,
-        &mut meter,
+        &bounds,
     );
     let observation = match (&decisive, payload.over_binding.as_ref()) {
         (Some(Ok(Some(atom))), Some(instance)) => {
@@ -143,12 +143,11 @@ pub fn evaluate_model_trace(
         observation,
         positions: positions.len(),
         undefined,
-        meter,
     })))
 }
 
 /// Read all bounded behaviours in instance order, retaining completed valuations
-/// when the shared enumeration/evaluation meter or an expansion stops.
+/// when the shared enumeration/evaluation bounds or an expansion stops.
 ///
 /// # Errors
 /// Returns a replay refusal when a behaviour cannot be simulated or evaluated.
@@ -159,16 +158,16 @@ pub fn behaviour_valuations(
     letters: &dyn ModelLetters,
     instances: &[ModelInstance],
     max_steps: usize,
-    limits: ScalarLimits,
+    limits: ValueLimits,
 ) -> Result<BehaviourValuations, ReplayRefusal> {
-    let mut meter = Meter::new(limits);
+    let bounds = Bounds::new(limits, Cancel::new());
     let mut traces = Vec::new();
     for instance in instances {
         let end = fsl_eval::simulation::model::model_behaviours(
             system,
             max_steps,
-            &mut meter,
-            |states, transitions, meter| {
+            &bounds,
+            |states, transitions, bounds| {
                 let positions: Vec<Position> = states
                     .iter()
                     .map(|state| Position {
@@ -203,11 +202,11 @@ pub fn behaviour_valuations(
                 let trace = TemporalTrace::Finite {
                     len: position_of(positions.len()),
                 };
-                match fsl_eval::temporal::letters_valuation(clause, &mut replayed, trace, meter) {
+                match fsl_eval::temporal::letters_valuation(clause, &mut replayed, trace, bounds) {
                     Ok(mut valuation) => {
-                        // A meter stop inside the evaluator is an
-                        // `Incomplete` activation, not a verdict: the
-                        // work budget ended the enumeration there.
+                        // A stop inside the evaluator is an
+                        // `Incomplete` activation, not a verdict: a bound
+                        // ended the enumeration there.
                         let stopped = valuation.activations.iter_mut().find_map(|(_, outcome)| {
                             let current = std::mem::replace(outcome, TemporalOutcome::Holds);
                             match current {
@@ -310,10 +309,7 @@ pub fn evaluate_protocol_trace<M: MemoryModel>(
         Some(prefix::protocol_storage(ledger)),
     );
     if let Some(stop) = system.model().finite_replay_stop() {
-        if let Some(cause) = ledger
-            .meter()
-            .cancel()
-            .and_then(filament_exact::Cancel::cause)
+        if let Some(cause) = ledger.bounds().cancel().cause()
         {
             return Err(PolicyStateError::Cancelled(cause));
         }
@@ -327,10 +323,7 @@ pub fn evaluate_protocol_trace<M: MemoryModel>(
             return Ok(Ok(ProtocolTraceEnd::Stopped(stop)))
         }
         Ok(Err(prefix::ProtocolStop::Accounting(stop))) => {
-            if let Some(cause) = ledger
-                .meter()
-                .cancel()
-                .and_then(filament_exact::Cancel::cause)
+            if let Some(cause) = ledger.bounds().cancel().cause()
             {
                 return Err(PolicyStateError::Cancelled(cause));
             }
@@ -346,9 +339,9 @@ pub fn evaluate_protocol_trace<M: MemoryModel>(
     };
     // Reconstruction above can acquire the model ledger. Only the temporal
     // kernel and concrete ClauseLetters borrow it here. Atom, activation
-    // and capture reads take this same mutable meter, and package occurrence
+    // and capture reads take this same bounds, and package occurrence
     // checks borrow the separate native-join budget.
-    let outcome = evaluate_with_enabledness(clause, trace, &mut replayed, &mut ledger.meter());
+    let outcome = evaluate_with_enabledness(clause, trace, &mut replayed, ledger.bounds());
     Ok(Ok(ProtocolTraceEnd::Evaluated(Box::new(
         ProtocolTraceRun {
             outcome,

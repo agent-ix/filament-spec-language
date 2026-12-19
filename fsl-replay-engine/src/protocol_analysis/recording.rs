@@ -25,7 +25,9 @@ use filament_checked::model::protocol::{
     CheckedControl, CheckedJoinPolicy, CheckedOutstanding, EdgeKind, ProtocolNodeId,
 };
 use filament_eval::FamilyOutcome;
-use filament_exact::{Cancel, FieldValue, Integer, Meter, Outcome, ScalarLimits, Value, ValueType};
+use filament_exact::{
+    Bounds, Cancel, FieldValue, Integer, Outcome, Value, ValueLimits, ValueType,
+};
 use filament_semantic_value::catalog::{CatalogCode, CatalogCoded};
 use filament_semantic_value::protocol::ChannelDelivery;
 use fsl_foundation::walk::{fold, Entered, Flow, Fold, Kids};
@@ -52,7 +54,7 @@ pub use requirements::monitor_requirement;
 mod native;
 mod refutation;
 pub use inputs::{
-    published_accounting, NativeSubject, RecordingSelection, RequirementMonitor, RequirementRoute,
+    published_value_limits, NativeSubject, RecordingSelection, RequirementMonitor, RequirementRoute,
     RequirementRun, RequirementVerdict,
 };
 use inputs::{RecordingCharges, RequirementEnv};
@@ -1599,7 +1601,7 @@ pub fn assess_recording_incrementally(
                 execution_instance: selected_execution_instance,
                 workflow_bindings: selected_workflow_bindings,
                 cancel: &cancel,
-                accounting: published_accounting(),
+                value_limits: published_value_limits(),
             },
             tables.as_ref(),
             Some((original_indices, original_count)),
@@ -2012,7 +2014,7 @@ pub fn assess_recording_with_population(
             execution_instance: selected_execution_instance,
             workflow_bindings: selected_workflow_bindings,
             cancel: &cancel,
-            accounting: published_accounting(),
+            value_limits: published_value_limits(),
         },
         None,
         None,
@@ -2749,7 +2751,7 @@ fn assess_admitted_input<'tables>(
         capacities,
         compensation_limits,
         cancel,
-        accounting,
+        value_limits,
         ..
     } = selection;
     document.join_tables = match join_tables {
@@ -2767,7 +2769,7 @@ fn assess_admitted_input<'tables>(
     let requirement = RequirementEnv {
         monitor: monitor_requirement,
         cancel,
-        accounting,
+        value_limits,
         closed,
     };
     validate_population(protocol, &document, population)?;
@@ -4722,7 +4724,7 @@ fn control_obligations(
                                     .evaluate_join_predicate(
                                         function,
                                         arguments,
-                                        &mut recording_meter(),
+                                        &mut recording_bounds(),
                                     )
                                     .ok()
                                     .and_then(|evaluation| match evaluation.outcome {
@@ -5453,7 +5455,7 @@ fn requirement_verdict(
         subject,
         closed,
         cancel: env.cancel,
-        accounting: env.accounting,
+        value_limits: env.value_limits,
     })
 }
 
@@ -6509,20 +6511,20 @@ fn take_value(value: &mut Value) -> Value {
     core::mem::replace(value, Value::Boolean(false))
 }
 
-fn recording_meter() -> Meter {
-    Meter::new(ScalarLimits {
-        integer_bits: u64::MAX,
-        decimal_digits: u64::MAX,
-        scale_expansion: u64::MAX,
-        text_input_bytes: u64::MAX,
-        text_scalars: u64::MAX,
-        normalized_scalars: u64::MAX,
-        unit_edges: u64::MAX,
-        value_occurrences: u64::MAX,
-        work_units: u64::MAX,
-        result_units: u64::MAX,
-        projection_bytes: u64::MAX,
-    })
+fn recording_bounds() -> Bounds {
+    Bounds::new(
+        ValueLimits {
+            integer_bits: u64::MAX,
+            decimal_digits: u64::MAX,
+            scale_expansion: u64::MAX,
+            text_input_bytes: u64::MAX,
+            text_scalars: u64::MAX,
+            normalized_scalars: u64::MAX,
+            unit_edges: u64::MAX,
+            value_occurrences: u64::MAX,
+        },
+        Cancel::new(),
+    )
 }
 
 #[allow(
@@ -6539,8 +6541,8 @@ fn evaluate_body_value<'a>(
     role_instance: Option<&RecordingRoleInstance>,
     before: usize,
 ) -> Option<Value> {
-    let mut meter = recording_meter();
-    evaluate_body_value_with_meter(
+    let bounds = recording_bounds();
+    evaluate_body_value_with_bounds(
         package,
         protocol,
         document,
@@ -6549,7 +6551,7 @@ fn evaluate_body_value<'a>(
         role,
         role_instance,
         before,
-        &mut meter,
+        &bounds,
     )
 }
 
@@ -6562,7 +6564,7 @@ fn evaluate_fifo_channel_key(
     send: usize,
 ) -> Option<Value> {
     let record = document.observations.get(send)?.record.as_ref()?;
-    let mut meter = recording_meter();
+    let bounds = recording_bounds();
     let evaluation = match (package, ordering) {
         (
             CheckedPackage::Source(package),
@@ -6581,7 +6583,7 @@ fn evaluate_fifo_channel_key(
                 key,
                 vec![Some(payload)],
                 &ObjectEnvironment::default(),
-                &mut meter,
+                &bounds,
             )
             .ok()?
         }
@@ -6614,7 +6616,7 @@ fn evaluate_fifo_channel_key(
             };
             match input
                 .evaluator
-                .evaluate_package_protocol_slot(key, &supply, &mut meter)
+                .evaluate_package_protocol_slot(key, &supply, &bounds)
                 .ok()?
             {
                 ProtocolSlotEvaluation::Evaluated(evaluation, _) => evaluation,
@@ -6631,9 +6633,9 @@ fn evaluate_fifo_channel_key(
 
 #[allow(
     clippy::too_many_arguments,
-    reason = "one recording predicate binds its causal position, protocol frame and evaluator meter"
+    reason = "one recording predicate binds its causal position, protocol frame and evaluator bounds"
 )]
-fn evaluate_body_value_with_meter<'a>(
+fn evaluate_body_value_with_bounds<'a>(
     package: &CheckedPackage,
     protocol: &CheckedProtocol,
     document: &RecordingDocument,
@@ -6642,7 +6644,7 @@ fn evaluate_body_value_with_meter<'a>(
     role: &str,
     role_instance: Option<&RecordingRoleInstance>,
     before: usize,
-    meter: &mut Meter,
+    bounds: &Bounds,
 ) -> Option<Value> {
     let types = package.types();
     let order = causal_topological_order(protocol, document);
@@ -6702,7 +6704,7 @@ fn evaluate_body_value_with_meter<'a>(
                 body,
                 frame,
                 &ObjectEnvironment::default(),
-                meter,
+                bounds,
             )
             .ok()?
         }
@@ -6741,7 +6743,7 @@ fn evaluate_body_value_with_meter<'a>(
                         binders,
                         observation: None,
                     },
-                    meter,
+                    bounds,
                 )
                 .ok()?
             {
@@ -6804,27 +6806,27 @@ pub fn recording_assessment_package(
             execution_instance: selected_execution_instance,
             workflow_bindings: selected_workflow_bindings,
             cancel,
-            accounting: published_accounting(),
+            value_limits: published_value_limits(),
         },
     )
 }
 
 /// Read one recording predicate through the source assessment's real frame
-/// construction and evaluator, exposing its caller-owned meter for parity tests.
+/// construction and evaluator, exposing its caller-owned bounds for parity tests.
 #[cfg(feature = "test-support")]
 pub fn recording_predicate_source(
     package: &fsl_package::CheckedPackage,
     bytes: &[u8],
     node: &str,
     position: usize,
-    meter: &mut Meter,
+    bounds: &Bounds,
 ) -> Result<Option<Value>, RecordingRefusal> {
     recording_predicate(
         &CheckedPackage::Source(package),
         bytes,
         node,
         position,
-        meter,
+        bounds,
     )
 }
 
@@ -6835,7 +6837,7 @@ pub fn recording_predicate_package(
     bytes: &[u8],
     node: &str,
     position: usize,
-    meter: &mut Meter,
+    bounds: &Bounds,
 ) -> Result<Option<Value>, RecordingRefusal> {
     if input.reference_budget().is_none() {
         return Err(RecordingRefusal::unavailable(
@@ -6847,7 +6849,7 @@ pub fn recording_predicate_package(
         bytes,
         node,
         position,
-        meter,
+        bounds,
     )
 }
 
@@ -6857,7 +6859,7 @@ fn recording_predicate(
     bytes: &[u8],
     node: &str,
     position: usize,
-    meter: &mut Meter,
+    bounds: &Bounds,
 ) -> Result<Option<Value>, RecordingRefusal> {
     let Ok(document) = serde_json::from_slice::<RecordingDocument>(bytes) else {
         return Ok(None);
@@ -6883,7 +6885,7 @@ fn recording_predicate(
                         .map(|case| &case.guard)
                 })
             })?;
-        evaluate_body_value_with_meter(
+        evaluate_body_value_with_bounds(
             input,
             &protocol,
             &document,
@@ -6892,7 +6894,7 @@ fn recording_predicate(
             &observation.role,
             observation.role_instance.as_ref(),
             position,
-            meter,
+            bounds,
         )
     })())
 }
@@ -8170,7 +8172,7 @@ fn predicate_join_tables(
                     .collect();
                 let evaluation = package
                     .evaluator()
-                    .evaluate_join_predicate(function, arguments, &mut recording_meter())
+                    .evaluate_join_predicate(function, arguments, &mut recording_bounds())
                     .map_err(|error| fault(format!("join `{name}`: {error:?}")))?;
                 match evaluation.outcome {
                     FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(value))) => {
