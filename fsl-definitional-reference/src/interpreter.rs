@@ -510,6 +510,11 @@ impl ReferenceLasso {
     }
 }
 
+/// A clock valuation's region: each clock's integer part and whether it is
+/// whole, and the order of the fractional parts.
+#[cfg(any(test, feature = "test-support"))]
+type Region = (Vec<(u32, bool)>, Vec<usize>);
+
 /// One exact clock valuation in a checked timed model's clock order.
 #[cfg(any(test, feature = "test-support"))]
 #[derive(Debug, PartialEq)]
@@ -533,6 +538,13 @@ impl ReferenceClockState {
             ));
         }
         Ok(Self { clocks })
+    }
+
+    /// A copy of this valuation under the reference's bounded context.
+    pub fn try_copy(&self) -> Result<Self, ReferenceRefusal> {
+        Ok(Self {
+            clocks: crate::exact::copy_all(&self.clocks)?,
+        })
     }
 
     /// Returns this state's exact clock values in checked clock order.
@@ -802,7 +814,7 @@ impl ReferenceClockState {
     }
 
     /// The region of this valuation under constants up to `max_constant`.
-    fn region(&self, max_constant: u32) -> Result<(Vec<(u32, bool)>, Vec<usize>), ReferenceRefusal> {
+    fn region(&self, max_constant: u32) -> Result<Region, ReferenceRefusal> {
         let exact = exact();
         let constant = |k: u32| exact.of_i64(i64::from(k));
         let mut parts = Vec::new();
@@ -1278,7 +1290,8 @@ fn unsupported(construct: impl Into<String>) -> ReferenceRefusal {
 #[cfg(test)]
 mod tests {
     use super::ReferenceFiniteState;
-    use filament_exact::{Integer, Rational, Value};
+    use crate::exact::exact;
+    use filament_exact::{Integer, Value};
     use ix_trace_rs::trace;
 
     #[test]
@@ -1311,7 +1324,9 @@ mod tests {
         assert!(ReferenceFiniteState::enumerate(vec![(
             "a".to_owned(),
             "rational".to_owned(),
-            vec![Value::Rational(Rational::from_integer(Integer::one()))],
+            vec![Value::Rational(
+                exact().of_integer(&Integer::one()).expect("within the reference limits"),
+            )],
         )])
         .is_err());
     }
@@ -1319,8 +1334,8 @@ mod tests {
     #[trace("FR-1051-AC-19")]
     #[test]
     fn refuses_a_non_integer_clock_comparison_constant() {
-        let half = Rational::new(Integer::one(), Integer::from(2_i64)).unwrap();
-        let value = Rational::from_integer(Integer::zero());
+        let half = exact().ratio(1, 2).expect("a nonzero denominator");
+        let value = exact().zero().expect("within the reference limits");
         let refusal =
             super::clock_comparison(&value, filament_checked::model::task::ClockOp::Less, &half)
                 .expect_err("the reference fragment admits only integer clock constants");
