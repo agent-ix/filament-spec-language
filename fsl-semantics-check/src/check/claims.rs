@@ -1641,26 +1641,27 @@ mod carried_quantity_tests {
     use ix_trace_rs::trace;
 
     fn carried() -> filament_exact::ValueType {
-        let unit = filament_exact::UnitId::declared(
-            filament_exact::NodeKey::new(
+        use crate::check::test_exact::{carried_quantity_of, exact, node_key_of};
+        let unit = filament_exact::UnitId::Declared(
+            node_key_of(
                 "fixture",
                 vec![filament_exact::PathSegment::Text("unit".into())],
                 5,
             )
             .expect("a key"),
         );
-        let domain = filament_exact::IntegerInterval::spanning(
-            filament_exact::Integer::from(-2_i64),
-            filament_exact::Integer::from(2_i64),
-        );
-        filament_exact::ValueType::CarriedQuantity(std::sync::Arc::new(
-            filament_exact::CarriedQuantityType::new(
-                unit,
-                filament_exact::QuantityCarrier::Integer {
-                    domain,
-                    rounding: filament_exact::RoundingMode::Exact,
-                },
-            ),
+        let domain = exact()
+            .interval(
+                filament_exact::Integer::from(-2_i64),
+                filament_exact::Integer::from(2_i64),
+            )
+            .expect("a domain");
+        carried_quantity_of(filament_exact::CarriedQuantityType::new(
+            unit,
+            filament_exact::QuantityCarrier::Integer {
+                domain,
+                rounding: filament_exact::RoundingMode::Exact,
+            },
         ))
     }
 

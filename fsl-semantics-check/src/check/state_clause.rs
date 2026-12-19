@@ -1503,7 +1503,6 @@ pub(crate) fn clause_records(
 
 #[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
-    use filament_exact::Role;
     use ix_trace_rs::trace;
 
     use super::*;
@@ -1511,8 +1510,8 @@ mod tests {
     use filament_checked::model::domain_package::OperationEffect;
 
     fn node_key(fill: u8) -> NodeKey {
-        filament_exact::NodeKey::new(
-            "fixture".to_owned(),
+        crate::check::test_exact::node_key_of(
+            "fixture",
             vec![filament_exact::PathSegment::Text(format!("n{fill}"))],
             0,
         )
@@ -1558,17 +1557,14 @@ mod tests {
             ..Default::default()
         };
         let operation = filament_checked::construct::clause_operation(
-            filament_exact::EffectiveId::new(
-                None,
-                filament_exact::OriginalDeclarationKey::new("fixture", "o9"),
-            ),
+            crate::check::test_exact::effective_id(None, "fixture", "o9"),
             filament_checked::construct::operation_declaration("ship", Vec::new(), None, effect),
         );
         let frame = filament_checked::construct::checked_operation_frame(
             operation,
             node_key(1),
             node_key(2),
-            Origin::new(Role::new("state"), 0),
+            crate::check::test_exact::origin("state", 0),
         );
 
         // Step 2: the frame's declared subjects are read straight off the

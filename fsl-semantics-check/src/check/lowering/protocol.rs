@@ -2856,8 +2856,8 @@ mod requirement_key_tests {
     #[ix_trace_rs::trace("FR-383-AC-17", "TC-1063")]
     #[test]
     fn a_refused_required_temporal_adds_no_refusal() {
-        let one = NodeKey::new(
-            "fixture".to_owned(),
+        let one = crate::check::test_exact::node_key_of(
+            "fixture",
             vec![filament_exact::PathSegment::Text("one".to_owned())],
             0,
         )
@@ -2892,18 +2892,18 @@ mod stack_safe_protocol_object_type_tests {
     }
 
     fn object() -> EffectiveId {
-        EffectiveId::new(None, OriginalDeclarationKey::new("p", "ix://p/Object"))
+        crate::check::test_exact::effective_id(None, "p", "ix://p/Object")
     }
 
     fn wrap(value_type: ValueType, collection: bool) -> ValueType {
         if collection {
-            ValueType::collection(CollectionType::new(
+            crate::check::test_exact::collection_of(CollectionType::new(
                 CollectionKind::Sequence,
                 value_type,
                 None,
             ))
         } else {
-            ValueType::option(value_type)
+            crate::check::test_exact::option_of(value_type)
         }
     }
 

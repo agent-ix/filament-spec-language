@@ -212,3 +212,13 @@ pub(crate) fn rational_of(numerator: i64, denominator: i64) -> Rational {
         .ratio(&Integer::from(numerator), &Integer::from(denominator))
         .expect("a nonzero fixture denominator")
 }
+
+/// The canonical text of `key`, under the roomy context.
+pub(crate) fn key_text(key: &NodeKey) -> String {
+    exact().key_text(key).expect("within the fixture limits")
+}
+
+/// The bounded quantity type `quantity`, formed under the roomy context.
+pub(crate) fn bounded_quantity_of(quantity: filament_exact::BoundedQuantityType) -> ValueType {
+    ValueType::bounded_quantity(quantity, bounds(), storage()).expect("within the fixture limits")
+}

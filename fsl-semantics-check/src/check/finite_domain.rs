@@ -160,9 +160,8 @@ pub(crate) fn first_unbounded_component(
 #[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
     use super::{first_unbounded_component, DomainContext};
-    use filament_exact::{
-        EffectiveId, Integer, IntegerInterval, OriginalDeclarationKey, RationalDomain, ValueType,
-    };
+    use crate::check::test_exact::{bounds, effective_id, exact, storage};
+    use filament_exact::{Integer, RationalDomain, ValueType};
     use filament_semantic_value::declaration::TypeEnvironment;
     use ix_trace_rs::trace;
 
@@ -170,36 +169,42 @@ mod tests {
     #[trace("FR-754-AC-2", "FSpec-FR-806-AC-1")]
     fn planning_and_value_synthesis_keep_their_distinct_leaf_policies() {
         let types = TypeEnvironment::default();
+        let exact = exact();
+        let unbounded = |value_type: &ValueType, context| {
+            first_unbounded_component(&types, value_type, context, exact).expect("a bounded walk")
+        };
         let rational = ValueType::Rational(
-            RationalDomain::new(
-                IntegerInterval::new(Integer::from(0_i64), Integer::from(2_i64)).unwrap(),
-                IntegerInterval::new(Integer::from(1_i64), Integer::from(2_i64)).unwrap(),
+            RationalDomain::construct(
+                exact
+                    .interval(Integer::from(0_i64), Integer::from(2_i64))
+                    .unwrap(),
+                exact
+                    .interval(Integer::from(1_i64), Integer::from(2_i64))
+                    .unwrap(),
+                bounds(),
+                storage(),
             )
             .unwrap(),
         );
+        assert_eq!(unbounded(&rational, DomainContext::PlanParameter), None);
         assert_eq!(
-            first_unbounded_component(&types, &rational, DomainContext::PlanParameter),
-            None
-        );
-        assert_eq!(
-            first_unbounded_component(&types, &rational, DomainContext::ValueSynthesis),
+            unbounded(&rational, DomainContext::ValueSynthesis),
             Some("domain.Rational".to_owned())
         );
-        let reference = ValueType::option(ValueType::Reference(EffectiveId::new(
-            None,
-            OriginalDeclarationKey::new("test", "ix://test/Object"),
-        )));
+        let reference = ValueType::option(
+            ValueType::Reference(effective_id(None, "test", "ix://test/Object")),
+            bounds(),
+            storage(),
+        )
+        .unwrap();
+        assert_eq!(unbounded(&reference, DomainContext::PlanParameter), None);
         assert_eq!(
-            first_unbounded_component(&types, &reference, DomainContext::PlanParameter),
-            None
-        );
-        assert_eq!(
-            first_unbounded_component(&types, &reference, DomainContext::ValueSynthesis),
+            unbounded(&reference, DomainContext::ValueSynthesis),
             Some("domain.some.unbounded population".to_owned())
         );
-        let integer = ValueType::option(ValueType::Integer);
+        let integer = ValueType::option(ValueType::Integer, bounds(), storage()).unwrap();
         assert_eq!(
-            first_unbounded_component(&types, &integer, DomainContext::PlanParameter),
+            unbounded(&integer, DomainContext::PlanParameter),
             Some("some.Integer".to_owned())
         );
     }

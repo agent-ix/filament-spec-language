@@ -616,8 +616,8 @@ mod stack_safe_tests {
     use ix_trace_rs::trace;
 
     fn key(label: &str) -> NodeKey {
-        NodeKey::new(
-            "fixture".to_owned(),
+        crate::check::test_exact::node_key_of(
+            "fixture",
             vec![PathSegment::Text(label.to_owned())],
             0,
         )
@@ -659,7 +659,7 @@ mod stack_safe_tests {
                     Operator::Query,
                     Some(Member::Field {
                         declaration: key(object),
-                        name: Identifier::new("f").expect("a name"),
+                        name: crate::check::test_exact::identifier("f"),
                         explicit_deref: None,
                         population: None,
                     }),

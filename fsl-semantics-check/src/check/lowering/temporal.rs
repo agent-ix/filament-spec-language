@@ -1077,14 +1077,17 @@ mod tick_interval_tests {
     use filament_exact::{Integer, Rational};
 
     use super::*;
+    use crate::check::test_exact::{bounds, exact, storage};
 
     fn rational(numerator: i64, denominator: i64) -> Rational {
-        Rational::new(Integer::from(numerator), Integer::from(denominator)).expect("a denominator")
+        exact()
+            .ratio(&Integer::from(numerator), &Integer::from(denominator))
+            .expect("a denominator")
     }
 
     fn timed(lower: Rational, upper: Rational, upper_closed: bool) -> CheckedInterval {
         CheckedInterval::Timed(
-            filament_semantic_value::bound::TimedInterval::new(lower, true, upper, upper_closed)
+            filament_semantic_value::bound::TimedInterval::new(lower, true, upper, upper_closed, bounds(), storage())
                 .expect("a valid interval"),
         )
     }
@@ -1101,7 +1104,7 @@ mod tick_interval_tests {
         )
         .expect("an ordered interval");
         assert!(matches!(
-            temporal_interval(Some(&CheckedInterval::Steps(step)), true),
+            temporal_interval(Some(&CheckedInterval::Steps(step)), true, exact()),
             Ok(Member::TemporalInterval { interval: Some(written) }) if written == step
         ));
         for interval in [
@@ -1109,14 +1112,21 @@ mod tick_interval_tests {
             timed(rational(1, 2), rational(3, 2), true),
             timed(rational(0, 1), rational(5, 1), false),
         ] {
-            assert_eq!(
-                temporal_interval(Some(&interval), true).err(),
-                Some(TickProfileTimedInterval)
+            assert!(
+                matches!(
+                    temporal_interval(Some(&interval), true, exact()),
+                    Err(IntervalFailure::TickProfile(TickProfileTimedInterval))
+                ),
+                "{interval:?}"
             );
         }
         // The timed profile keeps its rational wire form.
         assert!(matches!(
-            temporal_interval(Some(&timed(rational(1, 2), rational(3, 2), true)), false),
+            temporal_interval(
+                Some(&timed(rational(1, 2), rational(3, 2), true)),
+                false,
+                exact()
+            ),
             Ok(Member::TimedInterval(_))
         ));
     }
