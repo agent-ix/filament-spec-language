@@ -4,17 +4,20 @@
 
 use super::{
     parameter_domain, ApplicationObservationOptions, Assignment, BarePackage, BudgetStop,
-    CallFailure, Cancel, CheckedPackage, ClaimForm, Evaluator, FamilyOutcome, InternalFault, Meter,
+    CallFailure, Cancel, CheckedPackage, ClaimForm, Evaluator, FamilyOutcome, InternalFault,
     NodeKey, ObjectEnvironment, Outcome, PackageSelection, QualifiedName, ReproducedViolation,
     TargetParameter, Value, ValueCheckSelection, ValueTarget, ValueType, Violation,
 };
 use filament_checked::node::{CheckedLiteral, NodeKind};
+use filament_exact::Stop;
 use filament_contract_model::CheckedNodeId;
 use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::declaration::{CompositeShape, EqualityOperator, TypeEnvironment};
 use filament_semantic_value::supplied_stop::{SuppliedFailure, SuppliedLimits, SuppliedRun};
 use fsl_package::AnalysisView;
+use fsl_foundation::exec::Exec;
 use fsl_replay_base::witness::WitnessValue;
+use fsl_replay_spine::route::{route_bounds, route_exec};
 use ix_trace_rs::implements;
 
 use crate::execute::{argument, checked_package_enum_declarations, ReplayRefusal};
@@ -322,16 +325,20 @@ impl ValueTarget<'_> {
         values: &[WitnessValue],
         cancel: &Cancel,
     ) -> Result<Vec<Value>, ReplayRefusal> {
-        if let Some(cause) = cancel.tripped() {
-            return Err(ReplayRefusal::Cancelled(cause));
-        }
+        let bounds = route_bounds(self.limits.0, cancel);
+        let exec = route_exec(&bounds);
+        exec.poll().map_err(ReplayRefusal::Stopped)?;
         let invalid = || ReplayRefusal::Input(InputRefusal::WrongValueKind { parameter: 0 });
         let induction = self.induction().ok_or_else(invalid)?;
         if !matches!(values, [_] | [_, _]) {
             return Err(invalid());
         }
         let domains = vec![induction.domain().clone(); values.len()];
-        let mut run = SuppliedRun::new(SuppliedLimits::default(), cancel.clone())
+        let mut run = SuppliedRun::new(
+            SuppliedLimits::default(),
+            exec.bounds().clone(),
+            exec.storage().budget().clone(),
+        )
             .map_err(ReplayRefusal::Supplied)?;
         self.with_induction_types(|types, enums| {
             // An authored value induction carries no model instance or
@@ -341,7 +348,7 @@ impl ValueTarget<'_> {
                 enums,
                 &domains,
                 values,
-                &self.limits.0,
+                &exec,
                 &mut run,
                 &argument::ReferenceModel::unselected(),
             )
@@ -501,11 +508,12 @@ impl ValueTarget<'_> {
         };
         let mut replay = Replay {
             evaluator: self.evaluator,
-            meter: Meter::new(self.limits.0).with_cancel(cancel.clone()),
             cancel,
             remaining: function_case_limit,
         };
-        let result = replay.reproduce(obligation, &assignment);
+        let bounds = route_bounds(self.limits.0, cancel);
+        let exec = route_exec(&bounds);
+        let result = replay.reproduce(obligation, &assignment, &exec);
         let used = function_case_limit - replay.remaining;
         match result {
             Ok(true) => Ok((
@@ -559,30 +567,34 @@ enum Halt {
 
 struct Replay<'p, 'c> {
     evaluator: Evaluator<'p>,
-    meter: Meter,
     cancel: &'c Cancel,
     remaining: u64,
 }
 
 impl Replay<'_, '_> {
     #[implements("FSpec-FR-347-AC-3")]
-    fn reproduce(&mut self, i: &InductionObligation, args: &[Value]) -> Result<bool, Halt> {
+    fn reproduce(
+        &mut self,
+        i: &InductionObligation,
+        args: &[Value],
+        exec: &Exec,
+    ) -> Result<bool, Halt> {
         let predicate =
             |value: Value, expected| matches!(value, Value::Boolean(b) if b == expected);
         match args {
-            [_] => Ok(predicate(self.call(&i.base, args)?, true)
-                && predicate(self.call(&i.property, args)?, false)),
+            [_] => Ok(predicate(self.call(&i.base, args, exec)?, true)
+                && predicate(self.call(&i.property, args, exec)?, false)),
             [x, y] => {
                 let smaller = std::slice::from_ref(x);
                 let next = std::slice::from_ref(y);
-                if !predicate(self.call(&i.step, args)?, true)
-                    || !predicate(self.call(&i.property, smaller)?, true)
-                    || !predicate(self.call(&i.property, next)?, false)
+                if !predicate(self.call(&i.step, args, exec)?, true)
+                    || !predicate(self.call(&i.property, smaller, exec)?, true)
+                    || !predicate(self.call(&i.property, next, exec)?, false)
                 {
                     return Ok(false);
                 }
                 Ok(matches!(
-                    (self.call(&i.order, smaller)?, self.call(&i.order, next)?),
+                    (self.call(&i.order, smaller, exec)?, self.call(&i.order, next, exec)?),
                     (Value::Integer(a), Value::Integer(b)) if a < b
                 ))
             }
@@ -590,7 +602,12 @@ impl Replay<'_, '_> {
         }
     }
 
-    fn call(&mut self, function: &Function, arguments: &[Value]) -> Result<Value, Halt> {
+    fn call(
+        &mut self,
+        function: &Function,
+        arguments: &[Value],
+        exec: &Exec,
+    ) -> Result<Value, Halt> {
         self.poll()?;
         if self.remaining == 0 {
             return Err(Halt::CaseLimit);
@@ -599,7 +616,7 @@ impl Replay<'_, '_> {
             &function.name,
             arguments.to_vec(),
             &ObjectEnvironment::default().with_unresolved_references(),
-            &mut self.meter,
+            exec,
             ApplicationObservationOptions {
                 function_case_limit: self.remaining,
                 max_events: 0,
@@ -623,8 +640,10 @@ impl Replay<'_, '_> {
         };
         match evaluation.outcome {
             FamilyOutcome::Evaluated(Outcome::Completed(value)) => Ok(value),
-            FamilyOutcome::Evaluated(Outcome::Incomplete(stop)) => {
-                Err(Halt::Stop(BudgetStop::Accounting(stop)))
+            FamilyOutcome::Evaluated(Outcome::Stopped(
+                stop @ (Stop::ValueLimit { .. } | Stop::Cancelled { .. } | Stop::Physical(_)),
+            )) => {
+                Err(Halt::Stop(BudgetStop::from(stop)))
             }
             _ => Err(Halt::Unreproduced),
         }

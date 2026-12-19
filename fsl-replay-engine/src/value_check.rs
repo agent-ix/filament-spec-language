@@ -39,9 +39,11 @@ pub use induction::InductionObligation;
 use filament_checked::model::capability::Capability;
 use filament_eval::{CallFailure, FamilyOutcome};
 use filament_exact::{
-    Cancel, IntegerInterval, Meter, NodeKey, Outcome, Role, Undefined, Value, ValueType,
+    Cancel, IntegerInterval, NodeKey, Outcome, SemanticStop, Stop, Undefined, Value, ValueType,
 };
 use filament_semantic_value::catalog::InternalFault;
+use fsl_foundation::exec::Exec;
+use fsl_replay_spine::route::{route_bounds, route_exec};
 use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
 use filament_semantic_value::location::ExpressionLocation as Location;
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -159,15 +161,15 @@ impl Evaluator<'_> {
         function: &QualifiedName,
         arguments: Vec<Value>,
         objects: &ObjectEnvironment,
-        meter: &mut Meter,
+        exec: &Exec,
         options: ApplicationObservationOptions,
     ) -> fsl_eval::value::ApplicationObservation {
         match self {
             Self::Source(package) => {
-                package.call_observing_applications(function, arguments, objects, meter, options)
+                package.call_observing_applications(function, arguments, objects, exec, options)
             }
             Self::Package(package) => {
-                package.call_observing_applications(function, arguments, objects, meter, options)
+                package.call_observing_applications(function, arguments, objects, exec, options)
             }
         }
     }
@@ -461,10 +463,9 @@ impl<'p> ValueTarget<'p> {
                 ValueCheckSelection::MissingNode,
             ));
         }
-        let expression = Role::new("expression");
         let loci = projection
             .located_applications()
-            .filter(|(_, occurrence)| *occurrence.origin().role() == expression)
+            .filter(|(_, occurrence)| occurrence.origin().role().as_str() == "expression")
             .map(|(location, occurrence)| (location.clone(), occurrence.clone()))
             .collect();
         Ok(Self {
@@ -621,13 +622,14 @@ impl<'p> ValueTarget<'p> {
         if function_case_limit == 0 {
             return Ok((ValueCheckVerdict::CaseLimit, 0));
         }
-        let mut meter = Meter::new(self.limits.0).with_cancel(cancel.clone());
+        let bounds = route_bounds(self.limits.0, cancel);
+        let exec = route_exec(&bounds);
         let objects = ObjectEnvironment::default().with_unresolved_references();
         let call = self.evaluator.call_observing_applications(
             &self.name,
             assignment.to_vec(),
             &objects,
-            &mut meter,
+            &exec,
             ApplicationObservationOptions {
                 function_case_limit,
                 // ValueValidity consumes completed applications, not an event
@@ -720,7 +722,10 @@ impl<'p> ValueTarget<'p> {
                     "boolean-function-completes-a-boolean",
                 ))
             }
-            (FamilyOutcome::Evaluated(Outcome::Undefined(reason)), form) => {
+            (
+                FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Undefined(reason)))),
+                form,
+            ) => {
                 let at = evaluation
                     .location
                     .as_ref()
@@ -745,19 +750,28 @@ impl<'p> ValueTarget<'p> {
                     (ClaimForm::ScalarOperation, _) => ValueCheckVerdict::NotDecisive,
                 }
             }
-            (FamilyOutcome::Evaluated(Outcome::Refused(_)), ClaimForm::ScalarOperation)
+            (
+                FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(_)))),
+                ClaimForm::ScalarOperation,
+            )
                 if reached =>
             {
                 scalar_result()
             }
-            (FamilyOutcome::Evaluated(Outcome::Refused(_)), _) => ValueCheckVerdict::Refused,
-            (FamilyOutcome::Evaluated(Outcome::Incomplete(_)), ClaimForm::ScalarOperation)
-                if reached =>
-            {
-                scalar_result()
+            (
+                FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(_)))),
+                _,
+            ) => ValueCheckVerdict::Refused,
+            // A cancel or deadline decides nothing, however far the call got.
+            (FamilyOutcome::Evaluated(Outcome::Stopped(stop @ Stop::Cancelled { .. })), _) => {
+                ValueCheckVerdict::Stopped(BudgetStop::from(stop))
             }
-            (FamilyOutcome::Evaluated(Outcome::Incomplete(incomplete)), _) => {
-                ValueCheckVerdict::Stopped(BudgetStop::Accounting(incomplete))
+            (
+                FamilyOutcome::Evaluated(Outcome::Stopped(Stop::ValueLimit { .. } | Stop::Physical(_))),
+                ClaimForm::ScalarOperation,
+            ) if reached => scalar_result(),
+            (FamilyOutcome::Evaluated(Outcome::Stopped(stop)), _) => {
+                ValueCheckVerdict::Stopped(BudgetStop::from(stop))
             }
             (FamilyOutcome::FamilyEvaluated(_), ClaimForm::ScalarOperation) if reached => {
                 scalar_result()

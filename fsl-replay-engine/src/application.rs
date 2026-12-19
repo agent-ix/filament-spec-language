@@ -27,13 +27,15 @@ use filament_eval::{
     Signature,
 };
 use filament_exact::{
-    Identifier, Meter, NodeKey, Origin as OccurrenceOrigin, Presence, Role, UnionMember, Value,
+    Identifier, NodeKey, Origin as OccurrenceOrigin, Presence, Role, Stop, UnionMember, Value,
     ValueType, VariantId,
 };
 use filament_semantic_value::declaration::CompositeShape;
 use filament_semantic_value::location::ExpressionLocation as Location;
 use filament_semantic_value::object_closure::ObjectClosure;
 use fsl_eval::value::PackageClosure;
+use fsl_foundation::exec::Exec;
+use fsl_foundation::stop_record::StopRecord;
 use fsl_package_base::{CheckedPackage, EmittedPackage};
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
@@ -126,7 +128,7 @@ impl NominalDeclaration {
     }
 }
 
-/// Why a checked nominal declaration view could not be issued.
+#[derive(Clone, Debug, thiserror::Error)]
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum NominalDeclarationRefusal {
     /// The selection was issued by a different checked acquisition.
@@ -141,6 +143,9 @@ pub enum NominalDeclarationRefusal {
     /// The selected package owns the node, but it is not a composite declaration.
     #[error("node is not a nominal composite declaration")]
     WrongKind,
+    /// A bound, storage, deadline or cancellation stop ended the read.
+    #[error("the read stopped")]
+    Stopped(Box<StopRecord>),
     /// Checked node metadata and the owner's admitted declaration disagree.
     #[error("checked nominal declaration data is inconsistent")]
     Inconsistent,
@@ -314,6 +319,7 @@ impl CheckedClosureHandle {
         &self,
         selection: &CallableSelection,
         declaration: &NodeKey,
+        exec: &Exec,
     ) -> Result<NominalDeclaration, NominalDeclarationRefusal> {
         if !Arc::ptr_eq(&self.acquisition, &selection.acquisition) {
             return Err(NominalDeclarationRefusal::WrongAcquisition);
@@ -379,8 +385,18 @@ impl CheckedClosureHandle {
             CompositeShape::Record(fields) => fields
                 .iter()
                 .map(|field| {
-                    let identifier = Identifier::new(field.name())
-                        .map_err(|_| NominalDeclarationRefusal::Inconsistent)?;
+                    let identifier = Identifier::construct(
+                        field.name().to_owned(),
+                        exec.bounds(),
+                        exec.storage().budget(),
+                    )
+                    .map_err(|stop| match stop {
+                        Stop::Semantic(_) => NominalDeclarationRefusal::Inconsistent,
+                        stop => match exec.stop_record(stop) {
+                            Ok(record) => NominalDeclarationRefusal::Stopped(record),
+                            Err(_) => NominalDeclarationRefusal::Inconsistent,
+                        },
+                    })?;
                     Ok(NominalDeclarationMember::RecordField {
                         identifier,
                         value_type: field.value_type().clone(),
@@ -436,6 +452,7 @@ impl CheckedClosureHandle {
         &self,
         caller: &CallableSelection,
         call: NestedCallOccurrence,
+        exec: &Exec,
     ) -> Result<NestedCallSite, NestedCallSiteRefusal> {
         if !Arc::ptr_eq(&self.acquisition, &caller.acquisition) {
             return Err(NestedCallSiteRefusal::WrongAcquisition);
@@ -466,10 +483,24 @@ impl CheckedClosureHandle {
         if !is_call_form(node.semantic_form()) {
             return Err(NestedCallSiteRefusal::WrongKind);
         }
-        let Some(site) = graph.checked().occurrences().resolve(
-            &node.key(),
-            &OccurrenceOrigin::new(Role::new("expression"), call.ordinal),
-        ) else {
+        let stopped = |stop: Stop| match exec.stop_record(stop) {
+            Ok(record) => NestedCallSiteRefusal::Stopped(record),
+            Err(_) => NestedCallSiteRefusal::Unreachable,
+        };
+        let role = Role::construct(
+            "expression".to_owned(),
+            exec.bounds(),
+            exec.storage().budget(),
+        )
+        .map_err(stopped)?;
+        let origin = OccurrenceOrigin::construct(
+            role,
+            call.ordinal,
+            exec.bounds(),
+            exec.storage().budget(),
+        )
+        .map_err(stopped)?;
+        let Some(site) = graph.checked().occurrences().resolve(&node.key(), &origin) else {
             return Err(NestedCallSiteRefusal::UnknownOccurrence);
         };
         let Some(caller_function) = graph
@@ -768,7 +799,7 @@ impl NestedCallSite {
 }
 
 /// Why no call site was issued.
-#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+#[derive(Clone, Debug, thiserror::Error)]
 pub enum NestedCallSiteRefusal {
     /// The caller selection was issued by another acquisition.
     #[error("caller selection belongs to another acquisition")]
@@ -788,6 +819,9 @@ pub enum NestedCallSiteRefusal {
     /// The occurrence is not a call within the selected caller's checked body
     /// (including a caller body the closure does not hold).
     #[error("call occurrence is not reachable from the caller body")]
+    Unreachable,
+    /// A bound, storage, deadline or cancellation stop ended the read.
+    #[error("the read stopped")]
     Unreachable,
 }
 
@@ -867,14 +901,14 @@ impl ApplicationRegistry {
     /// The caller's `limits` are forwarded unchanged; set `held` when an
     /// enclosing application already owns live frames.
     #[implements("FR-284-AC-4", "FR-485-AC-19")]
-    pub fn begin_call<'a>(
+    pub fn begin_call<'a, 'e>(
         &mut self,
         selection: &CallableSelection,
         arguments: Vec<Value>,
         limits: SessionLimits,
         environment: &'a ApplicationEnvironment,
-        meter: &'a mut Meter,
-    ) -> Result<CheckedApplicationSession<'a>, ApplicationBeginRefusal> {
+        exec: &'a mut filament_eval::exec::Exec<'e>,
+    ) -> Result<CheckedApplicationSession<'a, 'e>, ApplicationBeginRefusal> {
         if !Arc::ptr_eq(&self.acquisition, &selection.acquisition) {
             return Err(ApplicationBeginRefusal::WrongAcquisition);
         }
@@ -884,7 +918,7 @@ impl ApplicationRegistry {
                 arguments,
                 limits,
                 &environment.0,
-                meter,
+                exec,
             )
             .map(|inner| CheckedApplicationSession { inner })
             .map_err(ApplicationBeginRefusal::Call)
@@ -895,19 +929,19 @@ impl ApplicationRegistry {
     /// Use [`Self::begin_call`] when this call inherits a caller's bound or
     /// held live-occurrence count.
     #[implements("FR-284-AC-4")]
-    pub fn begin_call_default<'a>(
+    pub fn begin_call_default<'a, 'e>(
         &mut self,
         selection: &CallableSelection,
         arguments: Vec<Value>,
         environment: &'a ApplicationEnvironment,
-        meter: &'a mut Meter,
-    ) -> Result<CheckedApplicationSession<'a>, ApplicationBeginRefusal> {
+        exec: &'a mut filament_eval::exec::Exec<'e>,
+    ) -> Result<CheckedApplicationSession<'a, 'e>, ApplicationBeginRefusal> {
         self.begin_call(
             selection,
             arguments,
             SessionLimits::default(),
             environment,
-            meter,
+            exec,
         )
     }
 
@@ -917,15 +951,15 @@ impl ApplicationRegistry {
     }
 }
 
-/// A live leaf application whose meter belongs to its caller.
-pub struct CheckedApplicationSession<'a> {
-    inner: Session<'a, Adapter>,
+/// A live leaf application whose execution context belongs to its caller.
+pub struct CheckedApplicationSession<'a, 'e> {
+    inner: Session<'a, 'e, Adapter>,
 }
 
-impl<'a> CheckedApplicationSession<'a> {
+impl<'a, 'e> CheckedApplicationSession<'a, 'e> {
     /// Take one leaf transition, consuming this session.
     #[implements("FR-284-AC-4")]
-    pub fn step(self) -> CheckedApplicationProgress<'a> {
+    pub fn step(self) -> CheckedApplicationProgress<'a, 'e> {
         match self.inner.step() {
             Progress::Runnable(inner) => CheckedApplicationProgress::Runnable(Self { inner }),
             Progress::Terminal(result) => CheckedApplicationProgress::Terminal(result),
@@ -946,9 +980,9 @@ impl<'a> CheckedApplicationSession<'a> {
 
 /// The runnable or terminal state of one leaf step.
 #[must_use = "dropping a runnable session abandons the application"]
-pub enum CheckedApplicationProgress<'a> {
+pub enum CheckedApplicationProgress<'a, 'e> {
     /// The same application can be stepped again.
-    Runnable(CheckedApplicationSession<'a>),
+    Runnable(CheckedApplicationSession<'a, 'e>),
     /// The application ended and its session was consumed.
     Terminal(Result<Evaluation, CallFailure>),
 }
