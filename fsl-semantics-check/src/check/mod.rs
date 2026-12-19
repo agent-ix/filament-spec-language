@@ -2573,7 +2573,13 @@ impl SourceCheckedGraph {
             dependency_references: self.dependency_references.clone(),
             equality_producer_data: self.equality_producer_data.clone(),
             equality_producer_identities: self.equality_producer_identities.clone(),
-            dispatch_producer_decisions: self.dispatch_producer_decisions.clone(),
+            dispatch_producer_decisions: self
+                .dispatch_producer_decisions
+                .iter()
+                .map(|(key, decision)| {
+                    Ok((key.clone(), decision.checked_copy(bounds, storage)?))
+                })
+                .collect::<Result<_, filament_exact::Stop>>()?,
             clause_populations: self.clause_populations.clone(),
             form_spans: self.form_spans.clone(),
             type_spans: self.type_spans.clone(),
@@ -2594,7 +2600,11 @@ impl SourceCheckedGraph {
             source_object_identity_fields: self.source_object_identity_fields.clone(),
             extension_selections: self.extension_selections.clone(),
             extension_definitions: self.extension_definitions.clone(),
-            time_sources: self.time_sources.clone(),
+            time_sources: self
+                .time_sources
+                .iter()
+                .map(|source| source.checked_copy(bounds, storage))
+                .collect::<Result<_, _>>()?,
             time_source_root_keys: self.time_source_root_keys.clone(),
             time_units: self.time_units.clone(),
             state_clause_facts: self.state_clause_facts.clone(),

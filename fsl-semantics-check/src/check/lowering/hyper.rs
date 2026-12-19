@@ -790,8 +790,9 @@ impl Lowering<'_> {
                 let slot_at = hyper_location(input.index, slot_site(level));
                 let name = read_slot_name(read, written.as_deref())
                     .ok_or_else(|| stage_fault(&slot_at, "slot-has-a-name"))?;
-                let slot_type =
-                    step_slot_type(read).ok_or_else(|| stage_fault(&slot_at, "slot-has-a-type"))?;
+                let slot_type = step_slot_type(read, self.exact())
+                    .map_err(super::stopped(&slot_at))?
+                    .ok_or_else(|| stage_fault(&slot_at, "slot-has-a-type"))?;
                 let semantic_type = self.binder_type(&slot_type, None, &slot_at)?;
                 let parameter = self.parameter(&name, level, semantic_type.clone(), &slot_at)?;
                 self.record(semantic_type.clone(), OccurrenceRole::Type, slot_at)?;
