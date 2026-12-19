@@ -970,8 +970,15 @@ mod tests {
             binder_type_nodes: None,
             trigger_type_nodes: None,
         };
+        let exec = crate::check::stage_exec::StageExec::roomy();
+        let exact = crate::check::exact_ops::Exact::new(exec.bounds(), exec.storage());
+        let fault = match classes.catalog_classes(exact) {
+            Err(CatalogFailure::Fault(fault)) => fault,
+            Err(CatalogFailure::Stopped(stop)) => panic!("a broken invariant, not {stop:?}"),
+            Ok(_) => panic!("a broken invariant"),
+        };
         assert_eq!(
-            classes.catalog_classes().expect_err("a broken invariant"),
+            fault,
             filament_semantic_value::catalog::InternalFault::new(
                 "check.refinement-class-catalog",
                 "checked-each-clause-has-a-trigger-binder",
@@ -982,7 +989,7 @@ mod tests {
             ..classes
         };
         assert!(origin
-            .catalog_classes()
+            .catalog_classes(exact)
             .is_ok_and(|classes| classes.is_empty()));
     }
 
