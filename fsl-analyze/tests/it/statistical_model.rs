@@ -1238,6 +1238,71 @@ fn warm_model_sample_finishes_while_earlier_result_is_held() {
     assert_eq!(provenance.tests[0].traces.count, 2);
 }
 
+/// FR-191: a cancellation newly requested before a warm predicate read
+/// stops at the earlier completed trace, with the direct cancellation cause.
+#[trace("FR-191-AC-7", "FR-191-AC-8")]
+#[test]
+fn warm_model_sample_observes_cancellation_before_its_cached_read() {
+    use filament_exact::CancelCause;
+    use fsl_analyze::statistical::ModelSampleEvent;
+
+    let claim = "probabilistic One using ev on M over (n: M::Node) under Steady on origin \
+         with alpha 0.2, beta 0.2, indifference 0.1 \
+         { probability >= 0.5 [ always[0,0] holds(n.healthy) ] }";
+    let world = World::new(&prob_world::health(
+        "self.healthy = pre(self.healthy)",
+        "false: 1",
+        false,
+        claim,
+    ));
+    let cancel = Cancel::new();
+    let observed_cancel = cancel.clone();
+    let outcome = fsl_analyze::statistical::check_statistical_with_worker_observer(
+        StatisticalRequest {
+            subject: world.subject(),
+            claim: world.claim("One"),
+            method: StatisticalMethod::Sprt,
+            seed: 7,
+            workers: 1,
+            sampler: sampler(),
+            limits: StatisticalLimits {
+                max_samples: 8,
+                max_draws: 8,
+                ..StatisticalLimits::default()
+            },
+            max_witnesses: 0,
+            symmetry: Vec::new(),
+            timed_sampling: fsl_replay::statistical::TimedSampling::default(),
+        },
+        &cancel,
+        move |trace, event| match (trace, event) {
+            (1, ModelSampleEvent::Evaluating) => {
+                // Trace 0 populated the predicate cache. The zero-horizon
+                // trace 1 reads the same position without another expansion.
+                observed_cancel.cancel(CancelCause::Requested);
+                assert_eq!(observed_cancel.tripped(), None);
+            }
+            (1, ModelSampleEvent::Finished) => {
+                // The cache read must observe the request before delivering
+                // its result to the merger, which may complete a decision.
+                assert_eq!(observed_cancel.tripped(), Some(CancelCause::Requested));
+            }
+            _ => {}
+        },
+    )
+    .expect("the model run retains its cancellation prefix");
+    let StatisticalOutcome::Stopped {
+        stop: StatisticalStop::Cancelled(CancelCause::Requested),
+        partial,
+        provenance,
+    } = outcome
+    else {
+        panic!("the warm cache read must report cancellation: {outcome:?}");
+    };
+    assert_eq!((partial.samples, partial.draws), (1, 1));
+    assert_eq!(provenance.tests[0].traces.count, 1);
+}
+
 /// FR-191-AC-8: timed model samples use the same ordered work prefix at every
 /// supported worker count.
 #[trace("FR-191-AC-8", "TC-1417")]

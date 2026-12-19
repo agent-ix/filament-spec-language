@@ -787,6 +787,27 @@ fn orbit_representatives(
 /// Cached predicate readings keyed by binding index and canonical state bytes.
 type SampleTruths = Arc<Mutex<BTreeMap<(usize, Vec<u8>), Vec<PredicateReading>>>>;
 
+/// A cache hit needs no ordered work admission, but it still observes
+/// cancellation before returning the cached readings.
+#[implements("FR-191-AC-7", "FR-191-AC-8")]
+fn cached_predicate_readings(
+    cache: &SampleTruths,
+    key: &(usize, Vec<u8>),
+    cancel: &Cancel,
+) -> Result<Option<Vec<PredicateReading>>, SampleHalt> {
+    let cached = cache
+        .lock()
+        .expect("sample truth cache lock is not poisoned")
+        .get(key)
+        .cloned();
+    if cached.is_some() {
+        if let Some(cause) = super::cancelled(cancel) {
+            return Err(SampleHalt::Cancelled(cause));
+        }
+    }
+    Ok(cached)
+}
+
 /// A test's `over` binding, and the reference its predicates read.
 type Binding = (Option<ModelInstance>, Option<ObjectReference>);
 
@@ -1545,16 +1566,9 @@ impl Shared<'_, '_, '_> {
         reads: &[(UndefinedLocus, &CheckedPredicate)],
     ) -> Result<Truths, SampleHalt> {
         let key = (binding, position.key().as_bytes().to_vec());
-        let cached = self
-            .sample_truths
-            .lock()
-            .expect("sample truth cache lock is not poisoned")
-            .get(&key)
-            .cloned();
-        let readings = if let Some(known) = cached {
-            if let Some(cause) = self.cancel.tripped() {
-                return Err(SampleHalt::Cancelled(cause));
-            }
+        let readings = if let Some(known) =
+            cached_predicate_readings(&self.sample_truths, &key, self.cancel)?
+        {
             known
         } else {
             let over = self
@@ -2738,5 +2752,32 @@ mod worker_pool_tests {
             admission.try_enter().is_ok(),
             "the earlier in-flight trace can still complete after the second worker disconnects"
         );
+    }
+}
+
+#[cfg(test)]
+mod cache_tests {
+    use super::*;
+    use filament_exact::CancelCause;
+    use ix_trace_rs::trace;
+
+    #[trace("FR-191-AC-7", "FR-191-AC-8")]
+    #[test]
+    fn cached_predicate_read_observes_an_unpolled_cancellation() {
+        let key = (0, vec![1]);
+        let cache = Arc::new(Mutex::new(BTreeMap::from([(
+            key.clone(),
+            vec![PredicateReading::True],
+        )])));
+        for cause in [CancelCause::Requested, CancelCause::Deadline] {
+            let cancel = Cancel::new();
+            cancel.cancel(cause);
+            assert_eq!(cancel.tripped(), None, "the cause has not been polled");
+            assert!(matches!(
+                cached_predicate_readings(&cache, &key, &cancel),
+                Err(SampleHalt::Cancelled(observed)) if observed == cause
+            ));
+            assert_eq!(cancel.tripped(), Some(cause));
+        }
     }
 }
