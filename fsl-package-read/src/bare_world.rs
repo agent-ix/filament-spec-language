@@ -842,8 +842,12 @@ impl BarePackage<'_> {
                 .any(|selected| selected.identity.as_ref() == ieee),
         };
         match &self.call_model {
-            Some(call) => world
-                .with_model_object(call.clone(), bounds, storage),
+            Some(call) => world.with_model_object(
+                call.checked_copy(bounds, storage)
+                    .map_err(BareSelectionFailure::stopped("bare-world-call-model"))?,
+                bounds,
+                storage,
+            ),
             None => Ok(world),
         }
     }
