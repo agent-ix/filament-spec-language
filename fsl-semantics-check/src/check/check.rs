@@ -197,6 +197,11 @@ impl ResolvedSignatures {
         self.0.get(&index)
     }
 
+    /// Take the signature recorded at `index`, if any.
+    pub(crate) fn remove(&mut self, index: usize) -> Option<ResolvedSignature> {
+        self.0.remove(&index)
+    }
+
     /// The first index at or past `function_count`, if any: an entry naming
     /// no function.
     pub(crate) fn first_out_of_range(&self, function_count: usize) -> Option<usize> {

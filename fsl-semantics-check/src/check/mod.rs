@@ -124,7 +124,9 @@ pub use abstraction::{
     RustParameter, RustPath, RustReceiver, ValueView, ValueViewMember,
 };
 pub use abstraction::{AbstractionNodeRefusal, AbstractionNodes};
-pub use clock_order::{clock_part_order, ClockConstraintOrder, ClockStepOrder, SlotMaximum};
+pub use clock_order::{
+    clock_part_order, sort_clock_constraints, ClockConstraintOrder, ClockStepOrder, SlotMaximum,
+};
 pub use composition::{
     composition_components, strongly_connected_components, CheckedComponent, CheckedComposition,
     ClauseRef, ComponentGuaranteeKey, ComponentPackages, ComponentSubject, CompositionClauseFacts,

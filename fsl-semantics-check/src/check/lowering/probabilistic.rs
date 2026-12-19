@@ -37,7 +37,9 @@ use crate::check::probabilistic::{
 };
 use crate::check::refusal::SemanticCheckRefusal;
 use crate::check::timed_model::{clock_fields, ClockFieldDraft};
-use crate::check::{clock_part_order, ClockConstraintOrder, ClockStepOrder, SlotMaximum};
+use crate::check::{
+    clock_part_order, sort_clock_constraints, ClockConstraintOrder, ClockStepOrder, SlotMaximum,
+};
 use filament_checked::model::probabilistic::{Bound, Weighting};
 use filament_checked::model::task::ClockOp;
 use filament_semantic_value::location::ExpressionLocation as Location;
@@ -1201,7 +1203,9 @@ impl<'p> Fold for PredicateWalk<'_, '_, 'p> {
             );
             constraints.push((order, self.lowering.claim_constraint(&input, cx.at)?));
         }
-        constraints.sort();
+        let exact = self.lowering.exact();
+        sort_clock_constraints(&mut constraints, exact.bounds(), exact.storage())
+            .map_err(super::stopped(cx.at))?;
         constraints.dedup_by(|left, right| left.1 == right.1);
         open.lowered.push((
             data.clone(),

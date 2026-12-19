@@ -128,7 +128,7 @@ use fsl_foundation::diagnostic::Code;
 /// by the caller since [`DomainPackage`] carries no `Expression` payload. Every
 /// operation this bridge is asked to check — the root operation and every
 /// one of its linked candidates — needs an entry.
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 pub struct OperationClauses {
     /// The unqualified member name. Only the *root* operation's entry is
     /// consulted for this field.
@@ -345,21 +345,47 @@ fn opaque_parameters(parameters: &[(String, ValueType)]) -> Vec<(String, fsl_for
         .collect()
 }
 
-fn require_signature(
-    clauses: &OperationClauses,
+type SignatureView<'c> = (&'c [(String, ValueType)], &'c ValueType);
+
+fn require_signature<'c>(
+    clauses: &'c OperationClauses,
     operation: &DeclarationKey,
-) -> Result<super::check::ResolvedSignature, DispatchBridgeRefusal> {
+) -> Result<SignatureView<'c>, DispatchBridgeRefusal> {
     let parameters = clauses
         .parameters
         .get(operation)
-        .cloned()
         .ok_or_else(|| missing(operation, MissingClauseField::Parameters))?;
     let result = clauses
         .result
         .get(operation)
-        .cloned()
         .ok_or_else(|| missing(operation, MissingClauseField::Result))?;
     Ok((parameters, result))
+}
+
+/// A copy of `parameters` under the stage bounds.
+pub(crate) fn copy_parameters(
+    parameters: &[(String, ValueType)],
+    exact: super::exact_ops::Exact<'_>,
+) -> Result<Vec<(String, ValueType)>, filament_exact::Stop> {
+    parameters
+        .iter()
+        .map(|(name, value_type)| {
+            Ok((
+                name.clone(),
+                value_type.checked_copy(exact.bounds(), exact.storage())?,
+            ))
+        })
+        .collect()
+}
+
+/// A copy of `value_type` under the stage bounds; a stop refuses as itself.
+fn copy_type(
+    value_type: &ValueType,
+    exact: super::exact_ops::Exact<'_>,
+) -> Result<ValueType, DispatchBridgeRefusal> {
+    value_type
+        .checked_copy(exact.bounds(), exact.storage())
+        .map_err(DispatchBridgeRefusal::Stopped)
 }
 
 /// FR-094, FR-576: the body clause function of `operation` and its resolved
@@ -369,10 +395,14 @@ fn require_signature(
 pub(crate) fn body_function(
     operation: &DeclarationKey,
     clauses: &OperationClauses,
+    exact: super::exact_ops::Exact<'_>,
 ) -> Result<(FunctionDeclaration, super::check::ResolvedSignature), DispatchBridgeRefusal> {
-    let signature = require_signature(clauses, operation)?;
-    let function = body_clause(operation, clauses, &signature.0)?;
-    Ok((function, signature))
+    let (parameters, result) = require_signature(clauses, operation)?;
+    let function = body_clause(operation, clauses, parameters)?;
+    Ok((
+        function,
+        (copy_parameters(parameters, exact).map_err(DispatchBridgeRefusal::Stopped)?, copy_type(result, exact)?),
+    ))
 }
 
 /// The body clause function of `operation` over `parameters`, shared by
@@ -583,7 +613,7 @@ fn effective_terms(
                     let (parent_parameters, _) = require_signature(clauses, parent)?;
                     let mut terms = vec![own];
                     terms.extend(parent_terms.iter().map(|term| {
-                        rename_parameters(term, &parent_parameters, &member_parameters)
+                        rename_parameters(term, parent_parameters, member_parameters)
                     }));
                     Some(terms)
                 }
@@ -1119,8 +1149,11 @@ pub(crate) fn checked_dispatch_core(
             MissingClauseField::OwnPrecondition,
         )?;
         let index = functions.len();
-        let declared_parameters = opaque_parameters(&parameters);
-        resolved_signatures.insert(index, (parameters, ValueType::Boolean));
+        let declared_parameters = opaque_parameters(parameters);
+        resolved_signatures.insert(
+            index,
+            (copy_parameters(parameters, exact).map_err(DispatchBridgeRefusal::Stopped)?, ValueType::Boolean),
+        );
         model_clauses.insert(
             index,
             ModelClause {
@@ -1171,8 +1204,11 @@ pub(crate) fn checked_dispatch_core(
                     .reduce(|left, right| Expression::binary(BinaryOperator::Or, left, right))
                     .ok_or_else(|| missing(candidate, MissingClauseField::OwnPrecondition))?;
                 let index = functions.len();
-                let declared_parameters = opaque_parameters(&parameters);
-                resolved_signatures.insert(index, (parameters.clone(), ValueType::Boolean));
+                let declared_parameters = opaque_parameters(parameters);
+                resolved_signatures.insert(
+                    index,
+                    (copy_parameters(parameters, exact).map_err(DispatchBridgeRefusal::Stopped)?, ValueType::Boolean),
+                );
                 model_clauses.insert(
                     index,
                     ModelClause {
@@ -1209,7 +1245,7 @@ pub(crate) fn checked_dispatch_core(
         clause_functions.dedup();
         precondition_clauses_index.insert(candidate.clone(), clause_functions);
 
-        let (function, signature) = body_function(candidate, clauses)?;
+        let (function, signature) = body_function(candidate, clauses, exact)?;
         let index = functions.len();
         resolved_signatures.insert(index, signature);
         model_clauses.insert(
@@ -1295,12 +1331,7 @@ pub(crate) fn checked_dispatch_core(
         .ok_or_else(|| missing(&root.key, MissingClauseField::Member))?;
     // `parameters` is receiver-first (see `OperationClauses::parameters`);
     // the call site's own argument types are everything after it.
-    let call_arguments: Vec<ValueType> = parameters
-        .get(1..)
-        .unwrap_or_default()
-        .iter()
-        .map(|(_, value_type)| value_type.clone())
-        .collect();
+    let call_arguments = parameters.get(1..).unwrap_or_default();
     let required_arity = clauses
         .required_arity
         .get(&root.key)
@@ -1313,19 +1344,22 @@ pub(crate) fn checked_dispatch_core(
     // *static* types `check.rs`'s `dispatch_call` admits as a call site's
     // receiver grows from the operation's own declared owner alone to every
     // type this dispatch is exposed through.
-    let dispatch_operations: Vec<DispatchOperation> = exposing_receiver_types
-        .into_iter()
-        .map(|receiver_type| DispatchOperation {
+    let mut dispatch_operations: Vec<DispatchOperation> = Vec::new();
+    for receiver_type in exposing_receiver_types {
+        dispatch_operations.push(DispatchOperation {
             receiver_type,
             member: member.clone(),
-            parameters: call_arguments.clone(),
+            parameters: call_arguments
+                .iter()
+                .map(|(_, value_type)| copy_type(value_type, exact))
+                .collect::<Result<_, _>>()?,
             required_arity,
-            result: result.clone(),
+            result: copy_type(result, exact)?,
             selected_operation_owner: selected_operation_owner.clone(),
             selected_operation: selected_operation.clone(),
             table: 0,
-        })
-        .collect();
+        });
+    }
 
     Ok(PackageDeclarations {
         functions,
