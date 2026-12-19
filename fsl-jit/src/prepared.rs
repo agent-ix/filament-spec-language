@@ -5,15 +5,15 @@
 use std::collections::BTreeMap;
 
 use filament_eval::{
-    CallFailure, EnvironmentRefusal, Evaluation, ExecutionBackendChoice, FamilyOutcome,
-    FamilyResult, SessionLimits, UnsupportedCause, UnsupportedEntry, UntranslatableConstruct,
+    CallFailure, EnvironmentRefusal, Evaluation, Exec, ExecutionBackendChoice, FamilyOutcome,
+    FamilyResult, FrameRecord, SessionLimits, StopRecord, UnsupportedCause, UnsupportedEntry,
+    UntranslatableConstruct,
 };
-use filament_exact::{Cancel, Charge, ChargePoint, Integer, Meter, Outcome, Refusal, Value};
+use filament_exact::{Cancel, Integer, NodeKey, Outcome, Refusal, SemanticStop, Stop, Value};
 use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
 use filament_semantic_value::loss::LocatedLoss;
-use filament_semantic_value::stop::{outcome_from_stop, Stop};
 use filament_semantic_value::supplied_stop::SuppliedRun;
 use fsl_eval::execution::{
     CallLimits, EntryKind, EntrySelection, ExecutionBackend, PrepareFailure, PrepareLimits,
@@ -26,8 +26,10 @@ use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::AdmittedObservations;
 use ix_trace_rs::implements;
 
+use crate::analysis::analysis;
 use crate::coverage::coverage;
 use crate::exec::{Entry, EntryFrame, EntryRefusal, Halt, Machine, Status};
+use crate::kernel::frame_occurrences;
 use crate::translate::{register_kind, type_of, Compiler, Failure, Op, RegisterKind};
 use fsl_eval::execution::coverage::OutsideCoverage as Outside;
 
@@ -46,6 +48,9 @@ struct Compiled {
     result_is_integer: bool,
     /// Where an evaluation that stops before the body reports: the body root.
     site: ExpressionLocation,
+    /// The function the root frame of a call records, or `None` for a state
+    /// clause.
+    callee: Option<NodeKey>,
 }
 
 /// What [`Jit`] prepared: the translated functions and the unsupported
@@ -103,7 +108,7 @@ impl<'a> CallableEntry<'a> {
         self.name
     }
 
-    /// Call the entry as [`PreparedJit::call_metered`] does.
+    /// Call the entry as [`PreparedJit::call_with_exec`] does.
     ///
     /// # Errors
     /// As [`PreparedEntries::call`].
@@ -112,21 +117,21 @@ impl<'a> CallableEntry<'a> {
         &self,
         arguments: &[Value],
         environment: &ObjectEnvironment,
-        meter: &mut Meter,
+        exec: &mut Exec<'_>,
         run: &mut SuppliedRun,
-        cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure> {
-        self.prepared.call_metered(PreparedCall {
-            entry: self.name,
-            arguments,
-            environment,
-            limits: &CallLimits {
-                session: SessionLimits::default(),
+        self.prepared.call_with_exec(
+            PreparedCall {
+                entry: self.name,
+                arguments,
+                environment,
+                limits: &CallLimits {
+                    session: SessionLimits::default(),
+                },
+                run,
             },
-            meter,
-            run,
-            cancel,
-        })
+            exec,
+        )
     }
 }
 
@@ -306,6 +311,7 @@ impl Jit {
                     result_is_boolean: entry.result_is_boolean,
                     result_is_integer: entry.result_is_integer,
                     site: function.body().location().clone(),
+                    callee: Some(callable.identity().clone()),
                 },
             );
         }
@@ -332,6 +338,7 @@ impl Jit {
                     result_is_boolean: entry.result_is_boolean,
                     result_is_integer: entry.result_is_integer,
                     site: clause.body().root().location().clone(),
+                    callee: None,
                 },
             );
         }
@@ -390,14 +397,17 @@ fn untranslatable(outside: Outside) -> UnsupportedEntry {
     }
 }
 
-/// The evaluation a stop gives, as the interpreter gives it.
+/// The evaluation a stop gives, as the interpreter gives it: the kernel's stop
+/// as the outcome, with the execution's record of where it arose. A cancel or
+/// deadline stop is such an outcome too and is never a verdict; a checked
+/// invariant is a fault.
 fn stopped(
     stop: Stop,
     location: Option<ExpressionLocation>,
+    record: Box<StopRecord>,
     peak_live_occurrences: u64,
-    frame_depth: u32,
 ) -> Result<Evaluation, CallFailure> {
-    if let Stop::Refused(Refusal::CheckedInvariant { cause }) = stop {
+    if let Stop::Semantic(SemanticStop::Refused(Refusal::CheckedInvariant { cause })) = stop {
         return Err(CallFailure::Fault(InternalFault::from_kernel(
             "S6a",
             "checked-program-invariant",
@@ -405,19 +415,32 @@ fn stopped(
         )));
     }
     Ok(Evaluation {
-        outcome: FamilyOutcome::Evaluated(outcome_from_stop(Err(stop))),
+        outcome: FamilyOutcome::Evaluated(Outcome::Stopped(stop)),
         location,
         losses: Vec::new(),
-        frame_depth,
+        stop: Some(record),
         peak_live_occurrences,
     })
 }
 
-#[implements("NFR-130-AC-5")]
-fn frame_occurrences(arguments: &[Value]) -> Integer {
-    arguments
-        .iter()
-        .fold(Integer::one(), |sum, value| sum.add(&value.occ()))
+/// A stop that arises before the entry runs: cancellation observed there is
+/// the call failure of a call that never began; anything else is the
+/// evaluation's stop.
+fn stopped_before_entry(
+    stop: Stop,
+    site: &ExpressionLocation,
+    exec: &Exec<'_>,
+    peak_live_occurrences: u64,
+) -> Result<Evaluation, CallFailure> {
+    if let Stop::Cancelled { cause } = stop {
+        return Err(CallFailure::Cancelled(cause));
+    }
+    stopped(
+        stop,
+        Some(site.clone()),
+        Box::new(exec.stop_record(None)),
+        peak_live_occurrences,
+    )
 }
 
 impl PreparedEntries for PreparedJit<'_> {
@@ -426,8 +449,12 @@ impl PreparedEntries for PreparedJit<'_> {
     }
 
     #[implements("NFR-130-AC-4", "NFR-130-AC-5")]
-    fn call(&self, request: PreparedCall<'_>) -> Result<Evaluation, CallFailure> {
-        self.call_metered(request)
+    fn call(
+        &self,
+        request: PreparedCall<'_>,
+        exec: &mut Exec<'_>,
+    ) -> Result<Evaluation, CallFailure> {
+        self.call_with_exec(request, exec)
     }
 
     #[implements("FR-568-AC-3")]
@@ -435,10 +462,9 @@ impl PreparedEntries for PreparedJit<'_> {
         &self,
         clause: &QualifiedName,
         input: &AdmittedObservations,
-        meter: &mut Meter,
-        cancel: &Cancel,
+        exec: &mut Exec<'_>,
     ) -> Result<Evaluation, CallFailure> {
-        if let Some(cause) = cancel.cause() {
+        if let Some(cause) = exec.bounds().cancel().cause() {
             return Err(CallFailure::Cancelled(cause));
         }
         if let Some((_, reason)) = self.unsupported.iter().find(|(selection, _)| {
@@ -457,51 +483,42 @@ impl PreparedEntries for PreparedJit<'_> {
         if input.clause != *checked_clause.identity() {
             return Err(InputRefusal::ObservationsMismatch.into());
         }
-        let mut clause_arguments = Vec::with_capacity(checked_clause.parameters().len());
+        let self_value = Value::Reference(input.self_object.clone());
+        let mut clause_arguments: Vec<&Value> =
+            Vec::with_capacity(checked_clause.parameters().len());
         for (position, (name, _)) in checked_clause.parameters().iter().enumerate() {
             let value = match (position, name.as_str()) {
-                (0, _) => Value::Reference(input.self_object.clone()),
+                (0, _) => &self_value,
                 (_, "result") => input
                     .result
-                    .clone()
+                    .as_ref()
                     .ok_or(InputRefusal::ObservationsMismatch)?,
                 _ => input
                     .parameters
                     .iter()
                     .find(|(parameter, _)| parameter == name)
-                    .map(|(_, value)| value.clone())
+                    .map(|(_, value)| value)
                     .ok_or(InputRefusal::ObservationsMismatch)?,
             };
             clause_arguments.push(value);
         }
-        let peak_live_occurrences = frame_occurrences(&clause_arguments)
-            .to_u64()
-            .unwrap_or(u64::MAX);
-        let mut frame = EntryFrame::new(
-            meter,
-            &self.ops,
-            graph,
-            input
-                .current
-                .as_ref()
-                .map(|observation| &observation.environment),
-            peak_live_occurrences,
-            SessionLimits::default().live_occurrences,
-        );
-        let arguments = registers(compiled, &clause_arguments, &mut frame)?;
-        let status = compiled.entry.call(&mut frame, &arguments);
-        let value = result_value(compiled, &frame);
-        let losses = frame.losses().to_vec();
-        let peak_live_occurrences = frame.peak_live_occurrences();
-        let frame_depth = frame.frame_depth();
-        let halt = frame.into_halt();
-        finish_evaluation(
-            value,
-            losses,
-            peak_live_occurrences,
-            frame_depth,
-            (status, halt),
-            cancel,
+        let peak_live_occurrences = match frame_occurrences(&clause_arguments, exec) {
+            Ok(count) => count.unwrap_or(u64::MAX),
+            Err(stop) => return stopped_before_entry(stop, &compiled.site, exec, 0),
+        };
+        let environment = input
+            .current
+            .as_ref()
+            .map(|observation| &observation.environment);
+        self.run_entry(
+            compiled,
+            &clause_arguments,
+            environment,
+            (
+                peak_live_occurrences,
+                SessionLimits::default().live_occurrences,
+            ),
+            exec,
         )
     }
 
@@ -512,10 +529,9 @@ impl PreparedEntries for PreparedJit<'_> {
         _arguments: &[Value],
         _environment: &ObjectEnvironment,
         _limits: &CallLimits,
-        _meter: &mut Meter,
-        cancel: &Cancel,
+        exec: &mut Exec<'_>,
     ) -> Result<Evaluation, CallFailure> {
-        if let Some(cause) = cancel.cause() {
+        if let Some(cause) = exec.bounds().cancel().cause() {
             return Err(CallFailure::Cancelled(cause));
         }
         if let Some((_, reason)) = self
@@ -595,26 +611,29 @@ impl<'p> PreparedJit<'p> {
             .map(|compiled| compiled.entry.recorded().shape())
     }
 
-    /// [`PreparedEntries::call`] under a caller-owned `meter` and supplied-value
-    /// `run`, with the contract of `CheckedPackageEvaluation::call_supplied`:
-    /// the meter then shows the charges of the call, which the parity gate
-    /// compares with the interpreter's (FR-562).
+    /// [`PreparedEntries::call`] under a caller-owned execution context and
+    /// supplied-value `run`, with the contract of
+    /// `CheckedPackageEvaluation::call_supplied`. The context's one step
+    /// counter advances at each kernel shim call and cancellation is polled
+    /// there; no charge schedule is mirrored.
     ///
     /// # Errors
     /// As [`PreparedEntries::call`].
     #[implements("NFR-130-AC-4", "NFR-130-AC-5", "FR-294-AC-4")]
     #[implements("FR-568-AC-3")]
-    pub fn call_metered(&self, request: PreparedCall<'_>) -> Result<Evaluation, CallFailure> {
+    pub fn call_with_exec(
+        &self,
+        request: PreparedCall<'_>,
+        exec: &mut Exec<'_>,
+    ) -> Result<Evaluation, CallFailure> {
         let PreparedCall {
             entry: function,
             arguments,
             environment,
             limits,
-            meter,
             run,
-            cancel,
         } = request;
-        if let Some(cause) = cancel.cause() {
+        if let Some(cause) = exec.bounds().cancel().cause() {
             return Err(CallFailure::Cancelled(cause));
         }
         if let Some((_, reason)) = self.unsupported.iter().find(|(selection, _)| {
@@ -642,69 +661,92 @@ impl<'p> PreparedJit<'p> {
             graph.scope().types(),
             run,
         )?;
-        let initial_live_occurrences = frame_occurrences(arguments);
-        // FR-401: the scheduler charges `function.call` before the body.
-        if let Err(denied) = meter.charge(Charge::new(ChargePoint::FunctionCall)) {
-            if let Some(cause) = cancel.tripped() {
-                return Err(CallFailure::Cancelled(cause));
-            }
-            return Ok(Evaluation {
-                outcome: FamilyOutcome::Evaluated(Outcome::Incomplete(denied)),
-                location: Some(compiled.site.clone()),
-                losses: Vec::new(),
-                frame_depth: 0,
-                peak_live_occurrences: 0,
-            });
-        }
+        let arguments: Vec<&Value> = arguments.iter().collect();
+        let initial_live_occurrences = match frame_occurrences(&arguments, exec) {
+            Ok(count) => count,
+            Err(stop) => return stopped_before_entry(stop, &compiled.site, exec, 0),
+        };
         let live = match crate::kernel::admit_live_frame(
             limits.session.held,
-            &initial_live_occurrences,
+            initial_live_occurrences,
             limits.session.live_occurrences,
         ) {
             Ok(live) => live,
             Err(stop) => {
-                return stopped(
-                    Stop::Incomplete(stop),
-                    Some(compiled.site.clone()),
-                    limits.session.held,
-                    0,
-                )
+                return stopped_before_entry(stop, &compiled.site, exec, limits.session.held)
             }
         };
-        let mut frame = EntryFrame::new(
-            meter,
-            &self.ops,
-            graph,
+        self.run_entry(
+            compiled,
+            &arguments,
             Some(environment),
-            live,
-            limits.session.live_occurrences,
-        );
-        let registers = registers(compiled, arguments, &mut frame)?;
-        let status = compiled.entry.call(&mut frame, &registers);
-        let value = result_value(compiled, &frame);
-        let losses = frame.losses().to_vec();
-        let peak_live_occurrences = frame.peak_live_occurrences();
-        let frame_depth = frame.frame_depth();
-        let halt = frame.into_halt();
-        finish_evaluation(
-            value,
-            losses,
-            peak_live_occurrences,
-            frame_depth,
-            (status, halt),
-            cancel,
+            (live, limits.session.live_occurrences),
+            exec,
         )
+    }
+
+    /// Run the translated `compiled` over `arguments` with the root frame
+    /// recorded on the execution's frame stack, and release that frame when
+    /// the run ends.
+    fn run_entry(
+        &self,
+        compiled: &Compiled,
+        arguments: &[&Value],
+        environment: Option<&ObjectEnvironment>,
+        (live, live_limit): (u64, u64),
+        exec: &mut Exec<'_>,
+    ) -> Result<Evaluation, CallFailure> {
+        let base = exec.frame_height();
+        exec.push_frame(FrameRecord {
+            callee: compiled.callee.clone(),
+            site: None,
+        });
+        let frame = EntryFrame::new(
+            &mut *exec,
+            &self.ops,
+            self.package.checker_record(),
+            environment,
+            live,
+            live_limit,
+        );
+        let evaluation = drive(compiled, arguments, frame);
+        exec.truncate_frames(base);
+        evaluation
     }
 }
 
+/// Enter the translated entry over `frame` and turn how it ended into the
+/// evaluation the interpreter would give.
+fn drive(
+    compiled: &Compiled,
+    arguments: &[&Value],
+    mut frame: EntryFrame<'_, '_>,
+) -> Result<Evaluation, CallFailure> {
+    let registers = registers(compiled, arguments, &mut frame)?;
+    let status = compiled.entry.call(&mut frame, &registers);
+    let value = result_value(compiled, &frame).map_err(|stop| (stop, frame.stop_record()));
+    let losses = frame.take_losses();
+    let peak_live_occurrences = frame.peak_live_occurrences();
+    let halt = frame.into_halt();
+    finish_evaluation(
+        value,
+        losses,
+        peak_live_occurrences,
+        (status, halt),
+        &compiled.site,
+    )
+}
+
+/// How an entry's run is told apart at its end: the status it returned and
+/// the halt it recorded, with the value it computed (`Err` when copying it out
+/// stopped, with the record of that stop).
 #[implements("FR-568-AC-3")]
 pub(super) fn finish_evaluation(
-    value: Option<Value>,
+    value: Result<Option<Value>, (Stop, Box<StopRecord>)>,
     losses: Vec<LocatedLoss>,
     peak_live_occurrences: u64,
-    frame_depth: u32,
     (status, halt): (Result<Status, EntryRefusal>, Option<Halt>),
-    cancel: &Cancel,
+    site: &ExpressionLocation,
 ) -> Result<Evaluation, CallFailure> {
     let status = status.map_err(|refusal| {
         CallFailure::Fault(InternalFault::new(
@@ -716,32 +758,34 @@ pub(super) fn finish_evaluation(
             },
         ))
     })?;
-    if let Some(cause) = cancel.tripped() {
-        return Err(CallFailure::Cancelled(cause));
-    }
     match (status, halt) {
-        (Status::Completed, None) => Ok(Evaluation {
-            outcome: FamilyOutcome::Evaluated(Outcome::Completed(value.ok_or_else(|| {
-                CallFailure::Fault(InternalFault::new(
-                    "FR-560",
-                    "jit-result-integer-handle-is-valid",
-                ))
-            })?)),
-            location: None,
-            losses,
-            frame_depth: 0,
-            peak_live_occurrences,
-        }),
-        (Status::Stopped, Some(Halt::Stop(stop, location))) => {
-            stopped(stop, Some(location), peak_live_occurrences, frame_depth)
+        (Status::Completed, None) => match value {
+            Ok(value) => Ok(Evaluation {
+                outcome: FamilyOutcome::Evaluated(Outcome::Completed(value.ok_or_else(|| {
+                    CallFailure::Fault(InternalFault::new(
+                        "FR-560",
+                        "jit-result-integer-handle-is-valid",
+                    ))
+                })?)),
+                location: None,
+                losses,
+                stop: None,
+                peak_live_occurrences,
+            }),
+            Err((stop, record)) => stopped(stop, Some(site.clone()), record, peak_live_occurrences),
+        },
+        (Status::Stopped, Some(Halt::Stop(stop, location, record))) => {
+            stopped(stop, Some(location), record, peak_live_occurrences)
         }
-        (Status::Stopped, Some(Halt::FamilyIncomplete(cause, location))) => Ok(Evaluation {
-            outcome: FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(cause)),
-            location: Some(location),
-            losses,
-            frame_depth,
-            peak_live_occurrences,
-        }),
+        (Status::Stopped, Some(Halt::FamilyIncomplete(cause, location, record))) => {
+            Ok(Evaluation {
+                outcome: FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(cause)),
+                location: Some(location),
+                losses,
+                stop: Some(record),
+                peak_live_occurrences,
+            })
+        }
         (_, Some(Halt::Fault(invariant))) => {
             Err(CallFailure::Fault(InternalFault::new("FR-560", invariant)))
         }
@@ -753,25 +797,31 @@ pub(super) fn finish_evaluation(
 }
 
 /// The 64-bit register image of `arguments` for `compiled`.
+///
+/// # Errors
+/// A cancellation the copy observed is a call that never began; any other
+/// stop of the copy is the call's storage failure for that parameter.
 #[implements("FR-560-AC-2")]
 fn registers(
     compiled: &Compiled,
-    arguments: &[Value],
-    frame: &mut EntryFrame<'_>,
+    arguments: &[&Value],
+    frame: &mut EntryFrame<'_, '_>,
 ) -> Result<Vec<i64>, CallFailure> {
     let broken = || CallFailure::Fault(InternalFault::new("FR-560", "jit-argument-kind"));
     compiled
         .parameters
         .iter()
         .zip(arguments)
-        .map(|(kind, argument)| match (kind, argument) {
+        .enumerate()
+        .map(|(parameter, (kind, argument))| match (kind, *argument) {
             (Some(RegisterKind::Boolean), Value::Boolean(value)) => Ok(i64::from(*value)),
             (Some(RegisterKind::Integer), Value::Integer(value)) => {
-                crate::translate::integer_to_i64(value).ok_or_else(broken)
+                analysis().to_i64(value).ok_or_else(broken)
             }
             (Some(RegisterKind::ExactValue), value) => {
-                frame.store_value(value.clone()).map_err(|broken| {
-                    CallFailure::Fault(InternalFault::new("FR-560", broken.invariant()))
+                frame.store_value(value).map_err(|stop| match stop {
+                    Stop::Cancelled { cause } => CallFailure::Cancelled(cause),
+                    stop => CallFailure::Storage { parameter, stop },
                 })
             }
             // The translator binds no slot for a parameter without a register
@@ -783,13 +833,11 @@ fn registers(
 }
 
 #[implements("FR-560-AC-2")]
-fn result_value(compiled: &Compiled, frame: &EntryFrame<'_>) -> Option<Value> {
+fn result_value(compiled: &Compiled, frame: &EntryFrame<'_, '_>) -> Result<Option<Value>, Stop> {
     if compiled.result_is_boolean {
-        Some(Value::Boolean(frame.result() != 0))
+        Ok(Some(Value::Boolean(frame.result() != 0)))
     } else if compiled.result_is_integer {
-        Some(Value::Integer(filament_exact::Integer::from(
-            frame.result(),
-        )))
+        Ok(Some(Value::Integer(Integer::from(frame.result()))))
     } else {
         frame.result_value()
     }
