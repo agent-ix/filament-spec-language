@@ -65,6 +65,17 @@ fn refusal(protocol: &ProtocolDeclarationForm, cause: ProtocolAnchorCause) -> Se
     }
 }
 
+/// The refusal of a relationship check the stage bounds stopped.
+fn stopped(
+    protocol: &ProtocolDeclarationForm,
+    stop: &filament_exact::Stop,
+) -> SemanticCheckRefusal {
+    let location = Location::root(Origin::TypeDeclaration {
+        name: protocol.name.name.clone(),
+    });
+    super::stage_exec::stop_refusal(&location, stop)
+}
+
 /// The keyword phrase of an export's kind, as a wrong-export refusal names
 /// it.
 fn kind_label(record: &DomainPackageRecord) -> &'static str {
@@ -104,12 +115,21 @@ fn relationship_export<'a>(
     relationship: &RelationshipForm,
     models: &'a [AdmittedModel],
     scope: &Scope,
+    exact: super::exact_ops::Exact<'_>,
 ) -> Result<(&'a AdmittedModel, &'a RelationshipRecord), SemanticCheckRefusal> {
     let target = &relationship.target;
-    let export = target.name.split_once("::").and_then(|(alias, name)| {
-        let model = scope.declared_model(models, &protocol.name.name, alias)?;
-        Some((model, model.export_candidates(name)))
+    let model = target.name.split_once("::").and_then(|(alias, name)| {
+        Some((scope.declared_model(models, &protocol.name.name, alias)?, name))
     });
+    let export = match model {
+        Some((model, name)) => Some((
+            model,
+            model
+                .export_candidates(name, exact)
+                .map_err(|stop| stopped(protocol, &stop))?,
+        )),
+        None => None,
+    };
     let Some((model, candidates)) = export.filter(|(_, candidates)| !candidates.is_empty()) else {
         return Err(refusal(
             protocol,
@@ -159,6 +179,7 @@ pub(crate) fn check(
     protocol: &ProtocolDeclarationForm,
     models: &[AdmittedModel],
     scope: &Scope,
+    exact: super::exact_ops::Exact<'_>,
 ) -> CheckedRelationships {
     let mut refusals = Vec::new();
     let mut spans = Vec::new();
@@ -191,7 +212,8 @@ pub(crate) fn check(
     let mut checked = Vec::with_capacity(protocol.relationships.len());
     for relationship in &protocol.relationships {
         let target = &relationship.target;
-        let (model, record) = match relationship_export(protocol, relationship, models, scope) {
+        let export = relationship_export(protocol, relationship, models, scope, exact);
+        let (model, record) = match export {
             Ok(export) => export,
             Err(refusal) => {
                 refusals.push((target.span, refusal));

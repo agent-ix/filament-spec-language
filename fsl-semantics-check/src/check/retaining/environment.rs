@@ -456,7 +456,12 @@ pub(in crate::check) fn build(
         .collect();
     let (extension_selections, extension_definitions) = extensions(&declarations.held_extensions);
     let models = std::mem::take(&mut declarations.models);
-    let operation_effects = operation_frame_facts(&models, &source);
+    let exact = crate::check::exact_ops::Exact::new(exec.bounds(), exec.storage());
+    let stop_location = root(Origin::Expression);
+    let stopped = |stop: filament_exact::Stop| {
+        vec![crate::check::stage_exec::stop_refusal(&stop_location, &stop)]
+    };
+    let operation_effects = operation_frame_facts(&models, &source, exact).map_err(&stopped)?;
     let model_inputs = declarations.model_inputs.take();
     let model_versions = model_inputs
         .as_ref()
@@ -481,8 +486,8 @@ pub(in crate::check) fn build(
         .filter(|function| function.kind() == fsl_forms::DeclarationKind::Predicate)
         .map(|function| function.name.clone())
         .collect();
-    let model_tables = model_tables(&models);
-    let model_roots = model_roots(&models)?;
+    let model_tables = model_tables(&models, exact).map_err(&stopped)?;
+    let model_roots = model_roots(&models, exact)?;
     if let Some((&index, _)) = declarations
         .model_clauses
         .range(declarations.functions.len()..)
@@ -494,7 +499,8 @@ pub(in crate::check) fn build(
         )]);
     }
     let model_clauses = std::mem::take(&mut declarations.model_clauses);
-    let operation_bodies = operation_body_facts(&models, &model_clauses, &source);
+    let operation_bodies =
+        operation_body_facts(&models, &model_clauses, &source, exact).map_err(&stopped)?;
     let (population_targets, result_population_targets) =
         population_targets(&scope, &declarations.functions)?;
     let environment = Environment {
@@ -1187,38 +1193,41 @@ fn extensions(
 }
 
 /// The tables read out of `models`.
-fn model_tables(models: &[AdmittedModel]) -> ModelTables {
+fn model_tables(
+    models: &[AdmittedModel],
+    exact: crate::check::exact_ops::Exact<'_>,
+) -> Result<ModelTables, filament_exact::Stop> {
     let (model_objects, object_types) = model_object_tables(models);
     let (model_owners, owner_types) = model_owner_tables(models);
     let model_non_owners = model_non_owner_tables(models);
-    let model_names = abstraction::model_names(models);
+    let model_names = abstraction::model_names(models, exact)?;
     let model_populations = model_population_tables(models);
     let population_bounds = checked_population_bounds(models);
     let population_keys = population_key_table(models);
-    let protocol_population_types = models
-        .iter()
-        .flat_map(AdmittedModel::named_populations)
-        .filter_map(|population| {
-            let node = crate::model::key::population_node_key(population.key).ok()?;
-            Some((node, (population.key.clone(), population.members)))
-        })
-        .collect();
+    let mut protocol_population_types = BTreeMap::new();
+    for population in models.iter().flat_map(AdmittedModel::named_populations) {
+        let node = crate::model::key::population_node_key(
+            population.key,
+            exact.bounds(),
+            exact.storage(),
+        )?;
+        protocol_population_types.insert(node, (population.key.clone(), population.members));
+    }
     let declaration_keys = models
         .iter()
         .flat_map(AdmittedModel::record_keys)
         .cloned()
         .collect();
-    let object_nodes = object_types
-        .keys()
-        .chain(owner_types.keys())
-        .filter_map(|declaration| {
-            models
-                .iter()
-                .find_map(|model| model.model_node_key(declaration))
-                .map(|node| (declaration.clone(), node))
-        })
-        .collect();
-    ModelTables {
+    let mut object_nodes = BTreeMap::new();
+    for declaration in object_types.keys().chain(owner_types.keys()) {
+        for model in models {
+            if let Some(node) = model.model_node_key(declaration, exact)? {
+                object_nodes.insert(declaration.clone(), node);
+                break;
+            }
+        }
+    }
+    Ok(ModelTables {
         model_objects,
         object_types,
         model_owners,
@@ -1231,12 +1240,15 @@ fn model_tables(models: &[AdmittedModel]) -> ModelTables {
         protocol_population_types,
         declaration_keys,
         object_nodes,
-    }
+    })
 }
 
 /// One selection and root per model identity; refuses two different packages
 /// under one identity.
-fn model_roots(models: &[AdmittedModel]) -> Result<ModelRoots, Vec<SemanticCheckRefusal>> {
+fn model_roots(
+    models: &[AdmittedModel],
+    exact: crate::check::exact_ops::Exact<'_>,
+) -> Result<ModelRoots, Vec<SemanticCheckRefusal>> {
     // FR-094 (ADR-013 O-01): a selection is the identity alone, so aliases
     // that admit one package share its selection; two different admitted
     // packages under one identity refuse.
@@ -1270,17 +1282,13 @@ fn model_roots(models: &[AdmittedModel]) -> Result<ModelRoots, Vec<SemanticCheck
     // identity limits, shared by the refinement headers and the emitter.
     let mut model_roots = Vec::with_capacity(model_selections.len());
     for selection in &model_selections {
-        match model_root_key(selection) {
-            Ok(key) => model_roots.push(key),
-            Err(fault) => {
-                return Err(vec![SemanticCheckRefusal {
-                    location: root(Origin::Expression),
-                    cause: Box::new(CheckCause::InternalFault(Box::new(KeyFault::ModelRootKey(
-                        fault.to_string(),
-                    )))),
-                }]);
-            }
-        }
+        let key = model_root_key(selection, exact.bounds(), exact.storage()).map_err(|stop| {
+            vec![crate::check::stage_exec::stop_refusal(
+                &root(Origin::Expression),
+                &stop,
+            )]
+        })?;
+        model_roots.push(key);
     }
     let model_root_locations = model_selections
         .iter()

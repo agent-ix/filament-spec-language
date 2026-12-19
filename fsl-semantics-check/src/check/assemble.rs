@@ -5624,23 +5624,20 @@ impl PackageDeclarations {
         } = models.into().into_parts();
         // FR-230 "Clock-typed positions": a package record type that holds a
         // clock is clock-bearing where the unit's own source writes it.
-        let package_bearing: BTreeSet<String> = selections
-            .models
-            .iter()
-            .filter_map(|selection| {
-                let model = models.iter().find(|model| {
-                    model.alias == selection.alias
-                        && model.view.domain_package().model_selection.identity
-                            == selection.identity
-                })?;
-                Some(
-                    AdmittedModel::from_view(&model.view)
-                        .with_alias(&selection.alias)
-                        .clock_bearing_record_names(),
-                )
-            })
-            .flatten()
-            .collect();
+        let exact = Exact::new(bounds, storage);
+        let mut package_bearing: BTreeSet<String> = BTreeSet::new();
+        for selection in &selections.models {
+            let Some(model) = models.iter().find(|model| {
+                model.alias == selection.alias
+                    && model.view.domain_package().model_selection.identity == selection.identity
+            }) else {
+                continue;
+            };
+            let admitted = AdmittedModel::from_view(&model.view, exact)
+                .map_err(|stop| stopped(selection.span, stop))?
+                .with_alias(&selection.alias);
+            package_bearing.extend(admitted.clock_bearing_record_names());
+        }
         let model_selection_spans = selections
             .models
             .iter()
@@ -5783,25 +5780,20 @@ impl PackageDeclarations {
         // The selected packages' dimensions, which a source dimension's
         // terms may name.
         let exact = Exact::new(stage_0.bounds, stage_0.storage);
-        let imported = units::Imported::new(
-            &stage_0
-                .selections
-                .models
-                .iter()
-                .filter_map(|selection| {
-                    let model = stage_0.models.iter().find(|model| {
-                        model.alias == selection.alias
-                            && model.view.domain_package().model_selection.identity
-                                == selection.identity
-                    })?;
-                    Some((
-                        AdmittedModel::from_view(&model.view).with_alias(&selection.alias),
-                        selection.span,
-                    ))
-                })
-                .collect::<Vec<_>>(),
-            exact,
-        )
+        let mut selected = Vec::new();
+        for selection in &stage_0.selections.models {
+            let Some(model) = stage_0.models.iter().find(|model| {
+                model.alias == selection.alias
+                    && model.view.domain_package().model_selection.identity == selection.identity
+            }) else {
+                continue;
+            };
+            let admitted = AdmittedModel::from_view(&model.view, exact)
+                .map_err(|stop| stopped(selection.span, stop))?
+                .with_alias(&selection.alias);
+            selected.push((admitted, selection.span));
+        }
+        let imported = units::Imported::new(&selected, exact)
         .map_err(|stop| {
             let span = stage_0
                 .selections
@@ -5897,7 +5889,9 @@ impl PackageDeclarations {
                 });
                 continue;
             };
-            let mut declared = AdmittedModel::from_view(&model.view).with_alias(&selection.alias);
+            let mut declared = AdmittedModel::from_view(&model.view, exact)
+                .map_err(|stop| stopped(selection.span, stop))?
+                .with_alias(&selection.alias);
             if super::source_model::is_source_alias(&selection.alias) {
                 declared = declared.of_package(&stage_0.package_name);
             }
@@ -6895,12 +6889,13 @@ impl PackageDeclarations {
                     &source_names,
                     model.view.domain_package(),
                 );
-                let inherited_clock_layouts = stage_1
-                    .admitted
-                    .iter()
-                    .filter(|held| held.alias() != Some(""))
-                    .flat_map(|held| held.value_clock_layouts(&needed_clock_types))
-                    .collect();
+                let mut inherited_clock_layouts = BTreeMap::new();
+                for held in stage_1.admitted.iter().filter(|held| held.alias() != Some("")) {
+                    inherited_clock_layouts.extend(
+                        held.value_clock_layouts(&needed_clock_types, exact)
+                            .map_err(|stop| stopped(Span { start: 0, end: 0 }, stop))?,
+                    );
+                }
                 for held in stage_1.admitted.iter_mut().filter(|held| {
                     held.alias() == Some("")
                         && held.selection() == &model.view.domain_package().model_selection
@@ -6942,7 +6937,9 @@ impl PackageDeclarations {
                         )
                         .map_err(|stop| stopped(Span { start: 0, end: 0 }, stop))?,
                         field_spans,
-                    );
+                        exact,
+                    )
+                    .map_err(|stop| stopped(Span { start: 0, end: 0 }, stop))?;
                 }
             }
         }

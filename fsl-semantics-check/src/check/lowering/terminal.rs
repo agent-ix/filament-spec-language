@@ -86,12 +86,9 @@ impl Lowering<'_> {
                     crate::check::refusal::KeyFault::UnkeyableRequirements,
                 )
             })?;
-        let model = super::model_root_key(selection).map_err(|_| {
-            super::fault(
-                &claim_at,
-                crate::check::refusal::KeyFault::UnkeyableRequirements,
-            )
-        })?;
+        let exact = self.exact();
+        let model = super::model_root_key(selection, exact.bounds(), exact.storage())
+            .map_err(super::stopped(&claim_at))?;
 
         let (mode, parameters, condition) = match input.declaration {
             TerminalDeclaration::When(predicate) => {

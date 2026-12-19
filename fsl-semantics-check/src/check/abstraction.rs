@@ -703,20 +703,27 @@ impl ModelNames {
 }
 
 /// The names of each admitted model, by alias.
-pub(super) fn model_names(models: &[AdmittedModel]) -> PackageTable<ModelNames> {
+pub(super) fn model_names(
+    models: &[AdmittedModel],
+    exact: super::exact_ops::Exact<'_>,
+) -> Result<PackageTable<ModelNames>, filament_exact::Stop> {
+    let (bounds, storage) = (exact.bounds(), exact.storage());
     let mut table = PackageTable::default();
     for model in models {
         let Some(alias) = model.alias() else {
             continue;
         };
-        let exports = model
-            .exported_records()
-            .filter_map(|(artifact, key)| Some((Identifier::new(artifact).ok()?, key.clone())))
-            .collect();
+        let mut exports = BTreeMap::new();
+        for (artifact, key) in model.exported_records(exact)? {
+            if filament_exact::is_identifier(artifact, bounds, storage)? {
+                let name = Identifier::construct(artifact.to_owned(), bounds, storage)?;
+                exports.insert(name, key.clone());
+            }
+        }
         let package = model.selection().identity.clone();
         table.insert(alias, &package.clone(), ModelNames { package, exports });
     }
-    table
+    Ok(table)
 }
 
 /// A written receiver as its typed form: FSpec FR-450's `self` is the

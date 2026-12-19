@@ -695,7 +695,9 @@ impl PackageDeclarations {
         package_name: impl Into<String>,
         identity: filament_semantic_value::identity_limits::IdentityLimits,
         selected: crate::model::intake::SelectedModels,
-    ) -> Self {
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, filament_exact::Stop> {
         let crate::model::intake::SelectedModelsParts {
             entries,
             versions,
@@ -703,13 +705,14 @@ impl PackageDeclarations {
             rows,
         } = selected.into_parts();
         let mut declarations = Self::new(source, package_name, identity);
+        let exact = super::exact_ops::Exact::new(bounds, storage);
         declarations.models = entries
             .iter()
-            .map(|entry| super::AdmittedModel::from_view(&entry.view))
-            .collect();
+            .map(|entry| super::AdmittedModel::from_view(&entry.view, exact))
+            .collect::<Result<_, _>>()?;
         declarations.model_inputs = Some((entries, versions, meter));
         declarations.selected_rows = rows;
-        declarations
+        Ok(declarations)
     }
 
     /// A package declared by the source unit `source` names, with no

@@ -266,6 +266,9 @@ pub enum DispatchBridgeRefusal {
     /// itself reports every other missing-candidate lookup. Boxed:
     /// `ModelRefusal` is far larger than the other variants.
     UnknownCandidate(Box<ModelRefusal>),
+    /// The stage bounds stopped the bridge: cancellation, a value limit or
+    /// storage.
+    Stopped(filament_exact::Stop),
 }
 
 fn missing(operation: &DeclarationKey, field: MissingClauseField) -> DispatchBridgeRefusal {
@@ -979,9 +982,19 @@ pub fn checked_dispatch_operation(
     package_name: String,
     meter: &mut NormalizationMeter,
     identity: filament_semantic_value::identity_limits::IdentityLimits,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<PackageDeclarations, DispatchBridgeRefusal> {
-    let mut declarations =
-        checked_dispatch_core(view, root, clauses, source, package_name, meter, identity)?;
+    let mut declarations = checked_dispatch_core(
+        view,
+        root,
+        clauses,
+        source,
+        package_name,
+        meter,
+        identity,
+        super::exact_ops::Exact::new(bounds, storage),
+    )?;
     declarations.types = types;
     Ok(declarations)
 }
@@ -989,6 +1002,10 @@ pub fn checked_dispatch_operation(
 /// [`checked_dispatch_operation`] without an environment: the returned
 /// package's `types` is empty, for a caller that already holds the unit's
 /// environment and merges only the linked family.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "each argument is a distinct input the caller owns"
+)]
 pub(crate) fn checked_dispatch_core(
     view: &EffectiveView,
     root: &DispatchRoot,
@@ -997,10 +1014,11 @@ pub(crate) fn checked_dispatch_core(
     package_name: String,
     meter: &mut NormalizationMeter,
     identity: filament_semantic_value::identity_limits::IdentityLimits,
+    exact: super::exact_ops::Exact<'_>,
 ) -> Result<PackageDeclarations, DispatchBridgeRefusal> {
     let mut steps = FamilySteps::new(&root.key, meter.limits().family_steps);
     let domain_package = view.domain_package();
-    let model = AdmittedModel::from_view(view);
+    let model = AdmittedModel::from_view(view, exact).map_err(DispatchBridgeRefusal::Stopped)?;
     let outcome = link_dispatch_counted(view, &root.key, root.closure, meter, &mut steps);
     let type_identities = view.type_identities();
     let table = match outcome {
@@ -1323,6 +1341,10 @@ pub(crate) fn checked_dispatch_core(
 /// Test fixtures retain the genuine selection admission owner while the
 /// existing bridge links its dispatch root on the same operation meter.
 #[cfg(any(test, feature = "test-support"))]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "each argument is a distinct input the caller owns"
+)]
 pub fn checked_dispatch_selected_operation(
     selected: crate::model::intake::SelectedModels,
     types: TypeEnvironment,
@@ -1330,6 +1352,8 @@ pub fn checked_dispatch_selected_operation(
     clauses: &OperationClauses,
     source: fsl_foundation::source::provenance::RawSourceRef,
     identity: filament_semantic_value::identity_limits::IdentityLimits,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<PackageDeclarations, DispatchBridgeRefusal> {
     let crate::model::intake::SelectedModelsParts {
         entries,
@@ -1352,12 +1376,15 @@ pub fn checked_dispatch_selected_operation(
         "fixture".to_owned(),
         &mut meter,
         identity,
+        bounds,
+        storage,
     )?;
+    let exact = super::exact_ops::Exact::new(bounds, storage);
     for (position, entry) in entries.iter().enumerate() {
         if position != ordinal {
-            declarations
-                .models
-                .push(AdmittedModel::from_view(&entry.view));
+            let model = AdmittedModel::from_view(&entry.view, exact)
+                .map_err(DispatchBridgeRefusal::Stopped)?;
+            declarations.models.push(model);
         }
     }
     declarations.model_inputs = Some((entries, versions, meter));

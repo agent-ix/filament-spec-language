@@ -346,10 +346,13 @@ mod tests {
             meter,
             ..
         } = group.into_parts();
+        let (bounds, storage) = fsl_semantics_value::test_context::context();
+        let exact = crate::check::exact_ops::Exact::new(&bounds, &storage);
         let models = selected
             .iter()
-            .map(|selection| AdmittedModel::from_view(&selection.view))
-            .collect();
+            .map(|selection| AdmittedModel::from_view(&selection.view, exact))
+            .collect::<Result<_, _>>()
+            .expect("the selected views admit under the test bounds");
         (selected, meter, models)
     }
 
