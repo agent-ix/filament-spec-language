@@ -2,6 +2,7 @@
 //! Fund every original reference occurrence before computing source availability.
 
 use super::*;
+use filament_contract_model::CheckedTraversalBudget;
 use filament_contract_model::{CheckedNodeComparisonError, CheckedReferenceTraversalError};
 use fsl_package_base::wire_id::{WireGraph, WireGraphPreparationError};
 use std::collections::HashMap;

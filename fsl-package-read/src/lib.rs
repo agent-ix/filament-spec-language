@@ -342,14 +342,16 @@ pub mod internal {
 
         pub fn wire_graph(
             package: &filament_contract_model::CheckedPackageV2,
+            bounds: &filament_exact::Bounds,
+            storage: &filament_exact::StorageBudget,
         ) -> Result<fsl_package_base::wire_id::WireGraph, fsl_package_base::wire_id::WireIdError>
         {
-            crate::read::wire_graph(package)
+            crate::read::wire_graph(package, bounds, storage)
         }
 
         pub fn wire_graph_with(
             package: &filament_contract_model::CheckedPackageV2,
-            budget: &mut (impl fsl_foundation::budget::DiagnosticPreparationBudget + ?Sized),
+            budget: &mut (impl filament_contract_model::CheckedTraversalBudget + ?Sized),
         ) -> Result<
             fsl_package_base::wire_id::WireGraph,
             fsl_package_base::wire_id::WireGraphPreparationError,

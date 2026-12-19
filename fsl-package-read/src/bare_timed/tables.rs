@@ -215,16 +215,14 @@ fn same_source_text(
     right: &str,
     preparation: &mut InputPreparation<'_>,
 ) -> Result<bool, BareTimedModelFailure> {
-    preparation
-        .value_with_funding(|mut before| {
-            filament_exact::compare_bytes_with_funding(
-                left.as_bytes(),
-                right.as_bytes(),
-                &mut before,
-            )
-        })
-        .map(|order| order.is_eq())
-        .map_err(preparation_failure)
+    filament_exact::compare_bytes(
+        left.as_bytes(),
+        right.as_bytes(),
+        preparation.bounds(),
+        preparation.storage_owner(),
+    )
+    .map(|order| order.is_eq())
+    .map_err(BareTimedModelFailure::Stopped)
 }
 
 fn preparation_failure(original: InputPreparationFailure) -> BareTimedModelFailure {

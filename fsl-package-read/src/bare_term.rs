@@ -1824,15 +1824,18 @@ impl<'p> BarePackage<'p> {
         clause: &NodeKey,
         name: &str,
         world: &crate::BareWorld,
-        meter: &mut filament_exact::Meter,
-        budget: &mut dyn fsl_foundation::budget::DiagnosticPreparationBudget,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<BareStateClause, BareProtocolPreparationError> {
         if !world.belongs_to(self) {
             return Err(BareProtocolPreparationError::ForeignWorld);
         }
         let (_, identities) = self.witness()?;
-        let graph = wire_graph_with(self.package(), budget)?;
-        let caller = PreparationCaller::new(budget, meter);
+        let graph = wire_graph_with(
+            self.package(),
+            &mut filament_contract_model::CheckedNativeTraversalBudget::new(bounds, storage),
+        )?;
+        let caller = PreparationCaller::borrowing(bounds, storage);
         let admission = SlotAdmission(Some(&caller));
         let result = self
             .project_state_clause_using(
@@ -1841,18 +1844,16 @@ impl<'p> BarePackage<'p> {
                 &graph,
                 &admission,
                 || {
-                    caller
-                        .admitted(|budget| {
-                            BareWalker::new(
-                                self.package(),
-                                identities,
-                                self.equality_decisions(),
-                                self.exact_type_projections(),
-                                self.dependency_views(),
-                                budget,
-                            )
-                        })
-                        .map_err(|_| caller.stopped())
+                    BareWalker::new(
+                        self.package(),
+                        identities,
+                        self.equality_decisions(),
+                        self.exact_type_projections(),
+                        self.dependency_views(),
+                        bounds,
+                        storage,
+                    )
+                    .map_err(BareProtocolPreparationError::from)
                 },
                 |projection, root, _node| {
                     if projection.has_unrepresented_types_with(world.types(), &caller)? {

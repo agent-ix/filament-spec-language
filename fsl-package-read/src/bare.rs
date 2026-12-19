@@ -340,8 +340,8 @@ impl<'p> BarePackage<'p> {
         &self,
         function: &NodeKey,
         world: &crate::BareWorld,
-        meter: &mut filament_exact::Meter,
-        budget: &mut dyn fsl_foundation::budget::DiagnosticPreparationBudget,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<
         crate::reader_protocol_projection::ReaderProtocolProjection,
         crate::BareProtocolPreparationError,
@@ -356,9 +356,10 @@ impl<'p> BarePackage<'p> {
             self.equality_decisions(),
             self.exact_type_projections(),
             self.dependency_views(),
-            budget,
+            bounds,
+            storage,
         )?;
-        let caller = crate::reader_protocol_projection::PreparationCaller::new(budget, meter);
+        let caller = crate::reader_protocol_projection::PreparationCaller::borrowing(bounds, storage);
         let result = (|| {
             let mut projection = walker.project_clause_function_with(function, &caller)?;
             projection.bind_prepared_owner(self.owner());

@@ -1047,8 +1047,8 @@ impl<'p> BarePackage<'p> {
         &self,
         descriptor: &ProtocolSlotDescriptor,
         world: &crate::BareWorld,
-        meter: &mut filament_exact::Meter,
-        budget: &mut dyn fsl_foundation::budget::DiagnosticPreparationBudget,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<(BareSlot, ReaderProtocolProjection), BareProtocolPreparationError> {
         if !world.belongs_to(self) {
             return Err(BareProtocolPreparationError::ForeignWorld);
@@ -1060,9 +1060,10 @@ impl<'p> BarePackage<'p> {
             self.equality_decisions(),
             self.exact_type_projections(),
             self.dependency_views(),
-            budget,
+            bounds,
+            storage,
         )?;
-        let caller = PreparationCaller::new(budget, meter);
+        let caller = PreparationCaller::borrowing(bounds, storage);
         let admission = preparation::SlotAdmission(Some(&caller));
         let result = (|| {
             let slot = self
