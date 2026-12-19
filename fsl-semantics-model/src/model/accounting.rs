@@ -478,6 +478,8 @@ impl Charge {
 pub struct NormalizationMeter {
     counters: Counters,
     cancel: Option<Cancel>,
+    /// The cause a charge was denied with, when the polled handle denied it.
+    cancelled: Option<CancelCause>,
     #[cfg(feature = "test-support")]
     admitted: Vec<NormalizationChargePoint>,
 }
@@ -505,6 +507,7 @@ impl NormalizationMeter {
                 admissions: 0,
             },
             cancel: None,
+            cancelled: None,
             #[cfg(feature = "test-support")]
             admitted: Vec::new(),
         }
@@ -524,12 +527,13 @@ impl NormalizationMeter {
         &self.counters.limits
     }
 
-    /// The cause the polled handle was cancelled with, when it was. A charge
-    /// denied while this is `Some` was denied by the cancellation, not by a
-    /// bound.
+    /// The cause a charge was denied with, when the polled handle denied it:
+    /// that denial is the cancellation, not an exhausted work bound, and the
+    /// owner reports this cause as the stop (R8). `None` while every denial so
+    /// far was a bound.
     #[must_use]
     pub fn cancelled(&self) -> Option<CancelCause> {
-        self.cancel.as_ref().and_then(Cancel::cause)
+        self.cancelled
     }
 
     /// Consumed value of one retained counter. `AncestorSteps` belongs to
@@ -573,6 +577,7 @@ impl NormalizationMeter {
     pub(super) fn charge(&mut self, charge: Charge) -> Result<(), NormalizationIncomplete> {
         let point = charge.point;
         if self.cancel.as_ref().is_some_and(Cancel::poll) {
+            self.cancelled = self.cancel.as_ref().and_then(Cancel::tripped);
             return Err(self.incomplete(
                 NormalizationLimitKind::WorkUnits,
                 charge.work_units,
@@ -696,5 +701,30 @@ mod tests {
         );
         assert_eq!(meter.consumed(NormalizationLimitKind::WorkUnits), 1);
         assert_eq!(meter.admission_count(), 1);
+    }
+
+    /// A charge denied by the polled handle records the handle's cause, and a
+    /// denial by a bound records none (R8).
+    #[test]
+    fn a_cancelled_charge_names_the_cancel_cause_and_a_bound_denial_none() {
+        let cancel = Cancel::new();
+        let mut meter = NormalizationMeter::new(ModelNormalizationLimits::UNLIMITED)
+            .with_cancel(cancel.clone());
+        meter
+            .charge(Charge::new(NormalizationChargePoint::ConformanceAxis))
+            .expect("a live handle admits the charge");
+        assert_eq!(meter.cancelled(), None);
+        cancel.cancel(CancelCause::Deadline);
+        meter
+            .charge(Charge::new(NormalizationChargePoint::ConformanceAxis))
+            .expect_err("a cancelled handle denies the charge");
+        assert_eq!(meter.cancelled(), Some(CancelCause::Deadline));
+
+        let mut bounded =
+            NormalizationMeter::new(ModelNormalizationLimits::UNLIMITED.with_work_units(0));
+        bounded
+            .charge(Charge::new(NormalizationChargePoint::ConformanceAxis))
+            .expect_err("a spent bound denies the charge");
+        assert_eq!(bounded.cancelled(), None);
     }
 }
