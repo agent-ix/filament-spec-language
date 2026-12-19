@@ -265,13 +265,13 @@ fn native_collection_decimal_retains_ordered_spelling_and_checks_value_membershi
                 .to_string(),
             first.representation().scale()
         ),
-        ("15".to_owned(), 1)
+        ("150".to_owned(), 2)
     );
 }
 
 #[trace("TC-1171", "FR-106-AC-53", "FR-106-AC-60")]
 #[test]
-fn native_collection_options_admit_and_normalize_nested_decimals() {
+fn native_collection_options_admit_and_retain_nested_decimals() {
     let slot = collection(CollectionKind::Set, option_of(decimal_slot()));
     let value = admitted(json!({"set":[{"present":{"kind":"decimal","coefficient":"150","scale":"2"}},{"absent":{}}]}),slot).unwrap();
     let Value::Collection(value) = value else {
@@ -301,7 +301,7 @@ fn native_collection_options_admit_and_normalize_nested_decimals() {
                 .to_string(),
             decimal.representation().scale()
         ),
-        ("15".to_owned(), 1)
+        ("150".to_owned(), 2)
     );
 }
 
