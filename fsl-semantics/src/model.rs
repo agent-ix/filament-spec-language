@@ -119,7 +119,7 @@ pub mod intake {
         read_domain_package, read_records, read_value_type,
         selected_exact_declaration_row_matches_node, selected_exact_field_row_matches_node,
         selected_exact_identities_from_rows, type_identity_segment, variant_case_identity,
-        DuplicatePackageIdentity, ModelPackageDocument, ModelPackageInput, NormalizedModel,
+        DuplicatePackageIdentity, ModelPackageDocument, ModelPackageInput, NormalizedModel, ReadFailure,
         OperationClauseFailure, SelectedExactRows, SelectedModel, SelectedModels,
         SelectedModelsParts, TypeInvariantFailure, UnitIntakeCause, UnitIntakeRefusal,
     };
