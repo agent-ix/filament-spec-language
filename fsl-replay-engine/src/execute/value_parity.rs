@@ -14,7 +14,9 @@
 use fsl_replay_base::proof_result::scalar_agreement::ScalarAgreement;
 use fsl_replay_base::result::terminal_data::IncompleteCause;
 use filament_eval::FamilyOutcome;
-use filament_exact::{Cancel, Incomplete, Meter, ScalarLimits};
+use filament_exact::Cancel;
+use fsl_foundation::stop_record::StopRecord;
+use fsl_replay_spine::route::{route_bounds, route_exec};
 use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::supplied_stop::{SuppliedFailure, SuppliedRun, SuppliedStop};
@@ -25,7 +27,7 @@ use fsl_semantics::model::object_environment::ObjectEnvironment;
 
 use super::argument::{self, Stopped};
 use super::{
-    arguments, call_failure_to_replay_refusal, consumed, function_target, recompile,
+    arguments, call_failure_to_replay_refusal, function_target, recompile,
     request_limits, select, Claim, ReplayRefusal, ScalarIdentityMismatch, Selected,
 };
 use fsl_replay_base::bounds::ReplayLimits;
@@ -53,8 +55,6 @@ pub enum ValueParityResult {
         fsl: ScalarOutcome,
         /// The generated outcome the witness carried.
         generated: ScalarOutcome,
-        /// The accounting charges the evaluation incurred.
-        charges: ScalarLimits,
     },
     /// FSL's outcome equals the generated one: the counterexample does not
     /// reproduce, which is `inconclusive` with
@@ -62,16 +62,14 @@ pub enum ValueParityResult {
     Agrees {
         /// The claim and the outcome both sides reached.
         agreement: ScalarAgreement,
-        /// The accounting charges the evaluation incurred.
-        charges: ScalarLimits,
     },
     /// The bindings fail S6a admission against the function's declared
     /// signature (a value of the wrong kind, or outside a parameter's
     /// declared domain). Inputs are refused; no outcome is compared.
     RefusedInput(InputRefusal),
-    /// The evaluation reached a limit before it produced an outcome, so
-    /// there is nothing to compare.
-    Incomplete(Box<Incomplete>),
+    /// The evaluation stopped (a bound, storage, deadline or cancellation)
+    /// before it produced an outcome, so there is nothing to compare.
+    Incomplete(Box<StopRecord>),
     /// A pre-call limit of the request stopped the arguments' conversion or
     /// admission before the call (FR-277), so there is nothing to compare.
     PreCallIncomplete(Box<SuppliedStop>),
@@ -116,7 +114,7 @@ impl ValueParityResult {
     pub fn terminal_value(&self) -> TerminalValue {
         match self {
             Self::Diverged { .. } => TerminalValue::Failed,
-            Self::Agrees { agreement, .. } => {
+            Self::Agrees { agreement } => {
                 TerminalValue::Inconclusive(InconclusiveCause::ScalarAgrees(agreement.clone()))
             }
             Self::RefusedInput(refusal) => TerminalValue::Inconclusive(
@@ -153,10 +151,11 @@ pub fn replay_value_parity(
     packages: &ModelPackageInput,
     value_claim: ValueClaim,
     replay_limits: ReplayLimits,
+    cancel: &Cancel,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> ValueParityReport {
     let claim = ValueIdentity::sent(&wire, &value_claim);
-    let result = match settle(wire, packages, &claim, replay_limits, output_owner) {
+    let result = match settle(wire, packages, &claim, replay_limits, cancel, output_owner) {
         Ok(result) => result,
         Err(refusal) => match refusal.input_refusal() {
             Some(input) => ValueParityResult::RefusedInput(input.clone()),
@@ -226,6 +225,7 @@ fn settle(
     packages: &ModelPackageInput,
     claim: &ValueIdentity,
     replay_limits: ReplayLimits,
+    cancel: &Cancel,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<ValueParityResult, ReplayRefusal> {
     let request = fsl_replay_certificate_check::request::decoder::decode(wire, replay_limits)?;
@@ -242,25 +242,30 @@ fn settle(
         request.accounting_limits(),
         replay_limits,
     )?;
+    let bounds = route_bounds(request.accounting_limits(), cancel);
+    let exec = route_exec(&bounds);
     crate::execute::admit_function_source_observation(
         &request,
         limits.observation,
-        &Cancel::new(),
+        &exec,
         output_owner,
     )?;
     let compiled = recompile::<fsl_package::UseEmissionBudget>(&request, packages, &limits)?;
     let package = compiled.checked.package();
-    let call = select(compiled.own(), function, Claim::ValueParity)?;
+    let call = select(compiled.own(), function, Claim::ValueParity, &exec)?;
     check_identity(&request, package, &call, function)?;
     let joined = arguments(&call, request.source(), request.obligation_identity(), None)?;
-    let limits = request.accounting_limits();
-    let mut run = SuppliedRun::new(request.supplied_limits(), Cancel::new())
-        .map_err(ReplayRefusal::Supplied)?;
+    let mut run = SuppliedRun::new(
+        request.supplied_limits(),
+        exec.bounds().clone(),
+        exec.storage().budget().clone(),
+    )
+    .map_err(ReplayRefusal::Supplied)?;
     let converted = match argument::convert_arguments(
         package,
         &call.types,
         &joined,
-        &limits,
+        &exec,
         &mut run,
         &super::argument::reference_model(&compiled, package),
     ) {
@@ -268,19 +273,18 @@ fn settle(
         Err(Stopped::Refusal(refusal)) => return Err(*refusal),
         Err(Stopped::Supplied(failure)) => return pre_call(failure),
     };
-    let mut meter = Meter::new(limits);
     let evaluation = match package.call_supplied(
         &call.name,
         converted.values,
         &ObjectEnvironment::default(),
-        &mut meter,
+        &exec,
         &mut run,
     ) {
         Ok(evaluation) => evaluation,
         Err(failure) => {
             return match run.failure() {
                 Some(recorded) => pre_call(recorded.clone()),
-                None => Err(call_failure_to_replay_refusal(failure)),
+                None => Err(call_failure_to_replay_refusal(failure, &exec)),
             };
         }
     };
@@ -300,17 +304,15 @@ fn settle(
             unreachable!("never constructed outside the probe build")
         }
     };
-    let fsl = match evaluated(outcome).map_err(ReplayRefusal::Fault)? {
+    let fsl = match evaluated(outcome, &exec).map_err(ReplayRefusal::Fault)? {
         Evaluated::Outcome(fsl) => fsl,
-        Evaluated::Incomplete(incomplete) => return Ok(ValueParityResult::Incomplete(incomplete)),
+        Evaluated::Stopped(record) => return Ok(ValueParityResult::Incomplete(record)),
     };
-    let charges = consumed(&meter);
     Ok(match scalar_agreement(ScalarClaim::Function(Box::new(claim.clone())), fsl) {
-        Ok(agreement) => ValueParityResult::Agrees { agreement, charges },
+        Ok(agreement) => ValueParityResult::Agrees { agreement },
         Err(fsl) => ValueParityResult::Diverged {
             fsl,
             generated: claim.generated.clone(),
-            charges,
         },
     })
 }

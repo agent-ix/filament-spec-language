@@ -13,13 +13,15 @@ use filament_checked::CheckedNode;
 use filament_eval::FamilyOutcome;
 use filament_exact::NodeKey;
 use filament_exact::Origin as BodyKey;
-use filament_exact::{Meter, Outcome, Value, ValueType};
+use filament_exact::{Outcome, Stop, Value, ValueType};
+use fsl_foundation::exec::Exec;
 use filament_semantic_value::declaration::EqualityOperator;
 use filament_semantic_value::location::ExpressionOwner as BodyOrigin;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::value::evaluate_closed_with_frame;
 
 use super::refusal::fault;
+use super::stop_refusal;
 use super::scalar_site::{equality_operator, in_body};
 use super::ScalarIdentityMismatch;
 use super::{lookup, Recompiled, ReplayRefusal};
@@ -68,6 +70,7 @@ pub(crate) fn locate(
     node: &NodeKey,
     occurrence: &BodyKey,
     operator: EqualityOperator,
+    exec: &Exec,
 ) -> Result<Site, ReplayRefusal> {
     let package_name = compiled.package.clone();
     let mismatch = |cause: ScalarIdentityMismatch| ReplayRefusal::ScalarIdentity(Box::new(cause));
@@ -146,18 +149,26 @@ pub(crate) fn locate(
         if reads_a_local(checked) {
             return Err(refused());
         }
-        let mut meter = Meter::new(super::argument::UNLIMITED);
         let evaluation = evaluate_closed_with_frame(
             package,
             checked,
             state.slots(),
             Vec::new(),
             state.formed_units(),
-            &mut meter,
+            exec,
         )
         .map_err(ReplayRefusal::Fault)?;
-        let FamilyOutcome::Evaluated(Outcome::Completed(value)) = evaluation.outcome else {
-            return Err(fault("literal-operand-evaluates-to-a-value"));
+        let value = match evaluation.outcome {
+            FamilyOutcome::Evaluated(Outcome::Completed(value)) => value,
+            // A cancel, deadline or bound stop of the literal's evaluation is
+            // the replay's stop, never a mismatch of the claimed site.
+            FamilyOutcome::Evaluated(Outcome::Stopped(
+                stop @ (Stop::Cancelled { .. } | Stop::ValueLimit { .. } | Stop::Physical(_)),
+            )) => return Err(stop_refusal(stop, exec, "replay", "literal-operand-stopped")),
+            FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(_)))
+            | FamilyOutcome::FamilyEvaluated(_) => {
+                return Err(fault("literal-operand-evaluates-to-a-value"));
+            }
         };
         Ok(Operand::Literal {
             value_type: checked.value_type().clone(),

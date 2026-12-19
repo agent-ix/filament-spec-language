@@ -171,7 +171,18 @@ mod tests {
     fn a_parity_identity_is_the_structural_triple() {
         let preimage = ParityPreimage {
             node: node(),
-            occurrence: Origin::new(filament_exact::Role::new("expression"), 3),
+            occurrence: {
+                let bounds = fsl_replay_spine::route::test_bounds();
+                let exec = fsl_replay_spine::route::route_exec(&bounds);
+                let role = filament_exact::Role::construct(
+                    "expression".to_owned(),
+                    exec.bounds(),
+                    exec.storage().budget(),
+                )
+                .expect("role");
+                Origin::construct(role, 3, exec.bounds(), exec.storage().budget())
+                    .expect("origin")
+            },
             obligation_kind: "operator_parity".to_owned(),
             arguments: Vec::new(),
         };

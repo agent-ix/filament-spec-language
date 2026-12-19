@@ -461,10 +461,14 @@ mod tests {
         std::thread::Builder::new()
             .stack_size(512 * 1024)
             .spawn(|| {
-                let declaration = NodeKey::new(
-                    "fixture",
+                let bounds = fsl_replay_spine::route::test_bounds();
+                let exec = fsl_replay_spine::route::route_exec(&bounds);
+                let declaration = NodeKey::construct(
+                    "fixture".to_owned(),
                     vec![filament_exact::PathSegment::Text("a".to_owned())],
                     0,
+                    exec.bounds(),
+                    exec.storage().budget(),
                 )
                 .expect("a node");
                 let mut path = None;
