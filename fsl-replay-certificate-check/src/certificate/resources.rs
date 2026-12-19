@@ -465,11 +465,14 @@ mod tests {
     }
 
     #[cfg(feature = "test-support")]
+    #[trace("FR-163-AC-14", "FR-183-AC-14")]
     #[test]
     fn retained_measurement_tracks_only_successful_owner_charges() {
         let _ = crate::measurement_support::take_retained_bytes_measurement();
         let cancel = Cancel::new();
-        let mut meter = Meter::new(limits(5)).with_cancel(cancel.clone());
+        let mut scalar_limits = limits(5);
+        scalar_limits.result_units = 56;
+        let mut meter = Meter::new(scalar_limits).with_cancel(cancel.clone());
         let mut resources = CheckerResources {
             accounting: &mut meter,
             identity: IdentityLimits::default(),
@@ -478,7 +481,12 @@ mod tests {
         let scope = Scope::borrow(&mut resources).expect("checker resource scope");
         assert_eq!(scope.retain(37), Ok(()));
         assert_eq!(scope.retain(19), Ok(()));
+        assert!(matches!(
+            scope.retain(1),
+            Err(CheckerResourceRefusal::Accounting(_))
+        ));
         drop(scope);
+        assert_eq!(meter.consumed(LimitKind::ResultUnits), 56);
         assert_eq!(
             crate::measurement_support::take_retained_bytes_measurement(),
             crate::measurement_support::RetainedBytesMeasurement {

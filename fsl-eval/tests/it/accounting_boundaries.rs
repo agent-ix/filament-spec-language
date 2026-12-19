@@ -29,6 +29,7 @@ use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
 use std::num::NonZeroU64;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -39,6 +40,27 @@ const DEFAULT_WORK_UNITS: u64 = 1_000_000;
 /// ceilings, far above the admitted fixture values. This keeps the baseline
 /// independent of `u64::MAX` while leaving room for future fixture growth.
 const HIGH_FINITE: u64 = 1 << 40;
+
+#[derive(Default)]
+struct PollStats {
+    count: AtomicU64,
+    max_gap_ns: AtomicU64,
+    last_poll: Mutex<Option<Instant>>,
+}
+
+impl PollStats {
+    fn observe(&self) {
+        self.count.fetch_add(1, Ordering::Relaxed);
+        let now = Instant::now();
+        let mut last_poll = self.last_poll.lock().expect("cancel poll timestamp lock");
+        if let Some(previous) = *last_poll {
+            let gap = u64::try_from(now.saturating_duration_since(previous).as_nanos())
+                .unwrap_or(u64::MAX);
+            self.max_gap_ns.fetch_max(gap, Ordering::Relaxed);
+        }
+        *last_poll = Some(now);
+    }
+}
 
 const HIGH_FINITE_LIMITS: ScalarLimits = ScalarLimits {
     integer_bits: HIGH_FINITE,
@@ -556,34 +578,26 @@ fn cases() -> Vec<Case> {
 fn exercise(package: &CheckedPackage, case: &Case) {
     let kind = case.counter;
     let arguments = (case.arguments)();
+    let mut measured_arguments = arguments.clone();
     let rendered_arguments = format!("{arguments:?}");
     // Count allocations on the route call itself. This is process-allocation
     // evidence, not a replacement for the storage owner's reservation count:
     // the package and arguments are prepared before the measured closure.
-    let poll_times = Arc::new(Mutex::new(Vec::new()));
-    let observed_polls = Arc::clone(&poll_times);
-    let cancel = Cancel::observing(move || {
-        observed_polls
-            .lock()
-            .expect("cancel poll timestamp lock")
-            .push(Instant::now());
-    });
+    let poll_stats = Arc::new(PollStats::default());
+    let observed_polls = Arc::clone(&poll_stats);
+    let cancel = Cancel::observing(move || observed_polls.observe());
     let mut measured = None;
     let allocations = allocation_counter::measure(|| {
         measured = Some(call_on(
             package,
             case.function,
-            arguments.clone(),
+            std::mem::take(&mut measured_arguments),
             Meter::new(HIGH_FINITE_LIMITS).with_cancel(cancel),
         ));
     });
     let full = measured.expect("the route call ran while measuring allocations");
-    let poll_times = poll_times.lock().expect("cancel poll timestamps");
-    let max_poll_gap_ns = poll_times
-        .windows(2)
-        .map(|pair| pair[1].saturating_duration_since(pair[0]).as_nanos())
-        .max()
-        .unwrap_or(0);
+    let cancel_polls = poll_stats.count.load(Ordering::Relaxed);
+    let max_poll_gap_ns = poll_stats.max_gap_ns.load(Ordering::Relaxed);
     assert!(
         matches!(full.outcome, Outcome::Completed(_)),
         "{kind:?}: a sufficient meter completes: {:?}",
@@ -613,7 +627,7 @@ fn exercise(package: &CheckedPackage, case: &Case) {
         allocations.bytes_total,
         allocations.bytes_max,
         allocations.bytes_current,
-        poll_times.len(),
+        cancel_polls,
         max_poll_gap_ns,
         case.function,
     );

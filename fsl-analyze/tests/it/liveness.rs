@@ -916,7 +916,7 @@ fn the_counter_behaviour_is_positions_anchored_by_initialization_then_each_inc_a
 fn a_liveness_run_charges_each_product_state_to_retained_bytes() {
     use fsl_analyze::analyze::{analyze_items, model_item, split_records, Engines, ModelItem};
     use fsl_foundation::{RequestIndex, Setting};
-    use fsl_replay::TerminalValue;
+    use fsl_replay::{IncompleteCause, ModelCheckLimit, TerminalValue};
 
     let fixture = counter(document(false), "", "always eventually holds(c.value = 3)");
     let letters = fixture.letters(is_three);
@@ -979,29 +979,67 @@ fn a_liveness_run_charges_each_product_state_to_retained_bytes() {
         let (mut records, _) = split_records(records, &fixture.package);
         records.remove(0)
     };
+    let is_retained_denial = |value: &TerminalValue, bound| {
+        matches!(
+            value,
+            TerminalValue::Incomplete(IncompleteCause::LimitReached {
+                limit: ModelCheckLimit::AnalysisRetainedBytes,
+                value,
+                ..
+            }) if *value == bound
+        )
+    };
     for bound in [1, 1_024] {
-        let printed = format!("{:?}", run(Some(bound)));
+        let result = run(Some(bound));
         assert!(
-            printed.contains("AnalysisRetainedBytes")
-                && printed.contains(&format!("value: {bound}")),
-            "{printed}"
+            is_retained_denial(result.value(), bound),
+            "expected AnalysisRetainedBytes denial at {bound}, got {:?}",
+            result.value()
         );
     }
+    let published_default = Setting::AnalysisRetainedBytes
+        .default_bound()
+        .expect("the published retained-storage default");
+    let no_setting = run(None);
+    let explicit_default = run(Some(published_default));
+    assert!(
+        matches!(no_setting.value(), TerminalValue::Proved { .. }),
+        "the omitted setting should prove this fixture, got {:?}",
+        no_setting.value()
+    );
+    let proof = |value: &TerminalValue| match value {
+        TerminalValue::Proved {
+            basis,
+            certification,
+        } => (basis.clone(), *certification),
+        other => panic!("the published default should prove this fixture, got {other:?}"),
+    };
+    assert_eq!(proof(no_setting.value()), proof(explicit_default.value()));
     // QSL-4938 measurement: find the minimum finite retained-byte grant that
     // completes this four-state search. This reports the existing owner
     // accounting directly, rather than substituting process RSS or allocation
     // totals for the model-check storage reservation.
     let mut denied = 1_024_u64;
     let mut admitted = 1 << 30;
-    assert!(!matches!(
-        run(Some(admitted)).value(),
-        TerminalValue::Incomplete(_)
-    ));
+    let admitted_result = run(Some(admitted));
+    assert!(
+        matches!(admitted_result.value(), TerminalValue::Proved { .. }),
+        "the high finite grant should prove this fixture, got {:?}",
+        admitted_result.value()
+    );
+    let denied_result = run(Some(denied));
+    assert!(is_retained_denial(denied_result.value(), denied));
     while admitted - denied > 1 {
         let middle = denied + (admitted - denied) / 2;
-        if matches!(run(Some(middle)).value(), TerminalValue::Incomplete(_)) {
+        let result = run(Some(middle));
+        if is_retained_denial(result.value(), middle) {
             denied = middle;
         } else {
+            assert!(
+                matches!(result.value(), TerminalValue::Proved { .. }),
+                "expected proof above the exact retained boundary, got {:?}",
+                result.value()
+            );
             admitted = middle;
         }
     }
