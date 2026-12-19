@@ -6548,6 +6548,10 @@ impl TransitionSystem for ModelSystem<'_> {
 
     type InitialError = ExpansionStop;
 
+    fn same_successor_payload(&self, left: &ModelSimState, right: &ModelSimState) -> bool {
+        left.provenance() == right.provenance()
+    }
+
     fn initial_iter(&self) -> impl Iterator<Item = Result<Self::State, Self::InitialError>> + '_ {
         self.generated_initial()
     }
@@ -6720,6 +6724,10 @@ impl TransitionSystem for ModelRunView<'_, '_> {
     type Finding = ModelFinding;
 
     type InitialError = ExpansionStop;
+
+    fn same_successor_payload(&self, left: &ModelSimState, right: &ModelSimState) -> bool {
+        self.system.same_successor_payload(left, right)
+    }
 
     #[implements("FR-752-AC-12")]
     fn initial_iter(&self) -> impl Iterator<Item = Result<Self::State, Self::InitialError>> + '_ {
@@ -7887,6 +7895,10 @@ impl TransitionSystem for OneInitial<'_, '_> {
     type Finding = ModelFinding;
 
     type InitialError = std::convert::Infallible;
+
+    fn same_successor_payload(&self, left: &ModelSimState, right: &ModelSimState) -> bool {
+        self.system.same_successor_payload(left, right)
+    }
 
     fn initial_iter(&self) -> impl Iterator<Item = Result<Self::State, Self::InitialError>> + '_ {
         std::iter::once(Ok(self.start.clone()))

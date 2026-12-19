@@ -1049,15 +1049,25 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
             }];
         }
         if !state.missed {
-            for job in &state.jobs {
-                if state.now >= job.deadline && job.service < job.demand {
-                    let mut reached = state.clone();
-                    reached.missed = true;
-                    return vec![TaskProductDerivedStep {
-                        identity: self.identity(job, TaskTransitionAction::DeadlineMiss),
-                        state: reached,
-                    }];
-                }
+            // Coincident misses are ordered by (task name, occurrence), never
+            // by the order the jobs were released.
+            let first = state
+                .jobs
+                .iter()
+                .filter(|job| state.now >= job.deadline && job.service < job.demand)
+                .min_by_key(|job| {
+                    (
+                        self.plan.task_set.tasks()[job.task_index].name(),
+                        job.occurrence,
+                    )
+                });
+            if let Some(job) = first {
+                let mut reached = state.clone();
+                reached.missed = true;
+                return vec![TaskProductDerivedStep {
+                    identity: self.identity(job, TaskTransitionAction::DeadlineMiss),
+                    state: reached,
+                }];
             }
         }
         if let Some((task_index, slot)) = state.running {

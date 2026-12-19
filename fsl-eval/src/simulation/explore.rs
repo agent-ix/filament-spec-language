@@ -80,6 +80,13 @@ pub trait TransitionSystem {
     /// equal.
     fn key(&self, state: &Self::State) -> Self::Key;
 
+    /// Whether two successors with equal transition and state keys also
+    /// agree in the payload this system's execution route needs. A system
+    /// whose keys account for all of it needs no extra check.
+    fn same_successor_payload(&self, _left: &Self::State, _right: &Self::State) -> bool {
+        true
+    }
+
     /// A compact immutable payload for a retained model-check state, when the
     /// system can reconstruct it from typed packed data or canonical bytes.
     /// Opaque transition systems keep the engine's ordinary state representation.
@@ -828,6 +835,81 @@ mod packed_queue_tests {
                 findings: Vec::new(),
             })
         }
+    }
+
+    struct Repeated {
+        conflict: bool,
+    }
+
+    impl TransitionSystem for Repeated {
+        type State = u64;
+        type TransitionId = u64;
+        type Key = u64;
+        type Finding = ();
+        type InitialError = Infallible;
+
+        fn initial_iter(
+            &self,
+        ) -> impl Iterator<Item = Result<Self::State, Self::InitialError>> + '_ {
+            std::iter::once(Ok(0))
+        }
+
+        fn key(&self, state: &Self::State) -> Self::Key {
+            *state
+        }
+
+        fn same_successor_payload(&self, _: &Self::State, _: &Self::State) -> bool {
+            !self.conflict
+        }
+
+        fn successors(
+            &self,
+            state: &Self::State,
+        ) -> Result<Expansion<Self::TransitionId, Self::State, Self::Finding>, ExpansionStop>
+        {
+            Ok(Expansion {
+                successors: if *state == 0 {
+                    vec![(7, 1), (7, 1)]
+                } else {
+                    Vec::new()
+                },
+                findings: Vec::new(),
+            })
+        }
+    }
+
+    #[trace("FR-101-AC-12", "FSpec-FR-181-AC-16")]
+    #[test]
+    fn duplicate_successors_with_disagreeing_payloads_stop_as_a_broken_invariant() {
+        let run = |conflict| {
+            explore(
+                &Repeated { conflict },
+                ExplorationLimits::default(),
+                IdentityLimits::default(),
+                None,
+                || false,
+            )
+            .expect("the system is encodable")
+            .outcome
+        };
+        assert_eq!(
+            run(false),
+            Outcome::Exhaustive(Stats {
+                states: 2,
+                transitions: 1,
+                depth: 1,
+            })
+        );
+        let Outcome::Stopped { cause, .. } = run(true) else {
+            panic!("a payload disagreement stops the run");
+        };
+        assert_eq!(
+            cause,
+            filament_semantic_value::catalog::CatalogCode::new(
+                "runtime_invariant",
+                "established-invariant-broken"
+            )
+        );
     }
 
     #[trace("TC-1417", "FR-101-AC-21")]

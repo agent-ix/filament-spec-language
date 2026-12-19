@@ -962,6 +962,47 @@ fn transition_limit_n_stops_bounded_and_n_plus_one_is_exhaustive() {
     );
 }
 
+#[trace("FR-101-AC-7", "FSpec-FR-181-AC-16")]
+#[test]
+fn duplicate_successor_does_not_spend_a_transition() {
+    let limits = ExplorationLimits {
+        max_transitions: 1,
+        ..generous_limits()
+    };
+    let explore = |edges| {
+        explore_outcome(
+            &EdgeGraph::new(vec!["R"], edges),
+            NO_DOMAINS,
+            &empty_types(),
+            1000,
+            limits,
+            never_cancels,
+        )
+        .expect("bounded domains explore")
+    };
+    let stats = fsl_eval::simulation::Stats {
+        states: 2,
+        transitions: 1,
+        depth: 1,
+    };
+    assert_eq!(
+        explore(vec![("R", op("t"), "K"), ("R", op("t"), "K")]),
+        Outcome::Exhaustive(stats)
+    );
+    assert_eq!(
+        explore(vec![
+            ("R", op("u"), "K"),
+            ("R", op("t"), "K"),
+            ("R", op("t"), "K"),
+        ]),
+        Outcome::Bounded {
+            stats,
+            frontier: vec![key("R"), key("K")],
+            limit: Limit::Transitions(1),
+        }
+    );
+}
+
 /// TC-455 step 3, FR-101-AC-7: when the state cap trips on a successor
 /// while the queue is non-empty, the blocked key follows the queue.
 #[trace("TC-455", "FR-101-AC-7")]

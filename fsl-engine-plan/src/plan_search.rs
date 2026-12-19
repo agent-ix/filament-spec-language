@@ -1624,22 +1624,44 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
         if let Some(existing) = existing {
             // Frontier comparison with the admitted node.
             self.charge(PlanLimit::MaxWork)?;
-            self.nodes[parent]
-                .successors
-                .push((step.clone(), existing, cost.clone()));
-            if self.dominance
-                && self.better(&accumulated.value, &self.nodes[existing].accumulated.value)
-            {
+            let better = self.dominance
+                && self.better(&accumulated.value, &self.nodes[existing].accumulated.value);
+            // The goal depends on the node alone, so only a goal node's
+            // per-step sum value changes. Evaluate it for the new prefix
+            // before anything is written: a denial leaves the previous
+            // representative, its edge and its goal value as they were.
+            let replacement_goal = if better && self.nodes[existing].goal.is_some() {
+                let (states, steps) = self.prefix_with(parent, &step, &state);
+                let scenarios = self.nodes[existing].scenarios.clone();
+                let replacement = self
+                    .ops
+                    .step_sum_objective(
+                        self.rules,
+                        PlanPrefix {
+                            states: &states,
+                            steps: &steps,
+                            scenarios: &scenarios,
+                            probability: None,
+                        },
+                        &accumulated.value,
+                    )
+                    .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop)))?;
+                Some(self.completed_value(
+                    replacement.map_or(ObjectiveEvaluation::Undefined, ObjectiveEvaluation::Value),
+                ))
+            } else {
+                None
+            };
+            self.nodes[parent].successors.push((step.clone(), existing, cost));
+            if better {
                 // Cost dominance: the strictly better prefix becomes the
-                // representative. The goal depends on the node alone, so
-                // only a goal node's per-step sum value changes.
-                let was_goal = self.nodes[existing].goal.is_some();
+                // representative.
                 let node = &mut self.nodes[existing];
                 node.accumulated = accumulated;
                 node.parent = Some((parent, step));
                 node.prefix = prefix;
-                if was_goal {
-                    self.evaluate_goal_value(existing)?;
+                if let Some(goal) = replacement_goal {
+                    node.goal = goal;
                 }
             }
             return Ok(());

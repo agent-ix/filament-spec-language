@@ -515,6 +515,8 @@ struct Counter<'w> {
     /// An evaluation meter of `work_units` charged once per goal evaluation.
     work_units: Option<u64>,
     used: u64,
+    /// How many objective sums complete before the next one is denied.
+    objective_sums: Option<u64>,
     /// Cancelled (requested) at the goal evaluation after one held.
     trip: Option<Cancel>,
     found: bool,
@@ -539,6 +541,7 @@ impl<'w> Counter<'w> {
             policies: Vec::new(),
             work_units: None,
             used: 0,
+            objective_sums: None,
             trip: None,
             found: false,
             native: None,
@@ -689,6 +692,23 @@ impl PlanRules for Counter<'_> {
         }))
     }
 
+    fn step_sum_objective(
+        &mut self,
+        plan: &PlanView<'_>,
+        total: &Rational,
+    ) -> Result<Option<Rational>, RuleStop> {
+        if let Some(remaining) = &mut self.objective_sums {
+            if *remaining == 0 {
+                return Err(RuleStop::Accounting {
+                    counter: "work_units",
+                    value: 0,
+                });
+            }
+            *remaining -= 1;
+        }
+        Ok(self.objective_offset(plan)?.map(|offset| total.add(&offset)))
+    }
+
     fn objective(&mut self, plan: &PlanView<'_>) -> Result<Option<Rational>, RuleStop> {
         if self.cost == Cost::Undefined {
             return Ok(None);
@@ -699,6 +719,7 @@ impl PlanRules for Counter<'_> {
     fn begin_replay(&mut self) {
         // The replay runs under its own allowance.
         self.used = 0;
+        self.objective_sums = None;
     }
 }
 
@@ -1199,6 +1220,36 @@ fn the_canonical_exploration_pins_stopped_counts() {
                 && actual_setting == limit.setting()
         ));
     }
+}
+
+/// FSpec FR-801: a denied evaluation of a dominated goal node's replacement
+/// value stages nothing: the node keeps its edge, prefix and goal value.
+#[test]
+#[trace("FR-1011-AC-2", "FSpec-FR-801-AC-8")]
+fn a_denied_dominated_goal_value_leaves_the_representative_whole() {
+    let world = counter_world();
+    let system = world_system(&world);
+    let mut rules = Counter::new(&world, &system, 2);
+    rules.cost = Cost::FreeDouble;
+    rules.native = Some(native_order(&system, &["inc", "double"]).into());
+    // `inc` reaches the goal at cost 1 and its value is summed once; the
+    // cheaper `double` prefix to the same node is denied its re-evaluation.
+    rules.objective_sums = Some(1);
+    let result = run(
+        &mut rules,
+        &system,
+        (0, 5),
+        PlanSearchLimits::default(),
+        None,
+    )
+    .expect("a denied evaluation is a search result");
+    assert_eq!(result.status, PlanStatus::Incomplete);
+    assert!(matches!(
+        result.cause,
+        Some(PlanStopCause::LimitReached { ref setting, .. }) if setting == "accounting.work_units"
+    ));
+    assert_eq!(operations(&rules, &result), ["inc"]);
+    assert_eq!(result.objective, Some(integer(1)));
 }
 
 /// FSpec FR-801-AC-2 and FR-1011-AC-2: a denied evaluation-meter charge

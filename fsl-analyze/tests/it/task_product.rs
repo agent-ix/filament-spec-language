@@ -334,6 +334,80 @@ fn task_product_search_preserves_cancellation() {
     ));
 }
 
+/// FR-249-AC-9: of several jobs missing at the same instant, the miss taken
+/// is the one with the least (task name, occurrence), not the first released.
+#[trace("FR-249-AC-9")]
+#[test]
+fn coincident_deadline_misses_are_chosen_by_task_name_not_release_order() {
+    let document = document(&[], &[("go", &["phase"])]);
+    let body = format!(
+        "{DENSE}\
+         pre GoReady using v on M::Call::go {{ self.phase = 0 }}\n\
+         post GoFired using v on M::Call::go {{ self.phase = 1 }}\n\
+         taskset Once {{ task alpha sporadic 10 ms deadline 1.5 ms bcet 3 ms wcet 3 ms priority 1 lo; \
+                         task beta sporadic 10 ms deadline 1.5 ms bcet 3 ms wcet 3 ms priority 2 lo; }}\n\
+         release Once.beta on M::Call::go;\n\
+         release Once.alpha on M::Call::go;\n\
+         schedulable OnceClaim on Once under fixed_priority;\n"
+    );
+    let world = world(&document, crate::zone_search::TIMED, &body);
+    let model = world.system();
+    let timed = TimedSystem::new(&model, "M").expect("dense timed model");
+    let product = TaskProductSystem::new(timed, "OnceClaim").expect("checked task product");
+    let initial = product
+        .initial()
+        .expect("the fixture native initial domain constructs")
+        .into_iter()
+        .next()
+        .expect("initial state");
+    let activated = product
+        .source_steps(&initial)
+        .expect("task activations are concrete")
+        .into_iter()
+        .find(|step| !step.activations.is_empty())
+        .expect("go releases both tasks");
+    assert_eq!(
+        product
+            .replay_trace_states(&TaskProductTrace {
+                initial_state: 0,
+                lasso_entry: None,
+                steps: activated
+                    .transitions()
+                    .into_iter()
+                    .map(|transition| TaskProductTraceStep {
+                        delay: crate::zone_support::exact(0, 1),
+                        transition,
+                    })
+                    .collect(),
+            })
+            .expect("release group replays")
+            .last()
+            .expect("activated state")
+            .jobs()
+            .iter()
+            .map(|job| product.plan().task_set.tasks()[job.task_index].name())
+            .collect::<Vec<_>>(),
+        ["beta", "alpha"],
+        "the fixture releases beta first"
+    );
+    let dispatched = product
+        .scheduler_steps(&activated.state)
+        .into_iter()
+        .find(|step| step.identity.action == TaskTransitionAction::Dispatch)
+        .expect("a ready job dispatches");
+    let at_deadline = product
+        .delay(&dispatched.state, &crate::zone_support::exact(3, 2))
+        .expect("source admits the deadline")
+        .expect("deadline instant is admissible");
+    let miss = product
+        .scheduler_steps(&at_deadline)
+        .into_iter()
+        .next()
+        .expect("a coincident miss is due");
+    assert_eq!(miss.identity.action, TaskTransitionAction::DeadlineMiss);
+    assert_eq!(miss.identity.task, "alpha");
+}
+
 /// FR-249-AC-3/15: replay validates the captured task identity and declared
 /// priority instead of accepting a tampered miss step.
 #[trace("FR-249-AC-3", "FR-249-AC-15")]
@@ -1386,6 +1460,46 @@ fn refutation_of(
         final_delay: None,
         closure_stutters: Vec::new(),
     }
+}
+
+/// FR-249-AC-9: the search's coincident-miss choice replays through the
+/// independent task replay, which orders misses the same way.
+#[trace("FR-249-AC-9")]
+#[test]
+fn a_coincident_miss_refutation_replays_independently() {
+    let document = document(&[], &[("go", &["phase"])]);
+    let body = format!(
+        "{DENSE}\
+         pre GoReady using v on M::Call::go {{ self.phase = 0 }}\n\
+         post GoFired using v on M::Call::go {{ self.phase = 1 }}\n\
+         taskset Once {{ task alpha sporadic 10 ms deadline 1.5 ms bcet 3 ms wcet 3 ms priority 1 lo; \
+                         task beta sporadic 10 ms deadline 1.5 ms bcet 3 ms wcet 3 ms priority 2 lo; }}\n\
+         release Once.beta on M::Call::go;\n\
+         release Once.alpha on M::Call::go;\n\
+         schedulable OnceClaim on Once under fixed_priority;\n"
+    );
+    let world = world(&document, crate::zone_search::TIMED, &body);
+    let model = world.system();
+    let timed = TimedSystem::new(&model, "M").expect("dense timed model");
+    let product = TaskProductSystem::new(timed, "OnceClaim").expect("checked task product");
+    let counterexample = refutation_of(&product);
+    let (subject, claim) = replay_inputs(&world);
+    let replay_cancel = filament_exact::Cancel::new();
+    let mut replay_accounting = filament_exact::Meter::new(world.request().limits.meter)
+        .with_cancel(replay_cancel.clone());
+    let mut replay_resources = fsl_replay::TaskReplayResources {
+        accounting: &mut replay_accounting,
+        identity: world.system().identity_limits(),
+        cancel: &replay_cancel,
+    };
+    let replayed = fsl_replay::replay_task_product_trace(
+        &subject,
+        &claim,
+        fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
+        &counterexample,
+        &mut replay_resources,
+    );
+    assert!(replayed.is_ok(), "independent replay refused: {replayed:?}");
 }
 
 fn refusal_pointer(

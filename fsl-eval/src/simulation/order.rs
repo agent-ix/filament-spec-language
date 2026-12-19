@@ -6,6 +6,7 @@
 use crate::simulation::expansion::ExpansionStop;
 use crate::simulation::explore::TransitionSystem;
 use crate::simulation::key::StateKey;
+use filament_semantic_value::catalog::CatalogCode;
 use fsl_foundation::diagnostic::EncodingRefusal;
 use filament_semantic_value::identity_limits::IdentityLimits;
 use ix_trace_rs::implements;
@@ -69,7 +70,7 @@ type PendingSuccessor<T, S> = (Vec<u8>, OrderedSuccessor<T, S>);
 pub(crate) enum Expanded<T, S, F> {
     /// The state expanded.
     Successors {
-        /// Every successor, in FR-101's canonical order.
+        /// Every distinct successor, in FR-101's canonical order.
         successors: Vec<OrderedSuccessor<T, S>>,
         /// The state's findings, in the system's own order.
         findings: Vec<F>,
@@ -84,6 +85,9 @@ type ExpandResult<T, S, F> = Result<Expanded<T, S, F>, EncodingRefusal>;
 /// Expand `state` once. Its successors come back in ascending JCS byte
 /// order of their transition identity; successors with equal transition
 /// identities are ordered by ascending post-state key bytes (FR-101-AC-1).
+/// Equal transition and post-state keys denote one successor and are
+/// coalesced; equal keys whose transitions or payloads disagree stop the
+/// expansion as a broken invariant.
 ///
 /// # Errors
 ///
@@ -120,8 +124,27 @@ pub(crate) fn expand<S: TransitionSystem>(
             .cmp(b_bytes)
             .then_with(|| a_item.key.as_bytes().cmp(b_item.key.as_bytes()))
     });
+    let mut distinct: Vec<PendingSuccessor<S::TransitionId, S::State>> =
+        Vec::with_capacity(items.len());
+    for (bytes, item) in items {
+        if let Some((last_bytes, last)) = distinct.last() {
+            if *last_bytes == bytes && last.key == item.key {
+                if last.transition == item.transition
+                    && system.same_successor_payload(&last.state, &item.state)
+                {
+                    continue;
+                }
+                return Ok(Expanded::Stopped(ExpansionStop {
+                    allocation_requested: None,
+                    cause: CatalogCode::new("runtime_invariant", "established-invariant-broken"),
+                    limit: None,
+                }));
+            }
+        }
+        distinct.push((bytes, item));
+    }
     Ok(Expanded::Successors {
-        successors: items.into_iter().map(|(_, item)| item).collect(),
+        successors: distinct.into_iter().map(|(_, item)| item).collect(),
         findings: expansion.findings,
     })
 }
