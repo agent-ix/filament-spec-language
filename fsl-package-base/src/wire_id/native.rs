@@ -6,8 +6,9 @@ use super::*;
 use core::mem::size_of;
 use filament_contract_model::{
     with_checked_node_order, CheckedNodeComparisonError, CheckedTraversalBudget,
-    CheckedTraversalCharge, CheckedTraversalFootprint, NativeJoinLocusSource,
+    NativeJoinLocusSource,
 };
+use filament_exact::{Stop, StorageLease};
 use ix_trace_rs::implements;
 
 /// A native caller's unchanged stop or the original structural codec failure.
@@ -40,6 +41,17 @@ pub enum NativeWireGraphError<E> {
 
 struct Native<'a, B: ?Sized> {
     budget: &'a mut B,
+    held: StorageLease,
+}
+
+impl<'a, B: CheckedTraversalBudget + ?Sized> Native<'a, B> {
+    fn new(budget: &'a mut B) -> Result<Self, NativeWireGraphError<B::Error>> {
+        let held = budget
+            .storage()
+            .reserve(0)
+            .map_err(|stop| NativeWireGraphError::Funding(stop.into()))?;
+        Ok(Self { budget, held })
+    }
 }
 
 fn locus() -> NativeJoinLocus {
@@ -51,30 +63,20 @@ fn locus() -> NativeJoinLocus {
 
 impl<B: CheckedTraversalBudget + ?Sized> Native<'_, B> {
     #[implements("FR-226-AC-13", "FR-940-AC-67", "FR-940-AC-76")]
-    fn admit(
-        &mut self,
-        event: CheckedTraversalCharge,
-    ) -> Result<(), NativeWireGraphError<B::Error>> {
+    fn poll(&self) -> Result<(), NativeWireGraphError<B::Error>> {
         self.budget
-            .charge(event)
-            .map_err(NativeWireGraphError::Funding)
+            .bounds()
+            .poll()
+            .map_err(|stop| NativeWireGraphError::Funding(stop.into()))
     }
     #[implements("FR-940-AC-67", "FR-940-AC-76")]
-    fn storage(&mut self, units: u128, bytes: u128) -> Result<(), NativeWireGraphError<B::Error>> {
-        self.admit(CheckedTraversalCharge::Storage {
-            footprint: CheckedTraversalFootprint {
-                logical_units: units,
-                owned_bytes: bytes,
-            },
-            locus: locus(),
-        })
-    }
-    #[implements("FR-940-AC-67", "FR-940-AC-76")]
-    fn allocation(&mut self, bytes: usize) -> Result<(), NativeWireGraphError<B::Error>> {
-        self.admit(CheckedTraversalCharge::AllocationReservation {
-            bytes,
-            locus: locus(),
-        })
+    fn storage(&mut self, bytes: u128) -> Result<(), NativeWireGraphError<B::Error>> {
+        self.poll()?;
+        let total = u128::from(self.held.bytes()).saturating_add(bytes);
+        let total = u64::try_from(total).map_err(|_| NativeWireGraphError::SizeOverflow)?;
+        self.held
+            .resize(total)
+            .map_err(|stop| NativeWireGraphError::Funding(stop.into()))
     }
     #[implements("FR-940-AC-67", "FR-940-AC-76")]
     fn compare_keys(
@@ -82,103 +84,38 @@ impl<B: CheckedTraversalBudget + ?Sized> Native<'_, B> {
         left: &NodeKey,
         right: &NodeKey,
     ) -> Result<std::cmp::Ordering, NativeWireGraphError<B::Error>> {
-        left.compare_with_funding(right, &mut |request| {
-            use filament_exact::ValueFundingRequest;
-            match request {
-                ValueFundingRequest::Work { units } => self.work_units(u128::from(units)),
-                ValueFundingRequest::InitializePayload {
-                    retention,
-                    initialized_bytes,
-                } => match retention {
-                    filament_exact::ValueRetention::Temporary => self.work_units(
-                        u128::try_from(initialized_bytes)
-                            .map_err(|_| NativeWireGraphError::SizeOverflow)?,
-                    ),
-                    filament_exact::ValueRetention::Kept => {
-                        self.storage(initialized_bytes as u128, initialized_bytes as u128)
-                    }
-                },
-                ValueFundingRequest::Reserve { bytes } => self.allocation(bytes),
-                ValueFundingRequest::InitializeInteger {
-                    previous_limbs32,
-                    initialized_limbs32,
-                } => {
-                    let after = previous_limbs32
-                        .checked_add(initialized_limbs32)
-                        .ok_or(NativeWireGraphError::SizeOverflow)?;
-                    let bytes = after
-                        .div_ceil(2)
-                        .checked_sub(previous_limbs32.div_ceil(2))
-                        .and_then(|units| units.checked_mul(8))
-                        .ok_or(NativeWireGraphError::SizeOverflow)?;
-                    self.storage(bytes as u128, bytes as u128)
-                }
-            }
-        })
-        .map_err(|failure| match failure {
-            filament_exact::ValueFundingError::Policy(original) => original,
-            filament_exact::ValueFundingError::Allocation { requested } => {
-                NativeWireGraphError::Preparation(
-                    preparation::WireGraphPreparationError::IdentityCopy(
-                        filament_exact::IdentityCopyError::Allocation { requested },
-                    ),
-                )
-            }
-            filament_exact::ValueFundingError::Capacity { requested } => {
-                NativeWireGraphError::Preparation(
-                    preparation::WireGraphPreparationError::IdentityCopy(
-                        filament_exact::IdentityCopyError::Capacity { requested },
-                    ),
-                )
-            }
-        })
+        self.poll()?;
+        Ok(left.cmp(right))
     }
 }
 
 impl<B: CheckedTraversalBudget + ?Sized> KeyProvision for Native<'_, B> {
     type Error = NativeWireGraphError<B::Error>;
     #[implements("FR-940-AC-67", "FR-940-AC-76")]
-    fn retain(&mut self, units: u128) -> Result<(), Self::Error> {
-        self.storage(units, 0)
+    fn retain(&mut self, bytes: u128) -> Result<(), Self::Error> {
+        self.storage(bytes)
     }
     #[implements("FR-940-AC-67", "FR-940-AC-76")]
     fn work(&mut self) -> Result<(), Self::Error> {
-        self.admit(CheckedTraversalCharge::Work {
-            units: 1,
-            locus: locus(),
-        })
+        self.poll()
     }
     #[implements("FR-940-AC-67", "FR-940-AC-76")]
-    fn work_units(&mut self, units: u128) -> Result<(), Self::Error> {
-        self.admit(CheckedTraversalCharge::Work {
-            units,
-            locus: locus(),
-        })
+    fn work_units(&mut self, _units: u128) -> Result<(), Self::Error> {
+        self.poll()
     }
     #[implements("FR-940-AC-67", "FR-940-AC-76")]
     fn room<T>(&mut self, values: &mut Vec<T>) -> Result<(), Self::Error> {
-        self.work()?;
-        self.storage(1, size_of::<T>() as u128)?;
+        self.poll()?;
         if values.len() == values.capacity() {
-            let requested = values
-                .len()
-                .checked_add(1)
-                .and_then(|n| n.checked_mul(size_of::<T>()))
-                .ok_or(Self::Error::SizeOverflow)?;
-            self.allocation(requested)?;
+            self.storage(size_of::<T>() as u128)?;
             values.try_reserve_exact(1)?;
         }
         Ok(())
     }
     #[implements("FR-940-AC-67", "FR-940-AC-76")]
     fn text(&mut self, text: &str) -> Result<String, Self::Error> {
-        self.work()?;
-        self.admit(CheckedTraversalCharge::Work {
-            units: text.len() as u128,
-            locus: locus(),
-        })?;
-        self.storage(1 + text.len() as u128, text.len() as u128)?;
-        self.allocation(text.len())?;
+        self.poll()?;
+        self.storage(text.len() as u128)?;
         let mut result = String::new();
         result.try_reserve_exact(text.len())?;
         result.push_str(text);
@@ -186,9 +123,8 @@ impl<B: CheckedTraversalBudget + ?Sized> KeyProvision for Native<'_, B> {
     }
     #[implements("FR-940-AC-67", "FR-940-AC-76")]
     fn cache_room(&mut self, cache: &mut StructuralKeys) -> Result<(), Self::Error> {
-        self.work()?;
-        self.retain(1)?;
-        self.allocation(size_of::<(usize, (Arc<CheckedNodeId>, NodeKey))>())?;
+        self.poll()?;
+        self.storage(size_of::<(usize, (Arc<CheckedNodeId>, NodeKey))>() as u128)?;
         cache.by_operand.try_reserve(1)?;
         Ok(())
     }
@@ -199,37 +135,28 @@ impl<B: CheckedTraversalBudget + ?Sized> KeyProvision for Native<'_, B> {
         path: Vec<PathSegment>,
         ordinal: u64,
     ) -> Result<NodeKey, Self::Error> {
-        self.work()?;
-        for segment in &path {
-            self.work()?;
-            if let PathSegment::Text(text) = segment {
-                self.admit(CheckedTraversalCharge::Work {
-                    units: text.len() as u128,
-                    locus: locus(),
-                })?;
-            }
-        }
-        let owned = path
-            .len()
-            .checked_mul(size_of::<PathSegment>())
-            .ok_or(Self::Error::SizeOverflow)?;
-        self.storage(1 + path.len() as u128, owned as u128)?;
-        NodeKey::try_new_with(package, path, ordinal, &mut |bytes| self.allocation(bytes)).map_err(
-            |error| match error {
-                filament_exact::NodeKeyConstructionError::Policy(original) => original,
-                filament_exact::NodeKeyConstructionError::Construction(original) => {
-                    Self::Error::Wire(WireIdError::Key(original))
-                }
-            },
+        self.poll()?;
+        NodeKey::construct(
+            package,
+            path,
+            ordinal,
+            self.budget.bounds(),
+            self.budget.storage(),
         )
+        .map_err(|stop| match stop {
+            Stop::Semantic(filament_exact::SemanticStop::NodeKey(error)) => {
+                Self::Error::Wire(WireIdError::Key(error))
+            }
+            stop => Self::Error::Funding(stop.into()),
+        })
     }
 }
 
 impl<B: CheckedTraversalBudget + ?Sized> KeyWork for Native<'_, B> {
     #[implements("FR-940-AC-67", "FR-940-AC-76")]
     fn shared_text(&mut self, value: &Arc<str>) -> Result<Arc<str>, Self::Error> {
-        self.work()?;
-        self.storage(1, size_of::<Arc<str>>() as u128)?;
+        self.poll()?;
+        self.storage(size_of::<Arc<str>>() as u128)?;
         Ok(Arc::clone(value))
     }
 }
@@ -237,13 +164,13 @@ impl<B: CheckedTraversalBudget + ?Sized> KeyWork for Native<'_, B> {
 impl<B: CheckedTraversalBudget + ?Sized> GraphProvision for Native<'_, B> {
     #[implements("FR-940-AC-67", "FR-940-AC-76")]
     fn id_reference(&mut self, id: &Arc<CheckedNodeId>) -> Result<Arc<CheckedNodeId>, Self::Error> {
-        self.work()?;
-        self.storage(1, size_of::<Arc<CheckedNodeId>>() as u128)?;
+        self.poll()?;
+        self.storage(size_of::<Arc<CheckedNodeId>>() as u128)?;
         Ok(Arc::clone(id))
     }
     #[implements("FR-940-AC-67", "FR-940-AC-76")]
     fn root(&mut self) -> Result<(), Self::Error> {
-        self.retain(1)
+        self.storage(size_of::<NodeKey>() as u128)
     }
     #[implements("FR-940-AC-67", "FR-940-AC-76")]
     fn position(&mut self, at: usize) -> Result<u64, Self::Error> {
@@ -251,8 +178,8 @@ impl<B: CheckedTraversalBudget + ?Sized> GraphProvision for Native<'_, B> {
     }
     #[implements("FR-940-AC-67", "FR-940-AC-76")]
     fn reference(&mut self, key: &NodeKey) -> Result<NodeKey, Self::Error> {
-        self.work()?;
-        self.storage(1, size_of::<NodeKey>() as u128)?;
+        self.poll()?;
+        self.storage(size_of::<NodeKey>() as u128)?;
         Ok(key.clone())
     }
     #[implements("FR-940-AC-67", "FR-940-AC-76")]
@@ -263,37 +190,30 @@ impl<B: CheckedTraversalBudget + ?Sized> GraphProvision for Native<'_, B> {
         key: &NodeKey,
         at: u64,
     ) -> Result<(), Self::Error> {
-        self.work()?;
+        self.poll()?;
         let mut low = 0;
         let mut high = ordered_index.len();
         while low < high {
-            self.work()?;
+            self.poll()?;
             let middle = low + (high - low) / 2;
             match self.compare_keys(&ordered_index[middle].0, key)? {
                 std::cmp::Ordering::Less => low = middle + 1,
                 std::cmp::Ordering::Greater => high = middle,
                 std::cmp::Ordering::Equal => {
                     // The original inverse map keeps the last graph position.
-                    self.work()?;
                     ordered_index[middle].1 = at;
                     return Ok(());
                 }
             }
         }
         let copy = self.reference(key)?;
-        // Prepay the actual existing entries moved by growth and insertion;
-        // capacity is not retained length, and moved slots are not retained twice.
-        if ordered_index.len() == ordered_index.capacity() {
-            self.work_units(ordered_index.len() as u128)?;
-        }
         self.room(ordered_index)?;
-        self.work_units((ordered_index.len() - low) as u128)?;
         ordered_index.insert(low, (copy, at));
         Ok(())
     }
 }
 
-/// Admit canonical key comparisons with the original native stack-copy events.
+/// Admit canonical key comparisons for every possible entry of a map.
 ///
 /// # Errors
 /// Preserves the caller's first stop or the canonical recipe's original failure.
@@ -303,58 +223,14 @@ pub fn admit_node_key_comparisons_native<B: CheckedTraversalBudget + ?Sized>(
     entries: usize,
     budget: &mut B,
 ) -> Result<(), NativeWireGraphError<B::Error>> {
-    let mut owner = Native { budget };
-    let mut comparison = NativeComparison {
-        owner: &mut owner,
-        failure: None,
-    };
-    let admitted = preparation::admit_node_key_comparisons_with(key, entries, &mut comparison);
-    if let Some(original) = comparison.failure.take() {
-        return Err(original);
-    }
-    admitted?;
-    Ok(())
-}
-
-struct NativeComparison<'a, 'b, B: CheckedTraversalBudget + ?Sized> {
-    owner: &'a mut Native<'b, B>,
-    failure: Option<NativeWireGraphError<B::Error>>,
-}
-
-impl<B: CheckedTraversalBudget + ?Sized> filament_exact::Reservation
-    for NativeComparison<'_, '_, B>
-{
-    #[implements("FR-940-AC-67", "FR-940-AC-76")]
-    fn reserve(&mut self, bytes: usize) -> Result<(), filament_exact::ReservationDenied> {
-        // This canonical comparison recipe requests each initialized stack
-        // span explicitly before its Vec growth; bytes are owned LENGTH here.
-        let admitted = self
-            .owner
-            .storage(bytes as u128, bytes as u128)
-            .and_then(|()| self.owner.allocation(bytes));
-        admitted.map_err(|original| {
-            if self.failure.is_none() {
-                self.failure = Some(original);
+    preparation::admit_node_key_comparisons_with(key, entries, budget).map_err(
+        |error| match error {
+            preparation::WireGraphPreparationError::Stopped(stop) => {
+                NativeWireGraphError::Funding(stop.into())
             }
-            filament_exact::ReservationDenied
-        })
-    }
-}
-
-impl<B: CheckedTraversalBudget + ?Sized> filament_exact::IntegerDecimalBudget
-    for NativeComparison<'_, '_, B>
-{
-    #[implements("FR-940-AC-67", "FR-940-AC-76")]
-    fn work(&mut self, units: u64) -> Result<(), filament_exact::ReservationDenied> {
-        self.owner
-            .work_units(u128::from(units))
-            .map_err(|original| {
-                if self.failure.is_none() {
-                    self.failure = Some(original);
-                }
-                filament_exact::ReservationDenied
-            })
-    }
+            other => NativeWireGraphError::Preparation(other),
+        },
+    )
 }
 
 impl<B: CheckedTraversalBudget + ?Sized> RowProvision for Native<'_, B> {
@@ -420,7 +296,7 @@ impl WireGraph {
         rows: &[Vec<CheckedOperandEntry>],
         budget: &mut B,
     ) -> Result<Self, NativeWireGraphError<B::Error>> {
-        preparation::with_rows(ids, rows, &mut Native { budget })
+        preparation::with_rows(ids, rows, &mut Native::new(budget)?)
     }
 
     /// Resolve a structural key with the same original native context.
@@ -433,21 +309,21 @@ impl WireGraph {
         id: &CheckedNodeId,
         budget: &mut B,
     ) -> Result<NodeKey, NativeWireGraphError<B::Error>> {
-        self.key_with_provision(id, &mut Native { budget })
+        self.key_with_provision(id, &mut Native::new(budget)?)
     }
 }
 
-/// Compare borrowed canonical keys through Exact's original funded structural order.
+/// Compare borrowed canonical keys through Exact's structural order.
 ///
 /// # Errors
-/// Preserves the caller's first stop and Exact's original allocation or capacity failure.
+/// Preserves the caller's first stop.
 #[implements("FR-940-AC-67")]
 pub fn compare_node_keys_native<B: CheckedTraversalBudget + ?Sized>(
     left: &NodeKey,
     right: &NodeKey,
     budget: &mut B,
 ) -> Result<std::cmp::Ordering, NativeWireGraphError<B::Error>> {
-    Native { budget }.compare_keys(left, right)
+    Native::new(budget)?.compare_keys(left, right)
 }
 
 /// Compare exactly the original borrowed IDs under their native caller.
@@ -460,7 +336,7 @@ pub fn compare_node_ids_native<B: CheckedTraversalBudget + ?Sized>(
     right: &CheckedNodeId,
     budget: &mut B,
 ) -> Result<std::cmp::Ordering, NativeWireGraphError<B::Error>> {
-    Native { budget }.compare_ids(left, right)
+    Native::new(budget)?.compare_ids(left, right)
 }
 
 #[cfg(test)]

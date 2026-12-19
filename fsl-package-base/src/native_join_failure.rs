@@ -164,6 +164,20 @@ impl NativeJoinFailure {
         }
     }
 
+    /// The stop the caller's owners raised, retained by the original cause.
+    pub(crate) fn stop(&self) -> Option<&filament_exact::Stop> {
+        match self {
+            Self::Limit(error) => error.native.stop(),
+            Self::Projection(error) => error.stop.as_ref(),
+            Self::Equality(error) => error.stop.as_ref(),
+            Self::Rows(error) | Self::RowsLimit { row: error, .. } => error.stop(),
+            Self::SourceEnum(crate::SourceEnumCatalogError::Native(error)) => error.stop(),
+            Self::SourceEnum(_)
+            | Self::UnitDefinitions { .. }
+            | Self::PopulationCatalog { .. } => None,
+        }
+    }
+
     /// The stage setting for an actual resource denial, otherwise `None`.
     pub fn setting(&self) -> Option<Setting> {
         match self {
@@ -171,28 +185,19 @@ impl NativeJoinFailure {
                 Some(*setting)
             }
             Self::Limit(error) => error.native.setting(),
-            Self::Projection(error) => fsl_semantics::model::intake::native_budget_setting(error),
+            Self::Projection(error) => fsl_semantics::model::intake::native_budget_setting(error)
+                .or_else(|| error.stop.as_ref().and_then(stop_setting)),
             Self::Rows(error)
             | Self::RowsLimit { row: error, .. }
             | Self::SourceEnum(crate::SourceEnumCatalogError::Native(error)) => {
-                error.denied().map(|charge| match charge.kind {
-                    filament_contract_model::NativeJoinChargeKind::Work => {
-                        fsl_foundation::Setting::I2WorkUnits
-                    }
-                    filament_contract_model::NativeJoinChargeKind::Storage => {
-                        fsl_foundation::Setting::I2NativeJoinStorage
-                    }
-                })
+                error.stop().and_then(stop_setting)
             }
             Self::SourceEnum(_) => None,
             Self::Equality(error) => match error.code {
                 filament_contract_model::AdmittedEqualityReadErrorCode::WorkLimit => {
                     Some(fsl_foundation::Setting::I2WorkUnits)
                 }
-                filament_contract_model::AdmittedEqualityReadErrorCode::StorageLimit => {
-                    Some(fsl_foundation::Setting::I2NativeJoinStorage)
-                }
-                _ => None,
+                _ => error.stop.as_ref().and_then(stop_setting),
             },
         }
     }
@@ -210,5 +215,25 @@ impl From<crate::SourceEnumCatalogError> for NativeJoinFailure {
             crate::SourceEnumCatalogError::Native(error) => Self::Rows(error),
             other => Self::SourceEnum(other),
         }
+    }
+}
+
+/// The FR-255 setting a live-storage refusal names; other stops name none.
+pub(crate) fn stop_setting(stop: &filament_exact::Stop) -> Option<Setting> {
+    match stop {
+        filament_exact::Stop::Physical(filament_exact::PhysicalStop::WorkspaceLimit {
+            ..
+        }) => Some(Setting::I2NativeJoinStorage),
+        _ => None,
+    }
+}
+
+/// The amount a refused request needed, saturating when it is unrepresentable.
+pub(crate) fn needed_amount(needed: filament_exact::Needed) -> u128 {
+    match needed {
+        filament_exact::Needed::Exact(amount) | filament_exact::Needed::AtLeast(amount) => {
+            u128::from(amount)
+        }
+        filament_exact::Needed::Unrepresentable => u128::MAX,
     }
 }

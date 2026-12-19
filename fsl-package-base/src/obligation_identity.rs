@@ -52,6 +52,8 @@ pub(crate) enum ObligationIdentityCodecErrorCode {
     NestingLimit,
     /// A node key failed its owning constructor's shape validation.
     InvalidNode,
+    /// The caller's bounds, cancellation or storage owner stopped the decode.
+    Stopped,
 }
 
 /// A typed error from the obligation identity wire codec.
@@ -115,10 +117,32 @@ struct ObligationParts {
 }
 
 /// The members of a `process-provider` identity beyond node and ordinal.
-#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
 struct ProcessProviderParts {
     role: Role,
-    declared_domains: Vec<ProofBound>,
+    declared_domains: std::sync::Arc<[ProofBound]>,
+}
+
+impl Ord for ProcessProviderParts {
+    fn cmp(&self, other: &Self) -> core::cmp::Ordering {
+        self.role.cmp(&other.role).then_with(|| {
+            self.declared_domains
+                .iter()
+                .map(|bound| (bound.domain(), bound.bound()))
+                .cmp(
+                    other
+                        .declared_domains
+                        .iter()
+                        .map(|bound| (bound.domain(), bound.bound())),
+                )
+        })
+    }
+}
+
+impl PartialOrd for ProcessProviderParts {
+    fn partial_cmp(&self, other: &Self) -> Option<core::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
 }
 
 impl ObligationIdentity {
@@ -165,12 +189,12 @@ impl ObligationIdentity {
     pub fn process_provider(
         node: NodeKey,
         origin: &Origin,
-        domains: &[ProofBound],
+        domains: Vec<ProofBound>,
     ) -> Result<Self, ObligationIdentityError> {
         let ordinal = origin.ordinal();
         let ordinal = u32::try_from(ordinal)
             .map_err(|_| ObligationIdentityError::ClaimOrdinalOutOfRange { ordinal })?;
-        let mut declared_domains = domains.to_vec();
+        let mut declared_domains = domains;
         declared_domains.sort_by(|left, right| left.domain().cmp(right.domain()));
         if declared_domains
             .windows(2)
@@ -184,7 +208,7 @@ impl ObligationIdentity {
             ordinal,
             process_provider: Some(ProcessProviderParts {
                 role: origin.role().clone(),
-                declared_domains,
+                declared_domains: declared_domains.into(),
             }),
         })))
     }
@@ -195,7 +219,7 @@ impl ObligationIdentity {
         self.0
             .process_provider
             .as_ref()
-            .map(|parts| parts.declared_domains.as_slice())
+            .map(|parts| &*parts.declared_domains)
     }
 
     /// The occurrence role of a `process-provider` identity; `None` for
@@ -222,7 +246,7 @@ impl ObligationIdentity {
 
 impl fmt::Display for ObligationIdentity {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.0.node)?;
+        write!(f, "{:?}", self.0.node)?;
         if let Some(model) = &self.0.model {
             write!(f, "@{}", model.as_str())?;
         }
@@ -263,6 +287,8 @@ struct ObligationIdentityWire {
 fn node_from_wire(
     wire: NodeIdentityWire,
     depth: usize,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<NodeKey, ObligationIdentityCodecError> {
     if depth > MAX_OBLIGATION_NODE_DEPTH {
         return Err(ObligationIdentityCodecError {
@@ -276,20 +302,44 @@ fn node_from_wire(
         .into_iter()
         .map(|segment| match segment {
             NodeSegmentWire::Text(text) => Ok(PathSegment::Text(text)),
-            NodeSegmentWire::Node(node) => node_from_wire(node, depth + 1).map(PathSegment::Node),
+            NodeSegmentWire::Node(node) => {
+                node_from_wire(node, depth + 1, bounds, storage).map(PathSegment::Node)
+            }
         })
         .collect::<Result<Vec<_>, _>>()?;
-    NodeKey::new(wire.package, path, wire.ordinal).map_err(|error| ObligationIdentityCodecError {
-        code: ObligationIdentityCodecErrorCode::InvalidNode,
-        detail: error.to_string(),
-        source: Some(error),
+    NodeKey::construct(wire.package, path, wire.ordinal, bounds, storage).map_err(|stop| {
+        match stop {
+            filament_exact::Stop::Semantic(filament_exact::SemanticStop::NodeKey(error)) => {
+                ObligationIdentityCodecError {
+                    code: ObligationIdentityCodecErrorCode::InvalidNode,
+                    detail: error.to_string(),
+                    source: Some(error),
+                }
+            }
+            stop => ObligationIdentityCodecError {
+                code: ObligationIdentityCodecErrorCode::Stopped,
+                detail: alloc::format!("{stop:?}"),
+                source: None,
+            },
+        }
     })
 }
 
-impl<'de> Deserialize<'de> for ObligationIdentity {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+impl ObligationIdentity {
+    /// Decode the state-frame wire form under the caller's bounds and live
+    /// storage owner.
+    ///
+    /// # Errors
+    ///
+    /// The deserializer's refusal, a malformed or too deeply nested node, or
+    /// the caller's stop.
+    pub fn deserialize_bounded<'de, D: Deserializer<'de>>(
+        deserializer: D,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, D::Error> {
         let wire = ObligationIdentityWire::deserialize(deserializer)?;
-        let node = node_from_wire(wire.node, 1).map_err(D::Error::custom)?;
+        let node = node_from_wire(wire.node, 1, bounds, storage).map_err(D::Error::custom)?;
         Ok(Self::new(
             node,
             wire.model.map(|model| ModelIdentity::new(model.identity)),
@@ -320,14 +370,16 @@ struct NodeSegmentView<'a> {
 
 impl Serialize for NodeSegmentsView<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let path = self.key.path();
-        let mut sequence = serializer.serialize_seq(Some(path.len()))?;
-        for segment in &path {
+        let path = filament_exact::RankedNode::segments(self.key);
+        let mut sequence = serializer.serialize_seq(Some(
+            filament_exact::RankedNode::segments(self.key).count(),
+        ))?;
+        for segment in path {
             match segment {
-                PathSegment::Text(text) => {
+                filament_exact::RankedSegment::Leaf { text, .. } => {
                     sequence.serialize_element(&TextSegmentView { text })?;
                 }
-                PathSegment::Node(key) => sequence.serialize_element(&NodeSegmentView {
+                filament_exact::RankedSegment::Child(key) => sequence.serialize_element(&NodeSegmentView {
                     node: NodeIdentityView {
                         key,
                         depth: self.depth + 1,

@@ -447,8 +447,10 @@ impl CheckedPackage {
     pub fn bind_abstraction(
         &mut self,
         bindings: &[AuthoredBinding],
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<(), Vec<AbstractionRefusal>> {
-        self.bind_abstraction_at(bindings, Vec::new())
+        self.bind_abstraction_at(bindings, Vec::new(), bounds, storage)
     }
 
     /// As [`Self::bind_abstraction`], for a relation read from the
@@ -470,8 +472,10 @@ impl CheckedPackage {
         &mut self,
         bindings: &[AuthoredBinding],
         sites: Vec<filament_semantic_value::location::ExpressionLocation>,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<(), Vec<AbstractionRefusal>> {
-        SourceCheckedGraph::bind_abstraction(&mut self.graph, bindings, sites)?;
+        SourceCheckedGraph::bind_abstraction(&mut self.graph, bindings, sites, bounds, storage)?;
         #[cfg(feature = "std")]
         {
             self.writer_state = RwLock::default();
@@ -769,10 +773,10 @@ impl fsl_semantics::model::footprint::FootprintGraph for CheckedPackage {
     fn footprint_dispatch_functions_with_budget(
         &self,
         application: filament_checked::CheckedNode<'_>,
-        budget: &mut dyn fsl_semantics::model::footprint::FootprintBudget,
+        admission: &fsl_semantics::model::footprint::FootprintAdmission<'_>,
     ) -> Result<Option<Vec<usize>>, fsl_semantics::model::footprint::FootprintDerivationError> {
         self.graph
-            .footprint_dispatch_functions_with_budget(application, budget)
+            .footprint_dispatch_functions_with_budget(application, admission)
     }
 }
 
