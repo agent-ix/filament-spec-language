@@ -185,7 +185,16 @@ pub(super) fn check(
     }
 
     let (bound_attempts, contract_refusals) =
-        bind_attempts(protocol, attempts, state_clauses, scope.types());
+        bind_attempts(protocol, attempts, state_clauses, scope.types(), exact).map_err(|stop| {
+            vec![crate::check::stage_exec::stop_refusal(
+                &filament_semantic_value::location::ExpressionLocation::root(
+                    Origin::TypeDeclaration {
+                        name: protocol.name.name.clone(),
+                    },
+                ),
+                &stop,
+            )]
+        })?;
     refusals.extend(contract_refusals);
 
     let (awaits, await_spans) = match awaits::check(protocol, selections) {

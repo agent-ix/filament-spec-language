@@ -400,13 +400,25 @@ fn type_operation_clauses(
                         &probabilistic::PreconditionSite::Requires(clause.clause.position),
                     ));
                 }
+                let exact = crate::check::exact_ops::Exact::new(
+                    budget.contract_exec.bounds(),
+                    budget.contract_exec.storage(),
+                );
                 match operation_clause::checked_operation_clause(
                     clause,
                     checked,
                     &mut operation_clause_facts,
+                    exact,
                 ) {
                     Ok(clause) => operation_clauses.push(clause),
-                    Err(refusal) => refusals.push(refusal),
+                    Err(refusal) => {
+                        let stopped =
+                            matches!(refusal.cause.as_ref(), CheckCause::ResourceExhausted(_));
+                        refusals.push(refusal);
+                        if stopped || run.cancel.tripped().is_some() {
+                            return Err(Halt);
+                        }
+                    }
                 }
             }
             Err(refusal) => {

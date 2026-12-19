@@ -27,7 +27,8 @@ pub(super) fn bind_attempts(
     attempts: &[AttemptDeclaration],
     state_clauses: &[StateClauseDeclaration],
     types: &TypeEnvironment,
-) -> (Vec<BoundAttempt>, Vec<(Span, SemanticCheckRefusal)>) {
+    exact: crate::check::exact_ops::Exact<'_>,
+) -> Result<(Vec<BoundAttempt>, Vec<(Span, SemanticCheckRefusal)>), filament_exact::Stop> {
     let mut by_name: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
     for (index, clause) in state_clauses.iter().enumerate() {
         by_name.entry(clause.name.as_str()).or_default().push(index);
@@ -113,11 +114,13 @@ pub(super) fn bind_attempts(
         }
         bound.push(BoundAttempt {
             declaration: attempt_decl.declaration,
-            operation: attempt_decl.operation.clone(),
+            operation: attempt_decl
+                .operation
+                .checked_copy(exact.bounds(), exact.storage())?,
             receiver: attempt_decl.receiver.clone(),
             frame_population: attempt_decl.frame_population.clone(),
             contracts,
         });
     }
-    (bound, refusals)
+    Ok((bound, refusals))
 }

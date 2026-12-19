@@ -1409,14 +1409,20 @@ fn lower_anchors(
                 location,
                 reference: location,
             };
-            match lowering.abstraction_operation_anchor(&anchor, location) {
-                Ok(binding) => Some((
-                    filament_checked::construct::clause_operation(
-                        declaring.clone(),
-                        operation.clone(),
-                    ),
-                    binding,
-                )),
+            let copied = lowering.abstraction_operation_anchor(&anchor, location).and_then(
+                |binding| {
+                    let exact = lowering.exact();
+                    let operation = operation
+                        .checked_copy(exact.bounds(), exact.storage())
+                        .map_err(|stop| crate::check::stage_exec::stop_refusal(location, &stop))?;
+                    Ok((
+                        filament_checked::construct::clause_operation(declaring.clone(), operation),
+                        binding,
+                    ))
+                },
+            );
+            match copied {
+                Ok(frame) => Some(frame),
                 Err(refusal) => {
                     refusals.push(refusal);
                     None

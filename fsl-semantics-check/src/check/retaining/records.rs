@@ -1290,6 +1290,16 @@ fn bind_attempts(
         ..
     } = *reading;
     let scope = environment.scope.scope();
+    let copy_operation = |operation: &filament_checked::model::operation::ClauseOperation| {
+        operation
+            .checked_copy(reading.exact.bounds(), reading.exact.storage())
+            .map_err(|stop| {
+                vec![crate::check::stage_exec::stop_refusal(
+                    &root(Origin::Expression),
+                    &stop,
+                )]
+            })
+    };
     // FR-114 "Requirements": one `operation-contract` record
     // per attempt's frame, keyed by the frame node's own occurrence,
     // computed by the same `state_clause::frame_record` a `pre`/`post`
@@ -1369,7 +1379,7 @@ fn bind_attempts(
                 recommendations.push(filament_checked::construct::checked_recommendation(
                     bound.declaration,
                     form.role.name.clone(),
-                    bound.operation.clone(),
+                    copy_operation(&bound.operation)?,
                     bound.receiver.clone(),
                     anchor,
                     contracts,
@@ -1378,7 +1388,7 @@ fn bind_attempts(
             }
             attempts.push(filament_checked::construct::checked_attempt(
                 bound.declaration,
-                bound.operation.clone(),
+                copy_operation(&bound.operation)?,
                 bound.receiver.clone(),
                 anchor,
                 frame,
