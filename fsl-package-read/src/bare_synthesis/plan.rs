@@ -8,7 +8,7 @@ use filament_contract_model::{
     BoundedDomainForm, CheckedLiteralValue, CheckedNodeId, CheckedNodeKind, ClaimForm, ModelForm,
     SelectedExactIdentity,
 };
-use filament_exact::{IntegerInterval, ValueType};
+use filament_exact::ValueType;
 use filament_semantic_value::declaration::CompositeShape;
 use filament_semantic_value::location::ExpressionOwner;
 use std::cell::RefCell;
@@ -89,7 +89,7 @@ impl BarePackage<'_> {
         let input = RefCell::new(input);
         let lookup = LookupPreparation::new(&input);
         let caller = NativeExpressionCaller::new(&input, &lookup);
-        let admission = SlotAdmission(Some(&caller));
+        let admission = SlotAdmission::Provision(&caller);
         let projected = (|| {
             let selected = caller.key(graph, declaration)?;
             let bad = || malformed(&admission, &selected);
@@ -226,7 +226,7 @@ impl BarePackage<'_> {
         let input = RefCell::new(input);
         let lookup = LookupPreparation::new(&input);
         let caller = NativeExpressionCaller::new(&input, &lookup);
-        let admission = SlotAdmission(Some(&caller));
+        let admission = SlotAdmission::Provision(&caller);
         let projected = self.project_state_clause_using(
             clause,
             name,
@@ -304,7 +304,7 @@ impl BarePackage<'_> {
         )
         .map_err(PlanSynthesisReadFailure::Input)?;
         let caller = NativeExpressionCaller::new(&input, &lookup);
-        let admission = SlotAdmission(Some(&caller));
+        let admission = SlotAdmission::Provision(&caller);
         let result = (|| {
             let selected = caller.key(graph, declaration)?;
             let malformed = || malformed(&admission, &selected);
@@ -371,8 +371,14 @@ impl BarePackage<'_> {
                     _ => Err(malformed()),
                 }
             };
-            let domain =
-                IntegerInterval::new(bound("min")?, bound("max")?).map_err(|_| malformed())?;
+            let domain = crate::exact::interval(
+                bound("min")?,
+                bound("max")?,
+                caller.bounds(),
+                caller.storage_budget(),
+            )
+            .map_err(|stop| caller.stop(stop))?
+            .ok_or_else(malformed)?;
             let candidate = caller.key(graph, candidate_id)?;
             let satisfies_key = caller.key(graph, satisfies_id)?;
             let project =
@@ -400,7 +406,8 @@ impl BarePackage<'_> {
             };
             let record = world
                 .types()
-                .composite(caller.copy_key(record)?)
+                .composite(record, caller.bounds(), caller.storage_budget())
+                .map_err(|stop| caller.stop(stop))?
                 .ok_or_else(malformed)?;
             if !matches!(record.shape(), CompositeShape::Record(_)) {
                 return Err(malformed());

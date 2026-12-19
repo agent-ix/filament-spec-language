@@ -228,7 +228,9 @@ impl BarePackage<'_> {
         preparation: &mut InputPreparation<'_>,
     ) -> Result<(DeclarationKey, EffectiveId, bool), ImportedClauseFailure> {
         preparation.work(1)?;
-        let (context, name) = self.operation_anchor_ref(anchor).ok_or_else(malformed)?;
+        let (context, name) = self
+            .operation_anchor_ref(anchor, preparation.bounds(), preparation.storage_owner())?
+            .ok_or_else(malformed)?;
         preparation.work(name.len() as u128)?;
         let (package, original) = self
             .model_context_owner(context, preparation)?

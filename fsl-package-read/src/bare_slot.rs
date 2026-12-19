@@ -45,15 +45,25 @@ pub(crate) use preparation::{SlotAdmission, SlotFailure};
 /// Whether a type contains a population under a value wrapper. FR-650 gives
 /// the top-level population form a native value, but no form to a population
 /// nested in an option, collection, record, tuple, or union payload.
-fn contains_nested_population(value_type: &ValueType, types: &TypeEnvironment) -> bool {
-    contains_nested_population_using(value_type, types, None)
-        .expect("ordinary type inspection has no preparation owner")
+fn contains_nested_population(
+    value_type: &ValueType,
+    types: &TypeEnvironment,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<bool, filament_exact::Stop> {
+    match contains_nested_population_using(value_type, types, None, bounds, storage) {
+        Ok(nested) => Ok(nested),
+        Err(TypeError::Stopped(stop)) => Err(stop),
+        Err(_) => unreachable!("ordinary type inspection refuses only by a stop"),
+    }
 }
 
 pub(crate) fn contains_nested_population_using<'a>(
     value_type: &'a ValueType,
     types: &'a TypeEnvironment,
     native: Option<&dyn crate::reader_protocol_projection::native_index::NativeLookup>,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<bool, TypeError> {
     fn push<'a>(
         pending: &mut Vec<(&'a ValueType, bool)>,
@@ -113,15 +123,7 @@ pub(crate) fn contains_nested_population_using<'a>(
                     }
                 }
                 visited.push(key);
-                let key = match native {
-                    Some(native) => native.copy_node(key)?,
-                    None => key.clone(),
-                };
-                let Some(declaration) = types.composite_with_work(key, &mut || match native {
-                    Some(native) => native.work(1),
-                    None => Ok(()),
-                })?
-                else {
+                let Some(declaration) = types.composite(key, bounds, storage)? else {
                     continue;
                 };
                 match declaration.shape() {
@@ -131,7 +133,7 @@ pub(crate) fn contains_nested_population_using<'a>(
                         }
                     }
                     CompositeShape::Tuple(slots) => {
-                        for slot in slots {
+                        for slot in slots.iter() {
                             push(&mut pending, (slot, true), native)?;
                         }
                     }
@@ -274,7 +276,7 @@ impl From<SlotSelectionFailure> for BareSelectionFailure {
 }
 
 /// One binder a slot reads.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct BareSource {
     index: usize,
     name: String,
@@ -307,7 +309,7 @@ impl BareSource {
 }
 
 /// A protocol slot selected from the package's nodes.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct BareSlot {
     root: NodeKey,
     origin: Option<String>,
@@ -334,7 +336,7 @@ impl ProtocolProofKind {
 }
 
 /// A checker-owned proof expression selected from an admitted repeat.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct BareProtocolProof {
     expression: BareSlot,
     value_type: ValueType,
@@ -388,6 +390,18 @@ fn fault(invariant: &'static str) -> SlotSelectionFailure {
     SlotSelectionFailure::Fault(InternalFault::new("FR-390", invariant))
 }
 
+/// A source-model fault is the fault `invariant`; the caller's stop stays a stop.
+fn source_model(
+    invariant: &'static str,
+) -> impl FnOnce(crate::source_model_read::SourceModelFault) -> BareSelectionFailure {
+    move |failure| match failure {
+        crate::source_model_read::SourceModelFault::Stopped(stop) => {
+            BareSelectionFailure::stopped(invariant)(stop)
+        }
+        _ => fault(invariant).into(),
+    }
+}
+
 /// How the slot is named in the site-name registry (FR-383).
 enum Site {
     /// The whole name is known from the node.
@@ -425,31 +439,6 @@ fn names(node: &Node) -> Vec<&str> {
 /// registry the emitter writes them with.
 #[ix_trace_rs::string_edge]
 #[implements("FR-1048-AC-1")]
-#[implements("FR-226-AC-13")]
-fn slot_term<'n>(
-    node: &'n Node,
-    op: ControlOperation,
-    descriptor: &ProtocolSlotDescriptor,
-    package: &'n CheckedPackageV2,
-) -> Result<(&'n CheckedTerm, Site), SlotSelectionFailure> {
-    match slot_term_using(
-        node,
-        op,
-        descriptor,
-        package,
-        &preparation::SlotAdmission(None),
-    ) {
-        Ok(slot) => Ok(slot),
-        Err(preparation::SlotFailure::Selection(BareSelectionFailure::Slot(original))) => {
-            Err(original)
-        }
-        Err(_) => unreachable!(
-            "the ordinary slot-term reader has no preparation caller or type projection"
-        ),
-    }
-}
-
-#[ix_trace_rs::string_edge]
 #[implements("FR-226-AC-13")]
 fn slot_term_using<'n>(
     node: &'n Node,
@@ -651,7 +640,7 @@ fn tied_order_using<'n>(
             Err(preparation::SlotFailure::Selection(_)) => break,
             Err(original @ preparation::SlotFailure::Admission(_)) => return Err(original),
         }
-        index = index.checked_add(1).ok_or_else(|| match admission.0 {
+        index = index.checked_add(1).ok_or_else(|| match admission.provision() {
             Some(caller) => preparation::SlotFailure::Admission(caller.overflow()),
             None => {
                 preparation::SlotFailure::Selection(fault("protocol-visible-index-fits").into())
@@ -680,7 +669,9 @@ fn expression_term<'n>(
     descriptor: &ProtocolSlotDescriptor,
     package: &'n CheckedPackageV2,
     checker: bool,
-) -> Result<(&'n CheckedTerm, Site), SlotSelectionFailure> {
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<(&'n CheckedTerm, Site), preparation::SlotFailure> {
     if checker && op == ControlOperation::Repeat && descriptor.index().is_none() {
         let name = match descriptor.member() {
             "proof.invariant" => Some("invariant"),
@@ -701,7 +692,13 @@ fn expression_term<'n>(
             ));
         }
     }
-    slot_term(node, op, descriptor, package)
+    slot_term_using(
+        node,
+        op,
+        descriptor,
+        package,
+        &preparation::SlotAdmission::Plain(bounds, storage),
+    )
 }
 
 /// A funded callable read preserves native stops separately from absence.
@@ -748,18 +745,18 @@ impl<'p> BarePackage<'p> {
         let budget = &mut ledger;
         let package = self.package();
         let (supply, _) = self.witness()?;
-        let graph = wire_graph(package).map_err(|_| {
-            SlotSelectionFailure::Fault(InternalFault::new(
-                "FR-531",
-                "source-operation-clause-has-structural-keys",
-            ))
-        })?;
-        let anchor_key = graph.key(anchor).map_err(|_| {
-            SlotSelectionFailure::Fault(InternalFault::new(
-                "FR-531",
+        let (bounds, storage) = {
+            use filament_contract_model::CheckedTraversalBudget;
+            (native.bounds(), native.storage())
+        };
+        let graph = wire_graph(package, bounds, storage).map_err(BareSelectionFailure::wire(
+            "source-operation-clause-has-structural-keys",
+        ))?;
+        let anchor_key = graph
+            .key(anchor, bounds, storage)
+            .map_err(BareSelectionFailure::wire(
                 "source-operation-anchor-has-structural-key",
-            ))
-        })?;
+            ))?;
         let locus = filament_contract_model::NativeJoinLocus {
             source: filament_contract_model::NativeJoinLocusSource::Package,
             form: "source-operation-clause",
@@ -871,11 +868,11 @@ impl<'p> BarePackage<'p> {
         storage: &filament_exact::StorageBudget,
     ) -> Result<ReaderProtocolProjection, BareSelectionFailure> {
         let identities = self
-            .source_object_effective_ids()
-            .map_err(|_| fault("source-object-rows-have-declaring-unit-identities"))?;
+            .source_object_effective_ids(bounds, storage)
+            .map_err(source_model("source-object-rows-have-declaring-unit-identities"))?;
         let declarations = self
-            .source_object_declarations()
-            .map_err(|_| fault("source-object-rows-have-direct-field-declarations"))?;
+            .source_object_declarations(bounds, storage)
+            .map_err(source_model("source-object-rows-have-direct-field-declarations"))?;
         self.project_selected_function_with_source_objects(
             FunctionSelector::Node(node),
             Some(&identities),
@@ -1028,8 +1025,9 @@ impl<'p> BarePackage<'p> {
         let projection = self.project_protocol_slot(&expression, bounds, storage)?;
         let value_type = projection
             .value_type(projection.root())
-            .cloned()
-            .ok_or_else(|| fault("checker-proof-has-its-admitted-value-type"))?;
+            .ok_or_else(|| fault("checker-proof-has-its-admitted-value-type"))?
+            .checked_copy(bounds, storage)
+            .map_err(BareSelectionFailure::stopped("checker-proof-value-type"))?;
         Ok(BareProtocolProof {
             expression,
             value_type,
@@ -1063,7 +1061,7 @@ impl<'p> BarePackage<'p> {
         let graph = wire_graph(package, bounds, storage).map_err(
             crate::BareSelectionFailure::wire("bare-package-has-structural-keys"),
         )?;
-        let admission = preparation::SlotAdmission(None);
+        let admission = preparation::SlotAdmission::Plain(bounds, storage);
         let (node, operation) = match self
             .select_protocol_node_using(descriptor, &graph, &admission, bounds, storage)
         {
@@ -1132,7 +1130,7 @@ impl<'p> BarePackage<'p> {
             storage,
         )?;
         let caller = PreparationCaller::borrowing(bounds, storage);
-        let admission = preparation::SlotAdmission(Some(&caller));
+        let admission = preparation::SlotAdmission::Provision(&caller);
         let result = (|| {
             let slot = self
                 .select_protocol_slot_using(descriptor, &walker, &admission, bounds, storage)
@@ -1208,13 +1206,13 @@ impl<'p> BarePackage<'p> {
         // while borrowing the original records on the paid path.
         for node in &package.resolved_graph().nodes {
             admission.work(1)?;
-            let key = match admission.0 {
+            let key = match admission.provision() {
                 Some(caller) => caller.key(graph, &node.node_id)?,
                 None => graph.key(&node.node_id, bounds, storage).map_err(
                     crate::BareSelectionFailure::wire("bare-package-has-structural-keys"),
                 )?,
             };
-            let matches = match admission.0 {
+            let matches = match admission.provision() {
                 Some(caller) => caller.compare_keys(&key, descriptor.node())?.is_eq(),
                 None => key == *descriptor.node(),
             };
@@ -1223,7 +1221,7 @@ impl<'p> BarePackage<'p> {
             }
             let later = match selected {
                 None => true,
-                Some(previous) => match admission.0 {
+                Some(previous) => match admission.provision() {
                     Some(caller) => caller
                         .compare_ids(&previous.node_id, &node.node_id)?
                         .is_lt(),
@@ -1270,7 +1268,7 @@ impl<'p> BarePackage<'p> {
         let (_, identities) = self
             .witness()
             .map_err(preparation::SlotFailure::Selection)?;
-        let nodes = if admission.0.is_none() {
+        let nodes = if admission.provision().is_none() {
             package
                 .resolved_graph()
                 .nodes
@@ -1288,7 +1286,7 @@ impl<'p> BarePackage<'p> {
             self.exact_type_projections(),
             None,
             None,
-            admission.0,
+            admission.provision(),
             None,
         )
         .with_exact(bounds, storage)
@@ -1300,7 +1298,7 @@ impl<'p> BarePackage<'p> {
         };
         let slot = resolve(descriptor)?;
         let root =
-            match admission.0 {
+            match admission.provision() {
                 Some(caller) => caller.key(graph, slot.root)?,
                 None => graph.key(slot.root, bounds, storage).map_err(
                     crate::BareSelectionFailure::wire("bare-package-has-structural-keys"),
@@ -1313,7 +1311,7 @@ impl<'p> BarePackage<'p> {
             for source in sources {
                 admission.push(&mut binders, admission.key_copy(&source.binder)?)?;
             }
-            match admission.0 {
+            match admission.provision() {
                 Some(caller) => {
                     admission.map_projection_result(walker.visits_with(root, &binders, caller))
                 }
@@ -1340,7 +1338,7 @@ impl<'p> BarePackage<'p> {
                 if own.is_empty() {
                     None
                 } else {
-                    let rows = match admission.0 {
+                    let rows = match admission.provision() {
                         Some(caller) => {
                             admission.map_projection_result(walker.origin_rows_with(caller))?
                         }
@@ -1352,7 +1350,7 @@ impl<'p> BarePackage<'p> {
                     };
                     let mut same = Vec::new();
                     for (name, rows) in &rows {
-                        if rows.same(&own, admission.0)? {
+                        if rows.same(&own, admission.provision())? {
                             admission.push(&mut same, *name)?;
                         }
                     }
@@ -1373,10 +1371,13 @@ impl<'p> BarePackage<'p> {
                                 return Err(original);
                             }
                         };
-                        let key = match admission.0 {
+                        let key = match admission.provision() {
                             Some(caller) => caller.key(graph, sibling.root)?,
-                            None => match graph.key(sibling.root) {
+                            None => match graph.key(sibling.root, bounds, storage) {
                                 Ok(key) => key,
+                                Err(fsl_package_base::wire_id::WireIdError::Stopped(stop)) => {
+                                    return Err(admission.stopped("bare-slot-sibling-key")(stop));
+                                }
                                 Err(_) => continue,
                             },
                         };
@@ -1384,8 +1385,10 @@ impl<'p> BarePackage<'p> {
                             Site::Spanned(held) => admission.same_text(held, control)?,
                             _ => false,
                         };
-                        if same_site && visits(&key, &sibling.sources)?.same(&own, admission.0)? {
-                            rank = rank.checked_add(1).ok_or_else(|| match admission.0 {
+                        if same_site
+                            && visits(&key, &sibling.sources)?.same(&own, admission.provision())?
+                        {
+                            rank = rank.checked_add(1).ok_or_else(|| match admission.provision() {
                                 Some(caller) => {
                                     preparation::SlotFailure::Admission(caller.overflow())
                                 }
@@ -1402,13 +1405,13 @@ impl<'p> BarePackage<'p> {
                                 .iter()
                                 .next()
                                 .ok_or_else(|| fault("bare-walk-holds-an-application"))?;
-                            let key = match admission.0 {
+                            let key = match admission.provision() {
                                 Some(caller) => caller.key(graph, application)?,
                                 None => walker
                                     .key(application)
-                                    .map_err(SlotSelectionFailure::Fault)?,
+                                    .map_err(crate::bare_term::walk_failure)?,
                             };
-                            if let Some(caller) = admission.0 {
+                            if let Some(caller) = admission.provision() {
                                 caller.work(package.name().len())?;
                                 caller.storage(package.name().len())?;
                                 caller.work(prefix.len())?;
@@ -1457,15 +1460,14 @@ impl<'p> BarePackage<'p> {
             .ok_or_else(|| fault("protocol-reader-retains-its-node-index"))?;
 
         let (term, site) = if checker {
-            expression_term(node, op, descriptor, package, true)
-                .map_err(|failure| preparation::SlotFailure::Selection(failure.into()))?
+            expression_term(node, op, descriptor, package, true, bounds, storage)?
         } else {
             slot_term_using(node, op, descriptor, package, admission)?
         };
         let root = reference(term)
             .ok_or_else(|| fault("selected-protocol-expression-has-a-keyed-root"))?;
         let mut found = Vec::new();
-        if let Some(caller) = admission.0 {
+        if let Some(caller) = admission.provision() {
             let scope = CheckedTerm::Reference {
                 target: caller.copy_id(root)?,
             };
@@ -1482,7 +1484,10 @@ impl<'p> BarePackage<'p> {
                 &mut |parameter| {
                     ordered.insert(&parameter.node_id);
                 },
-            );
+                bounds,
+                storage,
+            )
+            .map_err(BareSelectionFailure::stopped("bare-slot-binders"))?;
             for id in ordered {
                 found.push(*nodes.get(id).ok_or_else(|| fault("bare-binder-is-held"))?);
             }
@@ -1492,7 +1497,7 @@ impl<'p> BarePackage<'p> {
         for binder in found {
             let id = &binder.node_id;
             let key =
-                match admission.0 {
+                match admission.provision() {
                     Some(caller) => caller.key(graph, id)?,
                     None => graph.key(id, bounds, storage).map_err(
                         crate::BareSelectionFailure::wire("bare-package-has-structural-keys"),
@@ -1504,7 +1509,7 @@ impl<'p> BarePackage<'p> {
             let level = match admission.group(&binder.body, "level")? {
                 Some(term) => match admission.literal(term)?.map(|literal| literal.value) {
                     Some(filament_contract_model::CheckedLiteralValue::Integer(level)) => {
-                        match admission.0 {
+                        match admission.provision() {
                             Some(caller) => caller.integer_u64(&level)?,
                             None => level.to_u64(),
                         }
@@ -1519,7 +1524,7 @@ impl<'p> BarePackage<'p> {
             let value_type = match node_value_type(reader, id) {
                 Ok(value) => value,
                 Err(TypeError::Unsupported) => {
-                    if let Some(caller) = admission.0 {
+                    if let Some(caller) = admission.provision() {
                         caller.check()?;
                     }
                     return Err(admission.missing_type(package.name(), key)?);
@@ -1547,7 +1552,7 @@ impl<'p> BarePackage<'p> {
             for (position, held) in sources.iter().enumerate() {
                 admission.work(1)?;
                 let order = match held.level.cmp(&source.level) {
-                    std::cmp::Ordering::Equal => match admission.0 {
+                    std::cmp::Ordering::Equal => match admission.provision() {
                         Some(caller) => caller.compare_keys(&held.binder, &source.binder)?,
                         None => held.binder.cmp(&source.binder),
                     },
@@ -1581,7 +1586,7 @@ impl<'p> BarePackage<'p> {
         nodes: &BTreeMap<&CheckedNodeId, &Node>,
         admission: &preparation::SlotAdmission<'_>,
     ) -> Result<(), preparation::SlotFailure> {
-        let Some(caller) = admission.0 else {
+        let Some(caller) = admission.provision() else {
             return check_equality(self.equality_decisions(), &reached(nodes, root))
                 .map_err(preparation::SlotFailure::Selection);
         };
@@ -1716,7 +1721,10 @@ impl<'p> BarePackage<'p> {
         bounds: &filament_exact::Bounds,
         storage: &filament_exact::StorageBudget,
     ) -> Result<Option<ReaderProtocolProjection>, BareSelectionFailure> {
-        let Some(key) = self.node_key(&function.node) else {
+        let key = self
+            .node_key(&function.node, bounds, storage)
+            .map_err(BareSelectionFailure::stopped("bare-value-function-key"))?;
+        let Some(key) = key else {
             return Ok(None);
         };
         self.project_selected_function(FunctionSelector::Node(&key), bounds, storage)
@@ -1844,7 +1852,10 @@ impl<'p> BarePackage<'p> {
         bounds: &filament_exact::Bounds,
         storage: &filament_exact::StorageBudget,
     ) -> Result<Option<crate::ReaderFunctionBody>, BareSelectionFailure> {
-        let Some(key) = self.node_key(&function.node) else {
+        let key = self
+            .node_key(&function.node, bounds, storage)
+            .map_err(BareSelectionFailure::stopped("bare-value-function-body-key"))?;
+        let Some(key) = key else {
             return Ok(None);
         };
         self.selected_function_body(FunctionSelector::Node(&key), bounds, storage)
@@ -1936,12 +1947,19 @@ impl<'p> BarePackage<'p> {
                 return Ok(std::borrow::Cow::Borrowed(world));
             }
             if include_source_objects_in_world {
-                self.world_with_source_objects()
+                self.world_with_source_objects(bounds, storage)
                     .map(std::borrow::Cow::Owned)
             } else {
-                self.world().map(std::borrow::Cow::Owned)
+                self.world(bounds, storage).map(std::borrow::Cow::Owned)
             }
         };
+        let unrepresentable = |value_type: &ValueType, types: &TypeEnvironment| {
+            Ok::<_, filament_exact::Stop>(
+                contains_nested_population(value_type, types, bounds, storage)?
+                    || types.runtime_type(value_type, bounds, storage)?.is_none(),
+            )
+        };
+        let stopped = crate::BareSelectionFailure::stopped("bare-function-type-representation");
         if let Some(result) =
             walker
                 .function_result_type(function)
@@ -1961,9 +1979,7 @@ impl<'p> BarePackage<'p> {
                 })?
         {
             let world = world()?;
-            if contains_nested_population(&result.value_type, world.types())
-                || world.types().runtime_type(&result.value_type).is_none()
-            {
+            if unrepresentable(&result.value_type, world.types()).map_err(&stopped)? {
                 return Err(BareSelectionFailure::FunctionResultType {
                     function: walker.selected_function_name(function),
                     view: Box::new(UnsupportedView::missing_type(
@@ -1974,7 +1990,7 @@ impl<'p> BarePackage<'p> {
             }
         }
         let projection = walker
-            .project_function(function, bounds, storage)
+            .project_function(function)
             .map_err(|failure| match failure {
                 WalkFailure::Unsupported(view) => BareSelectionFailure::Unsupported(Box::new(view)),
                 WalkFailure::FunctionParameterType { position, view } => {
@@ -1995,16 +2011,14 @@ impl<'p> BarePackage<'p> {
             .selected_function_node()
             .ok_or_else(|| fault("bare-function-projection-has-entry"))?;
         if let Some(function) = projection.selected_function() {
-            if let Some((position, _)) =
-                function
-                    .parameters
-                    .iter()
-                    .enumerate()
-                    .find(|(_, parameter)| {
-                        contains_nested_population(&parameter.value_type, world.types())
-                            || world.types().runtime_type(&parameter.value_type).is_none()
-                    })
-            {
+            let mut unrepresented = None;
+            for (position, parameter) in function.parameters.iter().enumerate() {
+                if unrepresentable(&parameter.value_type, world.types()).map_err(&stopped)? {
+                    unrepresented = Some(position);
+                    break;
+                }
+            }
+            if let Some(position) = unrepresented {
                 return Err(BareSelectionFailure::FunctionParameterType {
                     position,
                     view: Box::new(UnsupportedView::missing_type(

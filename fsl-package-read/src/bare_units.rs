@@ -14,17 +14,18 @@ use filament_contract_model::nominal_reads::{
 use filament_contract_model::{
     CheckedNodeOwner, CheckedPackageV2, CheckedRational, NativeJoinBudget, SelectedSourceUnitRow,
 };
-use filament_exact::{Integer, NodeKey, Rational};
+use filament_exact::{Bounds, NodeKey, Rational, Stop, StorageBox, StorageBudget};
 use filament_semantic_value::quantity::UnitTable;
 use fsl_semantics::value::{
-    admit_unit_graph, DimensionPreimage, NodeOwner, OwnerSelection, OwnerSubject, UnitPreimage,
+    admit_unit_graph, DimensionPreimage, NodeOwner, NominalRefusal, OwnerSelection, OwnerSubject,
+    UnitPreimage,
 };
 use ix_trace_rs::implements;
 
 use crate::read::wire_graph;
 
 /// Admitted nominal definitions retained for the complete runtime world.
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 #[doc(hidden)]
 pub struct UnitDefinitions {
     dimensions: Vec<(DimensionPreimage, NodeKey)>,
@@ -35,67 +36,130 @@ pub struct UnitDefinitions {
 
 impl UnitDefinitions {
     /// Normalize a probability bound through admitted nominal unit identities.
+    ///
+    /// # Errors
+    ///
+    /// The kernel [`Stop`] when the caller's `bounds` or `storage` stop the
+    /// conversion.
     #[implements("FR-940-AC-39")]
     pub(crate) fn probability_quantity_value(
         &self,
         magnitude: &Rational,
         source: &NodeKey,
         target: &NodeKey,
-    ) -> Option<Rational> {
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<Rational>, Stop> {
+        use filament_exact::{evaluate_rational_arithmetic, RationalArithmetic};
         use filament_semantic_value::quantity::QuantityUnit;
-        let source = self
+        let Some(source) = self
             .admitted
-            .get(filament_exact::UnitId::Declared(source.clone()))?;
-        let target = self
+            .get(filament_exact::UnitId::Declared(source.clone()))
+        else {
+            return Ok(None);
+        };
+        let Some(target) = self
             .admitted
-            .get(filament_exact::UnitId::Declared(target.clone()))?;
-        if !source.converts_to(target) {
-            return None;
+            .get(filament_exact::UnitId::Declared(target.clone()))
+        else {
+            return Ok(None);
+        };
+        if !source.converts_to(target, bounds, storage)? {
+            return Ok(None);
         }
         let (QuantityUnit::Declared(source), QuantityUnit::Declared(target)) = (source, target)
         else {
-            return None;
+            return Ok(None);
         };
         if source.is_affine() || target.is_affine() {
-            return None;
+            return Ok(None);
         }
-        Some(magnitude.mul(&source.canonical().scale().div(target.canonical().scale())?))
+        let target_scale = target.canonical().scale();
+        if target_scale.numerator().is_zero() {
+            return Ok(None);
+        }
+        let ratio = crate::exact::completed(evaluate_rational_arithmetic(
+            RationalArithmetic::Divide(source.canonical().scale(), target_scale),
+            None,
+            bounds,
+            storage,
+        ))?;
+        crate::exact::completed(evaluate_rational_arithmetic(
+            RationalArithmetic::Multiply(magnitude, &ratio),
+            None,
+            bounds,
+            storage,
+        ))
+        .map(Some)
     }
 
     /// Read a source-owned base Time dimension and a non-affine unit with its
     /// source-owned conversion chain.
+    ///
+    /// # Errors
+    ///
+    /// The kernel [`Stop`] when the caller's `bounds` or `storage` stop the
+    /// read.
     #[implements("FR-940-AC-29", "FR-940-AC-39")]
     pub(crate) fn direct_time_nodes(
         &self,
         package: &CheckedPackageV2,
         unit: &NodeKey,
         dimension: &NodeKey,
-    ) -> Option<(String, Vec<fsl_semantics::check::TimeNominalNode>)> {
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<(String, Vec<fsl_semantics::check::TimeNominalNode>)>, Stop> {
         use fsl_semantics::check::{TimeNominalForm, TimeNominalNode, TimeNominalOrigin};
         use fsl_semantics::value::nominal_payload::{
             DimensionPayload, NominalPayload, UnitPayload,
         };
-        let (dimension_definition, _) = self.dimensions.iter().find(|(_, key)| key == dimension)?;
+        let Some((dimension_definition, _)) =
+            self.dimensions.iter().find(|(_, key)| key == dimension)
+        else {
+            return Ok(None);
+        };
         if !dimension_definition.is_base()
             || !dimension_definition.terms().is_empty()
             || dimension_definition.qualified_declaration() != ["Time"]
         {
-            return None;
+            return Ok(None);
         }
-        let (unit_definition, unit_key) = self.units.iter().find(|(_, key)| key == unit)?;
-        let [unit_name] = unit_definition.qualified_declaration() else {
-            return None;
+        let Some((unit_definition, unit_key)) = self.units.iter().find(|(_, key)| key == unit)
+        else {
+            return Ok(None);
         };
-        let graph = wire_graph(package).ok()?;
-        let origin = |key: &NodeKey, owner: &NodeOwner, qualified: &[String]| {
+        let [unit_name] = unit_definition.qualified_declaration() else {
+            return Ok(None);
+        };
+        let graph = match wire_graph(package, bounds, storage) {
+            Ok(graph) => graph,
+            Err(fsl_package_base::wire_id::WireIdError::Stopped(stop)) => return Err(stop),
+            Err(_) => return Ok(None),
+        };
+        let origin = |key: &NodeKey,
+                      owner: &NodeOwner,
+                      qualified: &[String]|
+         -> Result<Option<TimeNominalOrigin>, Stop> {
             let NodeOwner::Source(owner) = owner else {
-                return None;
+                return Ok(None);
             };
-            let node = package
-                .resolved_graph()
-                .nodes
-                .iter()
-                .find(|node| graph.key(&node.node_id).ok().as_ref() == Some(key))?;
+            let mut node = None;
+            for candidate in &package.resolved_graph().nodes {
+                match graph.key(&candidate.node_id, bounds, storage) {
+                    Ok(candidate_key) if candidate_key == *key => {
+                        node = Some(candidate);
+                        break;
+                    }
+                    Ok(_) => {}
+                    Err(fsl_package_base::wire_id::WireIdError::Stopped(stop)) => {
+                        return Err(stop)
+                    }
+                    Err(_) => {}
+                }
+            }
+            let Some(node) = node else {
+                return Ok(None);
+            };
             let mut regions = package
                 .source_map()
                 .iter()
@@ -104,32 +168,48 @@ impl UnitDefinitions {
                         && entry.role == filament_contract_model::CheckedOccurrenceRole::Declaration
                 })
                 .flat_map(|entry| &entry.regions);
-            let region = regions.next()?;
+            let Some(region) = regions.next() else {
+                return Ok(None);
+            };
             if regions.next().is_some() {
-                return None;
+                return Ok(None);
             }
-            let region = crate::read::source_region(region).ok()?;
-            Some(TimeNominalOrigin::Source {
+            let Ok(region) = crate::read::source_region(region) else {
+                return Ok(None);
+            };
+            let (Ok(start), Ok(end)) =
+                (usize::try_from(region.start()), usize::try_from(region.end()))
+            else {
+                return Ok(None);
+            };
+            Ok(Some(TimeNominalOrigin::Source {
                 owner: owner.clone(),
                 qualified_declaration: qualified.to_vec(),
-                name_span: fsl_foundation::Span {
-                    start: usize::try_from(region.start()).ok()?,
-                    end: usize::try_from(region.end()).ok()?,
-                },
-            })
+                name_span: fsl_foundation::Span { start, end },
+            }))
+        };
+        let Some(dimension_origin) = origin(
+            dimension,
+            dimension_definition.owner(),
+            dimension_definition.qualified_declaration(),
+        )?
+        else {
+            return Ok(None);
         };
         let dimension_node = TimeNominalNode {
             key: dimension.clone(),
             form: TimeNominalForm::Dimension,
-            origin: origin(
-                dimension,
-                dimension_definition.owner(),
-                dimension_definition.qualified_declaration(),
-            )?,
+            origin: dimension_origin,
             dependencies: Vec::new(),
-            nominal: Some(NominalPayload::Dimension(DimensionPayload::of(
-                dimension_definition,
-            ))),
+            nominal: Some(StorageBox::admitted(
+                NominalPayload::Dimension(DimensionPayload::of(
+                    dimension_definition,
+                    bounds,
+                    storage,
+                )?),
+                bounds,
+                storage,
+            )?),
         };
         let mut chain = Vec::new();
         let mut seen = BTreeSet::new();
@@ -138,46 +218,57 @@ impl UnitDefinitions {
             let definition = current.0;
             let key = current.1;
             if !seen.insert(key.clone()) || definition.dimension() != dimension {
-                return None;
+                return Ok(None);
             }
-            let payload = UnitPayload::of(definition)?;
-            if payload.offset().numerator() != &Integer::from(0_i64) {
-                return None;
+            let Some(payload) = UnitPayload::of(definition, bounds, storage)? else {
+                return Ok(None);
+            };
+            if !payload.offset().numerator().is_zero() {
+                return Ok(None);
             }
             let [_name] = definition.qualified_declaration() else {
-                return None;
+                return Ok(None);
             };
             let target = definition.target().cloned();
             chain.push((key.clone(), definition, target.clone()));
             let Some(target) = target else {
                 break;
             };
-            current = self
-                .units
-                .iter()
-                .find(|(_, candidate)| candidate == &target)
-                .map(|(definition, key)| (definition, key))?;
+            let Some(next) = self.units.iter().find(|(_, candidate)| candidate == &target) else {
+                return Ok(None);
+            };
+            current = (&next.0, &next.1);
         }
         let mut nodes = vec![dimension_node];
         for (key, definition, target) in chain.into_iter().rev() {
-            let payload = UnitPayload::of(definition)?;
+            let Some(payload) = UnitPayload::of(definition, bounds, storage)? else {
+                return Ok(None);
+            };
             let mut dependencies = vec![dimension.clone()];
             if let Some(target) = target {
                 dependencies.push(target);
             }
+            let Some(origin) = origin(&key, definition.owner(), definition.qualified_declaration())?
+            else {
+                return Ok(None);
+            };
             nodes.push(TimeNominalNode {
-                key: key.clone(),
+                key,
                 form: TimeNominalForm::Unit,
-                origin: origin(&key, definition.owner(), definition.qualified_declaration())?,
+                origin,
                 dependencies,
-                nominal: Some(NominalPayload::Unit(payload)),
+                nominal: Some(StorageBox::admitted(
+                    NominalPayload::Unit(Box::new(payload)),
+                    bounds,
+                    storage,
+                )?),
             });
         }
-        Some((unit_name.clone(), nodes))
+        Ok(Some((unit_name.clone(), nodes)))
     }
 
     /// Read clock metadata from the table admitted with these definitions.
-    pub(crate) fn time_unit_scale(&self, unit: &str) -> Option<Rational> {
+    pub(crate) fn time_unit_scale(&self, unit: &str) -> Option<&Rational> {
         use filament_semantic_value::quantity::QuantityUnit;
         use filament_semantic_value::unit::NominalUnitForm;
         let named = |segments: &[String], name: &str| {
@@ -196,7 +287,7 @@ impl UnitDefinitions {
             }
             let dimension = self.admitted.nominal_node(&declared.dimension_node())?;
             named(&dimension.declaration.qualified_declaration, "Time")
-                .then(|| declared.canonical().scale().clone())
+                .then(|| declared.canonical().scale())
         })
     }
 }
@@ -224,7 +315,7 @@ pub enum UnitTableReadFailure {
     /// The rows are no unit table.
     Refused(UnitDefinitionRefusal),
     /// The caller's bounds or storage owner stopped the read.
-    Stopped(filament_exact::Stop),
+    Stopped(Stop),
 }
 
 impl From<UnitDefinitionRefusal> for UnitTableReadFailure {
@@ -233,19 +324,54 @@ impl From<UnitDefinitionRefusal> for UnitTableReadFailure {
     }
 }
 
+impl From<Stop> for UnitTableReadFailure {
+    fn from(stop: Stop) -> Self {
+        Self::Stopped(stop)
+    }
+}
+
+/// A preimage or graph refusal is no unit graph; a stop stays a stop.
+fn nominal(refusal: NominalRefusal) -> UnitTableReadFailure {
+    match refusal {
+        NominalRefusal::Stopped(stop) => UnitTableReadFailure::Stopped(stop),
+        NominalRefusal::Graph(_) => UnitDefinitionRefusal::Graph.into(),
+    }
+}
+
+/// A structural-key refusal is no unit graph; a stop stays a stop.
+fn wire(error: fsl_package_base::wire_id::WireIdError) -> UnitTableReadFailure {
+    match error {
+        fsl_package_base::wire_id::WireIdError::Stopped(stop) => {
+            UnitTableReadFailure::Stopped(stop)
+        }
+        _ => UnitDefinitionRefusal::Graph.into(),
+    }
+}
+
 /// A checked rational as `Rational`, only when its spelling is the reduced one:
 /// a preimage carries canonical spellings, so an unreduced spelling is refused
 /// rather than silently normalised.
+///
+/// # Errors
+///
+/// The kernel [`Stop`] when the caller's `bounds` or `storage` stop the read.
 #[doc(hidden)]
-pub fn rational(value: &CheckedRational) -> Option<Rational> {
-    let parsed = Rational::new(
-        value.numerator.parse::<Integer>().ok()?,
-        value.denominator.parse::<Integer>().ok()?,
-    )
-    .ok()?;
-    (parsed.numerator().to_string() == *value.numerator
-        && parsed.denominator().to_string() == *value.denominator)
-        .then_some(parsed)
+pub fn rational(
+    value: &CheckedRational,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<Rational>, Stop> {
+    let Some(numerator) = crate::exact::integer(&value.numerator, bounds, storage)? else {
+        return Ok(None);
+    };
+    let Some(denominator) = crate::exact::integer(&value.denominator, bounds, storage)? else {
+        return Ok(None);
+    };
+    let Some(parsed) = crate::exact::ratio(&numerator, &denominator, bounds, storage)? else {
+        return Ok(None);
+    };
+    Ok((*parsed.numerator() == numerator && *parsed.denominator() == denominator)
+        .then_some(parsed))
 }
 
 /// The preimage owner of a source-owned node; only a source owns a unit or
@@ -279,20 +405,23 @@ fn name(declaration: Option<&filament_contract_model::CheckedDeclaration>) -> Op
 /// `budget`. A selected row that IR already joined to the package's nodes is
 /// read; the read and the graph's admission are IR's and the source route's,
 /// not a second implementation.
+///
+/// # Errors
+///
+/// [`UnitTableReadFailure::Refused`] when the rows are no unit table, and
+/// [`UnitTableReadFailure::Stopped`] when `budget`'s bounds or storage owner
+/// stop the read.
 #[doc(hidden)]
 pub fn read_unit_table(
     package: &CheckedPackageV2,
     rows: &[SelectedSourceUnitRow],
     budget: &mut NativeJoinBudget,
 ) -> Result<UnitDefinitions, UnitTableReadFailure> {
+    use filament_contract_model::CheckedTraversalBudget;
     use UnitDefinitionRefusal::{Graph, Read, Unjoined};
     if rows.is_empty() {
         return Ok(UnitDefinitions::default());
     }
-    let wire = wire_graph(package).map_err(|_| Graph)?;
-    let key = |id: &filament_contract_model::CheckedNodeId| -> Result<NodeKey, _> {
-        wire.key(id).map_err(|_| Graph)
-    };
     let mut declared = Vec::new();
     for row in rows {
         let node = package
@@ -319,40 +448,47 @@ pub fn read_unit_table(
             Some(stop) => UnitTableReadFailure::Stopped(stop),
             None => Read(refusal.code).into(),
         })?;
+    let (bounds, storage) = (budget.bounds(), budget.storage());
+    let graph = wire_graph(package, bounds, storage).map_err(wire)?;
+    let key = |id: &filament_contract_model::CheckedNodeId| {
+        graph.key(id, bounds, storage).map_err(wire)
+    };
     let mut dimensions = Vec::new();
     for dimension in &read.dimensions {
         let mut terms = Vec::new();
         for term in dimension.terms {
-            terms.push((
-                key(&term.dimension_node_id)?,
-                term.exponent.parse::<Integer>().map_err(|_| Graph)?,
-            ));
+            let exponent =
+                crate::exact::integer(&term.exponent, bounds, storage)?.ok_or(Graph)?;
+            terms.push((key(&term.dimension_node_id)?, exponent));
         }
         terms.sort_by(|left, right| left.0.cmp(&right.0));
         // A dimension no selected source owns is not in the owner selection.
         let owner = owner(package.name(), dimension.node.owner.as_ref()).ok_or(Graph)?;
         let qualified = name(dimension.node.declaration.as_ref()).ok_or(Graph)?;
         let preimage = if dimension.base {
-            DimensionPreimage::new(owner, qualified, terms)
+            DimensionPreimage::new(owner, qualified, terms, bounds, storage)
         } else {
-            DimensionPreimage::new_derived(owner, qualified, terms)
+            DimensionPreimage::new_derived(owner, qualified, terms, bounds, storage)
         }
-        .map_err(|_| Graph)?;
+        .map_err(nominal)?;
         dimensions.push((preimage, key(&dimension.node.node_id)?));
     }
     let mut units = Vec::new();
     for unit in &read.units {
         let owner = owner(package.name(), unit.node.owner.as_ref()).ok_or(Graph)?;
         let target = unit.target.map(|target| key(&target.node_id)).transpose()?;
+        let scale = rational(unit.scale, bounds, storage)?.ok_or(Graph)?;
+        let offset = rational(unit.offset, bounds, storage)?.ok_or(Graph)?;
         let preimage = UnitPreimage::new(
             owner,
             name(unit.node.declaration.as_ref()).ok_or(Graph)?,
             key(&unit.dimension.node_id)?,
             target,
-            &rational(unit.scale).ok_or(Graph)?,
-            &rational(unit.offset).ok_or(Graph)?,
+            (&scale, &offset),
+            bounds,
+            storage,
         )
-        .map_err(|_| Graph)?;
+        .map_err(nominal)?;
         // The row's identity is a claim of the producer: it must be the key
         // the table holds the unit by, or a quantity naming it would not
         // resolve.
@@ -375,10 +511,20 @@ pub fn read_unit_table(
             ))
         })
         .collect();
+    let mut admitted_dimensions = Vec::new();
+    for (definition, key) in &dimensions {
+        admitted_dimensions.push((definition.checked_copy(bounds, storage)?, key.clone()));
+    }
+    let mut admitted_units = Vec::new();
+    for (definition, key) in &units {
+        admitted_units.push((definition.checked_copy(bounds, storage)?, key.clone()));
+    }
     let admitted = admit(
-        dimensions.clone(),
-        units.clone(),
+        admitted_dimensions,
+        admitted_units,
         &OwnerSelection::new(owners.clone()),
+        bounds,
+        storage,
     )?;
     Ok(UnitDefinitions {
         dimensions,
@@ -395,13 +541,17 @@ pub fn read_unit_table(
 ///
 /// [`UnitDefinitionRefusal::Disagreement`] when two views hold unequal unit,
 /// dimension or dimension-equivalence definitions under one node key: neither
-/// replaces the other.
+/// replaces the other. [`UnitTableReadFailure::Stopped`] when the caller's
+/// `bounds` or `storage` stop the rebuild.
 #[implements("FR-531-AC-62")]
 #[doc(hidden)]
 pub fn world_units(
     package: &crate::bare::BarePackage<'_>,
-) -> Result<UnitTable, UnitDefinitionRefusal> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<UnitTable, UnitTableReadFailure> {
     use filament_contract_model::{CheckedDimensionOperand, CheckedNodeKind, CheckedTerm};
+    use filament_semantic_value::unit::DimensionEquivalenceError;
     use fsl_semantics::check::EquivalenceClasses;
     use UnitDefinitionRefusal::{Disagreement, Graph};
 
@@ -412,19 +562,21 @@ pub fn world_units(
     let mut pairs = Vec::new();
     for view in std::iter::once(package).chain(package.dependency_views()) {
         for (definition, key) in &view.units.dimensions {
-            if dimensions
-                .insert(key.clone(), definition.clone())
-                .is_some_and(|held| held != *definition)
-            {
-                return Err(Disagreement);
+            match dimensions.get(key) {
+                Some(held) if held != definition => return Err(Disagreement.into()),
+                Some(_) => {}
+                None => {
+                    dimensions.insert(key.clone(), definition.checked_copy(bounds, storage)?);
+                }
             }
         }
         for (definition, key) in &view.units.units {
-            if units
-                .insert(key.clone(), definition.clone())
-                .is_some_and(|held| held != *definition)
-            {
-                return Err(Disagreement);
+            match units.get(key) {
+                Some(held) if held != definition => return Err(Disagreement.into()),
+                Some(_) => {}
+                None => {
+                    units.insert(key.clone(), definition.checked_copy(bounds, storage)?);
+                }
             }
         }
         owners.extend(view.units.owners.iter().cloned());
@@ -458,31 +610,33 @@ pub fn world_units(
                         ))
                     )
                 {
-                    return Err(Graph);
+                    return Err(Graph.into());
                 }
-                wire_graph(owner)
-                    .map_err(|_| Graph)?
-                    .key(id)
-                    .map_err(|_| Graph)
+                wire_graph(owner, bounds, storage)
+                    .map_err(wire)?
+                    .key(id, bounds, storage)
+                    .map_err(wire)
             };
+            let ratio = rational(ratio, bounds, storage)?.ok_or(Graph)?;
             let pair = (
                 resolve(first)?,
                 resolve(second)?,
-                rational(ratio).ok_or(Graph)?,
+                StorageBox::admitted(ratio, bounds, storage)?,
             );
             if view_keys.is_none() {
-                view_keys = Some(wire_graph(admitted).map_err(|_| Graph)?);
+                view_keys = Some(wire_graph(admitted, bounds, storage).map_err(wire)?);
             }
             let key = view_keys
                 .as_ref()
                 .ok_or(Graph)?
-                .key(&node.node_id)
-                .map_err(|_| Graph)?;
-            if equivalences
-                .insert(key, pair.clone())
-                .is_some_and(|held| held != pair)
-            {
-                return Err(Disagreement);
+                .key(&node.node_id, bounds, storage)
+                .map_err(wire)?;
+            match equivalences.get(&key) {
+                Some(held) if *held != pair => return Err(Disagreement.into()),
+                Some(_) => {}
+                None => {
+                    equivalences.insert(key, pair.clone());
+                }
             }
             pairs.push(pair);
         }
@@ -493,24 +647,36 @@ pub fn world_units(
             .map(|(key, definition)| (definition, key)),
         units.into_iter().map(|(key, definition)| (definition, key)),
         &OwnerSelection::new(owners),
+        bounds,
+        storage,
     )
-    .map_err(|_| Graph)?;
-    let classes = EquivalenceClasses::from_pairs(&pairs);
+    .map_err(nominal)?;
+    let classes = EquivalenceClasses::from_pairs(&pairs, bounds, storage)?;
     let graph = graph
-        .with_dimension_equivalences(&classes.memberships())
-        .map_err(|_| Graph)?;
-    Ok(UnitTable::declared(&graph))
+        .with_dimension_equivalences(&classes.memberships(bounds, storage)?, bounds, storage)
+        .map_err(|error| match error {
+            DimensionEquivalenceError::Stopped(stop) => UnitTableReadFailure::Stopped(stop),
+            DimensionEquivalenceError::Refused(_) => Graph.into(),
+        })?;
+    Ok(UnitTable::declared(&graph, bounds, storage)?)
 }
 
 /// The unit table of the dimension and unit nodes, admitted as the source
 /// route admits its units.
+///
+/// # Errors
+///
+/// [`UnitDefinitionRefusal::Graph`] when the nodes are no unit graph, and
+/// [`UnitTableReadFailure::Stopped`] when `bounds` or `storage` stop the
+/// admission.
 #[doc(hidden)]
 pub fn admit(
     dimensions: Vec<(DimensionPreimage, NodeKey)>,
     units: Vec<(UnitPreimage, NodeKey)>,
     owners: &OwnerSelection,
-) -> Result<UnitTable, UnitDefinitionRefusal> {
-    let graph =
-        admit_unit_graph(dimensions, units, owners).map_err(|_| UnitDefinitionRefusal::Graph)?;
-    Ok(UnitTable::declared(&graph))
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<UnitTable, UnitTableReadFailure> {
+    let graph = admit_unit_graph(dimensions, units, owners, bounds, storage).map_err(nominal)?;
+    Ok(UnitTable::declared(&graph, bounds, storage)?)
 }

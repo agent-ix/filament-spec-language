@@ -404,6 +404,7 @@ impl ReaderProvision for NativeExpressionCaller<'_, '_, '_> {
                 form: "reader_field_member_type",
             },
         )
+        .map_err(|stop| self.stop(stop))
     }
 
     #[implements("FR-940-AC-67")]

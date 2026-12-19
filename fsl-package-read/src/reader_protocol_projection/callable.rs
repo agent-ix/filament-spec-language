@@ -202,12 +202,17 @@ impl BareWalker<'_> {
     ) -> Result<bool, BuildError> {
         let native = self.index.native.expect("native callable reader");
         Ok(
-            crate::bare_slot::contains_nested_population_using(value, world.types(), Some(native))
+            crate::bare_slot::contains_nested_population_using(
+                value,
+                world.types(),
+                Some(native),
+                native.bounds(),
+                native.storage_budget(),
+            )
                 .map_err(BuildError::from)?
                 || !world
                     .types()
-                    .runtime_type_is_representable_with_work(value, &mut || native.work(1))
-                    .map_err(BuildError::from)?,
+                    .runtime_type_is_representable(value, native.bounds(), native.storage_budget())?,
         )
     }
 

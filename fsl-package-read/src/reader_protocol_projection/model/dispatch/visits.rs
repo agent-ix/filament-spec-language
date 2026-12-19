@@ -14,7 +14,7 @@ fn same(
     left: &CheckedNodeId,
     right: &CheckedNodeId,
 ) -> Result<bool, SlotFailure> {
-    Ok(match admission.0 {
+    Ok(match admission.provision() {
         Some(caller) => caller.compare_ids(left, right)?.is_eq(),
         None => left == right,
     })
@@ -92,14 +92,15 @@ impl ReaderProtocolProjection {
                 visit = visit.checked_add(1).ok_or_else(malformed)?;
                 if part == 2 && matches!(node.kind, NodeKind::Dispatch { .. }) {
                     let key = admission.key_copy(node.key.as_ref().ok_or_else(malformed)?)?;
-                    let role = admission.text(row.occurrence.role.as_wire())?;
-                    node.occurrence = Some(OccurrenceKey::new(
-                        key,
-                        filament_exact::Origin::new(
-                            filament_exact::Role::new(role),
-                            row.occurrence.ordinal,
-                        ),
-                    ));
+                    let (bounds, storage) = admission.exact();
+                    let origin = crate::exact::origin(
+                        row.occurrence.role.as_wire(),
+                        row.occurrence.ordinal,
+                        bounds,
+                        storage,
+                    )
+                    .map_err(admission.stopped("dispatch-visit-origin"))?;
+                    node.occurrence = Some(OccurrenceKey::new(key, origin));
                 }
             }
             for &child in node.children.iter().rev() {

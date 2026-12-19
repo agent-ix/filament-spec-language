@@ -338,7 +338,9 @@ impl crate::BarePackage<'_> {
         };
         let package = self.package();
         let root = self
-            .node_key(target)
+            .node_key(target, bounds, storage)
+            .map_err(crate::BareSelectionFailure::stopped("refinement-row-root-key"))
+            .map_err(RefinementRowRefusal::Projection)?
             .ok_or_else(|| unsupported(Code::Expression, "mapping expression identity"))?;
         let sources: Vec<_> = package
             .source_map()
@@ -385,58 +387,74 @@ impl crate::BarePackage<'_> {
                 .find(|node| node.node_id == *id)
         };
         let mut stopped = None;
+        let mut walked = Ok(());
         if let Some(receiver) = receiver {
-            crate::introduced_binders::reach_term(&lookup, receiver, None, &mut |node| {
-                if stopped.is_some() {
-                    return;
-                }
-                match crate::reader_protocol_projection::parameter_name(&node.body, bounds, storage)
-                {
-                    Ok(Some("self")) if seen_binders.insert(node.node_id.clone()) => {
+            walked = crate::introduced_binders::reach_term(
+                &lookup,
+                receiver,
+                None,
+                &mut |node| {
+                    let name = crate::reader_protocol_projection::parameter_name(
+                        &node.body, bounds, storage,
+                    )
+                    .unwrap_or_else(|stop| {
+                        stopped.get_or_insert(stop);
+                        None
+                    });
+                    if name == Some("self") && seen_binders.insert(node.node_id.clone()) {
                         binders.push(node.node_id.clone());
                     }
-                    Ok(_) => {}
-                    Err(stop) => stopped = Some(stop),
-                }
-            });
+                },
+                bounds,
+                storage,
+            );
         }
-        crate::introduced_binders::reach_term(&lookup, term, None, &mut |node| {
-            if stopped.is_some() {
-                return;
-            }
-            let name =
-                match crate::reader_protocol_projection::parameter_name(&node.body, bounds, storage)
-                {
-                    Ok(name) => name,
-                    Err(stop) => {
-                        stopped = Some(stop);
+        if walked.is_ok() {
+            walked = crate::introduced_binders::reach_term(
+                &lookup,
+                term,
+                None,
+                &mut |node| {
+                    let name = crate::reader_protocol_projection::parameter_name(
+                        &node.body, bounds, storage,
+                    )
+                    .unwrap_or_else(|stop| {
+                        stopped.get_or_insert(stop);
+                        None
+                    });
+                    let is_self = name == Some("self");
+                    let is_allowed_parameter = allow_operation_parameter
+                        && name.is_some_and(|name| !name.is_empty() && name != "self");
+                    if !is_self && !is_allowed_parameter {
+                        unsupported_parameter = true;
                         return;
                     }
-                };
-            let is_self = name == Some("self");
-            let is_allowed_parameter = allow_operation_parameter
-                && name.is_some_and(|name| !name.is_empty() && name != "self");
-            if !is_self && !is_allowed_parameter {
-                unsupported_parameter = true;
-                return;
-            }
-            if seen_binders.insert(node.node_id.clone()) {
-                binders.push(node.node_id.clone());
-            }
-        });
-        if let Some(stop) = stopped {
-            return Err(crate::input_preparation::InputPreparationFailure::from(stop).into());
+                    if seen_binders.insert(node.node_id.clone()) {
+                        binders.push(node.node_id.clone());
+                    }
+                },
+                bounds,
+                storage,
+            );
+        }
+        if let Some(stop) = stopped.or(walked.err()) {
+            return Err(RefinementRowRefusal::Projection(
+                crate::BareSelectionFailure::stopped("refinement-row-parameter-name")(stop),
+            ));
         }
         if unsupported_parameter || binders.len() > usize::from(receiver.is_some()) + 1 {
             return Err(unsupported(Code::Expression, "mapping operation parameters").into());
         }
-        let binders = binders
-            .iter()
-            .map(|node| {
-                self.node_key(node)
-                    .ok_or_else(|| unsupported(Code::Expression, "mapping binder identity"))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+        let mut binder_keys = Vec::new();
+        for node in &binders {
+            let key = self
+                .node_key(node, bounds, storage)
+                .map_err(crate::BareSelectionFailure::stopped("refinement-row-binder-key"))
+                .map_err(RefinementRowRefusal::Projection)?
+                .ok_or_else(|| unsupported(Code::Expression, "mapping binder identity"))?;
+            binder_keys.push(key);
+        }
+        let binders = binder_keys;
         let (_, identities) = self.witness().map_err(RefinementRowRefusal::Projection)?;
         let walker = crate::reader_protocol_projection::BareWalker::new(
             package,
@@ -444,12 +462,13 @@ impl crate::BarePackage<'_> {
             self.equality_decisions(),
             self.exact_type_projections(),
             self.dependency_views(),
+            bounds,
+            storage,
         )
-        .map_err(|fault| {
-            RefinementRowRefusal::Projection(
-                crate::protocol_selection::SlotSelectionFailure::Fault(fault).into(),
-            )
-        })?;
+        .map_err(crate::BareSelectionFailure::walker(
+            "bare-walker-indexes-the-package",
+        ))
+        .map_err(RefinementRowRefusal::Projection)?;
         let projection = walker
             .project_term(&root, &binders, owner)
             .map_err(crate::bare_term::walk_failure)
@@ -458,7 +477,8 @@ impl crate::BarePackage<'_> {
             .has_unrepresented_types(world.types(), bounds, storage)
             .map_err(crate::BareSelectionFailure::stopped(
                 "bare-type-representation",
-            ))?
+            ))
+            .map_err(RefinementRowRefusal::Projection)?
         {
             return Err(unsupported(Code::Expression, "mapping type representation").into());
         }

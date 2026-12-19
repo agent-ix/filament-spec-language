@@ -109,7 +109,9 @@ impl ReadIdentityRows {
             };
             charge::work(budget, locus, (row.alias.len() as u128) + 1)?;
             charge::items(budget, locus, 1)?;
-            if !filament_exact::is_identifier(&row.alias) || !unique.insert(row.alias.as_str()) {
+            let identifier = filament_exact::is_identifier(&row.alias, budget.bounds(), budget.owner())
+                .map_err(super::identity_stopped("identity-model-aliases"))?;
+            if !identifier || !unique.insert(row.alias.as_str()) {
                 return Err(IdentityFileRefusal::Malformed {
                     member: IdentityMember::ModelAliases,
                 });

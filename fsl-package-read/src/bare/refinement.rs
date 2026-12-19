@@ -81,7 +81,10 @@ impl BarePackage<'_> {
             if self.package.node_kind(&node.node_id)
                 == Some(CheckedNodeKind::State(StateForm::OperationAnchor))
             {
-                let Some((context, _)) = self.operation_anchor(&node.node_id) else {
+                let anchor = self
+                    .operation_anchor_ref(&node.node_id, budget.bounds(), budget.owner())
+                    .map_err(crate::row_ledger::stopped("refinement-source-rows"))?;
+                let Some((context, _)) = anchor else {
                     return Ok(false);
                 };
                 if objects.read(self.package, context).is_some()
@@ -163,7 +166,13 @@ impl BarePackage<'_> {
         }
         // The existing field reader compares each direct field's Exact type
         // with its admitted type node. Alignment must be established first.
-        Ok(self.source_object_declarations().is_ok())
+        match self.source_object_declarations(budget.bounds(), budget.owner()) {
+            Ok(_) => Ok(true),
+            Err(crate::source_model_read::SourceModelFault::Stopped(stop)) => {
+                Err(crate::row_ledger::stopped("refinement-object-facts")(stop))
+            }
+            Err(_) => Ok(false),
+        }
     }
 
     // A matching pair of producer rows cannot override an admitted frame.

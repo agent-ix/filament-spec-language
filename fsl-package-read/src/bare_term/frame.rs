@@ -27,7 +27,12 @@ impl BarePackage<'_> {
             if !matches!(node.body, CheckedTerm::OperationAnchorBody(_)) {
                 continue;
             }
-            let Some((context, name)) = self.operation_anchor_ref(&node.node_id) else {
+            let anchor = self.operation_anchor_ref(
+                &node.node_id,
+                preparation.bounds(),
+                preparation.storage_owner(),
+            )?;
+            let Some((context, name)) = anchor else {
                 continue;
             };
             preparation.work((operation.len().min(name.len()) as u128) + 1)?;

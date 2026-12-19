@@ -177,17 +177,19 @@ impl Admission<'_> {
             .ok_or_else(|| fault("reader-location-ordinal-fits"))?;
             location = LocationAdmission {
                 caller: None,
+                held: None,
                 provision: self.0,
                 native: None,
                 failure: None,
             }
             .child(&location, at)
-            .map_err(|original| match self.0 {
-                Some(caller) => {
+            .map_err(|original| match (self.0, original) {
+                (Some(_), super::LocationError::Retained) => BuildError::Preparation,
+                (Some(caller), super::LocationError::Wire(original)) => {
                     caller.fail(original.into());
                     BuildError::Preparation
                 }
-                None => BuildError::Fault(fault("reader-location-ordinal-fits")),
+                (None, _) => BuildError::Fault(fault("reader-location-ordinal-fits")),
             })?;
         }
         Ok(location)

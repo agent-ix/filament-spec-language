@@ -165,6 +165,18 @@ pub(crate) fn fault(invariant: &'static str) -> BareSelectionFailure {
     SlotSelectionFailure::Fault(InternalFault::new("FR-940", invariant)).into()
 }
 
+/// A source-model fault is the fault `invariant`; the caller's stop stays a stop.
+pub(crate) fn source_model_fault(
+    invariant: &'static str,
+) -> impl FnOnce(crate::source_model_read::SourceModelFault) -> BareSelectionFailure {
+    move |failure| match failure {
+        crate::source_model_read::SourceModelFault::Stopped(stop) => {
+            BareSelectionFailure::stopped(invariant)(stop)
+        }
+        _ => fault(invariant),
+    }
+}
+
 pub(crate) fn walk_failure(failure: WalkFailure) -> BareSelectionFailure {
     match failure {
         WalkFailure::Unsupported(view) => BareSelectionFailure::Unsupported(Box::new(view)),
@@ -262,7 +274,8 @@ impl BareClauseFormRefusal {
         let (code, cause) = match self {
             Self::Use(error) => return error.catalog_code(),
             Self::Native(error) => {
-                return crate::occurrence_source::UseSourceRefusal::Native(*error).catalog_code()
+                return crate::occurrence_source::UseSourceRefusal::Native(error.clone())
+                    .catalog_code();
             }
             Self::Allocation(_) | Self::NativeAllocation { .. } => {
                 (Code::ResourceExhausted, "allocation-failed")
@@ -381,6 +394,8 @@ impl FairnessWork for MeteredFairness<'_, '_> {
 }
 
 trait FormWork: FairnessWork {
+    /// The caller's bounds and storage owner for each kernel read or construction.
+    fn exact(&self) -> (&Bounds, &StorageBudget);
     fn value_type(&mut self, value: &filament_exact::ValueType) -> Result<(), Self::Error>;
     /// Convert an operator interval, `None` for one that is no interval.
     fn interval(
@@ -389,6 +404,9 @@ trait FormWork: FairnessWork {
     ) -> Result<Option<filament_checked::model::temporal::CheckedInterval>, Self::Error>;
 }
 impl FormWork for UnmeteredFairness<'_> {
+    fn exact(&self) -> (&Bounds, &StorageBudget) {
+        (self.bounds, self.storage)
+    }
     fn value_type(&mut self, _: &filament_exact::ValueType) -> Result<(), Self::Error> {
         Ok(())
     }
@@ -419,6 +437,9 @@ impl FairnessWork for MeteredForm<'_, '_> {
     }
 }
 impl FormWork for MeteredForm<'_, '_> {
+    fn exact(&self) -> (&Bounds, &StorageBudget) {
+        (self.budget.bounds(), self.budget.owner())
+    }
     fn value_type(&mut self, value: &filament_exact::ValueType) -> Result<(), Self::Error> {
         Ok(native_row::value_type(self.budget, self.locus, value)?)
     }
@@ -521,9 +542,12 @@ impl<'p> BarePackage<'p> {
                 };
                 // Identifier owns a separate copy from FairnessOperation.
                 work.text(name)?;
-                let operation = Identifier::new(name.to_owned()).map_err(|_| {
-                    BareClauseRefusal::from(fault("fairness-operation-name-is-admitted"))
-                })?;
+                let operation =
+                    crate::exact::identifier(name, work.budget.bounds(), work.budget.owner())
+                        .map_err(|stop| NativeRowError::stopped(stop, work.locus))?
+                        .ok_or_else(|| {
+                            BareClauseRefusal::from(fault("fairness-operation-name-is-admitted"))
+                        })?;
                 work.visit()?;
                 declaring.push(identity);
                 Ok(fsl_semantics::check::ClauseConstraint {
@@ -1328,7 +1352,10 @@ impl<'p> BarePackage<'p> {
             &mut |parameter| {
                 found.insert(&parameter.node_id);
             },
-        );
+            bounds,
+            storage,
+        )
+        .map_err(BareSelectionFailure::stopped("bare-term-free-binders"))?;
         let mut keys = Vec::with_capacity(found.len());
         let mut classes = Vec::with_capacity(found.len());
         let mut names = Vec::with_capacity(found.len());
@@ -1494,7 +1521,7 @@ impl<'p> BarePackage<'p> {
         let operation = anchor_member(&anchor.body, "operation")
             .and_then(text)
             .ok_or_else(malformed)?;
-        let declaring = self.protocol_role_model(context)?;
+        let declaring = self.protocol_role_model(context, bounds, storage)?;
         Ok(BareFrameOperation {
             declaring,
             operation: operation.to_owned(),
@@ -1507,6 +1534,8 @@ impl<'p> BarePackage<'p> {
     pub fn protocol_role_model(
         &self,
         model: &CheckedNodeId,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<EffectiveId, BareSelectionFailure> {
         let (_supply, identities) = self.witness()?;
         if let Some(identity) = identities
@@ -1521,8 +1550,10 @@ impl<'p> BarePackage<'p> {
         {
             return Ok(identity);
         }
-        self.source_object_effective_ids()
-            .map_err(|_| fault("source-object-rows-have-declaring-unit-identities"))?
+        self.source_object_effective_ids(bounds, storage)
+            .map_err(source_model_fault(
+                "source-object-rows-have-declaring-unit-identities",
+            ))?
             .get(model)
             .cloned()
             .ok_or_else(|| fault("protocol-role-model-is-selected"))
@@ -1588,7 +1619,7 @@ impl<'p> BarePackage<'p> {
         let operation = anchor_member(&anchor.body, "operation")
             .and_then(text)
             .ok_or_else(malformed)?;
-        let declaring = self.protocol_role_model(context)?;
+        let declaring = self.protocol_role_model(context, bounds, storage)?;
         Ok(BareFrameOperation {
             declaring,
             operation: operation.to_owned(),
@@ -1658,8 +1689,10 @@ impl BarePackage<'_> {
         let source_objects = match &prepared {
             Some(prepared) => std::borrow::Cow::Borrowed(prepared.source_objects),
             None => std::borrow::Cow::Owned(
-                self.source_object_effective_ids()
-                    .map_err(|_| fault("source-object-rows-have-declaring-unit-identities"))?,
+                self.source_object_effective_ids(bounds, storage)
+                    .map_err(source_model_fault(
+                        "source-object-rows-have-declaring-unit-identities",
+                    ))?,
             ),
         };
         let graph = match &prepared {
@@ -1763,7 +1796,6 @@ impl BarePackage<'_> {
                 }
             }
             let name = copy_text(&row.name)?;
-            let role = filament_exact::Role::new(copy_text("claim")?);
             let node =
                 read_node(&row.declaration)?.ok_or_else(|| fault("bare-claim-row-names-a-node"))?;
             let key =
@@ -1806,7 +1838,9 @@ impl BarePackage<'_> {
             // `self` is typed `Reference<T>`; its type projection names `T`.
             let context_type = match &types {
                 Some(types) => self.prepared_clause_receiver(types, receiver)?,
-                None => self.protocol_parameter_type_in(receiver, &source_objects)?,
+                None => {
+                    self.protocol_parameter_type_in(receiver, &source_objects, bounds, storage)?
+                }
             };
             let filament_exact::ValueType::Reference(context) = &context_type else {
                 return Err(malformed());
@@ -1842,7 +1876,8 @@ impl BarePackage<'_> {
             declarations.push(BareStateClauseDeclaration {
                 name,
                 identity: key,
-                claim: filament_exact::Origin::new(role, row.occurrence.ordinal),
+                claim: crate::exact::origin("claim", row.occurrence.ordinal, bounds, storage)
+                    .map_err(BareSelectionFailure::stopped("bare-state-clause-claim"))?,
                 context,
                 operation,
                 observation,
@@ -1935,7 +1970,7 @@ impl<'p> BarePackage<'p> {
             &mut filament_contract_model::CheckedNativeTraversalBudget::new(bounds, storage),
         )?;
         let caller = PreparationCaller::borrowing(bounds, storage);
-        let admission = SlotAdmission(Some(&caller));
+        let admission = SlotAdmission::Provision(&caller);
         let result = self
             .project_state_clause_using(
                 clause,
@@ -1988,13 +2023,13 @@ impl<'p> BarePackage<'p> {
         let mut found = None;
         for node in &package.resolved_graph().nodes {
             admission.work(1)?;
-            let key = match admission.0 {
+            let key = match admission.provision() {
                 Some(caller) => caller.key(graph, &node.node_id)?,
                 None => graph.key(&node.node_id, bounds, storage).map_err(
                     BareSelectionFailure::wire("bare-package-has-structural-keys"),
                 )?,
             };
-            let equal = match admission.0 {
+            let equal = match admission.provision() {
                 Some(caller) => caller.compare_keys(&key, clause)?.is_eq(),
                 None => key == *clause,
             };
@@ -2023,7 +2058,7 @@ impl<'p> BarePackage<'p> {
                     .map_projection_result(make_walker())?
                     .with_populations(self);
                 Ok(
-                    move |root: &NodeKey, keys: &[NodeKey], owner| match admission.0 {
+                    move |root: &NodeKey, keys: &[NodeKey], owner| match admission.provision() {
                         Some(caller) => admission.map_projection_result(
                             walker.project_term_with(root, keys, 0, owner, caller),
                         ),
@@ -2105,7 +2140,7 @@ impl<'p> BarePackage<'p> {
             };
             let copied = admission.text(parameter_name)?;
             admission.push(&mut names, copied)?;
-            let key = match admission.0 {
+            let key = match admission.provision() {
                 Some(caller) => caller.key(graph, target)?,
                 None => graph
                     .key(target, bounds, storage)
@@ -2115,7 +2150,7 @@ impl<'p> BarePackage<'p> {
             };
             admission.push(&mut keys, key)?;
         }
-        let index = match (selected_claim, admission.0) {
+        let index = match (selected_claim, admission.provision()) {
             (Some((_, index)), _) => Some(index),
             (None, Some(caller)) => caller.declaration_index(
                 package,
@@ -2131,7 +2166,7 @@ impl<'p> BarePackage<'p> {
         }
         .ok_or_else(malformed)?;
         let project = prepare_project()?;
-        let root = match admission.0 {
+        let root = match admission.provision() {
             Some(caller) => caller.key(graph, body)?,
             None => graph
                 .key(body, bounds, storage)
@@ -2160,7 +2195,7 @@ impl<'p> BarePackage<'p> {
             };
             for claim in claims {
                 admission.work(1)?;
-                let same = match admission.0 {
+                let same = match admission.provision() {
                     Some(caller) => caller
                         .compare_ids(&claim.declaration, &node.node_id)?
                         .is_eq(),
@@ -2200,14 +2235,14 @@ impl<'p> BarePackage<'p> {
                 admission.push(&mut population_bounds, (declaration, bound.maximum))?;
             }
         }
-        if let Some(caller) = admission.0 {
+        if let Some(caller) = admission.provision() {
             caller.work(1)?;
             caller.storage(8)?;
             projection.bind_prepared_owner(self.owner());
         }
         let mut parameters = Vec::new();
         for (name, key) in names.into_iter().zip(&keys) {
-            let slot = match admission.0 {
+            let slot = match admission.provision() {
                 Some(caller) => projection.local_slot_with(key, caller)?,
                 None => projection.local_slot(key),
             }
@@ -2270,7 +2305,7 @@ impl<'p> BarePackage<'p> {
         let graph = wire_graph(package, bounds, storage).map_err(BareSelectionFailure::wire(
             "bare-package-has-structural-keys",
         ))?;
-        let admission = SlotAdmission(None);
+        let admission = SlotAdmission::Plain(bounds, storage);
         let result = self.project_state_clause_using(
             clause,
             name,
@@ -2307,7 +2342,13 @@ impl<'p> BarePackage<'p> {
                     })
                 {
                     projection
-                        .select_occurrences_within(package.source_map(), &row.declaration_region);
+                        .select_occurrences_within(
+                            package.source_map(),
+                            &row.declaration_region,
+                            bounds,
+                            storage,
+                        )
+                        .map_err(BareSelectionFailure::stopped("bare-state-clause-occurrences"))?;
                 }
                 if projection
                     .has_unrepresented_types(types, bounds, storage)
@@ -2780,17 +2821,20 @@ impl<'p> BarePackage<'p> {
                 filament_contract_model::CheckedUseLocationReadError::MissingRow,
             ))?;
         let application = self
-            .node_key(&row.application)
+            .node_key(&row.application, bounds, storage)
+            .map_err(OccurrenceSourceRefusal::Stopped)?
             .ok_or(OccurrenceSourceRefusal::UnknownNode)?;
         let region = crate::read::source_region(&row.region)
             .map_err(|_| OccurrenceSourceRefusal::MissingRegion)?;
-        let occurrence = filament_semantic_value::provenance::OccurrenceKey::new(
-            application,
-            filament_exact::Origin::new(
-                filament_exact::Role::new(row.occurrence.role.as_wire()),
-                row.occurrence.ordinal,
-            ),
-        );
+        let origin = crate::exact::origin(
+            row.occurrence.role.as_wire(),
+            row.occurrence.ordinal,
+            bounds,
+            storage,
+        )
+        .map_err(OccurrenceSourceRefusal::Stopped)?;
+        let occurrence =
+            filament_semantic_value::provenance::OccurrenceKey::new(application, origin);
         Ok(vec![OccurrenceSource { occurrence, region }])
     }
 
@@ -2962,7 +3006,11 @@ impl<'p> BarePackage<'p> {
                     .ok_or_else(malformed)?;
                 work.value_type(value_type)?;
                 work.text(name)?;
-                Ok((name.to_owned(), value_type.clone()))
+                let (bounds, storage) = work.exact();
+                let value_type = value_type
+                    .checked_copy(bounds, storage)
+                    .map_err(|stop| BareClauseRefusal::Stopped(stop).into())?;
+                Ok((name.to_owned(), value_type))
             };
         let over = binder(parts.over)?;
         let (activation, trigger) = match parts.activation {
@@ -2997,7 +3045,11 @@ impl<'p> BarePackage<'p> {
                 .ok_or_else(malformed)?;
             work.value_type(value_type)?;
             work.text(capture)?;
-            captures.push((capture.clone(), value_type.clone()));
+            let (bounds, storage) = work.exact();
+            let value_type = value_type
+                .checked_copy(bounds, storage)
+                .map_err(|stop| BareClauseRefusal::Stopped(stop).into())?;
+            captures.push((capture.clone(), value_type));
         }
         let uses = parts.formula;
         work.items(uses.len())?;

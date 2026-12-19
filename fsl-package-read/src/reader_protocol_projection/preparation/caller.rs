@@ -450,7 +450,7 @@ impl ReaderProvision for PreparationCaller<'_> {
     ) -> Result<std::cmp::Ordering, AdmissionStopped> {
         self.admitted(|preparation| {
             Ok(crate::wire_id::compare_node_keys_native(left, right, preparation)
-                .map_err(WireGraphPreparationError::from)?)
+                .map_err(native_wire)?)
         })
     }
     #[implements("FR-226-AC-13")]
@@ -728,7 +728,7 @@ pub(super) fn binders_with<'a>(
 ) -> Result<Vec<&'a filament_contract_model::CheckedSemanticNodeV2>, WireGraphPreparationError> {
     let mut found: Vec<&filament_contract_model::CheckedSemanticNodeV2> = Vec::new();
         crate::introduced_binders::reach_term_with(
-            &mut |id, preparation| {
+            &mut |id: &CheckedNodeId, preparation: &mut InputPreparation<'_>| {
                 for node in &admitted.resolved_graph().nodes {
                     preparation.work(0)?;
                     if super::compare_node_ids(&node.node_id, id, preparation)?.is_eq() {
@@ -739,7 +739,8 @@ pub(super) fn binders_with<'a>(
             },
             scope,
             name,
-            &mut |node, preparation| {
+            &mut |node: &'a filament_contract_model::CheckedSemanticNodeV2,
+                 preparation: &mut InputPreparation<'_>| {
                 if let Some(wanted) = name {
                     // The name filter reads a Text-bearing name member;
                     // its payload is borrowed by the native reader.
@@ -775,4 +776,22 @@ pub(super) fn binders_with<'a>(
             preparation,
         )?;
     Ok(found)
+}
+
+/// A native structural comparison failure as the preparation failure it is;
+/// the caller's stop stays a stop.
+fn native_wire(
+    original: crate::wire_id::NativeWireGraphError<Stop>,
+) -> WireGraphPreparationError {
+    use crate::wire_id::NativeWireGraphError as Native;
+    match original {
+        Native::Funding(stop) => WireGraphPreparationError::Stopped(stop),
+        Native::Wire(original) => WireGraphPreparationError::Wire(original),
+        Native::Preparation(original) => original,
+        Native::Allocation(original) => WireGraphPreparationError::Allocation(original),
+        Native::NativeAllocation { requested, source } => {
+            WireGraphPreparationError::NativeAllocation { requested, source }
+        }
+        Native::SizeOverflow => WireGraphPreparationError::SizeOverflow,
+    }
 }
