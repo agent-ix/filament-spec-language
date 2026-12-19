@@ -33,9 +33,9 @@ Independent facts SHALL remain independently inspectable; a missing or
 unestablished fact SHALL NOT be converted to false, settled, closed or complete.
 
 If required evidence is missing, inconsistent, unsupported by the selected
-profile, or exceeds an applicable work limit, the evaluator SHALL return the
-corresponding typed incomplete, refused or unsupported outcome without a
-partial temporal truth. It SHALL preserve each independently settled sibling
+profile, or reaches an applicable stage-owned bound or deadline, the
+evaluator SHALL return the corresponding typed incomplete, refused or
+unsupported outcome without a partial temporal truth. It SHALL preserve each independently settled sibling
 obligation when another obligation cannot be completed, as required by FR-043.
 
 Where the checked-package route accepts a correction or revised evaluation,

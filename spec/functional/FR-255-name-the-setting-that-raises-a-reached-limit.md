@@ -475,11 +475,14 @@ accepted only when that operation exposes the bound; an unavailable setting
 is refused before work starts. The lists name bounds each operation constructs
 or consumes, not every registered setting or default.
 
-Each lifecycle route resolves an omitted request `deadline_ms` from the finite
-`evaluation.deadline_ms` default, and the frontend arms it at intake. A
-supplied finite `deadline_ms` overrides the default. External replay and
-independent checking require a finite deadline and never accept
-`DeadlineSupply::Unbounded`.
+Every lifecycle route accepts `evaluation.deadline_ms` as the finite default
+and resolves an omitted request `deadline_ms` from it. The frontend arms the
+deadline at intake. A supplied finite `deadline_ms` may shorten that inherited
+default, but never extend it; the effective deadline is the earlier of the
+finite default and the requested finite deadline. The frontend carries the
+armed deadline through evaluation and publication. Only the trusted-local
+path may select `DeadlineSupply::Unbounded`. External replay and independent
+checking require a finite deadline and never accept `DeadlineSupply::Unbounded`.
 
 When an item states an engine limit in its own member (a `simulation` item's `max_steps`, a probabilistic item's `limits` or `timed_sampling.max_sample_steps`, a hybrid item's `hybrid.limits`, an explicit-state item's `temporal.limits`, `temporal.witness_samples` or `temporal.smt_encoding`) and the caller passes the setting that names the same bound, the request SHALL be refused `invalid-request` naming the item and the setting before any item runs, as FR-312 and FR-1015 refuse a bound stated twice; no run depends on which of the two bounds is larger. `certificate_check.max_rank` is accepted by `analyze` and `monitor` and carried with the caller's engine bounds; no item member states it.
 
@@ -515,12 +518,13 @@ items: `emit.output_bytes`, `expansion.max_candidates`,
 `smt_encoding.max_applications`, `smt_encoding.max_monitor_atoms`,
 `smt_encoding.max_monitor_states`, `smt_encoding.max_candidates`,
 `smt_encoding.max_script_bytes`,
+`evaluation.live_occurrences`,
 `certificate_check.max_certificate_edges`,
 `certificate_check.max_certificate_bytes`,
 `certificate_check.max_working_bytes` and `certificate_check.max_rank` when
 the corresponding analysis items are selected. Analyze does not consume
 `render.*`, `prepare.*`, `explore.*`, `progress.covered_positions`,
-`evaluation.live_occurrences`, `monitor.*`, `temporal_evidence.*` or
+`monitor.*`, `temporal_evidence.*` or
 `plan_search.*`.
 
 `smt.max_solver_steps` and `smt.max_solver_time` are not accepted by `analyze` or `monitor` and are refused as unavailable settings, because no engine reads a caller's bound for them. Accepting them, as an `analyze` and `monitor` caller limit when SMT items are selected, remains required and is pending an SMT consumer (QSL-2946); they stay accepted by the settings operation (FR-255-AC-14). FR-255-AC-24 enumerates the accepted settings and so excludes them until then.
@@ -539,7 +543,7 @@ it uses: `s1.input_bytes`, `s1.tokens`, `s1.nodes`, `s1.work_units`, `s1.diagnos
 `observation.values`, `identity.input_bytes`, `i2.input_bytes`, `i2.nodes`,
 `i2.edges`, `i2.occurrences`, `i2.diagnostics`, `i2.work_units`,
 `i2.native_join_storage`, `i2.read_storage_bytes`, all `value.*` and
-`storage.*` settings,
+`storage.*` settings, `evaluation.live_occurrences`,
 `dependency.libraries`,
 `dependency.import_edges`, `dependency.source_bytes`, `library.definitions`,
 `library.dependency_edges`, `library.artifact_bytes`,
@@ -582,7 +586,7 @@ request can execute: `s1.input_bytes`, `s1.tokens`, `s1.nodes`, `s1.work_units`,
 `observation.values`, `identity.input_bytes`, `i2.input_bytes`, `i2.nodes`,
 `i2.edges`, `i2.occurrences`, `i2.diagnostics`, `i2.work_units`,
 `i2.native_join_storage`, `i2.read_storage_bytes`, all `value.*` and
-`storage.*` settings,
+`storage.*` settings, `evaluation.live_occurrences`,
 `dependency.libraries`,
 `dependency.import_edges`, `dependency.source_bytes`, `library.definitions`,
 `library.dependency_edges`, `library.artifact_bytes`,
@@ -606,7 +610,7 @@ or `plan_search.*`; it also does not consume
 `model_check.max_messages`, `prepare.*`, `simulation.max_steps`,
 `expansion.max_candidates`, `expansion.max_trials`,
 `expansion.max_clause_invocations`,
-`evaluation.live_occurrences`, `temporal_evidence.*`, `progress.covered_positions`,
+`temporal_evidence.*`, `progress.covered_positions`,
 or `monitor.*`. It does not render output or explore a state graph. These
 settings SHALL be refused as operation-unavailable.
 
@@ -763,7 +767,7 @@ projection is bounded by its owner's byte limit.
 | Bound owner | Stop cause | Settings |
    | --- | --- | --- |
 | Semantic value-size bounds | `value-limit` | `value.*`, `supplied.numeric_magnitude_bits`, `s3.rational_bits`, `s3.decimal_scale`, `s3.decimal_literal_scale`, `s3.decimal_literal_scale_total`, `exact_prob.precision_bits`, `exact_prob.max_precision_bits`, `exact_prob.max_rational_bits`, `exact_prob.max_clock_scale`, `exact_prob.max_clock_cap`, `hybrid.max_coefficient_bits` |
-| Retained, working or produced-output byte bounds | `storage-limit` | `storage.*`, `analysis.retained_bytes`, `i2.native_join_storage`, `i2.read_storage_bytes`, `monitor.preparation_storage`, `prepare.code_bytes`, `hybrid.max_zone_bytes`, `zone_check.max_zone_bytes`, `certificate_check.max_working_bytes`, `smt_encoding.max_script_bytes`, `temporal_evidence.result_bytes`, `render.output_bytes`, `emit.output_bytes`, `export.output_bytes`, `export_evidence.max_memory`, `export_evidence.max_output` |
+| Retained, working or produced-output byte bounds | `storage-limit` | `storage.*`, `analysis.retained_bytes`, `i2.native_join_storage`, `i2.read_storage_bytes`, `monitor.preparation_storage`, `prepare.code_bytes`, `generate.output_bytes`, `emit.use_location_storage`, `plan_search.max_state_key_bytes`, `model_check.spill_memory_ceiling_bytes`, `zone_check.max_zone_bytes`, `certificate_check.max_working_bytes`, `smt_encoding.max_script_bytes`, `temporal_evidence.result_bytes`, `render.output_bytes`, `emit.output_bytes`, `export.output_bytes`, `export_evidence.max_memory`, `export_evidence.max_output` |
 | Supplied or document input-byte bounds | `input-limit` | `extraction.source_bytes`, `s1.input_bytes`, `s3.input_bytes`, `intake.input_bytes`, `observation.input_bytes`, `identity.input_bytes`, `i2.input_bytes`, `replay.input_bytes`, `dependency.source_bytes`, `library.artifact_bytes`, `library.single_artifact_bytes`, `temporal_evidence.request_bytes`, `temporal_evidence.member_bytes`, `certificate_check.max_certificate_bytes`, `export_evidence.max_artifact` |
 | Discrete stage, engine and reader counts | `search-limit` | The remaining settings whose table limit kind is a record, node, edge, candidate, trial, clause invocation, state, transition, visit, sample, draw, iteration, witness, activation or test count, including `model.sequence_maximum`, `exact_prob.max_clocks`, `temporal_evidence.history_span`, `output.projected_nodes` and `progress.covered_positions` |
 | Live-frame bound | `live-frames` | `evaluation.live_occurrences` |

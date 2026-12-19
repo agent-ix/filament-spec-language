@@ -163,8 +163,8 @@ pub enum RunEnd {
   `Undefined`, leaves its node open `UndecidedSuccessor` like any undecided
   expansion, and is also refuting evidence of every state-graph item over
   the subject (FR-168 "Undefined evaluation").
-- When `max_states`, `max_transitions`, a clause meter or a cancelled
-  `Cancel` handle stops the run, every discovered node not yet expanded SHALL be open,
+- When `max_states`, `max_transitions` or a cancelled `Cancel` handle stops
+  the run, every discovered node not yet expanded SHALL be open,
   `NotExpanded`, and `end` SHALL be `Stopped` with that limit.
 - Every other node SHALL be closed: in an unreduced run its retained outgoing
   edges are exactly its FR-120 successors; in a reduced run its selected
@@ -173,7 +173,7 @@ pub enum RunEnd {
   runs on the calling thread. When a state's expansion has at least two
   successors, `workers` above 1 SHALL canonicalise and encode those
   successors concurrently, using up to `workers` workers. The state
-  expansion, successor merge, graph mutation and shared-budget charges SHALL
+  expansion, successor merge and graph mutation SHALL
   remain in parent discovery order. `workers` 0 SHALL be refused before the
   subject is explored.
 

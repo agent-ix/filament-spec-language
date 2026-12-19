@@ -468,12 +468,14 @@ pub enum DeadlineSupply {
   `evaluation` and `supplied`: `Milliseconds(n)`, the FSpec FR-331
   `deadline_ms` of the request, or `Unbounded` only for an explicitly trusted
   local run. An omitted wire deadline is supplied as FR-255's finite default
-  (`TBD(measurement)`); external replay and independent checking always use a
+  (`TBD(measurement)`); a requested finite deadline can only shorten that
+  inherited default. External replay and independent checking always use a
   finite deadline and cannot select `Unbounded`. `analyze` reads no clock and
   never measures the deadline (FR-276). The frontend that owns the timer
-  arms it from `deadline` at the call and, when it expires, cancels the
-  request's `Cancel` handle with `CancelCause::Deadline`; `analyze` sees the
-  expiry only through that handle. `analyze` passes `deadline` to no engine:
+  arms it at intake from the effective deadline, carries it through
+  evaluation and publication, and, when it expires, cancels the request's
+  `Cancel` handle with `CancelCause::Deadline`; `analyze` sees the expiry only
+  through that handle. `analyze` passes `deadline` to no engine:
   it is part of the request so that the request states its deadline and the
   timer is armed from that one value.
 - `SimulationLimits`: the exploration limits `explore.states` and

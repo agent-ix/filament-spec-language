@@ -71,9 +71,9 @@ the first position where the outputs differ.
   observation at the joint position, with object parameters bound to their
   universe keys in every component of their alias.
 - **Intervals.** An interval operator SHALL count joint positions.
-- **Work.** The evaluator SHALL charge one TR-5 work unit per (temporal
-  node, joint position) visit, and a clause meter SHALL stop it as FR-125
-  states.
+- **Visits.** The temporal stage SHALL count each (temporal node, joint
+  position) visit against `temporal_evidence.evaluation_steps`. Reaching the
+  bound returns the common `search-limit` stop before the next visit.
 - The value SHALL be a function of the body, the traces and the binding.
 
 ## Acceptance Criteria

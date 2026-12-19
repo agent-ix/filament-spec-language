@@ -99,8 +99,9 @@ one mapping row.
 - A population reference SHALL evaluate to the objects of that population
   in the observed state, in ascending key order.
 - Each form SHALL be evaluated through the one clause evaluator (ADR-016
-  FE-3, FR-107) over the state's observation, charging one work unit per
-  object visited and per `seq` element.
+  FE-3, FR-107) over the state's observation. Population and sequence
+  traversal follows the finite values present in the observation; it has no
+  shared evaluator work allowance.
 - `only` SHALL evaluate to `e` for the one object satisfying `c`; when no
   object or more than one satisfies it, the form SHALL evaluate undefined,
   so the row that contains it evaluates undefined and the refinement settles
