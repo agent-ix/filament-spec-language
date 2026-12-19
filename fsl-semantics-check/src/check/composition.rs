@@ -23,9 +23,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use filament_contract_model::{NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource};
-use filament_exact::{
-    Bounds, Identifier, NodeKey, SemanticStop, Stop, StorageBudget, StorageLease,
-};
+use filament_exact::{Bounds, Identifier, NodeKey, Stop, StorageBudget, StorageLease};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::fairness::{
     FairnessConstraint, FairnessGranularity, FairnessKind, PropertyForm,
@@ -1948,7 +1946,7 @@ fn resolve_operation(
         name: name.name.clone(),
         span: name.span,
     };
-    let parts = name_parts(name, 3).ok_or_else(missing)?;
+    let parts = name_parts(name, 3, exact)?.ok_or_else(missing)?;
     let written = parts.first().ok_or_else(missing)?;
     for component in components {
         if component.alias != written.as_str() && component.name != written.as_str() {

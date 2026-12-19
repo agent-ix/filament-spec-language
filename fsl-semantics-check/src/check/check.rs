@@ -248,7 +248,7 @@ impl StagedTypes {
 
 /// Read access to a pending model admission whose bounds and storage
 /// lifetime the reader does not name.
-pub trait StagedReads {
+pub(crate) trait StagedReads {
     /// Run `read` over the pending admission.
     fn read(
         &self,

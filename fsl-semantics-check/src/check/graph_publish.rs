@@ -71,24 +71,24 @@ impl SourceCheckedGraph {
                 })
                 .collect(),
         );
-        let claim_populations: ClaimPopulations = self
-            .requirements
-            .keys()
-            .filter_map(|claim| {
-                let elements = self.item_elements(claim)?.map(|elements| {
-                    elements
-                        .into_iter()
-                        .filter_map(|element| match element {
-                            AbstractionKey::Population(key) => Some(key),
-                            AbstractionKey::Object(_)
-                            | AbstractionKey::Relationship(_)
-                            | AbstractionKey::Frame(_) => None,
-                        })
-                        .collect()
-                });
-                Some((claim.clone(), elements))
-            })
-            .collect::<BTreeMap<_, _>>();
+        let mut claim_populations: ClaimPopulations = BTreeMap::new();
+        for claim in self.requirements.keys() {
+            let Some(elements) = self.item_elements(claim, exact.bounds(), exact.storage())? else {
+                continue;
+            };
+            let populations = elements.map(|elements| {
+                elements
+                    .into_iter()
+                    .filter_map(|element| match element {
+                        AbstractionKey::Population(key) => Some(key),
+                        AbstractionKey::Object(_)
+                        | AbstractionKey::Relationship(_)
+                        | AbstractionKey::Frame(_) => None,
+                    })
+                    .collect()
+            });
+            claim_populations.insert(claim.clone(), populations);
+        }
         self.checked = Arc::new(construct::rebind_step_relations(
             &self.checked,
             construct::StepBindingParts {

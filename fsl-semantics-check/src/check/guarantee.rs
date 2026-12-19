@@ -1250,7 +1250,7 @@ impl SourceCheckedGraph {
         let key = self
             .guarantee_node_key(&form.name.name, exact)?
             .ok_or_else(|| internal("guarantee-node-is-keyed"))?;
-        let refusal = self.unbound_elements(clause_node, &facts, relation);
+        let refusal = self.unbound_elements(clause_node, &facts, relation, exact)?;
         Ok(CheckedImplementationGuarantee {
             name: form.name.name.clone(),
             key,
@@ -1389,7 +1389,7 @@ impl SourceCheckedGraph {
             name: name.name.clone(),
             span: name.span,
         };
-        let parts = name_parts(name, 3).ok_or_else(missing)?;
+        let parts = name_parts(name, 3, exact)?.ok_or_else(missing)?;
         let declaring = self
             .model_names
             .read(parts[0].as_str(), None)
@@ -1480,20 +1480,22 @@ impl SourceCheckedGraph {
         clause: &TemporalClauseNode,
         facts: &GuaranteeClause,
         relation: &CheckedAbstractionRelation,
-    ) -> Option<GuaranteeItemRefusal> {
+        exact: Exact<'_>,
+    ) -> Result<Option<GuaranteeItemRefusal>, Stop> {
         let occurrence = OccurrenceKey::new(
             super::claims::wire(clause.identity().clone()),
             clause.claim().clone(),
         );
         let mut elements: BTreeSet<AbstractionKey> = self
-            .item_elements(&occurrence)
+            .item_elements(&occurrence, exact.bounds(), exact.storage())?
             .and_then(Result::ok)
             .unwrap_or_default();
         for operation in &facts.operations {
-            let declaring =
-                self.checked.object_types().keys().find(|key| {
-                    self.checked.object_nodes().get(*key) == Some(&operation.context)
-                })?;
+            let Some(declaring) = self.checked.object_types().keys().find(|key| {
+                self.checked.object_nodes().get(*key) == Some(&operation.context)
+            }) else {
+                return Ok(None);
+            };
             elements.insert(AbstractionKey::Frame(OperationKey {
                 declaring: declaring.clone(),
                 operation: operation.operation.clone(),
@@ -1503,10 +1505,10 @@ impl SourceCheckedGraph {
             .into_iter()
             .filter(|key| relation.get(key).is_none())
             .collect();
-        unbound
+        Ok(unbound
             .first()
             .cloned()
-            .map(|element| GuaranteeItemRefusal { element, unbound })
+            .map(|element| GuaranteeItemRefusal { element, unbound }))
     }
 
     /// The name of a `TypeFormHead::Name` type, when `head` is one.
@@ -1848,7 +1850,7 @@ impl SourceCheckedGraph {
         // Source order: the member spans give it back.
         progress.sort_by_key(|member| (member.source.start, member.source.end));
         environment.sort_by_key(|member| (member.source.start, member.source.end));
-        let refusal = self.unbound_elements(clause_node, &facts, relation);
+        let refusal = self.unbound_elements(clause_node, &facts, relation, exact)?;
         Ok(CheckedImplementationGuarantee {
             name: read.name.clone(),
             key,

@@ -893,14 +893,25 @@ fn finish(
     ))?;
     // FR-304: the unit's `abstraction` declarations check to the one
     // relation the package carries.
-    match graph.check_declared_abstraction() {
+    match graph.check_declared_abstraction(super::super::exact_ops::Exact::new(
+        exec.bounds(),
+        exec.storage(),
+    )) {
         Ok(relation) => graph.abstraction = relation,
         Err(found) => {
             return Err(found
                 .into_iter()
-                .map(|(index, refusal)| SemanticCheckRefusal {
-                    location: graph.abstraction_location(index),
-                    cause: Box::new(CheckCause::Abstraction(Box::new(refusal))),
+                .map(|(index, refusal)| {
+                    let location = graph.abstraction_location(index);
+                    match refusal {
+                        AbstractionRefusal::Stopped(stop) => {
+                            super::super::stage_exec::stop_refusal(&location, &stop)
+                        }
+                        refusal => SemanticCheckRefusal {
+                            location,
+                            cause: Box::new(CheckCause::Abstraction(Box::new(refusal))),
+                        },
+                    }
                 })
                 .collect());
         }

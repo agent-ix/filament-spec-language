@@ -2762,7 +2762,9 @@ impl SourceCheckedGraph {
         bounds: &filament_exact::Bounds,
         storage: &filament_exact::StorageBudget,
     ) -> Result<(), Vec<AbstractionRefusal>> {
-        let relation = shared.check_abstraction(bindings)?.with_sites(sites);
+        let relation = shared
+            .check_abstraction(bindings, bounds, storage)?
+            .with_sites(sites);
         let mut graph = shared
             .checked_copy(bounds, storage)
             .map_err(|stop| vec![AbstractionRefusal::Stopped(stop)])?;
