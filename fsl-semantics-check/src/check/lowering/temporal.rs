@@ -725,7 +725,7 @@ impl Lowering<'_> {
                 ),
             };
             if let (Some(interval_site), true) = (input.interval_site, written) {
-                self.charge(1, &location)?;
+                self.poll(&location)?;
                 let site = interval_site(index);
                 let source_ordinal = u64::try_from(index)
                     .map_err(|_| stage_fault(&location, "interval-ordinal-fits"))?;

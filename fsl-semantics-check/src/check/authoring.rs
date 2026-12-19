@@ -193,7 +193,6 @@ struct Observation {
 #[derive(Debug)]
 pub(crate) struct State {
     cancel: Cancel,
-    counted_polls: u64,
     budget: OutputAdmission,
     values: super::stage_exec::StageExec,
     limit: Option<OutputAdmissionFailure>,
@@ -310,7 +309,6 @@ impl AuthoringObservation {
             state: Mutex::new(State {
                 values: super::stage_exec::StageExec::observing(cancel.clone()),
                 cancel,
-                counted_polls: 0,
                 budget: OutputAdmission::new(limits),
                 limit: None,
                 uses: Vec::new(),
@@ -364,15 +362,6 @@ impl AuthoringObservation {
             }
         });
         Ok((state.profile.take(), output))
-    }
-
-    /// Polls belonging to output preparation while a front-end work count was active.
-    pub fn counted_polls(&self) -> u64 {
-        self.0
-            .state
-            .lock()
-            .expect("authoring state lock")
-            .counted_polls
     }
 
     /// Admit existing source-location traversal for the query before doing it.
@@ -1718,12 +1707,7 @@ impl State {
 
     #[implements("FR-255-AC-72")]
     fn stopped(&mut self) -> bool {
-        let before = self.cancel.charges();
-        let cancelled = self.cancel.poll();
-        self.counted_polls = self
-            .counted_polls
-            .saturating_add(u64::from(self.cancel.charges().saturating_sub(before)));
-        cancelled || self.limit.is_some()
+        self.cancel.poll() || self.limit.is_some()
     }
 
     pub(crate) fn remaining_work(&self) -> u64 {
@@ -1733,12 +1717,7 @@ impl State {
     }
 
     pub(crate) fn observe_native<T>(&mut self, run: impl FnOnce(&Cancel) -> T) -> T {
-        let before = self.cancel.charges();
-        let result = run(&self.cancel);
-        self.counted_polls = self
-            .counted_polls
-            .saturating_add(u64::from(self.cancel.charges().saturating_sub(before)));
-        result
+        run(&self.cancel)
     }
 
     pub(crate) fn copy_type(&mut self, value_type: &ValueType) -> Option<ValueType> {

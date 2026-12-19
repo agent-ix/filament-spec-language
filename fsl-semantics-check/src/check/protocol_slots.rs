@@ -1824,10 +1824,10 @@ pub(crate) fn check(
             let mut scratch = EvaluationScratch::default();
             let mut can_exit = false;
             loop {
-                if let Err(denied) = cx.exec.charge_work(1) {
+                if let Err(stop) = cx.exec.bounds().poll() {
                     checker.refusals.push((
                         repeat.name.span,
-                        work_limit(denied.limit, denied.actual, repeat.name.span, regions),
+                        super::stage_exec::stop_refusal(&Location::root(Origin::Expression), &stop),
                     ));
                     break;
                 }
@@ -2008,25 +2008,6 @@ fn nested_repeats(
     nested
 }
 
-fn work_limit(
-    limit: u64,
-    actual: u128,
-    span: Span,
-    regions: &crate::check::DeclarationRegions,
-) -> SemanticCheckRefusal {
-    SemanticCheckRefusal {
-        location: Location::root(Origin::Expression),
-        cause: Box::new(super::limit_cause(
-            &fsl_foundation::diagnostic::LimitExceeded::new(
-                fsl_foundation::Setting::S3WorkUnits,
-                limit,
-                actual,
-            )
-            .at(regions.at_span(span).map(Locus::Region)),
-        )),
-    }
-}
-
 /// FR-218 "Scopes": the smallest control of `checked`'s `run` tree that
 /// strictly holds every node `by` the role `role` (an `attempt`, `event` or
 /// `commit` written `by` it, a `choice` or `repeat` it owns): the lowest
@@ -2167,25 +2148,17 @@ fn partition(
         .iter()
         .map(|guard| atom_indices(guard, &atoms))
         .collect::<Vec<_>>();
-    let too_large = |limit: u64, actual: u128| SemanticCheckRefusal {
-        location: Location::root(Origin::Expression),
-        cause: Box::new(super::limit_cause(
-            &fsl_foundation::diagnostic::LimitExceeded::new(
-                fsl_foundation::Setting::S3WorkUnits,
-                limit,
-                actual,
-            )
-            .at(regions.at_span(choice.name.span).map(Locus::Region)),
-        )),
-    };
     let mut missing = false;
     let mut duplicate = false;
     let mut involved: BTreeSet<usize> = BTreeSet::new();
     let mut valuation = vec![false; atoms.expressions.len()];
     let mut scratch = EvaluationScratch::default();
     loop {
-        if let Err(denied) = cx.exec.charge_work(1) {
-            return Err(too_large(denied.limit, denied.actual));
+        if let Err(stop) = cx.exec.bounds().poll() {
+            return Err(super::stage_exec::stop_refusal(
+                &Location::root(Origin::Expression),
+                &stop,
+            ));
         }
         let mut covering = Vec::new();
         for (index, guard) in guards.iter().enumerate() {

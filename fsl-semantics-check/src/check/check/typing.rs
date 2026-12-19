@@ -3875,26 +3875,7 @@ impl<'a> Typer<'a> {
             dividend_range,
             divisor_range,
             crate::check::exact_ops::Exact::new(self.exec.bounds(), self.exec.storage()),
-            || {
-                super::poll_cancel(self.cancel, location)?;
-                if let Some(context) = self.context.as_mut() {
-                    if let Err(denied) = context.exec.charge_work(1) {
-                        return Err(SemanticCheckRefusal {
-                            location: location.clone(),
-                            cause: Box::new(CheckCause::ResourceExhausted(Box::new(
-                                StageLimitCause {
-                                    stage: CheckingStage::Typing,
-                                    kind: CheckingLimitKind::WorkBudget,
-                                    limit: denied.limit,
-                                    actual: denied.actual,
-                                    region: None,
-                                },
-                            ))),
-                        });
-                    }
-                }
-                Ok(())
-            },
+            || super::poll_cancel(self.cancel, location),
         );
 
         match result {
@@ -5153,39 +5134,7 @@ impl<'a> Typer<'a> {
                             let range = if let Some(selection) = selection {
                                 let dividend = self.static_range(&left);
                                 let divisor = self.static_range(&right);
-                                let mut charge = || {
-                                    super::poll_cancel(self.cancel, &location)?;
-                                    let denied = if let Some(context) = &mut self.context {
-                                        context
-                                            .exec
-                                            .charge_work(1)
-                                            .err()
-                                            .map(|denied| (denied.limit, denied.actual))
-                                    } else {
-                                        self.integer_division_work =
-                                            self.integer_division_work.saturating_add(1);
-                                        (self.integer_division_work > self.exec.work_limit())
-                                            .then_some((
-                                                self.exec.work_limit(),
-                                                u128::from(self.integer_division_work),
-                                            ))
-                                    };
-                                    match denied {
-                                        Some((limit, actual)) => Err(refuse(
-                                            &location,
-                                            CheckCause::ResourceExhausted(Box::new(
-                                                super::StageLimitCause {
-                                                    stage: super::CheckingStage::Typing,
-                                                    kind: super::CheckingLimitKind::WorkBudget,
-                                                    limit,
-                                                    actual,
-                                                    region: None,
-                                                },
-                                            )),
-                                        )),
-                                        None => Ok(()),
-                                    }
-                                };
+                                let mut charge = || super::poll_cancel(self.cancel, &location);
                                 super::integer_division_range::infer(
                                     operator,
                                     selection.profile(),

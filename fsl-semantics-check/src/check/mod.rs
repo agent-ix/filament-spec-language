@@ -319,11 +319,11 @@ pub mod test_support {
     }
 
     /// The stage context a direct family check runs under: value limits no
-    /// fixture reaches, and an unbounded work count.
+    /// fixture reaches.
     pub struct TestExec(super::stage_exec::StageExec);
 
     impl TestExec {
-        /// A context whose value limits and work count no fixture reaches.
+        /// A context whose value limits no fixture reaches.
         pub fn roomy() -> Self {
             Self(super::stage_exec::StageExec::roomy())
         }
@@ -2257,7 +2257,7 @@ impl PackageDeclarations {
     /// contract meter, the measure pass and the typer's node charge poll it
     /// at every charge, so a cancelled handle stops the check at its next
     /// charge, inside a declaration as well as between them. The stop is a
-    /// refusal list like a reached work budget; a caller that holds the
+    /// refusal list like a reached limit; a caller that holds the
     /// handle reads [`Cancel::tripped`] to tell the two apart.
     #[implements("FR-276-AC-2")]
     #[implements("FR-136-AC-8")]

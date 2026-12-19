@@ -67,7 +67,7 @@ impl Lowering<'_> {
     ) -> Result<Vec<Option<LoweredReward>>, SemanticCheckRefusal> {
         for random in model.random_parameters() {
             let at = crate::check::probabilistic::declaration_location(random.declared());
-            self.charge(1, &at)?;
+            self.poll(&at)?;
             if let Some(declaring) = random.operation().declaring_key() {
                 self.rooted_model_node(declaring, &at)?;
             }
@@ -77,7 +77,7 @@ impl Lowering<'_> {
         }
         for workload in model.workloads() {
             let at = crate::check::probabilistic::declaration_location(workload.declared());
-            self.charge(1, &at)?;
+            self.poll(&at)?;
             for (operation, _) in workload.operations() {
                 if let Some(declaring) = operation.declaring_key() {
                     self.rooted_model_node(declaring, &at)?;
@@ -89,7 +89,7 @@ impl Lowering<'_> {
         }
         for delay in model.delays() {
             let at = crate::check::probabilistic::declaration_location(delay.declared());
-            self.charge(1, &at)?;
+            self.poll(&at)?;
             if let Some(declaring) = delay.operation().declaring_key() {
                 self.rooted_model_node(declaring, &at)?;
             }
@@ -231,7 +231,7 @@ impl Lowering<'_> {
         ordinal: u64,
     ) -> Result<(NodeKey, usize), SemanticCheckRefusal> {
         let at = claim.declaration_location();
-        self.charge(1, &at)?;
+        self.poll(&at)?;
         let mut path = Vec::with_capacity(operands.len() + 1);
         path.push(PathSegment::Text(claim.name.clone()));
         path.extend(operands.iter().cloned());
@@ -282,7 +282,7 @@ impl Lowering<'_> {
         reward: &RewardDraft,
     ) -> Result<Option<LoweredReward>, SemanticCheckRefusal> {
         let at = reward.declaration_location();
-        self.charge(1, &at)?;
+        self.poll(&at)?;
         let operation = reward.operation();
         let Some(declaring) = operation.declaring_key() else {
             return Ok(None);

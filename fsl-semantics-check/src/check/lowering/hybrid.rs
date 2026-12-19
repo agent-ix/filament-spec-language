@@ -438,7 +438,7 @@ impl Lowering<'_> {
         let claim_record = self.selected_record(key.clone().into(), OccurrenceRole::Claim, &at)?;
         self.capture_owner(claim_record, use_roots, Some(formula_capture), &at)?;
         // A hybrid model's local state context has an empty population census.
-        self.charge(1, &at)?;
+        self.poll(&at)?;
         self.clause_population_domains(&at, claim_record, true, std::iter::empty(), None)?;
         Ok(LoweredHybridClaim { key, boolean })
     }
@@ -691,7 +691,7 @@ impl Lowering<'_> {
         if let Some((source_ordinal, site)) = interval {
             let source_ordinal = u64::try_from(source_ordinal)
                 .map_err(|_| stage_fault(location, "interval-ordinal-fits"))?;
-            self.charge(1, location)?;
+            self.poll(location)?;
             self.use_captures.edges[edge].interval = Some(super::use_capture::IntervalCapture {
                 location: site.clone(),
             });

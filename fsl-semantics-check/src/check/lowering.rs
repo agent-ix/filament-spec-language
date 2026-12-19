@@ -1228,8 +1228,7 @@ pub(crate) struct Lowering<'a> {
     source_value_member_nodes: BTreeMap<(NodeKey, String), NodeKey>,
     retained_record_value_nodes: BTreeSet<NodeKey>,
     source_result_nodes: BTreeMap<(NodeKey, String), NodeKey>,
-    /// The checking stage's work count (`CheckingLimits::work_budget`):
-    /// each node built and each group keyed charges it.
+    /// The checking stage's bounds and construction storage.
     exec: &'a mut StageExec,
     /// The check stage's node limit (`CheckingLimits::nodes`), and the
     /// units typing left of it: each text, float or recursion leaf costs one
@@ -1428,27 +1427,15 @@ fn union_fault(location: &Location, invariant: &'static str) -> SemanticCheckRef
     )
 }
 
-/// Take `work` units of the stage's discrete work (`s3.work_units`).
-fn charge_work(exec: &mut StageExec, work: u64) -> Result<(), NodeKeyRefusal> {
-    exec.charge_work(work)
-        .map_err(|denied| NodeKeyRefusal::WorkBudget {
-            limit: denied.limit,
-            actual: denied.actual,
-        })
+/// Observe `exec`'s cancellation, refusing with the stop at `location`.
+fn poll(exec: &StageExec, location: &Location) -> Result<(), SemanticCheckRefusal> {
+    exec.bounds()
+        .poll()
+        .map_err(|stop| super::stage_exec::stop_refusal(location, &stop))
 }
 
 fn preimage_refusal(location: &Location, refusal: NodeKeyRefusal) -> SemanticCheckRefusal {
     match refusal {
-        NodeKeyRefusal::WorkBudget { limit, actual } => refuse(
-            location,
-            CheckCause::ResourceExhausted(Box::new(StageLimitCause {
-                stage: CheckingStage::Typing,
-                kind: CheckingLimitKind::WorkBudget,
-                limit,
-                actual,
-                region: None,
-            })),
-        ),
         NodeKeyRefusal::InvalidGroup => fault(location, KeyFault::InvalidGroup),
         NodeKeyRefusal::Identity(identity) => refuse(location, CheckCause::Identity(identity)),
         refusal => refuse(location, CheckCause::NodePreimage(refusal)),
@@ -1840,18 +1827,6 @@ enum WalkSegment<'w> {
 }
 
 impl WalkSegment<'_> {
-    /// The segment's key spelling's byte length (`field:<name>`,
-    /// `position:<n>`, `inner`): what one materialized leaf path costs for
-    /// this segment.
-    fn key_bytes(self) -> u64 {
-        match self {
-            Self::Field(name) => key_length("field:".len() + name.len()),
-            Self::Position(position) => key_length("position:".len() + decimal_digits(position)),
-            Self::Inner => key_length("inner".len()),
-            Self::Member(name) => key_length("member:".len() + name.len()),
-        }
-    }
-
     /// The key segment itself.
     fn materialize(self) -> Result<LeafSegment, NodeKeyRefusal> {
         Ok(match self {
@@ -1867,26 +1842,12 @@ impl WalkSegment<'_> {
     }
 }
 
-/// `length` as a charge amount.
-fn key_length(length: usize) -> u64 {
-    filament_exact::length_amount(length)
-}
-
-/// The number of decimal digits in `value`.
-fn decimal_digits(value: u64) -> usize {
-    value.checked_ilog10().map_or(1, |digits| {
-        usize::try_from(digits).map_or(usize::MAX, |d| d + 1)
-    })
-}
-
-/// One interned path prefix: its last segment, its parent prefix and the
-/// key bytes of the whole prefix. Leaves that share a prefix share its
-/// nodes, so the walk holds each prefix once however many leaves end
-/// under it.
+/// One interned path prefix: its last segment and its parent prefix.
+/// Leaves that share a prefix share its nodes, so the walk holds each prefix
+/// once however many leaves end under it.
 struct PathNode<'w> {
     parent: Option<usize>,
     segment: WalkSegment<'w>,
-    key_bytes: u64,
 }
 
 /// One segment of the walk's current path, and its interned node once a
@@ -2123,7 +2084,7 @@ impl<'w> LeafWalk<'w> {
                         KeyFault::UnknownComposite(declaration.clone()),
                     ));
                 };
-                charge_work(self.exec, 1).map_err(|refusal| preimage_refusal(location, refusal))?;
+                poll(self.exec, location)?;
                 let open = self.open.len();
                 self.open.push(declaration.clone());
                 self.entered_at
@@ -2279,11 +2240,9 @@ impl<'w> LeafWalk<'w> {
             let node = match entry.interned {
                 Some(node) => node,
                 None => {
-                    let above = parent.map_or(0, |parent: usize| self.prefixes[parent].key_bytes);
                     self.prefixes.push(PathNode {
                         parent,
                         segment: entry.segment,
-                        key_bytes: above.saturating_add(entry.segment.key_bytes()),
                     });
                     let node = self.prefixes.len() - 1;
                     entry.interned = Some(node);
@@ -2296,7 +2255,7 @@ impl<'w> LeafWalk<'w> {
     }
 
     /// Append `leaf` at the current path, charging one unit of the node
-    /// limit and then the leaf's materialized key bytes to the work count.
+    /// limit.
     fn append(&mut self, leaf: Leaf, location: &Location) -> Result<(), SemanticCheckRefusal> {
         self.budget = self.budget.checked_sub(1).ok_or_else(|| {
             refuse(
@@ -2313,17 +2272,8 @@ impl<'w> LeafWalk<'w> {
                 })),
             )
         })?;
+        poll(self.exec, location)?;
         let path = self.intern();
-        let tail = match leaf {
-            Leaf::Text(_) | Leaf::Float => 0,
-            Leaf::Recursion(entered) => key_length(
-                "recursion:".len() + decimal_digits(u64::try_from(entered).unwrap_or(u64::MAX)),
-            ),
-        };
-        let bytes = path
-            .map_or(0, |node| self.prefixes[node].key_bytes)
-            .saturating_add(tail);
-        charge_work(self.exec, bytes).map_err(|refusal| preimage_refusal(location, refusal))?;
         self.leaves.push((path, leaf));
         Ok(())
     }
@@ -2461,10 +2411,10 @@ impl<'a> Lowering<'a> {
         self
     }
 
-    /// Charge `work` units of checking work (`declaration.check`), refusing
-    /// `stage_limit_exceeded` on the work budget at `location`.
-    fn charge(&mut self, work: u64, location: &Location) -> Result<(), SemanticCheckRefusal> {
-        charge_work(self.exec, work).map_err(|refusal| preimage_refusal(location, refusal))
+    /// Observe the stage's cancellation before one more step, refusing with
+    /// the stop at `location`.
+    fn poll(&self, location: &Location) -> Result<(), SemanticCheckRefusal> {
+        poll(self.exec, location)
     }
 
     /// The finished graph, its model correspondence and each
@@ -2790,7 +2740,7 @@ impl<'a> Lowering<'a> {
         role: OccurrenceRole,
         location: &Location,
     ) -> Result<usize, SemanticCheckRefusal> {
-        self.charge(1, location)?;
+        self.poll(location)?;
         let at = self.use_captures.records.len();
         let origin = self.record_capture(node.clone(), role, location.clone(), Some(at));
         self.use_captures
@@ -2819,11 +2769,7 @@ impl<'a> Lowering<'a> {
         follow_children: bool,
         location: &Location,
     ) -> Result<usize, SemanticCheckRefusal> {
-        self.charge(
-            u64::try_from(children.len().saturating_add(parts.len()).saturating_add(1))
-                .unwrap_or(u64::MAX),
-            location,
-        )?;
+        self.poll(location)?;
         let at = self.use_captures.edges.len();
         self.use_captures.edges.push(use_capture::Edge {
             record,
@@ -2846,10 +2792,7 @@ impl<'a> Lowering<'a> {
         formula: Option<usize>,
         location: &Location,
     ) -> Result<(), SemanticCheckRefusal> {
-        self.charge(
-            u64::try_from(direct.len().saturating_add(1)).unwrap_or(u64::MAX),
-            location,
-        )?;
+        self.poll(location)?;
         self.use_captures.owners.push(use_capture::Owner {
             claim,
             direct,
@@ -3119,7 +3062,7 @@ impl<'a> Lowering<'a> {
         location: &Location,
         content: NodeContent,
     ) -> Result<NodeRef, SemanticCheckRefusal> {
-        self.charge(1, location)?;
+        self.poll(location)?;
         let mut names_pending = content.semantic_type.as_ref().is_some_and(Self::pending);
         content
             .body
@@ -4168,7 +4111,7 @@ impl<'a> Lowering<'a> {
         content: NodeContent,
         nominal: Option<NominalPayload>,
     ) -> Result<bool, SemanticCheckRefusal> {
-        self.charge(1, location)?;
+        self.poll(location)?;
         match self.graph.nodes.entry(key.clone()) {
             hash_map::Entry::Occupied(slot) => {
                 let held = &slot.get().content;
@@ -4535,8 +4478,8 @@ impl<'a> Lowering<'a> {
             .iter()
             .enumerate()
             .map(|(at, draft)| {
-                if let Err(refusal) = charge_work(self.exec, 1) {
-                    graph_refusal = Some(preimage_refusal(&draft.location, refusal));
+                if let Err(refusal) = poll(self.exec, &draft.location) {
+                    graph_refusal = Some(refusal);
                     return Vec::new();
                 }
                 let mut named = Vec::new();
@@ -4544,8 +4487,8 @@ impl<'a> Lowering<'a> {
                     if graph_refusal.is_some() {
                         return;
                     }
-                    if let Err(refusal) = charge_work(self.exec, 1) {
-                        graph_refusal = Some(preimage_refusal(&drafts[at].location, refusal));
+                    if let Err(refusal) = poll(self.exec, &drafts[at].location) {
+                        graph_refusal = Some(refusal);
                         return;
                     }
                     if let NodeRef::Pending(handle) = alias(node) {
@@ -4569,8 +4512,7 @@ impl<'a> Lowering<'a> {
         // every draft outside a component before the component.
         let unresolved = |location: &Location| fault(location, KeyFault::UnresolvedDraft);
         let components = strongly_connected_metered(&edges, |node| {
-            charge_work(self.exec, 1)
-                .map_err(|refusal| preimage_refusal(&drafts[node].location, refusal))
+            poll(self.exec, &drafts[node].location)
         })?;
         for component in components {
             let members: Vec<PlaceholderId> = component.iter().map(|at| handles[*at]).collect();
@@ -6281,7 +6223,7 @@ impl<'a> Lowering<'a> {
                             _ => None,
                         };
                         if let Some(place) = place {
-                            self.charge(1, node.location())?;
+                            self.poll(node.location())?;
                             self.graph.clock_size_places.insert(place);
                         }
                     }

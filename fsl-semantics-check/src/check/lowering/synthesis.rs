@@ -148,19 +148,16 @@ impl<'a> Lowering<'a> {
             .ok_or_else(|| super::temporal::stage_fault(location, "plan-population-bound-model"))?;
         let mut ordered: Vec<(&filament_checked::node::AuthoredBound, _)> = Vec::new();
         for population in model.named_populations() {
-            self.charge(1, location)?;
+            self.poll(location)?;
             if let Some(bound) = population.bound {
                 let mut index = ordered.len();
                 for (position, (known, _)) in ordered.iter().enumerate() {
-                    let compared = bound.label.len().min(known.label.len()).saturating_add(1);
-                    self.charge(u64::try_from(compared).unwrap_or(u64::MAX), location)?;
+                    self.poll(location)?;
                     if bound.label < known.label {
                         index = position;
                         break;
                     }
                 }
-                let moved = ordered.len() - index;
-                self.charge(u64::try_from(moved).unwrap_or(u64::MAX), location)?;
                 ordered.insert(index, (bound, population.canonical));
             }
         }
