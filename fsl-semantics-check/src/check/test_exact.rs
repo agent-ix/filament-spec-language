@@ -102,3 +102,11 @@ pub(crate) fn rational(value: Integer) -> StorageBox<Rational> {
 pub(crate) fn retained<T>(value: T) -> StorageBox<T> {
     exact().retain(value).expect("within the fixture limits")
 }
+
+/// The origin `(role, ordinal)`, admitted under the roomy context.
+pub(crate) fn origin(role: &str, ordinal: u64) -> filament_exact::Origin {
+    let role = filament_exact::Role::construct(role.to_owned(), bounds(), storage())
+        .expect("an admissible fixture role");
+    filament_exact::Origin::construct(role, ordinal, bounds(), storage())
+        .expect("an admissible fixture origin")
+}
