@@ -8097,7 +8097,9 @@ fn state_clauses(
                 form.context.span,
             )
         };
-        let context_population = match population_of(models, context.clone(), types) {
+        let context_population = match population_of(models, context.clone(), types, exact)
+            .map_err(|stop| stopped(form.context.span, stop))?
+        {
             Ok(domain) => domain,
             Err(populations) => {
                 errors.push(ambiguous(populations));
@@ -8110,13 +8112,17 @@ fn state_clauses(
         let frame_population = match &operation {
             None => None,
             Some(operation) if operation.declaring() == &context => context_population.clone(),
-            Some(operation) => match population_of(models, operation.declaring().clone(), types) {
-                Ok(domain) => domain,
-                Err(populations) => {
-                    errors.push(ambiguous(populations));
-                    continue;
+            Some(operation) => {
+                match population_of(models, operation.declaring().clone(), types, exact)
+                    .map_err(|stop| stopped(form.context.span, stop))?
+                {
+                    Ok(domain) => domain,
+                    Err(populations) => {
+                        errors.push(ambiguous(populations));
+                        continue;
+                    }
                 }
-            },
+            }
         };
         let Some(selection) = selection else {
             continue;
@@ -8388,6 +8394,7 @@ fn terminal_declarations(
         profiles,
         spellings,
         types,
+        exact,
         ..
     } = *resolve;
     let mut errors = Vec::new();
@@ -8481,7 +8488,9 @@ fn terminal_declarations(
                 };
                 let population = match context
                     .as_ref()
-                    .map(|context| population_of(models, context.clone(), types))
+                    .map(|context| population_of(models, context.clone(), types, exact))
+                    .transpose()
+                    .map_err(|stop| stopped(self_span.unwrap_or(form.model.span), stop))?
                     .transpose()
                 {
                     Ok(domain) => domain.flatten(),
@@ -8982,7 +8991,13 @@ fn protocol_attempts(
                     continue;
                 }
             };
-            let frame_population = match population_of(models, operation.declaring().clone(), types)
+            let frame_population = match population_of(
+                models,
+                operation.declaring().clone(),
+                types,
+                exact,
+            )
+            .map_err(|stop| stopped(attempt.context.span, stop))?
             {
                 Ok(domain) => domain,
                 Err(populations) => {

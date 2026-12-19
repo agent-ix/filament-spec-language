@@ -1069,10 +1069,13 @@ fn check_clause(
         &roots,
         declarations.scope.types(),
         declarations.position_limit,
+        exact.bounds(),
+        exact.storage(),
     )
     .map_err(|failure| match failure {
         ClassifyFailure::Limit(limit) => located(limit, declarations, declaration.span),
         ClassifyFailure::Fault(fault) => StageFailure::Fault(fault),
+        ClassifyFailure::Stopped(stop) => stopped(stop),
     })?;
 
     let formula = build_formula(&form.formula, &operators, exact)?;

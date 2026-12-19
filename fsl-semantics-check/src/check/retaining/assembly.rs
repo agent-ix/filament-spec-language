@@ -329,6 +329,9 @@ pub(in crate::check) fn assemble(
     let checked_hybrid_syntheses =
         filament_exact::StorageBox::admitted(claims.checked_hybrid_syntheses, bounds, storage)
             .map_err(retained)?;
+    let requirements =
+        claims::RequirementMap::from_records(records.requirements, bounds, storage)
+            .map_err(retained)?;
     let mut graph = SourceCheckedGraph {
         checked: std::sync::Arc::new(checked),
         source: environment.source,
@@ -341,7 +344,7 @@ pub(in crate::check) fn assemble(
         functions: std::sync::Arc::new(function_index),
         occurrences: lowered.occurrences,
         parameter_spans: lowered.parameter_spans,
-        requirements: records.requirements.into(),
+        requirements,
         function_check_modes: functions.function_check_modes,
         semantic_graph: lowered.semantic_graph,
         use_captures: std::sync::Arc::new(lowered.use_captures),
@@ -800,8 +803,13 @@ fn record_schedule_claims(
         {
             claim_requirements = claim_requirements.for_task_product();
         }
-        let record =
-            claims::RequirementRecord::model_claim(claim_requirements, claims::wire(boolean));
+        let record = claims::RequirementRecord::model_claim(
+            claim_requirements,
+            claims::wire(boolean),
+            bounds,
+            storage,
+        )
+        .map_err(stopped)?;
         match requirements.entry(occurrence) {
             std::collections::hash_map::Entry::Vacant(slot) => {
                 slot.insert(record);

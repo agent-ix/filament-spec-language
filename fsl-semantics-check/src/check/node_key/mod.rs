@@ -1580,14 +1580,20 @@ fn map_member(
 /// A quantity literal's `n/d` spelling, the denominator written even when it
 /// is 1: the form a [`LiteralValue::ClockBound`] and a claim's quantity
 /// literals take.
-#[must_use]
-pub fn quantity_spelling(value: &Rational) -> String {
-    format!("{}/{}", value.numerator(), value.denominator())
+///
+/// # Errors
+/// The kernel stop when a part's text exceeds `bounds` or `storage`.
+pub fn quantity_spelling(
+    value: &Rational,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<String, filament_exact::Stop> {
+    crate::check::exact_ops::Exact::new(bounds, storage).rational_text(value)
 }
 
 /// A literal's `value_kind` and `value`, typed together so the two cannot
 /// disagree. FR-092 fixes each spelling.
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+#[derive(Debug, Eq, Hash, PartialEq)]
 pub enum LiteralValue {
     /// `boolean`: a JSON boolean.
     Boolean(bool),
@@ -1642,16 +1648,24 @@ impl LiteralValue {
     /// point placed `scale` digits from the right, so the retained scale
     /// is the count of fractional digits (`"1.25"`, `"0.05"`, `"10"`,
     /// `"-0.5"`).
-    #[must_use]
-    pub fn decimal(value: &Decimal) -> Self {
+    ///
+    /// # Errors
+    /// The kernel stop when the coefficient's text exceeds `bounds` or
+    /// `storage`.
+    pub fn decimal(
+        value: &Decimal,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, filament_exact::Stop> {
         let representation = value.representation();
-        let coefficient = representation.coefficient().to_string();
+        let coefficient = crate::check::exact_ops::Exact::new(bounds, storage)
+            .text(representation.coefficient())?;
         let (sign, digits) = coefficient
             .strip_prefix('-')
             .map_or(("", coefficient.as_str()), |digits| ("-", digits));
         let scale = usize::try_from(representation.scale()).unwrap_or(usize::MAX);
         if scale == 0 {
-            return Self::Decimal(format!("{sign}{digits}"));
+            return Ok(Self::Decimal(format!("{sign}{digits}")));
         }
         let mut text = String::from(sign);
         if digits.len() > scale {
@@ -1664,7 +1678,39 @@ impl LiteralValue {
             text.push_str(&"0".repeat(scale - digits.len()));
             text.push_str(digits);
         }
-        Self::Decimal(text)
+        Ok(Self::Decimal(text))
+    }
+
+    /// A copy of this literal, its exact numbers copied under `bounds` and
+    /// `storage`.
+    ///
+    /// # Errors
+    /// The kernel stop when a copy exceeds `bounds` or `storage`.
+    pub fn checked_copy(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, filament_exact::Stop> {
+        Ok(match self {
+            Self::Boolean(value) => Self::Boolean(*value),
+            Self::Integer(value) => Self::Integer(value.checked_copy(bounds, storage)?),
+            Self::Count(value) => Self::Count(*value),
+            Self::Rational(value) => Self::Rational(value.checked_copy(bounds, storage)?),
+            Self::Decimal(text) => Self::Decimal(text.clone()),
+            Self::Float32Bits(bits) => Self::Float32Bits(*bits),
+            Self::Float64Bits(bits) => Self::Float64Bits(*bits),
+            Self::Quantity(value) => Self::Quantity(value.checked_copy(bounds, storage)?),
+            Self::ClockBound(value) => Self::ClockBound(value.checked_copy(bounds, storage)?),
+            Self::Text(text) => Self::Text(text.clone()),
+            Self::String(text) => Self::String(text.clone()),
+            Self::Reference(text) => Self::Reference(text.clone()),
+            Self::Uuid(value) => Self::Uuid(*value),
+            Self::Timestamp(value) => Self::Timestamp(*value),
+            Self::Bytes(text) => Self::Bytes(text.clone()),
+            Self::JsonObject(text) => Self::JsonObject(text.clone()),
+            Self::None => Self::None,
+            Self::Enum(text) => Self::Enum(text.clone()),
+        })
     }
 }
 

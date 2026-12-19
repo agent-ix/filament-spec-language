@@ -14,7 +14,9 @@
 use std::collections::BTreeMap;
 
 use filament_checked::node::StepIdentityField;
-use filament_exact::{Bounds, NodeKey, PathSegment, Stop, StorageBudget, ValueType};
+use filament_exact::{
+    Bounds, NodeKey, PathSegment, PathSegmentView, Stop, StorageBudget, ValueType,
+};
 use filament_semantic_value::protocol::ProtocolNodeKind;
 use ix_trace_rs::implements;
 
@@ -113,13 +115,16 @@ pub(crate) fn identity_of_type(value_type: &ValueType) -> Option<StepIdentityFie
 /// The kind whose identity type node `key` is.
 #[implements("FSpec-FR-828-AC-1")]
 pub fn identity_of_key(key: &NodeKey) -> Option<StepIdentityField> {
-    let path = key.path();
-    let [PathSegment::Text(a), PathSegment::Text(b), PathSegment::Text(c)] = path.as_slice() else {
+    let mut path = key.view().path();
+    let (
+        Some(PathSegmentView::Text("protocol")),
+        Some(PathSegmentView::Text("step_identity_type")),
+        Some(PathSegmentView::Text(c)),
+        None,
+    ) = (path.next(), path.next(), path.next(), path.next())
+    else {
         return None;
     };
-    if a != "protocol" || b != "step_identity_type" {
-        return None;
-    }
     [
         StepIdentityField::Message,
         StepIdentityField::Delivery,

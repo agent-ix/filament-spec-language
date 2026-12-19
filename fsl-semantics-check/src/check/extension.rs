@@ -15,6 +15,8 @@
 
 use filament_checked::node::{CheckedLiteral, NodeKind};
 use filament_exact::{FloatType, IeeeWidth, IntegerInterval, RoundingMode, Value, ValueType};
+
+use super::exact_ops::Exact;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
@@ -483,6 +485,9 @@ impl Builder<'_, '_, '_> {
             ClauseType::Unbounded(word, scalar) => {
                 match self.unbounded_type(clause, word, &location) {
                     Ok(inferred) => (inferred, Some(scalar)),
+                    Err(UnboundedMismatch::Stopped(stop)) => {
+                        return Err(super::stage_exec::stop_refusal(&location, &stop));
+                    }
                     Err(actual) => {
                         return Err(refusal(
                             self.index,
@@ -497,7 +502,7 @@ impl Builder<'_, '_, '_> {
                 }
             }
             ClauseType::Unsupported => {
-                let actual = self.actual_type(clause, &location);
+                let actual = self.actual_type(clause, &location)?;
                 return Err(refusal(
                     self.index,
                     ExtensionCause::TypeMismatch {
@@ -519,14 +524,21 @@ impl Builder<'_, '_, '_> {
         // The core admits an integer into a narrower `Int[..]` under a range
         // obligation; a literal's range is known, so a literal outside the
         // declared range is a type mismatch here.
-        let checked = checked.and_then(|body| match literal_outside(&body, &expected) {
-            Some(actual) => Err(SemanticCheckRefusal::ill_typed(
-                &location,
-                filament_exact::IllTypedCause::TypeMismatch,
-            ))
-            .inspect_err(|_| literal_range.set(Some(actual))),
-            None => Ok(body),
-        });
+        let exact = Exact::new(self.cx.exec.bounds(), self.cx.exec.storage());
+        let checked = match checked {
+            Ok(body) => match literal_outside(&body, &expected, exact) {
+                Ok(Some(actual)) => {
+                    literal_range.set(Some(actual));
+                    Err(SemanticCheckRefusal::ill_typed(
+                        &location,
+                        filament_exact::IllTypedCause::TypeMismatch,
+                    ))
+                }
+                Ok(None) => Ok(body),
+                Err(stop) => return Err(super::stage_exec::stop_refusal(&location, &stop)),
+            },
+            Err(refusal) => Err(refusal),
+        };
         match checked {
             Ok(body) => {
                 *self.nodes = used;
@@ -548,7 +560,7 @@ impl Builder<'_, '_, '_> {
             {
                 let actual = literal_range
                     .take()
-                    .unwrap_or_else(|| self.actual_type(clause, &location));
+                    .map_or_else(|| self.actual_type(clause, &location), Ok)?;
                 Err(refusal(
                     self.index,
                     ExtensionCause::TypeMismatch {
@@ -579,39 +591,53 @@ impl Builder<'_, '_, '_> {
         let hint = match self.value_root(clause) {
             ExprNode::Rational(numerator, denominator) if word == "Rational" => Some(format!(
                 "Rational[-{n}, {n}; 1, {d}]",
-                n = numerator.abs(),
-                d = denominator.abs().max(filament_exact::Integer::from(1_i64)),
+                n = literal_magnitude(numerator),
+                d = match literal_magnitude(denominator) {
+                    "0" => "1",
+                    magnitude => magnitude,
+                },
             )),
             ExprNode::DecimalValue {
                 coefficient, scale, ..
             } if word == "Decimal" => Some(format!(
                 "Decimal[-{c}, {c}; 0, {scale}; nearest-even]",
-                c = coefficient.abs(),
+                c = literal_magnitude(coefficient),
             )),
             _ => None,
         };
         if let Some(spelling) = hint {
+            let exact = Exact::new(self.cx.exec.bounds(), self.cx.exec.storage());
             return self
                 .input
                 .parser
                 .parse_type_text(&spelling)
                 .ok()
                 .and_then(|form| {
-                    resolve_type_form(&self.input.scope.in_source(None), &form, location).ok()
+                    resolve_type_form(&self.input.scope.in_source(None, exact), &form, location)
+                        .ok()
                 })
                 .ok_or(UnboundedMismatch::Unknown);
         }
         let mut used = *self.nodes;
         let mut typer = Self::typer(self.input, &mut used, self.cx);
-        let inferred = typer
-            .infer(&clause.value.expression, None, location)
-            .map(|body| body.root().value_type().clone());
-        match inferred {
-            Ok(value_type @ ValueType::Rational(_)) if word == "Rational" => Ok(value_type),
-            Ok(value_type @ ValueType::Decimal(_)) if word == "Decimal" => Ok(value_type),
-            Ok(other) => Err(UnboundedMismatch::Inferred(Box::new(other))),
-            Err(_) => Err(UnboundedMismatch::Unknown),
+        let inferred = typer.infer(&clause.value.expression, None, location);
+        let Ok(body) = inferred else {
+            return Err(UnboundedMismatch::Unknown);
+        };
+        let exact = Exact::new(self.cx.exec.bounds(), self.cx.exec.storage());
+        let value_type = body.root().value_type();
+        match value_type {
+            ValueType::Rational(_) if word == "Rational" => {}
+            ValueType::Decimal(_) if word == "Decimal" => {}
+            _ => {
+                return Err(UnboundedMismatch::Inferred(
+                    spelling(value_type, exact).map_err(UnboundedMismatch::Stopped)?,
+                ));
+            }
         }
+        value_type
+            .checked_copy(exact.bounds(), exact.storage())
+            .map_err(UnboundedMismatch::Stopped)
     }
 
     fn value_root<'c>(&self, clause: &'c ExtensionClauseForm) -> &'c ExprNode {
@@ -619,13 +645,19 @@ impl Builder<'_, '_, '_> {
     }
 
     /// The type the clause value has on its own, in the core's spelling.
-    fn actual_type(&mut self, clause: &ExtensionClauseForm, location: &Location) -> String {
+    fn actual_type(
+        &mut self,
+        clause: &ExtensionClauseForm,
+        location: &Location,
+    ) -> Result<String, SemanticCheckRefusal> {
         let mut used = *self.nodes;
         let mut typer = Self::typer(self.input, &mut used, self.cx);
-        match typer.infer(&clause.value.expression, None, location) {
-            Ok(body) => spelling(body.root().value_type()),
-            Err(_) => "unknown".to_owned(),
-        }
+        let Ok(body) = typer.infer(&clause.value.expression, None, location) else {
+            return Ok("unknown".to_owned());
+        };
+        let exact = Exact::new(self.cx.exec.bounds(), self.cx.exec.storage());
+        spelling(body.root().value_type(), exact)
+            .map_err(|stop| super::stage_exec::stop_refusal(location, &stop))
     }
 
     /// What a `type-ref` spelling denotes.
@@ -668,7 +700,8 @@ impl Builder<'_, '_, '_> {
         {
             return ClauseType::NodeKind(type_ref.to_owned());
         }
-        match resolve_type_form(&self.input.scope.in_source(None), &form, location) {
+        let exact = Exact::new(self.cx.exec.bounds(), self.cx.exec.storage());
+        match resolve_type_form(&self.input.scope.in_source(None, exact), &form, location) {
             Ok(resolved @ (ValueType::Int(_) | ValueType::Composite(_))) => {
                 ClauseType::Value(resolved, None)
             }
@@ -689,7 +722,7 @@ impl Builder<'_, '_, '_> {
         let name = match clause.value.expression.root().node() {
             ExprNode::Name(name) if !name.is_qualified() => name,
             _ => {
-                let actual = self.actual_type(clause, location);
+                let actual = self.actual_type(clause, location)?;
                 return Err(refusal(
                     self.index,
                     ExtensionCause::TypeMismatch {
@@ -750,13 +783,16 @@ enum UnboundedMismatch {
     /// The value's type cannot be inferred, or the needed domain is unknown.
     #[error("unknown")]
     Unknown,
-    /// The value has another type, spelled in the core's spelling.
-    #[error("{}", spelling(.0))]
-    Inferred(Box<ValueType>),
+    /// The value has another type, in the core's spelling.
+    #[error("{0}")]
+    Inferred(String),
+    /// The stage bounds stopped the copy of the inferred type.
+    #[error("stopped")]
+    Stopped(filament_exact::Stop),
 }
 
 /// A checked value type in the core's `type-ref` spelling.
-fn spelling(value_type: &ValueType) -> String {
+fn spelling(value_type: &ValueType, exact: Exact<'_>) -> Result<String, filament_exact::Stop> {
     // The `Option` layers are counted down the chain and written once around
     // the leaf, so the native stack does not grow with them and the text is
     // built in one pass (FR-356 Behavior 5).
@@ -766,7 +802,7 @@ fn spelling(value_type: &ValueType) -> String {
         layers += 1;
         leaf = payload;
     }
-    let leaf = leaf_spelling(leaf);
+    let leaf = leaf_spelling(leaf, exact)?;
     let mut text = String::with_capacity(layers * "Option<>".len() + leaf.len());
     for _ in 0..layers {
         text.push_str("Option<");
@@ -775,15 +811,15 @@ fn spelling(value_type: &ValueType) -> String {
     for _ in 0..layers {
         text.push('>');
     }
-    text
+    Ok(text)
 }
 
 /// The spelling of a checked value type that is not an `Option`.
-fn leaf_spelling(value_type: &ValueType) -> String {
-    match value_type {
+fn leaf_spelling(value_type: &ValueType, exact: Exact<'_>) -> Result<String, filament_exact::Stop> {
+    Ok(match value_type {
         ValueType::Boolean => "Boolean".to_owned(),
         ValueType::Integer => "Integer".to_owned(),
-        ValueType::Int(interval) => integer_spelling(interval),
+        ValueType::Int(interval) => integer_spelling(interval, exact)?,
         ValueType::Rational(_) => "Rational".to_owned(),
         ValueType::Decimal(_) => "Decimal".to_owned(),
         ValueType::Float(_) => "Float".to_owned(),
@@ -803,7 +839,7 @@ fn leaf_spelling(value_type: &ValueType) -> String {
         ValueType::Collection(_) => "Collection".to_owned(),
         ValueType::Reference(_) | ValueType::ClockReference => "Reference".to_owned(),
         ValueType::Population(_) => "Population".to_owned(),
-    }
+    })
 }
 
 /// The checked type of a scalar word, matched lexically as Contract IR's
@@ -828,33 +864,58 @@ fn scalar_word(word: &str) -> Option<(ValueType, Option<&'static str>)> {
 
 /// The spelling of the integer literal `body` is when its range lies outside
 /// the declared integer type `expected`.
-fn literal_outside(body: &CheckedBody, expected: &ValueType) -> Option<String> {
+fn literal_outside(
+    body: &CheckedBody,
+    expected: &ValueType,
+    exact: Exact<'_>,
+) -> Result<Option<String>, filament_exact::Stop> {
     let ValueType::Int(target) = expected else {
-        return None;
+        return Ok(None);
     };
     let root = body.root();
     let NodeKind::Coerce(operand, _) = root.kind() else {
-        return None;
+        return Ok(None);
     };
     // A literal, or a literal under unary negation (`days: -1`).
     let mut node = root.at(*operand);
     let mut negated = false;
     let magnitude = loop {
         let inner = match node.kind() {
-            NodeKind::Literal(CheckedLiteral(Value::Integer(value))) => break value.clone(),
+            NodeKind::Literal(CheckedLiteral(Value::Integer(value))) => break value,
             NodeKind::Negate(inner) => *inner,
-            _ => return None,
+            _ => return Ok(None),
         };
         negated = !negated;
         node = node.at(inner);
     };
-    let value = if negated { magnitude.neg() } else { magnitude };
-    let inside = *target.lower() <= value && value <= *target.upper();
-    (!inside).then(|| format!("Int[{value}, {value}]"))
+    let value = if negated {
+        exact.neg(magnitude)?
+    } else {
+        exact.copy(magnitude)?
+    };
+    let inside = !exact.less(&value, target.lower())? && !exact.less(target.upper(), &value)?;
+    if inside {
+        return Ok(None);
+    }
+    let text = exact.text(&value)?;
+    Ok(Some(format!("Int[{text}, {text}]")))
 }
 
-fn integer_spelling(interval: &IntegerInterval) -> String {
-    format!("Int[{}, {}]", interval.lower(), interval.upper())
+/// The magnitude of `literal` in its canonical spelling: the digits after
+/// any sign.
+fn literal_magnitude(literal: &fsl_forms::IntegerLiteral) -> &str {
+    literal.as_str().trim_start_matches('-')
+}
+
+fn integer_spelling(
+    interval: &IntegerInterval,
+    exact: Exact<'_>,
+) -> Result<String, filament_exact::Stop> {
+    Ok(format!(
+        "Int[{}, {}]",
+        exact.text(interval.lower())?,
+        exact.text(interval.upper())?
+    ))
 }
 
 /// Check one form (ADR-012 §4.2): the builder reads each written clause in
@@ -878,7 +939,9 @@ fn check_form(
     };
     // FSpec FR-469: one declared name is one declaration, whatever its form.
     let record_named = !crate::check::type_form::TypeNames::named_types(
-        &input.scope.in_source(None),
+        &input
+            .scope
+            .in_source(None, Exact::new(cx.exec.bounds(), cx.exec.storage())),
         &form.name.name,
     )
     .is_empty();

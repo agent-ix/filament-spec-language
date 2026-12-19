@@ -275,8 +275,17 @@ fn package_clause_over(
     let mut roots: Vec<&ValueType> = vec![&form.over.1];
     roots.extend(form.trigger.iter().map(|(_, value_type)| value_type));
     roots.extend(form.captures.iter().map(|(_, value_type)| value_type));
-    let parameter_domains =
-        classify_domains(&roots, types, position_limit).map_err(PackageClauseRefusal::Domains)?;
+    let parameter_domains = classify_domains(
+        &roots,
+        types,
+        position_limit,
+        exact.bounds(),
+        exact.storage(),
+    )
+    .map_err(|failure| match failure {
+        ClassifyFailure::Stopped(stop) => PackageClauseRefusal::Stopped(stop),
+        failure => PackageClauseRefusal::Domains(failure),
+    })?;
     let model_subject = matches!(form.over.1, ValueType::Reference(_));
     if model_subject
         && formula

@@ -8727,7 +8727,8 @@ impl<'a> Lowering<'a> {
             Value::Rational(value) => {
                 LiteralValue::Rational(exact.copy_rational(value).map_err(stopped(location))?)
             }
-            Value::Decimal(value) => LiteralValue::decimal(value),
+            Value::Decimal(value) => LiteralValue::decimal(value, exact.bounds(), exact.storage())
+                .map_err(stopped(location))?,
             Value::Float(value) => match value.width() {
                 filament_exact::IeeeWidth::Binary32 => {
                     LiteralValue::Float32Bits(value.bits() as u32)
@@ -10178,7 +10179,9 @@ fn literal_operand_text(
             text.strip_suffix("/1")
                 .map_or_else(|| text.clone(), str::to_owned)
         }
-        LiteralValue::ClockBound(value) => super::node_key::quantity_spelling(value),
+        LiteralValue::ClockBound(value) => {
+            super::node_key::quantity_spelling(value, exact.bounds(), exact.storage())?
+        }
         LiteralValue::Decimal(text) => text.clone(),
         LiteralValue::Float32Bits(bits) => format!("{bits:08x}"),
         LiteralValue::Float64Bits(bits) => format!("{bits:016x}"),
