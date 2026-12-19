@@ -2595,7 +2595,11 @@ impl SourceCheckedGraph {
             source_object_identity_fields: self.source_object_identity_fields.clone(),
             extension_selections: self.extension_selections.clone(),
             extension_definitions: self.extension_definitions.clone(),
-            time_sources: self.time_sources.clone(),
+            time_sources: self
+                .time_sources
+                .iter()
+                .map(|source| source.checked_copy(bounds, storage))
+                .collect::<Result<_, _>>()?,
             time_source_root_keys: self.time_source_root_keys.clone(),
             time_units: self.time_units.clone(),
             state_clause_facts: self.state_clause_facts.clone(),
