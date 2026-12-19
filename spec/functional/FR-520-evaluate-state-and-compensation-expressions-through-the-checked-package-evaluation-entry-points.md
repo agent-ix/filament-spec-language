@@ -39,7 +39,7 @@ deleted that module. The replacement is the fsl-eval entry points over a strictl
 read checked package (the checked-package v2 contract): `CheckedPackageEvaluation::call`,
 `evaluate` and `evaluate_protocol_slot` (FR-390). They are not a drop-in: there is
 no caller-supplied artifact graph and no `StateView`; the per-binder accounting
-of `EvaluationReport` is carried by the per-binder charge log below; the artifact-graph path
+of `EvaluationReport` is carried by the per-binder operation report below; the artifact-graph path
 `state::Refusal::UnpublishedArtifact` is retired by design (FR-049).
 
 This requirement gives every behavior filament-protocol relies on a successor
@@ -59,7 +59,7 @@ Boolean, and the engine must not either (FR-024-AC-6 of filament-protocol).
 
 A `CheckedPackageEvaluation` over the package read with
 `read_checked_package` (the retained `V2Read` view, FR-390), a `ProtocolSlot`, a
-`ProtocolSupply` and a `Meter`; for functions and predicates of the model,
+`ProtocolSupply` and the execution Cursor; for functions and predicates of the model,
 `call(name, args)` and `evaluate`.
 
 ## Outputs
@@ -79,7 +79,7 @@ A `CheckedPackageEvaluation` over the package read with
 | `Unsupported(report)` | `Evaluated` with the family's unsupported result (exit 21) |
 | resource-incomplete | `Evaluated(Incomplete)` naming the counter |
 | `Refusal::UnpublishedArtifact`, `state::Refusal` artifact-graph causes | retired (FR-049): no successor, and no call can name an artifact |
-| `EvaluationReport` per-binder accounting, `ACCOUNTING_VERSION` | the `Meter` charge log of the ten counters FR-255 names, attributed per binder: every charge made while reading or evaluating a binder's supplied value is recorded under that binder's name, charges made by no binder are recorded under none, and the per-binder entries and the unattributed entry combine to the call's total (a sum for a cumulative counter, a maximum for a high-water one); the log carries `accounting_version`, a constant that changes when the attribution rules change. A charge is made by binder B when it is made by reading B or by an operation whose binder-derived operands all come from B (operand provenance: a value derived only from B belongs to B, and the ownership passes through let bindings, through each argument of a call or dispatched call (the receiver and every argument keep their own binder, so a call over one binder is made by that binder), and through the element and accumulator bindings of a query, `seq` or fold, which take the binder their source or bounds derive from); an operation over operands from two binders, and a computation over literals alone, are made by no binder. A binder the expression read has an entry even with no charge, an unavailable binder included. `ProtocolSlotEvaluation` carries this log on both its variants, FSL routes the filament-exact `Meter`'s fixed-size interval accounting (IR-1280) per step of the evaluation, and the log is the call's authoritative total: the call owns the meter's interval capture while it runs, drains an interval the caller had open at entry without adding it to the log, and leaves capture enabled or disabled as it found it (FR-520-AC-11) |
+| `EvaluationReport` per-binder accounting | the Cursor span range and W/R/P sums for each operation, attributed by its checked-node binder set, plus account-wide scalar-size counters. A span wholly owned by one binder is attributed to that binder; a span covering nodes from several binders is retained once as a shared span with its sorted unique binder set, not copied into each binder's amount. Literal-only or binder-free spans have an empty binder set. Binder totals comprise exclusively owned spans; shared spans remain separately enumerable so the operation total reconciles without double counting. Result retention and projection retention are attributed to the owner that pays those R/P grants, even when that owner differs from the expression's binder set. `ProtocolSlotEvaluation` carries this report on both variants. Where a test or consumer requires per-event descriptors and admitted/denied request amounts, the report uses FR-090's bounded kernel observer seam; FSL does not reconstruct events from Cursor snapshots. (FR-520-AC-11) |
 | `StateView` (binders, populations, objects, authority adapter) | `ProtocolSupply { binders, observation }`; references and populations through `ObservationAdmission` and `ProtocolReferenceOccurrence` (FR-390) |
 | the registration and activation captures | `registration_captures` and `activation_captures` slots, one call each |
 
@@ -101,7 +101,7 @@ slots of this requirement through `BarePackage` (FR-531): `evaluate_protocol_slo
 over the package's own nodes, with the identity rows of the handoff directory and
 the closure of admitted dependencies as its supply. The outcome map, the tc_003
 division and every criterion below hold for that entry as for the in-process
-package, and FR-533 states the equivalence of the two with their charge logs.
+package, and FR-533 states the equivalence of the two with their operation reports.
 `call` and `evaluate` are not part of the bare entry (FR-531 capability
 inventory); the slot call is the consumer's entry for functions and predicates of
 the protocol.
@@ -110,26 +110,26 @@ the protocol.
 
 | ID | Criteria | Verification |
 | --- | --- | --- |
-| FR-520-AC-1 | For every outcome row of the map, a test over **R** (FR-517) produces the successor outcome: true and false `trigger.guard`, `retry.relation` and `recovery.predicate`; a binder supplied `Unavailable`; a supplied value of the wrong type; a construct the family reports as unsupported; a meter one below measured usage. | Test (TC-1315) |
-| FR-520-AC-2 | The registration capture of **R**'s `Full` template evaluated from a payment record gives the captured total; the same call with an equal supply gives an equal value and an equal charge log; a retry or recovery call whose supply holds that captured value returns the same result for a payment record of total 12 as for one of total 10. | Test (TC-1315) |
+| FR-520-AC-1 | For every outcome row of the map, a test over **R** (FR-517) produces the successor outcome: true and false `trigger.guard`, `retry.relation` and `recovery.predicate`; a binder supplied `Unavailable`; a supplied value of the wrong type; a construct the family reports as unsupported; an account limit one below measured usage. | Test (TC-1315) |
+| FR-520-AC-2 | The registration capture of **R**'s `Full` template evaluated from a payment record gives the captured total; the same call with an equal supply gives an equal value and an equal operation report; a retry or recovery call whose supply holds that captured value returns the same result for a payment record of total 12 as for one of total 10. | Test (TC-1315) |
 | FR-520-AC-3 | With a captured target of 10 and receipts `[3, 4]`, `Partial`'s `recovery.predicate` is true and `Full`'s false; with `[4, 6]`, `Full` true and `Partial` false; with `[]`, both false; with `[5, 6]`, both false; neither relation ranks above the other, and the arithmetic is exact. | Test (TC-1315) |
 | FR-520-AC-4 | `retry.relation` over a first and a second attempt record is a Boolean from the authored relation alone; the node's `attempts maximum` read through FR-519's `attempts_maximum` (FR-519-AC-14) equals the authored count, and a bound of `n` admits `n` attempts at the engine (FR-022-AC-2). | Test (TC-1315) |
 | FR-520-AC-5 | A recovery success requires the exact relation, the exact captured target and the exact achieved state: varying any one of the three (the other relation's slot, a target of 11, receipts `[3, 5]` against `[3, 4]`) changes the result from true, and no call returns true from a successful compensating-operation record or an attempt outcome `successful` alone. | Test (TC-1315) |
 | FR-520-AC-6 | A recovery supply with a reference to a population that is incomplete, a missing target state, a missing achieved state or a binder supplied `Unavailable` returns `CallFailure::Admission`, `Unavailable` or `Evaluated(Incomplete)` and never `Completed(true)`. | Test (TC-1315) |
-| FR-520-AC-7 | Three slot calls that share one `Meter` leave a charge log that, for each of the ten counters of FR-255, equals the sum over the same three calls on fresh meters for the cumulative counters (`work_units` and `result_units`) and the maximum for the other eight, which are high-water sizes; the exact-usage and one-below vectors of FR-390-AC-9 and AC-10 hold for **R**'s `retry.relation`. | Test (TC-1315) |
+| FR-520-AC-7 | Three slot calls sharing one execution account have operation-local W/R/P sums whose totals equal the account's cumulative W/R/P change across those calls, and expose the same account-wide scalar-size values after each call; no interval size maximum is inferred by subtracting snapshots. The exact-usage and one-below vectors of FR-390-AC-9 and AC-10 hold for **R**'s `retry.relation`. | Test (TC-1315) |
 | FR-520-AC-8 | `evaluate_protocol_slot` and `call` perform no network, storage or business-operation I/O (FR-025 of filament-protocol): the evaluation crates have no I/O dependency (`cargo tree`) and a run under a denied-syscall harness completes. | Test (TC-1315) |
-| FR-520-AC-9 | The result for the in-process package equals the result for the package read back with the reader, charge log included, for each slot of **R**'s two compensations (FR-390's equality rule). | Test (TC-1315) |
-| FR-520-AC-10 | After QSL-834's deletion of `state::*`, the root crate has no `state` module, and no source names `StateView`, `EvaluationReport`, `state::evaluate_v2` or `state::ACCOUNTING_VERSION`. The `evaluate_v2` of `src/temporal.rs` and the `ACCOUNTING_VERSION` of `src/linking/composed/binding_work.rs` are other items and stay. | Inspection (TC-1315) |
-| FR-520-AC-11 | A slot call over three binders, one of them `Unavailable`, returns a charge log in which each binder that was read has its own entry, an unread binder has none, the entries combined with the unattributed entry equal the total, equal supplies give equal logs, and the log carries `accounting_version`; a literal-only subexpression and an operation over two binders are recorded under no binder, commuting the operands of such an operation leaves the log unchanged, and an operation over one binder is recorded under that binder. | Test (TC-1315) |
+| FR-520-AC-9 | The result for the in-process package equals the result for the package read back with the reader, operation report included, for each slot of **R**'s two compensations (FR-390's equality rule). | Test (TC-1315) |
+| FR-520-AC-10 | After QSL-834's deletion of `state::*`, the root crate has no `state` module, and no source names `StateView`, `EvaluationReport`, `state::evaluate_v2` or `state::ACCOUNTING_VERSION`. | Inspection (TC-1315) |
+| FR-520-AC-11 | A slot call over three binders, one of them `Unavailable`, returns a Cursor operation span for each operation, with its stream-ordinal range and W/R/P sums, account-wide scalar-size counters, and a stable binder set for every span. Each read binder has an entry even when unavailable or charged no work; an unread binder has none. A span wholly covering one binder is attributed to that binder; a span covering nodes from multiple binders appears once in the shared-span set with those binders in sorted unique order; a literal-only span has an empty binder set. Shared spans are not copied into binder totals, so exclusive binder spans plus shared spans reconcile to the operation totals. Retention and projection grants are attributed to their paying owner. Equal supplies give equal reports. When per-event evidence is required, the kernel observer seam returns the ordered complete event descriptors and amounts and its admitted prefix on denial or truncation. | Test (TC-1315) |
 | FR-520-AC-12 | `ProtocolSlotEvaluation` and `Evaluation` have no `as_bool` method and no `Into<bool>` conversion: each is a `compile_fail` doctest on the type, and a tagged test reads the doctest blocks of the type's source file and fails when a block loses its pinned error code or its compiling control. | Test (TC-1315) |
 | FR-520-AC-13 | No source file of the evaluation crates coerces an evaluation result to a Boolean with `unwrap_or(false)`. | Inspection (TC-1315) |
 
 ## Dependencies
 
-- **Contract IR:** IR-1280 (the `Meter`'s interval accounting that FR-520-AC-11 routes per binder).
+- **FSpec:** #1126 (the single v2 accounting schedule, Cursor snapshots, account counters, and stop descriptor).
 - **Upstream:** FR-390 (and QSL-852's open gaps AC-13, AC-15, AC-16, AC-18 to
   AC-22, AC-24), FR-255, FR-383-AC-8, FR-519, FR-517.
 - **Downstream:** filament-protocol `src/compensation/graph.rs`,
   `tests/tc_003_graph_compensation.rs`, `tests/support/v2_state.rs` (QSL-1549),
   which keeps the same assertions on the engine behaviors it owns and moves the
-  report-based assertions onto the outcome map and the per-binder charge log.
+  report-based assertions onto the outcome map and the per-binder operation report.

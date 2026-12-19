@@ -32,18 +32,24 @@ and `CheckedPackage::evaluate` return `Evaluation<Value>`, written
 `Evaluation`: `FamilyOutcome<Value>` beside the location and the losses.
 The public `fsl_eval::value::ApplicationObservation` passed to checked
 function-body evaluation SHALL expose that same evaluation's outcome and
-losses, its ten accounting-counter totals (FR-255), and an ordered
-charge-operation ledger. FSL SHALL capture each charge request and its
-admission result at the `Meter::charge` call boundary. For each admitted
-request, the ledger SHALL append one record in call order containing the
-charge point and every requested counter amount, including `work_units`,
-`result_units` and semantic-size requests. A request refused by the Meter
-does not produce a record. A partial evaluation retains the admitted prefix.
-The ledger is FSL-owned evaluation evidence, captured as each request is
-admitted; it is not reconstructed from the Meter's optional diagnostic log.
-The per-binder aggregation remains the separate contract of FR-520; FR-397
-defines the ordered charge points for IEEE evaluation. The observation does
-not redefine the Meter's charge points or counter semantics.
+losses, the kernel Cursor's stream-ordinal range and W/R/P sums for the
+operation, and the account's scalar-size counters. W/R/P are operation
+intervals; scalar-size counters are account-wide values with the v2
+high-water or cumulative meaning assigned by FSpec #1126. FSL SHALL NOT
+derive interval size maxima by subtracting account snapshots. FR-397 defines
+the ordered charge points for IEEE evaluation. The observation does not
+redefine the v2 schedule or counter semantics.
+
+Per-event evidence remains required where an acceptance criterion names
+individual admitted and denied charge requests. Because a Cursor snapshot
+does not expose those events, the kernel SHALL provide a bounded observer
+seam that reports each event in stream order, including its descriptor,
+admission result and requested amounts. The seam SHALL retain a complete
+event whole or omit it whole, and report truncation and the admitted prefix;
+FSL SHALL NOT reconstruct these records from Cursor deltas or diagnostic
+logs. Ordinary evaluation SHALL NOT enable event capture. Caller-owned
+observer data displaced by a requested capture SHALL be returned intact,
+including when truncated or when evaluation fails.
 `FamilyOutcome` is a layer-E `filament-eval` type with exactly two variants:
 `Evaluated(filament_exact::Outcome<T>)`, which carries the kernel evaluation
 outcome unchanged, and `FamilyEvaluated(FamilyResult)`, which carries a
@@ -659,25 +665,26 @@ undefined cause type.
 | FR-090-AC-18 | Inspection of the Record producer establishes that `record-present-value-missing` is locally unreachable: `pop_many(present)` either stops earlier or supplies exactly the number of Present slots counted, and `zip(slots, declared)` consumes at most that many values. | Inspection |
 | FR-090-AC-20 | The production IEEE-to-rational caller uses `ieee_to_exact(&RationalDomain, Meter) -> Outcome<IeeeExact>` directly. The evaluator contains no outer construction-error arm or `ieee-conversion-rejected` producer row, and the producer inventory retains verification obligations for every remaining producer. | Inspection |
 | FR-090-AC-22 | When an admitted state predicate reads an attribute through a reference to an object absent from the current state, S6a returns `Err(InternalFault)` with stage `S6a`, invariant `attribute-slot-unresolved` and category `Category::InternalFailure`; the public call or evaluate seam preserves it as `CallFailure::Fault`. The evaluator does not panic or manufacture a kernel/family result. | Test (TC-917) |
-| FR-090-AC-23 | Given one checked function-body evaluation, `ApplicationObservation` exposes an `outcome` and ordered `losses` equal to that evaluation, along with its ten final Meter counter totals. Its charge ledger contains the fixture's expected requests admitted by `Meter::charge`, in call order, with each point and every requested counter amount. A completed evaluation and a typed refusal retain their full expected ledger; an incomplete evaluation retains its admitted prefix and omits the known refused request. The fixture's expected requests are the ledger oracle; the test does not read the Meter's optional diagnostic log. The observation adds no outcome or accounting semantics. | Test (TC-1338) |
-| FR-090-AC-24 | Given explicit whole-call event and size-request capacities, an observing call that exceeds either capacity returns a typed admitted-prefix ledger with explicitly partial interval amounts; its evaluation and final global meter totals match an adequately sized capture of the same call. | Test |
-| FR-090-AC-25 | Given an unread caller capture, the observing report returns that capture intact as displaced evidence, including when it was truncated or the observing call fails. | Test |
+| FR-090-AC-23 | Given one checked function-body evaluation, `ApplicationObservation` exposes an `outcome` and ordered `losses` equal to that evaluation, the kernel Cursor's inclusive operation stream-ordinal range (empty when no event is granted), the operation's W/R/P sums, and the account's scalar-size counters. The same fixture's bounded kernel observer seam reports each admitted request and denied boundary in stream order with its closed event descriptor and complete requested amounts; a completed evaluation and typed refusal retain the complete expected event sequence, while an incomplete evaluation retains the admitted prefix and identifies the denied request. The fixture's expected requests are the oracle; FSL does not infer events from Cursor snapshots or diagnostic logs. The observation adds no outcome or accounting semantics. | Test (TC-1338) |
+| FR-090-AC-24 | Given explicit whole-operation event and size-request capacities, an observing call that exceeds either capacity returns the operation Cursor range and W/R/P sums together with a typed, truncated kernel event capture. The capture omits an event whole when it does not fit, reports its admitted prefix and truncation, and preserves the same evaluation and account-wide scalar-size counters as an adequately sized capture of the same call. | Test |
+| FR-090-AC-25 | Given an unread caller-owned kernel observer capture, the observing report returns that capture intact as displaced evidence, including when it was truncated or the observing call fails. | Test |
 | FR-090-AC-26 | After any observing-call return, event capture is disabled until the caller explicitly enables a new capture. | Test |
 | FR-090-AC-27 | Given an S6a evaluation whose model atom or temporal certificate clause returns `FamilyResult::Incomplete`, FSL preserves the semantic family cause as an incomplete result with the same catalog code, cause fields and optional occurrence index through atom evaluation, temporal closure checking and the native temporal/call result readers. The result has no fabricated meter limit. A kernel meter `Outcome::Incomplete` remains a meter incomplete, and a typed family refusal remains a refusal. | Test |
 | FR-090-AC-28 | When an FSL-owned evaluation boundary retains a concrete source error for an internal fault, its `FaultEnvelope` exposes that error through the standard error source chain while preserving the underlying SV `InternalFault` stage and invariant unchanged; absent source errors remain absent. | Test |
 
 The observing API SHALL return one owned report containing the actual evaluation
 or call failure, completed applications, import availability and function-case
-accounting. Capture SHALL start before the call's first meter charge. Every
-boundary, including denial, SHALL count against the explicit whole-call event
-and size-entry capacities. An overflowing event SHALL be omitted whole. Denied
-boundaries SHALL have no admitted ledger row. Complete ledgers SHALL retain the
-canonical exact payload: ordered duplicate size requests, exact work/result
-amounts and optional reservations, including those of opaque kernel operations.
-The observer SHALL detach unread caller capture before enabling its requested
-capacities. Ordinary calls SHALL NOT enable event capture. Final global totals
-SHALL remain distinct from ledger interval amounts: a complete ledger owns the
-complete interval; a typed truncated ledger exposes only admitted-prefix amounts.
+accounting. Its Cursor range and W/R/P sums describe the operation interval;
+its scalar-size counters describe the account. The bounded kernel observer
+capture SHALL start before the operation's first event. Every event, including
+a denied boundary, SHALL count against its explicit whole-operation capacity.
+An event that does not fit SHALL be omitted whole, and capture SHALL report the
+retained stream-ordinal range, admitted prefix and truncation. Event payloads,
+including duplicate size requests and opaque-kernel amounts, come from this
+observer seam. The observer SHALL detach unread caller capture before enabling
+its requested capacities. Ordinary calls SHALL NOT enable event capture. The
+Cursor interval SHALL remain distinct from account-wide size values and from
+any truncated event capture.
 
 ## Dependencies
 
