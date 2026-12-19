@@ -2237,11 +2237,26 @@ fn lower_claims<'l>(
         };
     // FSpec FR-322 "Clock-reading predicate expression": each timed
     // model lists the constraints the claims name on its clocks.
+    let exact = lowering.exact();
     for claimed in lowering.claim_constraints() {
-        if !timed_models
-            .iter_mut()
-            .any(|model| model.add_claim_constraint(claimed))
-        {
+        let mut listed = false;
+        for model in timed_models.iter_mut() {
+            match model.add_claim_constraint(claimed, exact) {
+                Ok(true) => {
+                    listed = true;
+                    break;
+                }
+                Ok(false) => {}
+                Err(stop) => {
+                    refusals.push(crate::check::stage_exec::stop_refusal(
+                        &root(Origin::Expression),
+                        &stop,
+                    ));
+                    return Err(Halt);
+                }
+            }
+        }
+        if !listed {
             refusals.push(SemanticCheckRefusal {
                 location: root(Origin::Expression),
                 cause: Box::new(CheckCause::InternalFault(Box::new(KeyFault::StageFault(

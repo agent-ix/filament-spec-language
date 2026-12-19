@@ -779,6 +779,10 @@ fn check_hybrids(
         &hybrid_callees,
         run.limits.nodes(),
         &mut budget.nodes_used,
+        crate::check::exact_ops::Exact::new(
+            budget.contract_exec.bounds(),
+            budget.contract_exec.storage(),
+        ),
     );
     let checked_hybrid_claims = hybrid::check_claims(
         &unit.hybrid_claims,
@@ -799,7 +803,12 @@ fn check_hybrids(
         .refusals
         .iter()
         .chain(&checked_hybrid_claims.refusals)
-        .any(|refusal| matches!(refusal.cause.as_ref(), CheckCause::ResourceExhausted(_)));
+        .any(|refusal| {
+            matches!(
+                refusal.cause.as_ref(),
+                CheckCause::ResourceExhausted(_) | CheckCause::Stopped(_)
+            )
+        });
     refusals.extend(checked_hybrid.refusals);
     refusals.extend(checked_hybrid_claims.refusals);
     if hybrid_exhausted {

@@ -1489,6 +1489,7 @@ impl Pass<'_, '_> {
                 self.input.clock_reading,
                 self.input.scope,
                 object,
+                exact,
             )
         };
         Ok(binders

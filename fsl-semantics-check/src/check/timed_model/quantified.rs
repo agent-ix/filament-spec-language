@@ -222,7 +222,7 @@ pub(super) fn read(
     };
     // `size(self.f) = s` conjoined with `pick(j)` of each slot below `s`.
     let each =
-        |pick: &dyn Fn(&(Dnf, Dnf)) -> Dnf, budget: &mut PartBudget| -> Result<Dnf, CheckCause> {
+        |pick: fn(&(Dnf, Dnf)) -> &Dnf, budget: &mut PartBudget| -> Result<Dnf, CheckCause> {
             let mut parts = Vec::new();
             for count in quantifier.shape.min()..=max {
                 let mut entry: Dnf = vec![(
@@ -233,28 +233,28 @@ pub(super) fn read(
                     .iter()
                     .take(usize::try_from(count).unwrap_or(usize::MAX))
                 {
-                    entry = budget.product(&entry, &pick(read))?;
+                    entry = budget.product(&entry, pick(read))?;
                 }
                 parts.extend(entry);
             }
             Ok(parts)
         };
     // `size(self.f) > j` conjoined with `pick(j)`, for each slot `j`.
-    let some = |pick: &dyn Fn(&(Dnf, Dnf)) -> Dnf,
+    let some = |pick: fn(&(Dnf, Dnf)) -> &Dnf,
                 budget: &mut PartBudget|
      -> Result<Dnf, CheckCause> {
         let mut parts = Vec::new();
         for (at, read) in (0_u64..).zip(&slots) {
             let held: Dnf = vec![(vec![(size(BinaryOperator::Greater, at)?, true)], Vec::new())];
-            parts.extend(budget.product(&held, &pick(read))?);
+            parts.extend(budget.product(&held, pick(read))?);
         }
         Ok(parts)
     };
-    let positive = |read: &(Dnf, Dnf)| read.0.clone();
-    let negative = |read: &(Dnf, Dnf)| read.1.clone();
+    let positive: fn(&(Dnf, Dnf)) -> &Dnf = |read| &read.0;
+    let negative: fn(&(Dnf, Dnf)) -> &Dnf = |read| &read.1;
     Ok(Some(match quantifier.query {
-        BinderQuery::Forall => (each(&positive, budget)?, some(&negative, budget)?),
-        _ => (some(&positive, budget)?, each(&negative, budget)?),
+        BinderQuery::Forall => (each(positive, budget)?, some(negative, budget)?),
+        _ => (some(positive, budget)?, each(negative, budget)?),
     }))
 }
 
@@ -538,24 +538,25 @@ impl Fold for SlotWalk<'_, '_, '_, '_, '_> {
                     return Err(timed(TemporalCause::ClockComparison { span }));
                 }
                 let bound = located.constant(constant, clocks).map_err(timed)?;
-                let constraint = |op: ClockOp| {
-                    ClockConstraintDraft::from_parts(
-                        clock,
-                        Vec::new(),
-                        vec![binding.slot()],
-                        Some(binding.clone()),
-                        op,
-                        bound.clone(),
-                        span,
-                        None,
-                    )
-                };
+                let constraint = ClockConstraintDraft::from_parts(
+                    clock,
+                    Vec::new(),
+                    vec![binding.slot()],
+                    Some(binding.clone()),
+                    op,
+                    bound,
+                    span,
+                    None,
+                );
+                let exact = self.budget.exact;
+                let negative = crate::check::timed_model::clock_op_negated(op)
+                    .into_iter()
+                    .map(|negated| Ok((Vec::new(), vec![constraint.with_op(negated, exact)?])))
+                    .collect::<Result<_, _>>()
+                    .map_err(CheckCause::Stopped)?;
                 Ok(Entered::Done((
-                    vec![(Vec::new(), vec![constraint(op)])],
-                    crate::check::timed_model::clock_op_negated(op)
-                        .into_iter()
-                        .map(|negated| (Vec::new(), vec![constraint(negated)]))
-                        .collect(),
+                    vec![(Vec::new(), vec![constraint])],
+                    negative,
                 )))
             }
             _ => Err(timed(located.outside(id))),
@@ -575,7 +576,7 @@ impl Fold for SlotWalk<'_, '_, '_, '_, '_> {
             SlotFrame::Guarded(present, absent) => {
                 let (positive, negative) = std::mem::take(&mut kids[0]);
                 Ok((
-                    [absent, self.budget.product(&present, &positive)?].concat(),
+                    super::union(absent, self.budget.product(&present, &positive)?),
                     self.budget.product(&present, &negative)?,
                 ))
             }
@@ -583,9 +584,9 @@ impl Fold for SlotWalk<'_, '_, '_, '_, '_> {
                 let (lp, ln) = std::mem::take(&mut kids[0]);
                 let (rp, rn) = std::mem::take(&mut kids[1]);
                 Ok(match operator {
-                    BinaryOperator::And => (self.budget.product(&lp, &rp)?, [ln, rn].concat()),
-                    BinaryOperator::Or => ([lp, rp].concat(), self.budget.product(&ln, &rn)?),
-                    _ => ([ln, rp].concat(), self.budget.product(&lp, &rn)?),
+                    BinaryOperator::And => (self.budget.product(&lp, &rp)?, super::union(ln, rn)),
+                    BinaryOperator::Or => (super::union(lp, rp), self.budget.product(&ln, &rn)?),
+                    _ => (super::union(ln, rp), self.budget.product(&lp, &rn)?),
                 })
             }
         }

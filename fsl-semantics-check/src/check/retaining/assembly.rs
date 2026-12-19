@@ -950,7 +950,18 @@ fn finish(
     }
     // FSpec FR-491: the unit's `compose` declarations check against the
     // imported component packages.
-    match graph.check_declared_compositions() {
+    let compositions = graph
+        .check_declared_compositions(super::super::exact_ops::Exact::new(
+            exec.bounds(),
+            exec.storage(),
+        ))
+        .map_err(|(index, stop)| {
+            vec![super::super::stage_exec::stop_refusal(
+                &graph.composition_location(index),
+                &stop,
+            )]
+        })?;
+    match compositions {
         Ok(compositions) => graph.compositions = compositions,
         Err(found) => {
             return Err(found

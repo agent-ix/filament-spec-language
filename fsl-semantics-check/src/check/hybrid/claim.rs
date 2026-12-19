@@ -8,8 +8,8 @@ use std::collections::BTreeMap;
 
 use filament_exact::{
     evaluate_rational_arithmetic, finish_rational_arithmetic, order_numbers, Bounds, Identifier,
-    OrderedOperands, OrderingOperator, Outcome, Rational, RationalArithmetic, Stop as KernelStop,
-    StorageBudget,
+    OrderedOperands, OrderingOperator, Outcome, Rational, RationalArithmetic, SemanticStop,
+    Stop as KernelStop, StorageBudget,
 };
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 use filament_semantic_value::location::{
@@ -35,8 +35,9 @@ use super::{
     HybridClock, HybridFairness, HybridFormula, HybridHorizon, HybridInterval, HybridModelIndex,
     HybridTerm, LogicOp, ModeIndex, TransitionIndex, VariableIndex,
 };
+use crate::check::exact_ops::Exact;
 use crate::check::probabilistic::{exact_value, ExactFault};
-use crate::check::refusal::{CheckingLimitKind, SemanticCheckRefusal};
+use crate::check::refusal::{CheckingLimitKind, SemanticCheckRefusal, TimeUnitCause};
 use crate::check::stage_exec::stop_refusal;
 use crate::check::time_units::TimeUnits;
 use crate::check::Scope;
@@ -100,6 +101,7 @@ pub(in crate::check) fn check_claims(
     let mut meter = Meter {
         used: nodes_used,
         limit: inputs.node_limit,
+        exact: Exact::new(inputs.bounds, inputs.storage),
     };
     for declaration in declarations {
         let mut stops = Vec::new();
@@ -109,13 +111,17 @@ pub(in crate::check) fn check_claims(
                 // A kernel stop (cancellation or a value limit) ends the
                 // check of every later claim too.
                 checked.refusals.extend(stops.into_iter().map(into_refusal));
-                checked.refusals.push(stop_refusal(
-                    &Location::root(Origin::Expression),
-                    &stop));
+                checked
+                    .refusals
+                    .push(stop_refusal(&Location::root(Origin::Expression), &stop));
                 break;
             }
         };
-        let limit_reached = stops.iter().any(|stop| matches!(stop, Stop::Limit { .. }));
+        // A node ceiling reached or a kernel stop met while lowering a term
+        // ends the check of every later claim too.
+        let limit_reached = stops
+            .iter()
+            .any(|stop| matches!(stop, Stop::Limit { .. } | Stop::Stopped(_)));
         let clean = stops.is_empty();
         checked.refusals.extend(stops.into_iter().map(into_refusal));
         if let (Some(claim), true) = (claim, clean) {
@@ -133,14 +139,23 @@ fn cause(cause: HybridCause) -> Stop {
 }
 
 /// The identifier `name` spells, else the `InvalidName` refusal.
-fn identifier(name: &str, span: Span, stops: &mut Vec<Stop>) -> Option<Identifier> {
-    match Identifier::new(name) {
+fn identifier(
+    name: &str,
+    span: Span,
+    exact: Exact<'_>,
+    stops: &mut Vec<Stop>,
+) -> Option<Identifier> {
+    match Identifier::construct(name.to_owned(), exact.bounds(), exact.storage()) {
         Ok(identifier) => Some(identifier),
-        Err(_) => {
-            stops.push(cause(HybridCause::Malformed {
+        Err(KernelStop::Semantic(SemanticStop::InvalidIdentifier)) => {
+            stops.push(Stop::Cause(HybridCause::Malformed {
                 reason: MalformedReason::InvalidName,
                 span,
             }));
+            None
+        }
+        Err(stop) => {
+            stops.push(Stop::Stopped(stop));
             None
         }
     }
@@ -224,7 +239,12 @@ fn check_claim(
         ),
     };
 
-    let over = identifier(&form.over.name.name, form.over.name.span, stops);
+    let over = identifier(
+        &form.over.name.name,
+        form.over.name.span,
+        meter.exact,
+        stops,
+    );
 
     let variables: BTreeMap<String, VariableIndex> = model
         .variables
@@ -271,7 +291,12 @@ fn check_claim(
                 };
                 typed(guard, Kind::Boolean, &env, meter, stops)
             });
-            let parameter = identifier(&parameter.name.name, parameter.name.span, stops);
+            let parameter = identifier(
+                &parameter.name.name,
+                parameter.name.span,
+                meter.exact,
+                stops,
+            );
             match (same_model, parameter, guard) {
                 (true, Some(parameter), None) => Some(HybridActivation::Each {
                     parameter,
@@ -309,11 +334,17 @@ fn check_claim(
         let position = capture_kinds.len();
         capture_kinds.push((written.name.name.clone(), Kind::Real));
         let resolved = crate::check::type_form::resolve_form(
-            &inputs.scope.for_declaration(&form.name.name),
+            &inputs
+                .scope
+                .for_declaration(&form.name.name, Exact::new(inputs.bounds, inputs.storage)),
             &written.value_type,
         );
         let ty = match resolved {
             Ok(ty) => ty,
+            Err(crate::check::type_form::TypeFormError {
+                fault: crate::check::type_form::TypeFormFault::Stopped(stop),
+                ..
+            }) => return Err(stop),
             Err(error) => {
                 stops.push(cause(HybridCause::CaptureType {
                     fault: error.fault,
@@ -345,7 +376,7 @@ fn check_claim(
             callees: inputs.callees,
         };
         let value = typed(&capture.value, kind, &env, meter, stops);
-        let capture_name = identifier(&written.name.name, written.name.span, stops);
+        let capture_name = identifier(&written.name.name, written.name.span, meter.exact, stops);
         match (value, capture_name) {
             (Some(value), Some(capture_name)) => captures.push(HybridCapture {
                 name: capture_name,
@@ -527,8 +558,9 @@ struct Reading<'a> {
 /// One bound of a timed interval converted exactly to seconds.
 fn quantity_seconds(quantity: &QuantityForm, reading: &Reading<'_>) -> Result<Rational, Stop> {
     let inputs = reading.inputs;
-    let magnitude =
-        exact_value(&quantity.magnitude, inputs.rational_bits).map_err(|fault| match fault {
+    let exact = Exact::new(inputs.bounds, inputs.storage);
+    let magnitude = exact_value(&quantity.magnitude, inputs.rational_bits, exact).map_err(
+        |fault| match fault {
             ExactFault::ZeroDenominator => cause(HybridCause::ZeroDenominator {
                 span: quantity.magnitude.span,
             }),
@@ -537,17 +569,20 @@ fn quantity_seconds(quantity: &QuantityForm, reading: &Reading<'_>) -> Result<Ra
                 limit: inputs.rational_bits,
                 actual: u128::from(bits),
             },
-        })?;
-    let time_error = |reason| {
-        cause(HybridCause::TimeQuantity {
+            ExactFault::Stopped(stop) => Stop::Stopped(stop),
+        },
+    )?;
+    let time_error = |reason| match reason {
+        TimeUnitCause::Stopped(stop) => Stop::Stopped(stop),
+        reason => cause(HybridCause::TimeQuantity {
             cause: Box::new(reason),
             span: quantity.unit.span,
-        })
+        }),
     };
     // A hybrid model is a timed subject in unit second.
     let target = inputs
         .units
-        .target(SECOND)
+        .target(SECOND, exact)
         .map_err(time_error)?
         .ok_or_else(|| {
             cause(HybridCause::TypeMismatch {
@@ -556,7 +591,7 @@ fn quantity_seconds(quantity: &QuantityForm, reading: &Reading<'_>) -> Result<Ra
         })?;
     inputs
         .units
-        .convert(&magnitude, &quantity.unit.name, &target)
+        .convert(&magnitude, &quantity.unit.name, &target, exact)
         .map_err(time_error)
 }
 

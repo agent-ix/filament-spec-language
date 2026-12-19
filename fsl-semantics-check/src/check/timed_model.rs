@@ -333,7 +333,7 @@ pub(crate) fn urgency_site(model: &str, index: usize, alternative: usize) -> Str
 /// nodes"): one [`GuardNodes`] for each guarded operation, one
 /// [`ResetNodes`] for each reset, one [`InvariantNodes`] for each time
 /// invariant, each in the order the model lists them.
-#[derive(Clone, Default, Eq, PartialEq)]
+#[derive(Default, Eq, PartialEq)]
 pub struct TimedClauseNodes {
     /// The guards, in `TimedModelDraft::guards` order.
     pub guards: Vec<GuardNodes>,
@@ -347,7 +347,7 @@ pub struct TimedClauseNodes {
 filament_semantic_value::debug_with_struct!(TimedClauseNodes, "TimedClauseNodes" { guards: with, resets: with, invariants: with });
 
 /// The nodes of one operation's guard.
-#[derive(Clone, Eq, PartialEq)]
+#[derive(Eq, PartialEq)]
 pub struct GuardNodes {
     /// The operation's no-point `state`/`operation_anchor` node.
     pub operation: NodeKey,
@@ -387,7 +387,7 @@ impl std::fmt::Debug for GuardNodes {
 }
 
 /// The nodes of one guard part.
-#[derive(Clone, Eq, PartialEq)]
+#[derive(Eq, PartialEq)]
 pub struct PartNodes {
     /// The part's Boolean `expression` node.
     pub predicate: NodeKey,
@@ -426,7 +426,7 @@ impl std::fmt::Debug for PartNodes {
 }
 
 /// The nodes of one clock constraint.
-#[derive(Clone, Eq, PartialEq)]
+#[derive(Eq, PartialEq)]
 pub struct ConstraintNodes {
     /// What it constrains.
     pub target: ConstraintTargetNodes,
@@ -439,6 +439,18 @@ pub struct ConstraintNodes {
 }
 
 filament_semantic_value::debug_with_struct!(ConstraintNodes, "ConstraintNodes" { target: with, comparison: plain, bound: plain, span: plain });
+
+impl ConstraintNodes {
+    /// An exact copy, its bound copied under `exact`.
+    pub(crate) fn copy(&self, exact: Exact<'_>) -> Result<Self, filament_exact::Stop> {
+        Ok(Self {
+            target: self.target.clone(),
+            comparison: self.comparison,
+            bound: exact.copy_rational(&self.bound)?,
+            span: self.span,
+        })
+    }
+}
 
 /// What a clock constraint constrains.
 #[derive(Clone, Eq, PartialEq)]
@@ -493,7 +505,7 @@ impl std::fmt::Debug for ConstraintTargetNodes {
 }
 
 /// The nodes of one reset.
-#[derive(Clone, Eq, PartialEq)]
+#[derive(Eq, PartialEq)]
 pub struct ResetNodes {
     /// The operation's no-point `state`/`operation_anchor` node.
     pub operation: NodeKey,
@@ -592,7 +604,7 @@ impl std::fmt::Debug for ResetTargetNodes {
 }
 
 /// The nodes of one time invariant.
-#[derive(Clone, Eq, PartialEq)]
+#[derive(Eq, PartialEq)]
 pub struct InvariantNodes {
     /// The Boolean `expression` node where the bounds hold.
     pub predicate: NodeKey,
@@ -918,6 +930,8 @@ struct Clocks<'a> {
     rational_bits: u64,
     /// The unit's clock-reading declarations, whose calls read clocks.
     declarations: &'a reading::Declarations<'a>,
+    /// The stage's bounded exact arithmetic.
+    exact: Exact<'a>,
 }
 
 impl Clocks<'_> {
@@ -1248,10 +1262,17 @@ impl Clocks<'_> {
 
     /// The exact value of the time quantity `quantity`, in the model's unit.
     fn quantity(&self, quantity: &QuantityForm) -> Result<Rational, TemporalCause> {
-        let magnitude = super::probabilistic::exact_value(&quantity.magnitude, self.rational_bits)
-            .map_err(|_| TemporalCause::ClockBoundNotConstant {
-                span: quantity.span,
-            })?;
+        let magnitude =
+            super::probabilistic::exact_value(&quantity.magnitude, self.rational_bits, self.exact)
+                .map_err(|fault| match fault {
+                    super::probabilistic::ExactFault::Stopped(stop) => TemporalCause::Stopped(stop),
+                    super::probabilistic::ExactFault::ZeroDenominator
+                    | super::probabilistic::ExactFault::AboveCeiling { .. } => {
+                        TemporalCause::ClockBoundNotConstant {
+                            span: quantity.span,
+                        }
+                    }
+                })?;
         let Some(target) = &self.target else {
             return Err(TemporalCause::ClockBoundNotConstant {
                 span: quantity.span,
@@ -1259,8 +1280,11 @@ impl Clocks<'_> {
         };
         let value = self
             .units
-            .convert(&magnitude, &quantity.unit.name, target)
+            .convert(&magnitude, &quantity.unit.name, target, self.exact)
             .map_err(|cause| {
+                if let super::refusal::TimeUnitCause::Stopped(stop) = cause {
+                    return TemporalCause::Stopped(stop);
+                }
                 // A unit of another time dimension refuses at the constant;
                 // a unit that is no time unit, at the unit.
                 let span = if matches!(
@@ -1316,6 +1340,7 @@ pub(crate) fn first_clock_read(
     clock_reading: &[super::assemble::ClockReadingDeclaration],
     scope: &super::check::Scope,
     context: &EffectiveId,
+    exact: Exact<'_>,
 ) -> Option<Span> {
     let units = TimeUnits::default();
     let declarations = reading::Declarations::new(
@@ -1331,6 +1356,7 @@ pub(crate) fn first_clock_read(
         target: None,
         rational_bits: 0,
         declarations: &declarations,
+        exact,
     };
     Located::of(form, &clocks, context)?.first(form.expression.root_id())
 }
@@ -1339,6 +1365,10 @@ pub(crate) fn first_clock_read(
 /// `binder` (the claim's `over` or `on each` binder), not `self`: each free occurrence of the binder reads as
 /// `self` (FSpec FR-420 "Windows on an idle tail" names the claim predicates
 /// and guards that read a clock).
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the reading inputs of first_clock_read and the binder that reads as self"
+)]
 pub(crate) fn first_clock_read_of_binder(
     form: &ExpressionForm,
     binder: Option<&str>,
@@ -1347,9 +1377,10 @@ pub(crate) fn first_clock_read_of_binder(
     clock_reading: &[super::assemble::ClockReadingDeclaration],
     scope: &super::check::Scope,
     context: &EffectiveId,
+    exact: Exact<'_>,
 ) -> Option<Span> {
     let Some(binder) = binder else {
-        return first_clock_read(form, model, models, clock_reading, scope, context);
+        return first_clock_read(form, model, models, clock_reading, scope, context, exact);
     };
     let names = BTreeSet::from([binder]);
     let root = form.expression.root_id();
@@ -1359,7 +1390,15 @@ pub(crate) fn first_clock_read_of_binder(
             .map(|(id, _)| (id, ExprNode::SelfRef))
             .collect();
     let rebound = form.cut(root, &leaves)?;
-    first_clock_read(&rebound, model, models, clock_reading, scope, context)
+    first_clock_read(
+        &rebound,
+        model,
+        models,
+        clock_reading,
+        scope,
+        context,
+        exact,
+    )
 }
 
 /// One convex part of a claim predicate that reads a clock: its data
@@ -1406,6 +1445,7 @@ pub(crate) fn claim_clock_parts(
     exec: &mut StageExec,
 ) -> Result<Option<Vec<ClaimPartDraft>>, CheckCause> {
     let form = input.form;
+    let exact = Exact::new(exec.bounds(), exec.storage());
     let Some(read) = first_clock_read_of_binder(
         form,
         Some(input.binder),
@@ -1414,6 +1454,7 @@ pub(crate) fn claim_clock_parts(
         input.clock_reading,
         input.scope,
         input.context,
+        exact,
     ) else {
         return Ok(None);
     };
@@ -1458,10 +1499,16 @@ pub(crate) fn claim_clock_parts(
         input.scope.model_spellings(),
         input.scope.source_owners(),
     );
-    let target = input
-        .source
-        .and_then(|source| input.units.target(&source.unit).ok())
-        .flatten();
+    let target = match input.source {
+        Some(source) => match input.units.target(&source.unit, exact) {
+            Ok(target) => target,
+            Err(super::refusal::TimeUnitCause::Stopped(stop)) => {
+                return Err(CheckCause::Stopped(stop));
+            }
+            Err(_) => None,
+        },
+        None => None,
+    };
     let clocks = Clocks {
         model: input.model,
         fields: clock_fields(input.model),
@@ -1469,6 +1516,7 @@ pub(crate) fn claim_clock_parts(
         target,
         rational_bits: input.rational_bits,
         declarations: &declarations,
+        exact,
     };
     let located = Located::of(&rebound, &clocks, input.context).ok_or_else(not_checked)?;
     if located.data_presence.contains(&true) {
@@ -1477,7 +1525,7 @@ pub(crate) fn claim_clock_parts(
     let mut budget = PartBudget {
         limit: input.nodes,
         used: 0,
-        exact: Exact::new(exec.bounds(), exec.storage()),
+        exact,
         locate: input.locate,
     };
     // A read the guard reading cannot place is a misused clock only where it
@@ -1529,7 +1577,7 @@ pub(crate) fn claim_clock_parts(
     let (dnf, _) = guard(&located, &clocks, input.context, &mut budget).map_err(placed)?;
     let mut parts = Vec::with_capacity(dnf.len());
     for (literals, constraints) in dnf {
-        let mut part = draft_part(&located, literals, constraints).map_err(placed)?;
+        let mut part = draft_part(&located, literals, constraints, exact).map_err(placed)?;
         let own = part.presences.is_empty()
             && part.element_presences.is_empty()
             && part.elements.is_empty()
@@ -2475,18 +2523,37 @@ impl PartBudget<'_> {
 
     fn product(&mut self, left: &Dnf, right: &Dnf) -> Result<Dnf, CheckCause> {
         self.charge(left.len().saturating_mul(right.len()))?;
-        Ok(left
-            .iter()
-            .flat_map(|(data, clocks)| {
-                right.iter().map(move |(more_data, more_clocks)| {
-                    (
-                        data.iter().chain(more_data).cloned().collect(),
-                        clocks.iter().chain(more_clocks).cloned().collect(),
-                    )
-                })
-            })
-            .collect())
+        let mut parts = Vec::with_capacity(left.len().saturating_mul(right.len()));
+        for (data, clocks) in left {
+            for (more_data, more_clocks) in right {
+                let mut clocks =
+                    copy_constraints(clocks, self.exact).map_err(CheckCause::Stopped)?;
+                clocks.extend(
+                    copy_constraints(more_clocks, self.exact).map_err(CheckCause::Stopped)?,
+                );
+                parts.push((data.iter().chain(more_data).cloned().collect(), clocks));
+            }
+        }
+        Ok(parts)
     }
+}
+
+/// The disjunctive form whose parts are those of `left`, then those of
+/// `right`.
+fn union(mut left: Dnf, right: Dnf) -> Dnf {
+    left.extend(right);
+    left
+}
+
+/// An exact copy of each of `constraints`.
+fn copy_constraints(
+    constraints: &[ClockConstraintDraft],
+    exact: Exact<'_>,
+) -> Result<Vec<ClockConstraintDraft>, filament_exact::Stop> {
+    constraints
+        .iter()
+        .map(|constraint| constraint.copy(exact))
+        .collect()
 }
 
 fn limit_exceeded(
@@ -2585,16 +2652,9 @@ fn clock_atom(
         };
         let negative = clock_op_negated(op)
             .into_iter()
-            .map(|op| {
-                (
-                    Vec::new(),
-                    vec![ClockConstraintDraft {
-                        op,
-                        ..constraint.clone()
-                    }],
-                )
-            })
-            .collect();
+            .map(|op| Ok((Vec::new(), vec![constraint.with_op(op, budget.exact)?])))
+            .collect::<Result<_, _>>()
+            .map_err(CheckCause::Stopped)?;
         return Ok(Some((vec![(Vec::new(), vec![constraint])], negative)));
     }
     let (places, op, constant) = match (
@@ -2610,7 +2670,10 @@ fn clock_atom(
         return Err(timed(TemporalCause::ClockComparison { span }));
     }
     let bound = located.constant(constant, clocks).map_err(timed)?;
-    Ok(Some(reading::constraints(places, op, &bound, span)))
+    Ok(Some(
+        reading::constraints(places, op, &bound, span, budget.exact)
+            .map_err(CheckCause::Stopped)?,
+    ))
 }
 
 /// A precondition body's guard: its disjunctive form over clock constraints
@@ -2623,10 +2686,11 @@ fn guard(
     budget: &mut PartBudget,
 ) -> Result<(Dnf, BTreeMap<ExprId, bool>), CheckCause> {
     let len = located.form.expression.len();
-    let mut positive: Vec<Option<Dnf>> = vec![None; len];
-    let mut negative: Vec<Option<Dnf>> = vec![None; len];
+    let mut positive: Vec<Option<Dnf>> = std::iter::repeat_with(|| None).take(len).collect();
+    let mut negative: Vec<Option<Dnf>> = std::iter::repeat_with(|| None).take(len).collect();
     let mut atoms = BTreeSet::new();
-    let take = |dnf: &[Option<Dnf>], id: ExprId| dnf.get(id.index()).cloned().flatten();
+    // Each node is the operand of one parent, which takes its forms.
+    let take = |dnf: &mut [Option<Dnf>], id: ExprId| dnf.get_mut(id.index()).and_then(Option::take);
     // A quantifier over a clock collection reads its own body.
     let quantified = quantified::bodies(located, clocks, context);
     for node in located.form.expression.iter() {
@@ -2661,22 +2725,22 @@ fn guard(
                     right,
                 } => {
                     let (Some(lp), Some(ln), Some(rp), Some(rn)) = (
-                        take(&positive, *left),
-                        take(&negative, *left),
-                        take(&positive, *right),
-                        take(&negative, *right),
+                        take(&mut positive, *left),
+                        take(&mut negative, *left),
+                        take(&mut positive, *right),
+                        take(&mut negative, *right),
                     ) else {
                         return Err(timed(located.outside(id)));
                     };
                     match operator {
-                        BinaryOperator::And => (budget.product(&lp, &rp)?, [ln, rn].concat()),
-                        BinaryOperator::Or => ([lp, rp].concat(), budget.product(&ln, &rn)?),
-                        _ => ([ln, rp].concat(), budget.product(&lp, &rn)?),
+                        BinaryOperator::And => (budget.product(&lp, &rp)?, union(ln, rn)),
+                        BinaryOperator::Or => (union(lp, rp), budget.product(&ln, &rn)?),
+                        _ => (union(ln, rp), budget.product(&lp, &rn)?),
                     }
                 }
                 ExprNode::Not(operand) => {
                     let (Some(pos), Some(neg)) =
-                        (take(&positive, *operand), take(&negative, *operand))
+                        (take(&mut positive, *operand), take(&mut negative, *operand))
                     else {
                         return Err(timed(located.outside(id)));
                     };
@@ -2691,7 +2755,7 @@ fn guard(
         negative[id.index()] = Some(neg);
     }
     let root = located.root();
-    let dnf = take(&positive, root).ok_or_else(|| timed(located.outside(root)))?;
+    let dnf = take(&mut positive, root).ok_or_else(|| timed(located.outside(root)))?;
     Ok((dnf, polarity(located, &atoms)))
 }
 
@@ -2798,14 +2862,16 @@ fn draft_part(
     located: &Located<'_>,
     literals: Vec<(DataLiteral, bool)>,
     clocks: Vec<ClockConstraintDraft>,
+    exact: Exact<'_>,
 ) -> Result<PartDraft, CheckCause> {
-    fold(&mut DraftWalk { located }, (literals, clocks))
+    fold(&mut DraftWalk { located, exact }, (literals, clocks))
 }
 
 /// The walk of [`draft_part`]: one guard part at a time, so the nesting of
 /// quantifier families is not the depth of the native stack.
 struct DraftWalk<'a, 'f> {
     located: &'a Located<'f>,
+    exact: Exact<'a>,
 }
 
 /// What an open guard part keeps until the parts of its families are
@@ -2916,11 +2982,10 @@ impl Fold for DraftWalk<'_, '_> {
             } else {
                 &family.negative
             };
-            kids.extend(
-                template
-                    .iter()
-                    .map(|(literals, clocks)| (literals.clone(), clocks.clone())),
-            );
+            for (literals, clocks) in template {
+                let clocks = copy_constraints(clocks, self.exact).map_err(CheckCause::Stopped)?;
+                kids.push((literals.clone(), clocks));
+            }
             shape.push((
                 family.path.clone(),
                 family.forall == positive,
@@ -3311,7 +3376,11 @@ fn resets(
             }
             cut.leaves.insert(conjunct, ExprNode::Boolean(true));
             for clock in &parameter.range {
-                let mut reset = ResetDraft::single(*clock, value.clone(), span);
+                let copy = clocks
+                    .exact
+                    .copy_rational(&value)
+                    .map_err(TemporalCause::Stopped)?;
+                let mut reset = ResetDraft::single(*clock, copy, span);
                 reset.parameter = Some(parameter.position);
                 cut.resets.push(reset);
             }
@@ -3948,7 +4017,7 @@ fn read_clause(
             let (dnf, polarity) = guard(&located, clocks, &clause.context, budget)?;
             let parts = dnf
                 .into_iter()
-                .map(|(literals, clocks)| draft_part(&located, literals, clocks))
+                .map(|(literals, clocks)| draft_part(&located, literals, clocks, budget.exact))
                 .collect::<Result<Vec<_>, CheckCause>>()?;
             let leaves = polarity
                 .into_iter()
@@ -4050,12 +4119,12 @@ fn state_object(
     span: Span,
 ) -> Result<(EffectiveId, Option<PopulationDomain>), TemporalCause> {
     let context = state_context(model, inputs, span)?;
-    let population = population_of(inputs.models, context.clone(), inputs.types).map_err(|_| {
-        TemporalCause::TimedStateObject {
+    let population = population_of(inputs.models, context.clone(), inputs.types, inputs.exact)
+        .map_err(TemporalCause::Stopped)?
+        .map_err(|_| TemporalCause::TimedStateObject {
             ambiguous: true,
             span,
-        }
-    })?;
+        })?;
     if population.is_none() {
         return Err(TemporalCause::TimedStateObject {
             ambiguous: false,
@@ -4309,18 +4378,23 @@ fn clock_bounds(
                     slots,
                     binding: None,
                     op: ClockOp::LessOrEqual,
-                    bound: bound.value.clone(),
+                    bound: inputs
+                        .exact
+                        .copy_rational(&bound.value)
+                        .map_err(CheckCause::Stopped)?,
                     site: TimedSite::Source(span),
                 });
         }
         for (owner, bounds) in by_owner {
             let population =
-                population_of(inputs.models, owner.clone(), inputs.types).map_err(|_| {
-                    timed(TemporalCause::TimedStateObject {
-                        ambiguous: true,
-                        span,
-                    })
-                })?;
+                population_of(inputs.models, owner.clone(), inputs.types, inputs.exact)
+                    .map_err(CheckCause::Stopped)?
+                    .map_err(|_| {
+                        timed(TemporalCause::TimedStateObject {
+                            ambiguous: true,
+                            span,
+                        })
+                    })?;
             let expression = fsl_forms::Expression::boolean(true);
             let spans = fsl_forms::ExpressionSpans::at_point(&expression, span.start)
                 .map_err(|_| timed(TemporalCause::TimeInvariantShape { span }))?;
@@ -4545,28 +4619,34 @@ fn timed_declaration_owner(
                             ClockPlaceStep::Slot(_) | ClockPlaceStep::Union(_) => None,
                         })
                         .collect();
-                    let owners = timed_models
-                        .iter()
-                        .filter(|(_, model)| {
-                            let Ok(context) = state_context(model, inputs, declaration_span) else {
-                                return false;
-                            };
-                            model_declares_field_path(inputs.types, &context, &names)
-                                || clock_fields(model).iter().any(|clock| {
-                                    model.conforms(context.clone(), clock.owner.clone())
-                                        && clock
-                                            .path
-                                            .iter()
-                                            .filter_map(|step| match step {
-                                                ClockPlaceStep::Field(name) => Some(name.as_str()),
-                                                ClockPlaceStep::Slot(_)
-                                                | ClockPlaceStep::Union(_) => None,
-                                            })
-                                            .eq(names.iter().copied())
-                                })
-                        })
-                        .map(|(candidate, _)| (*candidate).to_owned())
-                        .collect::<Vec<_>>();
+                    let mut owners = Vec::new();
+                    for (candidate, model) in timed_models.iter() {
+                        let context = match state_context(model, inputs, declaration_span) {
+                            Ok(context) => context,
+                            Err(cause @ TemporalCause::Stopped(_)) => return Err(cause),
+                            Err(_) => continue,
+                        };
+                        let declared =
+                            model_declares_field_path(inputs.types, &context, &names, inputs.exact)
+                                .map_err(TemporalCause::Stopped)?;
+                        if declared
+                            || clock_fields(model).iter().any(|clock| {
+                                model.conforms(context.clone(), clock.owner.clone())
+                                    && clock
+                                        .path
+                                        .iter()
+                                        .filter_map(|step| match step {
+                                            ClockPlaceStep::Field(name) => Some(name.as_str()),
+                                            ClockPlaceStep::Slot(_) | ClockPlaceStep::Union(_) => {
+                                                None
+                                            }
+                                        })
+                                        .eq(names.iter().copied())
+                            })
+                        {
+                            owners.push((*candidate).to_owned());
+                        }
+                    }
                     if !owners.is_empty() {
                         let span = match node.node() {
                             ExprNode::Field {
@@ -4613,59 +4693,57 @@ fn model_declares_field_path(
     types: &TypeEnvironment,
     context: &EffectiveId,
     path: &[&str],
-) -> bool {
+    exact: Exact<'_>,
+) -> Result<bool, filament_exact::Stop> {
     let Some((first, rest)) = path.split_first() else {
-        return false;
+        return Ok(false);
     };
     let Some(attribute) = types.attribute(context.clone(), first) else {
-        return false;
+        return Ok(false);
     };
-    let mut value_type = attribute.field().value_type().clone();
+    let composite = |key: &NodeKey| types.composite(key, exact.bounds(), exact.storage());
+    let mut value_type = attribute.field().value_type();
     for name in rest {
-        let field_type = match &value_type {
+        let field_type = match value_type {
             ValueType::Reference(object) => types
                 .attribute(object.clone(), name)
-                .map(|attribute| attribute.field().value_type().clone()),
+                .map(|attribute| attribute.field().value_type()),
             ValueType::Composite(key) => {
-                types
-                    .composite(key.clone())
-                    .and_then(|composite| match composite.shape() {
+                composite(key)?.and_then(|composite| match composite.shape() {
+                    CompositeShape::Record(fields) => fields
+                        .iter()
+                        .find(|field| field.name() == *name)
+                        .map(|field| field.value_type()),
+                    CompositeShape::Union(members) => members
+                        .iter()
+                        .find(|member| member.identifier() == *name)
+                        .and_then(|member| member.positions().first()),
+                    CompositeShape::Tuple(_) => None,
+                })
+            }
+            ValueType::Option(inner) => match inner.payload() {
+                ValueType::Reference(object) => types
+                    .attribute(object.clone(), name)
+                    .map(|attribute| attribute.field().value_type()),
+                ValueType::Composite(key) => {
+                    composite(key)?.and_then(|composite| match composite.shape() {
                         CompositeShape::Record(fields) => fields
                             .iter()
                             .find(|field| field.name() == *name)
-                            .map(|field| field.value_type().clone()),
-                        CompositeShape::Union(members) => members
-                            .iter()
-                            .find(|member| member.identifier() == *name)
-                            .and_then(|member| member.positions().first().cloned()),
-                        CompositeShape::Tuple(_) => None,
+                            .map(|field| field.value_type()),
+                        CompositeShape::Union(_) | CompositeShape::Tuple(_) => None,
                     })
-            }
-            ValueType::Option(inner) => match inner.as_ref() {
-                ValueType::Reference(object) => types
-                    .attribute(object.clone(), name)
-                    .map(|attribute| attribute.field().value_type().clone()),
-                ValueType::Composite(key) => {
-                    types
-                        .composite(key.clone())
-                        .and_then(|composite| match composite.shape() {
-                            CompositeShape::Record(fields) => fields
-                                .iter()
-                                .find(|field| field.name() == *name)
-                                .map(|field| field.value_type().clone()),
-                            CompositeShape::Union(_) | CompositeShape::Tuple(_) => None,
-                        })
                 }
                 _ => None,
             },
             _ => None,
         };
         let Some(field_type) = field_type else {
-            return false;
+            return Ok(false);
         };
         value_type = field_type;
     }
-    true
+    Ok(true)
 }
 
 /// Record each `Clock` parameter of `operation` once among `ranges`.
@@ -4673,7 +4751,8 @@ fn note_parameter_ranges(
     ranges: &mut Vec<CheckedClockParameterRange>,
     operation: &ClauseOperation,
     parameters: &[ClockParameter],
-) {
+    exact: Exact<'_>,
+) -> Result<(), filament_exact::Stop> {
     for parameter in parameters {
         let listed = ranges.iter().any(|listed| {
             listed.position() == parameter.position
@@ -4682,13 +4761,18 @@ fn note_parameter_ranges(
         });
         if !listed {
             ranges.push(construct::checked_clock_parameter_range(
-                operation.clone(),
+                super::declaration_copy::clause_operation(
+                    operation,
+                    exact.bounds(),
+                    exact.storage(),
+                )?,
                 parameter.position,
                 parameter.range.clone(),
                 parameter.receiver.clone(),
             ));
         }
     }
+    Ok(())
 }
 
 #[implements("FR-480-AC-22")]
@@ -4742,9 +4826,14 @@ fn prepare_models(
     };
     let clocks_of = |model| {
         let fields = clock_fields(model);
-        let target = source_of(model)?
-            .and_then(|source| inputs.units.target(&source.unit).ok())
-            .flatten();
+        let target = match source_of(model)? {
+            Some(source) => match inputs.units.target(&source.unit, inputs.exact) {
+                Ok(target) => target,
+                Err(super::refusal::TimeUnitCause::Stopped(stop)) => return Err(stop),
+                Err(_) => None,
+            },
+            None => None,
+        };
         Ok::<_, filament_exact::Stop>(Clocks {
             model,
             fields,
@@ -4752,6 +4841,7 @@ fn prepare_models(
             target,
             rational_bits: inputs.rational_bits,
             declarations: &declarations,
+            exact: inputs.exact,
         })
     };
     // A clock of a tick model refuses at its time declaration; one of an
@@ -4887,7 +4977,8 @@ fn prepare_models(
             }
             let parameters = clock_parameters(clause, &clocks, &operation_resets);
             if let Some(operation) = &clause.operation {
-                note_parameter_ranges(&mut parameter_ranges, operation, &parameters);
+                note_parameter_ranges(&mut parameter_ranges, operation, &parameters, inputs.exact)
+                    .map_err(stopped)?;
             }
             match read_clause(clause, &clocks, parameters, &mut budget).map_err(refusal)? {
                 ClauseClocks::None => {}
@@ -4918,7 +5009,12 @@ fn prepare_models(
                             index,
                             span: clause.spans.declaration,
                             point: clause.execution_point.clone(),
-                            operation: operation.clone(),
+                            operation: super::declaration_copy::clause_operation(
+                                operation,
+                                inputs.exact.bounds(),
+                                inputs.exact.storage(),
+                            )
+                            .map_err(stopped)?,
                             context: clause.context.clone(),
                             resets: cut.resets,
                             writes: cut.writes,
@@ -5015,6 +5111,7 @@ fn element_type(
     context: &EffectiveId,
     path: &[String],
     span: Span,
+    exact: Exact<'_>,
 ) -> Result<ValueType, SemanticCheckRefusal> {
     let not_checked = || {
         refusal(CheckCause::TimedNotChecked {
@@ -5022,19 +5119,21 @@ fn element_type(
             span,
         })
     };
+    let stopped = |stop| refusal(CheckCause::Stopped(stop));
     let types = checking.declarations.scope.types();
     let (first, below) = path.split_first().ok_or_else(not_checked)?;
     let mut value_type = types
         .attribute(context.clone(), first)
-        .map(|attribute| attribute.field().value_type().clone())
+        .map(|attribute| attribute.field().value_type())
         .ok_or_else(not_checked)?;
     // Each record field on the way to the collection.
     for name in below {
-        let ValueType::Composite(key) = &value_type else {
+        let ValueType::Composite(key) = value_type else {
             return Err(not_checked());
         };
         let Some(CompositeShape::Record(fields)) = types
-            .composite(key.clone())
+            .composite(key, exact.bounds(), exact.storage())
+            .map_err(stopped)?
             .map(|declaration| declaration.shape())
         else {
             return Err(not_checked());
@@ -5042,11 +5141,14 @@ fn element_type(
         value_type = fields
             .iter()
             .find(|field| field.name() == name)
-            .map(|field| field.value_type().clone())
+            .map(|field| field.value_type())
             .ok_or_else(not_checked)?;
     }
-    match &value_type {
-        ValueType::Collection(collection) => Ok(collection.element().clone()),
+    match value_type {
+        ValueType::Collection(collection) => collection
+            .element()
+            .checked_copy(exact.bounds(), exact.storage())
+            .map_err(stopped),
         _ => Err(not_checked()),
     }
 }
@@ -5286,7 +5388,13 @@ impl Fold for PartCheck<'_, '_, '_> {
             .elements
             .iter()
             .map(|(binding, span)| {
-                let element = element_type(checking, &clause.context, binding.path(), *span)?;
+                let element = element_type(
+                    checking,
+                    &clause.context,
+                    binding.path(),
+                    *span,
+                    Exact::new(self.cx.exec.bounds(), self.cx.exec.storage()),
+                )?;
                 Ok((binding.name().to_owned(), element))
             })
             .collect::<Result<Vec<_>, SemanticCheckRefusal>>()?;
@@ -5528,8 +5636,13 @@ fn check_resets(
                     {
                         None => None,
                         Some(form) => {
-                            let element =
-                                element_type(checking, &written.context, &path, reset.span)?;
+                            let element = element_type(
+                                checking,
+                                &written.context,
+                                &path,
+                                reset.span,
+                                Exact::new(cx.exec.bounds(), cx.exec.storage()),
+                            )?;
                             let binders = [(name.clone(), element)];
                             let view = ClauseView {
                                 domain_owner: None,
@@ -5670,9 +5783,15 @@ pub(crate) fn check(
                 checked.push(part);
                 checked_facts.push(facts);
             }
+            let operation = super::declaration_copy::clause_operation(
+                operation,
+                cx.exec.bounds(),
+                cx.exec.storage(),
+            )
+            .map_err(|stop| refusal(CheckCause::Stopped(stop)))?;
             guards.push(construct::checked_clock_guard(
                 clause.name.clone(),
-                operation.clone(),
+                operation,
                 checked,
             ));
             guard_facts.push(GuardFacts::new(

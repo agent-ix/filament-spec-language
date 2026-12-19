@@ -24,7 +24,7 @@ use filament_checked::model::timed::ClockPlaceStep;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
-use filament_exact::{EffectiveId, Integer, NonZeroInteger, Rational};
+use filament_exact::{DivisionProfile, EffectiveId, Integer, Rational, Stop};
 use filament_walk::drop_children;
 use fsl_forms::{
     BinaryOperator, BinderQuery, ExprId, ExprNode, Expression, ExpressionForm, ExpressionSpans,
@@ -37,6 +37,7 @@ use ix_trace_rs::implements;
 
 use super::{timed, ClockConstraintDraft, Clocks, DataLiteral, Dnf, Located, PartBudget};
 use crate::check::assemble::{ClockReadingDeclaration, ClockSlot};
+use crate::check::exact_ops::Exact;
 use crate::check::lowering::AdmittedModel;
 use crate::check::model_spelling::ModelSpellings;
 use crate::check::refusal::{CheckCause, TemporalCause, TimeUnitCause, TimedConstruct};
@@ -710,7 +711,6 @@ pub(crate) fn check_declaration(
 }
 
 /// A clock-reading declaration's argument, read at the call site.
-#[derive(Clone)]
 enum Argument {
     /// The places a clock argument can denote.
     Places(Places),
@@ -763,6 +763,26 @@ fn retained_constant(result: Result<Rational, TemporalCause>) -> Result<Rational
 }
 
 impl Argument {
+    /// An exact copy, its constants copied under `exact`.
+    fn copy(&self, exact: Exact<'_>) -> Result<Self, Stop> {
+        Ok(match self {
+            Self::Places(places) => Self::Places(places.clone()),
+            Self::Path(path) => Self::Path(path.clone()),
+            Self::Value {
+                term,
+                constant,
+                known,
+            } => Self::Value {
+                term: term.clone(),
+                constant: Box::new(match constant.as_ref() {
+                    Ok(value) => Ok(exact.copy_rational(value)?),
+                    Err(failure) => Err(failure.clone()),
+                }),
+                known: known.as_ref().map(|known| known.copy(exact)).transpose()?,
+            },
+        })
+    }
+
     /// Whether the argument is a constant the checker evaluates, or no data
     /// argument at all.
     fn is_constant(&self) -> bool {
@@ -786,13 +806,16 @@ enum Known {
     },
 }
 
-struct CopyKnown<'a>(std::marker::PhantomData<&'a Known>);
+struct CopyKnown<'a, 'x> {
+    exact: Exact<'x>,
+    known: std::marker::PhantomData<&'a Known>,
+}
 
-impl<'a> Fold for CopyKnown<'a> {
+impl<'a> Fold for CopyKnown<'a, '_> {
     type Node = &'a Known;
     type Frame = String;
     type Out = Known;
-    type Err = std::convert::Infallible;
+    type Err = Stop;
 
     #[implements("FR-356-AC-14")]
     fn enter(
@@ -801,7 +824,7 @@ impl<'a> Fold for CopyKnown<'a> {
         kids: &mut Kids<'_, '_, &'a Known>,
     ) -> Result<Opened<String, Known>, Self::Err> {
         Ok(match known {
-            Known::Integer(value) => Opened::Done(Known::Integer(value.clone())),
+            Known::Integer(value) => Opened::Done(Known::Integer(self.exact.copy(value)?)),
             Known::Boolean(value) => Opened::Done(Known::Boolean(*value)),
             Known::Union { member, payload } => {
                 let member = member.clone();
@@ -823,13 +846,17 @@ impl<'a> Fold for CopyKnown<'a> {
     }
 }
 
-impl Clone for Known {
+impl Known {
+    /// An exact copy, its integers copied under `exact`.
     #[implements("FR-356-AC-14")]
-    fn clone(&self) -> Self {
-        match walk_fold(&mut CopyKnown(std::marker::PhantomData), self) {
-            Ok(copy) => copy,
-            Err(never) => match never {},
-        }
+    fn copy(&self, exact: Exact<'_>) -> Result<Self, Stop> {
+        walk_fold(
+            &mut CopyKnown {
+                exact,
+                known: std::marker::PhantomData,
+            },
+            self,
+        )
     }
 }
 
@@ -894,21 +921,38 @@ impl Drop for Known {
     }
 }
 
+/// Why a constant did not fold.
+enum Unfolded {
+    /// The bit length of an integer result past the limit.
+    Wide(u64),
+    /// The kernel stopped an operation under the stage's bounds.
+    Stopped(Stop),
+}
+
+impl From<Stop> for Unfolded {
+    fn from(stop: Stop) -> Self {
+        Self::Stopped(stop)
+    }
+}
+
 /// The constant node `id` of `expression` evaluates to: a literal, a name
 /// `resolve` gives a constant, a union value, or an operation over
-/// constants. `Err` carries the bit length of an integer result past
-/// `bits`; `None` is a value that is not a constant.
-fn fold(
+/// constants, computed under `exact`. `Unfolded::Wide` carries the bit
+/// length of an integer result past `bits`; `None` is a value that is not a
+/// constant.
+fn fold<'k>(
     expression: &Expression,
-    resolve: &dyn Fn(ExprId) -> Option<Known>,
+    resolve: &dyn Fn(ExprId) -> Option<&'k Known>,
     id: ExprId,
     bits: u64,
-) -> Result<Option<Known>, u64> {
+    exact: Exact<'_>,
+) -> Result<Option<Known>, Unfolded> {
     walk_fold(
         &mut KnownWalk {
             expression,
             resolve,
             bits,
+            exact,
         },
         id,
     )
@@ -916,10 +960,11 @@ fn fold(
 
 /// The walk of [`fold`]: one node at a time, so the depth of the expression
 /// is not the depth of the native stack.
-struct KnownWalk<'a> {
+struct KnownWalk<'a, 'k, 'x> {
     expression: &'a Expression,
-    resolve: &'a dyn Fn(ExprId) -> Option<Known>,
+    resolve: &'a dyn Fn(ExprId) -> Option<&'k Known>,
     bits: u64,
+    exact: Exact<'x>,
 }
 
 /// What an open node keeps until its operands are folded.
@@ -931,26 +976,31 @@ enum KnownFrame {
     Operator(BinaryOperator),
 }
 
-impl Fold for KnownWalk<'_> {
+impl Fold for KnownWalk<'_, '_, '_> {
     type Node = ExprId;
     type Frame = KnownFrame;
     type Out = Option<Known>;
-    type Err = u64;
+    type Err = Unfolded;
 
     fn enter(
         &mut self,
         id: ExprId,
         kids: &mut Kids<'_, '_, ExprId>,
-    ) -> Result<Opened<KnownFrame, Option<Known>>, u64> {
+    ) -> Result<Opened<KnownFrame, Option<Known>>, Unfolded> {
         let Some(node) = self.expression.get(id).map(|node| node.node()) else {
             return Ok(Opened::Done(None));
         };
         match node {
-            ExprNode::Integer(value) => Ok(Opened::Done(bounded(value.clone(), self.bits)?)),
+            ExprNode::Integer(value) => Ok(Opened::Done(bounded(
+                value.to_integer(self.exact.bounds(), self.exact.storage())?,
+                self.bits,
+            )?)),
             ExprNode::Boolean(value) => Ok(Opened::Done(Some(Known::Boolean(*value)))),
-            ExprNode::Name(name) if name.segments.len() == 1 => {
-                Ok(Opened::Done((self.resolve)(id)))
-            }
+            ExprNode::Name(name) if name.segments.len() == 1 => Ok(Opened::Done(
+                (self.resolve)(id)
+                    .map(|known| known.copy(self.exact))
+                    .transpose()?,
+            )),
             ExprNode::Name(name) => Ok(Opened::Done(Some(Known::Union {
                 member: member_of(name),
                 payload: Vec::new(),
@@ -983,7 +1033,11 @@ impl Fold for KnownWalk<'_> {
         }
     }
 
-    fn after_child(&mut self, frame: &mut KnownFrame, child: &Option<Known>) -> Result<Flow, u64> {
+    fn after_child(
+        &mut self,
+        frame: &mut KnownFrame,
+        child: &Option<Known>,
+    ) -> Result<Flow, Unfolded> {
         // A union value with an operand that is no constant is none, and its
         // later operands are not read.
         Ok(
@@ -999,7 +1053,7 @@ impl Fold for KnownWalk<'_> {
         &mut self,
         frame: KnownFrame,
         kids: &mut [Option<Known>],
-    ) -> Result<Option<Known>, u64> {
+    ) -> Result<Option<Known>, Unfolded> {
         match frame {
             KnownFrame::Union(member) => {
                 let mut payload = Vec::with_capacity(kids.len());
@@ -1012,7 +1066,7 @@ impl Fold for KnownWalk<'_> {
                 Ok(Some(Known::Union { member, payload }))
             }
             KnownFrame::Negate => match kids[0].take() {
-                Some(Known::Integer(ref value)) => bounded(value.neg(), self.bits),
+                Some(Known::Integer(ref value)) => bounded(self.exact.neg(value)?, self.bits),
                 _ => Ok(None),
             },
             KnownFrame::Not => match kids[0].take() {
@@ -1023,7 +1077,7 @@ impl Fold for KnownWalk<'_> {
                 let (Some(left), Some(right)) = (kids[0].take(), kids[1].take()) else {
                     return Ok(None);
                 };
-                operate(operator, left, right, self.bits)
+                operate(operator, &left, &right, self.bits, self.exact)
             }
         }
     }
@@ -1034,31 +1088,32 @@ fn member_of(name: &NameForm) -> String {
     name.segments.last().cloned().unwrap_or_default()
 }
 
-fn bounded(value: Integer, bits: u64) -> Result<Option<Known>, u64> {
+fn bounded(value: Integer, bits: u64) -> Result<Option<Known>, Unfolded> {
     let wide = value.magnitude_bits();
     if wide > bits {
-        Err(wide)
+        Err(Unfolded::Wide(wide))
     } else {
         Ok(Some(Known::Integer(value)))
     }
 }
 
-/// `left operator right` over constants.
+/// `left operator right` over constants, computed under `exact`.
 fn operate(
     operator: BinaryOperator,
-    left: Known,
-    right: Known,
+    left: &Known,
+    right: &Known,
     bits: u64,
-) -> Result<Option<Known>, u64> {
+    exact: Exact<'_>,
+) -> Result<Option<Known>, Unfolded> {
     let truth = |value: bool| Ok(Some(Known::Boolean(value)));
-    match (&left, &right) {
+    match (left, right) {
         (Known::Integer(l), Known::Integer(r)) => match operator {
-            BinaryOperator::Add => bounded(l.add(r), bits),
-            BinaryOperator::Subtract => bounded(l.sub(r), bits),
-            BinaryOperator::Multiply => bounded(l.mul(r), bits),
+            BinaryOperator::Add => bounded(exact.add(l, r)?, bits),
+            BinaryOperator::Subtract => bounded(exact.sub(l, r)?, bits),
+            BinaryOperator::Multiply => bounded(exact.mul(l, r)?, bits),
             BinaryOperator::IntegerDiv
             | BinaryOperator::IntegerRem
-            | BinaryOperator::IntegerMod => Ok(divide(operator, l, r)),
+            | BinaryOperator::IntegerMod => Ok(divide(operator, l, r, exact)?),
             BinaryOperator::Equal => truth(l == r),
             BinaryOperator::NotEqual => truth(l != r),
             BinaryOperator::Less => truth(l < r),
@@ -1088,17 +1143,23 @@ fn operate(
 /// where every division law gives the same result. A negative operand or a
 /// zero divisor is left to the law and the value checker, so it is no
 /// constant.
-fn divide(operator: BinaryOperator, dividend: &Integer, divisor: &Integer) -> Option<Known> {
-    if dividend.is_negative() || divisor.is_negative() {
-        return None;
+fn divide(
+    operator: BinaryOperator,
+    dividend: &Integer,
+    divisor: &Integer,
+    exact: Exact<'_>,
+) -> Result<Option<Known>, Stop> {
+    if dividend.is_negative() || divisor.is_negative() || divisor.is_zero() {
+        return Ok(None);
     }
-    let divisor = NonZeroInteger::try_from(divisor).ok()?;
-    let (quotient, remainder) = dividend.div_rem_truncating(divisor);
-    Some(Known::Integer(if operator == BinaryOperator::IntegerDiv {
-        quotient
-    } else {
-        remainder
-    }))
+    let law = DivisionProfile::Truncating;
+    Ok(Some(Known::Integer(
+        if operator == BinaryOperator::IntegerDiv {
+            exact.quotient(law, dividend, divisor)?
+        } else {
+            exact.remainder(law, dividend, divisor)?
+        },
+    )))
 }
 
 /// The frame a reading is in: the body of a declaration a call entered,
@@ -1514,21 +1575,29 @@ impl<'e, 'f, 'c> Expansion<'e, 'f, 'c> {
         budget: &PartBudget,
     ) -> Result<Option<Known>, CheckCause> {
         let body = frame.body;
-        let resolve = |name: ExprId| -> Option<Known> {
+        let resolve = |name: ExprId| -> Option<&Known> {
             let ExprNode::Name(written) = body.node(name)? else {
                 return None;
             };
             match frame.environment.get(&written.name)? {
-                Argument::Value { known, .. } => known.clone(),
+                Argument::Value { known, .. } => known.as_ref(),
                 _ => None,
             }
         };
-        fold(body.expression(), &resolve, id, self.clocks.rational_bits).map_err(|bits| {
-            budget.too_wide(
+        fold(
+            body.expression(),
+            &resolve,
+            id,
+            self.clocks.rational_bits,
+            budget.exact,
+        )
+        .map_err(|unfolded| match unfolded {
+            Unfolded::Wide(bits) => budget.too_wide(
                 self.clocks.rational_bits,
                 bits,
                 self.located.span(frame.site),
-            )
+            ),
+            Unfolded::Stopped(stop) => CheckCause::Stopped(stop),
         })
     }
 
@@ -1543,14 +1612,25 @@ impl<'e, 'f, 'c> Expansion<'e, 'f, 'c> {
             &|_| None,
             id,
             self.clocks.rational_bits,
+            budget.exact,
         )
-        .map_err(|bits| budget.too_wide(self.clocks.rational_bits, bits, self.located.span(id)))
+        .map_err(|unfolded| match unfolded {
+            Unfolded::Wide(bits) => {
+                budget.too_wide(self.clocks.rational_bits, bits, self.located.span(id))
+            }
+            Unfolded::Stopped(stop) => CheckCause::Stopped(stop),
+        })
     }
 
     /// The data term of constant `known`, located at the outermost call.
     fn literal(&self, frame: &Frame<'_, 'e>, known: &Known) -> Result<DataLiteral, CheckCause> {
         let expression = match known {
-            Known::Integer(value) => Expression::integer(value.clone()),
+            Known::Integer(value) => {
+                let text = self.clocks.exact.text(value).map_err(CheckCause::Stopped)?;
+                let literal = fsl_forms::IntegerLiteral::parse(&text)
+                    .ok_or_else(|| timed(self.located.outside(frame.site)))?;
+                Expression::integer(literal)
+            }
             Known::Boolean(value) => Expression::boolean(*value),
             Known::Union { .. } => return Err(timed(self.located.outside(frame.site))),
         };
@@ -1829,9 +1909,9 @@ impl<'e, 'f, 'c> Expansion<'e, 'f, 'c> {
             } => {
                 let (rp, rn) = read.boolean();
                 Next::Read(Read::Boolean(match operator {
-                    BinaryOperator::And => (budget.product(&lp, &rp)?, [ln, rn].concat()),
-                    BinaryOperator::Or => ([lp, rp].concat(), budget.product(&ln, &rn)?),
-                    _ => ([ln, rp].concat(), budget.product(&lp, &rn)?),
+                    BinaryOperator::And => (budget.product(&lp, &rp)?, super::union(ln, rn)),
+                    BinaryOperator::Or => (super::union(lp, rp), budget.product(&ln, &rn)?),
+                    _ => (super::union(ln, rp), budget.product(&lp, &rn)?),
                 }))
             }
             Pending::Truncate(depth) => {
@@ -1841,12 +1921,16 @@ impl<'e, 'f, 'c> Expansion<'e, 'f, 'c> {
             Pending::Compare { current, bound, op } => {
                 let frame = current.frame();
                 let bound = self.bound(&frame, bound)?;
-                Next::Read(Read::Boolean(constraints(
-                    read.places(),
-                    op,
-                    &bound,
-                    self.located.span(frame.site),
-                )))
+                Next::Read(Read::Boolean(
+                    constraints(
+                        read.places(),
+                        op,
+                        &bound,
+                        self.located.span(frame.site),
+                        self.clocks.exact,
+                    )
+                    .map_err(CheckCause::Stopped)?,
+                ))
             }
             Pending::Condition {
                 current,
@@ -2080,7 +2164,9 @@ impl<'e, 'f, 'c> Expansion<'e, 'f, 'c> {
                             .parameter(self.declarations, argument)
                             .and_then(|parameter| frame.environment.get(parameter.name))
                         {
-                            passed.clone()
+                            passed
+                                .copy(self.clocks.exact)
+                                .map_err(CheckCause::Stopped)?
                         } else {
                             let (root, steps) = body.path(argument).ok_or_else(|| {
                                 timed(TemporalCause::NotAPlaceExpression {
@@ -2105,7 +2191,9 @@ impl<'e, 'f, 'c> Expansion<'e, 'f, 'c> {
                             .parameter(self.declarations, argument)
                             .and_then(|parameter| frame.environment.get(parameter.name))
                         {
-                            passed.clone()
+                            passed
+                                .copy(self.clocks.exact)
+                                .map_err(CheckCause::Stopped)?
                         } else if matches!(body.node(argument), Some(ExprNode::SelfRef))
                             && self.declarations.object_type(called, type_form).is_some()
                         {
@@ -2387,7 +2475,11 @@ impl<'e, 'f, 'c> Expansion<'e, 'f, 'c> {
                 .and_then(|parameter| frame.environment.get(parameter.name))
             {
                 Some(Argument::Value { constant, .. }) => match constant.as_ref() {
-                    Ok(value) => Ok(value.clone()),
+                    Ok(value) => self
+                        .clocks
+                        .exact
+                        .copy_rational(value)
+                        .map_err(CheckCause::Stopped),
                     Err(failure) => Err(timed(failure.clone().into_temporal())),
                 },
                 _ => Err(timed(TemporalCause::ClockBoundNotConstant {
@@ -2454,7 +2546,13 @@ impl<'e, 'f, 'c> Expansion<'e, 'f, 'c> {
                 }) else {
                     return Err(self.unfolding_refusal(name, frame.site));
                 };
-                let mut environment = frame.environment.clone();
+                let mut environment = BTreeMap::new();
+                for (held, argument) in frame.environment {
+                    let argument = argument
+                        .copy(self.clocks.exact)
+                        .map_err(CheckCause::Stopped)?;
+                    environment.insert(held.clone(), argument);
+                }
                 for (binder, value) in arm.binders.iter().zip(payload) {
                     environment.insert(
                         binder.name.clone(),
@@ -2563,30 +2661,34 @@ fn guarded(places: Places, literal: (DataLiteral, bool)) -> Places {
 /// and negated. The places' selecting conditions are exclusive and
 /// exhaustive (each place expression's branches partition its conditions),
 /// so the negation is the same places with each constraint negated.
-pub(super) fn constraints(places: Places, op: ClockOp, bound: &Rational, span: Span) -> (Dnf, Dnf) {
-    let constraint = |place: &Place, op: ClockOp| ClockConstraintDraft {
-        clock: place.clock,
-        via: place.via.clone(),
-        slots: Vec::new(),
-        binding: None,
-        op,
-        bound: bound.clone(),
-        site: super::TimedSite::Source(span),
-        parameter: place.parameter,
-    };
-    let positive = places
-        .iter()
-        .map(|(literals, place)| (literals.clone(), vec![constraint(place, op)]))
-        .collect();
-    let negative = places
-        .iter()
-        .flat_map(|(literals, place)| {
-            crate::check::timed_model::clock_op_negated(op)
-                .into_iter()
-                .map(move |negated| (literals.clone(), vec![constraint(place, negated)]))
+pub(super) fn constraints(
+    places: Places,
+    op: ClockOp,
+    bound: &Rational,
+    span: Span,
+    exact: Exact<'_>,
+) -> Result<(Dnf, Dnf), Stop> {
+    let constraint = |place: &Place, op: ClockOp| -> Result<ClockConstraintDraft, Stop> {
+        Ok(ClockConstraintDraft {
+            clock: place.clock,
+            via: place.via.clone(),
+            slots: Vec::new(),
+            binding: None,
+            op,
+            bound: exact.copy_rational(bound)?,
+            site: super::TimedSite::Source(span),
+            parameter: place.parameter,
         })
-        .collect();
-    (positive, negative)
+    };
+    let mut positive = Vec::with_capacity(places.len());
+    let mut negative = Vec::new();
+    for (literals, place) in &places {
+        positive.push((literals.clone(), vec![constraint(place, op)?]));
+        for negated in crate::check::timed_model::clock_op_negated(op) {
+            negative.push((literals.clone(), vec![constraint(place, negated)?]));
+        }
+    }
+    Ok((positive, negative))
 }
 
 /// The span of the first call of a clock-reading declaration in
