@@ -97,7 +97,7 @@ relationships:
   `routing::RouteDisposition`. Outcomes: `filament_semantic_value::catalog::Category` (FR-401),
   `fsl_replay::proof_result::{IncompleteCause, UnavailabilityCause, InconclusiveCause}`. Replay:
   `WitnessEnvelope<P: FamilyPayload>` with an opaque `TracePosition`, a
-  `proof_bounds: ScalarLimits` member and `DeclaredDomain{parameter, domain:
+  `proof_bounds: Vec<ProofBound>` member and `DeclaredDomain{parameter, domain:
   String}`. Simulation: `explore::Outcome{Exhaustive, Bounded{frontier,
   limit}, Cancelled}` and `SampleProvenance{seed, trace, sampler}` (TR-1).
   The bounded temporal evaluator (`src/temporal`) and the native-v1 ceilings
