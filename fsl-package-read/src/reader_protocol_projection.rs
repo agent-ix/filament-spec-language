@@ -39,8 +39,7 @@ use filament_contract_model::{
     OperationModeKind, ScalarTypeForm, ValueForm,
 };
 use filament_exact::{
-    admit_text, ArithmeticOperator, Meter, NodeKey, OrderingOperator, TextPayload, Timestamp, Uuid,
-    Value, ValueType,
+    ArithmeticOperator, NodeKey, OrderingOperator, Timestamp, Uuid, Value, ValueType,
 };
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::declaration::{
@@ -98,12 +97,15 @@ impl ReaderProtocolProjection {
         root: &filament_contract_model::CheckedUseLocationRoot,
         budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<(), crate::bare_term::BareUseProjectionRefusal> {
+        let mut ledger = crate::native_row::NativeLedger::of(&*budget)
+            .map_err(crate::row_ledger::stopped("consuming_use_projection"))
+            .map_err(crate::occurrence_source::UseSourceRefusal::from)?;
         Ok(self.pair_visits(
             package,
             root,
-            budget,
+            &mut ledger,
             Origin::Expression,
-            &mut crate::wire_id::StructuralKeys::default(),
+            &mut crate::occurrence_source::NativeKeys::new(budget),
         )?)
     }
 
@@ -1443,6 +1445,8 @@ fn first_refusal(
 pub(crate) enum BuildError {
     /// Private unwind; the paid entry owns the unchanged first error.
     Preparation,
+    /// The caller's bounds, cancellation or storage owner stopped the walk.
+    Stopped(filament_exact::Stop),
     Unsupported {
         reason: UnsupportedReason,
         node: CheckedNodeId,
@@ -1638,6 +1642,14 @@ pub fn admit_equality_decisions(
 
 #[doc(hidden)]
 pub struct WireIndex<'wire> {
+    /// The caller's value bounds and cancellation handle.
+    bounds: &'wire filament_exact::Bounds,
+    /// The caller's live storage owner.
+    storage: &'wire filament_exact::StorageBudget,
+    /// The bytes this index's node and key tables retain.
+    _held: Option<filament_exact::StorageLease>,
+    /// The bytes the dependency table retains.
+    dependency_lease: Option<filament_exact::StorageLease>,
     dependencies: Vec<WireIndex<'wire>>,
     populations: Option<&'wire crate::bare::BarePackage<'wire>>,
     population_lookup: Option<crate::bare::PopulationLookup<'wire>>,
@@ -1698,42 +1710,23 @@ impl<'wire> WireIndex<'wire> {
         identities: std::borrow::Cow<'wire, filament_contract_model::SelectedExactIdentities>,
         admitted: &'wire CheckedPackageV2,
         projections: std::borrow::Cow<'wire, ExactProjections>,
-    ) -> Result<Self, InternalFault> {
-        let graph = crate::read::wire_graph(admitted)
-            .map_err(|_| fault("reader-protocol-graph-has-structural-keys"))?;
+        bounds: &'wire filament_exact::Bounds,
+        storage: &'wire filament_exact::StorageBudget,
+    ) -> Result<Self, crate::input_preparation::InputPreparationFailure> {
+        let graph = crate::read::wire_graph_with(
+            admitted,
+            &mut filament_contract_model::CheckedNativeTraversalBudget::new(bounds, storage),
+        )?;
         Self::from_graph(
             equality,
             identities,
             admitted,
             projections,
             std::borrow::Cow::Owned(graph),
-            None,
-            None,
-        )
-        .map_err(|_| fault("reader-protocol-graph-has-structural-keys"))
-    }
-
-    // WIP: the native raw-ID maps need the original ordered-rank binding.
-    // No external bound or default NativeJoinBudget qualifies those lookups.
-    #[implements("FR-226-AC-13")]
-    fn new_with(
-        equality: std::borrow::Cow<'wire, EqualityDecisions>,
-        identities: std::borrow::Cow<'wire, filament_contract_model::SelectedExactIdentities>,
-        admitted: &'wire CheckedPackageV2,
-        projections: std::borrow::Cow<'wire, ExactProjections>,
-        budget: &mut dyn fsl_foundation::budget::DiagnosticPreparationBudget,
-    ) -> Result<Self, crate::wire_id::WireGraphPreparationError> {
-        let graph = crate::read::wire_graph_with(admitted, budget)?;
-        Self::from_graph(
-            equality,
-            identities,
-            admitted,
-            projections,
-            std::borrow::Cow::Owned(graph),
-            Some(budget),
+            bounds,
+            storage,
             None,
         )
-        .map_err(native_index::diagnostic_failure)
     }
 
     #[implements(
@@ -1748,7 +1741,8 @@ impl<'wire> WireIndex<'wire> {
         admitted: &'wire CheckedPackageV2,
         projections: std::borrow::Cow<'wire, ExactProjections>,
         graph: std::borrow::Cow<'wire, WireGraph>,
-        mut budget: Option<&mut dyn fsl_foundation::budget::DiagnosticPreparationBudget>,
+        bounds: &'wire filament_exact::Bounds,
+        storage: &'wire filament_exact::StorageBudget,
         native: Option<&'wire dyn native_index::NativeLookup>,
     ) -> Result<Self, crate::input_preparation::InputPreparationFailure> {
         use crate::wire_id::{admit_node_key_comparisons_with, WireGraphPreparationError};
@@ -1763,33 +1757,29 @@ impl<'wire> WireIndex<'wire> {
         // even when the requested callable has no parameters or other typed
         // operands that need a projection.
         let projection_rows = None;
+        let mut input = crate::input_preparation::InputPreparation::new(
+            bounds,
+            storage,
+            preparation::caller::reader_locus(),
+        );
         if native.is_none() {
             for node in &admitted.resolved_graph().nodes {
-                if let Some(budget) = budget.as_mut() {
-                    budget
-                        .work(1)
-                        .map_err(|_| WireGraphPreparationError::Denied)?;
-                } else {
-                    nodes.insert(&node.node_id, node);
-                }
-                let key = match budget.as_mut() {
-                    Some(budget) => graph.try_key_with(&node.node_id, &mut **budget)?,
-                    None => graph
-                        .key(&node.node_id)
-                        .map_err(WireGraphPreparationError::Wire)?,
-                };
-                if let Some(budget) = budget.as_mut() {
-                    admit_node_key_comparisons_with(&key, ids.len(), &mut **budget)?;
-                    budget
-                        .reserve(256 + 8)
-                        .map_err(|_| WireGraphPreparationError::Denied)?;
-                    ids.try_reserve(1)
-                        .map_err(WireGraphPreparationError::Allocation)?;
-                }
+                input.work(0)?;
+                input.reserve_bytes(2 * 8)?;
+                nodes.insert(&node.node_id, node);
+                let key = graph.try_key_with(&node.node_id, &mut input)?;
+                admit_node_key_comparisons_with(&key, ids.len(), &mut input)?;
+                input.reserve_bytes(256 + 8)?;
+                ids.try_reserve(1)
+                    .map_err(WireGraphPreparationError::Allocation)?;
                 ids.insert(key, &node.node_id);
             }
         }
         Ok(Self {
+            bounds,
+            storage,
+            _held: input.into_held(),
+            dependency_lease: None,
             dependencies: Vec::new(),
             populations: None,
             population_lookup: None,
@@ -1898,7 +1888,7 @@ impl<'wire> WireIndex<'wire> {
     pub fn equality_refusal_with(
         &self,
         root: &CheckedNodeId,
-        caller: &mut dyn filament_exact::IntegerDecimalBudget,
+        caller: &mut dyn crate::introduced_binders::BinderBudget,
     ) -> Result<Option<EqualityWitnessRefusal>, crate::wire_id::WireGraphPreparationError> {
         preparation::equality::refusal_with(self, root, caller)
     }
@@ -2392,30 +2382,53 @@ impl<'wire> BareWalker<'wire> {
         self
     }
 
+    /// Index `admitted` and its dependencies under the caller's `bounds` and
+    /// live `storage` owner, held for the walker's lifetime. A stop is
+    /// returned as [`crate::wire_id::WireGraphPreparationError::Stopped`].
+    #[implements("FR-226-AC-13")]
     pub fn new(
         admitted: &'wire CheckedPackageV2,
         identities: &'wire filament_contract_model::SelectedExactIdentities,
         equality: &'wire EqualityDecisions,
         projections: &'wire ExactProjections,
         dependencies: &'wire [crate::BarePackage<'wire>],
-    ) -> Result<Self, InternalFault> {
+        bounds: &'wire filament_exact::Bounds,
+        storage: &'wire filament_exact::StorageBudget,
+    ) -> Result<Self, crate::wire_id::WireGraphPreparationError> {
+        use crate::wire_id::WireGraphPreparationError as Error;
         let mut index = WireIndex::new(
             std::borrow::Cow::Borrowed(equality),
             std::borrow::Cow::Borrowed(identities),
             admitted,
             std::borrow::Cow::Borrowed(projections),
-        )?;
+            bounds,
+            storage,
+        )
+        .map_err(native_index::diagnostic_failure)?;
+        let mut held = storage.reserve(0).map_err(Error::from)?;
         for dependency in dependencies {
+            bounds.poll().map_err(Error::from)?;
             let identities = dependency
                 .identities()
-                .ok_or_else(|| fault("dependency-identity-witness-is-admitted"))?;
-            index.dependencies.push(WireIndex::new(
+                .expect("a dependency's identity witness is admitted with its package");
+            let dependency = WireIndex::new(
                 std::borrow::Cow::Borrowed(dependency.equality_decisions()),
                 std::borrow::Cow::Borrowed(identities),
                 dependency.package(),
                 std::borrow::Cow::Borrowed(dependency.exact_type_projections()),
-            )?);
+                bounds,
+                storage,
+            )
+            .map_err(native_index::diagnostic_failure)?;
+            let size = std::mem::size_of::<WireIndex<'wire>>() as u64;
+            held.resize(held.bytes().saturating_add(size)).map_err(Error::from)?;
+            index
+                .dependencies
+                .try_reserve_exact(1)
+                .map_err(Error::Allocation)?;
+            index.dependencies.push(dependency);
         }
+        index.dependency_lease = Some(held);
         Ok(Self { index })
     }
 
@@ -2437,13 +2450,14 @@ impl<'wire> BareWalker<'wire> {
             admitted,
             Cow::Borrowed(projections),
             Cow::Borrowed(graph),
-            None,
+            lookup.bounds(),
+            lookup.storage_budget(),
             Some(lookup),
         )?;
         for dependency in dependencies {
             let identities = dependency
                 .identities()
-                .ok_or(crate::wire_id::WireGraphPreparationError::Denied)?;
+                .expect("a dependency's identity witness is admitted with its package");
             let graph = lookup.graph(dependency.package())?;
             let dependent = WireIndex::from_graph(
                 Cow::Borrowed(dependency.equality_decisions()),
@@ -2451,7 +2465,8 @@ impl<'wire> BareWalker<'wire> {
                 dependency.package(),
                 Cow::Borrowed(dependency.exact_type_projections()),
                 Cow::Owned(graph),
-                None,
+                lookup.bounds(),
+                lookup.storage_budget(),
                 Some(lookup),
             )?;
             lookup.dependency_room(&mut index.dependencies)?;
@@ -2460,55 +2475,6 @@ impl<'wire> BareWalker<'wire> {
         Ok(Self { index })
     }
 
-    /// Borrow the original admitted package products while constructing the
-    /// same reader graph under this caller. Dependencies retain their native
-    /// order. This owns no world, cache, invocation meter or new allowance.
-    #[implements("FR-226-AC-13")]
-    pub(crate) fn new_with(
-        admitted: &'wire CheckedPackageV2,
-        identities: &'wire filament_contract_model::SelectedExactIdentities,
-        equality: &'wire EqualityDecisions,
-        projections: &'wire ExactProjections,
-        dependencies: &'wire [crate::BarePackage<'wire>],
-        budget: &mut dyn fsl_foundation::budget::DiagnosticPreparationBudget,
-    ) -> Result<Self, crate::bare_slot::BareProtocolPreparationError> {
-        use crate::wire_id::WireGraphPreparationError as Error;
-        let mut index = WireIndex::new_with(
-            std::borrow::Cow::Borrowed(equality),
-            std::borrow::Cow::Borrowed(identities),
-            admitted,
-            std::borrow::Cow::Borrowed(projections),
-            budget,
-        )?;
-        for dependency in dependencies {
-            budget.work(1).map_err(|_| Error::Denied)?;
-            let identities = dependency.identities().ok_or_else(|| {
-                crate::bare_slot::BareProtocolPreparationError::Selection(
-                    crate::bare_slot::BareSelectionFailure::Slot(
-                        crate::protocol_selection::SlotSelectionFailure::Fault(fault(
-                            "dependency-identity-witness-is-admitted",
-                        )),
-                    ),
-                )
-            })?;
-            let dependency = WireIndex::new_with(
-                std::borrow::Cow::Borrowed(dependency.equality_decisions()),
-                std::borrow::Cow::Borrowed(identities),
-                dependency.package(),
-                std::borrow::Cow::Borrowed(dependency.exact_type_projections()),
-                budget,
-            )?;
-            budget
-                .reserve(std::mem::size_of::<WireIndex<'wire>>())
-                .map_err(|_| Error::Denied)?;
-            index
-                .dependencies
-                .try_reserve_exact(1)
-                .map_err(Error::Allocation)?;
-            index.dependencies.push(dependency);
-        }
-        Ok(Self { index })
-    }
 
     #[implements("FR-226-AC-13")]
     pub(crate) fn graph(&self) -> &WireGraph {
@@ -7799,7 +7765,7 @@ fn literal_value(
     type_id: &CheckedNodeId,
     index: &WireIndex<'_>,
 ) -> Option<Value> {
-    literal_value_using(value, type_id, index, None, None)?.ok()
+    literal_value_using(value, type_id, index, None)?.ok()
 }
 
 #[implements("FR-226-AC-13")]
@@ -7808,10 +7774,13 @@ fn literal_value_using(
     value: filament_contract_model::CheckedLiteralValue<'_>,
     type_id: &CheckedNodeId,
     index: &WireIndex<'_>,
-    native_meter: Option<&mut dyn preparation::caller::LiteralOwner>,
     preparation: Option<&dyn ReaderProvision>,
-) -> Option<Result<Value, fsl_foundation::budget::DiagnosticStop>> {
+) -> Option<Result<Value, filament_exact::Stop>> {
     use filament_contract_model::CheckedLiteralValue as Literal;
+    let (bounds, storage) = match preparation {
+        Some(caller) => (caller.bounds(), caller.storage_budget()),
+        None => (index.bounds, index.storage),
+    };
     Some(Ok(match value {
         Literal::None => {
             let mut types = index.types();
@@ -7830,18 +7799,11 @@ fn literal_value_using(
         } => {
             // The initial decoder already produced these SAME native Integer
             // types. Move them; never format/reparse native data to copy it.
-            let magnitude = match (native_meter, preparation) {
-                (Some(meter), Some(caller)) => {
-                    // A denial has already moved its original cause into the
-                    // enclosing caller; None only unwinds to that boundary.
-                    meter.rational(&numerator, &denominator, caller).ok()??
-                }
-                (None, None) => match index.native {
-                    Some(native) => native.rational(&numerator, &denominator).ok()??,
-                    None => filament_exact::Rational::new(numerator, denominator).ok()?,
-                },
-                _ => unreachable!("paid literal preparation borrows both original capabilities"),
-            };
+            let magnitude =
+                match preparation::rational::construct(&numerator, &denominator, bounds, storage) {
+                    Ok(magnitude) => magnitude?,
+                    Err(stop) => return Some(Err(stop)),
+                };
             let mut types = index.types();
             types.set_preparation(preparation);
             let literal_type = project_literal_type_using(type_id, &types)?;
@@ -7915,27 +7877,9 @@ fn literal_value_using(
             let ValueType::Text(text_type) = &literal_type else {
                 return None;
             };
-            if let Some(native) = index.native {
-                return Some(Ok(Value::Text(native.text_literal(value, text_type).ok()??)));
-            }
-            let text = match (native_meter, preparation) {
-                (Some(meter), Some(caller)) => {
-                    // Native reserved admission MOVES this runtime payload;
-                    // its initialization callback pays only actual owned UTF8.
-                    let text = meter.text(value, text_type, caller).ok()?;
-                    return Some(Ok(Value::Text(text)));
-                }
-                (None, None) => {
-                    // Preserve the original ordinary constructor/meter route.
-                    let payload = TextPayload::from_utf8(value.as_bytes()).ok()?;
-                    let mut meter = preparation::text::literal_meter();
-                    literal_text(&payload, text_type, &mut meter)
-                }
-                _ => unreachable!("paid literal preparation borrows both original capabilities"),
-            };
-            match text {
-                Ok(text) => Value::Text(text),
-                Err(stop) => return Some(Err(stop)),
+            match filament_exact::text_from_str(value, text_type, bounds, storage) {
+                filament_exact::Outcome::Completed(text) => Value::Text(text),
+                filament_exact::Outcome::Stopped(stop) => return Some(Err(stop)),
             }
         }
         Literal::Uuid(value) => {
@@ -8037,36 +7981,6 @@ fn literal_value_using(
         }
         _ => return None,
     }))
-}
-
-#[implements("FR-226-AC-13")]
-fn literal_text(
-    payload: &TextPayload,
-    text_type: &filament_exact::TextType,
-    meter: &mut Meter,
-) -> Result<filament_exact::Text, fsl_foundation::budget::DiagnosticStop> {
-    literal_text_outcome(admit_text(payload, text_type, meter), meter)
-}
-
-#[implements("FR-226-AC-13")]
-fn literal_text_outcome(
-    outcome: filament_exact::Outcome<filament_exact::Text>,
-    meter: &Meter,
-) -> Result<filament_exact::Text, fsl_foundation::budget::DiagnosticStop> {
-    use filament_exact::{Cancel, Outcome};
-    use fsl_foundation::budget::{diagnostic_configured_limit, BudgetStop, DiagnosticStop};
-    match outcome {
-        Outcome::Completed(value) => Ok(value),
-        Outcome::Undefined(record) => Err(DiagnosticStop::KernelUndefined(record)),
-        Outcome::Refused(record) => Err(DiagnosticStop::KernelRefused(record)),
-        Outcome::Incomplete(record) => match meter.cancel().and_then(Cancel::tripped) {
-            Some(source) => Err(DiagnosticStop::Budget(BudgetStop::Cancelled(source))),
-            None => Err(DiagnosticStop::KernelAccounting {
-                configured_limit: diagnostic_configured_limit(meter, &record),
-                record: Box::new(record),
-            }),
-        },
-    }
 }
 
 /// The `Rational[..]` type of a literal declared with a bounded

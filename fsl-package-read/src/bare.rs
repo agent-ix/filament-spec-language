@@ -350,7 +350,7 @@ impl<'p> BarePackage<'p> {
             return Err(crate::BareProtocolPreparationError::ForeignWorld);
         }
         let (_, identities) = self.witness()?;
-        let walker = crate::reader_protocol_projection::BareWalker::new_with(
+        let walker = crate::reader_protocol_projection::BareWalker::new(
             self.package(),
             identities,
             self.equality_decisions(),

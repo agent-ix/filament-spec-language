@@ -1843,7 +1843,7 @@ impl<'p> BarePackage<'p> {
                 || {
                     caller
                         .admitted(|budget| {
-                            BareWalker::new_with(
+                            BareWalker::new(
                                 self.package(),
                                 identities,
                                 self.equality_decisions(),

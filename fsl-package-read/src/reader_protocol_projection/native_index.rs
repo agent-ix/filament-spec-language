@@ -8,7 +8,7 @@ use filament_exact::{Bounds, Stop, StorageBudget};
 use ix_trace_rs::implements;
 
 #[implements("FR-940-AC-67", "FR-940-AC-39")]
-pub(super) fn diagnostic_failure(failure: InputPreparationFailure) -> WireGraphPreparationError {
+pub(crate) fn diagnostic_failure(failure: InputPreparationFailure) -> WireGraphPreparationError {
     match failure {
         InputPreparationFailure::Codec(original) => original,
         _ => unreachable!("the diagnostic constructor does not borrow native admission"),

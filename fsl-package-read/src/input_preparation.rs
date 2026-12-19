@@ -241,6 +241,11 @@ impl<'a> InputPreparation<'a> {
         }
     }
 
+    /// End the loan, keeping the bytes it reserved for the value it built.
+    pub(crate) fn into_held(self) -> Option<StorageLease> {
+        self.held
+    }
+
     /// The first original stop this loan recorded.
     pub(crate) fn first_stop(&self) -> Option<InputPreparationStop> {
         self.stopped.clone()

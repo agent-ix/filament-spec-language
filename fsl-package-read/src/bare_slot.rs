@@ -1054,7 +1054,7 @@ impl<'p> BarePackage<'p> {
             return Err(BareProtocolPreparationError::ForeignWorld);
         }
         let (_, identities) = self.witness()?;
-        let walker = BareWalker::new_with(
+        let walker = BareWalker::new(
             self.package(),
             identities,
             self.equality_decisions(),

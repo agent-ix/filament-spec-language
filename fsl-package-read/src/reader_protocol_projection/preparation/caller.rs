@@ -361,7 +361,7 @@ impl ReaderProvision for PreparationCaller<'_> {
         self.check()?;
         match result {
             Some(Ok(value)) => Ok(Some(value)),
-            Some(Err(original)) => Err(self.fail(original.into())),
+            Some(Err(stop)) => Err(ReaderProvision::stop(self, stop)),
             None => Ok(None),
         }
     }
@@ -415,34 +415,7 @@ impl ReaderProvision for PreparationCaller<'_> {
         &self,
         term: &'a filament_contract_model::CheckedTerm,
     ) -> Result<Vec<&'a CheckedNodeId>, AdmissionStopped> {
-        self.admitted(|preparation| {
-            let mut references = Vec::new();
-            crate::wire_id::visit_node_references_with(term, preparation, &mut |id, preparation| {
-                preparation.reserve_bytes(std::mem::size_of::<&CheckedNodeId>() as u128)?;
-                references.try_reserve_exact(1).map_err(|_| {
-                    Stop::Physical(filament_exact::PhysicalStop::Capacity {
-                        requested: filament_exact::Needed::Exact(
-                            std::mem::size_of::<&CheckedNodeId>() as u64,
-                        ),
-                    })
-                })?;
-                references.push(id);
-                Ok(())
-            })
-            .map_err(|original| match original {
-                filament_contract_model::CheckedReferenceTraversalError::Budget(stop) => {
-                    WireGraphPreparationError::from(stop)
-                }
-                filament_contract_model::CheckedReferenceTraversalError::Allocation {
-                    requested,
-                } => WireGraphPreparationError::References(
-                    filament_contract_model::CheckedReferenceTraversalError::Allocation {
-                        requested,
-                    },
-                ),
-            })?;
-            Ok(references)
-        })
+        self.admitted(|preparation| Ok(references_with(term, preparation)?))
     }
     #[implements("FR-226-AC-13")]
     fn binders<'a>(
@@ -451,52 +424,7 @@ impl ReaderProvision for PreparationCaller<'_> {
         scope: &filament_contract_model::CheckedTerm,
         name: Option<&str>,
     ) -> Result<Vec<&'a filament_contract_model::CheckedSemanticNodeV2>, AdmissionStopped> {
-        self.admitted(|preparation| {
-            let mut found: Vec<&filament_contract_model::CheckedSemanticNodeV2> = Vec::new();
-            crate::introduced_binders::reach_term_with(
-                &mut |id, preparation| {
-                    for node in &admitted.resolved_graph().nodes {
-                        preparation.work(0)?;
-                        if super::compare_node_ids(&node.node_id, id, preparation)?.is_eq() {
-                            return Ok(Some(node));
-                        }
-                    }
-                    Ok(None)
-                },
-                scope,
-                name,
-                &mut |node, preparation| {
-                    if let Some(wanted) = name {
-                        // The name filter reads a Text-bearing name member;
-                        // its payload is borrowed by the native reader.
-                        preparation.work(0)?;
-                        let Some(parameter) = super::super::parameter_name(&node.body) else {
-                            return Ok(());
-                        };
-                        if parameter != wanted {
-                            return Ok(());
-                        }
-                    }
-                    let mut at = 0;
-                    while at < found.len() {
-                        preparation.work(0)?;
-                        match super::compare_node_ids(&found[at].node_id, &node.node_id, preparation)? {
-                            std::cmp::Ordering::Equal => return Ok(()),
-                            std::cmp::Ordering::Greater => break,
-                            std::cmp::Ordering::Less => at += 1,
-                        }
-                    }
-                    preparation.reserve_bytes(std::mem::size_of::<
-                        &filament_contract_model::CheckedSemanticNodeV2,
-                    >() as u128)?;
-                    found.try_reserve_exact(1)?;
-                    found.insert(at, node);
-                    Ok::<_, WireGraphPreparationError>(())
-                },
-                preparation,
-            )?;
-            Ok(found)
-        })
+        self.admitted(|preparation| Ok(binders_with(admitted, scope, name, preparation)?))
     }
     #[implements("FR-226-AC-13")]
     fn copy_id(&self, id: &CheckedNodeId) -> Result<CheckedNodeId, AdmissionStopped> {
@@ -753,4 +681,93 @@ pub(crate) fn preparation_finish<T>(
         Some(original) => Err(original),
         None => result,
     }
+}
+
+/// The references of `term`, each retained entry reserved from `preparation`.
+#[implements("FR-226-AC-13")]
+pub(super) fn references_with<'a>(
+    term: &'a filament_contract_model::CheckedTerm,
+    preparation: &mut InputPreparation<'_>,
+) -> Result<Vec<&'a CheckedNodeId>, WireGraphPreparationError> {
+    let mut references = Vec::new();
+        crate::wire_id::visit_node_references_with(term, preparation, &mut |id, preparation| {
+            preparation.reserve_bytes(std::mem::size_of::<&CheckedNodeId>() as u128)?;
+            references.try_reserve_exact(1).map_err(|_| {
+                Stop::Physical(filament_exact::PhysicalStop::Capacity {
+                    requested: filament_exact::Needed::Exact(
+                        std::mem::size_of::<&CheckedNodeId>() as u64,
+                    ),
+                })
+            })?;
+            references.push(id);
+            Ok(())
+        })
+        .map_err(|original| match original {
+            filament_contract_model::CheckedReferenceTraversalError::Budget(stop) => {
+                WireGraphPreparationError::from(stop)
+            }
+            filament_contract_model::CheckedReferenceTraversalError::Allocation {
+                requested,
+            } => WireGraphPreparationError::References(
+                filament_contract_model::CheckedReferenceTraversalError::Allocation {
+                    requested,
+                },
+            ),
+        })?;
+    Ok(references)
+}
+
+/// The parameter nodes `scope` introduces, optionally only those named
+/// `name`, in node order; each retained entry is reserved from `preparation`.
+#[implements("FR-226-AC-13")]
+pub(super) fn binders_with<'a>(
+    admitted: &'a filament_contract_model::CheckedPackageV2,
+    scope: &filament_contract_model::CheckedTerm,
+    name: Option<&str>,
+    preparation: &mut InputPreparation<'_>,
+) -> Result<Vec<&'a filament_contract_model::CheckedSemanticNodeV2>, WireGraphPreparationError> {
+    let mut found: Vec<&filament_contract_model::CheckedSemanticNodeV2> = Vec::new();
+        crate::introduced_binders::reach_term_with(
+            &mut |id, preparation| {
+                for node in &admitted.resolved_graph().nodes {
+                    preparation.work(0)?;
+                    if super::compare_node_ids(&node.node_id, id, preparation)?.is_eq() {
+                        return Ok(Some(node));
+                    }
+                }
+                Ok(None)
+            },
+            scope,
+            name,
+            &mut |node, preparation| {
+                if let Some(wanted) = name {
+                    // The name filter reads a Text-bearing name member;
+                    // its payload is borrowed by the native reader.
+                    preparation.work(0)?;
+                    let Some(parameter) = super::super::parameter_name(&node.body) else {
+                        return Ok(());
+                    };
+                    if parameter != wanted {
+                        return Ok(());
+                    }
+                }
+                let mut at = 0;
+                while at < found.len() {
+                    preparation.work(0)?;
+                    match super::compare_node_ids(&found[at].node_id, &node.node_id, preparation)? {
+                        std::cmp::Ordering::Equal => return Ok(()),
+                        std::cmp::Ordering::Greater => break,
+                        std::cmp::Ordering::Less => at += 1,
+                    }
+                }
+                preparation.reserve_bytes(std::mem::size_of::<
+                    &filament_contract_model::CheckedSemanticNodeV2,
+                >() as u128)?;
+                found.try_reserve_exact(1)?;
+                found.insert(at, node);
+                Ok::<_, WireGraphPreparationError>(())
+            },
+            preparation,
+        )?;
+    Ok(found)
 }

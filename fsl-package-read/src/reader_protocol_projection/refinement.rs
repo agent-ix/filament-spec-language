@@ -5,7 +5,7 @@ use super::*;
 use crate::refinement_view::{RefinementRowRefusal, RefinementViewCode, RefinementViewRefusal};
 use crate::BareProtocolPreparationError;
 use filament_contract_model::{CheckedLiteralValue, RefinementHistory};
-use filament_exact::{IdentityCopyError, OptionValue, ValueFundingRequest};
+use filament_exact::{OptionValue, Outcome, Stop};
 
 impl BareWalker<'_> {
     #[ix_trace_rs::string_edge]
@@ -49,12 +49,13 @@ impl BareWalker<'_> {
         right: &str,
         caller: &dyn ReaderProvision,
     ) -> Result<std::cmp::Ordering, RefinementRowRefusal> {
-        filament_exact::compare_bytes_with_funding(
+        filament_exact::compare_bytes(
             left.as_bytes(),
             right.as_bytes(),
-            &mut |event| fund(caller, event),
+            caller.bounds(),
+            caller.storage_budget(),
         )
-        .map_err(|error| value_failure(error, caller))
+        .map_err(|stop| stopped(stop, caller))
     }
 
     pub(crate) fn project_refinement_inline(
@@ -172,8 +173,8 @@ impl BareWalker<'_> {
             value = option_value(inner, Some(value), caller)?;
         }
         let admitted = declared
-            .admits_with_funding(&value, &mut |event| fund(caller, event))
-            .map_err(|original| value_failure(original, caller))?;
+            .admits(&value, caller.bounds(), caller.storage_budget())
+            .map_err(|stop| stopped(stop, caller))?;
         if !admitted {
             return Err(malformed());
         }
@@ -203,35 +204,14 @@ fn option_value(
     let payload_type = caller
         .copy_type(payload_type)
         .map_err(|_| caller.stopped())?;
-    OptionValue::from_admitted_with_funding(payload_type, value, &mut |event| fund(caller, event))
-        .map_err(|original| value_failure(original, caller))
-}
-
-fn fund(caller: &dyn ReaderProvision, event: ValueFundingRequest) -> Result<(), AdmissionStopped> {
-    fsl_foundation::budget::admit_value_funding_request_using(
-        event,
-        &mut |units| caller.work(usize::try_from(units).map_err(|_| caller.overflow())?),
-        &mut |bytes| caller.storage(bytes),
-        &mut |bytes| caller.permit_allocation(bytes),
-        &mut || caller.overflow(),
-    )
-}
-
-fn value_failure(
-    error: IdentityCopyError<AdmissionStopped>,
-    caller: &dyn ReaderProvision,
-) -> RefinementRowRefusal {
-    use crate::wire_id::WireGraphPreparationError;
-    match error {
-        IdentityCopyError::Policy(_) => caller.stopped().into(),
-        IdentityCopyError::Capacity { .. } => {
-            BareProtocolPreparationError::from(WireGraphPreparationError::SizeOverflow).into()
-        }
-        IdentityCopyError::Allocation { requested } => {
-            BareProtocolPreparationError::from(WireGraphPreparationError::Integer(
-                filament_exact::IntegerReserveError::Allocation { requested },
-            ))
-            .into()
-        }
+    match OptionValue::construct(payload_type, value, caller.bounds(), caller.storage_budget()) {
+        Outcome::Completed(value) => Ok(value),
+        Outcome::Stopped(stop) => Err(stopped(stop, caller)),
     }
+}
+
+/// The caller's stop, recorded once and carried to the refinement boundary.
+fn stopped(stop: Stop, caller: &dyn ReaderProvision) -> RefinementRowRefusal {
+    caller.stop(stop);
+    caller.stopped().into()
 }
