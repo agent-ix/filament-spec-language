@@ -44,7 +44,7 @@ fn a_refutation_witness_replays_through_the_subject_on_both_routes() {
         let mut foreign_witness = witness.clone();
         foreign_witness.item = foreign_item.clone();
         let on_each_limits =
-            fsl_replay::ProbabilityDocumentLimits::for_exact(&limits, prob_world::UNLIMITED);
+            fsl_replay::ProbabilityDocumentLimits::for_exact(&limits);
         assert!(
             matches!(
                 subject
@@ -130,9 +130,7 @@ fn a_refutation_witness_replays_through_the_subject_on_both_routes() {
                         item,
                         witness,
                         fsl_replay::ProbabilityDocumentLimits::for_exact(
-                            &limits,
-                            prob_world::UNLIMITED
-                        ),
+                            &limits),
                         8,
                         &Cancel::new(),
                     )
@@ -149,9 +147,7 @@ fn a_refutation_witness_replays_through_the_subject_on_both_routes() {
                         item,
                         witness,
                         fsl_replay::ProbabilityDocumentLimits::for_exact(
-                            &limits,
-                            prob_world::UNLIMITED
-                        ),
+                            &limits),
                         8,
                         &Cancel::new(),
                         None,

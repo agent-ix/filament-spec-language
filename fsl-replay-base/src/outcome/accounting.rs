@@ -8,8 +8,8 @@
 use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
 
-use fsl_foundation::RequestIndex;
 use filament_contract_model::CheckedNodeId;
+use fsl_foundation::RequestIndex;
 use serde::{Deserialize, Serialize};
 
 use crate::proof_result::settling::retained_warning_count;
@@ -902,7 +902,6 @@ impl ItemAccounting {
         Self::admit_warning_views(record, owner)?;
         Self::from_admitted_terminal(record)
     }
-
 }
 
 /// Internal operations on [`ItemAccounting`] used by higher replay layers.

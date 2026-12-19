@@ -14,7 +14,6 @@ use super::{closed_object, member, WireDefect, WireDefectKind};
 pub struct RationalObject;
 
 impl RationalObject {
-
     /// The object's members.
     pub const MEMBERS: [&'static str; 2] = ["denominator", "numerator"];
 

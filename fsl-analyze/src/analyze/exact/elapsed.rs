@@ -178,7 +178,7 @@ fn refute_symbolic(
         policy: None,
     };
     let document_limits =
-        ProbabilityDocumentLimits::for_exact(request.limits, request.system.meter_limits());
+        ProbabilityDocumentLimits::for_exact(request.limits);
     let bytes = match fsl_replay::write_elapsed_quantile_subsystem(
         &document,
         accounting::document(accounting, document_limits),

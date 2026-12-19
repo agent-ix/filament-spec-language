@@ -6,9 +6,7 @@ use super::*;
 pub(super) fn original_limits(world: &World, claim: &str) -> fsl_replay::ProbabilityDocumentLimits {
     let original = request(world, claim);
     fsl_replay::ProbabilityDocumentLimits::for_exact(
-        &original.limits,
-        original.subject.simulation.limits.meter,
-    )
+        &original.limits)
 }
 
 /// The check with its own work scope: the result and the work it consumed.

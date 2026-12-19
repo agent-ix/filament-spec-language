@@ -205,7 +205,7 @@ pub(in crate::analyze::exact) fn run_in_scope(
         return unavailable();
     }
     let limits = request.limits;
-    let document_limits = ProbabilityDocumentLimits::for_exact(&limits, simulation.limits.meter);
+    let document_limits = ProbabilityDocumentLimits::for_exact(&limits);
     let mut candidate = CandidateBudget::new(
         accounting::candidate(accounting, document_limits),
         &work,

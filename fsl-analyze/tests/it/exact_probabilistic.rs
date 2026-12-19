@@ -2922,7 +2922,7 @@ fn fair_eventual_value_bounds_are_independently_checked() {
     let subject = world.checker();
     let identity = claim_identity(world.claim("FairBound")).expect("claim identity");
     let doc_limits =
-        fsl_replay::ProbabilityDocumentLimits::for_interval(&limits, prob_world::UNLIMITED);
+        fsl_replay::ProbabilityDocumentLimits::for_interval(&limits);
     for (bytes, role) in [
         (
             terminal
@@ -3046,7 +3046,7 @@ fn fair_eventual_upper_policy_hint_is_optional_but_independently_checked() {
     let subject = world.checker();
     let identity = claim_identity(world.claim("FairBound")).expect("claim identity");
     let doc_limits =
-        fsl_replay::ProbabilityDocumentLimits::for_interval(&limits, prob_world::UNLIMITED);
+        fsl_replay::ProbabilityDocumentLimits::for_interval(&limits);
     let check = |bytes: &[u8], role| {
         subject.check_document_as(
             world.package.checked().probabilistic_model().claims(),
@@ -7313,7 +7313,7 @@ fn qsl4434_checker_rejects_a_bound_one_initial_root_misses() {
         let mut limits = world.request("Cost", ModelCheckLimits::default()).limits;
         limits.max_rational_bits = 5;
         let limits =
-            fsl_replay::ProbabilityDocumentLimits::for_interval(&limits, prob_world::UNLIMITED);
+            fsl_replay::ProbabilityDocumentLimits::for_interval(&limits);
         let read =
             fsl_replay::read_value_bounds_probability_proof_document(bytes, limits, &Cancel::new())
                 .expect("readable");

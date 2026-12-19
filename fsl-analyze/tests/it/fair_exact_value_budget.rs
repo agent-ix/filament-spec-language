@@ -433,9 +433,7 @@ fn a_cyclic_fair_product_proves_value_bounds_past_the_rational_budget() {
                         &serde_json::to_vec(&forged).expect("JSON"),
                         fsl_replay::CertificateRole::Counterpart,
                         fsl_replay::ProbabilityDocumentLimits::for_interval(
-                            &request_limits,
-                            prob_world::UNLIMITED,
-                        ),
+                            &request_limits),
                         &Cancel::new(),
                     )
                     .expect("the forged upper is checked");

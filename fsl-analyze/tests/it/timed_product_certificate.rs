@@ -2988,9 +2988,7 @@ fn a_timed_deadline_past_the_rational_budget_proves_with_value_bounds() {
             bytes.expect("the record carries the document"),
             role,
             fsl_replay::ProbabilityDocumentLimits::for_interval(
-                &request_limits,
-                limits().accounting,
-            ),
+                &request_limits),
             &Cancel::new(),
         );
         assert!(

@@ -1084,9 +1084,7 @@ fn assert_restricted_r_requires_general(world: &World, name: &str, fixture: &str
     let cancel = Cancel::new();
     let original = request(world, name);
     let document_limits = fsl_replay::ProbabilityDocumentLimits::for_exact(
-        &original.limits,
-        original.subject.simulation.limits.meter,
-    );
+        &original.limits);
     let mut restricted = fsl_replay::read_reset_long_run_probability_certificate(
         &serde_json::to_vec(&reference).unwrap(),
         document_limits,

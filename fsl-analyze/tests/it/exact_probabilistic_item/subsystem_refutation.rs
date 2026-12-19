@@ -527,7 +527,7 @@ fn subsystem_certificate_production_uses_the_shared_work_scope() {
             fsl_replay::SubsystemBoundKind::Lower,
             &values,
             None,
-            fsl_replay::ProbabilityDocumentLimits::for_exact(&exact, local_accounting),
+            fsl_replay::ProbabilityDocumentLimits::for_exact(&exact),
             &cancel,
             Some(&work),
         );

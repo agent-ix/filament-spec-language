@@ -103,7 +103,7 @@ pub(super) fn run(
     } else {
         None
     };
-    let document_limits = ProbabilityDocumentLimits::for_exact(&limits, scalar);
+    let document_limits = ProbabilityDocumentLimits::for_exact(&limits);
     let mut meter = work.meter().with_cancel(cancel.clone());
     let mut storage = 0;
     let Some(kind) = measure_payoff_kind(claim) else {
@@ -787,7 +787,7 @@ fn finish_measure_interval(request: FinishMeasureInterval<'_, '_>) -> EngineRepo
         work,
         accounting,
     } = request;
-    let interval_limits = ProbabilityDocumentLimits::for_interval(exact_limits, limits.accounting);
+    let interval_limits = ProbabilityDocumentLimits::for_interval(exact_limits);
     let certificate = |ends: Vec<Dyadic>| {
         let mut values = product
             .states
@@ -932,7 +932,7 @@ fn refute(
     use crate::exact_probabilistic::{
         produce_quantile_witness, produce_witness, WitnessError, WitnessScope, WitnessWork,
     };
-    let document_limits = ProbabilityDocumentLimits::for_exact(limits, system.meter_limits());
+    let document_limits = ProbabilityDocumentLimits::for_exact(limits);
     let kind = if matches!(claim.form(), ProbForm::Quantile { .. }) {
         MeasurePayoffKind::Satisfied
     } else {
@@ -1149,7 +1149,7 @@ fn refute_mean(
         Ok(item) => item,
         Err(_) => return broken(),
     };
-    let document_limits = ProbabilityDocumentLimits::for_exact(limits, system.meter_limits());
+    let document_limits = ProbabilityDocumentLimits::for_exact(limits);
     let document = match measure_document(
         system,
         claim,

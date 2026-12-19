@@ -26,7 +26,7 @@ fn general_workload_initial_lock_preparation_preserves_activation_and_zero_value
             let timed = TimedSystem::for_subject(&system, &original.subject()).unwrap();
             let limits = ExactProbLimits::default();
             let document_limits =
-                ProbabilityDocumentLimits::for_exact(&limits, system.meter_limits());
+                ProbabilityDocumentLimits::for_exact(&limits);
             let mut candidate = CandidateBudget::new(document_limits, &work, &cancel);
             let mut accounting: accounting::Capture =
                 fsl_replay::outcome::accounting::AccountingRecord::new(
@@ -103,7 +103,7 @@ fn general_source_lock_cover_mask_keeps_exact_prefix_and_document_first_stops() 
             .unwrap();
         let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
         let limits = ExactProbLimits::default();
-        let document_limits = ProbabilityDocumentLimits::for_exact(&limits, system.meter_limits());
+        let document_limits = ProbabilityDocumentLimits::for_exact(&limits);
         let mut candidate = CandidateBudget::new(document_limits, &work, &cancel);
         let grid = kernel::derive_grid(&timed, claim, &limits, &cancel, &mut candidate.admission())
             .unwrap();

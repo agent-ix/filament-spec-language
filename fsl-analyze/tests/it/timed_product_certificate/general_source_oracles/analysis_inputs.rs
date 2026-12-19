@@ -130,7 +130,7 @@ fn native_general_analysis_input_certifies_the_carried_package_claim() {
         claims,
         &identity,
         &serde_json::to_vec(&proof).expect("the producer's candidate bytes"),
-        fsl_replay::ProbabilityDocumentLimits::for_exact(&limits, original.limits.meter),
+        fsl_replay::ProbabilityDocumentLimits::for_exact(&limits),
         &Cancel::new(),
     );
     assert!(

@@ -789,7 +789,7 @@ fn try_early_bounded_always_refutation(
 
     // A bounded monitor's decided states are its complete terminal values.
     // The lower completion's synthetic reject sink is a solver device only.
-    let document_limits = ProbabilityDocumentLimits::for_exact(limits, system.meter_limits());
+    let document_limits = ProbabilityDocumentLimits::for_exact(limits);
     let mut budget = candidate::CandidateBudget::new(
         accounting::candidate(accounting, document_limits),
         work,
@@ -1389,8 +1389,8 @@ fn run_timed(
         } => bound,
         _ => return not_yet(NOT_YET),
     };
-    let document_limits = ProbabilityDocumentLimits::for_exact(&limits, meter);
-    let interval_limits = ProbabilityDocumentLimits::for_interval(&limits, meter);
+    let document_limits = ProbabilityDocumentLimits::for_exact(&limits);
+    let interval_limits = ProbabilityDocumentLimits::for_interval(&limits);
     let work = WorkScope::new(meter);
     let admitted = ModelSystem::new_with_cancel(simulation.clone(), cancel);
     let checker = check_subject(&simulation, cancel);
@@ -2304,7 +2304,7 @@ fn refute_window_subsystem(request: RefuteWindowSubsystem<'_, '_>) -> EngineRepo
         work,
         accounting,
     } = request;
-    let document_limits = ProbabilityDocumentLimits::for_exact(limits, system.meter_limits());
+    let document_limits = ProbabilityDocumentLimits::for_exact(limits);
     let certificate = match certificate_of(
         product,
         None,
@@ -2575,7 +2575,7 @@ fn run_timed_mean(
         expansion: simulation.limits.expansion,
         meter: &meter,
     };
-    let document_limits = ProbabilityDocumentLimits::for_exact(&limits, meter);
+    let document_limits = ProbabilityDocumentLimits::for_exact(&limits);
     let work = WorkScope::new(meter);
     let system = match ModelSystem::new_with_cancel(simulation.clone(), cancel) {
         Ok(system) => system,
@@ -3656,11 +3656,11 @@ impl<'a> Shape<'a> {
         if !claim.fairness().is_empty() && !bounded_fair && !fair_eventual {
             return stop(not_yet(NOT_YET));
         }
-        let interval_limits = ProbabilityDocumentLimits::for_interval(&limits, meter);
+        let interval_limits = ProbabilityDocumentLimits::for_interval(&limits);
         let document_limits = if fair_eventual {
             interval_limits
         } else {
-            ProbabilityDocumentLimits::for_exact(&limits, meter)
+            ProbabilityDocumentLimits::for_exact(&limits)
         };
         let (objective, extremum) = match (&claim.scheduler(), bound) {
             (ProbScheduler::Every, Bound::AtLeast(_)) => {
@@ -5291,7 +5291,7 @@ fn settle_interval_claim(
                 settle_interval(
                     &subject_of,
                     interval,
-                    ProbabilityDocumentLimits::for_interval(&limits, meter),
+                    ProbabilityDocumentLimits::for_interval(&limits),
                     cancel,
                     tamper,
                     subject,
@@ -5304,7 +5304,7 @@ fn settle_interval_claim(
     match settle_interval(
         &subject_of,
         &interval,
-        ProbabilityDocumentLimits::for_interval(&limits, meter),
+        ProbabilityDocumentLimits::for_interval(&limits),
         cancel,
         tamper,
         subject,
@@ -7007,7 +7007,7 @@ fn replay_fair_refutation(request: ReplayFairRefutation<'_, '_>) -> EngineReport
             let mut budget = candidate::CandidateBudget::new(
                 accounting::candidate(
                     accounting,
-                    ProbabilityDocumentLimits::for_exact(limits, system.meter_limits()),
+                    ProbabilityDocumentLimits::for_exact(limits),
                 ),
                 work,
                 cancel,

@@ -4,9 +4,9 @@
 use ix_trace_rs::implements;
 use serde_json::{json, Value as Json};
 
+use crate::model_check::bound::verdict::{Decision, SampledUndefined};
 use crate::outcome::counterexample::{self, CounterexampleWireError};
 use crate::outcome::UnspelledMember;
-use crate::model_check::bound::verdict::{Decision, SampledUndefined};
 use crate::statistical::claim::Coverage;
 use crate::statistical::verdict::StatisticalVerdict;
 

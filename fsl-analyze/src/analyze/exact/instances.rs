@@ -54,7 +54,7 @@ pub(super) fn run(
         expansion: simulation.limits.expansion,
         meter: &meter,
     };
-    let document_limits = ProbabilityDocumentLimits::for_exact(&limits, meter);
+    let document_limits = ProbabilityDocumentLimits::for_exact(&limits);
     let item = match crate::engine_kernel::claim_identity::claim_identity(claim) {
         Ok(item) => item,
         Err(error) => return graph_failure(error, &limits, subject),
@@ -916,10 +916,7 @@ mod tests {
             .map(|index| (index < 5).then_some(0))
             .collect::<Vec<_>>();
         let limits = |grant| {
-            ProbabilityDocumentLimits::for_exact(
-                &crate::exact_probabilistic::ExactProbLimits::default(),
-                fsl_replay::spine::default_accounting(grant),
-            )
+            ProbabilityDocumentLimits::for_exact(&crate::exact_probabilistic::ExactProbLimits::default())
         };
         let cancel = Cancel::new();
         let ranks = super::reset_ranks(&product, &terminal, &choices, limits(u64::MAX), &cancel)

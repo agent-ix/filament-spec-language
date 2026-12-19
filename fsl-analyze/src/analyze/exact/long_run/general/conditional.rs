@@ -1005,7 +1005,7 @@ pub(super) fn run_in_scope(
         return unavailable();
     }
     let document_limits =
-        ProbabilityDocumentLimits::for_exact(&request.limits, simulation.limits.meter);
+        ProbabilityDocumentLimits::for_exact(&request.limits);
     let mut candidate = CandidateBudget::new(document_limits, &work, cancel);
     let grid = match kernel::derive_grid(
         &timed,
@@ -1205,7 +1205,7 @@ mod mask_retention_tests {
             .unwrap();
         let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
         let limits = ExactProbLimits::default();
-        let document = ProbabilityDocumentLimits::for_exact(&limits, system.meter_limits());
+        let document = ProbabilityDocumentLimits::for_exact(&limits);
         let mut candidate = CandidateBudget::new(document, &work, &cancel);
         let grid = kernel::derive_grid(&timed, claim, &limits, &cancel, &mut candidate.admission())
             .unwrap();
