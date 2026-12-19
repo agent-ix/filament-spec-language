@@ -1482,7 +1482,10 @@ impl<'p> BarePackage<'p> {
                 &mut |parameter| {
                     ordered.insert(&parameter.node_id);
                 },
-            );
+                bounds,
+                storage,
+            )
+            .map_err(BareSelectionFailure::stopped("bare-slot-binders"))?;
             for id in ordered {
                 found.push(*nodes.get(id).ok_or_else(|| fault("bare-binder-is-held"))?);
             }

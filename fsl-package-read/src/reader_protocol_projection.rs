@@ -342,9 +342,7 @@ impl ReaderProtocolProjection {
                         &declaration_type
                     }
                 };
-                if !types.runtime_type_is_representable_with_work(value_type, &mut || {
-                    caller.inspection_work(1)
-                })? {
+                if !caller.inspection_representable(types, value_type)? {
                     return Ok(true);
                 }
                 match value {
@@ -370,11 +368,7 @@ impl ReaderProtocolProjection {
                         }
                         caller.inspection_room(&mut visited)?;
                         visited.push(key);
-                        let Some(declaration) = types
-                            .composite_with_work(caller.inspection_copy_key(key)?, &mut || {
-                                caller.inspection_work(1)
-                            })?
-                        else {
+                        let Some(declaration) = caller.inspection_composite(types, key)? else {
                             return Ok(true);
                         };
                         match declaration.shape() {
@@ -388,7 +382,7 @@ impl ReaderProtocolProjection {
                             filament_semantic_value::declaration::CompositeShape::Tuple(
                                 positions,
                             ) => {
-                                for position in positions {
+                                for position in positions.iter() {
                                     push(&mut pending, Pending::Type(position), caller)?;
                                 }
                             }
@@ -1644,8 +1638,8 @@ fn admit_equality_decisions_impl(
                         if matches!(
                             error.code,
                             filament_contract_model::AdmittedEqualityReadErrorCode::WorkLimit
-                                | filament_contract_model::AdmittedEqualityReadErrorCode::StorageLimit
-                        ) =>
+                                | filament_contract_model::AdmittedEqualityReadErrorCode::Stopped
+                        ) || error.stop.is_some() =>
                     {
                         return Err(fsl_package_base::NativeJoinFailure::Equality(Box::new(error)))
                     }
@@ -3499,7 +3493,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
             if let CheckedTerm::Aggregate { members, .. } = &parameter.body {
                 self.work(members.len())?;
             }
-            let name = parameter_name(&parameter.body)
+            let name = parameter_name(&parameter.body, self.index.bounds, self.index.storage)?
                 .ok_or_else(|| fault("reader-function-parameter-name-is-admitted"))?;
             let parameter = ReaderProtocolParameter {
                 name: self.copy_text(name)?,
@@ -3696,7 +3690,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
             Some(caller) => caller.copy_type(original).map_err(BuildError::from),
             None => match self.index.native {
                 Some(native) => native.copy_type(original).map_err(BuildError::from),
-                None => Ok(original.clone()),
+                None => Ok(original.checked_copy(self.index.bounds, self.index.storage)?),
             },
         }
     }
@@ -3707,7 +3701,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
             Some(caller) => caller.key(&self.index.graph, id).map_err(BuildError::from),
             None => match self.index.native {
                 Some(native) => native.key(&self.index.graph, id).map_err(BuildError::from),
-                None => self.index.key(id).map_err(BuildError::Fault),
+                None => self.index.key(id),
             },
         }
     }
@@ -4996,7 +4990,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                     NodeKind::Divide {
                         left: *left,
                         right: *right,
-                        domain: domain.clone(),
+                        domain: domain.checked_copy(self.index.bounds, self.index.storage)?,
                     }
                 } else if operand_types
                     .iter()
@@ -5006,7 +5000,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                         operator: ArithmeticOperator::Divide,
                         left: *left,
                         right: *right,
-                        domain: domain.clone(),
+                        domain: domain.checked_copy(self.index.bounds, self.index.storage)?,
                     }
                 } else {
                     return Err(fault("reader-rational-division-operands-share-a-type").into());
@@ -5028,7 +5022,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                         operator,
                         left: *left,
                         right: *right,
-                        domain: domain.clone(),
+                        domain: domain.checked_copy(self.index.bounds, self.index.storage)?,
                     },
                     children,
                 ))
@@ -5048,7 +5042,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                         operator,
                         left: *left,
                         right: *right,
-                        target: target.clone(),
+                        target: target.checked_copy(self.index.bounds, self.index.storage)?,
                     },
                     children,
                 ))
@@ -5063,7 +5057,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                     return Err(fault("reader-rational-negation-has-rational-result").into());
                 };
                 self.admit_type_copy(&value_type)?;
-                Ok((NodeKind::RationalNegate(*operand, domain.clone()), children))
+                Ok((NodeKind::RationalNegate(*operand, domain.checked_copy(self.index.bounds, self.index.storage)?), children))
             }
             Op::DecimalNegate => {
                 let children = self.project_arguments(id, Some(arguments), context, locals)?;
@@ -5075,7 +5069,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                     return Err(fault("reader-decimal-negation-has-decimal-result").into());
                 };
                 self.admit_type_copy(&value_type)?;
-                Ok((NodeKind::DecimalNegate(*operand, target.clone()), children))
+                Ok((NodeKind::DecimalNegate(*operand, target.checked_copy(self.index.bounds, self.index.storage)?), children))
             }
             Op::Pre => {
                 // FR-104: `pre(e)` reads `e` at the pre observation; its
@@ -5303,7 +5297,14 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                 let source = self.value_type(operand_id)?;
                 let target = self.value_type(id)?;
                 Ok((
-                    NodeKind::ConvertScalar(EqualityOperand::converted(source, target), *operand),
+                    NodeKind::ConvertScalar(
+                        filament_exact::StorageBox::admitted(
+                            EqualityOperand::converted(source, target),
+                            self.index.bounds,
+                            self.index.storage,
+                        )?,
+                        *operand,
+                    ),
                     children,
                 ))
             }
@@ -5331,7 +5332,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                     return Err(fault("reader-narrow-has-exact-integer-target").into());
                 };
                 self.admit_type_copy(&descriptor)?;
-                let target = target.clone();
+                let target = target.checked_copy(self.index.bounds, self.index.storage)?;
                 Ok((NodeKind::Coerce(*operand, target), children))
             }
             Op::QuantityConvert => {
@@ -5351,7 +5352,14 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                     return Err(fault("reader-quantity-conversion-has-exact-units").into());
                 }
                 Ok((
-                    NodeKind::ConvertScalar(EqualityOperand::converted(source, target), *operand),
+                    NodeKind::ConvertScalar(
+                        filament_exact::StorageBox::admitted(
+                            EqualityOperand::converted(source, target),
+                            self.index.bounds,
+                            self.index.storage,
+                        )?,
+                        *operand,
+                    ),
                     children,
                 ))
             }
@@ -5624,7 +5632,9 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                 let declared = self
                     .index
                     .node(target)
-                    .and_then(|node| parameter_name(&node.body))
+                    .map(|node| parameter_name(&node.body, self.index.bounds, self.index.storage))
+                    .transpose()?
+                    .flatten()
                     .ok_or_else(|| fault("reader-union-case-binder-has-name"))?;
                 let name = self.copy_text(declared)?;
                 self.room(&mut arm_names)?;
@@ -5751,7 +5761,8 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                     .map_err(|_| fault("reader-let-slot-is-in-range"))?;
                 for node in found {
                     caller.work(1).map_err(BuildError::from)?;
-                    if parameter_level(&node.body) == Some(slot) {
+                    let level = parameter_level(&node.body, self.index.bounds, self.index.storage)?;
+                    if level == Some(slot) {
                         return caller
                             .copy_id(&node.node_id)
                             .map(Some)
@@ -5770,12 +5781,29 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
             };
         }
         let mut found = BTreeSet::new();
+        let (bounds, storage) = (self.index.bounds, self.index.storage);
+        let mut stopped = None;
         let lookup = |id: &CheckedNodeId| self.index.node(id);
-        crate::introduced_binders::reach_term(&lookup, scope, Some(name), &mut |node| {
-            if parameter_name(&node.body) == Some(name) {
-                found.insert(node.node_id.clone());
-            }
-        });
+        crate::introduced_binders::reach_term(
+            &lookup,
+            scope,
+            Some(name),
+            &mut |node| match parameter_name(&node.body, bounds, storage) {
+                Ok(Some(named)) if named == name => {
+                    found.insert(node.node_id.clone());
+                }
+                Ok(_) => {}
+                Err(stop) => {
+                    stopped.get_or_insert(stop);
+                }
+            },
+            bounds,
+            storage,
+        )
+        .map_err(BuildError::Stopped)?;
+        if let Some(stop) = stopped {
+            return Err(BuildError::Stopped(stop));
+        }
         if crate::introduced_binders::is_ieee_operand(name) {
             // The checker names every operand binder of an IEEE ordering
             // lowering `#ieee_operand` and nests them, so a scope reads the
@@ -5792,13 +5820,15 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
             };
             let slot = u64::try_from(slot.saturating_add(offset))
                 .map_err(|_| fault("reader-let-slot-is-in-range"))?;
-            return found
-                .into_iter()
-                .find(|node| {
-                    self.index.node(node).and_then(|n| parameter_level(&n.body)) == Some(slot)
-                })
-                .map(Some)
-                .ok_or_else(|| fault("reader-ieee-operand-binder-is-at-the-let-slot").into());
+            for node in found {
+                let Some(binder) = self.index.node(&node) else {
+                    continue;
+                };
+                if parameter_level(&binder.body, bounds, storage)? == Some(slot) {
+                    return Ok(Some(node));
+                }
+            }
+            return Err(fault("reader-ieee-operand-binder-is-at-the-let-slot").into());
         }
         let mut found = found.into_iter();
         match (found.next(), found.next()) {
@@ -6615,7 +6645,7 @@ impl<'projection> TypeReader<'projection> {
             return native.copy_type(value);
         }
         match self.preparation {
-            None => Ok(value.clone()),
+            None => self.exact(|bounds, storage| value.checked_copy(bounds, storage)),
             Some(caller) => caller.copy_type(value).map_err(|_| TypeError::Preparation),
         }
     }
@@ -7172,11 +7202,14 @@ fn step_identity_carrier_type(
     let CheckedTerm::StepIdentityType { kind } = leaf.body else {
         return Ok(None);
     };
-    let identity = fsl_semantics::source::step_identity_value_type(
-        crate::term_scan::step_identity_field(kind),
-        &leaf.node_id.package,
-    )
-    .ok_or_else(|| fault("reader-step-identity-has-canonical-type"))?;
+    let identity = index.exact(|bounds, storage| {
+        fsl_semantics::source::step_identity_value_type(
+            crate::term_scan::step_identity_field(kind),
+            &leaf.node_id.package,
+            bounds,
+            storage,
+        )
+    })?;
     Ok(Some(wrap_layers(index, identity, layers)?))
 }
 
@@ -7726,20 +7759,36 @@ fn collection_node_type(
 
 /// `#[string_edge]`: `name` is an admitted binding key in the parameter wire
 /// form.
+///
+/// # Errors
+///
+/// The kernel [`filament_exact::Stop`] when the caller's `bounds` or
+/// `storage` stop the literal read.
 #[ix_trace_rs::string_edge]
-pub(crate) fn parameter_name(term: &CheckedTerm) -> Option<&str> {
+pub(crate) fn parameter_name<'t>(
+    term: &'t CheckedTerm,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<Option<&'t str>, filament_exact::Stop> {
     let CheckedTerm::Aggregate { members, .. } = term else {
-        return None;
+        return Ok(None);
     };
-    members.iter().find_map(|member| {
+    for member in members {
         let CheckedTerm::Binding { name, value, .. } = member else {
-            return None;
+            continue;
         };
-        (name.as_ref() == "name").then(|| match value.literal_read()?.value {
-            filament_contract_model::CheckedLiteralValue::Text(name) => Some(name),
-            _ => None,
-        })?
-    })
+        if name.as_ref() != "name" {
+            continue;
+        }
+        if let Some(filament_contract_model::CheckedLiteralRead {
+            value: filament_contract_model::CheckedLiteralValue::Text(name),
+            ..
+        }) = value.literal_read(bounds, storage)?
+        {
+            return Ok(Some(name));
+        }
+    }
+    Ok(None)
 }
 
 /// The `level` binding of a parameter node's body.
@@ -7748,22 +7797,32 @@ pub(crate) fn parameter_name(term: &CheckedTerm) -> Option<&str> {
 /// form.
 #[ix_trace_rs::string_edge]
 #[implements("FR-226-AC-13")]
-fn parameter_level(term: &CheckedTerm) -> Option<u64> {
+fn parameter_level(
+    term: &CheckedTerm,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<Option<u64>, filament_exact::Stop> {
     let CheckedTerm::Aggregate { members, .. } = term else {
-        return None;
+        return Ok(None);
     };
-    members.iter().find_map(|member| {
+    for member in members {
         let CheckedTerm::Binding { name, value, .. } = member else {
-            return None;
+            continue;
         };
         if name.as_ref() != "level" {
-            return None;
+            continue;
         }
-        match value.literal_read()?.value {
-            filament_contract_model::CheckedLiteralValue::Integer(level) => level.to_u64(),
-            _ => None,
+        if let Some(filament_contract_model::CheckedLiteralRead {
+            value: filament_contract_model::CheckedLiteralValue::Integer(level),
+            ..
+        }) = value.literal_read(bounds, storage)?
+        {
+            if let Some(level) = level.to_u64() {
+                return Ok(Some(level));
+            }
         }
-    })
+    }
+    Ok(None)
 }
 
 fn reference_target(term: &CheckedTerm) -> Option<&CheckedNodeId> {

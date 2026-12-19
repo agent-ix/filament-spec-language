@@ -384,29 +384,62 @@ impl crate::BarePackage<'_> {
                 .iter()
                 .find(|node| node.node_id == *id)
         };
+        let mut stopped = None;
+        let mut walked = Ok(());
         if let Some(receiver) = receiver {
-            crate::introduced_binders::reach_term(&lookup, receiver, None, &mut |node| {
-                if crate::reader_protocol_projection::parameter_name(&node.body) == Some("self")
-                    && seen_binders.insert(node.node_id.clone())
-                {
-                    binders.push(node.node_id.clone());
-                }
-            });
+            walked = crate::introduced_binders::reach_term(
+                &lookup,
+                receiver,
+                None,
+                &mut |node| {
+                    let name = crate::reader_protocol_projection::parameter_name(
+                        &node.body, bounds, storage,
+                    )
+                    .unwrap_or_else(|stop| {
+                        stopped.get_or_insert(stop);
+                        None
+                    });
+                    if name == Some("self") && seen_binders.insert(node.node_id.clone()) {
+                        binders.push(node.node_id.clone());
+                    }
+                },
+                bounds,
+                storage,
+            );
         }
-        crate::introduced_binders::reach_term(&lookup, term, None, &mut |node| {
-            let is_self =
-                crate::reader_protocol_projection::parameter_name(&node.body) == Some("self");
-            let is_allowed_parameter = allow_operation_parameter
-                && crate::reader_protocol_projection::parameter_name(&node.body)
-                    .is_some_and(|name| !name.is_empty() && name != "self");
-            if !is_self && !is_allowed_parameter {
-                unsupported_parameter = true;
-                return;
-            }
-            if seen_binders.insert(node.node_id.clone()) {
-                binders.push(node.node_id.clone());
-            }
-        });
+        if walked.is_ok() {
+            walked = crate::introduced_binders::reach_term(
+                &lookup,
+                term,
+                None,
+                &mut |node| {
+                    let name = crate::reader_protocol_projection::parameter_name(
+                        &node.body, bounds, storage,
+                    )
+                    .unwrap_or_else(|stop| {
+                        stopped.get_or_insert(stop);
+                        None
+                    });
+                    let is_self = name == Some("self");
+                    let is_allowed_parameter = allow_operation_parameter
+                        && name.is_some_and(|name| !name.is_empty() && name != "self");
+                    if !is_self && !is_allowed_parameter {
+                        unsupported_parameter = true;
+                        return;
+                    }
+                    if seen_binders.insert(node.node_id.clone()) {
+                        binders.push(node.node_id.clone());
+                    }
+                },
+                bounds,
+                storage,
+            );
+        }
+        if let Some(stop) = stopped.or(walked.err()) {
+            return Err(RefinementRowRefusal::Projection(
+                crate::BareSelectionFailure::stopped("refinement-row-parameter-name")(stop),
+            ));
+        }
         if unsupported_parameter || binders.len() > usize::from(receiver.is_some()) + 1 {
             return Err(unsupported(Code::Expression, "mapping operation parameters").into());
         }

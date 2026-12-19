@@ -2,6 +2,8 @@
 //! The ID table borrows its original diagnostic or native input operations.
 
 use filament_contract_model::CheckedNodeId;
+use filament_exact::ValueType;
+use filament_semantic_value::declaration::{CompositeDeclaration, TypeEnvironment};
 use ix_trace_rs::implements;
 
 use super::super::native_index::NativeLookup;
@@ -23,10 +25,40 @@ pub(in crate::reader_protocol_projection) trait TypeInspectionFunding:
         left: &filament_exact::NodeKey,
         right: &filament_exact::NodeKey,
     ) -> Result<std::cmp::Ordering, Self::Error>;
+    /// Whether `value_type` resolves to a runtime type in `types`.
+    fn inspection_representable(
+        self,
+        types: &TypeEnvironment,
+        value_type: &ValueType,
+    ) -> Result<bool, Self::Error>;
+    /// The record or tuple declaration `key` names in `types`.
+    fn inspection_composite<'t>(
+        self,
+        types: &'t TypeEnvironment,
+        key: &filament_exact::NodeKey,
+    ) -> Result<Option<&'t CompositeDeclaration>, Self::Error>;
 }
 
 impl TypeInspectionFunding for &dyn ReaderProvision {
     type Error = AdmissionStopped;
+    fn inspection_representable(
+        self,
+        types: &TypeEnvironment,
+        value_type: &ValueType,
+    ) -> Result<bool, Self::Error> {
+        types
+            .runtime_type_is_representable(value_type, self.bounds(), self.storage_budget())
+            .map_err(|stop| self.stop(stop))
+    }
+    fn inspection_composite<'t>(
+        self,
+        types: &'t TypeEnvironment,
+        key: &filament_exact::NodeKey,
+    ) -> Result<Option<&'t CompositeDeclaration>, Self::Error> {
+        types
+            .composite(key, self.bounds(), self.storage_budget())
+            .map_err(|stop| self.stop(stop))
+    }
     fn inspection_work(self, units: usize) -> Result<(), Self::Error> {
         ReaderProvision::work(self, units)
     }
@@ -51,6 +83,24 @@ impl TypeInspectionFunding for &dyn ReaderProvision {
 
 impl TypeInspectionFunding for MapFunding<'_> {
     type Error = BuildError;
+    fn inspection_representable(
+        self,
+        types: &TypeEnvironment,
+        value_type: &ValueType,
+    ) -> Result<bool, Self::Error> {
+        types
+            .runtime_type_is_representable(value_type, self.bounds(), self.storage_budget())
+            .map_err(|stop| self.codec_failure(stop.into()))
+    }
+    fn inspection_composite<'t>(
+        self,
+        types: &'t TypeEnvironment,
+        key: &filament_exact::NodeKey,
+    ) -> Result<Option<&'t CompositeDeclaration>, Self::Error> {
+        types
+            .composite(key, self.bounds(), self.storage_budget())
+            .map_err(|stop| self.codec_failure(stop.into()))
+    }
     #[implements("FR-752-AC-26")]
     fn inspection_work(self, units: usize) -> Result<(), Self::Error> {
         MapFunding::work(self, units)

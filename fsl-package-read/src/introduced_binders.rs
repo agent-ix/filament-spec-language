@@ -208,11 +208,25 @@ impl BinderBudget for crate::native_row::NativeLedger<'_> {
 // This private capability selects the existing ordinary walk or borrows the
 // actual caller. It creates no allowance, work scope, defaults or counter.
 enum BinderProvision<'budget, B: ?Sized> {
-    Existing,
+    /// The ordinary walk; it reads parameter names under these bounds.
+    Existing(&'budget filament_exact::Bounds, &'budget filament_exact::StorageBudget),
     Caller(&'budget mut B),
 }
 
 impl<B: BinderBudget + ?Sized> BinderProvision<'_, B> {
+    /// The `name` binding of a parameter node's body, read under the walk's
+    /// bounds; a stop is the walk's stop.
+    fn parameter_name<'t>(
+        &self,
+        term: &'t CheckedTerm,
+    ) -> Result<Option<&'t str>, crate::wire_id::WireGraphPreparationError> {
+        let (bounds, storage) = match self {
+            Self::Existing(bounds, storage) => (*bounds, *storage),
+            Self::Caller(budget) => (budget.bounds(), budget.storage()),
+        };
+        crate::reader_protocol_projection::parameter_name(term, bounds, storage)
+            .map_err(crate::wire_id::WireGraphPreparationError::Stopped)
+    }
     #[implements("FR-226-AC-13")]
     fn work(&mut self, _amount: usize) -> Result<(), crate::wire_id::WireGraphPreparationError> {
         if let Self::Caller(budget) = self {
@@ -236,7 +250,7 @@ impl<B: BinderBudget + ?Sized> BinderProvision<'_, B> {
         &mut self,
         values: &mut Vec<T>,
     ) -> Result<(), crate::wire_id::WireGraphPreparationError> {
-        if matches!(self, Self::Existing) {
+        if matches!(self, Self::Existing(..)) {
             values.reserve(1);
             return Ok(());
         }
@@ -255,7 +269,7 @@ impl<B: BinderBudget + ?Sized> BinderProvision<'_, B> {
     }
     #[implements("FR-226-AC-13")]
     fn text(&mut self, text: &str) -> Result<String, crate::wire_id::WireGraphPreparationError> {
-        if matches!(self, Self::Existing) {
+        if matches!(self, Self::Existing(..)) {
             return Ok(text.to_owned());
         }
         self.work(text.len())?;
@@ -287,7 +301,7 @@ impl<B: BinderBudget + ?Sized> BinderProvision<'_, B> {
         &mut self,
         shadow: &Shadow<'w>,
     ) -> Result<Shadow<'w>, crate::wire_id::WireGraphPreparationError> {
-        if matches!(self, Self::Existing) {
+        if matches!(self, Self::Existing(..)) {
             return Ok(shadow.clone());
         }
         let mut result = Shadow {
@@ -313,7 +327,7 @@ impl<B: BinderBudget + ?Sized> BinderProvision<'_, B> {
         name: &str,
         entries: usize,
     ) -> Result<(), crate::wire_id::WireGraphPreparationError> {
-        if matches!(self, Self::Existing) {
+        if matches!(self, Self::Existing(..)) {
             return Ok(());
         }
         for _ in 0..entries {
@@ -324,14 +338,14 @@ impl<B: BinderBudget + ?Sized> BinderProvision<'_, B> {
     #[implements("FR-226-AC-13")]
     fn empty_ids<'w>(&self) -> NodeSet<'w> {
         match self {
-            Self::Existing => NodeSet::default(),
+            Self::Existing(..) => NodeSet::default(),
             Self::Caller(_) => NodeSet::Caller(Vec::new()),
         }
     }
     #[implements("FR-226-AC-13")]
     fn empty_seen<'w>(&self) -> Seen<'w> {
         match self {
-            Self::Existing => Seen::Existing(BTreeSet::new()),
+            Self::Existing(..) => Seen::Existing(BTreeSet::new()),
             Self::Caller(_) => Seen::Caller(Vec::new()),
         }
     }
@@ -342,7 +356,7 @@ impl<B: BinderBudget + ?Sized> BinderProvision<'_, B> {
         right: &CheckedNodeId,
     ) -> WalkResult<std::cmp::Ordering> {
         match self {
-            Self::Existing => Ok(left.cmp(right)),
+            Self::Existing(..) => Ok(left.cmp(right)),
             Self::Caller(budget) => {
                 crate::reader_protocol_projection::compare_node_ids(left, right, *budget)
             }
@@ -558,15 +572,22 @@ struct Walk<'a, 'w, 'budget, B: ?Sized, E> {
 }
 
 /// The existing ordinary scope walk, using the same implementation as the
-/// caller-funded sibling and preserving its existing unmetered contract.
+/// caller-funded sibling; parameter names are read under `bounds` and
+/// `storage`.
+///
+/// # Errors
+///
+/// The kernel [`Stop`] of a parameter-name read.
 #[implements("FR-226-AC-13")]
 pub(crate) fn reach_term<'a, 'w>(
     lookup: &'a Lookup<'a, 'w>,
     start: &CheckedTerm,
     watch: Option<&'a str>,
     on_parameter: &'a mut OnParameter<'a, 'w>,
-) {
-    let mut provision = BinderProvision::<dyn BinderBudget>::Existing;
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<(), Stop> {
+    let mut provision = BinderProvision::<dyn BinderBudget>::Existing(bounds, storage);
     let mut lookup = |id: &CheckedNodeId, _: &mut BinderProvision<'_, dyn BinderBudget>| Ok(lookup(id));
     let mut report = |node, _: &mut BinderProvision<'_, dyn BinderBudget>| {
         on_parameter(node);
@@ -574,7 +595,11 @@ pub(crate) fn reach_term<'a, 'w>(
     };
     let result: WalkResult<()> =
         reach_term_using(&mut lookup, start, watch, &mut report, &mut provision);
-    result.expect("the original unmetered binder walk has no admission refusal");
+    match result {
+        Ok(()) => Ok(()),
+        Err(crate::wire_id::WireGraphPreparationError::Stopped(stop)) => Err(stop),
+        Err(_) => unreachable!("the ordinary binder walk refuses only by a stop"),
+    }
 }
 
 /// Borrow the actual caller at every lookup/report and before every original
@@ -835,9 +860,7 @@ where
                 self.provision.work(1)?;
                 let hides_node = self.provision.contains_id(&shadow.nodes, &node.node_id)?;
                 let hides_name = if !hides_node {
-                    if let Some(name) =
-                        crate::reader_protocol_projection::parameter_name(&node.body)
-                    {
+                    if let Some(name) = self.provision.parameter_name(&node.body)? {
                         self.provision.name_comparisons(name, shadow.names.len())?;
                         shadow.names.contains(name)
                     } else {

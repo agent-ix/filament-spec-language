@@ -1329,7 +1329,10 @@ impl<'p> BarePackage<'p> {
             &mut |parameter| {
                 found.insert(&parameter.node_id);
             },
-        );
+            bounds,
+            storage,
+        )
+        .map_err(BareSelectionFailure::stopped("bare-term-free-binders"))?;
         let mut keys = Vec::with_capacity(found.len());
         let mut classes = Vec::with_capacity(found.len());
         let mut names = Vec::with_capacity(found.len());

@@ -744,7 +744,12 @@ pub(super) fn binders_with<'a>(
                     // The name filter reads a Text-bearing name member;
                     // its payload is borrowed by the native reader.
                     preparation.work(0)?;
-                    let Some(parameter) = super::super::parameter_name(&node.body) else {
+                    let Some(parameter) = super::super::parameter_name(
+                        &node.body,
+                        preparation.bounds(),
+                        preparation.storage_owner(),
+                    )?
+                    else {
                         return Ok(());
                     };
                     if parameter != wanted {
