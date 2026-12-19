@@ -956,7 +956,10 @@ impl SemanticGraph {
     /// test-authored operation predicate.
     #[cfg(all(test, not(feature = "test-heavy")))]
     pub(crate) fn with_test_narrow_over(&self, key: NodeKey, operand: NodeKey) -> Self {
-        let mut graph = self.clone();
+        use crate::check::test_exact::{bounds, storage};
+        let mut graph = self
+            .checked_copy(bounds(), storage())
+            .expect("within the fixture limits");
         let mut enclosing = self
             .nodes()
             .find(|node| {
@@ -967,7 +970,8 @@ impl SemanticGraph {
                 )
             })
             .expect("the checked fixture contains a narrow node")
-            .clone();
+            .checked_copy(bounds(), storage())
+            .expect("within the fixture limits");
         enclosing.key = key.clone();
         let super::node_key::BodyTerm::Application(application) = &mut enclosing.content.body
         else {
@@ -10553,6 +10557,7 @@ mod tests;
 #[cfg(test)]
 mod stack_safe {
     use super::*;
+    use crate::check::test_exact::{exact, type_environment};
     use crate::check::family::fixtures::{fixture_source, scope_with};
     use crate::small_stack::on_small_stack;
     use filament_checked::CheckedBody;
@@ -10649,7 +10654,6 @@ mod stack_safe {
                             .scope
                             .dispatch_operations()
                             .get(operation_index)
-                            .cloned()
                             .ok_or_else(|| {
                                 fault(
                                     location,
@@ -10657,7 +10661,9 @@ mod stack_safe {
                                         index: operation_index,
                                     },
                                 )
-                            })?;
+                            })?
+                            .checked_copy(self.exact().bounds(), self.exact().storage())
+                            .map_err(stopped(location))?;
                         let table = self
                             .dispatch_tables
                             .get(selected.table)
@@ -10748,9 +10754,10 @@ mod stack_safe {
     }
 
     fn walked_operands_recursive(content: &NodeContent) -> Vec<filament_exact::PathSegment> {
-        use filament_exact::PathSegment;
+        use filament_exact::{PathSegment, PathSegmentView};
         struct Walk {
-            seen: HashSet<PathSegment>,
+            seen_text: HashSet<String>,
+            seen_nodes: HashSet<NodeKey>,
             operands: Vec<PathSegment>,
             /// Whether a repeated text operand is kept: integer and decimal ranges
             /// retain each named bound even when its text equals another bound's,
@@ -10763,7 +10770,11 @@ mod stack_safe {
             fn push(&mut self, segment: PathSegment) {
                 let repeatable = self.keep_repeats
                     || (self.keep_text_repeats && matches!(segment, PathSegment::Text(_)));
-                if repeatable || self.seen.insert(segment.clone()) {
+                let first_sight = match &segment {
+                    PathSegment::Text(text) => self.seen_text.insert(text.clone()),
+                    PathSegment::Node(key) => self.seen_nodes.insert(key.clone()),
+                };
+                if repeatable || first_sight {
                     self.operands.push(segment);
                 }
             }
@@ -10783,18 +10794,29 @@ mod stack_safe {
                 let NodeRef::Admitted(key) = node else {
                     return;
                 };
-                if !self.keep_repeats && !self.seen.insert(PathSegment::Node(key.clone())) {
+                if !self.keep_repeats && !self.seen_nodes.insert(key.clone()) {
                     return;
                 }
                 self.operands
                     .push(PathSegment::Text(key.package().to_owned()));
-                self.operands.extend(key.path());
+                for segment in key.view().path() {
+                    self.operands.push(match segment {
+                        PathSegmentView::Text(text) => PathSegment::Text(text.to_owned()),
+                        PathSegmentView::Node(nested) => PathSegment::Node(
+                            owned_key(nested, crate::check::test_exact::exact())
+                                .expect("within the fixture limits"),
+                        ),
+                    });
+                }
             }
             fn leaf(&mut self, leaf: &LeafTerm) {
                 match leaf {
                     LeafTerm::Literal { ty, value } => {
                         self.node(ty);
-                        self.text(&literal_operand_text(value));
+                        self.text(
+                            &literal_operand_text(value, crate::check::test_exact::exact())
+                                .expect("within the fixture limits"),
+                        );
                     }
                     LeafTerm::Reference { target } => self.node(target),
                     LeafTerm::DependencyReference { node } => self.dependency(node),
@@ -10844,7 +10866,8 @@ mod stack_safe {
             }
         }
         let mut walk = Walk {
-            seen: HashSet::new(),
+            seen_text: HashSet::new(),
+            seen_nodes: HashSet::new(),
             operands: Vec::new(),
             keep_text_repeats: retains_bound_text(content),
             keep_repeats: matches!(content.node_tag, NodeTag::Expression | NodeTag::Temporal),
@@ -10904,7 +10927,7 @@ mod stack_safe {
                         interval: Some(interval),
                     }) => walk.text(&interval_spelling(*interval)),
                     Some(Member::TimedInterval(timed)) => {
-                        walk.text(&timed_interval_spelling(timed))
+                        walk.text(&timed_interval_spelling(timed, exact()).expect("within the fixture limits"))
                     }
                     // FSpec FR-322 "Named type arguments": the declaration is the
                     // member's operand, and an alias follows it.
@@ -11025,7 +11048,12 @@ mod stack_safe {
                 LeafTerm::Literal {
                     ty: NodeRef::Admitted(ty),
                     value,
-                } => crate::check::push_timed_literal(out, ty, &literal_operand_text(value)),
+                } => crate::check::push_timed_literal(
+                    out,
+                    ty,
+                    &literal_operand_text(value, crate::check::test_exact::exact())
+                        .expect("within the fixture limits"),
+                ),
                 _ => return None,
             }
             Some(())
@@ -11087,7 +11115,11 @@ mod stack_safe {
             &std::collections::BTreeMap::new(),
             &[],
             &[],
-            scope.types().units().clone(),
+            scope
+                .types()
+                .units()
+                .checked_copy(exec.bounds(), exec.storage())
+                .expect("within the fixture limits"),
             None,
             0,
             &mut occurrences,
@@ -11098,8 +11130,8 @@ mod stack_safe {
     }
 
     fn node_key(name: &str, ordinal: u64) -> NodeKey {
-        NodeKey::new(
-            "fixture".to_owned(),
+        crate::check::test_exact::node_key_of(
+            "fixture",
             vec![PathSegment::Text(name.to_owned())],
             ordinal,
         )
@@ -11118,17 +11150,23 @@ mod stack_safe {
     /// `operands` are `1` (an integer literal, lowered inline), or `s` (a
     /// string literal, which has a node of its own).
     fn operand_body(operands: &str) -> (CheckedBody, Vec<NodeId>) {
-        let mut nodes = vec![
+        let nodes = vec![
             (
                 NodeKind::Literal(CheckedLiteral(Value::Integer(Integer::from(1_i64)))),
                 ValueType::Integer,
             ),
             (
-                NodeKind::Literal(CheckedLiteral(Value::String("s".to_owned()))),
+                NodeKind::Literal(CheckedLiteral(
+                    Value::string("s", crate::check::test_exact::bounds(), crate::check::test_exact::storage())
+                        .expect("within the fixture limits"),
+                )),
                 ValueType::String,
             ),
+            (
+                NodeKind::Literal(CheckedLiteral(Value::Integer(Integer::from(1_i64)))),
+                ValueType::Integer,
+            ),
         ];
-        nodes.push(nodes[0].clone());
         let ids = operands
             .chars()
             .map(|operand| CheckedBody::id_at(usize::from(operand == 's')))
@@ -11267,7 +11305,7 @@ mod stack_safe {
                 for (group, dependency) in [(false, false), (true, false), (true, true)] {
                     let content = content(tag, nested(depth, group, dependency));
                     assert_eq!(
-                        walked_operands(&content),
+                        walked_operands(&content, exact()).expect("within the fixture limits"),
                         walked_operands_recursive(&content),
                         "{depth} {group} {dependency}"
                     );
@@ -11285,7 +11323,7 @@ mod stack_safe {
         const DEPTH: usize = 100_000;
         on_small_stack(|| {
             let content = content(NodeTag::Expression, nested(DEPTH, false, false));
-            let operands = walked_operands(&content);
+            let operands = walked_operands(&content, exact()).expect("within the fixture limits");
             let node = |level: usize, form: &str| {
                 PathSegment::Node(node_key(&format!("{form}{}", level % 3), 0))
             };
@@ -11309,7 +11347,7 @@ mod stack_safe {
         for depth in 0..=7 {
             for (group, dependency) in [(false, false), (true, false), (false, true)] {
                 let body = nested(depth, group, dependency);
-                let new = timed_body_operands(&body);
+                let new = timed_body_operands(&body, exact()).expect("within the fixture limits");
                 assert_eq!(
                     new,
                     timed_body_operands_recursive(&body),
@@ -11332,7 +11370,9 @@ mod stack_safe {
         const DEPTH: usize = 100_000;
         on_small_stack(|| {
             let body = nested(DEPTH, false, false);
-            let operands = timed_body_operands(&body).expect("the body is closed");
+            let operands = timed_body_operands(&body, exact())
+                .expect("within the fixture limits")
+                .expect("the body is closed");
             let key = |level: usize, form: &str| node_key(&format!("{form}{}", level % 3), 0);
             let mut expected = Vec::new();
             for level in 0..DEPTH {
@@ -11350,9 +11390,7 @@ mod stack_safe {
     // ---- map key types
 
     fn map_of(key: ValueType, values: ValueType) -> ValueType {
-        ValueType::Map(std::sync::Arc::new(
-            MapType::new(key, values, None).expect("a leaf key"),
-        ))
+        crate::check::test_exact::map_of(MapType::new(key, values, None).expect("a leaf key"))
     }
 
     fn record(level: usize, fields: Vec<FieldDeclaration>) -> CompositeDeclaration {
@@ -11609,7 +11647,7 @@ mod stack_safe {
     fn stack_safe_map_key_node_matches_recursive() {
         let point = node_key("r0", 0);
         let scope = scope_with(
-            TypeEnvironment::new(
+            type_environment(
                 [
                     record(
                         0,
@@ -11632,8 +11670,7 @@ mod stack_safe {
                     ),
                 ],
                 [],
-            )
-            .expect("the record admits"),
+            ),
             Vec::new(),
         );
         let keys = [
@@ -11646,7 +11683,7 @@ mod stack_safe {
         let values = [
             ValueType::Integer,
             ValueType::String,
-            ValueType::option(ValueType::Boolean),
+            crate::check::test_exact::option_of(ValueType::Boolean),
             map_of(ValueType::String, ValueType::Integer),
             map_of(
                 ValueType::Integer,
@@ -11657,7 +11694,10 @@ mod stack_safe {
         let mut built = std::collections::BTreeSet::new();
         for key in &keys {
             for value in &values {
-                let whole = map_of(key.clone(), value.clone());
+                let whole = map_of(
+                    crate::check::test_exact::copied(key),
+                    crate::check::test_exact::copied(value),
+                );
                 let (new, old) = with_lowering(&scope, |lowering| {
                     let new = lowering.type_node(&whole, &location);
                     let old = map_node_recursive(lowering, &whole, &location);
@@ -11665,14 +11705,18 @@ mod stack_safe {
                 });
                 assert_eq!(
                     new.as_ref()
-                        .map(ToString::to_string)
+                        .map(|key| exact().key_text(key).expect("within the fixture limits"))
                         .map_err(|e| format!("{e:?}")),
                     old.as_ref()
-                        .map(ToString::to_string)
+                        .map(|key| exact().key_text(key).expect("within the fixture limits"))
                         .map_err(|e| format!("{e:?}")),
                     "{whole:?}"
                 );
-                built.insert(new.expect("the map keys").to_string());
+                built.insert(
+                    exact()
+                        .key_text(&new.expect("the map keys"))
+                        .expect("within the fixture limits"),
+                );
             }
         }
         assert_eq!(built.len(), keys.len() * values.len());
@@ -11705,7 +11749,7 @@ mod stack_safe {
                 )],
             ));
         }
-        let types = TypeEnvironment::new(records, []).expect("the records admit");
+        let types = type_environment(records, []);
         on_small_stack(move || {
             let scope = scope_with(types, Vec::new());
             let top = map_of(
