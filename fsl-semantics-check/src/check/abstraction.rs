@@ -609,6 +609,9 @@ pub enum AbstractionRefusal {
     /// The relation checks but has no nodes, which a step relation reading it
     /// needs.
     RelationNodes(Box<AbstractionNodeRefusal>),
+    /// A copy or derivation stopped at the caller's bounds: the observed
+    /// cause, never a finding about the binding.
+    Stopped(filament_exact::Stop),
 }
 
 impl AbstractionRefusal {
@@ -639,6 +642,7 @@ impl AbstractionRefusal {
             Self::Guarantee(refusal) => refusal.code(),
             Self::Composition(refusal) => refusal.code(),
             Self::Induction(refusal) => refusal.code(),
+            Self::Stopped(stop) => super::refusal::stop_class(stop).0,
         }
     }
 
@@ -658,6 +662,7 @@ impl AbstractionRefusal {
             Self::Guarantee(refusal) => refusal.cause(),
             Self::Composition(refusal) => refusal.cause(),
             Self::Induction(refusal) => refusal.cause(),
+            Self::Stopped(stop) => super::refusal::stop_class(stop).1,
         }
     }
 }
