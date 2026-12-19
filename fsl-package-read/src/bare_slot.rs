@@ -701,14 +701,14 @@ impl<'p> BarePackage<'p> {
         &self,
         anchor: &CheckedNodeId,
         clause: SourceOperationClause,
-        owner: &mut filament_contract_model::NativeJoinBudget,
+        native: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<ReaderProtocolProjection, BareSourceOperationFailure> {
         let stopped = |failure| {
             BareSourceOperationFailure::NativeJoin(
-                fsl_package_base::NativeJoinFailure::Rows(failure).with_budget(owner),
+                fsl_package_base::NativeJoinFailure::Rows(failure).with_budget(native),
             )
         };
-        let mut ledger = crate::native_row::NativeLedger::of(&*owner)
+        let mut ledger = crate::native_row::NativeLedger::of(&*native)
             .map_err(crate::row_ledger::stopped("source-operation-clause"))
             .map_err(stopped)?;
         let budget = &mut ledger;

@@ -79,9 +79,9 @@ impl<'p> BarePackage<'p> {
     pub fn model_context_with_budget<'a>(
         &'a self,
         candidates: &[OwnedNodeRef<'p>],
-        owner: &mut NativeJoinBudget,
+        native: &mut NativeJoinBudget,
     ) -> Result<CompositionModelContext<'a>, CompositionModelContextRefusal> {
-        let mut ledger = NativeLedger::of(&*owner)
+        let mut ledger = NativeLedger::of(&*native)
             .map_err(crate::row_ledger::stopped("composition_model_context"))?;
         let budget = &mut ledger;
         let locus = native_row::start(budget, "composition_model_context")?;
@@ -124,7 +124,7 @@ impl<'p> BarePackage<'p> {
             rows.push(found.ok_or(CompositionModelContextRefusal::MissingObject)?);
         }
         drop(ledger);
-        common_rows(&rows, owner, locus)
+        common_rows(&rows, native, locus)
     }
 }
 
