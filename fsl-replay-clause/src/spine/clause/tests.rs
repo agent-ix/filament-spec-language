@@ -19,6 +19,24 @@ use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU64;
 
+use crate::clause_compile_fixture::{compiled, compose};
+use crate::clause_request_fixture::config_version_invocation_bytes;
+use crate::clause_request_fixture::config_version_invocation_selection;
+use crate::clause_request_fixture::{
+    config_version_current_selection, config_version_objects, config_version_request,
+    config_version_request_for, config_version_snapshot, document_identity_json, source,
+};
+use crate::composition_fixture::ComposedUnit;
+use crate::config_version_fixture::{
+    config_version_domain_document, config_version_domain_document_with_operations,
+    config_version_population_identity, config_version_type, config_version_unit_and_packages,
+    config_version_unit_and_packages_for, version_number_type, CONFIG_VERSION_PACKAGE_IDENTITY,
+};
+use crate::nodes_fixture::{
+    domain_document, no_cycle_request, no_cycle_selection, node_type, population_identity, request,
+    snapshot_bytes, unit_and_packages, PACKAGE_IDENTITY,
+};
+use crate::temporal_fixture::{config_version_document_ref, document_ref_and_bytes};
 use filament_eval::CallFailure;
 use filament_eval::FamilyOutcome;
 use filament_exact::{
@@ -37,21 +55,6 @@ use fsl_semantics::model::observation::{
 };
 use ix_trace_rs::trace;
 use serde_json::json;
-use crate::clause_request_fixture::config_version_invocation_selection;
-use crate::clause_compile_fixture::{compose, compiled};
-use crate::composition_fixture::ComposedUnit;
-use crate::nodes_fixture::{PACKAGE_IDENTITY, node_type, population_identity, domain_document,
-    unit_and_packages, snapshot_bytes, no_cycle_selection, request, no_cycle_request};
-use crate::clause_request_fixture::config_version_invocation_bytes;
-use crate::clause_request_fixture::{source, document_identity_json,
-    config_version_request_for, config_version_request,
-    config_version_objects, config_version_snapshot, config_version_current_selection};
-use crate::temporal_fixture::{config_version_document_ref, document_ref_and_bytes};
-use crate::config_version_fixture::{
-    CONFIG_VERSION_PACKAGE_IDENTITY, config_version_type, config_version_population_identity,
-    version_number_type, config_version_domain_document, config_version_domain_document_with_operations,
-    config_version_unit_and_packages, config_version_unit_and_packages_for,
-};
 
 use super::{
     admit_clause_observations, run_clause, run_program_batch_with_compile, ClauseArgument,
@@ -63,7 +66,6 @@ use fsl_replay_spine::spine::Call;
 use fsl_replay_spine::spine::{
     default_accounting, CompileRefusal, DependencyInput, SpineLimits, SuppliedLibrary,
 };
-
 
 #[trace("FR-003-AC-9")]
 #[test]
@@ -85,10 +87,6 @@ fn private_clause_source_generators_keep_format_identity() {
         .unwrap_or_else(|refusal| panic!("{path}: original fixture refuses: {refusal:?}"));
     }
 }
-
-
-
-
 
 /// A `Node` object reference in a single hand-picked universe -- the
 /// evaluator never resolves a universe by name, only by reference equality
@@ -515,7 +513,6 @@ fn evaluate_clause_reports_incomplete_when_the_meter_is_exhausted() {
 // FR-109: `run_clause`.
 // ---------------------------------------------------------------------------
 
-
 /// TC-468 (FR-109-AC-1): a `Clause` selection over a `current` snapshot of
 /// an acyclic chain evaluates `NoCycle` to `Completed(Boolean(true))`, and
 /// a cyclic chain to `Completed(Boolean(false))`; both carry the
@@ -554,8 +551,8 @@ fn tc_792_native_argument_refusal_preserves_typed_fields() {
     let (request, _) = no_cycle_request(&[("a", Some("b")), ("b", None)]);
     let mut report = run_clause(request).expect("the fixture compiles");
     report.basis = fsl_replay_base::proof_result::SettlementBasis::Unavailable;
-    report.disposition =
-        ClauseDisposition::ArgumentRefusal(Box::new(fsl_replay_spine::spine::RunRefusal::Admission {
+    report.disposition = ClauseDisposition::ArgumentRefusal(Box::new(
+        fsl_replay_spine::spine::RunRefusal::Admission {
             position: 2,
             refusal: fsl_semantics::model::normalize::ModelRefusal {
                 code: fsl_foundation::diagnostic::Code::ForeignReference,
@@ -565,7 +562,8 @@ fn tc_792_native_argument_refusal_preserves_typed_fields() {
                 },
                 detail: "foreign type".to_owned(),
             },
-        }));
+        },
+    ));
     let bytes = fsl_replay_spine::spine::write_clause_run_result(&report).unwrap();
     let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(
@@ -816,7 +814,6 @@ fn run_clause_reports_not_a_predicate_for_an_integer_function() {
     assert_eq!(report.disposition.stage(), ClauseRunStage::Select);
 }
 
-
 /// TC-2951 / FR-867-AC-4: an unknown function selection round-trips through
 /// the strict native result reader with its catalog name intact.
 #[trace("TC-2951", "FR-867-AC-4")]
@@ -840,7 +837,8 @@ fn unknown_function_claim_refusal_round_trips_with_name() {
     );
     let report = run_clause(request).expect("the claim selection is formed");
 
-    let native = fsl_replay_spine::spine::write_clause_run_result(&report).expect("the refusal serializes");
+    let native =
+        fsl_replay_spine::spine::write_clause_run_result(&report).expect("the refusal serializes");
     let value: serde_json::Value = serde_json::from_slice(&native).expect("valid result JSON");
     assert_eq!(
         value["disposition"]["refusal"]["fields"],
@@ -854,7 +852,6 @@ fn unknown_function_claim_refusal_round_trips_with_name() {
         "the strict reader accepts the unknown function selection"
     );
 }
-
 
 /// [`ClauseRunRefusal::EmptySource`]: an empty unit refuses before any
 /// stage runs. Not one of FR-109's own AC rows (`ClauseRunRefusal` is only
@@ -1124,8 +1121,6 @@ fn population_universe_for_agrees_with_normalize_s_own_universe_assignment() {
 // independently authored equivalent, in this file's own JSON idiom).
 // ---------------------------------------------------------------------------
 
-
-
 /// FR-651-AC-1: the replay batch boundary invokes its compiler once for a
 /// mixed call/value-invariant request.
 #[trace("TC-1708", "FR-651-AC-1", "FR-652-AC-3")]
@@ -1174,11 +1169,13 @@ fn mixed_program_batch_compiles_once_for_call_and_value_invariants() {
         })),
     ];
     let compilations = Cell::new(0);
-    let results = run_program_batch_with_compile(compilation, selections, |request, temporal| {
-        compilations.set(compilations.get() + 1);
-        super::compile_program_context(request, temporal)
-    })
-    .expect("the mixed batch shares one valid compilation");
+    let cancel = filament_exact::Cancel::new();
+    let results =
+        run_program_batch_with_compile(compilation, selections, &cancel, |request, temporal| {
+            compilations.set(compilations.get() + 1);
+            super::compile_program_context(request, temporal, &cancel)
+        })
+        .expect("the mixed batch shares one valid compilation");
     assert_eq!(compilations.get(), 1);
     assert_eq!(results.items.len(), 2);
     assert!(matches!(
@@ -1190,7 +1187,6 @@ fn mixed_program_batch_compiles_once_for_call_and_value_invariants() {
         ProgramBatchItemResult::ValueInvariants(Ok(_))
     ));
 }
-
 
 /// Runs `clause_name` (an invariant) over one current snapshot, through
 /// `run_clause` end to end (genuine FR-106 admission, then S6a).
@@ -1877,8 +1873,6 @@ fn config_version_invocation_snapshot(
     value.to_string().into_bytes()
 }
 
-
-
 /// `root` and `child`'s versions across an `attemptUpdate` invocation's pre
 /// and post snapshots. `root` need not be the same in both: a clause that
 /// derefs `self.parent` (naming `root`) must read the observation its `pre`/
@@ -1905,7 +1899,6 @@ impl InvocationVersions {
         }
     }
 }
-
 
 /// Runs `clause_name` (a precondition/postcondition of `attemptUpdate`),
 /// built by `request_builder`, over one invocation: `root` and `child` at
@@ -3504,7 +3497,9 @@ fn resolve_expression<'g>(
     let fsl_semantics::check::LeafTerm::Reference { target } = leaf else {
         return None;
     };
-    let node = graph.semantic_graph().node(fsl_replay_base::test_support::adm(target))?;
+    let node = graph
+        .semantic_graph()
+        .node(fsl_replay_base::test_support::adm(target))?;
     (node.node_tag() == fsl_semantics::check::NodeTag::Expression).then(|| node.body())
 }
 
@@ -3609,7 +3604,8 @@ fn emitted_dependencies_of(compiled: &ComposedUnit, key: NodeKey) -> Vec<serde_j
     let nodes = wire["semantic_graph"]["nodes"]
         .as_array()
         .expect("semantic_graph.nodes is an array");
-    let wire_graph = fsl_package_base::wire_id::WireGraph::of_package_value(&wire).expect("the emitted graph");
+    let wire_graph =
+        fsl_package_base::wire_id::WireGraph::of_package_value(&wire).expect("the emitted graph");
     let at = wire_graph
         .index_of(&key)
         .unwrap_or_else(|| panic!("node {key:?} is in the emitted wire"));
@@ -4473,7 +4469,6 @@ fn a_refused_dependency_protocol_precedes_the_importing_units_s3_check() {
     assert_eq!(locus.source(), &dependency_source);
     assert_ne!(locus.source(), &importer_source);
 }
-
 
 mod call_site;
 mod call_site_owners;

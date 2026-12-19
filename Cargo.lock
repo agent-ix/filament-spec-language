@@ -933,10 +933,10 @@ dependencies = [
 [[package]]
 name = "filament-checked"
 version = "0.1.7"
-source = "git+https://github.com/agent-ix/filament-eval?rev=0590447cae0a9e387c982d6f56539dcb3f0193a6#0590447cae0a9e387c982d6f56539dcb3f0193a6"
+source = "git+https://github.com/agent-ix/filament-eval?rev=211c0afcc64e3612eeaf88c64b7e4214ce958e2c#211c0afcc64e3612eeaf88c64b7e4214ce958e2c"
 dependencies = [
  "filament-exact 0.3.1 (git+https://github.com/agent-ix/filament-exact?branch=track%2Fbounded-exec)",
- "filament-semantic-value 0.1.6 (git+https://github.com/agent-ix/filament-semantic-value?rev=1e8455b434a3049c6fd687530eec47ce26dc645c)",
+ "filament-semantic-value 0.1.6 (git+https://github.com/agent-ix/filament-semantic-value?rev=238903fb96fde0e64910c650ab2b438ac6d211f4)",
  "filament-walk",
  "ix-trace-rs",
  "serde",
@@ -972,12 +972,12 @@ dependencies = [
 [[package]]
 name = "filament-eval"
 version = "0.1.7"
-source = "git+https://github.com/agent-ix/filament-eval?rev=0590447cae0a9e387c982d6f56539dcb3f0193a6#0590447cae0a9e387c982d6f56539dcb3f0193a6"
+source = "git+https://github.com/agent-ix/filament-eval?rev=211c0afcc64e3612eeaf88c64b7e4214ce958e2c#211c0afcc64e3612eeaf88c64b7e4214ce958e2c"
 dependencies = [
  "filament-canonical",
  "filament-checked",
  "filament-exact 0.3.1 (git+https://github.com/agent-ix/filament-exact?branch=track%2Fbounded-exec)",
- "filament-semantic-value 0.1.6 (git+https://github.com/agent-ix/filament-semantic-value?rev=1e8455b434a3049c6fd687530eec47ce26dc645c)",
+ "filament-semantic-value 0.1.6 (git+https://github.com/agent-ix/filament-semantic-value?rev=238903fb96fde0e64910c650ab2b438ac6d211f4)",
  "ix-trace-rs",
  "thiserror",
 ]
@@ -985,11 +985,11 @@ dependencies = [
 [[package]]
 name = "filament-eval-corpus"
 version = "0.1.7"
-source = "git+https://github.com/agent-ix/filament-eval?rev=0590447cae0a9e387c982d6f56539dcb3f0193a6#0590447cae0a9e387c982d6f56539dcb3f0193a6"
+source = "git+https://github.com/agent-ix/filament-eval?rev=211c0afcc64e3612eeaf88c64b7e4214ce958e2c#211c0afcc64e3612eeaf88c64b7e4214ce958e2c"
 dependencies = [
  "filament-eval",
  "filament-exact 0.3.1 (git+https://github.com/agent-ix/filament-exact?branch=track%2Fbounded-exec)",
- "filament-semantic-value 0.1.6 (git+https://github.com/agent-ix/filament-semantic-value?rev=1e8455b434a3049c6fd687530eec47ce26dc645c)",
+ "filament-semantic-value 0.1.6 (git+https://github.com/agent-ix/filament-semantic-value?rev=238903fb96fde0e64910c650ab2b438ac6d211f4)",
  "ix-trace-rs",
  "quire-canonical",
  "serde_json",
@@ -998,7 +998,7 @@ dependencies = [
 [[package]]
 name = "filament-exact"
 version = "0.3.1"
-source = "git+https://github.com/agent-ix/filament-exact?branch=track%2Fbounded-exec#b851fb36e2cc2f43cd148e5e4c67db6e4c6ead5f"
+source = "git+https://github.com/agent-ix/filament-exact?branch=track%2Fbounded-exec#a64bb154ac32d4f67727409d19f982400ffefe6d"
 dependencies = [
  "allocator-api2",
  "arrayvec",
@@ -1075,19 +1075,6 @@ dependencies = [
  "serde_json",
  "sha2",
  "thiserror",
-]
-
-[[package]]
-name = "filament-semantic-value"
-version = "0.1.6"
-source = "git+https://github.com/agent-ix/filament-semantic-value?rev=1e8455b434a3049c6fd687530eec47ce26dc645c#1e8455b434a3049c6fd687530eec47ce26dc645c"
-dependencies = [
- "filament-canonical",
- "filament-exact 0.3.1 (git+https://github.com/agent-ix/filament-exact?branch=track%2Fbounded-exec)",
- "ix-trace-rs",
- "thiserror",
- "triomphe",
- "trybox",
 ]
 
 [[package]]

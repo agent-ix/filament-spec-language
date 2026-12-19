@@ -2,10 +2,10 @@
 //! Admitted plan documents and the retained package invocation they execute.
 
 use super::*;
-use ix_trace_rs::implements;
 use fsl_analyze::plan::{PackagePlanInput, PlanInputs, PlanPackage, ResolvedPlan};
 use fsl_eval::simulation::model::PackageModelInput;
 use fsl_package::verification_plan::VerificationPlan;
+use ix_trace_rs::implements;
 
 pub(super) struct Work {
     request: super::super::plan::request::PlanRequest,
@@ -25,6 +25,7 @@ pub(super) fn prepare(
     selection: &wire::RunPackageSelection,
     dependent_bytes: usize,
     overrides: &super::super::RequestOverrides<'_>,
+    cancel: &filament_exact::Cancel,
 ) -> Result<PreparedPackageRun> {
     use super::super::plan::{
         plan_refusal,
@@ -34,7 +35,10 @@ pub(super) fn prepare(
         request.verification_plan.as_ref().expect("selected plan"),
         Route::Package,
     )?;
-    super::super::overrides::admit(super::super::overrides::RunRoute::VerificationPlan, overrides)?;
+    super::super::overrides::admit(
+        super::super::overrides::RunRoute::VerificationPlan,
+        overrides,
+    )?;
     let requirements = request
         .requirements
         .as_ref()
@@ -67,6 +71,7 @@ pub(super) fn prepare(
         1 + usize::from(selected.initial.is_some())
             + usize::from(selected.universe_snapshot.is_some()),
         &stage,
+        cancel,
     )?;
     let file = selected
         .document
@@ -189,7 +194,8 @@ pub(super) fn execute(
             extensions: 0,
         },
         work.dependent_bytes,
-    )?;
+    )?
+    .with_cancel(settle.cancel);
     intake.remaining = work.remaining;
     intake.additional_files = work.additional_files;
     super::super::plan::run_selected(

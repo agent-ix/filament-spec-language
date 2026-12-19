@@ -6,7 +6,7 @@ use super::{
     ProbabilisticRestoreBudget, ProbabilisticRestoreError,
 };
 use filament_canonical::{Encode, Error, NodeRef, Sink, Writer};
-use filament_exact::{Integer, NodeKey, ObjectReference, UnitId};
+use filament_exact::{Integer, NodeKey, ObjectReference, StorageBox, UnitId};
 use ix_trace_rs::implements;
 use std::cell::RefCell;
 
@@ -272,16 +272,18 @@ impl super::MeasurePlan<'_> {
         fn completed<T>(outcome: Outcome<T>) -> Result<T, Stop> {
             match outcome {
                 Outcome::Completed(value) => Ok(value),
-                Outcome::Incomplete(error) => Err(Stop::Accounting(Box::new(error))),
-                Outcome::Undefined(_) | Outcome::Refused(_) => Err(Stop::Malformed("accumulator")),
+                Outcome::Stopped(stop) => match stop {
+                    filament_exact::Stop::Semantic(_) => Err(Stop::Malformed("accumulator")),
+                    stop => Err(Stop::Stopped(Box::new(stop))),
+                },
             }
         }
         fn rational(
             node: NodeRef<'_>,
             budget: &mut impl ProbabilisticRestoreBudget,
-        ) -> Result<Rational, Stop> {
+        ) -> Result<StorageBox<Rational>, Stop> {
             let [n, d] = parts::<2>(node)?;
-            let mut read = |node| -> Result<Integer, Stop> {
+            let mut read = |node| -> Result<Rational, Stop> {
                 let text = text(node)?;
                 budget
                     .work(
@@ -292,17 +294,24 @@ impl super::MeasurePlan<'_> {
                 budget
                     .reserve(text.len().saturating_mul(4))
                     .map_err(|_| Stop::Denied)?;
-                let value = text.parse().map_err(|_| Stop::Malformed("accumulator"))?;
-                budget.integer(&value).map_err(|_| Stop::Denied)?;
-                Ok(value)
+                let value = Integer::parse_canonical(text, budget.bounds(), budget.storage())
+                    .map_err(|stop| match stop {
+                        filament_exact::Stop::Semantic(_) => Stop::Malformed("accumulator"),
+                        stop => Stop::Stopped(Box::new(stop)),
+                    })?;
+                Rational::from_parts(&value, &Integer::one(), budget.bounds(), budget.storage())
+                    .map_err(|stop| Stop::Stopped(Box::new(stop)))
             };
-            let n = Rational::from_integer(read(n)?);
-            let d = Rational::from_integer(read(d)?);
-            completed(filament_exact::evaluate_rational_arithmetic(
+            let n = read(n)?;
+            let d = read(d)?;
+            let quotient = completed(filament_exact::evaluate_rational_arithmetic(
                 RationalArithmetic::Divide(&n, &d),
                 None,
-                budget.meter(),
-            ))
+                budget.bounds(),
+                budget.storage(),
+            ))?;
+            StorageBox::admitted(quotient, budget.bounds(), budget.storage())
+                .map_err(|stop| Stop::Stopped(Box::new(stop)))
         }
         let super::MeasurePlan::Fraction { window, weight } = self else {
             return Err(malformed());
@@ -352,12 +361,19 @@ impl super::MeasurePlan<'_> {
                 }
                 let true_sum = rational(truths, budget)?;
                 let total_sum = rational(total, budget)?;
-                let zero = Rational::from_integer(Integer::zero());
+                let zero = Rational::from_parts(
+                    &Integer::zero(),
+                    &Integer::one(),
+                    budget.bounds(),
+                    budget.storage(),
+                )
+                .map_err(|stop| Stop::Stopped(Box::new(stop)))?;
                 for (left, right) in [(&zero, &true_sum), (&true_sum, &total_sum)] {
                     if !completed(filament_exact::order_numbers(
                         OrderingOperator::LessOrEqual,
                         OrderedOperands::Rationals(left, right),
-                        budget.meter(),
+                        budget.bounds(),
+                        budget.storage(),
                     ))? {
                         return Err(malformed());
                     }

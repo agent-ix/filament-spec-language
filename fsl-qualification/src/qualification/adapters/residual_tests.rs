@@ -118,7 +118,6 @@ impl NativeAnalysis for Host {
             providers: Vec::new(),
             options: ProviderOptions::default(),
             cancel: Some(cancel),
-            execution_cancel: Some(cancel),
             ..fsl_command::command::RunRequest::new(path, self)
         })
     }
