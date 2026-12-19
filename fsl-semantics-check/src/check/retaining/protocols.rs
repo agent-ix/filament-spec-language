@@ -352,11 +352,13 @@ pub(in crate::check) fn check(
         let (clauses, kept) = gate(&mut typing, &mut refinements, clauses)?;
         unit_refusals = kept;
         let access_views = access_views(typing.unit, model_inputs.as_ref());
+        let exec = &typing.budget.contract_exec;
         admit_model_types(
             model_inputs,
             pending_types,
             &typing.environment.models,
             &clauses.0,
+            crate::check::exact_ops::Exact::new(exec.bounds(), exec.storage()),
         )?;
         let protocols = check_protocols(
             &mut typing,
@@ -502,6 +504,7 @@ fn admit_model_types(
     mut pending_types: Option<std::cell::RefCell<PendingTypeEnvironment<'_>>>,
     models: &[AdmittedModel],
     clauses: &Clauses,
+    exact: crate::check::exact_ops::Exact<'_>,
 ) -> Result<(), Vec<SemanticCheckRefusal>> {
     let refusal = |cause| SemanticCheckRefusal {
         location: root(Origin::Expression),
@@ -515,6 +518,7 @@ fn admit_model_types(
             &clauses.state_clause_forms,
             &clauses.typed_clauses,
             pending_types.as_mut().map(std::cell::RefCell::get_mut),
+            exact,
         )
         .map_err(|denial| match denial {
             model_conformance::StageDenial::Pending(failure) => {
@@ -722,6 +726,10 @@ fn check_protocol<'a>(
             temporal: &context.temporal_aliases,
             profiles: &unit.profile_selections,
         },
+        crate::check::exact_ops::Exact::new(
+            typing.budget.contract_exec.bounds(),
+            typing.budget.contract_exec.storage(),
+        ),
     );
     // FR-381: the protocol's activation, captures and compensation
     // templates, through the clause checker over the names each

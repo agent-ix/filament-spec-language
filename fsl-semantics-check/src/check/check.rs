@@ -1583,16 +1583,14 @@ impl Scope {
         storage: &filament_exact::StorageBudget,
     ) -> Result<Option<Self>, filament_exact::Stop> {
         use filament_checked::node::StepIdentityField;
-        let Some(declarations) = [
+        let declarations = [
             StepIdentityField::Message,
             StepIdentityField::Delivery,
             StepIdentityField::Effect,
         ]
         .into_iter()
-        .map(|kind| crate::check::step_read::identity_declaration(kind, package))
-        .collect::<Option<Vec<_>>>() else {
-            return Ok(None);
-        };
+        .map(|kind| crate::check::step_read::identity_declaration(kind, package, bounds, storage))
+        .collect::<Result<Vec<_>, _>>()?;
         // Reserved intrinsic types have no authored name lookup entries.
         let units = filament_semantic_value::quantity::UnitTable::default();
         let Some(types) = self.extended_types(declarations, units, bounds, storage)? else {
@@ -1670,7 +1668,7 @@ impl Scope {
             clock_reading: self.clock_reading.clone(),
             history_names: self.history_names.clone(),
             complete_model: self.complete_model,
-            model_spellings: self.model_spellings.clone(),
+            model_spellings: self.model_spellings.checked_copy(bounds, storage)?,
             untyped_members: self.untyped_members.clone(),
             source_owners: self.source_owners.clone(),
             primary_source: self.primary_source.clone(),
@@ -7001,8 +6999,10 @@ impl<'a> Typer<'a> {
                     super::step_read::identity_value_type(
                         filament_checked::node::StepIdentityField::Message,
                         key.package(),
+                        self.bounds(),
+                        self.storage(),
                     )
-                    .ok_or_else(|| mismatch(location))?,
+                    .map_err(|stop| self.stopped(location, &stop))?,
                 ),
                 _ => return Err(ineligible(location)),
             };
@@ -7464,7 +7464,13 @@ impl<'a> Typer<'a> {
                 | ValueType::Decimal(_),
             ) => {
                 use super::numeric_conversion::{classify, Class};
-                let class = classify(&operand.value_type, target).ok_or_else(|| {
+                let class = classify(
+                    &operand.value_type,
+                    target,
+                    super::exact_ops::Exact::new(self.bounds(), self.storage()),
+                )
+                .map_err(|stop| self.stopped(location, &stop))?
+                .ok_or_else(|| {
                     SemanticCheckRefusal::ill_typed(location, IllTypedCause::OperatorIneligible)
                 })?;
                 let kind =

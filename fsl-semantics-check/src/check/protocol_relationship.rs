@@ -295,13 +295,15 @@ pub(crate) fn check(
                 ),
             ))
         });
+        let (connection_ends, connection) =
+            connection.map_or((None, None), |(ends, connection)| (Some(ends), Some(connection)));
         let ends = match (
             end(&record.source.type_identity),
             end(&record.target.type_identity),
         ) {
             (Some(source), Some(target)) => [source, target],
-            _ => match &connection {
-                Some((ends, _)) => ends.clone(),
+            _ => match connection_ends {
+                Some(ends) => ends,
                 None => {
                     refusals.push((
                         target.span,
@@ -323,7 +325,7 @@ pub(crate) fn check(
             relationship.name.name.clone(),
             record.key.clone(),
             ends,
-            connection.map(|(_, connection)| connection),
+            connection,
         ));
     }
     if refusals.is_empty() {

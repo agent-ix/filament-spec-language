@@ -458,6 +458,7 @@ fn publish_state_clauses(
                 scope.types(),
                 node_limit,
                 &location,
+                reading.exact,
             )
             .map_err(|refusal| vec![refusal])?;
             for state_clause::KeyedClaim {
@@ -1335,6 +1336,7 @@ fn bind_attempts(
                 scope.types(),
                 node_limit,
                 location,
+                reading.exact,
             )
             .map_err(|refusal| vec![refusal])?;
             match requirements.entry(OccurrenceKey::new(
@@ -1438,6 +1440,7 @@ fn bind_compensations(
                 scope.types(),
                 node_limit,
                 location,
+                reading.exact,
             )
             .map_err(|refusal| vec![refusal])?;
             match requirements.entry(OccurrenceKey::new(

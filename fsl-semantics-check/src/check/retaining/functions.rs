@@ -85,7 +85,8 @@ pub(in crate::check) fn check(
     // ADR-012 §13.5, ADR-011 E7: every admitted declaration's claims, keyed
     // by occurrence once lowering has recorded every occurrence.
     let mut claims: Vec<claims::ValueClaim> = Vec::new();
-    let type_nodes = enum_type_nodes(&environment.scope);
+    let type_nodes = enum_type_nodes(&environment.scope, exec.bounds(), exec.storage())
+        .map_err(|stop| vec![crate::check::stage_exec::stop_refusal(&root(Origin::Expression), &stop)])?;
     // NFR-011: `node_count` is the ceiling claim classification walks under.
     // The work budget has no field here; the budget's context holds it.
     let contract_limits = crate::family::FamilyContractStageLimits {
@@ -323,7 +324,11 @@ pub(in crate::check) fn check(
 /// ADR-013 O-14/C-26: the `Sum` type node of every admitted enum
 /// declaration, identified by the declaration's key. They are unordered;
 /// assembly ranks them, so no insertion compares node keys.
-fn enum_type_nodes(scope: &Scope) -> Vec<(NodeKey, CheckedTypeNode)> {
+fn enum_type_nodes(
+    scope: &Scope,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<Vec<(NodeKey, CheckedTypeNode)>, filament_exact::Stop> {
     let mut type_nodes = Vec::new();
     for enum_binding in scope.enums() {
         let node = enum_binding.declaration.key();
@@ -334,22 +339,15 @@ fn enum_type_nodes(scope: &Scope) -> Vec<(NodeKey, CheckedTypeNode)> {
         // `EnumDeclarationPreimage::from_json`/`AdmittedEnumDeclaration::
         // admit_member`) -- an `EnumBinding` reaching `check` at all
         // already carries that guarantee, so re-deriving an
-        // `Identifier`/`SumVariants` here cannot fail in production.
-        // `expect` rather than a skip: a violation of that invariant must
-        // not leave a checked type node quietly missing.
+        // `Identifier` here stops only on the bounds, never on the name.
         let variants: Vec<filament_checked::model::type_node::SumVariant> = enum_binding
             .members
             .iter()
             .map(|member| {
-                Identifier::new(member.case().to_owned())
+                Identifier::construct(member.case().to_owned(), bounds, storage)
                     .map(identity::sum_variant)
-                    .expect(
-                        "an EnumBinding's own AdmittedEnumDeclaration/EnumMemberPreimage \
-                             admission already validated every case name as an \
-                             identifier before this declaration ever reached `check`",
-                    )
             })
-            .collect();
+            .collect::<Result<_, _>>()?;
         let variants = identity::admit_sum_variants(
             variants,
             enum_binding.declaration.declaration().is_ordered(),
@@ -365,7 +363,7 @@ fn enum_type_nodes(scope: &Scope) -> Vec<(NodeKey, CheckedTypeNode)> {
             filament_checked::construct::checked_type_node_sum(node, variants),
         ));
     }
-    type_nodes
+    Ok(type_nodes)
 }
 
 /// FR-319: a body's equality over a union is typed against the sealed
@@ -378,6 +376,12 @@ fn seal_unions(
     run: &CheckRun<'_>,
 ) -> Result<(), Vec<SemanticCheckRefusal>> {
     let mut sealing_exec = run.stage_exec();
+    let units = environment
+        .scope
+        .types()
+        .units()
+        .checked_copy(sealing_exec.bounds(), sealing_exec.storage())
+        .map_err(|stop| vec![crate::check::stage_exec::stop_refusal(&root(Origin::Expression), &stop)])?;
     let mut sealing_occurrences = family::DeclarationOccurrences::default();
     let mut sealing = lowering::Lowering::new_with_source_owners(
         &environment.scope,
@@ -385,7 +389,7 @@ fn seal_unions(
         &environment.source_owners,
         &environment.models,
         &environment.dispatch_tables,
-        environment.scope.types().units().clone(),
+        units,
         environment.protocol_profile.as_ref(),
         0,
         &mut sealing_occurrences,

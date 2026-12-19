@@ -27,7 +27,7 @@ use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
 
 /// What one package-owned type name `M::T` names.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[derive(Debug, Default, Eq, PartialEq)]
 pub(crate) struct ModelName {
     /// Every type the name binds, in resolution order.
     pub(crate) types: Vec<ValueType>,
@@ -35,6 +35,25 @@ pub(crate) struct ModelName {
     pub(crate) object: Option<EffectiveId>,
     /// The variant type the name declares, by its effective identity.
     pub(crate) variant: Option<EffectiveId>,
+}
+
+impl ModelName {
+    /// This name with every bound type copied under `bounds` and `storage`.
+    fn checked_copy(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, filament_exact::Stop> {
+        Ok(Self {
+            types: self
+                .types
+                .iter()
+                .map(|value_type| value_type.checked_copy(bounds, storage))
+                .collect::<Result<_, _>>()?,
+            object: self.object.clone(),
+            variant: self.variant.clone(),
+        })
+    }
 }
 
 /// One selected package's type names, by member `T` of `M::T`.
@@ -82,7 +101,7 @@ pub(crate) enum Spelled<'a> {
 }
 
 /// One selected package: its selection and its type names.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 struct Package {
     selection: DomainPackageRef,
     names: PackageNames,
@@ -98,7 +117,7 @@ struct Package {
 }
 
 /// Each selected package's type names and each source unit's model aliases.
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 pub(crate) struct ModelSpellings {
     /// The unit a lookup with no source unit is written in (the single-source
     /// assembly path).
@@ -117,7 +136,55 @@ pub(crate) struct ModelSpellings {
     package_positions: BTreeMap<String, usize>,
 }
 
+impl Package {
+    /// This package with its type names copied under `bounds` and `storage`.
+    fn checked_copy(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, filament_exact::Stop> {
+        Ok(Self {
+            selection: self.selection.clone(),
+            names: self
+                .names
+                .iter()
+                .map(|(member, name)| Ok((member.clone(), name.checked_copy(bounds, storage)?)))
+                .collect::<Result<_, filament_exact::Stop>>()?,
+            units: self.units.clone(),
+            aliases: self.aliases.clone(),
+            unbounded_rationals: self.unbounded_rationals.clone(),
+            owners: self.owners.clone(),
+        })
+    }
+}
+
 impl ModelSpellings {
+    /// These spellings with every package's type names copied under `bounds`
+    /// and `storage`.
+    ///
+    /// # Errors
+    ///
+    /// The [`filament_exact::Stop`] of a copy.
+    pub(crate) fn checked_copy(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, filament_exact::Stop> {
+        Ok(Self {
+            primary: self.primary.clone(),
+            units: self.units.clone(),
+            declaration_order: self.declaration_order.clone(),
+            others: self.others.clone(),
+            model_aliases: self.model_aliases.clone(),
+            packages: self
+                .packages
+                .iter()
+                .map(|package| package.checked_copy(bounds, storage))
+                .collect::<Result<_, _>>()?,
+            package_positions: self.package_positions.clone(),
+        })
+    }
+
     /// No packages yet, with `primary` the unit a lookup with no source unit
     /// is written in.
     pub(crate) fn new(primary: RawSourceRef) -> Self {

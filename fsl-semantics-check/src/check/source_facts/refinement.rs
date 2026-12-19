@@ -61,7 +61,7 @@ impl RowFacts {
 }
 
 /// The FSL-only facts of one step row.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct StepFacts {
     pub(crate) roots: Option<RowRoots>,
 }

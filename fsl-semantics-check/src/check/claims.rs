@@ -758,10 +758,11 @@ impl RequirementRecord {
     }
 }
 
-/// Whether checked `node` lowers to a scalar operation application.
+/// Whether checked `node` lowers to a scalar operation application, a
+/// conversion classified under `exact`.
 #[deny(clippy::wildcard_enum_match_arm)]
-fn is_scalar_application(node: CheckedNode<'_>) -> bool {
-    match node.kind() {
+fn is_scalar_application(node: CheckedNode<'_>, exact: Exact<'_>) -> Result<bool, Stop> {
+    Ok(match node.kind() {
         NodeKind::Arithmetic(..)
         | NodeKind::IntegerDivision { .. }
         | NodeKind::Negate(_)
@@ -784,12 +785,13 @@ fn is_scalar_application(node: CheckedNode<'_>) -> bool {
         | NodeKind::IeeeToRational(..) => true,
         NodeKind::ConvertScalar(target, operand) => {
             let source = node.at(*operand).value_type();
-            scalar_conversion_target(target, source).is_some_and(|target| {
-                !matches!(
-                    super::numeric_conversion::classify(source, target),
+            match scalar_conversion_target(target, source) {
+                Some(target) => !matches!(
+                    super::numeric_conversion::classify(source, target, exact)?,
                     Some(super::numeric_conversion::Class::RangeNarrowing)
-                )
-            })
+                ),
+                None => false,
+            }
         }
         NodeKind::Equality(_, _, left, _) => scalar_equality(node.at(*left).value_type()),
         // A Text size lowers to `filament.op.text.size`, a scalar application;
@@ -850,7 +852,7 @@ fn is_scalar_application(node: CheckedNode<'_>) -> bool {
         | NodeKind::BytesConcat(..) => false,
         #[cfg(seam_probe)]
         NodeKind::__SeamProbe => unreachable!("never constructed outside the probe build"),
-    }
+    })
 }
 
 /// Whether an equality over `compared` operands is in a scalar family
@@ -1178,9 +1180,9 @@ impl<'n> ClaimsWalk<'n> {
                 objects.extend(read_objects.iter().cloned());
             }
         }
-        if is_scalar_application(frame.node) {
-            let exact = self.exact;
-            let stopped = ClassifyFailure::Stopped;
+        let exact = self.exact;
+        let stopped = ClassifyFailure::Stopped;
+        if is_scalar_application(frame.node, exact).map_err(stopped)? {
             let retained = |value_type: &ValueType| {
                 value_type
                     .checked_copy(exact.bounds(), exact.storage())
@@ -1207,8 +1209,10 @@ impl<'n> ClaimsWalk<'n> {
                     if matches!(
                         super::numeric_conversion::classify(
                             parent.node.at(*operand).value_type(),
-                            parent.node.value_type()
-                        ),
+                            parent.node.value_type(),
+                            exact,
+                        )
+                        .map_err(stopped)?,
                         Some(super::numeric_conversion::Class::RangeNarrowing)
                     ) =>
                 {

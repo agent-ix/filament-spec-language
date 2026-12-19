@@ -131,7 +131,7 @@ pub(crate) fn content(
 
     let mut refusals: Vec<(Span, SemanticCheckRefusal)> = Vec::new();
     let mut roles: BTreeMap<&str, Vec<Span>> = BTreeMap::new();
-    let types = scope.for_declaration(&protocol.name.name);
+    let types = scope.for_declaration(&protocol.name.name, exact);
     for role in &protocol.roles {
         roles
             .entry(role.name.name.as_str())

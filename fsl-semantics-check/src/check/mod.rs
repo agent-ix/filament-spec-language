@@ -2977,7 +2977,9 @@ fn finish_step_relations(
                 ))),
             }]
         })?;
-    graph.bind_step_relations(relations);
+    graph
+        .bind_step_relations(relations, exact)
+        .map_err(|stop| vec![stage_exec::stop_refusal(&root(Origin::Expression), &stop)])?;
     Ok(())
 }
 
@@ -3470,7 +3472,9 @@ impl SourceCheckedGraph {
                 )))),
             }]
         };
-        let declarations = source_declarations_from_graph(self).map_err(internal)?;
+        let declarations = source_declarations_from_graph(self, exact.bounds(), exact.storage())
+            .map_err(|stop| vec![stage_exec::stop_refusal(&root(Origin::Expression), &stop)])?
+            .map_err(internal)?;
         let mut entries = Vec::new();
         let mut run_places = Vec::new();
         let mut locations = BTreeMap::new();

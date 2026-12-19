@@ -354,6 +354,7 @@ fn type_operation_clauses(
 ) -> Result<(Vec<CheckedOperationClause>, OperationFacts), Halt> {
     let Typing {
         environment,
+        staged: _,
         run,
         budget,
         refusals,
@@ -432,6 +433,7 @@ fn type_type_invariants(
 ) -> Result<TypeInvariants, Halt> {
     let Typing {
         environment,
+        staged: _,
         run,
         budget,
         refusals,
@@ -512,6 +514,7 @@ fn type_terminals(
 ) -> Result<Vec<terminal::TerminalDraft>, Halt> {
     let Typing {
         environment,
+        staged: _,
         run,
         budget,
         refusals,
@@ -665,6 +668,7 @@ fn type_timed_models(
 ) -> Result<Vec<TimedModelDraft>, Halt> {
     let Typing {
         environment,
+        staged: _,
         run,
         budget,
         refusals,

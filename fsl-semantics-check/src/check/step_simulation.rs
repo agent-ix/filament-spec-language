@@ -261,6 +261,7 @@ fn extent_record(
         inputs.types,
         inputs.position_limit,
         references,
+        inputs.exact,
     )
     .map_err(|failure| classify_refusal(failure, location))
 }

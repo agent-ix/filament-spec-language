@@ -480,7 +480,7 @@ fn prepare(
             calls: &body.calls,
         })
         .collect();
-    let mut refusals = termination::check(&members);
+    let mut refusals = termination::check(&members, exact);
     if !refusals.is_empty() {
         return Err(refusals);
     }

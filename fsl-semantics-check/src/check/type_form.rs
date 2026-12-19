@@ -498,10 +498,19 @@ fn named_type(
         };
     }
     if let Some(kind) = crate::check::step_read::identity_named(&name.name) {
+        let exact = names.exact();
         return names
             .step_identity_package()
-            .and_then(|package| crate::check::step_read::identity_value_type(kind, package))
-            .ok_or_else(|| fault(form, TypeFormFault::StepIdentityOutsideCapture));
+            .ok_or_else(|| fault(form, TypeFormFault::StepIdentityOutsideCapture))
+            .and_then(|package| {
+                crate::check::step_read::identity_value_type(
+                    kind,
+                    package,
+                    exact.bounds(),
+                    exact.storage(),
+                )
+                .map_err(|stop| stopped(form, stop))
+            });
     }
     let native = native_scalar_named(&name.name);
     match (names.named_types(&name.name), native) {

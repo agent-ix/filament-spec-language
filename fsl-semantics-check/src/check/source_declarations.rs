@@ -8,22 +8,43 @@ use crate::model::clock_reference::normalization::{SourceDeclarationFact, Source
 use crate::value::identity::Owner;
 
 use super::SourceCheckedGraph;
+use filament_exact::{Bounds, Stop, StorageBudget};
 
 /// Read source declaration provenance retained by checking.
 ///
-/// No short-name search or caller-created numeric id becomes authority.
+/// No short-name search or caller-created numeric id becomes authority. The
+/// provenance is retained under `bounds` and `storage`.
+///
+/// # Errors
+///
+/// The [`Stop`] of retaining it; inside, an [`InternalFault`] when a
+/// declaration has no provenance.
 pub fn source_declarations_from_graph(
     graph: &SourceCheckedGraph,
-) -> Result<SourceDeclarations, InternalFault> {
-    source_declarations_from_graph_with_composites(graph, graph.scope().types().composites())
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Result<SourceDeclarations, InternalFault>, Stop> {
+    source_declarations_from_graph_with_composites(
+        graph,
+        graph.scope().types().composites(),
+        bounds,
+        storage,
+    )
 }
 
 /// Read source declaration provenance, including composites retained in
-/// isolated checked scopes, through their semantic declaration nodes.
+/// isolated checked scopes, through their semantic declaration nodes, under
+/// `bounds` and `storage`.
+///
+/// # Errors
+///
+/// As [`source_declarations_from_graph`].
 pub fn source_declarations_from_graph_with_composites<'a>(
     graph: &SourceCheckedGraph,
     composites: impl IntoIterator<Item = &'a filament_semantic_value::declaration::CompositeDeclaration>,
-) -> Result<SourceDeclarations, InternalFault> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Result<SourceDeclarations, InternalFault>, Stop> {
     let composites: Vec<_> = composites.into_iter().collect();
     let mut facts = Vec::new();
     for node in graph.semantic_graph().nodes() {
@@ -45,10 +66,10 @@ pub fn source_declarations_from_graph_with_composites<'a>(
             continue;
         };
         let Some(node) = graph.semantic_graph().node(key.clone()) else {
-            return Err(InternalFault::new(
+            return Ok(Err(InternalFault::new(
                 "clock-declaration-normalization",
                 "checked-composite-has-a-declaration-node",
-            ));
+            )));
         };
         let (Some(Owner::Source(owner)), Some(name)) = (node.owner(), node.declaration()) else {
             continue;
@@ -60,7 +81,10 @@ pub fn source_declarations_from_graph_with_composites<'a>(
             original: None,
         });
     }
-    let result = SourceDeclarations::from_facts(facts)?;
+    let result = match SourceDeclarations::from_facts(facts, bounds, storage)? {
+        Ok(result) => result,
+        Err(fault) => return Ok(Err(fault)),
+    };
     let mut result =
         result.with_model_declarations(graph.semantic_graph().nodes().filter_map(|node| {
             let Some(Owner::Model(owner)) = node.owner() else {
@@ -77,9 +101,11 @@ pub fn source_declarations_from_graph_with_composites<'a>(
     for declaration in &composites {
         if let Some(node) = graph.semantic_graph().composite_node(&declaration.key()) {
             if result.node_scope(node).is_some() {
-                result.retain_node_alias(node, declaration.key())?;
+                if let Err(fault) = result.retain_node_alias(node, declaration.key(), bounds, storage)? {
+                    return Ok(Err(fault));
+                }
             }
         }
     }
-    Ok(result)
+    Ok(Ok(result))
 }

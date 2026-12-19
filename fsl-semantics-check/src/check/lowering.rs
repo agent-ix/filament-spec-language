@@ -7090,7 +7090,9 @@ impl<'a> Lowering<'a> {
                 }
             } else {
                 use super::numeric_conversion::{classify, Class};
-                let identity = match classify(node.at(*operand).value_type(), &target) {
+                let identity = match classify(node.at(*operand).value_type(), &target, self.exact())
+                    .map_err(stopped(node.location()))?
+                {
                     Some(Class::RangeNarrowing) => "filament.op.numeric.narrow",
                     Some(Class::RationalNarrowing) => "filament.op.rational.narrow",
                     Some(Class::Exact) | Some(Class::ScaleReduction) | None => {
