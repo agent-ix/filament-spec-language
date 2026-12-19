@@ -234,21 +234,23 @@ impl ReaderProtocolProjection {
     #[implements("FR-940-AC-39", "FR-940-AC-78")]
     pub fn has_unrepresented_types(&self, types: &TypeEnvironment) -> bool {
         self.nodes.iter().any(|node| {
-            let mut pending = vec![node.value_type.clone()];
-            if let NodeKind::Case { declaration, .. } | NodeKind::UnionValue { declaration, .. } =
-                &node.kind
-            {
-                pending.push(ValueType::Composite(declaration.clone()));
-            }
+            let case_type = match &node.kind {
+                NodeKind::Case { declaration, .. } | NodeKind::UnionValue { declaration, .. } => {
+                    Some(ValueType::Composite(declaration.clone()))
+                }
+                _ => None,
+            };
+            let mut pending = vec![&node.value_type];
+            pending.extend(case_type.as_ref());
             let mut visited = BTreeSet::new();
             while let Some(value_type) = pending.pop() {
-                if types.runtime_type(&value_type).is_none() {
+                if types.runtime_type(value_type).is_none() {
                     return true;
                 }
-                match &value_type {
-                    ValueType::Option(payload) => pending.push((**payload).clone()),
-                    ValueType::Collection(collection) => pending.push(collection.element().clone()),
-                    ValueType::Map(map) => pending.push(map.values().clone()),
+                match value_type {
+                    ValueType::Option(payload) => pending.push(&**payload),
+                    ValueType::Collection(collection) => pending.push(collection.element()),
+                    ValueType::Map(map) => pending.push(map.values()),
                     ValueType::Composite(key) if visited.insert(key.clone()) => {
                         let Some(declaration) = types.composite(key.clone()) else {
                             return true;
@@ -257,13 +259,12 @@ impl ReaderProtocolProjection {
                             filament_semantic_value::declaration::CompositeShape::Record(
                                 fields,
                             ) => {
-                                pending
-                                    .extend(fields.iter().map(|field| field.value_type().clone()));
+                                pending.extend(fields.iter().map(|field| field.value_type()));
                             }
                             filament_semantic_value::declaration::CompositeShape::Tuple(
                                 positions,
                             ) => {
-                                pending.extend(positions.iter().cloned());
+                                pending.extend(positions.iter());
                             }
                             filament_semantic_value::declaration::CompositeShape::Union(
                                 members,
@@ -271,7 +272,7 @@ impl ReaderProtocolProjection {
                                 pending.extend(
                                     members
                                         .iter()
-                                        .flat_map(|member| member.positions().iter().cloned()),
+                                        .flat_map(|member| member.positions().iter()),
                                 );
                             }
                         }
@@ -1369,10 +1370,10 @@ fn source_index<'wire>(
         admit_equality_decisions(admitted, ProjectionSource::Source { emission }, budget)
             .map_err(PackageRefusal::Exhausted)?;
     WireIndex::new(
-        std::borrow::Cow::Owned(equality),
+        Held::Owned(equality),
         std::borrow::Cow::Owned(identities),
         admitted,
-        std::borrow::Cow::Owned(projections),
+        Held::Owned(projections),
     )
     .map_err(PackageRefusal::Fault)
 }
@@ -1640,6 +1641,24 @@ pub fn admit_equality_decisions(
     admit_equality_decisions_impl(admitted, source, budget)
 }
 
+/// A table an index borrows from its caller or owns outright. Unlike `Cow`,
+/// it never copies the table, so the table needs no `Clone`.
+pub(crate) enum Held<'a, T> {
+    Borrowed(&'a T),
+    Owned(T),
+}
+
+impl<T> std::ops::Deref for Held<'_, T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        match self {
+            Self::Borrowed(value) => value,
+            Self::Owned(value) => value,
+        }
+    }
+}
+
 #[doc(hidden)]
 pub struct WireIndex<'wire> {
     /// The caller's value bounds and cancellation handle.
@@ -1653,8 +1672,8 @@ pub struct WireIndex<'wire> {
     dependencies: Vec<WireIndex<'wire>>,
     populations: Option<&'wire crate::bare::BarePackage<'wire>>,
     population_lookup: Option<crate::bare::PopulationLookup<'wire>>,
-    equality: std::borrow::Cow<'wire, EqualityDecisions>,
-    projections: std::borrow::Cow<'wire, ExactProjections>,
+    equality: Held<'wire, EqualityDecisions>,
+    projections: Held<'wire, ExactProjections>,
     projection_rows: Option<Vec<ProjectionRow<'wire>>>,
     admitted: &'wire CheckedPackageV2,
     nodes: BTreeMap<&'wire CheckedNodeId, &'wire CheckedSemanticNodeV2>,
@@ -1706,10 +1725,10 @@ pub enum ProjectionSource<'wire> {
 impl<'wire> WireIndex<'wire> {
     #[implements("FR-226-AC-13")]
     fn new(
-        equality: std::borrow::Cow<'wire, EqualityDecisions>,
+        equality: Held<'wire, EqualityDecisions>,
         identities: std::borrow::Cow<'wire, filament_contract_model::SelectedExactIdentities>,
         admitted: &'wire CheckedPackageV2,
-        projections: std::borrow::Cow<'wire, ExactProjections>,
+        projections: Held<'wire, ExactProjections>,
         bounds: &'wire filament_exact::Bounds,
         storage: &'wire filament_exact::StorageBudget,
     ) -> Result<Self, crate::input_preparation::InputPreparationFailure> {
@@ -1736,10 +1755,10 @@ impl<'wire> WireIndex<'wire> {
         "FR-630-AC-13"
     )]
     fn from_graph(
-        equality: std::borrow::Cow<'wire, EqualityDecisions>,
+        equality: Held<'wire, EqualityDecisions>,
         identities: std::borrow::Cow<'wire, filament_contract_model::SelectedExactIdentities>,
         admitted: &'wire CheckedPackageV2,
-        projections: std::borrow::Cow<'wire, ExactProjections>,
+        projections: Held<'wire, ExactProjections>,
         graph: std::borrow::Cow<'wire, WireGraph>,
         bounds: &'wire filament_exact::Bounds,
         storage: &'wire filament_exact::StorageBudget,
@@ -2397,10 +2416,10 @@ impl<'wire> BareWalker<'wire> {
     ) -> Result<Self, crate::wire_id::WireGraphPreparationError> {
         use crate::wire_id::WireGraphPreparationError as Error;
         let mut index = WireIndex::new(
-            std::borrow::Cow::Borrowed(equality),
+            Held::Borrowed(equality),
             std::borrow::Cow::Borrowed(identities),
             admitted,
-            std::borrow::Cow::Borrowed(projections),
+            Held::Borrowed(projections),
             bounds,
             storage,
         )
@@ -2412,10 +2431,10 @@ impl<'wire> BareWalker<'wire> {
                 .identities()
                 .expect("a dependency's identity witness is admitted with its package");
             let dependency = WireIndex::new(
-                std::borrow::Cow::Borrowed(dependency.equality_decisions()),
+                Held::Borrowed(dependency.equality_decisions()),
                 std::borrow::Cow::Borrowed(identities),
                 dependency.package(),
-                std::borrow::Cow::Borrowed(dependency.exact_type_projections()),
+                Held::Borrowed(dependency.exact_type_projections()),
                 bounds,
                 storage,
             )
@@ -2445,10 +2464,10 @@ impl<'wire> BareWalker<'wire> {
     ) -> Result<Self, crate::input_preparation::InputPreparationFailure> {
         use std::borrow::Cow;
         let mut index = WireIndex::from_graph(
-            Cow::Borrowed(equality),
+            Held::Borrowed(equality),
             Cow::Borrowed(identities),
             admitted,
-            Cow::Borrowed(projections),
+            Held::Borrowed(projections),
             Cow::Borrowed(graph),
             lookup.bounds(),
             lookup.storage_budget(),
@@ -2460,10 +2479,10 @@ impl<'wire> BareWalker<'wire> {
                 .expect("a dependency's identity witness is admitted with its package");
             let graph = lookup.graph(dependency.package())?;
             let dependent = WireIndex::from_graph(
-                Cow::Borrowed(dependency.equality_decisions()),
+                Held::Borrowed(dependency.equality_decisions()),
                 Cow::Borrowed(identities),
                 dependency.package(),
-                Cow::Borrowed(dependency.exact_type_projections()),
+                Held::Borrowed(dependency.exact_type_projections()),
                 Cow::Owned(graph),
                 lookup.bounds(),
                 lookup.storage_budget(),
@@ -8292,12 +8311,12 @@ mod order_tests {
         projections: ExactProjections,
     ) -> WireIndex<'wire> {
         WireIndex::new(
-            std::borrow::Cow::Owned(EqualityDecisions::default()),
+            Held::Owned(EqualityDecisions::default()),
             std::borrow::Cow::Owned(
                 filament_contract_model::SelectedExactIdentities::default(),
             ),
             admitted,
-            std::borrow::Cow::Owned(projections),
+            Held::Owned(projections),
         )
         .expect("fixture has a structural graph")
     }
