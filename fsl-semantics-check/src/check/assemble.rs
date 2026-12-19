@@ -222,7 +222,6 @@ impl Default for AssemblyLimits {
             // FR-255's published default, 16777216 edges and units.
             environment: TypeEnvironmentLimits {
                 ancestor_steps: DEFAULT_ENVIRONMENT_STEPS,
-                work_units: DEFAULT_ENVIRONMENT_STEPS,
             },
             identity: IdentityLimits::default(),
         }
@@ -3354,6 +3353,7 @@ fn operation_clause_declarations(
     alias: &str,
     model: &SelectedModel,
     table: &OperationTable,
+    exact: Exact<'_>,
 ) -> Result<Vec<OperationClauseDeclaration>, AssemblyCause> {
     let package = model.view.domain_package();
     let identities = model.view.type_identities();
@@ -3389,7 +3389,11 @@ fn operation_clause_declarations(
                 clause: clause.clone(),
                 owner: operation.owner.clone(),
                 context: owner.clone(),
-                operation: construct::clause_operation(owner, declaration.clone()),
+                operation: construct::clause_operation(
+                    owner,
+                    declaration_copy::operation(declaration, exact.bounds(), exact.storage())
+                        .map_err(AssemblyCause::Stopped)?,
+                ),
             })
         })
         .collect()
@@ -5660,7 +5664,16 @@ impl PackageDeclarations {
         let model_units = quantity_result
             .as_ref()
             .ok()
-            .map(|quantities| super::check::declared_unit_ids(&quantities.graph, &package_unit_ids))
+            .map(|quantities| {
+                super::check::declared_unit_ids(
+                    &quantities.graph,
+                    &package_unit_ids,
+                    stage_0.bounds,
+                    stage_0.storage,
+                )
+            })
+            .transpose()
+            .map_err(|stop| stopped(Span { start: 0, end: 0 }, stop))?
             .unwrap_or_default();
         for (selection, source_unit) in stage_0
             .selections
@@ -5794,7 +5807,12 @@ impl PackageDeclarations {
                     model_relationships.extend(types.relationships);
                     model_untyped_members.extend(types.untyped_members);
                     let handles = types.handles;
-                    match operation_clause_declarations(&selection.alias, model, &operations) {
+                    match operation_clause_declarations(
+                        &selection.alias,
+                        model,
+                        &operations,
+                        Exact::new(stage_0.bounds, stage_0.storage),
+                    ) {
                         Ok(resolved) => operation_clauses.extend(resolved),
                         Err(cause) => stage_0.errors.push(AssemblyError {
                             cause,
@@ -6258,8 +6276,15 @@ impl PackageDeclarations {
             units: quantities
                 .as_ref()
                 .map(|assembled| {
-                    super::check::declared_unit_ids(&assembled.graph, &stage_1.package_unit_ids)
+                    super::check::declared_unit_ids(
+                        &assembled.graph,
+                        &stage_1.package_unit_ids,
+                        stage_0.bounds,
+                        stage_0.storage,
+                    )
                 })
+                .transpose()
+                .map_err(|stop| stopped(Span { start: 0, end: 0 }, stop))?
                 .unwrap_or_default(),
             ambiguous_units,
             ..Names::default()
@@ -6961,6 +6986,7 @@ impl PackageDeclarations {
             types: &types,
             operations: &stage_1.operations,
             selected: &stage_0.models,
+            exact: Exact::new(stage_0.bounds, stage_0.storage),
         };
         // FR-380: a bound applies to the whole package, so every model holds
         // its bounds before any clause resolves the population it ranges
@@ -7022,6 +7048,7 @@ impl PackageDeclarations {
             &types,
             &stage_1.operations,
             &admitted,
+            Exact::new(stage_0.bounds, stage_0.storage),
         );
         let terminals = terminal_declarations(
             std::mem::take(&mut stage_0.unit.terminals),
@@ -7702,6 +7729,7 @@ struct Resolve<'a> {
     types: &'a TypeEnvironment,
     operations: &'a OperationTable,
     selected: &'a [SelectedModel],
+    exact: Exact<'a>,
 }
 
 /// FR-104 "Resolution": each state clause's `using` alias resolved to one
@@ -7728,6 +7756,7 @@ fn state_clauses(
         types,
         operations,
         selected,
+        exact,
     } = *resolve;
     let selects_model = model_gate::selects_model(profiles);
     let mut errors = Vec::new();
@@ -7771,7 +7800,16 @@ fn state_clauses(
         let mut operation_key = None;
         let operation = match &form.operation {
             None => None,
-            Some(operation) => match operations.resolve(types, context.clone(), &operation.name) {
+            Some(operation) => match operations
+                .resolve(
+                    types,
+                    context.clone(),
+                    &operation.name,
+                    exact.bounds(),
+                    exact.storage(),
+                )
+                .map_err(|stop| stopped(operation.span, stop))?
+            {
                 OperationLookup::Declared {
                     declaring,
                     operation: declaration,
@@ -7791,7 +7829,10 @@ fn state_clauses(
                         ));
                         continue;
                     }
-                    Some(construct::clause_operation(declaring, declaration.clone()))
+                    let declaration =
+                        declaration_copy::operation(declaration, exact.bounds(), exact.storage())
+                            .map_err(|stop| stopped(operation.span, stop))?;
+                    Some(construct::clause_operation(declaring, declaration))
                 }
                 OperationLookup::Missing => {
                     errors.push(error(
@@ -8483,6 +8524,7 @@ fn operation_bodies(
         types,
         operations,
         selected,
+        exact,
         ..
     } = *resolve;
     let selects_model = model_gate::selects_model(profiles);
@@ -8541,11 +8583,24 @@ fn operation_bodies(
             continue;
         };
         let (declaring, declaration) =
-            match operations.resolve(types, context.clone(), &member.name) {
+            match operations
+                .resolve(
+                    types,
+                    context.clone(),
+                    &member.name,
+                    exact.bounds(),
+                    exact.storage(),
+                )
+                .map_err(|stop| stopped(member.span, stop))?
+            {
                 OperationLookup::Declared {
                     declaring,
                     operation,
-                } => (declaring, operation),
+                } => (
+                    declaring,
+                    declaration_copy::operation(operation, exact.bounds(), exact.storage())
+                        .map_err(|stop| stopped(member.span, stop))?,
+                ),
                 OperationLookup::Missing => {
                     errors.push(error(
                         AssemblyCause::UnresolvedOperation {
@@ -8590,7 +8645,7 @@ fn operation_bodies(
             label: form.label,
             selection,
             context,
-            operation: construct::clause_operation(declaring, declaration.clone()),
+            operation: construct::clause_operation(declaring, declaration),
             parameters: form.parameters,
             body: form.body,
             spans: form.spans,
@@ -8636,6 +8691,7 @@ fn protocol_attempts(
     types: &TypeEnvironment,
     operations: &OperationTable,
     models: &[AdmittedModel],
+    exact: Exact<'_>,
 ) -> Result<Vec<Vec<AttemptDeclaration>>, AssemblyRefusal> {
     let mut errors = Vec::new();
     let mut resolved = Vec::with_capacity(protocols.len());
@@ -8657,11 +8713,24 @@ fn protocol_attempts(
                 continue;
             };
             let operation =
-                match operations.resolve(types, context.clone(), &attempt.operation.name) {
+                match operations
+                    .resolve(
+                        types,
+                        context.clone(),
+                        &attempt.operation.name,
+                        exact.bounds(),
+                        exact.storage(),
+                    )
+                    .map_err(|stop| stopped(attempt.operation.span, stop))?
+                {
                     OperationLookup::Declared {
                         declaring,
                         operation,
-                    } => construct::clause_operation(declaring, operation.clone()),
+                    } => construct::clause_operation(
+                        declaring,
+                        declaration_copy::operation(operation, exact.bounds(), exact.storage())
+                            .map_err(|stop| stopped(attempt.operation.span, stop))?,
+                    ),
                     OperationLookup::Missing => {
                         errors.push(error(
                             AssemblyCause::UnresolvedOperation {
