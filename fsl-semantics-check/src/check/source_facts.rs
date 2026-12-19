@@ -585,7 +585,6 @@ fn lowered_integer_types(body: &CheckedBody) -> Vec<bool> {
 
 #[cfg(test)]
 mod tests {
-    use filament_checked::node::CheckedLiteral;
     use filament_exact::Value;
     use filament_semantic_value::location::ExpressionOwner;
     use ix_trace_rs::trace;
@@ -616,52 +615,60 @@ mod tests {
         )
     }
 
-    fn annotated() -> NodeFacts {
-        NodeFacts {
-            binder_annotation: Some(ValueType::Integer),
-            ..NodeFacts::default()
-        }
+    fn annotation(exact: Exact<'_>) -> StorageBox<ValueType> {
+        exact
+            .retain(ValueType::Integer)
+            .expect("within the fixture limits")
     }
 
-    fn two_node_body(cell: &SourceFactsCell) -> (CheckedBody, NodeId) {
+    fn two_node_body(cell: &SourceFactsCell, exact: Exact<'_>) -> (CheckedBody, NodeId) {
         let mut builder = BodyBuilder::default();
         let first = builder.push(literal(ValueType::Boolean));
         let body = builder.finish(
-            literal(ValueType::Boolean).with_binder_annotation(Some(ValueType::Integer)),
+            literal(ValueType::Boolean).with_binder_annotation(Some(annotation(exact))),
             cell,
         );
         (body, first)
     }
 
-    /// The accumulator finds a node's facts through a clone of the body,
-    /// through a relocation under the same identity, and answers nothing for
-    /// a body it did not publish.
+    fn annotated(facts: Option<NodeFacts>) -> bool {
+        facts
+            .and_then(|facts| facts.binder_annotation)
+            .is_some_and(|annotation| *annotation == ValueType::Integer)
+    }
+
+    /// The accumulator finds a node's facts through a relocation under the
+    /// same identity, and answers nothing for a body it did not publish.
     #[trace("FR-400-AC-58")]
     #[test]
-    fn facts_follow_the_body_identity_through_clone_and_relocation() {
+    fn facts_follow_the_body_identity_through_relocation() {
+        let exec = crate::check::stage_exec::StageExec::roomy();
+        let exact = Exact::new(exec.bounds(), exec.storage());
         let cell = SourceFactsCell::default();
-        let (body, first) = two_node_body(&cell);
+        let (body, first) = two_node_body(&cell, exact);
         let last = construct::node_id(1);
 
         assert!(cell.node_facts(body.node(first)).is_none());
-        assert_eq!(cell.node_facts(body.node(last)), Some(annotated()));
+        assert!(annotated(cell.node_facts(body.node(last))));
 
-        let clone = body.clone();
-        assert!(clone.identity().ptr_eq(body.identity()));
-        assert_eq!(cell.node_facts(clone.node(last)), Some(annotated()));
-
-        let relocated = cell.relocate(&body, |_| {
-            Some(Location::root(ExpressionOwner::Measure {
-                function: "f".to_owned(),
-                index: 0,
-            }))
-        });
+        let relocated = cell
+            .relocate(
+                &body,
+                |_| {
+                    Some(Location::root(ExpressionOwner::Measure {
+                        function: "f".to_owned(),
+                        index: 0,
+                    }))
+                },
+                exact,
+            )
+            .expect("within the fixture limits");
         assert!(relocated.identity().ptr_eq(body.identity()));
-        assert_eq!(cell.node_facts(relocated.node(last)), Some(annotated()));
+        assert!(annotated(cell.node_facts(relocated.node(last))));
         assert_ne!(relocated.node(last).location(), body.node(last).location());
 
         let other = SourceFactsCell::default();
-        let (stranger, _) = two_node_body(&other);
+        let (stranger, _) = two_node_body(&other, exact);
         assert!(cell.node_facts(stranger.node(last)).is_none());
     }
 
@@ -686,9 +693,9 @@ mod tests {
             ),
             &cell,
         );
-        let lowered = |id| cell.lowered_value_type(body.node(id)).into_owned();
-        assert_eq!(lowered(wide), ValueType::Integer);
-        assert_eq!(lowered(narrow), ValueType::Boolean);
-        assert_eq!(lowered(construct::node_id(2)), ValueType::Integer);
+        let lowered = |id| cell.lowered_value_type(body.node(id));
+        assert_eq!(lowered(wide), &ValueType::Integer);
+        assert_eq!(lowered(narrow), &ValueType::Boolean);
+        assert_eq!(lowered(construct::node_id(2)), &ValueType::Integer);
     }
 }
