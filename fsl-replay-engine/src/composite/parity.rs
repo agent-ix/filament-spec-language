@@ -78,11 +78,7 @@ fn prepare<T>(
 ) -> Result<T, ReplayRefusal> {
     let request = fsl_replay_certificate_check::request::decoder::decode(wire, replay_limits)?;
     let function = function_target(&request, ReplayEntry::ReplayCompositeParity)?;
-    let limits = request_limits(
-        request.stage_limits(),
-        request.accounting_limits(),
-        replay_limits,
-    )?;
+    let limits = request_limits(request.stage_limits(), replay_limits)?;
     let bounds = route_bounds(request.accounting_limits(), cancel);
     let exec = route_exec(&bounds);
     crate::execute::admit_function_source_observation(
@@ -91,7 +87,7 @@ fn prepare<T>(
         &exec,
         output_owner,
     )?;
-    let compiled = recompile::<fsl_package::UseEmissionBudget>(&request, packages, &limits)?;
+    let compiled = recompile::<fsl_package::UseEmissionBudget>(&request, packages, &limits, &exec)?;
     let site = locate(
         &compiled,
         function,

@@ -307,11 +307,7 @@ fn settle(
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<OperatorParityResult, ReplayRefusal> {
     let function_name = function_target(request, ReplayEntry::ReplayOperatorParity)?;
-    let limits = request_limits(
-        request.stage_limits(),
-        request.accounting_limits(),
-        replay_limits,
-    )?;
+    let limits = request_limits(request.stage_limits(), replay_limits)?;
     let request_bounds = route_bounds(request.accounting_limits(), cancel);
     let request_exec = route_exec(&request_bounds);
     crate::execute::admit_function_source_observation(
@@ -320,7 +316,7 @@ fn settle(
         &request_exec,
         output_owner,
     )?;
-    let compiled = recompile::<fsl_package::UseEmissionBudget>(request, packages, &limits)?;
+    let compiled = recompile::<fsl_package::UseEmissionBudget>(request, packages, &limits, &request_exec)?;
     let package = compiled.package.clone();
     let checked_graph = compiled.checked.package().checker_record();
     let graph = checked_graph.semantic_graph();

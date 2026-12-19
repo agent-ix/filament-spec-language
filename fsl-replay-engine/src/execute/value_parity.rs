@@ -237,11 +237,7 @@ fn settle(
             selections: request.profile_selections().to_vec(),
         });
     }
-    let limits = request_limits(
-        request.stage_limits(),
-        request.accounting_limits(),
-        replay_limits,
-    )?;
+    let limits = request_limits(request.stage_limits(), replay_limits)?;
     let bounds = route_bounds(request.accounting_limits(), cancel);
     let exec = route_exec(&bounds);
     crate::execute::admit_function_source_observation(
@@ -250,7 +246,7 @@ fn settle(
         &exec,
         output_owner,
     )?;
-    let compiled = recompile::<fsl_package::UseEmissionBudget>(&request, packages, &limits)?;
+    let compiled = recompile::<fsl_package::UseEmissionBudget>(&request, packages, &limits, &exec)?;
     let package = compiled.checked.package();
     let call = select(compiled.own(), function, Claim::ValueParity, &exec)?;
     check_identity(&request, package, &call, function)?;

@@ -30,7 +30,7 @@ pub use parity::{replay_composite_parity, settle_verified_shadow};
 /// Which limit stage left a replay incomplete. The report keeps it apart
 /// from the terminal value, which is `Incomplete(ResourceExhausted)` for
 /// both.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum IncompleteStage {
     /// Admitting an operand reached a pre-call limit of the request: the
     /// phase, the parameter, the actual event, the counter, its configured

@@ -191,9 +191,11 @@ pub fn admitted_binding(
     package: &filament_contract_model::CheckedPackageV2,
     name: &str,
     driven: Option<&NodeKey>,
+    exec: &Exec,
 ) -> Result<Box<crate::run_binding::RunBinding>, PackageSelectionNotRead> {
-    let mut binding =
-        crate::run_binding::RunBinding::of_admitted(package, name).ok_or_else(|| {
+    let mut binding = crate::run_binding::RunBinding::of_admitted(package, name, exec)
+        .map_err(|stop| construction_stop(stop, exec))?
+        .ok_or_else(|| {
             PackageSelectionNotRead::selection(
                 "clause.selection",
                 "an admitted clause node has a key",

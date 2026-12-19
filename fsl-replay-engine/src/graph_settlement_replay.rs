@@ -360,7 +360,6 @@ mod tests {
             fsl_replay_base::limits::spine_limits::StageLimits::decode(stage, true).unwrap();
         let caller = fsl_replay_certificate_check::execute::recompile::request_limits(
             &stage,
-            subject.meter,
             ReplayLimits::default(),
         )
         .unwrap();

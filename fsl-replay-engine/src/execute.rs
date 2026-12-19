@@ -784,11 +784,7 @@ fn replay_from_checked_package(
     }
     let request = request.map_err(ReplayRefusal::Request)?;
     request.validate_execution(replay_limits, true)?;
-    let caller = request_limits(
-        request.stage_limits(),
-        request.accounting_limits(),
-        replay_limits,
-    )?;
+    let caller = request_limits(request.stage_limits(), replay_limits)?;
     let target = request
         .replay_target()
         .ok_or(ReplayRefusal::WrongModelGraphEntry)?;
@@ -1161,11 +1157,7 @@ fn replay_with_cancel_temporal_selections_and_counter<C: ParseCallCounter>(
         }
         ReplaySource::Hybrid(_) => None,
     };
-    let caller = request_limits(
-        request.stage_limits(),
-        request.accounting_limits(),
-        replay_limits,
-    )?;
+    let caller = request_limits(request.stage_limits(), replay_limits)?;
     let bounds = route_bounds(request.accounting_limits(), cancel);
     let exec = route_exec(&bounds);
     if request
@@ -1184,7 +1176,7 @@ fn replay_with_cancel_temporal_selections_and_counter<C: ParseCallCounter>(
         &caller,
         temporal_selections,
         parse_calls,
-        cancel,
+        &exec,
     )?;
     if let ReplaySource::ObservedTemporal(_) = request.source() {
         return replay_observed_temporal(request, compiled, caller, &exec);

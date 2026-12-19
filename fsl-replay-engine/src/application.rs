@@ -128,7 +128,7 @@ impl NominalDeclaration {
     }
 }
 
-#[derive(Clone, Debug, thiserror::Error)]
+/// Why a checked nominal declaration view could not be issued.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum NominalDeclarationRefusal {
     /// The selection was issued by a different checked acquisition.
@@ -799,7 +799,7 @@ impl NestedCallSite {
 }
 
 /// Why no call site was issued.
-#[derive(Clone, Debug, thiserror::Error)]
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum NestedCallSiteRefusal {
     /// The caller selection was issued by another acquisition.
     #[error("caller selection belongs to another acquisition")]
@@ -822,7 +822,7 @@ pub enum NestedCallSiteRefusal {
     Unreachable,
     /// A bound, storage, deadline or cancellation stop ended the read.
     #[error("the read stopped")]
-    Unreachable,
+    Stopped(Box<StopRecord>),
 }
 
 pub(crate) fn retain_compiled_closure(

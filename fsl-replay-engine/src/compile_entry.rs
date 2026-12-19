@@ -29,9 +29,10 @@ pub fn recompile(
     request: &fsl_replay_certificate_check::request::ReplayRequest,
     packages: &ModelPackageInput,
     limits: &fsl_replay_base::limits::CallerLimits,
+    exec: &fsl_foundation::exec::Exec<'_>,
 ) -> Result<fsl_replay_certificate_check::execute::recompile::Recompiled, ReplayRefusal> {
     fsl_replay_certificate_check::execute::recompile::recompile::<UseEmissionBudget>(
-        request, packages, limits,
+        request, packages, limits, exec,
     )
 }
 
