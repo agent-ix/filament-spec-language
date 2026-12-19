@@ -1391,7 +1391,7 @@ fn source_index<'wire>(
         bounds,
         storage,
     )
-    .map_err(|original| match original.stop() {
+    .map_err(|original| match original.stop().cloned() {
         Some(stop) => package_stopped("reader-index")(stop),
         None => PackageRefusal::Fault(fault("reader-index-is-prepared")),
     })
