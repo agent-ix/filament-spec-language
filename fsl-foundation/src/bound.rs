@@ -26,7 +26,9 @@
 use alloc::{string::String, vec::Vec};
 use core::num::NonZeroU64;
 
-use filament_exact::{EmptyInterval, Integer, IntegerInterval, NodeKey};
+use filament_exact::{
+    Bounds, Integer, IntegerInterval, NodeKey, SemanticStop, Stop, StorageBudget,
+};
 use filament_semantic_value::bound::{
     DomainKey, InvertedInterval, TemporalInterval, TemporalUpper, TimedInterval,
 };
@@ -122,7 +124,7 @@ pub enum FiniteBoundKind {
 /// [`IntegerInterval`], which refuses `lower > upper`, and `Depth` holds a
 /// non-zero maximum, since no value has depth zero. `Cardinality{maximum}`
 /// admits the counts `0..=maximum`, which is never empty.
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+#[derive(Debug, Eq, Hash, PartialEq)]
 pub enum FiniteBound {
     /// At most `maximum` members (collection) or instances (population).
     Cardinality {
@@ -179,6 +181,9 @@ pub enum EmptyFiniteBound {
     /// A depth maximum of zero admits no value.
     #[error("depth maximum zero admits no value")]
     ZeroDepth,
+    /// The kernel stopped the range construction.
+    #[error("integer range construction stopped: {0:?}")]
+    Stopped(Stop),
     /// A variant set with no variant admits no value.
     #[error("a variant set with no variant admits no value")]
     NoVariants,
@@ -187,9 +192,12 @@ pub enum EmptyFiniteBound {
     DuplicateVariant(String),
 }
 
-impl From<EmptyInterval> for EmptyFiniteBound {
-    fn from(_: EmptyInterval) -> Self {
-        Self::InvertedIntegerRange
+impl From<Stop> for EmptyFiniteBound {
+    fn from(stop: Stop) -> Self {
+        match stop {
+            Stop::Semantic(SemanticStop::EmptyIntegerInterval) => Self::InvertedIntegerRange,
+            other => Self::Stopped(other),
+        }
     }
 }
 
@@ -200,8 +208,15 @@ impl FiniteBound {
     }
 
     /// `IntegerRange[lower, upper]`, refusing `lower > upper`.
-    pub fn integer_range(lower: Integer, upper: Integer) -> Result<Self, EmptyFiniteBound> {
-        Ok(Self::IntegerRange(IntegerInterval::new(lower, upper)?))
+    pub fn integer_range(
+        lower: Integer,
+        upper: Integer,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, EmptyFiniteBound> {
+        Ok(Self::IntegerRange(IntegerInterval::construct(
+            lower, upper, bounds, storage,
+        )?))
     }
 
     /// `Depth{maximum}`, refusing zero.
@@ -248,7 +263,7 @@ impl FiniteBound {
 /// Its `kind` (FSpec FR-331 `kind`) pairs with its bound: [`ProofBound::new`]
 /// refuses a bound whose kind is not the one [`DomainKind::finite_kind`]
 /// names, so no `ProofBound` exists with a missing or mispaired kind.
-#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[derive(Debug, Eq, Hash, PartialEq)]
 pub struct ProofBound {
     domain: DomainKey,
     kind: Option<DomainKind>,
@@ -388,7 +403,7 @@ impl IntervalKey {
 /// FSpec FR-255's key of one timed interval: its bounds with each end's
 /// openness, the selected profile identity and the clock binding (FSL
 /// FR-234-AC-2). Equality is componentwise.
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct TimedIntervalKey {
     interval: TimedInterval,
     profile: DefinitionRef,

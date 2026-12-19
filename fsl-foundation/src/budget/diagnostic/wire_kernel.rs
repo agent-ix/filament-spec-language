@@ -69,8 +69,6 @@ enum CheckedInvariantWire {
     #[serde(deserialize_with = "crate::serde_object::deserialize_empty_object")]
     ForeignCheckedExpression,
     #[serde(deserialize_with = "crate::serde_object::deserialize_empty_object")]
-    MeterBorrowConflict,
-    #[serde(deserialize_with = "crate::serde_object::deserialize_empty_object")]
     PackageReentry,
     #[serde(deserialize_with = "crate::serde_object::deserialize_empty_object")]
     EqualityScheduleMismatch,

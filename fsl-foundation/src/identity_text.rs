@@ -4,23 +4,82 @@
 //! compact JSON of its components, read back through the same shape, so a
 //! wire string member carries one identity without a digest or a hex
 //! spelling.
+//!
+//! Every spelling is written and read under the caller's [`WireLimits`]. A
+//! reader returns `Ok(None)` for a spelling that is not an identity and
+//! `Err(Stop)` when a bound or the cancel stopped it first: a stop is never
+//! the answer "not an identity".
 
 use crate::node_wire::{discard_node_json, node_key_from_json, node_key_to_json};
-use alloc::{
-    string::{String, ToString},
-    vec::Vec,
-};
+use alloc::{string::String, vec::Vec};
 use filament_exact::{
-    EffectiveId, Integer, NodeKey, OriginalDeclarationKey, UnitId, UniverseId, VariantId,
+    Bounds, EffectiveId, Integer, NodeKey, OriginalDeclarationKey, Stop, StorageBudget, UnitId,
+    UniverseId, VariantId,
 };
 use serde_json::{json, Map, Value};
 
-fn node_json(node: &NodeKey) -> Option<Value> {
-    node_key_to_json(node).ok()
+/// The bounds and storage owner a wire spelling is written or read under.
+#[derive(Clone, Copy)]
+pub struct WireLimits<'a> {
+    /// The value limits and the cancel.
+    pub bounds: &'a Bounds,
+    /// The owner every constructed identity reserves its storage from.
+    pub storage: &'a StorageBudget,
 }
 
-fn node_of(value: &Value) -> Option<NodeKey> {
-    node_key_from_json(value).ok()
+impl<'a> WireLimits<'a> {
+    /// Read and write under `bounds`, reserving from `storage`.
+    #[must_use]
+    pub fn new(bounds: &'a Bounds, storage: &'a StorageBudget) -> Self {
+        Self { bounds, storage }
+    }
+
+    /// The canonical decimal spelling of `value`.
+    ///
+    /// # Errors
+    /// The kernel stop when the value or its spelling exceeds a bound.
+    pub fn integer_text(&self, value: &Integer) -> Result<String, Stop> {
+        Ok(value
+            .to_decimal_text(self.bounds, self.storage)?
+            .as_str()
+            .to_owned())
+    }
+
+    /// The integer a canonical decimal `text` spells, `None` when `text` is
+    /// not a canonical integer spelling.
+    ///
+    /// # Errors
+    /// The kernel stop when a bound or the cancel stopped the parse.
+    pub fn parse_integer(&self, text: &str) -> Result<Option<Integer>, Stop> {
+        settle(Integer::parse_canonical(text, self.bounds, self.storage))
+    }
+}
+
+/// A kernel refusal of the spelling is "not an identity"; every other stop is
+/// a stop.
+pub(crate) fn settle<T>(result: Result<T, Stop>) -> Result<Option<T>, Stop> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(Stop::Semantic(_)) => Ok(None),
+        Err(stop) => Err(stop),
+    }
+}
+
+/// A unit spelling read back: a declared unit names its node, which only the
+/// admitted unit table can turn into an identity; a compound unit is built.
+pub enum UnitSpelling {
+    /// The declared unit whose node this is.
+    Declared(NodeKey),
+    /// The compound unit its terms spell.
+    Compound(UnitId),
+}
+
+fn node_json(node: &NodeKey, w: &WireLimits<'_>) -> Result<Value, Stop> {
+    node_key_to_json(node, w.bounds, w.storage)
+}
+
+fn node_of(value: &Value, w: &WireLimits<'_>) -> Result<Option<NodeKey>, Stop> {
+    settle(node_key_from_json(value, w.bounds, w.storage))
 }
 
 fn written(value: Value) -> Option<String> {
@@ -38,62 +97,118 @@ fn member<'v>(object: &'v Map<String, Value>, name: &str) -> Option<&'v Value> {
 }
 
 /// A node as its compact JSON object.
-pub fn node_text(node: &NodeKey) -> Option<String> {
-    crate::node_wire::node_key_to_text(node).ok()
+///
+/// # Errors
+/// The kernel stop when the node or its spelling exceeds a bound.
+pub fn node_text(node: &NodeKey, w: &WireLimits<'_>) -> Result<String, Stop> {
+    Ok(
+        crate::node_wire::node_key_to_text(node, w.bounds, w.storage)?
+            .as_str()
+            .into(),
+    )
 }
 
 /// The node `text` spells.
-pub fn node_from_text(text: &str) -> Option<NodeKey> {
-    crate::node_wire::node_key_from_text(text).ok()
+///
+/// # Errors
+/// The kernel stop when a bound or the cancel stopped the read.
+pub fn node_from_text(text: &str, w: &WireLimits<'_>) -> Result<Option<NodeKey>, Stop> {
+    settle(crate::node_wire::node_key_from_text(
+        text, w.bounds, w.storage,
+    ))
 }
 
 /// A unit identity: a declared unit's node, or a compound unit's terms.
-pub fn unit_text(unit: &UnitId) -> Option<String> {
+///
+/// # Errors
+/// The kernel stop when a part or its spelling exceeds a bound.
+pub fn unit_text(unit: &UnitId, w: &WireLimits<'_>) -> Result<Option<String>, Stop> {
     if let Some(node) = unit.declared_key() {
-        return written(json!({ "declared": node_json(node)? }));
+        return Ok(written(json!({ "declared": node_json(node, w)? })));
     }
-    let terms = unit.compound_terms()?;
+    let Some(terms) = unit.compound_terms() else {
+        return Ok(None);
+    };
     let mut spelled = Vec::with_capacity(terms.len());
     for (node, exponent) in terms {
-        spelled.push(json!({ "node": node_json(node)?, "exponent": exponent.to_string() }));
+        spelled.push(json!({
+            "node": node_json(node, w)?,
+            "exponent": w.integer_text(exponent)?,
+        }));
     }
-    written(json!({ "compound": spelled }))
+    Ok(written(json!({ "compound": spelled })))
 }
 
 /// The unit identity `text` spells.
-pub fn unit_from_text(text: &str) -> Option<UnitId> {
-    let value = parsed(text)?;
-    let object = value.as_object()?;
+///
+/// # Errors
+/// The kernel stop when a bound or the cancel stopped the read.
+pub fn unit_from_text(text: &str, w: &WireLimits<'_>) -> Result<Option<UnitSpelling>, Stop> {
+    let Some(value) = parsed(text) else {
+        return Ok(None);
+    };
+    let Some(object) = value.as_object() else {
+        return Ok(None);
+    };
     if object.len() != 1 {
-        return None;
+        return Ok(None);
     }
     if let Some(declared) = member(object, "declared") {
-        return Some(UnitId::declared(node_of(declared)?));
+        return Ok(node_of(declared, w)?.map(UnitSpelling::Declared));
     }
+    let Some(items) = member(object, "compound").and_then(Value::as_array) else {
+        return Ok(None);
+    };
     let mut terms = Vec::new();
-    for term in member(object, "compound")?.as_array()? {
-        let term = term.as_object()?;
+    for term in items {
+        let Some(term) = term.as_object() else {
+            return Ok(None);
+        };
         if term.len() != 2 {
-            return None;
+            return Ok(None);
         }
-        let node = node_of(member(term, "node")?)?;
-        let exponent: Integer = member(term, "exponent")?.as_str()?.parse().ok()?;
+        let Some(node) = member(term, "node")
+            .map(|node| node_of(node, w))
+            .transpose()?
+            .flatten()
+        else {
+            return Ok(None);
+        };
+        let Some(exponent) = member(term, "exponent").and_then(Value::as_str) else {
+            return Ok(None);
+        };
+        let Some(exponent) = w.parse_integer(exponent)? else {
+            return Ok(None);
+        };
         terms.push((node, exponent));
     }
-    Some(UnitId::compound(terms))
+    Ok(
+        settle(UnitId::from_compound_terms(terms, w.bounds, w.storage))?
+            .map(UnitSpelling::Compound),
+    )
 }
 
 /// A universe identity: its root type's node.
-pub fn universe_text(universe: &UniverseId) -> Option<String> {
-    node_text(universe.root_type())
+///
+/// # Errors
+/// The kernel stop when the node or its spelling exceeds a bound.
+pub fn universe_text(universe: &UniverseId, w: &WireLimits<'_>) -> Result<String, Stop> {
+    node_text(universe.root_type(), w)
 }
 
 /// The universe identity `text` spells.
-pub fn universe_from_text(text: &str) -> Option<UniverseId> {
-    node_from_text(text).map(UniverseId::new)
+///
+/// # Errors
+/// The kernel stop when a bound or the cancel stopped the read.
+pub fn universe_from_text(text: &str, w: &WireLimits<'_>) -> Result<Option<UniverseId>, Stop> {
+    match node_from_text(text, w)? {
+        Some(node) => settle(UniverseId::construct(node, w.bounds, w.storage)),
+        None => Ok(None),
+    }
 }
 
 /// An effective declaration identity: its owner chain, root type first.
+#[must_use]
 pub fn effective_text(id: &EffectiveId) -> Option<String> {
     let chain: Vec<Value> = id
         .owner_chain()
@@ -104,35 +219,115 @@ pub fn effective_text(id: &EffectiveId) -> Option<String> {
 }
 
 /// The effective declaration identity `text` spells.
-pub fn effective_from_text(text: &str) -> Option<EffectiveId> {
-    let value = parsed(text)?;
+///
+/// # Errors
+/// The kernel stop when a bound or the cancel stopped the read.
+pub fn effective_from_text(text: &str, w: &WireLimits<'_>) -> Result<Option<EffectiveId>, Stop> {
+    let Some(value) = parsed(text) else {
+        return Ok(None);
+    };
+    let Some(items) = value.as_array() else {
+        return Ok(None);
+    };
     let mut id: Option<EffectiveId> = None;
-    for original in value.as_array()? {
-        let original = original.as_object()?;
+    for original in items {
+        let Some(original) = original.as_object() else {
+            return Ok(None);
+        };
         if original.len() != 2 {
-            return None;
+            return Ok(None);
         }
-        let key = OriginalDeclarationKey::new(
-            member(original, "package")?.as_str()?,
-            member(original, "node")?.as_str()?,
-        );
-        id = Some(EffectiveId::new(id, key));
+        let (Some(package), Some(node)) = (
+            member(original, "package").and_then(Value::as_str),
+            member(original, "node").and_then(Value::as_str),
+        ) else {
+            return Ok(None);
+        };
+        let Some(key) = settle(OriginalDeclarationKey::construct(
+            package.into(),
+            node.into(),
+            w.bounds,
+            w.storage,
+        ))?
+        else {
+            return Ok(None);
+        };
+        let Some(next) = settle(EffectiveId::construct(
+            id.as_ref(),
+            key,
+            w.bounds,
+            w.storage,
+        ))?
+        else {
+            return Ok(None);
+        };
+        id = Some(next);
     }
-    id
+    Ok(id)
 }
 
 /// A variant identity: its owner declaration node and case name.
-pub fn variant_text(variant: &VariantId) -> Option<String> {
-    written(json!({ "owner": node_json(variant.owner())?, "case": variant.case() }))
+///
+/// # Errors
+/// The kernel stop when the owner or its spelling exceeds a bound.
+pub fn variant_text(variant: &VariantId, w: &WireLimits<'_>) -> Result<Option<String>, Stop> {
+    Ok(written(
+        json!({ "owner": node_json(variant.owner(), w)?, "case": variant.case() }),
+    ))
 }
 
 /// The variant identity `text` spells.
-pub fn variant_from_text(text: &str) -> Option<VariantId> {
-    let value = parsed(text)?;
-    let object = value.as_object()?;
+///
+/// # Errors
+/// The kernel stop when a bound or the cancel stopped the read.
+pub fn variant_from_text(text: &str, w: &WireLimits<'_>) -> Result<Option<VariantId>, Stop> {
+    let Some(value) = parsed(text) else {
+        return Ok(None);
+    };
+    let Some(object) = value.as_object() else {
+        return Ok(None);
+    };
     if object.len() != 2 {
-        return None;
+        return Ok(None);
     }
-    let owner = node_of(member(object, "owner")?)?;
-    VariantId::new(owner, member(object, "case")?.as_str()?).ok()
+    let Some(owner) = member(object, "owner")
+        .map(|owner| node_of(owner, w))
+        .transpose()?
+        .flatten()
+    else {
+        return Ok(None);
+    };
+    let Some(case) = member(object, "case").and_then(Value::as_str) else {
+        return Ok(None);
+    };
+    settle(VariantId::construct(
+        owner,
+        case.into(),
+        w.bounds,
+        w.storage,
+    ))
+}
+
+/// Run `check` under the fixed, finite limits of a read-time shape check.
+///
+/// A serde `Deserialize` impl has no caller context to take bounds from. The
+/// shape check it makes only parses identity spellings, so it runs under these
+/// limits and a private storage owner, never unbounded.
+pub(crate) fn with_shape_limits<T>(check: impl FnOnce(&WireLimits<'_>) -> T) -> T {
+    use filament_exact::{Cancel, StorageClass, ValueLimits};
+    let bounds = Bounds::new(
+        ValueLimits {
+            integer_bits: 1 << 16,
+            decimal_digits: 1 << 16,
+            scale_expansion: 1 << 16,
+            text_input_bytes: 1 << 20,
+            text_scalars: 1 << 20,
+            normalized_scalars: 1 << 20,
+            unit_edges: 1 << 10,
+            value_occurrences: 1 << 20,
+        },
+        Cancel::new(),
+    );
+    let storage = StorageBudget::new(StorageClass::Workspace, 1 << 24);
+    check(&WireLimits::new(&bounds, &storage))
 }

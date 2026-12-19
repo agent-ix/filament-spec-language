@@ -84,11 +84,11 @@ pub fn node_key_to_json(
         total = total.saturating_add(value.len());
         lease.resize(filament_exact::length_amount(total))?;
         let mut owned = String::new();
-        owned
-            .try_reserve_exact(value.len())
-            .map_err(|_| Stop::Physical(PhysicalStop::Allocation {
+        owned.try_reserve_exact(value.len()).map_err(|_| {
+            Stop::Physical(PhysicalStop::Allocation {
                 requested_bytes: value.len(),
-            }))?;
+            })
+        })?;
         owned.push_str(value);
         Ok(owned)
     };

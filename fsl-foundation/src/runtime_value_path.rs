@@ -3,7 +3,9 @@
 
 use core::cmp::Ordering;
 use filament_exact::{compare_keys, Bounds, Stop, StorageBudget};
-use filament_semantic_value::catalog::projection::{incomplete_fields, ProjectedFields, ProjectionError};
+use filament_semantic_value::catalog::projection::{
+    incomplete_fields, ProjectedFields, ProjectionError,
+};
 use filament_semantic_value::incomplete::IncompleteCoded;
 use filament_semantic_value::value_path::{RuntimeValuePath, ValuePathStep};
 use ix_trace_rs::implements;
@@ -209,7 +211,7 @@ pub fn runtime_value_path_equal(
             (ValuePathStep::Reference(left), ValuePathStep::Reference(right)) => left == right,
             (ValuePathStep::MapKey(left), ValuePathStep::MapKey(right)) => {
                 compare_keys(left, right, bounds, storage)
-                .map_err(RuntimeValuePathCompareFailure::Stopped)?
+                    .map_err(RuntimeValuePathCompareFailure::Stopped)?
                     == Some(Ordering::Equal)
             }
             _ => false,
@@ -352,8 +354,8 @@ pub fn runtime_value_path_cmp(
             (ValuePathStep::Reference(left), ValuePathStep::Reference(right)) => left.cmp(right),
             (ValuePathStep::MapKey(left), ValuePathStep::MapKey(right)) => {
                 compare_keys(left, right, bounds, storage)
-                .map_err(RuntimeValuePathCompareFailure::Stopped)?
-                .ok_or(RuntimeValuePathCompareFailure::IncomparableMapKey)?
+                    .map_err(RuntimeValuePathCompareFailure::Stopped)?
+                    .ok_or(RuntimeValuePathCompareFailure::IncomparableMapKey)?
             }
             _ => return Err(RuntimeValuePathCompareFailure::InvalidStepRank),
         };
@@ -411,17 +413,17 @@ fn path_structural_work(path: &RuntimeValuePath) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::{
-        runtime_value_path_cmp, semantic_incomplete_equal,
-        RuntimeValuePathCompareFailure, SemanticIncompleteCompareFailure,
+        runtime_value_path_cmp, semantic_incomplete_equal, RuntimeValuePathCompareFailure,
+        SemanticIncompleteCompareFailure,
     };
     use crate::budget::{OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits};
     use crate::semantic_incomplete::{IncompleteFields, SemanticIncomplete};
     use alloc::boxed::Box;
     use alloc::vec;
+    use filament_exact::{Bounds, Cancel, StorageBudget, StorageClass, ValueLimits};
     use filament_semantic_value::catalog::projection::{
         incomplete_fields, FieldFormatter, ProjectionError, ProjectionFailure,
     };
-    use filament_exact::{Bounds, Cancel, StorageBudget, StorageClass, ValueLimits};
     use filament_semantic_value::catalog::CatalogCode;
     use filament_semantic_value::incomplete::IncompleteCoded;
     use filament_semantic_value::value_path::{
@@ -521,10 +523,7 @@ mod tests {
         assert!(matches!(
             semantic_incomplete_equal(&left, &right, &bounds, &storage, &mut denied),
             Err(SemanticIncompleteCompareFailure::Projection(
-                ProjectionError::Caller(OutputAdmissionFailure::OutputBytes {
-                    limit: 0,
-                    ..
-                })
+                ProjectionError::Caller(OutputAdmissionFailure::OutputBytes { limit: 0, .. })
             ))
         ));
         assert_eq!(denied.output_bytes(), 0);
@@ -540,10 +539,15 @@ mod tests {
         });
         let (bounds, storage) = context();
         let mut retain = |bytes| owner.admit_output_materialization(bytes);
-        let fields = incomplete_fields(&Cause("a long projected value"), &bounds, &storage, &mut retain)
-            .expect("hook admission succeeds")
-            .expect("projection completes")
-            .expect("fields are available");
+        let fields = incomplete_fields(
+            &Cause("a long projected value"),
+            &bounds,
+            &storage,
+            &mut retain,
+        )
+        .expect("hook admission succeeds")
+        .expect("projection completes")
+        .expect("fields are available");
         drop(retain);
         let projected = || SemanticIncomplete {
             code: "incomplete_population".into(),

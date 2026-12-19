@@ -167,7 +167,8 @@ mod tests {
             },
             filament_exact::Cancel::new(),
         );
-        let storage = filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 4096);
+        let storage =
+            filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 4096);
         cause
             .project_fields(&bounds, &storage, &mut |_| {
                 requests += 1;

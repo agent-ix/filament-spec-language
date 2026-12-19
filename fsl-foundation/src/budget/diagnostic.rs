@@ -16,13 +16,14 @@ use alloc::sync::Arc;
 #[cfg(target_has_atomic = "64")]
 use alloc::vec;
 use alloc::vec::Vec;
-use filament_exact::{Cancel, CancelCause};
 #[cfg(target_has_atomic = "64")]
 use filament_exact::{Bounds, StorageBudget, StorageClass, ValueLimits};
+use filament_exact::{Cancel, CancelCause};
 use ix_trace_rs::implements;
 
 mod grant;
 mod stop;
+mod stopped_wire;
 mod usage;
 mod wire;
 mod wire_context;
@@ -31,8 +32,8 @@ mod wire_stream;
 pub use grant::{DiagnosticGrant, RequestDiagnostics};
 pub use stop::{DiagnosticContextUnavailable, DiagnosticStop};
 pub use wire::{
-    DiagnosticCause, DiagnosticMeasurement, DiagnosticProjectionError, DiagnosticWireError,
-    identity_code, identity_details, transition_code, transition_details,
+    identity_code, identity_details, transition_code, transition_details, DiagnosticCause,
+    DiagnosticMeasurement, DiagnosticProjectionError, DiagnosticWireError,
 };
 pub use wire_context::{DiagnosticItemContext, DiagnosticReadContext};
 

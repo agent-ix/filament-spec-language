@@ -14,22 +14,24 @@ use ix_trace_rs::implements;
 
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
-use alloc::format;
 use alloc::string::String;
-use filament_exact::{CancelCause, Incomplete, Integer, LimitKind, Undefined};
+use filament_exact::{CancelCause, Integer, Undefined};
 use filament_semantic_value::admission::AdmissionRecord;
 use filament_semantic_value::catalog::projection::ProjectedFields;
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
-use filament_semantic_value::declaration::{StorageRequest, StorageUnit};
 use serde::ser::{SerializeMap, SerializeStruct};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use super::super::BudgetStop;
+use super::stopped_wire::{StoppedRef, StoppedWire};
 use super::wire_kernel::{KernelConstruction, KernelInvariant};
 use super::{DiagnosticContextUnavailable, DiagnosticGrant, DiagnosticStop};
 use crate::diagnostic::{catalog_category, kernel_refusal_record, AdmissionPath};
 use crate::scalar_wire::U64String;
 use crate::Setting;
+
+/// The setting the diagnostic workspace bound reaches (FR-226).
+const STORAGE_SETTING: &str = "analysis.retained_bytes";
 
 /// Why an original native diagnostic cannot be represented by the shared contract.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
@@ -145,14 +147,7 @@ enum Cause<Where> {
         setting: String,
         attempted: NonnegativeDecimal,
     },
-    Accounting {
-        limit: AccountingLimit,
-        value: U64String,
-        setting: String,
-        consumed: U64String,
-        next_charge: NonnegativeDecimal,
-        charge_point: AccountingChargePoint,
-    },
+    Stopped(Box<StoppedWire<Where>>),
     Cancelled {
         source: CancellationSource,
     },
@@ -326,58 +321,6 @@ enum NativeOutcome {
 enum ContextReason {
     DependencyUnvisited,
     RequiredProducerContextUnavailable,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct AccountingLimit(LimitKind);
-
-impl AccountingLimit {
-    fn setting(self) -> String {
-        match self.0 {
-            LimitKind::LiveOccurrences => "evaluation.live_occurrences".into(),
-            scalar => format!("accounting.{}", scalar.as_str()),
-        }
-    }
-}
-
-impl Serialize for AccountingLimit {
-    #[implements("FSpec-FR-331-AC-80")]
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(self.0.as_str())
-    }
-}
-
-impl<'de> Deserialize<'de> for AccountingLimit {
-    #[implements("FSpec-FR-331-AC-80")]
-    fn deserialize<D: Deserializer<'de>>(decoder: D) -> Result<Self, D::Error> {
-        let text = String::deserialize(decoder)?;
-        let kind = if text == "live_occurrences" {
-            Some(LimitKind::LiveOccurrences)
-        } else {
-            LimitKind::from_code(&text)
-        };
-        kind.map(Self)
-            .ok_or_else(|| serde::de::Error::custom("unknown native accounting counter"))
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct AccountingChargePoint(filament_exact::ChargePoint);
-
-impl Serialize for AccountingChargePoint {
-    #[implements("FSpec-FR-331-AC-80")]
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(self.0.as_str())
-    }
-}
-
-impl<'de> Deserialize<'de> for AccountingChargePoint {
-    #[implements("FSpec-FR-331-AC-80")]
-    fn deserialize<D: Deserializer<'de>>(decoder: D) -> Result<Self, D::Error> {
-        filament_exact::ChargePoint::from_code(&String::deserialize(decoder)?)
-            .map(Self)
-            .ok_or_else(|| serde::de::Error::custom("unknown native accounting charge point"))
-    }
 }
 
 /// Canonical nonnegative decimal text, including exact integers beyond u64.
@@ -696,11 +639,13 @@ impl<Where> DiagnosticCause<Where> {
                     Cause::LimitReached {
                         setting, attempted, ..
                     } => text_bytes(setting).saturating_add(text_bytes(&attempted.0)),
-                    Cause::Accounting {
-                        setting,
-                        next_charge,
-                        ..
-                    } => text_bytes(setting).saturating_add(text_bytes(&next_charge.0)),
+                    Cause::Stopped(stop) => {
+                        let mut bytes = stop.retained_text_bytes();
+                        for at in stop.points() {
+                            bytes = bytes.saturating_add(measurement.point(at)?);
+                        }
+                        bytes
+                    }
                     Cause::SemanticIncomplete(record) => {
                         let fields = record.fields.as_ref().map_or(0, |fields| {
                             fields
@@ -771,13 +716,7 @@ impl<Where> DiagnosticCause<Where> {
                     | DiagnosticStop::Stopped(code) => *code,
                     DiagnosticStop::AdmissionRefused(record)
                     | DiagnosticStop::AdmissionIncomplete(record) => record.catalog,
-                    DiagnosticStop::Allocation { .. } | DiagnosticStop::StorageAllocation(_) => {
-                        crate::diagnostic::ALLOCATION_FAILED
-                    }
-                    DiagnosticStop::StorageCapacity(_) => {
-                        crate::diagnostic::RESERVATION_SIZE_OVERFLOW
-                    }
-                    DiagnosticStop::IdentityCopy(original) => identity_copy_code(original),
+                    DiagnosticStop::Allocation { .. } => crate::diagnostic::ALLOCATION_FAILED,
                     DiagnosticStop::SizeOverflow => crate::diagnostic::RESERVATION_SIZE_OVERFLOW,
                     DiagnosticStop::NativeLimit(record) => native_limit_code(record),
                     DiagnosticStop::Fault(record) => record.catalog_code(),
@@ -819,11 +758,7 @@ impl<Where> DiagnosticCause<Where> {
                     .is_some_and(|fields| fields.iter().any(|(key, _)| key == name)),
                 DiagnosticStop::AdmissionRefused(record)
                 | DiagnosticStop::AdmissionIncomplete(record) => record.fields.contains_key(name),
-                DiagnosticStop::Allocation { .. } | DiagnosticStop::StorageAllocation(_) => {
-                    name == "requested"
-                }
-                DiagnosticStop::StorageCapacity(_) => name == "upstream",
-                DiagnosticStop::IdentityCopy(original) => name == identity_copy_request(original).0,
+                DiagnosticStop::Allocation { .. } => name == "requested",
                 DiagnosticStop::NativeLimit(_) => {
                     matches!(name, "kind" | "bound" | "actual" | "setting")
                 }
@@ -850,9 +785,6 @@ impl<Where> DiagnosticCause<Where> {
                 | DiagnosticStop::ContextUnavailable(_)
                 | DiagnosticStop::Stopped(_)
                 | DiagnosticStop::Allocation { .. }
-                | DiagnosticStop::StorageAllocation(_)
-                | DiagnosticStop::StorageCapacity(_)
-                | DiagnosticStop::IdentityCopy(_)
                 | DiagnosticStop::SizeOverflow => true,
                 DiagnosticStop::Transition(_) | DiagnosticStop::TransitionIdentity(_) => true,
                 DiagnosticStop::Fault(fault) => fault.named().is_empty(),
@@ -882,7 +814,7 @@ impl<Where> DiagnosticCause<Where> {
                 record.value_path.validate_semantic_incomplete().is_ok()
             }
             Cause::LimitReached { limit, setting, .. } => setting == limit.setting(),
-            Cause::Accounting { limit, setting, .. } => setting == &limit.setting(),
+            Cause::Stopped(stop) => stop.is_valid(),
             Cause::Cancelled { .. }
             | Cause::NonBoolean { .. }
             | Cause::ContextUnavailable { .. } => true,
@@ -936,25 +868,6 @@ fn native_limit_code(record: &crate::diagnostic::LimitExceeded) -> CatalogCode {
     CatalogCode::new("stage_limit_exceeded", record.kind().catalog_cause())
 }
 
-#[implements("FR-226-AC-13", "FSpec-FR-331-AC-80")]
-fn scalar_cap(grant: &DiagnosticGrant, record: &Incomplete) -> u64 {
-    let limits = &grant.scalar_limits;
-    match record.limit_kind {
-        LimitKind::IntegerBits => limits.integer_bits,
-        LimitKind::DecimalDigits => limits.decimal_digits,
-        LimitKind::ScaleExpansion => limits.scale_expansion,
-        LimitKind::TextInputBytes => limits.text_input_bytes,
-        LimitKind::TextScalars => limits.text_scalars,
-        LimitKind::NormalizedScalars => limits.normalized_scalars,
-        LimitKind::UnitEdges => limits.unit_edges,
-        LimitKind::ValueOccurrences => limits.value_occurrences,
-        LimitKind::WorkUnits => limits.work_units,
-        LimitKind::ResultUnits => limits.result_units,
-        LimitKind::ProjectionBytes => limits.projection_bytes,
-        LimitKind::LiveOccurrences => record.limit,
-    }
-}
-
 #[implements("FSpec-FR-331-AC-80")]
 fn undefined_detail_valid(reason: &str, fields: &BTreeMap<String, String>) -> bool {
     undefined_fields_valid(reason, fields.keys().map(String::as_str))
@@ -995,8 +908,11 @@ fn validate_budget(stop: &BudgetStop) -> Result<(), DiagnosticWireError> {
             Err(DiagnosticWireError::LimitSetting)
         }
         BudgetStop::NotHeld(_) => Err(DiagnosticWireError::LimitSetting),
-        BudgetStop::Accounting(record) if record.next_charge.is_negative() => {
-            Err(DiagnosticWireError::NonnegativeDecimal)
+        BudgetStop::Kernel(stop)
+            if crate::stop_record::StopRecord::from_kernel(stop.clone(), STORAGE_SETTING)
+                .is_err() =>
+        {
+            Err(DiagnosticWireError::LimitSetting)
         }
         _ => Ok(()),
     }
@@ -1029,12 +945,8 @@ fn validate_native(stop: &DiagnosticStop, has_point: bool) -> Result<(), Diagnos
             transition::generic_pair_valid(record.catalog, Some(&record.fields), false)
         }
         DiagnosticStop::Budget(_)
-        | DiagnosticStop::KernelAccounting { .. }
         | DiagnosticStop::KernelRefused(_)
         | DiagnosticStop::Allocation { .. }
-        | DiagnosticStop::StorageAllocation(_)
-        | DiagnosticStop::StorageCapacity(_)
-        | DiagnosticStop::IdentityCopy(_)
         | DiagnosticStop::SizeOverflow
         | DiagnosticStop::NativeLimit(_)
         | DiagnosticStop::Transition(_)
@@ -1085,9 +997,6 @@ fn validate_native(stop: &DiagnosticStop, has_point: bool) -> Result<(), Diagnos
             return Err(DiagnosticWireError::LimitSetting)
         }
         DiagnosticStop::Budget(stop) => validate_budget(stop)?,
-        DiagnosticStop::KernelAccounting { record, .. } if record.next_charge.is_negative() => {
-            return Err(DiagnosticWireError::NonnegativeDecimal)
-        }
         DiagnosticStop::KernelRefused(record) if record.code().is_none() => {
             return Err(DiagnosticWireError::RefusalRecordUnavailable)
         }
@@ -1153,16 +1062,21 @@ impl<Where: Serialize> Serialize for NativeCauseRef<'_, Where> {
                 fields.serialize_field("attempted", &DisplayCount(&record.actual()))?;
                 fields.end()
             }
-            DiagnosticStop::Budget(BudgetStop::Accounting(record)) => {
-                serialize_accounting(serializer, record, scalar_cap(self.grant, record))
+            DiagnosticStop::Budget(BudgetStop::Kernel(stop)) => {
+                let record =
+                    crate::stop_record::StopRecord::from_kernel(stop.clone(), STORAGE_SETTING)
+                        .map_err(|_| {
+                            serde::ser::Error::custom(DiagnosticWireError::LimitSetting)
+                        })?;
+                StoppedRef {
+                    record: &record,
+                    at: self.at,
+                }
+                .serialize(serializer)
             }
             DiagnosticStop::Budget(BudgetStop::NotHeld(_)) => {
                 Err(serde::ser::Error::custom(DiagnosticWireError::LimitSetting))
             }
-            DiagnosticStop::KernelAccounting {
-                record,
-                configured_limit,
-            } => serialize_accounting(serializer, record, *configured_limit),
             DiagnosticStop::Budget(BudgetStop::Cancelled(source)) => {
                 let mut fields = serializer.serialize_struct("DiagnosticCancelled", 2)?;
                 fields.serialize_field("type", "cancelled")?;
@@ -1183,11 +1097,23 @@ impl<Where: Serialize> Serialize for NativeCauseRef<'_, Where> {
                 },
             ),
             DiagnosticStop::KernelRefused(refusal) => {
-                // This existing owning conversion runs only inside the caller's
-                // admitted output renderer. Native retention never calls it.
-                let record = kernel_refusal_record(refusal, None).ok_or_else(|| {
-                    serde::ser::Error::custom(DiagnosticWireError::RefusalRecordUnavailable)
-                })?;
+                // This owning conversion runs only inside the caller's admitted
+                // output renderer, under the grant's own value limits and retained
+                // bytes. Native retention never calls it.
+                let bounds = filament_exact::Bounds::new(
+                    self.grant.scalar_limits,
+                    filament_exact::Cancel::new(),
+                );
+                let storage = filament_exact::StorageBudget::new(
+                    filament_exact::StorageClass::Workspace,
+                    self.grant.retained_bytes,
+                );
+                let spelling = crate::diagnostic::Spelling::new(&bounds, &storage);
+                let record = kernel_refusal_record(refusal, None, &spelling)
+                    .map_err(|_| serde::ser::Error::custom(DiagnosticWireError::LimitSetting))?
+                    .ok_or_else(|| {
+                        serde::ser::Error::custom(DiagnosticWireError::RefusalRecordUnavailable)
+                    })?;
                 serialize_refused(
                     serializer,
                     CatalogRef {
@@ -1237,33 +1163,6 @@ impl<Where: Serialize> Serialize for NativeCauseRef<'_, Where> {
                 CatalogRef {
                     code: record.catalog,
                     detail: DetailRef::Admission(record),
-                },
-                self.at,
-            ),
-            DiagnosticStop::IdentityCopy(original) => serialize_native_stopped(
-                serializer,
-                "stopped",
-                CatalogRef {
-                    code: identity_copy_code(original),
-                    detail: DetailRef::IdentityCopy(original),
-                },
-                self.at,
-            ),
-            DiagnosticStop::StorageAllocation(request) => serialize_native_stopped(
-                serializer,
-                "stopped",
-                CatalogRef {
-                    code: crate::diagnostic::ALLOCATION_FAILED,
-                    detail: DetailRef::Storage("requested", request),
-                },
-                self.at,
-            ),
-            DiagnosticStop::StorageCapacity(request) => serialize_native_stopped(
-                serializer,
-                "stopped",
-                CatalogRef {
-                    code: crate::diagnostic::RESERVATION_SIZE_OVERFLOW,
-                    detail: DetailRef::Storage("upstream", request),
                 },
                 self.at,
             ),
@@ -1422,39 +1321,6 @@ impl<T: core::fmt::Display> Serialize for DisplayCount<'_, T> {
 }
 
 #[implements("FSpec-FR-331-AC-80")]
-fn serialize_accounting<S: Serializer>(
-    serializer: S,
-    record: &Incomplete,
-    cap: u64,
-) -> Result<S::Ok, S::Error> {
-    let mut fields = serializer.serialize_struct("DiagnosticAccounting", 7)?;
-    fields.serialize_field("type", "accounting")?;
-    fields.serialize_field("limit", record.limit_kind.as_str())?;
-    fields.serialize_field("value", &U64String(cap))?;
-    fields.serialize_field("setting", &AccountingSetting(record.limit_kind))?;
-    fields.serialize_field("consumed", &U64String(record.consumed))?;
-    fields.serialize_field("next_charge", &DisplayCount(&record.next_charge))?;
-    fields.serialize_field("charge_point", record.charge_point.as_str())?;
-    fields.end()
-}
-
-struct AccountingSetting(LimitKind);
-impl core::fmt::Display for AccountingSetting {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        match self.0 {
-            LimitKind::LiveOccurrences => f.write_str("evaluation.live_occurrences"),
-            kind => write!(f, "accounting.{}", kind.as_str()),
-        }
-    }
-}
-impl Serialize for AccountingSetting {
-    #[implements("FSpec-FR-331-AC-80")]
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_str(self)
-    }
-}
-
-#[implements("FSpec-FR-331-AC-80")]
 fn serialize_refused<S: Serializer>(
     serializer: S,
     diagnostic: CatalogRef<'_>,
@@ -1498,8 +1364,6 @@ impl Serialize for CatalogRef<'_> {
             DetailRef::Admission(_)
             | DetailRef::Fault(_)
             | DetailRef::Allocation(_)
-            | DetailRef::Storage(_, _)
-            | DetailRef::IdentityCopy(_)
             | DetailRef::NativeLimit(_) => true,
         };
         let mut fields =
@@ -1513,64 +1377,10 @@ impl Serialize for CatalogRef<'_> {
     }
 }
 
-#[implements("FSpec-FR-331-AC-80")]
-fn identity_copy_code(
-    original: &filament_exact::IdentityCopyError<core::convert::Infallible>,
-) -> CatalogCode {
-    match original {
-        filament_exact::IdentityCopyError::Policy(never) => match *never {},
-        filament_exact::IdentityCopyError::Allocation { .. } => {
-            crate::diagnostic::ALLOCATION_FAILED
-        }
-        filament_exact::IdentityCopyError::Capacity { .. } => {
-            crate::diagnostic::RESERVATION_SIZE_OVERFLOW
-        }
-    }
-}
-
-/// Exact's original copy contract names bytes (including its declared MAX
-/// overflow sentinel). Retain that native amount and capacity classification.
-#[implements("FSpec-FR-331-AC-80")]
-fn identity_copy_request(
-    original: &filament_exact::IdentityCopyError<core::convert::Infallible>,
-) -> (&'static str, StorageRequest) {
-    match original {
-        filament_exact::IdentityCopyError::Policy(never) => match *never {},
-        filament_exact::IdentityCopyError::Allocation { requested } => (
-            "requested",
-            StorageRequest::new(*requested, StorageUnit::Bytes),
-        ),
-        filament_exact::IdentityCopyError::Capacity { requested } => (
-            "upstream",
-            StorageRequest::new(*requested, StorageUnit::Bytes),
-        ),
-    }
-}
-
-struct StorageRequestRef<'a>(&'a StorageRequest);
-impl core::fmt::Display for StorageRequestRef<'_> {
-    #[implements("FSpec-FR-331-AC-80")]
-    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        let unit = match self.0.unit() {
-            StorageUnit::Bytes => "bytes",
-            StorageUnit::AdditionalElements => "additional-elements",
-        };
-        write!(formatter, "{unit}:{}", self.0.amount())
-    }
-}
-impl Serialize for StorageRequestRef<'_> {
-    #[implements("FSpec-FR-331-AC-80")]
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_str(self)
-    }
-}
-
 enum DetailRef<'a> {
     Transition(transition::Detail),
     NativeLimit(&'a crate::diagnostic::LimitExceeded),
     Allocation(&'a usize),
-    Storage(&'static str, &'a StorageRequest),
-    IdentityCopy(&'a filament_exact::IdentityCopyError<core::convert::Infallible>),
     Fields(Option<&'a BTreeMap<&'static str, String>>),
     ProjectedFields(Option<&'a ProjectedFields>),
     Admission(&'a AdmissionRecord),
@@ -1595,13 +1405,6 @@ impl Serialize for DetailRef<'_> {
             }
             Self::Allocation(requested) => {
                 fields.serialize_entry("requested", &DisplayCount(*requested))?;
-            }
-            Self::Storage(name, request) => {
-                fields.serialize_entry(name, &StorageRequestRef(request))?;
-            }
-            Self::IdentityCopy(original) => {
-                let (name, request) = identity_copy_request(original);
-                fields.serialize_entry(name, &StorageRequestRef(&request))?;
             }
             Self::Fields(Some(values)) => {
                 for (name, value) in *values {
@@ -1716,22 +1519,16 @@ fn native_payload_bytes<E>(
         DiagnosticStop::Budget(BudgetStop::Limit(_))
         | DiagnosticStop::Budget(BudgetStop::Cancelled(_))
         | DiagnosticStop::Budget(BudgetStop::NotHeld(_))
+        | DiagnosticStop::Budget(BudgetStop::Kernel(_))
         | DiagnosticStop::Stopped(_)
         | DiagnosticStop::NonBoolean
         | DiagnosticStop::KernelUndefined(_)
         | DiagnosticStop::ContextUnavailable(_)
         | DiagnosticStop::Allocation { .. }
-        | DiagnosticStop::StorageAllocation(_)
-        | DiagnosticStop::StorageCapacity(_)
-        | DiagnosticStop::IdentityCopy(_)
         | DiagnosticStop::Transition(_)
         | DiagnosticStop::TransitionIdentity(_)
         | DiagnosticStop::SizeOverflow
         | DiagnosticStop::NativeLimit(_) => 0,
-        DiagnosticStop::Budget(BudgetStop::Accounting(record)) => {
-            integer_bytes(&record.next_charge)
-        }
-        DiagnosticStop::KernelAccounting { record, .. } => integer_bytes(&record.next_charge),
         DiagnosticStop::Refused(record) => text_fields_bytes(
             record
                 .fields()

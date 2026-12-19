@@ -62,6 +62,8 @@ pub mod stop_record;
 #[cfg(target_has_atomic = "64")]
 pub mod tally;
 pub mod task_transition;
+#[cfg(test)]
+pub(crate) mod test_context;
 pub mod walk;
 pub mod wire_format;
 
@@ -74,7 +76,7 @@ pub use backend::{BackendId, EmptyBackendIdentity};
 pub use diagnostic::{Code, Diagnostic, Phase, SyntaxLimit};
 pub use ident::{PopulationName, PopulationRef};
 pub use nonempty::{EmptyCollection, NonEmptyVec, PairedItem};
-pub use qualified_name::{InvalidQualifiedName, QualifiedName};
+pub use qualified_name::{InvalidQualifiedName, QualifiedName, QualifiedNameError};
 pub use significant_content::SignificantContent;
 /// FR-286: catalog pairs produced by this crate's typed diagnostic causes.
 pub const CATALOG_PAIRS: &[diagnostic::CatalogCode] = &[

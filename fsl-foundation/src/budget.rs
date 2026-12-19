@@ -25,15 +25,14 @@ use ix_trace_rs::implements;
 
 mod diagnostic;
 mod output;
-pub use diagnostic::{
-    identity_code, identity_details, transition_code, transition_details,
-    DiagnosticCause, DiagnosticContextUnavailable, DiagnosticGrant, DiagnosticItemContext,
-    DiagnosticMeasurement, DiagnosticProjectionError,
-    DiagnosticReadContext, DiagnosticStop, DiagnosticUsage, DiagnosticWarningStream,
-    DiagnosticWireError, RequestDiagnostics, VerdictCancellation,
-};
 #[cfg(target_has_atomic = "64")]
 pub use diagnostic::DiagnosticBudget;
+pub use diagnostic::{
+    identity_code, identity_details, transition_code, transition_details, DiagnosticCause,
+    DiagnosticContextUnavailable, DiagnosticGrant, DiagnosticItemContext, DiagnosticMeasurement,
+    DiagnosticProjectionError, DiagnosticReadContext, DiagnosticStop, DiagnosticUsage,
+    DiagnosticWarningStream, DiagnosticWireError, RequestDiagnostics, VerdictCancellation,
+};
 pub use output::{OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits};
 
 /// Why a `Budget` refused a charge.
@@ -181,10 +180,7 @@ impl Budget {
     /// charge.
     #[must_use]
     #[implements("FR-255-AC-66")]
-    pub fn from_settings(
-        limits: &dyn SettingLimits,
-        cancel: &Cancel,
-    ) -> Self {
+    pub fn from_settings(limits: &dyn SettingLimits, cancel: &Cancel) -> Self {
         let mut bounds = [0; ROWS];
         for &setting in Setting::ALL {
             if let Some(row) = row(setting) {

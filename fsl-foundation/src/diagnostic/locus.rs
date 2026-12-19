@@ -79,13 +79,13 @@ impl fmt::Display for Locus {
 }
 
 /// An occurrence in words: its role and ordinal, then its node by the node
-/// id's `Display` (package, path and ordinal). The key alone does not tell a
+/// key's bounded debug summary (ordinal and direct segment count). The key alone does not tell a
 /// declared node from a derived one (both have all-text paths, FSpec FR-322),
 /// so the node is never presented as a declared name.
 fn write_occurrence(f: &mut fmt::Formatter<'_>, location: &Location) -> fmt::Result {
     write!(
         f,
-        "the {} occurrence {} of node `{}`",
+        "the {} occurrence {} of node `{:?}`",
         location.occurrence().role(),
         location.occurrence().ordinal(),
         location.node()

@@ -3,8 +3,10 @@
 
 use alloc::string::{String, ToString};
 use filament_canonical::{Error, Sink, Writer};
-use filament_exact::{Bounds, Integer, Needed, Rational, SemanticStop, Stop, StorageBudget, UnitId};
-use filament_exact::{LimitKind, length_amount};
+use filament_exact::{length_amount, LimitKind};
+use filament_exact::{
+    Bounds, Integer, Needed, Rational, SemanticStop, Stop, StorageBudget, UnitId,
+};
 use ix_trace_rs::implements;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
@@ -299,8 +301,12 @@ mod rational_spelling_tests {
     #[trace("FR-895-AC-58")]
     fn rational_stops_on_the_value_limit_before_numeric_allocation() {
         let (bounds, storage) = context(8);
-        let stop = rational("340282366920938463463374607431768211456/3", &bounds, &storage)
-            .expect_err("the numerator exceeds eight bits");
+        let stop = rational(
+            "340282366920938463463374607431768211456/3",
+            &bounds,
+            &storage,
+        )
+        .expect_err("the numerator exceeds eight bits");
         assert!(matches!(
             stop,
             Stop::ValueLimit {

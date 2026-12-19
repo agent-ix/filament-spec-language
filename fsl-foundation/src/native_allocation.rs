@@ -13,10 +13,7 @@ use std::alloc::Layout;
 /// # Errors
 /// Returns the unrepresentable capacity or the failed physical request.
 #[implements("FR-286-AC-43")]
-pub fn try_grow_vec<T>(
-    output: &mut Vec<T>,
-    additional: usize,
-) -> Result<(), PhysicalStop> {
+pub fn try_grow_vec<T>(output: &mut Vec<T>, additional: usize) -> Result<(), PhysicalStop> {
     let needed = output
         .len()
         .checked_add(additional)
