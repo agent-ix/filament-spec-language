@@ -1361,8 +1361,11 @@ impl<'p> BarePackage<'p> {
                         };
                         let key = match admission.provision() {
                             Some(caller) => caller.key(graph, sibling.root)?,
-                            None => match graph.key(sibling.root) {
+                            None => match graph.key(sibling.root, bounds, storage) {
                                 Ok(key) => key,
+                                Err(fsl_package_base::wire_id::WireIdError::Stopped(stop)) => {
+                                    return Err(admission.stopped("bare-slot-sibling-key")(stop));
+                                }
                                 Err(_) => continue,
                             },
                         };
@@ -1392,7 +1395,7 @@ impl<'p> BarePackage<'p> {
                                 Some(caller) => caller.key(graph, application)?,
                                 None => walker
                                     .key(application)
-                                    .map_err(SlotSelectionFailure::Fault)?,
+                                    .map_err(crate::bare_term::walk_failure)?,
                             };
                             if let Some(caller) = admission.provision() {
                                 caller.work(package.name().len())?;
@@ -1967,7 +1970,7 @@ impl<'p> BarePackage<'p> {
             }
         }
         let projection = walker
-            .project_function(function, bounds, storage)
+            .project_function(function)
             .map_err(|failure| match failure {
                 WalkFailure::Unsupported(view) => BareSelectionFailure::Unsupported(Box::new(view)),
                 WalkFailure::FunctionParameterType { position, view } => {

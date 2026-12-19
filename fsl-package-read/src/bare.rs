@@ -509,7 +509,7 @@ impl<'p> BarePackage<'p> {
     /// package's own source-owned unit definitions, when it holds one: a
     /// declared unit of the `Time` dimension named `unit` with no offset.
     #[must_use]
-    pub fn time_unit_scale(&self, unit: &str) -> Option<filament_exact::Rational> {
+    pub fn time_unit_scale(&self, unit: &str) -> Option<&filament_exact::Rational> {
         self.units.time_unit_scale(unit)
     }
 

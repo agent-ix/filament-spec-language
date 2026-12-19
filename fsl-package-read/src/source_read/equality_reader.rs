@@ -68,7 +68,7 @@ pub(crate) fn admitted_equality_from(
     application: &filament_contract_model::CheckedNodeId,
     occurrence: &filament_contract_model::CheckedOccurrence,
     budget: &mut filament_contract_model::NativeJoinBudget,
-) -> Result<AdmittedEqualityDecision, filament_contract_model::AdmittedEqualityReadError> {
+) -> Result<filament_contract_model::LeasedEqualityDecision, filament_contract_model::AdmittedEqualityReadError> {
     package.admitted_equality(
         application,
         occurrence,

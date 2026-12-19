@@ -31,7 +31,7 @@ use ix_trace_rs::implements;
 
 use crate::bare::BarePackage;
 use crate::bare_slot::BareSelectionFailure;
-use crate::bare_units::UnitDefinitionRefusal;
+use crate::bare_units::{UnitDefinitionRefusal, UnitTableReadFailure};
 
 /// Why [`BareWorld::read_state_object_types`] stopped.
 #[derive(Debug)]
@@ -227,14 +227,18 @@ fn holds_reference(value_type: &ValueType) -> bool {
 
 /// The selected source-record row carries clock members outside the Exact
 /// type graph. Rebuild only the Clock reference data type those rows encode.
+/// `Ok(None)` when the row encodes no Clock reference type; the caller's
+/// stop is returned as is.
 #[implements("FR-106-AC-72")]
 #[ix_trace_rs::string_edge]
 fn source_clock_value_type(
     member_type: &str,
     layers: &[filament_contract_model::SelectedClockCollectionLayer],
-) -> Option<ValueType> {
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<Option<ValueType>, filament_exact::Stop> {
     if member_type != "ix://filament/native/Clock" {
-        return None;
+        return Ok(None);
     }
     let mut value_type = fsl_semantics::model::clock_reference::reference_type();
     for layer in layers.iter().rev() {
@@ -243,21 +247,34 @@ fn source_clock_value_type(
             "set" => filament_exact::CollectionKind::Set,
             "bag" => filament_exact::CollectionKind::Bag,
             "ordered_set" => filament_exact::CollectionKind::OrderedSet,
-            _ => return None,
+            _ => return Ok(None),
         };
-        let minimum = layer.minimum.parse::<u64>().ok()?;
+        let Ok(minimum) = layer.minimum.parse::<u64>() else {
+            return Ok(None);
+        };
         let bound = match layer.maximum.as_ref() {
             "unbounded" if minimum == 0 => None,
-            "unbounded" => return None,
-            maximum => Some(
-                filament_exact::CardinalityBound::new(minimum, maximum.parse::<u64>().ok()?)
-                    .ok()?,
-            ),
+            "unbounded" => return Ok(None),
+            maximum => {
+                let Some(bound) = maximum
+                    .parse::<u64>()
+                    .ok()
+                    .and_then(|maximum| {
+                        filament_exact::CardinalityBound::new(minimum, maximum).ok()
+                    })
+                else {
+                    return Ok(None);
+                };
+                Some(bound)
+            }
         };
-        value_type =
-            ValueType::collection(filament_exact::CollectionType::new(kind, value_type, bound));
+        value_type = ValueType::collection(
+            filament_exact::CollectionType::new(kind, value_type, bound),
+            bounds,
+            storage,
+        )?;
     }
-    Some(value_type)
+    Ok(Some(value_type))
 }
 
 fn fault(invariant: &'static str) -> BareSelectionFailure {
@@ -501,16 +518,17 @@ impl BarePackage<'_> {
             // The MODEL binding list is authored order; runtime record
             // slots use the original declaration-key order on both routes.
             ordered_fields.sort_by(|left, right| left.ir_identity().cmp(right.ir_identity()));
-            let fields = ordered_fields
-                .into_iter()
-                .map(|field| {
-                    FieldDeclaration::new(
-                        field.name(),
-                        field.value_type().clone(),
-                        field.presence(),
-                    )
-                })
-                .collect();
+            let mut fields = Vec::new();
+            for field in ordered_fields {
+                fields.push(FieldDeclaration::new(
+                    field.name(),
+                    field
+                        .value_type()
+                        .checked_copy(bounds, storage)
+                        .map_err(BareSelectionFailure::stopped("bare-world-record-field"))?,
+                    field.presence(),
+                ));
+            }
             composites.push((
                 &row.structural_node,
                 CompositeDeclaration::new(
@@ -534,24 +552,25 @@ impl BarePackage<'_> {
             let Some(record) = projection.source_record_view() else {
                 continue;
             };
-            let fields = record
-                .members
-                .iter()
-                .filter_map(|member| {
-                    let value_type = match (&member.value_type, &member.member_type) {
-                        (Some(value_type), None) => value_type.clone(),
-                        (None, Some(member_type)) => {
-                            source_clock_value_type(member_type, &member.collections)?
-                        }
-                        _ => return None,
-                    };
-                    Some(FieldDeclaration::new(
-                        member.original_member_identity.as_ref(),
-                        value_type,
-                        member.presence,
-                    ))
-                })
-                .collect();
+            let mut fields = Vec::new();
+            for member in &record.members {
+                let value_type = match (&member.value_type, &member.member_type) {
+                    (Some(value_type), None) => Some(value_type.checked_copy(bounds, storage)),
+                    (None, Some(member_type)) => {
+                        source_clock_value_type(member_type, &member.collections, bounds, storage)
+                            .transpose()
+                    }
+                    _ => None,
+                };
+                let Some(value_type) = value_type else {
+                    continue;
+                };
+                fields.push(FieldDeclaration::new(
+                    member.original_member_identity.as_ref(),
+                    value_type.map_err(BareSelectionFailure::stopped("bare-world-source-field"))?,
+                    member.presence,
+                ));
+            }
             composites.push((
                 &row.structural_node,
                 CompositeDeclaration::new(
@@ -599,11 +618,16 @@ impl BarePackage<'_> {
             ) {
                 continue;
             }
-            let positions = tuple
-                .positions
-                .iter()
-                .filter_map(|position| position.value_type.clone())
-                .collect();
+            let mut positions = Vec::new();
+            for position in &tuple.positions {
+                if let Some(value_type) = &position.value_type {
+                    positions.push(
+                        value_type
+                            .checked_copy(bounds, storage)
+                            .map_err(BareSelectionFailure::stopped("bare-world-source-tuple"))?,
+                    );
+                }
+            }
             composites.push((
                 &tuple.structural_node,
                 CompositeDeclaration::new(
@@ -614,16 +638,21 @@ impl BarePackage<'_> {
             ));
         }
         for union in identities.source_union_rows() {
-            let members = union
-                .members
-                .iter()
-                .map(|member| {
-                    UnionMemberDeclaration::from_verified(
-                        member.member.clone(),
-                        member.payload.clone(),
-                    )
-                })
-                .collect();
+            let mut members = Vec::new();
+            for member in &union.members {
+                let mut payload = Vec::new();
+                for value_type in member.payload.iter() {
+                    payload.push(
+                        value_type
+                            .checked_copy(bounds, storage)
+                            .map_err(BareSelectionFailure::stopped("bare-world-source-union"))?,
+                    );
+                }
+                members.push(UnionMemberDeclaration::from_verified(
+                    member.member.clone(),
+                    payload,
+                ));
+            }
             composites.push((
                 &union.structural_node,
                 CompositeDeclaration::new(
@@ -646,21 +675,24 @@ impl BarePackage<'_> {
             {
                 continue;
             }
-            let members = union
-                .cases
-                .iter()
-                .map(|case| {
-                    let positions = match &case.payload {
-                        SelectedModelUnionPayload::Data { original_type, .. } => {
-                            vec![original_type.clone()]
-                        }
-                        // A Clock payload is a clock place, never a data position.
-                        SelectedModelUnionPayload::None
-                        | SelectedModelUnionPayload::Clock { .. } => Vec::new(),
-                    };
-                    UnionMemberDeclaration::from_verified(case.member.clone(), positions)
-                })
-                .collect();
+            let mut members = Vec::new();
+            for case in &union.cases {
+                let positions = match &case.payload {
+                    SelectedModelUnionPayload::Data { original_type, .. } => {
+                        vec![original_type
+                            .checked_copy(bounds, storage)
+                            .map_err(BareSelectionFailure::stopped("bare-world-model-union"))?]
+                    }
+                    // A Clock payload is a clock place, never a data position.
+                    SelectedModelUnionPayload::None | SelectedModelUnionPayload::Clock { .. } => {
+                        Vec::new()
+                    }
+                };
+                members.push(UnionMemberDeclaration::from_verified(
+                    case.member.clone(),
+                    positions,
+                ));
+            }
             let name = union
                 .structural_node
                 .path
@@ -708,7 +740,7 @@ impl BarePackage<'_> {
             .map_err(BareSelectionFailure::stopped("bare-world-objects"))?;
         if source_objects {
             objects.extend(
-                self.source_object_declarations()
+                self.source_object_declarations(bounds, storage)
                     .map_err(|_| fault("source-object-rows-are-a-closed-environment"))?,
             );
         }
@@ -721,8 +753,13 @@ impl BarePackage<'_> {
                 continue;
             };
             let declaration =
-                step_identity_declaration(step_identity_field(kind), &node.node_id.package)
-                    .ok_or_else(|| fault("canonical-step-identity-declaration-is-available"))?;
+                step_identity_declaration(
+                    step_identity_field(kind),
+                    &node.node_id.package,
+                    bounds,
+                    storage,
+                )
+                .map_err(BareSelectionFailure::stopped("bare-world-step-identity"))?;
             composites.insert(declaration.key(), declaration);
         }
         let mut objects: BTreeMap<_, _> = objects
@@ -730,15 +767,18 @@ impl BarePackage<'_> {
             .map(|declaration| (declaration.key(), declaration))
             .collect();
         let units = if include_units {
-            crate::bare_units::world_units(self).map_err(|refusal| {
-                fault(match refusal {
+            crate::bare_units::world_units(self, bounds, storage).map_err(|failure| match failure {
+                UnitTableReadFailure::Stopped(stop) => {
+                    BareSelectionFailure::stopped("bare-world-units")(stop)
+                }
+                UnitTableReadFailure::Refused(refusal) => fault(match refusal {
                     UnitDefinitionRefusal::Disagreement => "authenticated-unit-definitions-agree",
                     UnitDefinitionRefusal::Read(_)
                     | UnitDefinitionRefusal::Graph
                     | UnitDefinitionRefusal::Unjoined => {
                         "admitted-unit-definitions-form-a-world-graph"
                     }
-                })
+                }),
             })?
         } else {
             filament_semantic_value::quantity::UnitTable::default()
@@ -752,9 +792,16 @@ impl BarePackage<'_> {
                 {
                     return Err(fault("authenticated-composite-declarations-agree"));
                 }
-                composites
-                    .entry(declaration.key())
-                    .or_insert_with(|| declaration.clone());
+                if !composites.contains_key(&declaration.key()) {
+                    composites.insert(
+                        declaration.key(),
+                        declaration
+                            .checked_copy(bounds, storage)
+                            .map_err(BareSelectionFailure::stopped(
+                                "bare-world-dependency-composite",
+                            ))?,
+                    );
+                }
             }
             for declaration in world.types.object_types() {
                 if objects
@@ -763,9 +810,16 @@ impl BarePackage<'_> {
                 {
                     return Err(fault("authenticated-object-declarations-agree"));
                 }
-                objects
-                    .entry(declaration.key())
-                    .or_insert_with(|| declaration.clone());
+                if !objects.contains_key(&declaration.key()) {
+                    objects.insert(
+                        declaration.key(),
+                        declaration
+                            .checked_copy(bounds, storage)
+                            .map_err(BareSelectionFailure::stopped(
+                                "bare-world-dependency-object",
+                            ))?,
+                    );
+                }
             }
         }
         let types = admit_world_types(
