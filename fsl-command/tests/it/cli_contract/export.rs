@@ -108,6 +108,98 @@ fn an_assembled_export_exits_0() {
     assert_eq!(document["result"]["kind"], "exported", "{document}");
 }
 
+#[test]
+#[trace("FR-276-AC-7", "FR-620-AC-6", "FR-810-AC-2")]
+fn export_publication_samples_the_deadline_and_preserves_a_committed_target() {
+    use filament_exact::{Cancel, CancelCause};
+    use fsl_command::command::{self, DeadlineCheckpoint, ExportSelection, RunRequest};
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    };
+    use std::time::Duration;
+
+    for explicit in [false, true] {
+        for file in [false, true] {
+            for expire in [false, true] {
+                let mut export = member();
+                if file {
+                    export["output"] = json!({"file":"counter.tla"});
+                }
+                let (case, path) = braking(COUNTER.as_bytes(), export);
+                let target = case.path("counter.tla");
+                let reached = Arc::new(AtomicBool::new(false));
+                let observed = reached.clone();
+                let published_target = target.clone();
+                let now = Arc::new(move |checkpoint| {
+                    if checkpoint == DeadlineCheckpoint::RunPublication {
+                        observed.store(true, Ordering::Relaxed);
+                    }
+                    // The clock may reach its deadline after a successful
+                    // file link. The publication decision was already made.
+                    Duration::from_millis(
+                        if (expire && observed.load(Ordering::Relaxed)) || published_target.exists()
+                        {
+                            100
+                        } else {
+                            0
+                        },
+                    )
+                });
+                let cancel = Cancel::new();
+                let mut request = RunRequest::new(&path, &crate::negotiation::Fr290);
+                request.cancel = Some(&cancel);
+                request.limits.deadline_ms = Some(100);
+                request.export = explicit.then_some(ExportSelection::Ordinary);
+                let result = command::run_with_test_clock(&request, now.clone());
+                assert!(
+                    reached.load(Ordering::Relaxed),
+                    "the assembled export reached final publication"
+                );
+                if expire {
+                    let error =
+                        result.expect_err("an expired export publishes no result or target");
+                    assert_eq!(cancel.cause(), Some(CancelCause::Deadline));
+                    assert_eq!(error.category().exit_code(), 22);
+                    let document: Value = serde_json::from_slice(
+                        &fsl_command::outcome_format::outcome_document_bytes(
+                            &error.outcome_document(),
+                        )
+                        .unwrap(),
+                    )
+                    .unwrap();
+                    assert_eq!(document["operation"], "export", "{document}");
+                    assert_eq!(
+                        document["diagnostics"][0]["cause"], "deadline",
+                        "{document}"
+                    );
+                    assert!(document["result"].is_null(), "{document}");
+                    assert!(!target.exists());
+                } else {
+                    let outcome =
+                        result.expect("an export completed within its publication window");
+                    assert_eq!(cancel.cause(), None);
+                    assert_eq!(outcome.exit_code, 0);
+                    assert_eq!(target.is_file(), file);
+                    if file {
+                        assert_eq!(now(DeadlineCheckpoint::Elapsed), Duration::from_millis(100));
+                        cancel.cancel(CancelCause::Requested);
+                        assert!(target.is_file());
+                    }
+                    let document: Value = serde_json::from_slice(
+                        &fsl_command::outcome_format::outcome_document_bytes(
+                            outcome.outcome.as_ref().unwrap(),
+                        )
+                        .unwrap(),
+                    )
+                    .unwrap();
+                    assert_eq!(document["result"]["kind"], "exported", "{document}");
+                }
+            }
+        }
+    }
+}
+
 /// FR-255-AC-51: source export charges its generated package's measured
 /// strict-read heap bytes to the caller's independent byte setting.
 #[test]

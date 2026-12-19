@@ -3325,13 +3325,7 @@ fn run_with_deadline(
             deadline.shorten(analyze::deadline::request_milliseconds(bytes)?);
             poll_input_cancel(cancel, path)?;
             export::run_selected_bytes(
-                directory,
-                bytes,
-                selection,
-                limits,
-                overrides,
-                cancel,
-                &|| deadline.poll(),
+                directory, bytes, selection, limits, overrides, cancel, deadline,
             )
         };
         if let Some(bytes) =
@@ -3491,9 +3485,7 @@ fn run_configured(
                     });
                 }
                 if let Some(result) =
-                    export::run_bytes(directory, bytes, limits, overrides, cancel, &|| {
-                        deadline.poll()
-                    })?
+                    export::run_bytes(directory, bytes, limits, overrides, cancel, deadline)?
                 {
                     return Ok(result);
                 }
