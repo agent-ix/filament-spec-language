@@ -36,7 +36,7 @@ Scope: FR-203-AC-7, FR-192-AC-7.
    results.
 5. Build over a subject whose admission fails, and over one with an
    unbounded population root.
-6. Run EN-4 over the same refusing and meter-limited predicates, and
+6. Run EN-4 over the same refusing and predicate-visit-limited predicates, and
    settle constructed `PredicateRefused(NotBoolean)` and
    `PredicateRefused(KernelRefused(CheckedInvariant))` outcomes through
    FR-192's map.
