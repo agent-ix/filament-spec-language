@@ -176,3 +176,39 @@ pub(crate) fn cancelled_exec() -> StageExec {
     cancel.cancel(filament_exact::CancelCause::Requested);
     StageExec::observing(cancel)
 }
+
+/// An exact copy of `term`.
+pub(crate) fn copy_hybrid_term(
+    term: &crate::check::HybridTerm,
+) -> crate::check::HybridTerm {
+    term.checked_copy(bounds(), storage())
+        .expect("within the fixture limits")
+}
+
+/// An exact copy of `formula`.
+pub(crate) fn copy_hybrid_formula(
+    formula: &crate::check::HybridFormula,
+) -> crate::check::HybridFormula {
+    formula
+        .checked_copy(bounds(), storage())
+        .expect("within the fixture limits")
+}
+
+/// An exact copy of the optional interval `interval`.
+pub(crate) fn copy_hybrid_interval(
+    interval: &Option<crate::check::HybridInterval>,
+) -> Option<crate::check::HybridInterval> {
+    interval.as_ref().map(|interval| {
+        interval
+            .checked_copy(bounds(), storage())
+            .expect("within the fixture limits")
+    })
+}
+
+/// The rational `numerator / denominator`, built under the roomy context.
+pub(crate) fn rational_of(numerator: i64, denominator: i64) -> Rational {
+    let exact = exact();
+    exact
+        .ratio(&Integer::from(numerator), &Integer::from(denominator))
+        .expect("a nonzero fixture denominator")
+}
