@@ -384,7 +384,7 @@ pub fn read_v2(
 
 /// The stage failure of a stopped strict read: a cancellation, the live
 /// storage setting that stopped it, or a fault naming the bounded stop.
-fn stopped_stage_failure<P>(
+pub(crate) fn stopped_stage_failure<P>(
     stop: filament_exact::Stop,
 ) -> StageFailure<fsl_package_base::V2ReadRefusal, P> {
     use filament_exact::{Needed, PhysicalStop, Stop};

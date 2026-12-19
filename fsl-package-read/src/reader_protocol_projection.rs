@@ -6894,6 +6894,7 @@ pub(crate) fn node_value_type(
                 index.graph,
                 index.preparation,
                 index.native_preparation,
+                index.exact,
                 |terms| {
                     index.exact(|bounds, storage| {
                         filament_exact::UnitId::from_compound_terms(terms, bounds, storage)
@@ -7247,6 +7248,7 @@ pub(crate) fn declared_value_type(
                 index.graph,
                 index.preparation,
                 index.native_preparation,
+                index.exact,
                 |terms| {
                     index.exact(|bounds, storage| {
                         filament_exact::UnitId::from_compound_terms(terms, bounds, storage)

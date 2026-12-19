@@ -53,7 +53,7 @@ use fsl_semantics::check::{
 };
 
 /// The hybrid models and claims of an admitted package.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct HybridRead {
     /// Every `hybrid_model` node, in graph order.
     pub models: Vec<ReadHybridModel>,
@@ -66,7 +66,7 @@ pub struct HybridRead {
 }
 
 /// A model read back, with its node.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct ReadHybridModel {
     /// The `hybrid`/`hybrid_model` node.
     pub node: NodeKey,
@@ -75,7 +75,7 @@ pub struct ReadHybridModel {
 }
 
 /// A claim read back, with its node.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct ReadHybridClaim {
     /// The `temporal`/`temporal_clause` node.
     pub node: NodeKey,
@@ -181,15 +181,30 @@ fn shape<T>(found: Option<T>) -> Result<T, HybridReadError> {
     found.ok_or(HybridReadError::Fault(SHAPE))
 }
 
+/// A structural-key failure: a stop is carried, any other is a broken
+/// admission invariant.
+fn wire_refusal(error: fsl_package_base::wire_id::WireIdError) -> HybridReadError {
+    match error {
+        fsl_package_base::wire_id::WireIdError::Stopped(stop) => HybridReadError::Stopped(stop),
+        _ => HybridReadError::Fault(SHAPE),
+    }
+}
+
 /// Read every hybrid model and claim of `package`, visiting at most `limit`
-/// term and formula nodes.
+/// term and formula nodes and building values under `bounds` and `storage`.
 ///
 /// # Errors
 ///
-/// [`HybridReadError`].
-pub fn read_hybrids(package: &CheckedPackageV2, limit: u64) -> Result<HybridRead, HybridReadError> {
-    let graph = super::wire_graph(package).map_err(|_| HybridReadError::Fault(SHAPE))?;
-    let reader = Reader::new(package, limit, &graph);
+/// [`HybridReadError`]; [`HybridReadError::Stopped`] carries a stop of
+/// `bounds` or `storage`.
+pub fn read_hybrids(
+    package: &CheckedPackageV2,
+    limit: u64,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<HybridRead, HybridReadError> {
+    let graph = super::wire_graph(package, bounds, storage).map_err(wire_refusal)?;
+    let reader = Reader::new(package, limit, &graph, bounds, storage);
     let nodes = &package.resolved_graph().nodes;
     let kinds = package.node_kinds();
     let mut models = Vec::new();
@@ -242,15 +257,23 @@ pub fn read_hybrids(package: &CheckedPackageV2, limit: u64) -> Result<HybridRead
 /// Read the hybrid claims already selected by an admitted transport item and
 /// their owning models. Claims follow request order, including repeats of a
 /// shared clause node. Call indices still refer to the admitted functions in
-/// graph order, as in the general source reader.
+/// graph order, as in the general source reader. Values are built under
+/// `bounds` and `storage`.
+///
+/// # Errors
+///
+/// [`HybridReadError`]; [`HybridReadError::Stopped`] carries a stop of
+/// `bounds` or `storage`.
 #[implements("FR-447-AC-13", "FR-447-AC-20")]
 pub fn read_hybrid_items(
     package: &CheckedPackageV2,
     wire: &WireGraph,
     selected: &[&CheckedNodeId],
     limit: u64,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<HybridRead, HybridReadError> {
-    let reader = Reader::new(package, limit, wire);
+    let reader = Reader::new(package, limit, wire, bounds, storage);
     let mut models: Vec<ReadHybridModel> = Vec::new();
     let mut facts: Vec<ModelFacts<'_>> = Vec::new();
     let mut claims = Vec::with_capacity(selected.len());
@@ -314,14 +337,14 @@ impl Reader<'_, '_> {
     }
 
     fn work(&self, units: usize) -> Result<(), HybridReadError> {
-        if let Some(native) = self.native {
+        if let Route::Native(native) = self.route {
             self.native_result(native.work(units))?;
         }
         Ok(())
     }
 
     fn push<T>(&self, values: &mut Vec<T>, value: T) -> Result<(), HybridReadError> {
-        if let Some(native) = self.native {
+        if let Route::Native(native) = self.route {
             self.native_result(native.room(values))?;
         }
         values.push(value);
@@ -329,7 +352,7 @@ impl Reader<'_, '_> {
     }
 
     fn boxed<T>(&self, value: T) -> Result<Box<T>, HybridReadError> {
-        if let Some(native) = self.native {
+        if let Route::Native(native) = self.route {
             let bytes = std::mem::size_of::<T>();
             self.native_result(native.storage(1, bytes))?;
             self.native_result(native.permit(bytes))?;
@@ -342,24 +365,37 @@ impl Reader<'_, '_> {
         left: &CheckedNodeId,
         right: &CheckedNodeId,
     ) -> Result<bool, HybridReadError> {
-        match self.native {
-            Some(native) => self
+        match self.route {
+            Route::Native(native) => self
                 .native_result(native.compare_ids(left, right))
                 .map(|order| order.is_eq()),
-            None => Ok(left == right),
+            Route::Plain(..) => Ok(left == right),
+        }
+    }
+
+    /// `construct`'s value under this read's bounds and storage owner.
+    fn exact<T>(
+        &self,
+        construct: impl FnOnce(
+            &filament_exact::Bounds,
+            &filament_exact::StorageBudget,
+        ) -> Result<T, filament_exact::Stop>,
+    ) -> Result<T, HybridReadError> {
+        match self.route {
+            Route::Native(native) => self.native_result(exact_with(native, construct)),
+            Route::Plain(bounds, storage) => {
+                construct(bounds, storage).map_err(HybridReadError::Stopped)
+            }
         }
     }
 
     fn name(&self, name: &str) -> Result<Identifier, HybridReadError> {
         self.work(name.len())?;
-        if let Some(native) = self.native {
+        if let Route::Native(native) = self.route {
             self.native_result(native.storage(1 + name.len(), name.len()))?;
             self.native_result(native.permit(name.len()))?;
-            return shape(self.native_result(exact_with(native, |bounds, storage| {
-                crate::exact::identifier(name, bounds, storage)
-            }))?);
         }
-        shape(Identifier::new(name).ok())
+        shape(self.exact(|bounds, storage| crate::exact::identifier(name, bounds, storage))?)
     }
 
     fn bound<'t>(
@@ -385,21 +421,23 @@ impl Reader<'_, '_> {
         numerator: &Integer,
         denominator: &Integer,
     ) -> Result<Rational, HybridReadError> {
-        if let Some(native) = self.native {
+        if let Route::Native(native) = self.route {
             return shape(
                 self.native_result(native.apply(|input| input.rational(numerator, denominator)))?,
             );
         }
-        shape(Rational::new(numerator.clone(), denominator.clone()).ok())
+        shape(self.exact(|bounds, storage| {
+            crate::exact::ratio(numerator, denominator, bounds, storage)
+        })?)
     }
 
     fn key(&self, id: &CheckedNodeId) -> Result<NodeKey, HybridReadError> {
-        if let Some(native) = self.native {
-            return self.native_result(native.key(self.graph, id));
+        match self.route {
+            Route::Native(native) => self.native_result(native.key(self.graph, id)),
+            Route::Plain(bounds, storage) => {
+                self.graph.key(id, bounds, storage).map_err(wire_refusal)
+            }
         }
-        self.graph
-            .key(id)
-            .map_err(|_| HybridReadError::Fault(SHAPE))
     }
 }
 
@@ -429,13 +467,37 @@ struct Reader<'p, 'i> {
     graph: &'p WireGraph,
     positions: BTreeMap<&'p CheckedNodeId, usize>,
     functions: Option<Vec<&'p CheckedNodeId>>,
-    native: Option<&'p NativeTypePreparation<'i>>,
+    route: Route<'p, 'i>,
     limit: u64,
     used: std::cell::Cell<u64>,
 }
 
-impl<'p> Reader<'p, '_> {
-    fn new(package: &'p CheckedPackageV2, limit: u64, graph: &'p WireGraph) -> Self {
+/// Whose bounds and storage owner a read builds its values under.
+#[derive(Clone, Copy)]
+enum Route<'p, 'i> {
+    /// A selected read's native preparation, which also funds its work.
+    Native(&'p NativeTypePreparation<'i>),
+    /// The caller's bounds and storage owner; work is counted against the
+    /// read's own limit.
+    Plain(&'p filament_exact::Bounds, &'p filament_exact::StorageBudget),
+}
+
+impl<'p, 'i> Reader<'p, 'i> {
+    /// A selected read's native preparation; `None` on the plain route.
+    fn prepared(&self) -> Option<&'p NativeTypePreparation<'i>> {
+        match self.route {
+            Route::Native(native) => Some(native),
+            Route::Plain(..) => None,
+        }
+    }
+
+    fn new(
+        package: &'p CheckedPackageV2,
+        limit: u64,
+        graph: &'p WireGraph,
+        bounds: &'p filament_exact::Bounds,
+        storage: &'p filament_exact::StorageBudget,
+    ) -> Self {
         let nodes = &package.resolved_graph().nodes;
         let kinds = package.node_kinds();
         let positions: BTreeMap<&CheckedNodeId, usize> = nodes
@@ -455,7 +517,7 @@ impl<'p> Reader<'p, '_> {
                     .map(|(node, _)| &node.node_id)
                     .collect(),
             ),
-            native: None,
+            route: Route::Plain(bounds, storage),
             limit,
             used: std::cell::Cell::new(0),
         }
@@ -469,9 +531,11 @@ impl<'p> Reader<'p, '_> {
 pub fn value_type_of(
     package: &CheckedPackageV2,
     id: &CheckedNodeId,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<ValueType, HybridReadError> {
-    let graph = super::wire_graph(package).map_err(|_| HybridReadError::Fault(SHAPE))?;
-    Reader::new(package, 100_000, &graph).value_type(id)
+    let graph = super::wire_graph(package, bounds, storage).map_err(wire_refusal)?;
+    Reader::new(package, 100_000, &graph, bounds, storage).value_type(id)
 }
 
 /// A term operation by its identity.
@@ -582,31 +646,6 @@ fn is_text(text: &str, expected: &str) -> bool {
     text == expected
 }
 
-/// The exact Decimal type declared by an admitted decimal-range node.
-#[implements("FR-226-AC-13")]
-pub(crate) fn decimal_range_type(
-    package: &CheckedPackageV2,
-    id: &CheckedNodeId,
-) -> Result<ValueType, InternalFault> {
-    match decimal_range_type_using(package, id, None) {
-        Ok(value) => Ok(value),
-        Err(crate::reader_protocol_projection::TypeError::Fault(original)) => Err(original),
-        Err(_) => unreachable!(
-            "ordinary scalar type reading has no caller admission or unsupported branch"
-        ),
-    }
-}
-
-/// Original Decimal-domain policy with the actual reader caller attached.
-#[implements("FR-226-AC-13")]
-pub(crate) fn decimal_range_type_using(
-    package: &CheckedPackageV2,
-    id: &CheckedNodeId,
-    caller: Option<&dyn crate::reader_protocol_projection::ReaderProvision>,
-) -> Result<ValueType, crate::reader_protocol_projection::TypeError> {
-    decimal_range_type_with_native(package, id, caller, None, None)
-}
-
 #[implements("FR-226-AC-13", "FR-940-AC-67", "FR-940-AC-77")]
 pub(crate) fn float_rounding_type_with_native(
     package: &CheckedPackageV2,
@@ -705,7 +744,7 @@ fn application(term: &CheckedTerm) -> Result<(&[CheckedTerm], Option<&str>), Hyb
 impl Reader<'_, '_> {
     #[implements("FR-255-AC-19")]
     fn charge(&self) -> Result<(), HybridReadError> {
-        if self.native.is_some() {
+        if let Route::Native(_) = self.route {
             return self.work(1);
         }
         let used = self.used.get().saturating_add(1);
@@ -720,7 +759,7 @@ impl Reader<'_, '_> {
     }
 
     fn node(&self, id: &CheckedNodeId) -> Result<&CheckedSemanticNodeV2, HybridReadError> {
-        if let Some(native) = self.native {
+        if let Route::Native(native) = self.route {
             return shape(self.native_result(native.node(self.package, id))?);
         }
         let position = shape(self.positions.get(id))?;
@@ -728,7 +767,7 @@ impl Reader<'_, '_> {
     }
 
     fn kind(&self, id: &CheckedNodeId) -> Result<CheckedNodeKind, HybridReadError> {
-        if let Some(native) = self.native {
+        if let Route::Native(native) = self.route {
             return shape(self.native_result(native.kind(self.package, id))?);
         }
         let position = shape(self.positions.get(id))?;
@@ -1002,9 +1041,11 @@ impl Reader<'_, '_> {
     }
 
     fn literal(&self, body: &CheckedTerm) -> Result<HybridTerm, HybridReadError> {
-        let read = match self.native {
-            Some(native) => self.native_result(native.literal_read(body))?,
-            None => body.literal_read(),
+        let read = match self.route {
+            Route::Native(native) => self.native_result(native.literal_read(body))?,
+            Route::Plain(bounds, storage) => body
+                .literal_read(bounds, storage)
+                .map_err(HybridReadError::Stopped)?,
         };
         match shape(read)?.value {
             CheckedLiteralValue::Rational {
@@ -1045,7 +1086,7 @@ impl Reader<'_, '_> {
         self.work(1)?;
         if let std::collections::btree_map::Entry::Vacant(entry) = scope.captured.entry(capture) {
             let ty = self.value_type(&node.semantic_type)?;
-            if let Some(native) = self.native {
+            if let Route::Native(native) = self.route {
                 self.native_result(native.storage(1, std::mem::size_of::<(usize, ValueType)>()))?;
                 self.native_result(native.permit(std::mem::size_of::<(usize, ValueType)>()))?;
             }
@@ -1064,32 +1105,37 @@ impl Reader<'_, '_> {
             CheckedNodeKind::ScalarType(ScalarTypeForm::Boolean) => Ok(ValueType::Boolean),
             CheckedNodeKind::ScalarType(ScalarTypeForm::Integer) => Ok(ValueType::Integer),
             // The bounds are the reader's own: one reading of a range node.
-            CheckedNodeKind::BoundedDomain(BoundedDomainForm::IntegerRange) => {
-                if let Some(native) = self.native {
-                    return self.native_result(hybrid_range_type_native(node, false, native));
+            CheckedNodeKind::BoundedDomain(BoundedDomainForm::IntegerRange) => match self.route {
+                Route::Native(native) => {
+                    self.native_result(hybrid_range_type_native(node, false, native))
                 }
-                integer_range_type(node).map_err(type_refusal)
-            }
-            CheckedNodeKind::BoundedDomain(BoundedDomainForm::RationalRange) => {
-                if let Some(native) = self.native {
-                    return self.native_result(hybrid_range_type_native(node, true, native));
+                Route::Plain(bounds, storage) => {
+                    integer_range_type(node, bounds, storage).map_err(type_refusal)
                 }
-                rational_range_type(node).map_err(type_refusal)
-            }
+            },
+            CheckedNodeKind::BoundedDomain(BoundedDomainForm::RationalRange) => match self.route {
+                Route::Native(native) => {
+                    self.native_result(hybrid_range_type_native(node, true, native))
+                }
+                Route::Plain(bounds, storage) => {
+                    rational_range_type(node, bounds, storage).map_err(type_refusal)
+                }
+            },
             CheckedNodeKind::BoundedDomain(BoundedDomainForm::DecimalRange) => {
-                if let Some(native) = self.native {
-                    return self.native_result(decimal_range_type_with_native(
-                        self.package,
-                        id,
-                        None,
-                        Some(native),
-                        None,
-                    ));
-                }
-                decimal_range_type(self.package, id).map_err(HybridReadError::Fault)
+                let (native, exact) = match self.route {
+                    Route::Native(native) => (Some(native as &dyn NativeTypeProvision), None),
+                    Route::Plain(bounds, storage) => (None, Some((bounds, storage))),
+                };
+                self.native_result(decimal_range_type_with_native(
+                    self.package,
+                    id,
+                    None,
+                    native,
+                    exact,
+                ))
             }
             CheckedNodeKind::BoundedDomain(BoundedDomainForm::FloatRounding) => {
-                if let Some(native) = self.native {
+                if let Route::Native(native) = self.route {
                     return self.native_result(float_rounding_type_with_native(
                         self.package,
                         id,
@@ -1186,9 +1232,9 @@ impl Reader<'_, '_> {
             let Some(ty) = scope.captured.remove(&position) else {
                 return Err(HybridReadError::CaptureTypeNotCarried {
                     claim: self.key(&node.node_id)?,
-                    capture: match self.native {
-                        Some(native) => self.native_result(native.text(name.as_str()))?,
-                        None => name.as_str().to_owned(),
+                    capture: match self.route {
+                        Route::Native(native) => self.native_result(native.text(name.as_str()))?,
+                        Route::Plain(..) => name.as_str().to_owned(),
                     },
                 });
             };
@@ -1203,20 +1249,9 @@ impl Reader<'_, '_> {
             )?;
         }
 
-        let horizon = if let Some(native) = self.native {
-            self.native_result(native.apply(|input| {
-                hybrid_horizon(
-                    &formula,
-                    clock,
-                    &activation,
-                    input.bounds(),
-                    input.storage_owner(),
-                )
-                .map_err(crate::input_preparation::InputPreparationFailure::from)
-            }))?
-        } else {
-            hybrid_horizon(&formula, clock, &activation)
-        };
+        let horizon = self.exact(|bounds, storage| {
+            hybrid_horizon(&formula, clock, &activation, bounds, storage)
+        })?;
         let horizon = shape(horizon.ok())?;
         Ok(CheckedHybridClaim {
             model: index,
@@ -1417,7 +1452,7 @@ impl Reader<'_, '_> {
                 HybridInterval {
                     lower: whole(lower)?,
                     lower_open: false,
-                    upper: upper.as_ref().map(whole).transpose()?,
+                    upper: upper.as_ref().map(|upper| whole(upper)).transpose()?,
                     upper_open: upper.is_none(),
                     source: None,
                 }
