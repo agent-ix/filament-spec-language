@@ -4009,11 +4009,14 @@ fn resolve_source_object_members(
             construct::declare_operations(operations, key, resolved_operations);
         }
     }
-    let source_spellings: BTreeMap<String, Arc<crate::model::spelling::SourceSpellings>> = models
+    let source_spellings: Result<
+        BTreeMap<String, Arc<crate::model::spelling::SourceSpellings>>,
+        Stop,
+    > = models
         .iter()
         .filter(|model| model.alias.is_empty())
         .map(|model| {
-            (
+            Ok((
                 model.view.domain_package().model_selection.identity.clone(),
                 Arc::new(source_spellings::build(
                     unit,
@@ -4022,10 +4025,25 @@ fn resolve_source_object_members(
                     source_owners,
                     model,
                     models,
-                )),
-            )
+                    exact,
+                )?),
+            ))
         })
         .collect();
+    let source_spellings = match source_spellings {
+        Ok(source_spellings) => source_spellings,
+        Err(stop) => {
+            let span = unit
+                .objects
+                .first()
+                .map_or(Span { start: 0, end: 0 }, |object| object.name.span);
+            errors.push(AssemblyError {
+                cause: AssemblyCause::Stopped(stop),
+                span,
+            });
+            return operation_spans;
+        }
+    };
     for model in models.iter_mut().filter(|model| model.alias.is_empty()) {
         model.view = model.view.with_resolved_source_member_types(
             &normalized_fields,
@@ -6678,7 +6696,8 @@ impl PackageDeclarations {
                             &source_names,
                             &inherited_clock_layouts,
                             &clock_roots,
-                        ),
+                        )
+                        .map_err(|stop| stopped(Span { start: 0, end: 0 }, stop))?,
                         field_spans,
                     );
                 }
