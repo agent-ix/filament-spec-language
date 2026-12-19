@@ -375,7 +375,7 @@ fn guard_families_deep_local_reader_and_family_owned_traits_use_heap_walks() {
             // The synthetic raw owner is only an input to this local walk.
             // Its foreign Drop is not the ownership contract under test.
             let mut parsed =
-                project_guard_parts(std::slice::from_ref(&raw), &funding::Funding::unfunded())
+                fixture_funded(|funding| project_guard_parts(std::slice::from_ref(&raw), funding))
                     .unwrap();
             let mut cursor = &parsed[0];
             let mut depth = 0;

@@ -13,7 +13,7 @@ use filament_contract_model::{
     CheckedBodyLocationOrigin, CheckedBodyLocationReadError, CheckedKeyOrdinal, CheckedNodeId,
     CheckedOccurrence, CheckedPackageV2, NativeJoinBudget, NativeJoinLocus,
 };
-use filament_exact::{NodeKey, Origin, Role};
+use filament_exact::NodeKey;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::source::provenance::SourceRegion;
 use ix_trace_rs::implements;
@@ -433,8 +433,10 @@ pub fn occurrence_source(
     application: &CheckedNodeId,
     occurrence: &CheckedOccurrence,
     selected: Option<&SourceRegion>,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<OccurrenceSource, OccurrenceSourceRefusal> {
-    let key = occurrence_key(package, application, occurrence)?;
+    let key = occurrence_key(package, application, occurrence, bounds, storage)?;
     source_for_key(
         package,
         application,
@@ -575,6 +577,8 @@ pub(crate) fn occurrence_key(
     package: &CheckedPackageV2,
     application: &CheckedNodeId,
     occurrence: &CheckedOccurrence,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<OccurrenceKey, OccurrenceSourceRefusal> {
     let node = package
         .resolved_graph()
@@ -591,11 +595,17 @@ pub(crate) fn occurrence_key(
     let structural = package
         .structural_key(application)
         .ok_or(OccurrenceSourceRefusal::UnknownNode)?;
-    Ok(OccurrenceKey::new(
-        crate::wire_id::structural_key(structural)
-            .map_err(|_| OccurrenceSourceRefusal::UnknownNode)?,
-        Origin::new(Role::new(occurrence.role.as_wire()), occurrence.ordinal),
-    ))
+    let node = match crate::wire_id::structural_key(structural, bounds, storage) {
+        Ok(node) => node,
+        Err(crate::wire_id::WireIdError::Stopped(stop)) => {
+            return Err(OccurrenceSourceRefusal::Stopped(stop));
+        }
+        Err(_) => return Err(OccurrenceSourceRefusal::UnknownNode),
+    };
+    let origin =
+        crate::exact::origin(occurrence.role.as_wire(), occurrence.ordinal, bounds, storage)
+            .map_err(OccurrenceSourceRefusal::Stopped)?;
+    Ok(OccurrenceKey::new(node, origin))
 }
 
 /// Validate a complete body visit through the existing lending cursor before
@@ -643,5 +653,7 @@ pub fn body_source(
         coordinate.application,
         coordinate.occurrence,
         selected,
+        ledger.bounds(),
+        ledger.owner(),
     )?)
 }

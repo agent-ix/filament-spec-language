@@ -127,7 +127,7 @@ impl Cursor<'_> {
         if kind != LiteralKind::Text {
             return Err(Failure::Malformed);
         }
-        literal.value.as_str().map(str::to_owned).ok_or(())
+        literal.value.as_str().map(str::to_owned).ok_or(Failure::Malformed)
     }
 
     fn integer(&mut self) -> Result<usize, Failure> {
@@ -141,7 +141,7 @@ impl Cursor<'_> {
             .or_else(|| literal.value.number_text())
             .ok_or(())?
             .parse()
-            .map_err(|_| ())
+            .map_err(|_| Failure::Malformed)
     }
 
     fn count(&mut self) -> Result<usize, Failure> {

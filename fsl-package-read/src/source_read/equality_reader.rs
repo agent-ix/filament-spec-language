@@ -7,7 +7,7 @@ use filament_contract_model::{
     CheckedPackageV2, NativeJoinLocus, NativeJoinLocusSource, SelectedEqualityApplicationRow,
     SelectedEqualityFactRow,
 };
-use filament_semantic_value::declaration::AdmittedEqualityDecision;
+use filament_contract_model::LeasedEqualityDecision;
 use ix_trace_rs::implements;
 
 use fsl_package_base::{Emission, EqualityFactWitness, EqualityOperandTypeRole, EqualityUnitRole};
@@ -49,7 +49,7 @@ fn admitted_equality(
     application: &filament_contract_model::CheckedNodeId,
     occurrence: &filament_contract_model::CheckedOccurrence,
     budget: &mut filament_contract_model::NativeJoinBudget,
-) -> Result<AdmittedEqualityDecision, fsl_package_base::NativeJoinFailure> {
+) -> Result<LeasedEqualityDecision, fsl_package_base::NativeJoinFailure> {
     // Read the admitted equality decision for one exact emitted application.
     // The producer rows supply only identity correspondence; IR validates
     // them against this package's admitted decision before returning it.
@@ -68,7 +68,7 @@ pub(crate) fn admitted_equality_from(
     application: &filament_contract_model::CheckedNodeId,
     occurrence: &filament_contract_model::CheckedOccurrence,
     budget: &mut filament_contract_model::NativeJoinBudget,
-) -> Result<AdmittedEqualityDecision, filament_contract_model::AdmittedEqualityReadError> {
+) -> Result<LeasedEqualityDecision, filament_contract_model::AdmittedEqualityReadError> {
     package.admitted_equality(
         application,
         occurrence,
@@ -375,7 +375,15 @@ fn equality_rows(
             structural_key: row.structural_key().clone(),
             structural_node: row.structural_node().clone(),
             owner: row.owner().cloned(),
-            value_type: row.value_type().cloned(),
+            value_type: row
+                .value_type()
+                .map(|value| {
+                    value
+                        .checked_copy(budget.bounds(), budget.owner())
+                        .map(std::sync::Arc::new)
+                })
+                .transpose()
+                .map_err(crate::row_ledger::stopped("equality_rows"))?,
             fact,
         });
     }

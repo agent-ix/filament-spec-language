@@ -313,8 +313,10 @@ pub use timed_model::{
 
 pub(crate) fn project_clock_place(
     node: &CheckedSemanticNodeV2,
-) -> Result<CheckedClockPlace, TimedModelError> {
-    CheckedClockPlace::project(node)
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<CheckedClockPlace, TimedModelReadFailure> {
+    CheckedClockPlace::project(node, bounds, storage)
 }
 
 pub(crate) fn direct_union_presence_path(
@@ -713,9 +715,16 @@ pub fn read_checked_package_v2_at(
             // The read's keys and source map are built under its own limits.
             let execution = limits.native_join_budget();
             let (bounds, storage) = (execution.bounds(), execution.storage());
-            let timed_models = match TimedModelNodes::from_admitted(&package) {
+            let timed_models = match TimedModelNodes::from_admitted(&package, bounds, storage) {
                 Ok(models) => models,
-                Err(invariant) => {
+                Err(TimedModelReadFailure::Stopped(stop)) => return Err(stopped_stage_failure(stop)),
+                Err(TimedModelReadFailure::Preparation(_)) => {
+                    return refused(fsl_package_base::V2ReadRefusal::Fault(InternalFault::new(
+                        "I2",
+                        "admitted-timed-models-read-without-preparation",
+                    )));
+                }
+                Err(TimedModelReadFailure::Shape(invariant)) => {
                     return refused(fsl_package_base::V2ReadRefusal::Fault(InternalFault::new(
                         "I2",
                         invariant.invariant(),

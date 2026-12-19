@@ -113,18 +113,13 @@ impl BarePackage<'_> {
             &crate::BareWorld,
             &crate::wire_id::WireGraph,
         )>,
-        budget: &mut crate::NativeJoinBudget,
-        cancel: &filament_exact::Cancel,
+        budget: &crate::NativeJoinBudget,
         item_scope: bool,
     ) -> Result<Option<(UnreadModelForm, &CheckedNodeId)>, ImportedClauseFailure> {
         let locus = transition_locus();
-        crate::native_row::start(budget, locus.form).map_err(|original| {
-            crate::BareSelectionFailure::NativeJoin(
-                fsl_package_base::NativeJoinFailure::Rows(original).with_budget(budget),
-            )
-        })?;
-        let mut preparation = InputPreparation::new(Some(budget), cancel, locus);
+        let mut preparation = InputPreparation::of(budget, locus);
         let budget = &mut preparation;
+        crate::native_row::start(budget, locus.form)?;
         budget.work(0)?;
         let mut selected = Vec::new();
         for refinement in refinements {
