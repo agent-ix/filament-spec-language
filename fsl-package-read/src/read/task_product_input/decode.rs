@@ -23,7 +23,8 @@ fn binding<'a>(
     field: &str,
     funding: &mut TaskFunding<'_, '_>,
 ) -> Result<&'a filament_contract_model::CheckedTerm, TaskInputRefusal> {
-    use filament_contract_model::{CheckedTerm, NativeChargeKind::Work};
+    use crate::native_row::NativeChargeKind::Work;
+    use filament_contract_model::CheckedTerm;
     let CheckedTerm::Aggregate { members, .. } = body else {
         return Err(PackageTaskRefusal::Shape.into());
     };
@@ -94,10 +95,8 @@ pub(super) fn task_set(
     dimension_node: Option<NodeKey>,
     funding: &mut TaskFunding<'_, '_>,
 ) -> Result<CheckedTaskSet, TaskInputRefusal> {
-    use filament_contract_model::{
-        CheckedTerm,
-        NativeChargeKind::{Storage, Work},
-    };
+    use crate::native_row::NativeChargeKind::{Storage, Work};
+    use filament_contract_model::CheckedTerm;
     let CheckedTerm::Aggregate {
         members: task_bodies,
         ..

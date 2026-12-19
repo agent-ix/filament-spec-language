@@ -4,39 +4,34 @@
 use crate::wire_id::WireGraphPreparationError;
 use filament_contract_model::{
     CheckedBodyLocationCursorError, CheckedBodyLocationOrigin, CheckedBodyLocationRead,
-    CheckedBodyLocations, CheckedBodyLocationsWithBudget, CheckedKeyOrdinal, CheckedNodeId,
-    CheckedOccurrence, CheckedPackageV2, CheckedTraversalBudget, CheckedTraversalCharge,
+    CheckedBodyLocationsWithBudget, CheckedKeyOrdinal, CheckedNodeId, CheckedOccurrence,
+    CheckedPackageV2, CheckedTraversalBudget,
 };
+use filament_exact::{Bounds, Stop, StorageBudget};
 use ix_trace_rs::implements;
 
 use super::super::{fault, BuildError, Location, NodeKind, Origin, ReaderProtocolProjection};
-use super::caller::{AdmissionStopped, ReaderProvision};
+use super::caller::ReaderProvision;
 use super::map_funding::MapFunding;
-use super::LocationAdmission;
+use super::{LocationAdmission, LocationError};
 
-/// This adapter only translates the original traversal events. Work, logical
-/// initialized ownership and the actual allocator request remain distinct.
+/// Lend the reader's bounds and storage owner to a checked-package traversal.
+/// A stop returns unchanged; the caller records it before unwinding.
 pub(super) struct Traversal<'a>(pub(super) &'a dyn ReaderProvision);
 impl CheckedTraversalBudget for Traversal<'_> {
-    type Error = AdmissionStopped;
-    #[implements("FR-226-AC-13")]
-    fn charge(&mut self, event: CheckedTraversalCharge) -> Result<(), Self::Error> {
-        match event {
-            CheckedTraversalCharge::Work { units, .. } => self
-                .0
-                .work(usize::try_from(units).map_err(|_| self.0.overflow())?),
-            CheckedTraversalCharge::Storage { footprint, .. } => self
-                .0
-                .storage(usize::try_from(footprint.owned_bytes).map_err(|_| self.0.overflow())?),
-            CheckedTraversalCharge::AllocationReservation { bytes, .. } => {
-                self.0.permit_allocation(bytes)
-            }
-        }
+    type Error = Stop;
+    fn bounds(&self) -> &Bounds {
+        self.0.bounds()
+    }
+    fn storage(&self) -> &StorageBudget {
+        self.0.storage_budget()
     }
 }
 
 struct Admission<'a> {
     caller: Option<MapFunding<'a>>,
+    bounds: &'a Bounds,
+    storage: &'a StorageBudget,
 }
 impl Admission<'_> {
     #[implements("FR-226-AC-13")]
@@ -97,10 +92,11 @@ impl Admission<'_> {
     #[implements("FR-752-AC-26")]
     fn with_location_admission<T>(
         &self,
-        visit: impl FnOnce(&mut LocationAdmission<'_>) -> Result<T, WireGraphPreparationError>,
+        visit: impl FnOnce(&mut LocationAdmission<'_>) -> Result<T, LocationError>,
     ) -> Result<T, BuildError> {
         let mut admission = LocationAdmission {
             caller: None,
+            held: None,
             provision: match self.caller {
                 Some(MapFunding::Diagnostic(caller)) => Some(caller),
                 _ => None,
@@ -114,7 +110,10 @@ impl Admission<'_> {
         let result = visit(&mut admission);
         match admission.failure.take() {
             Some(original) => Err(original),
-            None => result.map_err(|original| self.wire(original)),
+            None => result.map_err(|original| match original {
+                LocationError::Wire(original) => self.wire(original),
+                LocationError::Retained => BuildError::Preparation,
+            }),
         }
     }
     #[implements("FR-226-AC-13")]
@@ -179,50 +178,10 @@ impl Admission<'_> {
     }
 }
 
-enum Cursor<'p, 'c> {
-    Existing(CheckedBodyLocations<'p>),
-    Caller(CheckedBodyLocationsWithBudget<'p, FundedTraversal<'c>>),
-}
-
-pub(in crate::reader_protocol_projection) struct FundedTraversal<'a>(
-    pub(in crate::reader_protocol_projection) MapFunding<'a>,
+struct Cursor<'p, 'c>(
+    CheckedBodyLocationsWithBudget<'p, filament_contract_model::CheckedNativeTraversalBudget<'c>>,
 );
-impl CheckedTraversalBudget for FundedTraversal<'_> {
-    type Error = BuildError;
-    #[implements("FR-752-AC-26")]
-    fn charge(&mut self, event: CheckedTraversalCharge) -> Result<(), Self::Error> {
-        match event {
-            CheckedTraversalCharge::Work { units, .. } => {
-                self.0.work(usize::try_from(units).map_err(|_| {
-                    self.0
-                        .codec_failure(WireGraphPreparationError::SizeOverflow)
-                })?)
-            }
-            CheckedTraversalCharge::Storage { footprint, .. } => match self.0 {
-                MapFunding::Native(native) => native
-                    .storage(
-                        usize::try_from(footprint.logical_units).map_err(|_| {
-                            self.0
-                                .codec_failure(WireGraphPreparationError::SizeOverflow)
-                        })?,
-                        usize::try_from(footprint.owned_bytes).map_err(|_| {
-                            self.0
-                                .codec_failure(WireGraphPreparationError::SizeOverflow)
-                        })?,
-                    )
-                    .map_err(BuildError::from),
-                MapFunding::Diagnostic(_) => {
-                    self.0
-                        .storage(usize::try_from(footprint.owned_bytes).map_err(|_| {
-                            self.0
-                                .codec_failure(WireGraphPreparationError::SizeOverflow)
-                        })?)
-                }
-            },
-            CheckedTraversalCharge::AllocationReservation { bytes, .. } => self.0.permit(bytes),
-        }
-    }
-}
+
 impl<'p, 'c> Cursor<'p, 'c> {
     #[implements("FR-226-AC-13")]
     fn new(
@@ -230,49 +189,32 @@ impl<'p, 'c> Cursor<'p, 'c> {
         function: &CheckedNodeId,
         admission: &Admission<'c>,
     ) -> Result<Self, BuildError> {
-        match admission.caller {
-            None => {
-                let work = super::super::body_location_allowance(package, function)
-                    .ok_or_else(|| fault("body-location-reconstruction-size-fits"))?;
-                package
-                    .body_locations(function, work)
-                    .map(Self::Existing)
-                    .map_err(|_| fault("admitted-body-locations-reconstruct").into())
-            }
-            Some(caller) => package
-                .body_locations_with_budget(function, FundedTraversal(caller))
-                .map(Self::Caller)
-                .map_err(|original| cursor_error(caller, original)),
-        }
+        package
+            .body_locations_with_native_budget(function, admission.bounds, admission.storage)
+            .map(Self)
+            .map_err(|original| cursor_error(admission.caller, original))
     }
     #[implements("FR-226-AC-13")]
     fn next(
         &mut self,
         admission: &Admission<'_>,
     ) -> Result<Option<CheckedBodyLocationRead<'_>>, BuildError> {
-        match self {
-            Self::Existing(cursor) => cursor
-                .next_location()
-                .map_err(|_| fault("admitted-body-locations-reconstruct").into()),
-            Self::Caller(cursor) => cursor.next_location().map_err(|original| {
-                cursor_error(
-                    admission
-                        .caller
-                        .expect("the paid cursor retains its caller"),
-                    original,
-                )
-            }),
-        }
+        self.0
+            .next_location()
+            .map_err(|original| cursor_error(admission.caller, original))
     }
 }
 
 #[implements("FR-226-AC-13")]
 fn cursor_error(
-    caller: MapFunding<'_>,
-    original: CheckedBodyLocationCursorError<BuildError>,
+    caller: Option<MapFunding<'_>>,
+    original: CheckedBodyLocationCursorError<Stop>,
 ) -> BuildError {
     let original = match original {
-        CheckedBodyLocationCursorError::Budget(original) => return original,
+        CheckedBodyLocationCursorError::Budget(stop) => match caller {
+            Some(caller) => return caller.codec_failure(WireGraphPreparationError::from(stop)),
+            None => return BuildError::Fault(fault("ordinary-body-locations-complete")),
+        },
         CheckedBodyLocationCursorError::Read(original) => {
             CheckedBodyLocationCursorError::Read(original)
         }
@@ -280,7 +222,10 @@ fn cursor_error(
             CheckedBodyLocationCursorError::Allocation { requested, source }
         }
     };
-    caller.codec_failure(WireGraphPreparationError::Body(original))
+    match caller {
+        Some(caller) => caller.codec_failure(WireGraphPreparationError::Body(original)),
+        None => BuildError::Fault(fault("admitted-body-locations-reconstruct")),
+    }
 }
 
 struct Captured {
@@ -297,12 +242,18 @@ struct Captured {
 pub(in crate::reader_protocol_projection) fn locate(
     projection: &mut ReaderProtocolProjection,
     package: &CheckedPackageV2,
+    bounds: &Bounds,
+    storage: &StorageBudget,
     caller: Option<MapFunding<'_>>,
 ) -> Result<(), BuildError> {
     let Some(data) = package.checked_term_data() else {
         return Ok(());
     };
-    let admission = Admission { caller };
+    let admission = Admission {
+        caller,
+        bounds,
+        storage,
+    };
     // The original policy validates all captured origins, including a
     // function this particular projection does not call. Keep that check
     // independent of reachability while borrowing its original rows.

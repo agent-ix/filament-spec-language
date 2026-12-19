@@ -86,18 +86,27 @@ fn native_locus() -> filament_contract_model::NativeJoinLocus {
 #[implements("FR-752-AC-26")]
 fn field_error(
     caller: MapFunding<'_>,
-    original: filament_contract_model::CheckedModelFieldReadError<BuildError>,
+    original: filament_contract_model::CheckedModelFieldReadError<filament_exact::Stop>,
 ) -> BuildError {
     use filament_contract_model::{
         CheckedModelFieldReadError as Error, CheckedNodeComparisonError as Compare,
     };
     let original = match original {
-        Error::Budget(original) | Error::Compare(Compare::Budget(original)) => return original,
+        Error::Budget(stop) | Error::Compare(Compare::Budget(stop)) => {
+            return caller.codec_failure(stop.into())
+        }
         Error::Object(original) => Error::Object(original),
         Error::Record(original) => Error::Record(original),
-        Error::Allocation { requested } => Error::Allocation { requested },
         Error::Compare(Compare::Allocation { requested, source }) => {
             Error::Compare(Compare::Allocation { requested, source })
+        }
+        Error::AmbiguousObjectField(name) => Error::AmbiguousObjectField(name),
+        Error::AmbiguousRecordField(name) => Error::AmbiguousRecordField(name),
+        Error::MissingDeclaringNode { field_identity } => {
+            Error::MissingDeclaringNode { field_identity }
+        }
+        Error::AmbiguousDeclaringNode { field_identity } => {
+            Error::AmbiguousDeclaringNode { field_identity }
         }
     };
     caller.codec_failure(crate::wire_id::WireGraphPreparationError::Fields(original))
@@ -109,7 +118,7 @@ pub(in crate::reader_protocol_projection) enum MapFunding<'a> {
     Native(&'a dyn NativeLookup),
 }
 
-impl MapFunding<'_> {
+impl<'a> MapFunding<'a> {
     #[implements("FR-752-AC-26")]
     pub(in crate::reader_protocol_projection) fn integer_u64(
         self,
@@ -153,25 +162,46 @@ impl MapFunding<'_> {
         }
     }
 
-    #[implements("FR-752-AC-26")]
-    pub(in crate::reader_protocol_projection) fn structural_key<'a>(
+    /// The caller's value bounds and cancellation handle.
+    pub(in crate::reader_protocol_projection) fn bounds(self) -> &'a filament_exact::Bounds {
+        match self {
+            Self::Diagnostic(caller) => caller.bounds(),
+            Self::Native(native) => native.bounds(),
+        }
+    }
+
+    /// The caller's live storage owner.
+    pub(in crate::reader_protocol_projection) fn storage_budget(
         self,
-        package: &'a filament_contract_model::CheckedPackageV2,
+    ) -> &'a filament_exact::StorageBudget {
+        match self {
+            Self::Diagnostic(caller) => caller.storage_budget(),
+            Self::Native(native) => native.storage_budget(),
+        }
+    }
+
+    fn traversal(self) -> filament_contract_model::CheckedNativeTraversalBudget<'a> {
+        filament_contract_model::CheckedNativeTraversalBudget::new(
+            self.bounds(),
+            self.storage_budget(),
+        )
+    }
+
+    #[implements("FR-752-AC-26")]
+    pub(in crate::reader_protocol_projection) fn structural_key<'p>(
+        self,
+        package: &'p filament_contract_model::CheckedPackageV2,
         id: &CheckedNodeId,
-    ) -> Result<Option<&'a CheckedNodeId>, BuildError> {
+    ) -> Result<Option<&'p CheckedNodeId>, BuildError> {
         match self {
             Self::Diagnostic(caller) => {
                 caller.structural_key(package, id).map_err(BuildError::from)
             }
             Self::Native(_) => package
-                .structural_key_with_budget(
-                    id,
-                    &mut super::body::FundedTraversal(self),
-                    native_locus(),
-                )
+                .structural_key_with_budget(id, &mut self.traversal(), native_locus())
                 .map_err(|original| match original {
-                    filament_contract_model::CheckedNodeComparisonError::Budget(original) => {
-                        original
+                    filament_contract_model::CheckedNodeComparisonError::Budget(stop) => {
+                        self.codec_failure(stop.into())
                     }
                     filament_contract_model::CheckedNodeComparisonError::Allocation {
                         requested,
@@ -187,49 +217,43 @@ impl MapFunding<'_> {
     }
 
     #[implements("FR-752-AC-26")]
-    pub(in crate::reader_protocol_projection) fn object_fields<'a>(
+    pub(in crate::reader_protocol_projection) fn object_fields<'p>(
         self,
-        package: &'a filament_contract_model::CheckedPackageV2,
+        package: &'p filament_contract_model::CheckedPackageV2,
         id: &CheckedNodeId,
-    ) -> Result<filament_contract_model::CheckedBorrowedModelObjectFields<'a>, BuildError> {
+    ) -> Result<filament_contract_model::CheckedBorrowedModelObjectFields<'p>, BuildError> {
         match self {
             Self::Diagnostic(caller) => caller.object_fields(package, id).map_err(BuildError::from),
             Self::Native(_) => package
-                .model_object_fields_with_budget(
-                    id,
-                    &mut super::body::FundedTraversal(self),
-                    native_locus(),
-                )
+                .model_object_fields_with_budget(id, &mut self.traversal(), native_locus())
                 .map_err(|original| field_error(self, original)),
         }
     }
 
     #[implements("FR-752-AC-26")]
-    pub(in crate::reader_protocol_projection) fn record_fields<'a>(
+    pub(in crate::reader_protocol_projection) fn record_fields<'p>(
         self,
-        package: &'a filament_contract_model::CheckedPackageV2,
+        package: &'p filament_contract_model::CheckedPackageV2,
         id: &CheckedNodeId,
-    ) -> Result<filament_contract_model::CheckedBorrowedModelRecordFields<'a>, BuildError> {
+    ) -> Result<filament_contract_model::CheckedBorrowedModelRecordFields<'p>, BuildError> {
         match self {
             Self::Diagnostic(caller) => caller.record_fields(package, id).map_err(BuildError::from),
             Self::Native(_) => package
-                .model_record_fields_with_budget(
-                    id,
-                    &mut super::body::FundedTraversal(self),
-                    native_locus(),
-                )
+                .model_record_fields_with_budget(id, &mut self.traversal(), native_locus())
                 .map_err(|original| field_error(self, original)),
         }
     }
 
     #[implements("FR-752-AC-26")]
-    pub(in crate::reader_protocol_projection) fn member_type<'a>(
+    pub(in crate::reader_protocol_projection) fn member_type<'p>(
         self,
-        reader: filament_contract_model::CheckedMemberTypeReader<'a>,
-    ) -> Result<filament_contract_model::CheckedMemberTypeView<'a>, BuildError> {
+        reader: filament_contract_model::CheckedMemberTypeReader<'p>,
+    ) -> Result<filament_contract_model::CheckedMemberTypeView<'p>, BuildError> {
         match self {
             Self::Diagnostic(caller) => caller.member_type(reader).map_err(BuildError::from),
-            Self::Native(_) => reader.read(&mut super::body::FundedTraversal(self), native_locus()),
+            Self::Native(_) => reader
+                .read(&mut self.traversal(), native_locus())
+                .map_err(|stop| self.codec_failure(stop.into())),
         }
     }
     #[implements("FR-752-AC-26")]

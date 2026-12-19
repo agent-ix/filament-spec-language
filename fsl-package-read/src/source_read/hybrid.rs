@@ -45,7 +45,7 @@ use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_semantics::check::{
-    hybrid_horizon, hybrid_horizon_with_funding, ArithmeticOp, CaptureIndex, CheckedFunctionRef,
+    hybrid_horizon, ArithmeticOp, CaptureIndex, CheckedFunctionRef,
     CheckedHybridClaim, CheckedHybridModel, CheckedMode, CheckedTransition, CompareOp,
     ContinuousVariable, HybridActivation, HybridCapture, HybridClock, HybridFairness,
     HybridFormula, HybridInterval, HybridModelIndex, HybridTerm, InitialEntry, LogicOp, ModeIndex,
@@ -1195,16 +1195,16 @@ impl Reader<'_, '_> {
         }
 
         let horizon = if let Some(native) = self.native {
-            self.native_result(native.value_result(hybrid_horizon_with_funding(
-                &formula,
-                clock,
-                &activation,
-                &|request| native.value_funding(request),
-                &|| {
-                    native.overflow();
-                    crate::reader_protocol_projection::TypeError::Preparation
-                },
-            )))?
+            self.native_result(native.apply(|input| {
+                hybrid_horizon(
+                    &formula,
+                    clock,
+                    &activation,
+                    input.bounds(),
+                    input.storage_owner(),
+                )
+                .map_err(crate::input_preparation::InputPreparationFailure::from)
+            }))?
         } else {
             hybrid_horizon(&formula, clock, &activation)
         };
