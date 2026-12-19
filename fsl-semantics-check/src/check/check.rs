@@ -5508,8 +5508,11 @@ impl<'a> Typer<'a> {
     ) -> Result<NodeDraft, SemanticCheckRefusal> {
         let left_type = self.copy_type(&left.value_type, location)?;
         let right_type = self.copy_type(&right.value_type, location)?;
-        let left_literal = super::facts::rational_literal_domain(&left.kind);
-        let right_literal = super::facts::rational_literal_domain(&right.kind);
+        let exact = super::exact_ops::Exact::new(self.bounds(), self.storage());
+        let left_literal = super::facts::rational_literal_domain(&left.kind, exact)
+            .map_err(|stop| self.stopped(location, &stop))?;
+        let right_literal = super::facts::rational_literal_domain(&right.kind, exact)
+            .map_err(|stop| self.stopped(location, &stop))?;
         let (left_box, right_box) = (self.push(left), self.push(right));
         let (kind, value_type) = match (&left_type, &right_type, operator) {
             (
