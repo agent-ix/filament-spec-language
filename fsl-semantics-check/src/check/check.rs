@@ -2316,11 +2316,13 @@ impl Scope {
     pub(crate) fn seal_unions(
         &mut self,
         nodes: &BTreeMap<filament_exact::NodeKey, filament_exact::NodeKey>,
+        exec: &super::stage_exec::StageExec,
     ) -> Result<(), SemanticCheckRefusal> {
+        let location =
+            Location::root(filament_semantic_value::location::ExpressionOwner::Expression);
+        let stopped = |stop: filament_exact::Stop| super::stage_exec::stop_refusal(&location, &stop);
         let fault = |invariant: &'static str| SemanticCheckRefusal {
-            location: Location::root(
-                filament_semantic_value::location::ExpressionOwner::Expression,
-            ),
+            location: location.clone(),
             cause: Box::new(CheckCause::InternalFault(Box::new(
                 super::refusal::KeyFault::StageFault(
                     filament_semantic_value::catalog::InternalFault::new("S3", invariant),
@@ -2345,23 +2347,44 @@ impl Scope {
             let node = nodes
                 .get(&handle)
                 .ok_or_else(|| fault("union-node-missing"))?;
-            let bindings = members
-                .into_iter()
-                .map(|member| filament_exact::UnionMember::from_admitted(node.clone(), member))
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(|_| fault("union-empty-member"))?;
+            let mut bindings = Vec::with_capacity(members.len());
+            for member in members {
+                let binding = filament_exact::UnionMember::construct(
+                    node.clone(),
+                    member,
+                    exec.bounds(),
+                    exec.storage(),
+                )
+                .map_err(|stop| match stop {
+                    filament_exact::Stop::Semantic(_) => fault("union-empty-member"),
+                    stop => stopped(stop),
+                })?;
+                bindings.push(binding);
+            }
             self.types
-                .seal_union_verified(handle, node.clone(), bindings)
-                .map_err(|_| fault("union-seal"))?;
+                .seal_union_verified(handle, node.clone(), bindings, exec.bounds(), exec.storage())
+                .map_err(|error| match error {
+                    filament_semantic_value::declaration::EnvironmentError::Failure(_) => {
+                        fault("union-seal")
+                    }
+                    filament_semantic_value::declaration::EnvironmentError::Stopped(stop) => {
+                        stopped(stop)
+                    }
+                })?;
         }
         Ok(())
     }
 
     /// Whether a value of `value_type` holds an event type anywhere inside
     /// it: FR-208 gives an event type no equality, so none compares one.
-    pub(crate) fn reaches_event(&self, value_type: &ValueType) -> bool {
+    pub(crate) fn reaches_event(
+        &self,
+        value_type: &ValueType,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<bool, filament_exact::Stop> {
         if self.model_records.events.is_empty() {
-            return false;
+            return Ok(false);
         }
         reaches_leaf(
             value_type,
@@ -2372,24 +2395,35 @@ impl Scope {
                         if self.model_records.events.contains(declaration)
                 )
             },
-            |declaration| self.composite_members(declaration),
+            |declaration| self.composite_members(declaration, bounds, storage),
         )
     }
 
     /// Whether a value type contains an IEEE float directly or through an
     /// option, collection, map value, or declared composite field.
-    pub(crate) fn reaches_float(&self, value_type: &ValueType) -> bool {
+    pub(crate) fn reaches_float(
+        &self,
+        value_type: &ValueType,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<bool, filament_exact::Stop> {
         reaches_leaf(
             value_type,
             |leaf| matches!(leaf, ValueType::Float(_)),
-            |declaration| self.composite_members(declaration),
+            |declaration| self.composite_members(declaration, bounds, storage),
         )
     }
 
     /// The types a declared composite holds: a record's fields, a tuple's
     /// positions or every position of a union's members.
-    fn composite_members(&self, declaration: &filament_exact::NodeKey) -> Vec<&ValueType> {
-        match self.types.composite(declaration.clone()).map(|c| c.shape()) {
+    fn composite_members(
+        &self,
+        declaration: &filament_exact::NodeKey,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Vec<&ValueType>, filament_exact::Stop> {
+        let declaration = self.types.composite(declaration, bounds, storage)?;
+        Ok(match declaration.map(|declaration| declaration.shape()) {
             Some(CompositeShape::Record(fields)) => {
                 fields.iter().map(FieldDeclaration::value_type).collect()
             }
@@ -2399,7 +2433,7 @@ impl Scope {
                 .flat_map(|member| member.positions())
                 .collect(),
             None => Vec::new(),
-        }
+        })
     }
 
     /// The position, in the record `declaration`'s own fields, of the field
@@ -2409,15 +2443,20 @@ impl Scope {
     /// holds no such field.
     pub fn record_slot(
         &self,
-        declaration: filament_exact::NodeKey,
+        declaration: &filament_exact::NodeKey,
         field: &RecordField,
-    ) -> Option<usize> {
-        let CompositeShape::Record(fields) = self.types.composite(declaration.clone())?.shape()
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Option<usize>, filament_exact::Stop> {
+        let Some(CompositeShape::Record(fields)) = self
+            .types
+            .composite(declaration, bounds, storage)?
+            .map(|declaration| declaration.shape())
         else {
-            return None;
+            return Ok(None);
         };
-        let name = self.model_records.own_name(declaration, field);
-        fields.iter().position(|candidate| candidate.name() == name)
+        let name = self.model_records.own_name(declaration.clone(), field);
+        Ok(fields.iter().position(|candidate| candidate.name() == name))
     }
 
     pub(crate) fn tuple_data_position(
@@ -2690,7 +2729,7 @@ pub(crate) fn source_import_key(
 /// Every declared function signature, index-aligned with the package's
 /// functions, with a by-name index built once so resolving a call
 /// is a map lookup, not a scan of every signature.
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 pub(crate) struct Signatures {
     entries: Vec<Signature>,
     /// Each declared name's first positions in `entries`.
@@ -2765,7 +2804,7 @@ pub(crate) struct SignatureBounds {
 }
 
 /// A function's declared signature.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub(crate) struct Signature {
     pub(crate) name: String,
     pub(crate) parameters: Vec<(String, ValueType)>,
@@ -2883,7 +2922,7 @@ pub(crate) struct Typer<'a> {
 /// What the typer reads of a `hyper` clause's atom or `match` conjunct
 /// (FR-487): an indexed read `e @ t` types as `e` and a step label as the
 /// slot [`hyper_lowering::step_slot_name`] names, bound beforehand.
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 pub(crate) struct HyperTyping {
     /// Hyper roots that must not be rebound by a value-level local.
     pub(crate) reserved_roots: BTreeSet<String>,
@@ -2899,7 +2938,7 @@ pub(crate) struct HyperTyping {
 }
 
 /// One history field a refinement row's expression may read (FR-138).
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub(crate) struct ScopedHistory {
     /// The concrete object type the refinement adds the field to.
     pub(crate) object_type: EffectiveId,
@@ -2913,14 +2952,18 @@ pub(crate) struct ScopedHistory {
 /// own canonical rank (ADR-013 O-14/OQ-D), which `member.position()` is,
 /// verified at `AdmittedEnumDeclaration::admit_member`
 /// (`value/enumeration.rs`).
-pub(crate) fn enum_value(binding: &EnumBinding, member: &EnumValue) -> Value {
+pub(crate) fn enum_value(
+    binding: &EnumBinding,
+    member: &EnumValue,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<Value, filament_exact::Stop> {
     let rank = u32::try_from(member.position())
         .expect("an admitted enum has far fewer than u32::MAX members");
-    Value::Enum(EnumMember::new(
-        mint_variant_id(binding.declaration.key(), member.case())
-            .expect("an admitted enum member has a nonempty case"),
-        rank,
-    ))
+    let variant = mint_variant_id(binding.declaration.key(), member.case(), bounds, storage)?;
+    Ok(Value::Enum(EnumMember::construct(
+        variant, rank, bounds, storage,
+    )?))
 }
 
 /// The concrete populations a refinement row's expression may name (FR-139,
@@ -3087,7 +3130,7 @@ fn alias_of(name: &str) -> Option<&str> {
 /// A state clause's own typing context (FR-104 "Typing"): its kind, the
 /// operation a `pre` or `post` clause names, and the slots `self` and
 /// `result` are bound to.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub(crate) struct StateContext {
     pub(crate) parent_projections:
         BTreeMap<filament_semantic_value::declaration::FieldRef, (ValueType, Presence)>,
@@ -3414,17 +3457,7 @@ impl Typer<'_> {
                 (&node.kind, required)
             {
                 if self.lowers_as_integer(&node) {
-                    let location = node.location.clone();
-                    return Ok(NodeDraft {
-                        kind: NodeKind::Coerce(self.push(node), target.clone()),
-                        value_type: required.clone(),
-                        location,
-                        equality_producer: None,
-                        field_population: None,
-                        equality_range_context: None,
-                        type_argument: None,
-                        binder_annotation: None,
-                    });
+                    return self.coerced(node, target, required);
                 }
             }
             return Ok(node);
@@ -3435,13 +3468,17 @@ impl Typer<'_> {
             // no conversion node; its own type stays on the node. A type
             // constructor over a record is not covariant, so only the slot's
             // own record type reaches this arm.
-            (ValueType::Composite(sub), ValueType::Composite(sup))
-                if self
+            (ValueType::Composite(sub), ValueType::Composite(sup)) => {
+                let conforms = self
                     .scope
                     .types
-                    .composite_conforms(sub.clone(), sup.clone()) =>
-            {
-                Ok(node)
+                    .composite_conforms(sub, sup, self.bounds(), self.storage())
+                    .map_err(|stop| self.stopped(&node.location, &stop))?;
+                if conforms {
+                    Ok(node)
+                } else {
+                    Err(mismatch(&node.location))
+                }
             }
             (ValueType::Integer | ValueType::Int(_), ValueType::Integer) => Ok(node),
             (ValueType::Int(source), ValueType::Int(target))
@@ -3452,17 +3489,7 @@ impl Typer<'_> {
                     && source.upper() <= target.upper()
                     && self.lowers_as_integer(&node) =>
             {
-                let location = node.location.clone();
-                Ok(NodeDraft {
-                    kind: NodeKind::Coerce(self.push(node), target.clone()),
-                    value_type: required.clone(),
-                    location,
-                    equality_producer: None,
-                    field_population: None,
-                    equality_range_context: None,
-                    type_argument: None,
-                    binder_annotation: None,
-                })
+                self.coerced(node, target, required)
             }
             (ValueType::Int(source), ValueType::Int(target))
                 if target.lower() <= source.lower() && source.upper() <= target.upper() =>
@@ -3470,20 +3497,35 @@ impl Typer<'_> {
                 Ok(node)
             }
             (ValueType::Integer | ValueType::Int(_), ValueType::Int(target)) => {
-                let location = node.location.clone();
-                Ok(NodeDraft {
-                    kind: NodeKind::Coerce(self.push(node), target.clone()),
-                    value_type: required.clone(),
-                    location,
-                    equality_producer: None,
-                    field_population: None,
-                    equality_range_context: None,
-                    type_argument: None,
-                    binder_annotation: None,
-                })
+                self.coerced(node, target, required)
             }
             _ => Err(mismatch(&node.location)),
         }
+    }
+
+    /// `node` under a range-obligated [`NodeKind::Coerce`] into `target`,
+    /// typed `required`, both copied from the caller's type.
+    fn coerced(
+        &mut self,
+        node: NodeDraft,
+        target: &filament_exact::IntegerInterval,
+        required: &ValueType,
+    ) -> Result<NodeDraft, SemanticCheckRefusal> {
+        let location = node.location.clone();
+        let target = target
+            .checked_copy(self.bounds(), self.storage())
+            .map_err(|stop| self.stopped(&location, &stop))?;
+        let value_type = self.copy_type(required, &location)?;
+        Ok(NodeDraft {
+            kind: NodeKind::Coerce(self.push(node), target),
+            value_type,
+            location,
+            equality_producer: None,
+            field_population: None,
+            equality_range_context: None,
+            type_argument: None,
+            binder_annotation: None,
+        })
     }
 }
 
@@ -4707,8 +4749,10 @@ impl<'a> Typer<'a> {
                 // canonical position, never a value this site invents --
                 // `member.position()` is exactly that, verified at
                 // `AdmittedEnumDeclaration::admit_member` (`value/enumeration.rs`).
+                let value = enum_value(binding, member, self.bounds(), self.storage())
+                    .map_err(|stop| self.stopped(location, &stop))?;
                 Ok(node(
-                    NodeKind::Literal(CheckedLiteral(enum_value(binding, member))),
+                    NodeKind::Literal(CheckedLiteral(value)),
                     ValueType::Enum(binding.shape()),
                     location,
                 ))
@@ -4816,9 +4860,12 @@ impl<'a> Typer<'a> {
         }
         // FR-359 item 4: FR-208 gives an event type no equality, so an
         // operand holding one is ineligible, not compared.
-        if self.scope.reaches_event(&left.node.value_type)
-            || self.scope.reaches_event(&right.node.value_type)
-        {
+        let reaches_event = |value_type| {
+            self.scope
+                .reaches_event(value_type, self.bounds(), self.storage())
+                .map_err(|stop| self.stopped(location, &stop))
+        };
+        if reaches_event(&left.node.value_type)? || reaches_event(&right.node.value_type)? {
             return Err(ineligible(location));
         }
         let mismatch_operator = match operator {
@@ -7671,25 +7718,25 @@ pub(super) fn holds_float(ty: &ValueType) -> bool {
 fn reaches_leaf<'a>(
     root: &'a ValueType,
     leaf: impl Fn(&ValueType) -> bool,
-    members: impl Fn(&filament_exact::NodeKey) -> Vec<&'a ValueType>,
-) -> bool {
+    members: impl Fn(&filament_exact::NodeKey) -> Result<Vec<&'a ValueType>, filament_exact::Stop>,
+) -> Result<bool, filament_exact::Stop> {
     let mut seen = BTreeSet::new();
     let mut pending = vec![root];
     while let Some(value_type) = pending.pop() {
         if leaf(value_type) {
-            return true;
+            return Ok(true);
         }
         match value_type {
-            ValueType::Option(payload) => pending.push(payload),
+            ValueType::Option(option) => pending.push(option.payload()),
             ValueType::Collection(collection) => pending.push(collection.element()),
             ValueType::Map(map) => pending.push(map.values()),
-            ValueType::Composite(declaration) if seen.insert(declaration.clone()) => {
-                pending.extend(members(declaration));
+            ValueType::Composite(declaration) if seen.insert(declaration) => {
+                pending.extend(members(declaration)?);
             }
             _ => {}
         }
     }
-    false
+    Ok(false)
 }
 
 #[cfg(all(test, feature = "test-heavy"))]
