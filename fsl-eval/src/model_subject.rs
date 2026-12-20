@@ -22,7 +22,7 @@ use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Stop, Value};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_foundation::bound::ProofBound;
-use fsl_semantics::model::footprint::{FootprintRefusal, SymbolicLocation};
+use fsl_semantics::model::footprint::{FootprintDerivationError, SymbolicLocation};
 use ix_trace_rs::implements;
 
 use crate::context::EvalContext;
@@ -200,7 +200,11 @@ impl From<AtomStop> for LetterStop {
 /// here.
 pub trait ModelLetters {
     /// Admit the live state before reading a generated or replayed letter.
-    fn begin_position(&self, _state: &ModelSimState) -> Result<(), AtomStop> {
+    fn begin_position(
+        &self,
+        _state: &ModelSimState,
+        _ctx: &EvalContext<'_>,
+    ) -> Result<(), AtomStop> {
         Ok(())
     }
 
@@ -209,8 +213,9 @@ pub trait ModelLetters {
         &self,
         state: &ModelSimState,
         position: crate::temporal::TemporalPosition,
+        ctx: &EvalContext<'_>,
     ) -> Result<(), LetterStop> {
-        self.begin_position(state).map_err(|stop| match stop {
+        self.begin_position(state, ctx).map_err(|stop| match stop {
             AtomStop::Refused(outcome) => match *outcome {
                 ClauseOutcome::KernelRefused(refusal) => LetterStop::PopulationRefused {
                     at: position,
@@ -424,9 +429,13 @@ pub trait ModelLetters {
     ///
     /// # Errors
     ///
-    /// [`FootprintRefusal`] when the condition reads through a form FSpec
-    /// FR-383 gives no footprint rule.
-    fn activation_reads(&self) -> Result<BTreeSet<SymbolicLocation>, FootprintRefusal>;
+    /// [`FootprintDerivationError::Refused`] when the condition reads through
+    /// a form FSpec FR-383 gives no footprint rule, and
+    /// [`FootprintDerivationError::Stopped`] when `ctx` stops the derivation.
+    fn activation_reads(
+        &self,
+        ctx: &EvalContext<'_>,
+    ) -> Result<BTreeSet<SymbolicLocation>, FootprintDerivationError>;
 
     /// FR-156 "Atom footprints": the locations `atom` reads, with the
     /// clause's `over` parameter as the receiver. A model
@@ -435,9 +444,14 @@ pub trait ModelLetters {
     ///
     /// # Errors
     ///
-    /// [`FootprintRefusal`] when the atom reads through a form FSpec FR-383
-    /// gives no footprint rule.
-    fn reads(&self, atom: FormulaNodeId) -> Result<BTreeSet<SymbolicLocation>, FootprintRefusal>;
+    /// [`FootprintDerivationError::Refused`] when the atom reads through a
+    /// form FSpec FR-383 gives no footprint rule, and
+    /// [`FootprintDerivationError::Stopped`] when `ctx` stops the derivation.
+    fn reads(
+        &self,
+        atom: FormulaNodeId,
+        ctx: &EvalContext<'_>,
+    ) -> Result<BTreeSet<SymbolicLocation>, FootprintDerivationError>;
 }
 
 /// Builds a simulation atom stop carrying the stable internal-fault identity.

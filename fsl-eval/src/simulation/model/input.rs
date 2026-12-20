@@ -3856,7 +3856,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
     fn guard_reads(
         &self,
         model: &StateModel,
-        binders: &[(String, ValueType)],
+        binders: &[(&str, &ValueType)],
         condition: CheckedNode<'_>,
         bounds: &Bounds,
         storage: &StorageBudget,
@@ -4761,7 +4761,7 @@ impl ModelEvaluator for CheckedPackage {
     fn guard_reads(
         &self,
         model: &StateModel,
-        binders: &[(String, ValueType)],
+        binders: &[(&str, &ValueType)],
         condition: CheckedNode<'_>,
         bounds: &Bounds,
         storage: &StorageBudget,
@@ -6229,7 +6229,7 @@ impl ModelEvaluator for BarePackage<'_> {
     fn guard_reads(
         &self,
         _model: &StateModel,
-        _binders: &[(String, ValueType)],
+        _binders: &[(&str, &ValueType)],
         _condition: CheckedNode<'_>,
         _bounds: &Bounds,
         _storage: &StorageBudget,

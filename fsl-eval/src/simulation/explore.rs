@@ -278,6 +278,7 @@ pub trait TransitionSystem {
     fn footprint(
         &self,
         _transition: &Self::TransitionId,
+        _ctx: &EvalContext<'_>,
     ) -> Option<Result<Footprint, ExpansionStop>> {
         None
     }
