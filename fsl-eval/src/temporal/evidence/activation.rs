@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 use filament_checked::model::temporal::Activation as ClauseActivation;
 
 use crate::temporal::facts::ClauseFacts;
-use filament_exact::ValueType;
+use filament_exact::{StorageBox, ValueType};
 
 use super::counters::{CallCounters, EvidenceStop, Visit};
 use super::ledger::{
@@ -34,7 +34,7 @@ use super::trigger::{
 pub struct ClauseShape {
     name: Box<str>,
     activation: ClauseActivation,
-    captures: Vec<(Box<str>, ValueType)>,
+    captures: Vec<(Box<str>, StorageBox<ValueType>)>,
 }
 
 impl ClauseShape {
@@ -44,7 +44,7 @@ impl ClauseShape {
             name: facts.name().into(),
             activation: facts.activation(),
             captures: facts
-                .captures()
+                .held_captures()
                 .map(|(name, declared)| (name.into(), declared.clone()))
                 .collect(),
         }
@@ -65,7 +65,9 @@ impl ClauseShape {
         self.captures.iter().map(|(name, _)| &**name)
     }
 
-    pub(super) fn capture_declarations(&self) -> impl Iterator<Item = (&str, &ValueType)> {
+    pub(super) fn capture_declarations(
+        &self,
+    ) -> impl Iterator<Item = (&str, &StorageBox<ValueType>)> {
         self.captures
             .iter()
             .map(|(name, declared)| (name.as_ref(), declared))
@@ -231,7 +233,7 @@ pub struct SurplusCapture {
 }
 
 /// Why [`activate`] returned no activation.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum ActivationStop {
     /// A contradiction refusal; nothing was charged.
     Contradiction(Contradiction),

@@ -27,7 +27,9 @@ use filament_contract_model::{
     CheckedBindingNameKind, CheckedIntervalEnd, CheckedLiteralValue, CheckedOperationInterval,
     CheckedOperationRational, CheckedTerm,
 };
-use filament_exact::{ComparisonOperator, Integer, Rational, ValueType};
+use filament_exact::{
+    Bounds, ComparisonOperator, Rational, Stop, StorageBox, StorageBudget, ValueType,
+};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_package_read::checked_views::{FormulaNodeUse, FormulaOperation, OperatorDirection};
 
@@ -35,7 +37,7 @@ use super::evidence::ClauseWork;
 use super::evidence::{shape, NodeReach, NodeShape, ReachFault};
 use super::numbers::Numbers;
 use super::plan::{Base, Node, Plan, Scan, Window};
-use super::window::{AggregateAtom, AggregateTerm, PastWindow};
+use super::window::{AggregateAtom, AggregateTerm, PastWindow, TermError};
 use crate::context::EvalContext;
 
 /// The facts of one clause the evaluator reads (FR-532).
@@ -45,7 +47,7 @@ pub struct ClauseFacts {
     activation: Activation,
     profile: TemporalProfile,
     clock: Box<str>,
-    captures: Vec<(Box<str>, ValueType)>,
+    captures: Vec<(Box<str>, StorageBox<ValueType>)>,
     formula: ClauseFormula,
 }
 
@@ -57,7 +59,7 @@ impl ClauseFacts {
         activation: Activation,
         profile: TemporalProfile,
         clock: impl Into<Box<str>>,
-        captures: Vec<(Box<str>, ValueType)>,
+        captures: Vec<(Box<str>, StorageBox<ValueType>)>,
         formula: ClauseFormula,
     ) -> Self {
         Self {
@@ -71,29 +73,48 @@ impl ClauseFacts {
     }
 
     /// The facts of an in-process checked clause, for a caller that holds no
-    /// package. The atom index of a node is its arena index.
-    pub fn of_checked(clause: &CheckedTemporalClause) -> Self {
-        Self {
+    /// package. The atom index of a node is its arena index. Each declared
+    /// capture type is copied and held under `bounds` and `storage`.
+    ///
+    /// # Errors
+    ///
+    /// The stop of copying or holding a declared capture type.
+    pub fn of_checked(
+        clause: &CheckedTemporalClause,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, Stop> {
+        let mut captures = Vec::new();
+        for (name, declared) in clause.captures() {
+            let declared = declared.checked_copy(bounds, storage)?;
+            let held = StorageBox::admitted(declared, bounds, storage)?;
+            captures.push((name.as_str().into(), held));
+        }
+        Ok(Self {
             name: clause.name().into(),
             activation: clause.activation(),
             profile: clause.profile(),
             clock: clause.clock().into(),
-            captures: clause
-                .captures()
-                .iter()
-                .map(|(name, declared)| (name.as_str().into(), declared.clone()))
-                .collect(),
+            captures,
             formula: ClauseFormula::of_checked(clause.formula()),
-        }
+        })
     }
 
     /// [`Self::of_checked`] for letters that carry each window aggregate's
     /// reading (FR-820's letter tape): an aggregate is read as an atom, so the
     /// finite-window evaluator needs no window of samples.
-    pub fn of_checked_letters(clause: &CheckedTemporalClause) -> Self {
-        let mut facts = Self::of_checked(clause);
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::of_checked`].
+    pub fn of_checked_letters(
+        clause: &CheckedTemporalClause,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, Stop> {
+        let mut facts = Self::of_checked(clause, bounds, storage)?;
         facts.formula.plan = Plan::new(clause.formula());
-        facts
+        Ok(facts)
     }
 
     /// The facts with `formula` as the clause's formula.
@@ -126,6 +147,13 @@ impl ClauseFacts {
 
     /// The captures in authored order, each with its declared value type.
     pub fn captures(&self) -> impl ExactSizeIterator<Item = (&str, &ValueType)> {
+        self.captures.iter().map(|(name, ty)| (&**name, &**ty))
+    }
+
+    /// The captures in authored order, each with its held declared type.
+    pub(crate) fn held_captures(
+        &self,
+    ) -> impl ExactSizeIterator<Item = (&str, &StorageBox<ValueType>)> {
         self.captures.iter().map(|(name, ty)| (&**name, ty))
     }
 
@@ -213,12 +241,16 @@ impl ClauseFormula {
     /// nodes in the order of their first use.
     ///
     /// The package aggregates' exact numbers are read under the bounds and
-    /// builder storage of `ctx`; an aggregate whose numbers stop there reads
-    /// as absent, and the evaluator faults on its first use.
-    pub fn of_graph(graph: &[FormulaNodeUse<'_>], ctx: &EvalContext<'_>) -> Self {
+    /// builder storage of `ctx`; an unreadable aggregate reads as absent, and
+    /// the evaluator faults on its first use.
+    ///
+    /// # Errors
+    ///
+    /// The stop of reading an aggregate's numbers.
+    pub fn of_graph(graph: &[FormulaNodeUse<'_>], ctx: &EvalContext<'_>) -> Result<Self, Stop> {
         match Built::of(graph) {
             Ok(built) => built.formula(graph, &Numbers::of(ctx)),
-            Err(fault) => Self {
+            Err(fault) => Ok(Self {
                 shapes: Err(fault),
                 plan: Err(InternalFault::new(
                     "temporal.facts",
@@ -228,7 +260,7 @@ impl ClauseFormula {
                 atom_of: Vec::new(),
                 aggregate_atoms: std::sync::Arc::default(),
                 root: 0,
-            },
+            }),
         }
     }
 
@@ -305,25 +337,56 @@ fn aggregate_binding<'a>(term: &'a CheckedTerm, key: &str) -> Option<&'a Checked
     })
 }
 
-fn aggregate_text<'a>(term: &'a CheckedTerm, key: &str) -> Result<&'a str, InternalFault> {
-    let value = aggregate_binding(term, key)
-        .and_then(CheckedTerm::literal_read)
-        .map(|literal| literal.value)
-        .ok_or_else(aggregate_fault)?;
-    match value {
-        CheckedLiteralValue::Text(value) => Ok(value),
-        _ => Err(aggregate_fault()),
+/// Why an aggregate atom was not read from its package term: a member is not
+/// readable, or a bound or an interruption stopped the read.
+enum AggregateRead {
+    Unreadable(InternalFault),
+    Stopped(Stop),
+}
+
+impl From<InternalFault> for AggregateRead {
+    fn from(fault: InternalFault) -> Self {
+        Self::Unreadable(fault)
     }
 }
 
-fn aggregate_integer(term: &CheckedTerm, key: &str) -> Result<Integer, InternalFault> {
-    let value = aggregate_binding(term, key)
-        .and_then(CheckedTerm::literal_read)
-        .map(|literal| literal.value)
+impl From<Stop> for AggregateRead {
+    fn from(stop: Stop) -> Self {
+        Self::Stopped(stop)
+    }
+}
+
+fn aggregate_literal<'a>(
+    term: &'a CheckedTerm,
+    key: &str,
+    numbers: &Numbers<'_>,
+) -> Result<CheckedLiteralValue<'a>, AggregateRead> {
+    let binding = aggregate_binding(term, key).ok_or_else(aggregate_fault)?;
+    let literal = binding
+        .literal_read(numbers.bounds(), numbers.storage())?
         .ok_or_else(aggregate_fault)?;
-    match value {
-        CheckedLiteralValue::Integer(value) => Ok(value),
-        _ => Err(aggregate_fault()),
+    Ok(literal.value)
+}
+
+fn aggregate_text<'a>(
+    term: &'a CheckedTerm,
+    key: &str,
+    numbers: &Numbers<'_>,
+) -> Result<&'a str, AggregateRead> {
+    match aggregate_literal(term, key, numbers)? {
+        CheckedLiteralValue::Text(value) => Ok(value),
+        _ => Err(aggregate_fault().into()),
+    }
+}
+
+fn aggregate_count(
+    term: &CheckedTerm,
+    key: &str,
+    numbers: &Numbers<'_>,
+) -> Result<u64, AggregateRead> {
+    match aggregate_literal(term, key, numbers)? {
+        CheckedLiteralValue::Integer(value) => Ok(value.to_u64().ok_or_else(aggregate_fault)?),
+        _ => Err(aggregate_fault().into()),
     }
 }
 
@@ -331,22 +394,14 @@ fn aggregate_rational(
     term: &CheckedTerm,
     key: &str,
     numbers: &Numbers<'_>,
-) -> Result<Rational, InternalFault> {
-    let value = aggregate_binding(term, key)
-        .and_then(CheckedTerm::literal_read)
-        .map(|literal| literal.value)
-        .ok_or_else(aggregate_fault)?;
-    match value {
-        CheckedLiteralValue::Integer(value) => {
-            numbers.rational(&value).map_err(|_| aggregate_fault())
-        }
+) -> Result<Rational, AggregateRead> {
+    match aggregate_literal(term, key, numbers)? {
+        CheckedLiteralValue::Integer(value) => Ok(numbers.rational(&value)?),
         CheckedLiteralValue::Rational {
             numerator,
             denominator,
-        } => numbers
-            .ratio(&numerator, &denominator)
-            .map_err(|_| aggregate_fault()),
-        _ => Err(aggregate_fault()),
+        } => Ok(numbers.ratio(&numerator, &denominator)?),
+        _ => Err(aggregate_fault().into()),
     }
 }
 
@@ -356,24 +411,20 @@ fn aggregate_rational(
 fn aggregate_atom(
     term: &CheckedTerm,
     numbers: &Numbers<'_>,
-) -> Result<AggregateAtom, InternalFault> {
-    let kind = match aggregate_text(term, "kind")? {
+) -> Result<AggregateAtom, AggregateRead> {
+    let kind = match aggregate_text(term, "kind", numbers)? {
         "count" => AggregateKind::Count,
         "sum" => AggregateKind::Sum,
         "min" => AggregateKind::Min,
         "max" => AggregateKind::Max,
         "fraction" => AggregateKind::Fraction,
         "quantile" => AggregateKind::Quantile(aggregate_rational(term, "q", numbers)?),
-        _ => return Err(aggregate_fault()),
+        _ => return Err(aggregate_fault().into()),
     };
-    let window = match aggregate_text(term, "window_kind")? {
+    let window = match aggregate_text(term, "window_kind", numbers)? {
         "positions" => PastWindow::Positions {
-            a: aggregate_integer(term, "lower")?
-                .to_u64()
-                .ok_or_else(aggregate_fault)?,
-            b: aggregate_integer(term, "upper")?
-                .to_u64()
-                .ok_or_else(aggregate_fault)?,
+            a: aggregate_count(term, "lower", numbers)?,
+            b: aggregate_count(term, "upper", numbers)?,
         },
         // Duration terms are carried in the package as quantities of the
         // clause clock's unit; their magnitudes are exact rationals.
@@ -381,20 +432,21 @@ fn aggregate_atom(
             a: aggregate_rational(term, "lower", numbers)?,
             b: aggregate_rational(term, "upper", numbers)?,
         },
-        _ => return Err(aggregate_fault()),
+        _ => return Err(aggregate_fault().into()),
     };
-    let min_count = aggregate_integer(term, "min_count")?
-        .to_u64()
-        .ok_or_else(aggregate_fault)?;
-    let aggregate =
-        AggregateTerm::new(kind, window, min_count, numbers).map_err(|_| aggregate_fault())?;
-    let comparison = match aggregate_text(term, "comparison")? {
+    let min_count = aggregate_count(term, "min_count", numbers)?;
+    let aggregate = match AggregateTerm::new(kind, window, min_count, numbers) {
+        Ok(aggregate) => aggregate,
+        Err(TermError::Stopped(stop)) => return Err(stop.into()),
+        Err(TermError::Refused(_)) => return Err(aggregate_fault().into()),
+    };
+    let comparison = match aggregate_text(term, "comparison", numbers)? {
         "<" => ComparisonOperator::Less,
         "<=" => ComparisonOperator::LessOrEqual,
         "=" => ComparisonOperator::Equal,
         ">=" => ComparisonOperator::GreaterOrEqual,
         ">" => ComparisonOperator::Greater,
-        _ => return Err(aggregate_fault()),
+        _ => return Err(aggregate_fault().into()),
     };
     Ok(AggregateAtom::new(
         aggregate,
@@ -504,7 +556,11 @@ impl Built {
         Ok(Self { order: post, first })
     }
 
-    fn formula(&self, graph: &[FormulaNodeUse<'_>], numbers: &Numbers<'_>) -> ClauseFormula {
+    fn formula(
+        &self,
+        graph: &[FormulaNodeUse<'_>],
+        numbers: &Numbers<'_>,
+    ) -> Result<ClauseFormula, Stop> {
         let mut index_of: BTreeMap<usize, usize> = BTreeMap::new();
         for (arena, position) in self.order.iter().enumerate() {
             index_of.insert(*position, arena);
@@ -539,12 +595,12 @@ impl Built {
                     })
             })
             .collect();
-        let numbers = atom_numbers(graph);
+        let atom_numbers = atom_numbers(graph);
         let mut atom_of = vec![None; self.order.len()];
         let mut by_number: Vec<(u64, usize)> = Vec::new();
         for (arena, position) in self.order.iter().enumerate() {
             if let (Some(number), Some(slot)) = (
-                numbers.get(*position).copied().flatten(),
+                atom_numbers.get(*position).copied().flatten(),
                 atom_of.get_mut(arena),
             ) {
                 *slot = Some(number);
@@ -553,7 +609,7 @@ impl Built {
         }
         by_number.sort_unstable();
         let atoms: Vec<usize> = by_number.into_iter().map(|(_, arena)| arena).collect();
-        let aggregate_count = numbers.iter().flatten().count();
+        let aggregate_count = atom_numbers.iter().flatten().count();
         let mut aggregate_atoms: Vec<Option<AggregateAtom>> =
             (0..aggregate_count).map(|_| None).collect();
         for (position, entry) in graph.iter().enumerate() {
@@ -561,15 +617,20 @@ impl Built {
                 continue;
             }
             if let (Some(number), Some(term)) =
-                (numbers.get(position).copied().flatten(), entry.aggregate)
+                (atom_numbers.get(position).copied().flatten(), entry.aggregate)
             {
-                if let Ok(atom) = aggregate_atom(term, numbers) {
-                    if let Some(slot) = usize::try_from(number)
-                        .ok()
-                        .and_then(|number| aggregate_atoms.get_mut(number))
-                    {
-                        *slot = Some(atom);
-                    }
+                // An unreadable aggregate holds no atom: its reading faults
+                // where the evaluator reads it. A stop ends the build.
+                let atom = match aggregate_atom(term, numbers) {
+                    Ok(atom) => atom,
+                    Err(AggregateRead::Unreadable(_)) => continue,
+                    Err(AggregateRead::Stopped(stop)) => return Err(stop),
+                };
+                if let Some(slot) = usize::try_from(number)
+                    .ok()
+                    .and_then(|number| aggregate_atoms.get_mut(number))
+                {
+                    *slot = Some(atom);
                 }
             }
         }
@@ -587,14 +648,14 @@ impl Built {
         let ids = (0..self.order.len())
             .map(FormulaNodeId::from_arena_index)
             .collect();
-        ClauseFormula {
+        Ok(ClauseFormula {
             shapes,
             plan,
             ids,
             atom_of,
             aggregate_atoms: std::sync::Arc::new(aggregate_atoms),
             root: 0,
-        }
+        })
     }
 }
 

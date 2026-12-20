@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::model::temporal::{Activation as ClauseActivation, TemporalProfile};
 use filament_eval::{CallAdmissionFailure, CallAdmissionLocus, CallAdmissionRecord, CallFailure};
-use filament_exact::LimitKind;
+use filament_exact::{LimitKind, Stop};
 use filament_semantic_value::admission::AdmissionRecord;
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
 
@@ -1860,7 +1860,7 @@ fn run_instance(
                         )
                     }
                     InstanceState::Active => {
-                        instance_activation_agrees(
+                        if let Err(stop) = instance_activation_agrees(
                             facts,
                             shape,
                             owner,
@@ -1868,7 +1868,10 @@ fn run_instance(
                             &instance,
                             anchor,
                             *scope,
-                        )?;
+                            call,
+                        )? {
+                            return Ok(Outcome::stopped(incomplete_of(stop)));
+                        }
                         evaluate(facts, trace, owner, *activation_position, trigger, call)?
                     }
                 },
@@ -1893,7 +1896,10 @@ fn run_instance(
 
 /// The owner's activation disposition of one instance the evaluator holds
 /// active, for the instance the request names only. The evaluator created the
-/// instance, so any owner answer other than `Active` is a disagreement.
+/// instance, so any owner answer other than `Active` is a disagreement. The
+/// declared capture types are rendered under the bounds of `call`; a bound or
+/// an interruption there is the inner stop.
+#[allow(clippy::too_many_arguments)]
 fn instance_activation_agrees(
     facts: &Facts<'_>,
     shape: &ClauseShape,
@@ -1902,7 +1908,8 @@ fn instance_activation_agrees(
     instance: &Instance,
     anchor: &EvidencePosition,
     scope: TriggerScope,
-) -> Result<(), CallFailure> {
+    call: &CallCounters<'_, '_>,
+) -> Result<Result<(), EvidenceStop>, CallFailure> {
     let request = facts.request;
     let incoming = ledger
         .instance(&facts.obligation, &instance.identity)
@@ -1928,10 +1935,18 @@ fn instance_activation_agrees(
                 Some(CaptureFact::Stale) => serde_json::json!({"fault":"stale"}),
             }
         };
-        let declared_type = fsl_semantics::model::domain_package::ValueTypeRef::Resolved(Box::new(
-            declared.clone(),
-        ))
-        .to_string();
+        let ctx = call.ctx();
+        let declared_ref =
+            fsl_semantics::model::domain_package::ValueTypeRef::Resolved(declared.clone());
+        let declared_type = match declared_ref.identity(ctx.bounds(), ctx.builder()) {
+            Ok(declared_type) => declared_type,
+            Err(stop) => {
+                return match crate::temporal::visit::portable(ctx, stop) {
+                    Ok(record) => Ok(Err(call.stopped(record))),
+                    Err(stop) => Err(subject_stop(stop)),
+                }
+            }
+        };
         captures.push(super::owner::ActivationCapture {
             name,
             declared_type,
@@ -1948,7 +1963,7 @@ fn instance_activation_agrees(
         }),
         scope,
     )?;
-    instance_is_active(owner_disposition(view.payload(), scope, request.execution)?)
+    instance_is_active(owner_disposition(view.payload(), scope, request.execution)?).map(Ok)
 }
 
 /// Assess the instance `trigger`, whose activation is established, under the
@@ -2000,6 +2015,10 @@ fn evaluate(
             }
             return match refused {
                 TemporalRefusal::Fault(internal) => Err(CallFailure::Fault(internal)),
+                // A bound or an interruption ends the call `Incomplete`.
+                TemporalRefusal::Stopped(record) => Ok(Outcome::stopped(
+                    incomplete_of(call.stopped(record)),
+                )),
                 // The evidence letters read no S6a condition, so none can
                 // be refused.
                 TemporalRefusal::ConditionRefused { .. } => Err(CallFailure::Fault(
@@ -2374,10 +2393,22 @@ fn refusal_kind(refused: &TemporalRefusal) -> (&'static str, Vec<(String, String
                 .to_owned(),
             ),
         ),
+        // A stop ends the call before a refusal is read.
+        TemporalRefusal::Stopped(_) => ("stopped", Vec::new()),
         TemporalRefusal::NativeConstruction(_)
         | TemporalRefusal::PopulationRefused { .. }
         | TemporalRefusal::Fault(_)
         | TemporalRefusal::ConditionRefused { .. } => ("fault", Vec::new()),
+    }
+}
+
+/// A kernel `stop` of reading the call's subject before any charge: a
+/// cancellation is the call's own `Cancelled`; any other stop is carried
+/// unchanged as the call's storage stop of its request (parameter 0).
+pub(super) fn subject_stop(stop: Stop) -> CallFailure {
+    match stop {
+        Stop::Cancelled { cause } => CallFailure::Cancelled(cause),
+        stop => CallFailure::Storage { parameter: 0, stop },
     }
 }
 

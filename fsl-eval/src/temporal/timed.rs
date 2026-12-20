@@ -237,16 +237,13 @@ impl TimedTrace {
         Ok(Self {
             stamps,
             through: self.through.as_ref().map(one).transpose()?,
-            looping: self
-                .looping
-                .as_ref()
-                .map(|looping| {
-                    Ok(TimedLoop {
-                        start: looping.start,
-                        delay: one(&looping.delay)?,
-                    })
-                })
-                .transpose()?,
+            looping: match &self.looping {
+                Some(looping) => Some(TimedLoop {
+                    start: looping.start,
+                    delay: one(&looping.delay)?,
+                }),
+                None => None,
+            },
             locked: self
                 .locked
                 .as_ref()

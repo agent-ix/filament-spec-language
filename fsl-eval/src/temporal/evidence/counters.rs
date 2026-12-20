@@ -253,6 +253,11 @@ impl<'m, 'c> CallCounters<'m, 'c> {
         self.ctx
     }
 
+    /// The stop of the context at `record`, at the assessed instance.
+    pub fn stopped(&self, record: Box<StopRecord>) -> EvidenceStop {
+        self.counts.stopped(record)
+    }
+
     /// The counters and the context apart, for a run that dispatches the
     /// context itself and counts its units here.
     pub fn parts(&mut self) -> (&mut Counts, &mut EvalContext<'c>) {
