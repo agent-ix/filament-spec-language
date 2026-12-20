@@ -4,16 +4,26 @@
 use super::*;
 use filament_checked::model::probabilistic::{Bound, BoundedMeasure, Event, ProbForm};
 use filament_contract_model::{NativeJoinLocus, NativeJoinLocusSource};
-use filament_exact::{Cancel, Integer, Rational};
+use filament_exact::{Integer, Rational};
 use fsl_package_base::wire_id::WireGraph;
 use fsl_package_read::input_preparation::InputPreparation;
 use fsl_package_read::{ProbabilityReadFailure, TimedModelNodes};
 
 fn number(value: u64) -> Rational {
-    Rational::from_integer(Integer::from(value))
+    {
+        let (b, s) = crate::emit::tests::execution();
+        filament_exact::Rational::from_parts(
+            &Integer::from(value),
+            &filament_exact::Integer::from(1_i64),
+            &b,
+            &s,
+        )
+        .expect("a rational")
+    }
 }
 
 fn assert_policy(error: ProbabilityReadFailure, claim: &OccurrenceKey, keys: &WireGraph) {
+    let (bounds, storage) = crate::emit::tests::execution();
     let ProbabilityReadFailure::Policy(policy) = error else {
         panic!("the represented clock claim has an explicit policy: {error:?}")
     };
@@ -23,7 +33,7 @@ fn assert_policy(error: ProbabilityReadFailure, claim: &OccurrenceKey, keys: &Wi
         fsl_semantics::check::TimedConstruct::ClockReadingPredicate
     );
     assert_eq!(fact, "probabilistic-clock-predicate");
-    assert_eq!(keys.key(node).unwrap(), *claim.node());
+    assert_eq!(keys.key(node, &bounds, &storage).unwrap(), *claim.node());
 }
 
 fn emitted(claims: &[&str], clocks: bool) -> (Arc<CheckedPackageV2>, Emission) {
@@ -125,7 +135,7 @@ fn clock_document(document: &[u8], clocks: bool) -> Vec<u8> {
 }
 
 fn emitted_models(unit: &[u8], documents: &[Vec<u8>]) -> (Arc<CheckedPackageV2>, Emission) {
-    let packages = fsl_model_intake::package_input(documents.iter().map(Vec::as_slice)).unwrap();
+    let packages = crate::emit::tests::model_input(documents.iter().map(Vec::as_slice)).unwrap();
     let package = check_linked_prepared(assemble_with_models(unit, &packages).unwrap())
         .unwrap_or_else(|refusals| panic!("the timed claims check: {refusals:?}"));
     let emission = emit_checked(&package).unwrap();
@@ -173,9 +183,10 @@ fn model_root<'a>(
     keys: &WireGraph,
     identity: &str,
 ) -> &'a TimedModelNodes {
+    let (bounds, storage) = crate::emit::tests::execution();
     let mut matching = roots.iter().filter(|root| {
         bare.package().resolved_graph().nodes.iter().any(|node| {
-            keys.key(&node.node_id).unwrap() == keys.key(&root.model).unwrap()
+            keys.key(&node.node_id, &bounds, &storage).unwrap() == keys.key(&root.model, &bounds, &storage).unwrap()
                 && matches!(&node.owner, Some(filament_contract_model::CheckedNodeOwner::Model { identity: owner, .. }) if owner.as_ref() == identity)
         })
     });
@@ -196,18 +207,19 @@ fn assert_pending(failure: ProbabilityReadFailure, expected: &str) {
 #[trace("FR-940-AC-39", "FR-230-AC-38")]
 #[test]
 fn timed_probability_horizons_do_not_borrow_a_foreign_or_ambiguous_time_source() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let (admitted, emission, documents) = two_models();
     prepared(&admitted, &emission, |bare, timed, keys, preparation| {
         assert_eq!(timed.len(), 2);
         let left = model_root(bare, timed, keys, &package_identity(&documents[0]));
         let right = model_root(bare, timed, keys, &package_identity(&documents[1]));
         assert_ne!(
-            keys.key(&left.model).unwrap(),
-            keys.key(&right.model).unwrap()
+            keys.key(&left.model, &bounds, &storage).unwrap(),
+            keys.key(&right.model, &bounds, &storage).unwrap()
         );
         assert_ne!(
-            keys.key(&left.source.unit).unwrap(),
-            keys.key(&right.source.unit).unwrap()
+            keys.key(&left.source.unit, &bounds, &storage).unwrap(),
+            keys.key(&right.source.unit, &bounds, &storage).unwrap()
         );
         let mut reversed = timed.to_vec();
         reversed.reverse();
@@ -219,7 +231,7 @@ fn timed_probability_horizons_do_not_borrow_a_foreign_or_ambiguous_time_source()
                     .unwrap();
                 assert_eq!(
                     form.time_unit,
-                    Some(keys.key(&expected.source.unit).unwrap())
+                    Some(keys.key(&expected.source.unit, &bounds, &storage).unwrap())
                 );
                 let (claim, _) = fsl_semantics::check::package_claim(form);
                 let ProbForm::Probability {
@@ -258,6 +270,7 @@ fn timed_probability_horizons_do_not_borrow_a_foreign_or_ambiguous_time_source()
 #[trace("FR-940-AC-6", "FR-254-AC-16", "FR-230-AC-32")]
 #[test]
 fn clock_policy_keeps_the_strict_foreign_place_refusal() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let (admitted, emission, documents) = two_models();
     prepared(&admitted, &emission, |bare, timed, keys, preparation| {
         let left = model_root(bare, timed, keys, &package_identity(&documents[0]));
@@ -293,7 +306,7 @@ fn clock_policy_keeps_the_strict_foreign_place_refusal() {
         // Keep every original member represented and add one genuine foreign place.
         let mut value = wire(&emission);
         let position = |id: &CheckedNodeId| {
-            let expected = keys.key(id).unwrap();
+            let expected = keys.key(id, &bounds, &storage).unwrap();
             keys.keys().iter().position(|key| key == &expected).unwrap()
         };
         let root_index = position(&left.metadata.node_id);
@@ -332,12 +345,22 @@ fn clock_policy_keeps_the_strict_foreign_place_refusal() {
             let key = |id: &CheckedNodeId| order.iter().find(|(node, _)| node == id).unwrap().1;
             key(left).cmp(key(right))
         });
-        crate::emit::timed_order::order_timed_aggregates(&mut ordered, bare.package().source_map())
-            .unwrap();
-        assert_eq!(
-            crate::emit::timed_order::first_out_of_order(&ordered, bare.package().source_map()),
+        crate::emit::timed_order::order_timed_aggregates(
+            &mut ordered,
+            bare.package().source_map(),
+            &bounds,
+            &storage,
+        )
+        .unwrap();
+        assert!(matches!(
+            crate::emit::timed_order::first_out_of_order(
+                &ordered,
+                bare.package().source_map(),
+                &bounds,
+                &storage
+            ),
             Ok(None)
-        );
+        ));
         // A declared root retains its identity when its aggregate is reordered.
         assert!(ordered[root_index].declaration.is_some());
         assert_eq!(
@@ -345,6 +368,8 @@ fn clock_policy_keeps_the_strict_foreign_place_refusal() {
                 &crate::emit::StructuralIds::default(),
                 &mut crate::wire_id::StructuralKeys::default(),
                 &ordered[root_index],
+                &bounds,
+                &storage
             )
             .unwrap(),
             ordered[root_index].node_id
@@ -383,13 +408,19 @@ fn prepared<R>(
         &mut InputPreparation<'_>,
     ) -> R,
 ) -> R {
+    let (bounds, storage) = crate::emit::tests::execution();
     let mut budget = V2ReadLimits::fixture().native_join_budget();
     let identities =
         crate::emit::identity_rows::identity_rows(emission, admitted, &mut budget).unwrap();
     let witness = crate::emit::equality_reader::equality_witness(emission, admitted, &mut budget)
         .expect("the original admitted unit witness");
-    let equality = crate::ReadEqualityRows::read(&witness.to_bytes(admitted).unwrap(), admitted)
-        .expect("strictly read equality and source-unit rows");
+    let equality = crate::ReadEqualityRows::read(
+        &witness.to_bytes(admitted, &bounds, &storage).unwrap(),
+        admitted,
+        &bounds,
+        &storage,
+    )
+    .expect("strictly read equality and source-unit rows");
     let bare = crate::BarePackage::new(admitted)
         .with_supply(
             crate::BareSupply {
@@ -399,10 +430,9 @@ fn prepared<R>(
             &mut budget,
         )
         .unwrap();
-    let cancel = Cancel::new();
     let mut preparation = InputPreparation::new(
-        Some(&mut budget),
-        &cancel,
+        &bounds,
+        &storage,
         NativeJoinLocus {
             source: NativeJoinLocusSource::Package,
             form: "timed-model-input",
@@ -414,19 +444,32 @@ fn prepared<R>(
 }
 
 fn occurrence(bare: &crate::BarePackage<'_>, name: &str) -> OccurrenceKey {
+    let (bounds, storage) = crate::emit::tests::execution();
     let selected = crate::AnalysisView::claim_name(bare, name).expect("the admitted claim");
     OccurrenceKey::new(
-        bare.node_key(&selected.declaration).unwrap(),
-        filament_exact::Origin::new(
-            filament_exact::Role::new("claim"),
-            selected.occurrence.ordinal,
-        ),
+        bare.node_key(&selected.declaration, &bounds, &storage)
+            .unwrap()
+            .expect("the selected declaration has a key"),
+        {
+            let (b, s) = crate::emit::tests::execution();
+            filament_exact::Origin::construct(
+                {
+                    let (b, s) = crate::emit::tests::execution();
+                    filament_exact::Role::construct(String::from("claim"), &b, &s).expect("a role")
+                },
+                selected.occurrence.ordinal,
+                &b,
+                &s,
+            )
+            .expect("an origin")
+        },
     )
 }
 
 #[trace("FR-940-AC-39", "FR-186-AC-12", "FR-186-AC-16", "FR-230-AC-38")]
 #[test]
 fn timed_probability_horizons_select_the_admitted_model_owner() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let (admitted, emission) = emitted(&[
         "unit s : Time = rational(1000, 1) * ms;",
         "reward cost on ConfigVersion::attemptUpdate = 1;",
@@ -442,7 +485,10 @@ fn timed_probability_horizons_select_the_admitted_model_owner() {
         let [root] = timed else {
             panic!("one timed owner")
         };
-        let unit = bare.node_key(&root.source.unit).unwrap();
+        let unit = bare
+            .node_key(&root.source.unit, &bounds, &storage)
+            .unwrap()
+            .expect("the source unit has a key");
         for name in [
             "Steps",
             "Seconds",
@@ -535,10 +581,16 @@ fn timed_probability_horizons_select_the_admitted_model_owner() {
                         threshold,
                     },
                 ) => {
-                    assert_eq!(
-                        q,
-                        &Rational::new(Integer::from(1_u64), Integer::from(2_u64)).unwrap()
-                    );
+                    assert_eq!(q, &{
+                        let (b, s) = crate::emit::tests::execution();
+                        filament_exact::Rational::from_parts(
+                            &Integer::from(1_u64),
+                            &Integer::from(2_u64),
+                            &b,
+                            &s,
+                        )
+                        .expect("a rational")
+                    });
                     assert_eq!(within, &number(5));
                     assert_eq!(threshold, &Bound::AtMost(number(3)));
                 }

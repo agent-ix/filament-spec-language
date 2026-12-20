@@ -535,9 +535,7 @@ pub fn evaluate_history_update(
         .reads()
         .map(|(location, observation)| (location.clone(), observation))
         .collect();
-    #[cfg(feature = "test-support")]
-    let mut allocation = history_update_allocation::reservation();
-    let machine = Machine::with_pre(
+    Machine::with_pre(
         package.checked().scope(),
         package.checked(),
         Some(package.clock_declaration_table()),
@@ -548,13 +546,8 @@ pub fn evaluate_history_update(
         },
         ctx,
         package.checked().dispatch_tables(),
-    );
-    #[cfg(feature = "test-support")]
-    let machine = match allocation.as_mut() {
-        Some(allocation) => machine.with_ordinary_allocation(allocation),
-        None => machine,
-    };
-    machine.run(row.body().root(), row.slots(), bindings)
+    )
+    .run(row.body().root(), row.slots(), bindings)
 }
 
 /// FR-179: evaluate a checked relation body over one transition per execution.
@@ -1951,9 +1944,11 @@ pub(crate) fn evaluate_protocol_slot_diagnostic(
     body: &filament_checked::CheckedBody,
     frame: fsl_foundation::diagnostic::ProtocolFrame<evaluate::ReferenceOrigins>,
     current: &ObjectEnvironment,
-    ctx: &mut EvalContext<'_>,
-    session: SessionLimits,
-    identity: filament_semantic_value::identity_limits::IdentityLimits,
+    invocation: (
+        &mut EvalContext<'_>,
+        SessionLimits,
+        filament_semantic_value::identity_limits::IdentityLimits,
+    ),
     owner: &fsl_foundation::budget::DiagnosticBudget,
 ) -> Result<
     fsl_foundation::diagnostic::DiagnosticEvaluation<evaluate::ReferenceOrigins>,
@@ -1964,7 +1959,7 @@ pub(crate) fn evaluate_protocol_slot_diagnostic(
         (body, None),
         frame,
         current,
-        (ctx, session, identity),
+        invocation,
         owner,
         None,
     )

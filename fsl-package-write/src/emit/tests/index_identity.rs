@@ -6,40 +6,41 @@ use filament_contract_model::{CheckedNodePathSegment as Segment, CheckedTerm};
 use std::hint::black_box;
 
 fn named(package: &str, name: &str, ordinal: u64) -> NodeKey {
-    NodeKey::new(package, vec![PathSegment::Text(name.to_owned())], ordinal)
-        .expect("a structural key")
+    crate::emit::tests::node_key(package, vec![PathSegment::Text(name.to_owned())], ordinal)
 }
 
 fn chain(depth: usize) -> Vec<NodeKey> {
     let mut keys = vec![named("index-identity", "leaf", 0)];
     for _ in 0..depth {
         let previous = keys.last().expect("the preceding key").clone();
-        keys.push(
-            NodeKey::new(
-                "index-identity",
-                vec![
-                    PathSegment::Text("wrap".to_owned()),
-                    PathSegment::Node(previous),
-                ],
-                0,
-            )
-            .expect("a structural key"),
-        );
+        keys.push(crate::emit::tests::node_key(
+            "index-identity",
+            vec![
+                PathSegment::Text("wrap".to_owned()),
+                PathSegment::Node(previous),
+            ],
+            0,
+        ));
     }
     keys
 }
 
 fn source_key_equality_preserves_all_identity_fields_without_comparison_allocation() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let left = chain(512).pop().expect("the deepest key");
     let equal = chain(512).pop().expect("an independently built equal key");
     let differing = [
         (equal.clone(), true),
         (
-            NodeKey::new("other-package", equal.path(), equal.ordinal()).unwrap(),
+            crate::emit::tests::node_key("other-package", segments(equal.view()), equal.ordinal()),
             false,
         ),
         (
-            NodeKey::new(equal.package(), equal.path(), equal.ordinal() + 1).unwrap(),
+            crate::emit::tests::node_key(
+                equal.package(),
+                segments(equal.view()),
+                equal.ordinal() + 1,
+            ),
             false,
         ),
         (named("index-identity", "other-leaf", 0), false),
@@ -47,11 +48,13 @@ fn source_key_equality_preserves_all_identity_fields_without_comparison_allocati
     let ids = StructuralIds::default();
     let holder = ids.id(&left);
     let mut reader = ids.key_reader();
-    let holder_key = reader.key(&holder).expect("the source identity");
+    let holder_key = reader
+        .key(&holder, &bounds, &storage)
+        .expect("the source identity");
     for (key, expected) in differing {
         let id = crate::wire_id::structural_id(&key);
         let id_key = reader
-            .key(&id)
+            .key(&id, &bounds, &storage)
             .expect("the independently held source identity");
         assert_eq!(holder == id, expected);
         let previous = allocation_counter::measure(|| {
@@ -96,6 +99,7 @@ fn nodes(keys: &[NodeKey], ids: &StructuralIds) -> Vec<CheckedSemanticNodeV2> {
 }
 
 fn rewrite(depth: usize, repeated: bool) -> (u64, Vec<u8>) {
+    let (bounds, storage) = crate::emit::tests::execution();
     let keys = chain(depth);
     let ids = StructuralIds::default();
     let mut nodes = nodes(&keys, &ids);
@@ -119,6 +123,8 @@ fn rewrite(depth: usize, repeated: bool) -> (u64, Vec<u8>) {
             },
             &mut probe,
             None,
+            &bounds,
+            &storage,
         )
         .expect("every operand is listed");
         assert_eq!(originals, keys);
@@ -152,4 +158,22 @@ fn structural_index_rewrite_reference_and_one_pass_preserve_the_same_identity_by
     let (_, one_pass) = rewrite(32, false);
     let (_, repeated) = rewrite(32, true);
     assert_eq!(one_pass, repeated);
+}
+
+/// The owned direct path of `key`, rebuilt from its borrowed view.
+fn segments(key: filament_exact::NodeKeyView<'_>) -> Vec<filament_exact::PathSegment> {
+    key.path()
+        .map(|segment| match segment {
+            filament_exact::PathSegmentView::Text(text) => {
+                filament_exact::PathSegment::Text(text.to_owned())
+            }
+            filament_exact::PathSegmentView::Node(operand) => {
+                filament_exact::PathSegment::Node(crate::emit::tests::node_key(
+                    operand.package(),
+                    segments(operand),
+                    operand.ordinal(),
+                ))
+            }
+        })
+        .collect()
 }

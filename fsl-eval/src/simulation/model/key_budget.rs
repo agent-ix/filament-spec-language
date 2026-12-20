@@ -181,7 +181,6 @@ impl OrdinaryBounds {
     pub(super) const fn storage(&self) -> &StorageBudget {
         &self.storage
     }
-
 }
 
 /// The builder bytes one model identity construction holds while it is live.

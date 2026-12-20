@@ -14069,7 +14069,7 @@ fn write_index_segments(
                     if is_preindexed_foreign(id, &holder) {
                         continue;
                     }
-                    let id_key = keys.key(id).map_err(invariant)?;
+                    let id_key = keys.key(id, bounds, storage).map_err(invariant)?;
                     if holds_segment(id, is_operand) || interned_aliases.contains_key(&id_key) {
                         #[cfg(feature = "test-support")]
                         for operand in id.path.iter().filter_map(|segment| match segment {
@@ -14089,7 +14089,7 @@ fn write_index_segments(
                             target_packages.get(&id_key).map(|package| package.as_ref()),
                             has_foreign_positions && key != &id_key,
                         )?;
-                        if seen.insert(keys.key(id).map_err(invariant)?) {
+                        if seen.insert(keys.key(id, bounds, storage).map_err(invariant)?) {
                             changes.push((id.clone(), new.clone()));
                         }
                         *id = new;
@@ -14697,3 +14697,6 @@ pub(crate) fn merge_equal_timed_nodes(
     }
     Ok(())
 }
+
+
+

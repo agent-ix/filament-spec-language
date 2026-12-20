@@ -107,7 +107,7 @@ pub(crate) fn expand<S: TransitionSystem>(
         Ok(expansion) => expansion,
         Err(stop) => return Ok(Expanded::Stopped(stop)),
     };
-    let items: Result<Vec<PendingSuccessor<S::TransitionId, S::State>>, StateKeyError> = expansion
+    let items = expansion
         .successors
         .into_iter()
         .map(|(transition, next)| -> Result<_, StateKeyError> {
@@ -122,7 +122,7 @@ pub(crate) fn expand<S: TransitionSystem>(
                 },
             ))
         })
-        .collect::<Result<Vec<_>, _>>();
+        .collect::<Result<Vec<PendingSuccessor<S::TransitionId, S::State>>, _>>();
     // A kernel stop of a successor's key encoding ends the expansion as a
     // stop; an encoding refusal stays the caller's refusal.
     let mut items = match items {

@@ -37,7 +37,7 @@ fn source_owned_bindings_retain_the_later_units_original_owner() {
          mode Tasks hi on O::step;\n\
          schedulable TaskClaim on Tasks under fixed_priority;\n"
     );
-    let inputs = fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).unwrap();
+    let inputs = crate::emit::tests::model_input(std::iter::empty::<&[u8]>()).unwrap();
     let graph = assemble_units_with_models(
         &[("a-primary", &primary), ("z-owner", &later)],
         "tasks.native",
@@ -141,7 +141,7 @@ fn schedulability_claim_rows_emit_selected_release_and_mode_switch_bindings() {
     selected_model["populations"][0]["members"] = json!([fixture::id("Counter")]);
     let document = crate::emit::tests::wire_bytes(&selected_model)
         .expect("the selected operation fixture serializes");
-    let packages = fsl_model_intake::package_input([document.as_slice()])
+    let packages = crate::emit::tests::model_input([document.as_slice()])
         .expect("the selected model document is admitted");
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
@@ -278,6 +278,7 @@ fn claim_node<'a>(wire: &'a Value, declaration: &Value) -> &'a Value {
 #[trace("TC-1202", "FR-454-AC-1")]
 #[test]
 fn emits_and_admits_the_normative_three_task_claim_bodies() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let (_, package) = package_from_text(
         "profile t = \"filament.temporal.complete/v1\";\n\
          dimension Time;\n\
@@ -377,7 +378,11 @@ fn emits_and_admits_the_normative_three_task_claim_bodies() {
         filament_contract_model::CheckedSchedulingPolicy::FixedPriority
     );
     assert_eq!(
-        response.response_bound().expect("response bound").value,
+        response
+            .response_bound(&bounds, &storage)
+            .unwrap()
+            .expect("response bound")
+            .value,
         filament_contract_model::CheckedLiteralValue::Rational {
             numerator: 12_i64.into(),
             denominator: 1_i64.into(),
@@ -688,12 +693,20 @@ fn the_node_id_follows_the_checked_premises_and_not_their_spelling() {
 
 fn exact(read: Option<filament_contract_model::CheckedLiteralRead<'_>>) -> String {
     use filament_contract_model::CheckedLiteralValue as V;
+    let (bounds, storage) = crate::emit::tests::execution();
+    let text = |value: &filament_exact::Integer| {
+        value
+            .to_decimal_text(&bounds, &storage)
+            .expect("a fixture integer renders")
+            .as_str()
+            .to_owned()
+    };
     match read.expect("the literal is present").value {
         V::Rational {
             numerator,
             denominator,
-        } => format!("{numerator}/{denominator}"),
-        V::Integer(value) => value.to_string(),
+        } => format!("{}/{}", text(&numerator), text(&denominator)),
+        V::Integer(value) => text(&value),
         other => panic!("an exact number, not {other:?}"),
     }
 }
@@ -701,18 +714,23 @@ fn exact(read: Option<filament_contract_model::CheckedLiteralRead<'_>>) -> Strin
 /// A task as the IR reader returns it: name, arrival, criticality, period,
 /// deadline, bcet, wcet, wcet_hi, priority, jitter and blocking.
 fn read_task(task: &filament_contract_model::CheckedSchedulabilityTaskRef<'_>) -> Vec<String> {
+    let (bounds, storage) = crate::emit::tests::execution();
     vec![
         task.name().to_owned(),
         format!("{:?}", task.arrival()),
         format!("{:?}", task.criticality()),
-        exact(Some(task.period())),
-        exact(Some(task.deadline())),
-        exact(Some(task.bcet())),
-        exact(Some(task.wcet())),
-        task.wcet_hi().map_or("-".to_owned(), |hi| exact(Some(hi))),
-        task.priority().map_or("-".to_owned(), |p| exact(Some(p))),
-        exact(Some(task.jitter())),
-        exact(Some(task.blocking())),
+        exact(Some(task.period(&bounds, &storage).unwrap())),
+        exact(Some(task.deadline(&bounds, &storage).unwrap())),
+        exact(Some(task.bcet(&bounds, &storage).unwrap())),
+        exact(Some(task.wcet(&bounds, &storage).unwrap())),
+        task.wcet_hi(&bounds, &storage)
+            .unwrap()
+            .map_or("-".to_owned(), |hi| exact(Some(hi))),
+        task.priority(&bounds, &storage)
+            .unwrap()
+            .map_or("-".to_owned(), |p| exact(Some(p))),
+        exact(Some(task.jitter(&bounds, &storage).unwrap())),
+        exact(Some(task.blocking(&bounds, &storage).unwrap())),
     ]
 }
 
@@ -727,6 +745,7 @@ fn strings(row: &[&str]) -> Vec<String> {
 #[trace("TC-1202", "FR-454-AC-1")]
 #[test]
 fn every_task_premise_reads_back_through_its_own_binding() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let fixed = compile_ctl(&ctl(
         &[
             "task a periodic 4 ms deadline 3 ms bcet 1 ms wcet 1 ms priority 1 lo;\n",
@@ -758,7 +777,10 @@ fn every_task_premise_reads_back_through_its_own_binding() {
         .find(|claim| claim.kind() == filament_contract_model::CheckedSchedulabilityKind::Response)
         .expect("R is admitted");
     assert_eq!(response.response_task(), Some("b"));
-    assert_eq!(exact(response.response_bound()), "5/1");
+    assert_eq!(
+        exact(response.response_bound(&bounds, &storage).unwrap()),
+        "5/1"
+    );
 
     let edf = compile_ctl(&ctl(
         &[
@@ -810,6 +832,7 @@ fn mixed_unit() -> String {
 #[trace("TC-1202", "FR-454-AC-3")]
 #[test]
 fn the_schedulability_lookup_resolves_its_triple_and_takes_only_its_own_form() {
+    let (bounds, storage) = crate::emit::tests::execution();
     use super::state_graph_claim::{admit, claim_of, compile, key as node_key};
     use crate::read::{
         clause_roots, resolve_clause_root, resolve_schedulability_root, resolve_state_graph_root,
@@ -821,7 +844,9 @@ fn the_schedulability_lookup_resolves_its_triple_and_takes_only_its_own_form() {
     let compiled = compile(&text);
     let admitted = admit(&compiled);
     let fp = claim_with(&compiled.wire, "schedulable", "fixed-priority");
-    let roots = schedulability_roots(&admitted).expect("the roots read");
+    let roots = schedulability_roots(&admitted, &bounds, &storage)
+        .unwrap()
+        .expect("the roots read");
     let [root] = &roots[..] else {
         panic!("one schedulability root: {roots:?}");
     };
@@ -839,7 +864,8 @@ fn the_schedulability_lookup_resolves_its_triple_and_takes_only_its_own_form() {
     );
 
     let recompiled = admit(&compile(&text));
-    let resolved = resolve_schedulability_root(&recompiled, &triple)
+    let resolved = resolve_schedulability_root(&recompiled, &triple, &bounds, &storage)
+        .unwrap()
         .expect("the lookup reads")
         .expect("the triple resolves");
     assert_eq!(resolved.occurrence(), &triple);
@@ -853,8 +879,18 @@ fn the_schedulability_lookup_resolves_its_triple_and_takes_only_its_own_form() {
         ["a", "b", "c"]
     );
 
-    let claim_at =
-        |node, ordinal| OccurrenceKey::new(node, Origin::new(Role::new("claim"), ordinal));
+    let claim_at = |node, ordinal| {
+        OccurrenceKey::new(
+            node,
+            Origin::construct(
+                Role::construct("claim".to_owned(), &bounds, &storage).unwrap(),
+                ordinal,
+                &bounds,
+                &storage,
+            )
+            .unwrap(),
+        )
+    };
     let state_graph = claim_of(&compiled.wire, "possible");
     let temporal = nodes(&compiled.wire)
         .iter()
@@ -862,7 +898,7 @@ fn the_schedulability_lookup_resolves_its_triple_and_takes_only_its_own_form() {
         .expect("the temporal clause node");
     for foreign in [
         claim_at(
-            NodeKey::new("pkg", vec![PathSegment::Text("missing".into())], 0).unwrap(),
+            crate::emit::tests::node_key("pkg", vec![PathSegment::Text("missing".into())], 0),
             0,
         ),
         claim_at(node_key(&compiled.wire, state_graph), 0),
@@ -870,36 +906,46 @@ fn the_schedulability_lookup_resolves_its_triple_and_takes_only_its_own_form() {
         claim_at(triple.node().clone(), 1),
         OccurrenceKey::new(
             triple.node().clone(),
-            Origin::new(Role::new("declaration"), 0),
+            Origin::construct(
+                Role::construct("declaration".to_owned(), &bounds, &storage).unwrap(),
+                0,
+                &bounds,
+                &storage,
+            )
+            .unwrap(),
         ),
     ] {
-        let looked = resolve_schedulability_root(&recompiled, &foreign).expect("the lookup reads");
+        let looked = resolve_schedulability_root(&recompiled, &foreign, &bounds, &storage)
+            .unwrap()
+            .expect("the lookup reads");
         assert_eq!(
             looked.map(|found| found.occurrence().clone()),
             Err(ClauseRootUnresolved {
                 root: foreign.clone()
             }),
-            "{foreign}"
+            "{foreign:?}"
         );
     }
 
     assert_eq!(
-        resolve_clause_root(&recompiled, &triple),
+        resolve_clause_root(&recompiled, &triple, &bounds, &storage).unwrap(),
         Err(ClauseRootUnresolved {
             root: triple.clone()
         })
     );
     assert_eq!(
-        resolve_state_graph_root(&recompiled, &triple),
+        resolve_state_graph_root(&recompiled, &triple, &bounds, &storage).unwrap(),
         Ok(Err(ClauseRootUnresolved {
             root: triple.clone()
         }))
     );
-    assert!(clause_roots(&recompiled)
+    assert!(clause_roots(&recompiled, &bounds, &storage)
+        .unwrap()
         .expect("the roots read")
         .iter()
         .all(|clause| clause.occurrence() != &triple));
-    assert!(state_graph_roots(&recompiled)
+    assert!(state_graph_roots(&recompiled, &bounds, &storage)
+        .unwrap()
         .expect("the roots read")
         .iter()
         .all(|graph| graph.occurrence() != &triple));

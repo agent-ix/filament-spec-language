@@ -11,6 +11,7 @@ const COLL_CART: &str = include_str!(
 #[trace("FSpec-FR-322")]
 #[test]
 fn coll_cart_shared_application_emits_with_nine_function_owners_and_source_rows() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let identity =
         fsl_foundation::SourceIdentity::new("example", "example:shop/values/collections/coll-cart");
@@ -34,6 +35,8 @@ fn coll_cart_shared_application_emits_with_nine_function_owners_and_source_rows(
         unit,
         Vec::new(),
         Vec::new(),
+        &bounds,
+        &storage,
     )
     .expect("the coll-cart program assembles")
     .check(
@@ -154,6 +157,7 @@ fn coll_cart_shared_application_emits_with_nine_function_owners_and_source_rows(
 #[trace("FSpec-FR-322", "FSpec-FR-825-AC-11")]
 #[test]
 fn recursive_drop_first_measure_and_body_emit_with_owner_grouped_ordinals() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let identity = fsl_foundation::SourceIdentity::new("qsl-3206-test", "recursive-drop-first");
     let source = r#"language "ix:native" edition "1-draft";
@@ -180,6 +184,8 @@ function example using v(): Boolean pure { let q: Sequence<Int[0, 9]> = sequence
         unit,
         Vec::new(),
         Vec::new(),
+        &bounds,
+        &storage,
     )
     .expect("the recursive example program assembles")
     .check(

@@ -7,7 +7,16 @@ pub fn selected_source_enum_rows(
     emission: &fsl_package_base::Emission,
     budget: &mut filament_contract_model::NativeJoinBudget,
 ) -> Result<Vec<filament_contract_model::SelectedSourceEnumRow>, crate::NativeRowError> {
-    crate::read::selected_rows::selected_source_enum_rows(emission, budget)
+    let mut ledger = fsl_package_base::NativeLedger::of(&*budget).map_err(|stop| {
+        crate::NativeRowError::stopped(
+            stop,
+            filament_contract_model::NativeJoinLocus {
+                source: filament_contract_model::NativeJoinLocusSource::Package,
+                form: "test-selected-rows",
+            },
+        )
+    })?;
+    crate::read::selected_rows::selected_source_enum_rows(emission, &mut ledger)
 }
 
 /// Materialize selected model-enum shapes for an integration-test
@@ -16,7 +25,16 @@ pub fn selected_ir_model_enum_shape_rows(
     emission: &fsl_package_base::Emission,
     budget: &mut filament_contract_model::NativeJoinBudget,
 ) -> Result<Vec<filament_contract_model::SelectedModelEnumShapeRow>, crate::NativeRowError> {
-    crate::read::selected_rows::selected_ir_model_enum_shape_rows(emission, budget)
+    let mut ledger = fsl_package_base::NativeLedger::of(&*budget).map_err(|stop| {
+        crate::NativeRowError::stopped(
+            stop,
+            filament_contract_model::NativeJoinLocus {
+                source: filament_contract_model::NativeJoinLocusSource::Package,
+                form: "test-selected-rows",
+            },
+        )
+    })?;
+    crate::read::selected_rows::selected_ir_model_enum_shape_rows(emission, &mut ledger)
 }
 
 /// Convert one selected collection row for an integration-test assertion.
@@ -236,14 +254,5 @@ pub(crate) fn source_use_cancel_for_test(
         .map_err(|_| SourceUseTestSupportError::Poisoned)
 }
 
-#[cfg(test)]
-pub(crate) fn source_use_consumed_for_test(
-    owner: &std::sync::Arc<std::sync::Mutex<fsl_package_base::UseEmissionBudgetState>>,
-) -> Result<(u64, u64), SourceUseTestSupportError> {
-    let consumed = owner
-        .lock()
-        .map_err(|_| SourceUseTestSupportError::Poisoned)?
-        .ledger
-        .consumed();
-    Ok((consumed.work, consumed.storage))
-}
+
+

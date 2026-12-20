@@ -25,7 +25,9 @@ use filament_contract_model::{
     CheckedNodeId, CheckedNodeTag, CheckedSemanticNodeV2, CheckedSourceMapEntry, CheckedTerm,
     LiteralKind, TimedModelForm,
 };
-use filament_exact::{Bounds, Integer, Outcome, OrderingOperator, OrderedOperands, Rational, Stop, StorageBudget};
+use filament_exact::{
+    Bounds, Integer, OrderedOperands, OrderingOperator, Outcome, Rational, Stop, StorageBudget,
+};
 use fsl_package_base::{EmitRefusal, OrderFault};
 use fsl_semantics::check::{
     clock_part_order, sort_clock_constraints, ClockConstraintOrder, ClockStepOrder, SlotMaximum,
@@ -182,9 +184,7 @@ impl<'g> Graph<'g> {
                     .as_str()
                     .or_else(|| value.number_text())
                     .ok_or(OrderFault::Malformed)?;
-                Ok(self
-                    .parse_rational(spelled)?
-                    .ok_or(OrderFault::Malformed)?)
+                Ok(self.parse_rational(spelled)?.ok_or(OrderFault::Malformed)?)
             }
             _ => Err(OrderFault::Malformed.into()),
         }
@@ -281,7 +281,9 @@ impl<'g> Graph<'g> {
                     key.push(Token::Text(text(name)?.into()));
                 }
             }
-            TimedModelForm::Model | TimedModelForm::Source => return Err(OrderFault::Malformed.into()),
+            TimedModelForm::Model | TimedModelForm::Source => {
+                return Err(OrderFault::Malformed.into())
+            }
         }
         Ok(key)
     }
@@ -757,16 +759,14 @@ fn rational_order(
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<Ordering, Stop> {
-    let less = |left: &Rational, right: &Rational| {
-        match filament_exact::order_numbers(
-            OrderingOperator::Less,
-            OrderedOperands::Rationals(left, right),
-            bounds,
-            storage,
-        ) {
-            Outcome::Completed(less) => Ok(less),
-            Outcome::Stopped(stop) => Err(stop),
-        }
+    let less = |left: &Rational, right: &Rational| match filament_exact::order_numbers(
+        OrderingOperator::Less,
+        OrderedOperands::Rationals(left, right),
+        bounds,
+        storage,
+    ) {
+        Outcome::Completed(less) => Ok(less),
+        Outcome::Stopped(stop) => Err(stop),
     };
     Ok(if less(left, right)? {
         Ordering::Less
@@ -792,9 +792,7 @@ fn compare_tokens(
         Token::Boolean(_) => 4,
     };
     match (left, right) {
-        (Token::Number(left), Token::Number(right)) => {
-            rational_order(left, right, bounds, storage)
-        }
+        (Token::Number(left), Token::Number(right)) => rational_order(left, right, bounds, storage),
         (Token::Text(left), Token::Text(right)) => Ok(left.cmp(right)),
         (Token::Boolean(left), Token::Boolean(right)) => Ok(left.cmp(right)),
         _ => Ok(rank(left).cmp(&rank(right))),
@@ -981,7 +979,8 @@ mod tests {
                         .or_insert(triple);
                 }
             }
-            let graph = Graph::new(&nodes, &source_map);
+            let (bounds, storage) = crate::emit::tests::execution();
+            let graph = Graph::new(&nodes, &source_map, &bounds, &storage);
             let apart = nested_id(7, "a");
             for query in [
                 &apart,
@@ -1046,14 +1045,18 @@ mod tests {
     fn model_correspondence_is_malformed_for_timed_order_key() {
         let nodes: [CheckedSemanticNodeV2; 0] = [];
         let source_map: [CheckedSourceMapEntry; 0] = [];
-        let graph = Graph::new(&nodes, &source_map);
+        let (bounds, storage) = crate::emit::tests::execution();
+        let graph = Graph::new(&nodes, &source_map, &bounds, &storage);
         let term = CheckedTerm::ModelCorrespondence {
             literal_types: Vec::new(),
             members: Vec::new(),
         };
         let mut key = Vec::new();
 
-        assert_eq!(graph.term(&term, &mut key), Err(OrderFault::Malformed));
+        assert_eq!(
+            term_key(&graph, &term, &mut key),
+            Err(OrderFault::Malformed)
+        );
     }
 
     /// A node of `ordinal` whose body is `body`.
@@ -1076,6 +1079,18 @@ mod tests {
         }
     }
 
+    /// The member key of `term`, under limits no fixture reaches.
+    fn term_key(
+        graph: &Graph<'_>,
+        term: &CheckedTerm,
+        key: &mut Vec<Token>,
+    ) -> Result<(), OrderFault> {
+        graph.term(term, key).map_err(|error| match error {
+            OrderError::Fault(fault) => fault,
+            OrderError::Stopped(stop) => panic!("generous limits: {stop:?}"),
+        })
+    }
+
     /// The recursive form this walk replaced, without its depth guard.
     fn recursive_term(
         graph: &Graph<'_>,
@@ -1094,7 +1109,11 @@ mod tests {
                 value_kind, value, ..
             } => {
                 key.push(Token::Text(value_kind.as_wire().into()));
-                key.push(literal_token(*value_kind, value));
+                key.push(
+                    graph
+                        .literal_token(*value_kind, value)
+                        .expect("generous limits"),
+                );
             }
             CheckedTerm::Aggregate { members, .. } => {
                 key.push(Token::Open);
@@ -1151,7 +1170,8 @@ mod tests {
             )]),
         )];
         let source_map: [CheckedSourceMapEntry; 0] = [];
-        let graph = Graph::new(&nodes, &source_map);
+        let (bounds, storage) = crate::emit::tests::execution();
+        let graph = Graph::new(&nodes, &source_map, &bounds, &storage);
         let ordinary = CheckedTerm::aggregate(vec![
             CheckedTerm::reference(crate::term_scan::deep::id(1)),
             CheckedTerm::binding(
@@ -1197,9 +1217,9 @@ mod tests {
         for term in [ordinary, dangling, refused, application, anchor] {
             let (mut expected, mut actual) = (Vec::new(), Vec::new());
             let want = recursive_term(&graph, &term, &mut expected);
-            let got = graph.term(&term, &mut actual);
+            let got = term_key(&graph, &term, &mut actual);
             assert_eq!(got, want);
-            assert_eq!(actual, expected);
+            assert_eq!(format!("{actual:?}"), format!("{expected:?}"));
         }
     }
 
@@ -1242,7 +1262,8 @@ mod tests {
             node_with(4, "d", CheckedTerm::literal_text(id(50), "end")),
         ];
         let source_map: [CheckedSourceMapEntry; 0] = [];
-        let graph = Graph::new(&nodes, &source_map);
+        let (bounds, storage) = crate::emit::tests::execution();
+        let graph = Graph::new(&nodes, &source_map, &bounds, &storage);
         let twice = CheckedTerm::aggregate(vec![
             CheckedTerm::reference(id(4)),
             CheckedTerm::reference(id(4)),
@@ -1251,8 +1272,8 @@ mod tests {
         for term in [twice, diamond] {
             let (mut expected, mut actual) = (Vec::new(), Vec::new());
             assert_eq!(recursive_term(&graph, &term, &mut expected), Ok(()));
-            assert_eq!(graph.term(&term, &mut actual), Ok(()));
-            assert_eq!(actual, expected);
+            assert_eq!(term_key(&graph, &term, &mut actual), Ok(()));
+            assert_eq!(format!("{actual:?}"), format!("{expected:?}"));
         }
     }
 
@@ -1266,14 +1287,17 @@ mod tests {
             let term = aggregate_chain(DEPTH, binding_chain(DEPTH, "b", leaf));
             let nodes: [CheckedSemanticNodeV2; 0] = [];
             let source_map: [CheckedSourceMapEntry; 0] = [];
-            let graph = Graph::new(&nodes, &source_map);
+            let (bounds, storage) = crate::emit::tests::execution();
+            let graph = Graph::new(&nodes, &source_map, &bounds, &storage);
             let mut key = Vec::new();
-            assert_eq!(graph.term(&term, &mut key), Ok(()));
-            let opens = key.iter().filter(|t| **t == Token::Open).count();
-            let closes = key.iter().filter(|t| **t == Token::Close).count();
+            assert_eq!(term_key(&graph, &term, &mut key), Ok(()));
+            let opens = key.iter().filter(|t| matches!(t, Token::Open)).count();
+            let closes = key.iter().filter(|t| matches!(t, Token::Close)).count();
             assert_eq!((opens, closes), (DEPTH, DEPTH));
             assert_eq!(key.len(), 2 * DEPTH + DEPTH + 2);
-            assert!(key.contains(&Token::Text("leaf".into())));
+            assert!(key
+                .iter()
+                .any(|t| matches!(t, Token::Text(value) if &**value == "leaf")));
             crate::term_scan::deep::dismantle(term);
         });
     }
@@ -1293,19 +1317,21 @@ mod tests {
                 CheckedTerm::literal_text(id(DEPTH as u64 + 1), "end"),
             ));
             let source_map: [CheckedSourceMapEntry; 0] = [];
-            let graph = Graph::new(&nodes, &source_map);
+            let (bounds, storage) = crate::emit::tests::execution();
+            let graph = Graph::new(&nodes, &source_map, &bounds, &storage);
             let mut key = Vec::new();
             let start = CheckedTerm::reference(id(1));
-            assert_eq!(graph.term(&start, &mut key), Ok(()));
+            assert_eq!(term_key(&graph, &start, &mut key), Ok(()));
             assert_eq!(key.len(), DEPTH * 3 + 2);
 
             let cycle = [
                 node_with(1, "place", CheckedTerm::reference(id(2))),
                 node_with(2, "place", CheckedTerm::reference(id(1))),
             ];
-            let graph = Graph::new(&cycle, &source_map);
+            let (bounds, storage) = crate::emit::tests::execution();
+            let graph = Graph::new(&cycle, &source_map, &bounds, &storage);
             assert_eq!(
-                graph.term(&start, &mut Vec::new()),
+                term_key(&graph, &start, &mut Vec::new()),
                 Err(OrderFault::Malformed)
             );
         });
@@ -1316,13 +1342,17 @@ mod tests {
     /// order; a refused case is refused `invalid_semantic_graph` at the
     /// case's locus.
     fn replay(cases: &[Value], selected: impl Fn(&Value) -> bool) {
+        let (bounds, storage) = crate::emit::tests::execution();
         let mut replayed = 0;
         for case in cases.iter().filter(|case| selected(case)) {
             let id = &case["id"];
             let fixture = case["fixture"]
                 .as_str()
                 .unwrap_or("fixtures/positive-timed-clause-nodes.json");
-            let outcome = crate::read::internal::test_support::reader_fixtures::read_fixture_graph(fixture, case.get("patch"));
+            let outcome = crate::read::internal::test_support::reader_fixtures::read_fixture_graph(
+                fixture,
+                case.get("patch"),
+            );
             if case["schema"] == "invalid" && case.get("expected").is_none() {
                 let Err(FixtureSupportError::Admission { code, locus }) = outcome else {
                     panic!("{id}: expected a typed refusal");
@@ -1343,8 +1373,8 @@ mod tests {
             }
             match (case["expected"].as_str(), outcome) {
                 (Some("admitted"), Ok((nodes, source_map))) => {
-                    let found = first_out_of_order(&nodes, &source_map)
-                        .unwrap_or_else(|fault| panic!("{id}: {fault}"));
+                    let found = first_out_of_order(&nodes, &source_map, &bounds, &storage)
+                        .unwrap_or_else(|fault| panic!("{id}: {fault:?}"));
                     assert_eq!(found, None, "{id} is in declared order");
                 }
                 (Some("admitted"), Err(refusal)) => panic!("{id} is admitted: {refusal:?}"),
@@ -1409,6 +1439,7 @@ mod tests {
     #[trace("FSpec-FR-322-AC-260", "FSpec-FR-322-AC-265")]
     #[test]
     fn the_producer_writes_the_declared_order() {
+        let (bounds, storage) = crate::emit::tests::execution();
         for fixture in [
             "fixtures/positive-timed-clause-nodes.json",
             "fixtures/positive-timed-slot-nodes.json",
@@ -1420,18 +1451,16 @@ mod tests {
                 list[first..].reverse();
             }
             assert_ne!(nodes, published, "{fixture}: some list moved");
-            assert_eq!(
-                order_timed_aggregates(&mut nodes, &source_map),
-                Ok(true),
+            assert!(
+                matches!(order_timed_aggregates(&mut nodes, &source_map, &bounds, &storage), Ok(true)),
                 "{fixture}"
             );
             assert_eq!(
                 nodes, published,
                 "{fixture}: the published order is restored"
             );
-            assert_eq!(
-                order_timed_aggregates(&mut nodes, &source_map),
-                Ok(false),
+            assert!(
+                matches!(order_timed_aggregates(&mut nodes, &source_map, &bounds, &storage), Ok(false)),
                 "{fixture}: an ordered package does not move"
             );
         }

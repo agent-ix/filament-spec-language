@@ -67,9 +67,9 @@ pub enum PastWindow {
     /// Time stamps `t_i - b` to `t_i - a`, under timestamped-event.
     Duration {
         /// The shortest age, non-negative.
-        a: Rational,
+        a: Box<Rational>,
         /// The longest age, at least `a`.
-        b: Rational,
+        b: Box<Rational>,
     },
 }
 
@@ -706,8 +706,8 @@ impl AggregateAtom {
                 b: *upper,
             },
             AggregateWindow::Duration(window) => PastWindow::Duration {
-                a: numbers.copy(window.lower())?,
-                b: numbers.copy(window.upper())?,
+                a: Box::new(numbers.copy(window.lower())?),
+                b: Box::new(numbers.copy(window.upper())?),
             },
         };
         let operator = match checked.comparison() {

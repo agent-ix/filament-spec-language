@@ -32,13 +32,9 @@ pub use contract_state::{
 };
 mod contracts;
 #[cfg(feature = "test-support")]
-pub use crate::value::with_history_update_allocation_probe;
-#[cfg(feature = "test-support")]
 pub use contracts::operation_clause_probe;
 mod diagnostic_frames;
 mod finite_replay;
-#[cfg(feature = "test-support")]
-pub mod finite_replay_probe;
 pub use finite_replay::FiniteReplayAdmissionError;
 mod domain;
 pub use domain::{finite_record_domain, FiniteRecordDomain};
@@ -306,9 +302,10 @@ impl<'k> SelectedKeys<'k> for MeteredKeys<'k, '_, '_> {
     }
 }
 
+pub use application::OperationRef;
 pub(crate) use application::{
     DiagnosticOperationInputs, DiagnosticValueInputs, FirstApplication, Observed,
-    ObservedIdentities, OperationRef,
+    ObservedIdentities,
 };
 pub use cells::Cell;
 pub use contract::{
@@ -3233,11 +3230,13 @@ impl<'a> ModelSystem<'a> {
         let reference_bindings = if let Some(package) = input.source_package() {
             match ReferenceBindings::bind(
                 package.checked(),
-                &model,
-                types,
-                &populations,
-                &universes,
-                &initial,
+                reference_bindings::ReferenceLiteralContext {
+                    model: &model,
+                    types,
+                    populations: &populations,
+                    universes: &universes,
+                    initial: &initial,
+                },
                 bounds,
                 storage,
             ) {
@@ -6958,8 +6957,7 @@ pub fn sample_model(
         system,
         position_limit,
         sampler,
-        seed,
-        trace,
+        (seed, trace),
         max_steps,
         None,
         ctx,
@@ -6972,8 +6970,7 @@ pub(super) fn sample_model_with_omitted_clause(
     system: &ModelSystem<'_>,
     position_limit: u64,
     sampler: &DefinitionRef,
-    seed: u64,
-    trace: u64,
+    (seed, trace): (u64, u64),
     max_steps: usize,
     omitted_clause: Option<NodeKey>,
     ctx: &mut EvalContext<'_>,

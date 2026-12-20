@@ -20,6 +20,7 @@ const TICK_TIMED_MODEL_NODES: &str = "fixtures/positive-tick-timed-model-nodes.j
 #[test]
 #[trace("FSpec-FR-322-AC-568", "FSpec-FR-322-AC-570")]
 fn guard_families_typed_writer_round_trips_nested_and_predicate_only_scopes() {
+    let (bounds, storage) = crate::emit::tests::execution();
     use fsl_package_read::internal::test_support::reader_fixtures::{
         admitted_fixture_bytes, apply_json_patch,
     };
@@ -51,7 +52,7 @@ fn guard_families_typed_writer_round_trips_nested_and_predicate_only_scopes() {
             &serde_json::to_vec(&raw).unwrap(),
         )
         .unwrap();
-        let models = crate::read::TimedModelNodes::from_admitted(&admitted).unwrap();
+        let models = crate::read::TimedModelNodes::from_admitted(&admitted, &bounds, &storage).unwrap();
         let written =
             crate::emit::emit_timed_models(&admitted, &models, crate::EmitLimits::fixture())
                 .unwrap();
@@ -71,9 +72,9 @@ fn guard_families_typed_writer_round_trips_nested_and_predicate_only_scopes() {
                     .nodes
                     .iter()
                     .map(|node| &node.node_id),
-            )
+             &bounds, &storage)
             .unwrap()
-            .key(&reread.resolved_graph().nodes[94].node_id)
+            .key(&reread.resolved_graph().nodes[94].node_id, &bounds, &storage)
             .unwrap();
             assert!(
                 child_zero_keys.insert(key),
@@ -89,11 +90,12 @@ fn guard_families_typed_writer_round_trips_nested_and_predicate_only_scopes() {
 #[test]
 #[trace("FSpec-FR-322-AC-568", "FSpec-FR-322-AC-570")]
 fn guard_families_typed_writer_retains_domains_alternatives_and_legacy_bytes() {
+    let (bounds, storage) = crate::emit::tests::execution();
     use fsl_package_read::internal::test_support::reader_fixtures::{
         admitted_fixture_bytes, admitted_guard_family_witness,
     };
     let original = admitted_guard_family_witness().unwrap();
-    let models = crate::read::TimedModelNodes::from_admitted(&original).unwrap();
+    let models = crate::read::TimedModelNodes::from_admitted(&original, &bounds, &storage).unwrap();
     let written =
         crate::emit::emit_timed_models(&original, &models, crate::EmitLimits::fixture()).unwrap();
     let reread = admitted_fixture_bytes(
@@ -160,7 +162,12 @@ fn guard_families_typed_writer_retains_domains_alternatives_and_legacy_bytes() {
                 .map(|index| reread.resolved_graph().nodes[index].node_id.clone())
         });
         let mut expected_wire = written_wire.clone();
-        fsl_package_base::wire_id::resolve_operand_slots(&mut expected_wire).unwrap();
+        fsl_package_base::wire_id::resolve_operand_slots(
+            &mut expected_wire,
+            &filament_contract_model::NativeJoinBudget::new(u64::MAX, u64::MAX),
+            Default::default(),
+            &filament_exact::Cancel::new(),
+        ).unwrap();
         expected_wire["semantic_graph"]["nodes"][output_index]["body"] =
             serde_json::to_value(&expected.body).unwrap();
         expected_wire["semantic_graph"]["nodes"][output_index]["node_id"] = old_layout;
@@ -187,6 +194,7 @@ fn assert_timed_reference_correspondence(
     before: &filament_contract_model::CheckedPackageV2,
     after: &filament_contract_model::CheckedPackageV2,
 ) {
+    let (bounds, storage) = crate::emit::tests::execution();
     let original = &before.resolved_graph().nodes;
     let written = &after.resolved_graph().nodes;
     assert_eq!(original.len(), written.len());
@@ -195,7 +203,7 @@ fn assert_timed_reference_correspondence(
         .zip(written)
         .map(|(old, new)| (old.node_id.clone(), new.node_id.clone()))
         .collect();
-    let keys = crate::wire_id::WireGraph::new(written.iter().map(|node| &node.node_id)).unwrap();
+    let keys = crate::wire_id::WireGraph::new(written.iter().map(|node| &node.node_id), &bounds, &storage).unwrap();
     for (index, (old, new)) in original.iter().zip(written).enumerate() {
         if old.semantic_form.as_ref() == "clock_guard"
             && old.node_id.path.iter().any(|segment| matches!(segment,
@@ -219,7 +227,7 @@ fn assert_timed_reference_correspondence(
         expected.map_node_ids(|id| renames.get(id).cloned());
         expected
             .dependencies
-            .sort_by_key(|id| keys.key(id).unwrap());
+            .sort_by_key(|id| keys.key(id, &bounds, &storage).unwrap());
         let mut expected_meta = serde_json::to_value(&expected).unwrap();
         let mut actual_meta = serde_json::to_value(new).unwrap();
         expected_meta.as_object_mut().unwrap().remove("body");
@@ -237,7 +245,6 @@ fn assert_timed_reference_correspondence(
 }
 
 fn assert_literal_and_reference_layout(expected: &Value, actual: &Value, node: usize) {
-    use std::str::FromStr;
     let mut pending = vec![(String::new(), expected, actual)];
     while let Some((path, left, right)) = pending.pop() {
         match (left, right) {
@@ -262,11 +269,18 @@ fn assert_literal_and_reference_layout(expected: &Value, actual: &Value, node: u
                     let right_number = text(&right["value"]);
                     let exact = |text: &str| {
                         let (numerator, denominator) = text.split_once('/').unwrap_or((text, "1"));
-                        filament_exact::Rational::new(
-                            filament_exact::Integer::from_str(numerator).unwrap(),
-                            filament_exact::Integer::from_str(denominator).unwrap(),
+                        let (bounds, storage) = crate::emit::tests::execution();
+                        let parse = |digits: &str| {
+                            filament_exact::Integer::parse_canonical(digits, &bounds, &storage)
+                                .expect("canonical integer digits")
+                        };
+                        filament_exact::Rational::from_parts(
+                            &parse(numerator),
+                            &parse(denominator),
+                            &bounds,
+                            &storage,
                         )
-                        .unwrap()
+                        .expect("a nonzero denominator")
                     };
                     assert_eq!(
                         exact(&left_number),
@@ -313,7 +327,12 @@ fn read_fixture(path: &Path) -> Value {
 
 fn resolved_fixture(value: &Value) -> Value {
     let mut resolved = value.clone();
-    fsl_package_base::wire_id::resolve_operand_slots(&mut resolved)
+    fsl_package_base::wire_id::resolve_operand_slots(
+            &mut resolved,
+            &filament_contract_model::NativeJoinBudget::new(u64::MAX, u64::MAX),
+            Default::default(),
+            &filament_exact::Cancel::new(),
+        )
         .expect("valid fixture operand rows resolve in their holders");
     resolved
 }
@@ -477,6 +496,7 @@ fn conformance_typed_timed_model_writer_emits_an_admitted_package() {
 #[trace("TC-685")]
 #[test]
 fn changed_timed_inputs_rekey_and_read_back_the_mutated_model() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let (_fspec, directory) = fspec_v2_fixtures();
     let mut base_wire = resolved_fixture(&read_fixture(
         &directory.join("positive-timed-model-nodes.json"),
@@ -505,7 +525,7 @@ fn changed_timed_inputs_rekey_and_read_back_the_mutated_model() {
         alternate["dependencies"]
             .as_array_mut()
             .unwrap()
-            .sort_by_key(|value| node_key_from_json(value).expect("dependency identity"));
+            .sort_by_key(|value| node_key_from_json(value, &bounds, &storage).expect("dependency identity"));
         alternate["occurrences"][0]["ordinal"] = json!(1);
         let alternate_id = alternate["node_id"].clone();
         nodes.push(alternate);

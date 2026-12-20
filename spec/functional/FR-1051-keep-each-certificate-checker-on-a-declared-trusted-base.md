@@ -552,7 +552,6 @@ outcomes. They do not read producer search state or process-global state:
 - `fsl_eval::automaton::policy::StepPolicy::copy_states` — copies supplied policy monitor states for the producer/search-side checked plan reader under its owner storage bound and the caller's finite deadline/cancellation; a denied reservation preserves its typed stop.
 - `fsl_eval::semantic_incomplete::snapshot` — reads only the catalog code and occurrence index from its passed incomplete-cause value, copies the catalog strings, and retains that same cause as the source; it reads no producer cache, search state or global state.
 - `fsl_eval::value::collections::ValueCollectionHalt::from` — converts a passed evaluator stop into a typed collection halt.
-- `fsl_eval::value::collections::retain_accumulator` — retains the supplied exact value under the owner's finite storage bound and caller-owned value-size bounds; a denied reservation returns the common typed stop.
 - `fsl_eval::value::collections::sum_exact` — sums supplied values under the checked value type and caller-owned value bounds, returning the existing typed collection outcome or common stop.
 - `fsl_eval::value::expression::evaluate_plan_node` — evaluates the supplied checked package node, scope and frame under caller-owned value/storage bounds and the finite deadline/cancellation handle; it creates a fresh evaluator over checked package data, reads no producer search state or global state and preserves common typed stops.
 

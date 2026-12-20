@@ -44,7 +44,7 @@ quire-rs = { git = "https://github.com/agent-ix/quire-rs", rev = "4b5ea0866de3f6
 # IR-owned staged identity, operation-member, and model-enum witness joins.
 filament-contract-model = { git = "https://github.com/agent-ix/filament-contract-ir", branch = "track/bounded-exec" }
 # Observation's checked-value vocabulary aligned to the same exact/semantic-value revisions.
-filament-observation = { git = "https://github.com/agent-ix/filament-observation", rev = "d4d6728cd66d37fbcfd040678b7191ed82fd92d7" }
+filament-observation = { git = "https://github.com/agent-ix/filament-observation", branch = "track/bounded-exec" }
 # filament-core-data, one rev for both crates. `fsl-semantics`' intake reads the
 # extraction frontend's lowering and the semantic IR; the integration tests lift
 # fixtures through the frontend (`tests/support/lift_document.rs`).

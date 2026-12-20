@@ -211,8 +211,7 @@ pub fn sample_timed(
     workload: &Workload,
     at: ChoicePoint,
     q: u32,
-    horizon: &Rational,
-    max_sample_steps: u64,
+    (horizon, max_sample_steps): (&Rational, u64),
     ctx: &mut EvalContext<'_>,
 ) -> Result<TimedSample, TimedSampleStop> {
     sample_timed_from(

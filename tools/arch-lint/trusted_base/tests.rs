@@ -3066,7 +3066,7 @@ fn plan_certificate_base_items_match_the_requirement() {
         .find(|row| row.id == "B-13")
         .expect("B-13 plan-certificate row is present");
     assert_eq!(plan_evaluator.type_items.len(), 8);
-    assert_eq!(plan_evaluator.recorded.len(), 31);
+    assert_eq!(plan_evaluator.recorded.len(), 30);
     assert!(plan_evaluator
         .recorded
         .contains(&"fsl_eval::automaton::policy::StepPolicy::copy_states"));
@@ -3075,7 +3075,7 @@ fn plan_certificate_base_items_match_the_requirement() {
         .iter()
         .chain(plan_evaluator.recorded.iter())
         .collect::<std::collections::BTreeSet<_>>();
-    assert_eq!(all_items.len(), 39);
+    assert_eq!(all_items.len(), 38);
     assert!(all_items.contains(
         &"fsl_eval::simulation::model::timed::weighted_plan_regions::native_weighted_draw_regions"
     ));

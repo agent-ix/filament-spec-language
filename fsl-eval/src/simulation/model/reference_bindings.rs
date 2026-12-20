@@ -211,11 +211,7 @@ impl ReferenceBindings {
         extended.extend(resolve_literals(
             literals,
             &barred,
-            context.model,
-            context.types,
-            context.populations,
-            context.universes,
-            context.initial,
+            context,
             bounds,
             storage,
         )?);
@@ -227,14 +223,17 @@ impl ReferenceBindings {
     /// name a fixed object, but not one that is created only by later states.
     pub(super) fn bind(
         graph: &CheckedGraph,
-        model: &StateModel,
-        types: &TypeEnvironment,
-        populations: &[StatePopulation],
-        universes: &BTreeMap<filament_checked::key::DeclarationKey, Vec<String>>,
-        initial: &[ModelSimState],
+        context: ReferenceLiteralContext<'_>,
         bounds: &filament_exact::Bounds,
         storage: &filament_exact::StorageBudget,
     ) -> Result<Self, fsl_semantics::model::observation::AdmissionFailure> {
+        let ReferenceLiteralContext {
+            model,
+            types,
+            populations,
+            universes,
+            initial,
+        } = context;
         let mut literals = BTreeSet::new();
         let mut barred = BTreeSet::new();
 
@@ -383,11 +382,13 @@ impl ReferenceBindings {
         Ok(Self::of_map(resolve_literals(
             literals,
             &barred,
-            model,
-            types,
-            populations,
-            universes,
-            initial,
+            ReferenceLiteralContext {
+                model,
+                types,
+                populations,
+                universes,
+                initial,
+            },
             bounds,
             storage,
         )?))
@@ -470,11 +471,13 @@ impl ReferenceBindings {
         extended.extend(resolve_literals(
             literals,
             &barred,
-            model,
-            types,
-            populations,
-            universes,
-            initial,
+            ReferenceLiteralContext {
+                model,
+                types,
+                populations,
+                universes,
+                initial,
+            },
             bounds,
             storage,
         )?);
@@ -614,11 +617,13 @@ impl ReferenceBindings {
         extended.extend(resolve_literals(
             literals,
             &BTreeSet::new(),
-            model,
-            types,
-            populations,
-            universes,
-            initial,
+            ReferenceLiteralContext {
+                model,
+                types,
+                populations,
+                universes,
+                initial,
+            },
             bounds,
             storage,
         )?);
@@ -730,17 +735,20 @@ fn literal_refs<'a>(
 fn resolve_literals(
     literals: BTreeSet<ReferenceLiteralKey>,
     barred: &BTreeSet<ReferenceLiteralKey>,
-    model: &StateModel,
-    types: &TypeEnvironment,
-    populations: &[StatePopulation],
-    universes: &BTreeMap<filament_checked::key::DeclarationKey, Vec<String>>,
-    initial: &[ModelSimState],
+    context: ReferenceLiteralContext<'_>,
     bounds: &filament_exact::Bounds,
     storage: &filament_exact::StorageBudget,
 ) -> Result<
     BTreeMap<ReferenceLiteralKey, ReferenceBinding>,
     fsl_semantics::model::observation::AdmissionFailure,
 > {
+    let ReferenceLiteralContext {
+        model,
+        types,
+        populations,
+        universes,
+        initial,
+    } = context;
     let budget = fsl_eval_kernel::policy_budget::Budget::new(bounds, storage);
     let mut bindings = BTreeMap::new();
     for literal in literals {

@@ -76,13 +76,13 @@ struct Alternative {
 pub fn weighted_plan_regions<Z>(
     timed: &TimedSystem<'_, '_>,
     initial: &TimedState,
-    parent: &[NativeWeightedPlanScenario],
-    actions: &[&Action],
+    (parent, actions): (&[NativeWeightedPlanScenario], &[&Action]),
     position: usize,
-    owner: &mut Z,
-    domain: Z::Zone,
-    bound: impl FnMut(&mut Z, &Z::Zone, usize, usize) -> Result<Option<(Rational, bool)>, Z::Stop>,
-    mut emit: impl FnMut(&mut Z, Z::Zone, Vec<NativeWeightedPlanScenario>) -> Result<(), Z::Stop>,
+    (owner, domain): (&mut Z, Z::Zone),
+    (bound, mut emit): (
+        impl FnMut(&mut Z, &Z::Zone, usize, usize) -> Result<Option<(Rational, bool)>, Z::Stop>,
+        impl FnMut(&mut Z, Z::Zone, Vec<NativeWeightedPlanScenario>) -> Result<(), Z::Stop>,
+    ),
     ctx: &mut EvalContext<'_>,
 ) -> Result<(), Z::Stop>
 where

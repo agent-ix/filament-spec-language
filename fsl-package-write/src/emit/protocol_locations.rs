@@ -556,7 +556,7 @@ fn has_operator(graph: &SourceCheckedGraph, key: &NodeKey, class: Operator) -> b
 #[cfg(test)]
 mod tests {
     use super::*;
-    use filament_exact::PathSegment;
+    use filament_exact::PathSegmentView;
     use filament_semantic_value::checking::{CheckMode, CheckingLimits};
     use fsl_semantics::check::{test_support::ZeroRewardEvaluator, PackageDeclarations};
     use ix_trace_rs::trace;
@@ -568,15 +568,16 @@ mod tests {
     #[test]
     fn query_and_equality_keep_actual_parent_operands_and_checked_locations() {
         let qsl3309_parser_context = fsl_cst::ParserContext::new();
+        let (bounds, storage) = crate::emit::tests::execution();
         fn application_form(key: &NodeKey) -> String {
-            match key.path().get(1) {
-                Some(PathSegment::Text(form)) => form.clone(),
+            match key.view().path().nth(1) {
+                Some(PathSegmentView::Text(form)) => form.to_owned(),
                 _ => panic!("an expression application has its form in the key path"),
             }
         }
 
         let document = include_bytes!("../../../examples/config-version/model.semantic-ir.json");
-        let packages = fsl_model_intake::package_input([document.as_slice()])
+        let packages = crate::emit::tests::model_input([document.as_slice()])
             .expect("the actual ConfigVersion model admits");
         let source = r#"language "ix:native" edition "1-draft";
 profile v = "filament.model.complete/v1";
@@ -604,6 +605,8 @@ protocol Places using p over (call: Reference<C::ConfigVersion>) on each (opened
             &unit.selections().models,
             &packages,
             fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+            &bounds,
+            &storage,
         )
         .expect("the selected Model admits");
         let graph = PackageDeclarations::assemble(
@@ -612,6 +615,8 @@ protocol Places using p over (call: Reference<C::ConfigVersion>) on each (opened
             unit,
             models,
             Vec::new(),
+            &bounds,
+            &storage,
         )
         .expect("the source assembles")
         .check(
@@ -628,7 +633,8 @@ protocol Places using p over (call: Reference<C::ConfigVersion>) on each (opened
             .expect("the actual count capture");
         let root = capture.initializer().root().location();
         let origins = HashSet::from([&root.origin]);
-        let applications = applications_at(&graph, &origins);
+        let applications = applications_at(&graph, &origins, &bounds, &storage)
+            .expect("the occurrence walk admits");
         let root_keys = applications.get(root).expect("the lowered count root");
         // The count and query applications share the root location. Select
         // the retained count by its actual direct operands instead of
@@ -672,7 +678,7 @@ protocol Places using p over (call: Reference<C::ConfigVersion>) on each (opened
                     .map(|(location, _)| (*location).clone())
                     .collect::<Vec<_>>();
                 let [location] = locations.as_slice() else {
-                    panic!("each retained operand has one actual location: {operand}");
+                    panic!("each retained operand has one actual location: {operand:?}");
                 };
                 let operation = application_form(operand);
                 let (expected_path, expected_kind) = match operation.as_str() {
@@ -717,8 +723,9 @@ protocol Places using p over (call: Reference<C::ConfigVersion>) on each (opened
         .expect("the actual emitted protocol and all its locations admit");
         let wire: serde_json::Value = serde_json::from_slice(read.emission().package().bytes())
             .expect("the actual emitted wire");
-        let structural = fsl_package_read::internal::read::wire_graph(read.admitted())
-            .expect("the admitted structural correspondence");
+        let structural =
+            fsl_package_read::internal::read::wire_graph(read.admitted(), &bounds, &storage)
+                .expect("the admitted structural correspondence");
         let rows = wire["checked_term_data"]["protocol_locations"]
             .as_array()
             .expect("the actual protocol rows");
@@ -738,12 +745,15 @@ protocol Places using p over (call: Reference<C::ConfigVersion>) on each (opened
                     }
                     let id: CheckedNodeId = serde_json::from_value(row["application"].clone())
                         .expect("the actual application id");
-                    structural.key(&id).expect("the actual producer key") == operand
+                    structural
+                        .key(&id, &bounds, &storage)
+                        .expect("the actual producer key")
+                        == operand
                 })
                 .count();
             assert_eq!(
                 matching, expected_visits,
-                "each direct operand keeps one row per checked visit: {operand}"
+                "each direct operand keeps one row per checked visit: {operand:?}"
             );
         }
     }
