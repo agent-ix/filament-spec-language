@@ -376,7 +376,7 @@ fn index_reads_ordered_collection_elements_and_returns_no_element_out_of_range()
             vec![collection(&collection_type, ints(&values))],
             route::bounds(),
         );
-        assert!(same_value(&completed(&good), &int(expected)));
+        assert!(same_value(completed(&good), &int(expected)));
 
         for bad_index in bad_indexes {
             let checked = check(
@@ -628,7 +628,7 @@ fn q04_empty_fold_uses_identity_and_empty_reduce_is_undefined_or_refused() {
             empty(),
             route::bounds(),
         );
-        assert!(same_value(&completed(&folded), &int(0)));
+        assert!(same_value(completed(&folded), &int(0)));
 
         let checked = check(&package, &[("e", copy_type(&source))], &reduce).unwrap();
         let bounds = route::bounds();
@@ -737,7 +737,7 @@ fn q05_set_and_bag_steps_must_be_in_the_syntactic_catalog() {
         vec![collection(&set, ints(&[1, 2, 3]))],
         route::bounds(),
     );
-    assert!(same_value(&completed(&result), &int(6)));
+    assert!(same_value(completed(&result), &int(6)));
     check(
         &package,
         &parameters,
@@ -1108,7 +1108,7 @@ fn q10_contains_stops_at_the_first_equal_member_and_size_only_retains() {
         route::bounds(),
         &objects,
     );
-    assert!(same_value(&completed(&size), &int(2)));
+    assert!(same_value(completed(&size), &int(2)));
 }
 
 #[trace("FSpec-TC-190", "FSpec-FR-145-AC-8")]
@@ -1126,7 +1126,7 @@ fn q11_fold_charges_visit_step_and_one_accumulator_retain() {
     );
     let arguments = || vec![collection(&sequence, ints(&[1, 2]))];
     let result = run(&package, &parameters, &fold, arguments(), route::bounds());
-    assert!(same_value(&completed(&result), &int(3)));
+    assert!(same_value(completed(&result), &int(3)));
 
     let limited = run(&package, &parameters, &fold, arguments(), cancelled());
     assert_eq!(format!("{:?}", limited.outcome), cancelled_stop());
@@ -1176,7 +1176,7 @@ fn q12_sum_charges_visits_additions_and_one_scalar_retain() {
         vec![collection(&sequence, ints(&[1, 2]))],
         route::bounds(),
     );
-    assert!(same_value(&completed(&result), &int(3)));
+    assert!(same_value(completed(&result), &int(3)));
     // Two visits, one integer addition, then the scalar retain.
 
     let empty = run(
@@ -1186,7 +1186,7 @@ fn q12_sum_charges_visits_additions_and_one_scalar_retain() {
         vec![collection(&sequence, Vec::new())],
         route::bounds(),
     );
-    assert!(same_value(&completed(&empty), &int(0)));
+    assert!(same_value(completed(&empty), &int(0)));
 
     let limited = run(
         &package,
