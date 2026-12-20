@@ -752,7 +752,7 @@ pub const MAX_CASES_COUNT: u64 = (1 << 53) - 1;
 #[derive(Clone)]
 pub enum ModelBasedTestInput<'a> {
     /// An S4 source package.
-    Source(ModelCheckInput<'a>),
+    Source(Box<ModelCheckInput<'a>>),
     /// A model input prepared from admitted package facts and original supply.
     Package(&'a super::PackageModelInput<'a>),
 }
@@ -760,7 +760,7 @@ pub enum ModelBasedTestInput<'a> {
 impl ModelBasedTestInput<'_> {
     fn input(&self) -> ModelCheckInput<'_> {
         match self {
-            Self::Source(input) => input.clone(),
+            Self::Source(input) => ModelCheckInput::clone(input),
             Self::Package(package) => package.input(),
         }
     }
@@ -808,7 +808,7 @@ fn run_model_based_test_with_model(
     let mut record = match &package {
         ModelBasedTestInput::Source(input) => {
             let source = source_owner(input).map_err(request_error)?;
-            run_selected_clause(source, input.clone(), request, model, admission, ctx)?
+            run_selected_clause(source, ModelCheckInput::clone(input), request, model, admission, ctx)?
         }
         ModelBasedTestInput::Package(input) => {
             run_selected_package_clause(input, request, model, admission, ctx)?

@@ -753,7 +753,7 @@ pub(crate) fn enumerable(value_type: &ValueType) -> bool {
 /// such, indexed in declaration order with the last field moving fastest and
 /// an absent optional field first.
 pub(super) enum Space {
-    Plain(Domain),
+    Plain(Box<Domain>),
     Enum(Vec<Value>),
     Composite {
         declaration: NodeKey,
@@ -834,7 +834,7 @@ impl Drop for Space {
 /// space wrapped as a [`Domain::Space`], leaving `space` without children.
 fn take_space_children(space: &mut Space, out: &mut Vec<Domain>) {
     match space {
-        Space::Plain(domain) => out.push(std::mem::replace(domain, Domain::Boolean)),
+        Space::Plain(domain) => out.push(std::mem::replace(&mut **domain, Domain::Boolean)),
         Space::Enum(_) => {}
         Space::Composite { fields, .. } => out.extend(
             fields
@@ -1346,7 +1346,7 @@ impl<'a, 'r, 'v> Fold for Builder<'a, 'r, 'v> {
                 self.boxed(built_space(&mut first(kids)?)?)
                     .ok_or(NoDomain)?,
             )),
-            Building::Plain => Built::Space(Space::Plain(built_domain(&mut first(kids)?)?)),
+            Building::Plain => Built::Space(Space::Plain(Box::new(built_domain(&mut first(kids)?)?))),
             Building::Composite {
                 declaration,
                 optional,
@@ -5219,10 +5219,10 @@ mod deep_tests {
                         payload_type: Arc::new(ValueType::Boolean),
                         inner: Box::new(domain),
                     },
-                    1 => Domain::Space(Box::new(Space::Plain(domain))),
+                    1 => Domain::Space(Box::new(Space::Plain(Box::new(domain)))),
                     _ => Domain::Space(Box::new(Space::Composite {
                         declaration: declaration.clone(),
-                        fields: vec![(false, Space::Plain(domain))],
+                        fields: vec![(false, Space::Plain(Box::new(domain)))],
                         order: vec![0],
                         selectors: None,
                     })),

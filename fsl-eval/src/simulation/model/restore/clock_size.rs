@@ -28,7 +28,7 @@ impl<'s> Restore<'s, '_, '_> {
             return Err(bad());
         };
         let key_type = match self.clock_reference_kind(&map.keys)? {
-            Kind::Value(value_type) => value_type,
+            Kind::Value(value_type) => *value_type,
             Kind::Map(_) => return Err(bad()),
         };
         let rows = self.map(raw)?;
@@ -73,9 +73,11 @@ impl<'s> Restore<'s, '_, '_> {
         let mut aliases = Vec::new();
         loop {
             match value {
-                ValueTypeRef::Resolved(value) => return Ok(Kind::Value(self.copy_type(value)?)),
+                ValueTypeRef::Resolved(value) => return Ok(Kind::Value(Box::new(self.copy_type(value)?))),
                 ValueTypeRef::Native(native) => {
-                    return native_type(*native).map(Kind::Value).ok_or_else(bad)
+                    return native_type(*native)
+                        .map(|value| Kind::Value(Box::new(value)))
+                        .ok_or_else(bad)
                 }
                 ValueTypeRef::Package(key) => {
                     self.tick()?;
@@ -92,7 +94,7 @@ impl<'s> Restore<'s, '_, '_> {
                                 self.ctx.bounds(),
                                 self.ctx.builder(),
                             )
-                            .map(Kind::Value);
+                            .map(|value| Kind::Value(Box::new(value)));
                         }
                         _ => return Err(bad()),
                     }
@@ -105,7 +107,7 @@ impl<'s> Restore<'s, '_, '_> {
 
 enum Kind<'a> {
     Map(&'a fsl_semantics::model::domain_package::MapTypeRecord),
-    Value(ValueType),
+    Value(Box<ValueType>),
 }
 
 fn native_type(native: NativeValueType) -> Option<ValueType> {

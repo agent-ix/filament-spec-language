@@ -430,8 +430,8 @@ fn aggregate_atom(
         // Duration terms are carried in the package as quantities of the
         // clause clock's unit; their magnitudes are exact rationals.
         "duration" => PastWindow::Duration {
-            a: aggregate_rational(term, "lower", numbers)?,
-            b: aggregate_rational(term, "upper", numbers)?,
+            a: Box::new(aggregate_rational(term, "lower", numbers)?),
+            b: Box::new(aggregate_rational(term, "upper", numbers)?),
         },
         _ => return Err(aggregate_fault().into()),
     };

@@ -43,7 +43,7 @@ pub struct GeneratedInitial<'s, 'a> {
 
 enum InitialSource<'s, 'a> {
     Domain(super::initial_domain::States<'s, 'a>),
-    Staged(super::Generated<'s>),
+    Staged(Box<super::Generated<'s>>),
 }
 
 impl GeneratedInitial<'_, '_> {
@@ -557,12 +557,12 @@ impl<'a> ModelSystem<'a> {
         let source = if self.initial_domain {
             InitialSource::Domain(super::initial_domain::states(self))
         } else {
-            InitialSource::Staged(super::generated(
+            InitialSource::Staged(Box::new(super::generated(
                 &self.initial_base,
                 &self.initial_stages,
                 #[cfg(feature = "test-support")]
                 &self.generated_initial,
-            ))
+            )))
         };
         GeneratedInitial {
             source,
