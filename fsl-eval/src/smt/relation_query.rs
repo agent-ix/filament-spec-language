@@ -6,6 +6,7 @@ use filament_checked::model::observation::Observation;
 use filament_checked::node::NodeKind;
 use filament_exact::Value;
 
+use crate::context::EvalContext;
 use crate::model_subject::ModelSubject;
 use crate::simulation::model::ModelSystem;
 use crate::smt::expression::{Reader, Sym, Views};
@@ -32,6 +33,7 @@ pub fn encode_relation_tuple(
     relation: &CheckedModelRelation,
     subject: &ModelSubject<'_>,
     arguments: &[Value],
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Vec<u8>, SmtEncodingRefusal> {
     let mut pending = vec![relation.body().root()];
     while let Some(node) = pending.pop() {
@@ -60,14 +62,14 @@ pub fn encode_relation_tuple(
         let admits = matches!(
             (argument, value_type),
             (Value::Reference(_), filament_exact::ValueType::Reference(_))
-        ) || value_type.admits(argument, ctx.bounds(), ctx.builder());
+        ) || value_type.admits(argument, ctx.bounds(), ctx.builder())?;
         if !admits {
             return Err(SmtEncodingRefusal::fault(
                 "a concrete relation value has its checked type",
             ));
         }
     }
-    let system = ModelSystem::new(subject.simulation.clone())
+    let system = ModelSystem::new(subject.simulation.clone(), ctx)
         .map_err(|_| SmtEncodingRefusal::fault("the relation tuple subject is admitted"))?;
     let symbolic = system.symbolic()?;
     let layout = StateLayout::of(&symbolic)?;

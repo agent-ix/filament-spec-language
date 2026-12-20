@@ -45,6 +45,7 @@ use filament_checked::model::state_clause::CheckedStateClause;
 use filament_exact::NodeKey;
 use fsl_package_base::CheckedPackage;
 
+use crate::context::EvalContext;
 use crate::model_subject::ModelSubject;
 use crate::simulation::model::{ModelSystem, SymbolicSubject};
 use crate::smt::expression::{Encoded, Reader, Sym, Views};
@@ -152,6 +153,7 @@ fn refinement_of<'p>(
 pub fn encode_refinement_query(
     request: &RefinementCertificateRequest<'_>,
     kind: RefinementQueryKind,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Vec<u8>, SmtEncodingRefusal> {
     let refinement = refinement_of(request)?;
     let row = match kind {
@@ -212,12 +214,13 @@ pub fn encode_refinement_query(
         }
     };
 
-    let concrete_system = ModelSystem::new(request.concrete.simulation.clone())
+    let concrete_system = ModelSystem::new(request.concrete.simulation.clone(), ctx)
         .map_err(|failure| Refusal::SubjectAdmission(Box::new(failure)))?;
-    let abstract_system = ModelSystem::new(request.abstract_.simulation.clone())
+    let abstract_system = ModelSystem::new(request.abstract_.simulation.clone(), ctx)
         .map_err(|failure| Refusal::SubjectAdmission(Box::new(failure)))?;
     let concrete = concrete_system.symbolic()?;
     let abstract_ = abstract_system.symbolic()?;
+    let (bounds, storage) = (ctx.bounds(), ctx.builder());
     let concrete_layout = StateLayout::of(&concrete)?;
     let abstract_layout = StateLayout::of(&abstract_)?;
     let sides = Sides {
@@ -225,6 +228,8 @@ pub fn encode_refinement_query(
         concrete: (&concrete, &concrete_layout),
         abstract_: (&abstract_, &abstract_layout),
         preimages: preimages(refinement, &concrete, &abstract_)?,
+        bounds,
+        storage,
     };
 
     let first = StateCopy::at(0);
@@ -239,14 +244,14 @@ pub fn encode_refinement_query(
     }
     for copy in &copies {
         for range in concrete_layout.ranges(copy) {
-            script.assert(&range.normal());
+            script.assert(&range.normal(bounds, storage)?);
         }
     }
     if row.is_none() {
-        script.assert(&concrete_layout.initial(&first, &concrete)?.normal());
+        script.assert(&concrete_layout.initial(&first, &concrete)?.normal(bounds, storage)?);
     }
     for hypothesis in sides.hypotheses(request.package, &first)? {
-        script.assert(&hypothesis.normal());
+        script.assert(&hypothesis.normal(bounds, storage)?);
     }
     let negated = match (row, operation) {
         (Some((position, row)), Some(operation)) => {
@@ -275,7 +280,7 @@ pub fn encode_refinement_query(
         }
         _ => sides.initial_negation(&first)?,
     };
-    script.assert(&negated.normal());
+    script.assert(&negated.normal(bounds, storage)?);
     if script.closing_command_exceeded() {
         return Err(Refusal::TooLarge {
             measure: Measure::ScriptBytes,
@@ -295,6 +300,8 @@ struct Sides<'q, 'a> {
     abstract_: (&'q SymbolicSubject<'a>, &'q StateLayout),
     /// For each abstract object, the index of its concrete preimage.
     preimages: Vec<usize>,
+    bounds: &'q filament_exact::Bounds,
+    storage: &'q filament_exact::StorageBudget,
 }
 
 /// The concrete preimage of each abstract object: the object of the
@@ -516,10 +523,12 @@ impl Sides<'_, '_> {
         let mut hypotheses = Vec::new();
         for clause in clauses {
             for (index, object) in subject.objects.iter().enumerate() {
-                if !subject
-                    .types
-                    .conforms(object.type_id.clone(), clause.context().clone())
-                {
+                if !subject.types.conforms(
+                    &object.type_id,
+                    clause.context(),
+                    self.bounds,
+                    self.storage,
+                )? {
                     continue;
                 }
                 let (value, defined) = Reader::new(
@@ -672,10 +681,10 @@ impl Sides<'_, '_> {
         }
         let mut alternatives = Vec::new();
         let results = result_values(declared);
-        for result in results.iter().cloned() {
+        for result in &results {
             let result =
                 match result {
-                    Some(value) => Some(symbol_of(subject, &value).ok_or_else(|| {
+                    Some(value) => Some(symbol_of(subject, value).ok_or_else(|| {
                         Refusal::ParameterDomain {
                             operation: declared.name.clone(),
                             parameter: "result".to_owned(),
