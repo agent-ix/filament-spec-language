@@ -258,3 +258,51 @@ pub(crate) fn rational_text(value: &Rational, route: &RouteParts<'_>) -> Result<
         .to_decimal_text(route.bounds(), route.storage())?;
     Ok(format!("{}/{}", numerator.as_str(), denominator.as_str()))
 }
+
+/// Finite bounds and a builder owner for the unit tests of this crate, and
+/// the route parts over them.
+#[cfg(test)]
+pub(crate) mod fixture {
+    use filament_exact::{Bounds, Cancel, Integer, Rational, StorageBudget, StorageClass, ValueLimits};
+
+    use super::RouteParts;
+
+    /// Generous value limits and a one-mebibyte builder owner, never cancelled.
+    pub(crate) fn context() -> (Bounds, StorageBudget) {
+        (
+            Bounds::new(
+                ValueLimits {
+                    integer_bits: 65_536,
+                    decimal_digits: 65_536,
+                    scale_expansion: 65_536,
+                    text_input_bytes: 1_048_576,
+                    text_scalars: 1_048_576,
+                    normalized_scalars: 18_874_368,
+                    unit_edges: 65_536,
+                    value_occurrences: 1_000_000,
+                },
+                Cancel::new(),
+            ),
+            StorageBudget::new(StorageClass::Builder, 1 << 20),
+        )
+    }
+
+    /// The route parts over `bounds` and `storage`.
+    pub(crate) fn route<'b>(bounds: &'b Bounds, storage: &StorageBudget) -> RouteParts<'b> {
+        RouteParts {
+            bounds,
+            storage: storage.clone(),
+        }
+    }
+
+    /// The exact fraction `numerator / denominator`.
+    pub(crate) fn fraction(numerator: i64, denominator: i64, route: &RouteParts<'_>) -> Rational {
+        Rational::from_parts(
+            &Integer::from(numerator),
+            &Integer::from(denominator),
+            route.bounds(),
+            route.storage(),
+        )
+        .expect("the fixture fraction is within the fixture bounds")
+    }
+}

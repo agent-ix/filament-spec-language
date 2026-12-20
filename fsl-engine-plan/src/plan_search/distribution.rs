@@ -632,49 +632,61 @@ pub(crate) fn initial(
 
 #[cfg(test)]
 mod tests {
-    use filament_exact::{Integer, Rational};
+    use filament_exact::{Rational, RationalArithmetic};
     use ix_trace_rs::trace;
 
     use super::{merge_equal_probability, weighted_successors};
-
-    fn fraction(numerator: i64, denominator: i64) -> Rational {
-        Rational::new(Integer::from(numerator), Integer::from(denominator))
-            .expect("the test fraction has a nonzero denominator")
-    }
+    use crate::route::fixture::{context, fraction, route};
+    use crate::route;
 
     #[test]
     #[trace("FSpec-FR-809-AC-1", "FSpec-FR-809-AC-2")]
     fn random_draws_remain_one_weighted_support() {
+        let (bounds, storage) = context();
+        let parts = route(&bounds, &storage);
         let support = weighted_successors(
-            &fraction(1, 1),
-            [(fraction(1, 4), vec![false]), (fraction(3, 4), vec![true])],
+            &fraction(1, 1, &parts),
+            [
+                (fraction(1, 4, &parts), vec![false]),
+                (fraction(3, 4, &parts), vec![true]),
+            ],
+            &parts,
         )
+        .expect("the support is within the fixture bounds")
         .expect("both draws have successors");
         assert_eq!(support.len(), 1);
         assert_eq!(
             support[0],
-            vec![(false, fraction(1, 4)), (true, fraction(3, 4))]
+            vec![
+                (false, fraction(1, 4, &parts)),
+                (true, fraction(3, 4, &parts))
+            ]
         );
-        assert_eq!(
-            support[0]
-                .iter()
-                .map(|(_, probability)| probability.clone())
-                .fold(fraction(0, 1), |sum, probability| sum.add(&probability)),
-            fraction(1, 1)
-        );
+        let mut sum = fraction(0, 1, &parts);
+        for (_, probability) in &support[0] {
+            sum = route::rational(RationalArithmetic::Add(&sum, probability), &parts)
+                .expect("the sum is within the fixture bounds");
+        }
+        assert_eq!(sum, fraction(1, 1, &parts));
     }
 
     #[test]
     #[trace("FSpec-FR-809-AC-1", "FSpec-FR-809-AC-2")]
     fn multiple_successors_of_a_draw_are_adversarial_alternatives() {
-        let support =
-            weighted_successors(&fraction(1, 1), [(fraction(1, 4), vec!["left", "right"])])
-                .expect("the draw has successor alternatives");
+        let (bounds, storage) = context();
+        let parts = route(&bounds, &storage);
+        let support = weighted_successors(
+            &fraction(1, 1, &parts),
+            [(fraction(1, 4, &parts), vec!["left", "right"])],
+            &parts,
+        )
+        .expect("the support is within the fixture bounds")
+        .expect("the draw has successor alternatives");
         assert_eq!(
             support,
             vec![
-                vec![("left", fraction(1, 4))],
-                vec![("right", fraction(1, 4))],
+                vec![("left", fraction(1, 4, &parts))],
+                vec![("right", fraction(1, 4, &parts))],
             ]
         );
     }
@@ -682,24 +694,30 @@ mod tests {
     #[test]
     #[trace("FSpec-FR-809-AC-1", "FSpec-FR-809-AC-2")]
     fn equal_canonical_outcomes_merge_their_exact_mass() {
-        let mut retained = fraction(1, 4);
+        let (bounds, storage) = context();
+        let parts = route(&bounds, &storage);
+        let mut retained: Rational = fraction(1, 4, &parts);
         assert!(merge_equal_probability(
             &b"state".to_vec(),
             &b"state".to_vec(),
             &[b"monitor".to_vec()],
             &[b"monitor".to_vec()],
             &mut retained,
-            &fraction(3, 4),
-        ));
-        assert_eq!(retained, fraction(1, 1));
+            &fraction(3, 4, &parts),
+            &parts,
+        )
+        .expect("the merge is within the fixture bounds"));
+        assert_eq!(retained, fraction(1, 1, &parts));
         assert!(!merge_equal_probability(
             &b"state".to_vec(),
             &b"other".to_vec(),
             &[b"monitor".to_vec()],
             &[b"monitor".to_vec()],
             &mut retained,
-            &fraction(1, 4),
-        ));
-        assert_eq!(retained, fraction(1, 1));
+            &fraction(1, 4, &parts),
+            &parts,
+        )
+        .expect("a distinct state does not reach the sum"));
+        assert_eq!(retained, fraction(1, 1, &parts));
     }
 }

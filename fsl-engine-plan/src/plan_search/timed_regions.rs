@@ -331,14 +331,14 @@ mod witness_admission_tests {
     #[test]
     #[trace("FR-1011-AC-2", "FR-1012-AC-19")]
     fn dbm_opposite_sign_sum_admits_the_named_integer_addition_width() {
-        let lower = Integer::one().shifted_left(127).add(&Integer::one());
+        let lower: num_bigint::BigInt = (num_bigint::BigInt::from(1) << 127) + 1;
         for integer_bits in [128, 129] {
             let bounds = bounds(integer_bits);
             let storage = StorageBudget::new(StorageClass::Workspace, 256);
             let mut zone = Dbm::universe(2);
-            let negative_lower = Bound::le(-lower.as_big());
+            let negative_lower = Bound::le(-lower.clone());
             zone.constrain(0, 1, negative_lower.clone()).unwrap();
-            let upper = Bound::le(lower.as_big().clone());
+            let upper = Bound::le(lower.clone());
             let mut first_charge = None;
 
             let result = zone.constrain_admitted(
