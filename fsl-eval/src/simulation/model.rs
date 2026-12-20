@@ -1684,6 +1684,9 @@ pub struct ModelSystem<'a> {
     precheck_observation: std::sync::OnceLock<Option<ModelSimState>>,
     /// Serializes the original fallible first pull; only success is published.
     precheck_generation: std::sync::Mutex<()>,
+    /// Identity of this system as the owner of the observations it builds:
+    /// only an observation this system made is lent back to a clause.
+    observation_owner: std::sync::Arc<()>,
     /// The SAME first precheck state's native O, moved at its original first
     /// walk synthesis and borrowed thereafter. Its admission failure remains
     /// original too. This is prepared-owner storage, never a runtime/key field.
@@ -3231,6 +3234,8 @@ impl<'a> ModelSystem<'a> {
                 &populations,
                 &universes,
                 &initial,
+                bounds,
+                storage,
             ) {
                 Ok(bindings) => bindings,
                 // A claim over the split key refuses it before it reads a
@@ -3341,7 +3346,9 @@ impl<'a> ModelSystem<'a> {
                 }
             }
         }
-        let nested_counts = nested_shape::register(&input, &model, &mut fields, &mut counts);
+        let nested_counts =
+            nested_shape::register(&input, &model, &mut fields, &mut counts, bounds, storage)
+                .map_err(AdmissionFailure::Stopped)?;
         // FR-230 "Presence bit": an `Option<Clock>` field holds no data, so
         // its presence is an eval-side Boolean member of each object's
         // state, rooted and enumerated like a field; an initial state
@@ -3464,6 +3471,7 @@ impl<'a> ModelSystem<'a> {
             initial_generation: std::sync::Mutex::new(()),
             precheck_observation: std::sync::OnceLock::new(),
             precheck_generation: std::sync::Mutex::new(()),
+            observation_owner: std::sync::Arc::new(()),
             precheck_native_facts: std::sync::OnceLock::new(),
             precheck_native_observation: std::sync::OnceLock::new(),
             packed_layout: std::sync::OnceLock::new(),
@@ -4753,6 +4761,9 @@ impl<'a> ModelSystem<'a> {
     /// The finite result constants proved by one operation's checked
     /// postconditions, if an authored top-level conjunct equates `result`
     /// with one typed constant or a finite disjunction of them.
+    ///
+    /// # Errors
+    /// The stop of copying or admitting a result constant under `ctx`'s bounds.
     #[implements("FSpec-FR-804-AC-7", "FSpec-FR-806-AC-9")]
     pub fn finite_native_result_values(
         &self,
@@ -4760,7 +4771,8 @@ impl<'a> ModelSystem<'a> {
         declaring: &EffectiveId,
         operation: &str,
         result_type: &ValueType,
-    ) -> Option<Vec<Value>> {
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<Vec<Value>>, ExpansionStop> {
         let operation_clauses = package
             .checked()
             .operation_clauses()
@@ -4768,14 +4780,28 @@ impl<'a> ModelSystem<'a> {
             .filter(|clause| {
                 clause.declaring() == declaring && clause.operation_name() == operation
             });
-        frames::finite_result_constants(operation_clauses, result_type).or_else(|| {
-            let state_clauses = package.checked().state_clauses().iter().filter(|clause| {
-                clause.operation().is_some_and(|selected| {
-                    selected.declaring() == declaring && selected.declaration().name() == operation
-                })
-            });
-            frames::finite_state_result_constants(state_clauses, result_type)
-        })
+        if let Some(values) = frames::finite_result_constants(
+            operation_clauses,
+            result_type,
+            ctx.bounds(),
+            ctx.builder(),
+        )
+        .map_err(ExpansionStop::from_stop)?
+        {
+            return Ok(Some(values));
+        }
+        let state_clauses = package.checked().state_clauses().iter().filter(|clause| {
+            clause.operation().is_some_and(|selected| {
+                selected.declaring() == declaring && selected.declaration().name() == operation
+            })
+        });
+        frames::finite_state_result_constants(
+            state_clauses,
+            result_type,
+            ctx.bounds(),
+            ctx.builder(),
+        )
+        .map_err(ExpansionStop::from_stop)
     }
 
     /// The source locus of the first result-bearing checked postcondition
@@ -4821,7 +4847,7 @@ impl<'a> ModelSystem<'a> {
     ) -> Result<bool, ExpansionStop> {
         Ok(self.has_native_result_domain(result_type, ctx)?
             || self
-                .finite_native_result_values(package, declaring, operation, result_type)
+                .finite_native_result_values(package, declaring, operation, result_type, ctx)?
                 .is_some())
     }
 
@@ -6492,8 +6518,13 @@ impl TransitionSystem for ModelSystem<'_> {
     /// FR-634: every invariant of `state` undetermined with `stop`'s cause,
     /// and its member-bound findings; empty when its objects cannot be
     /// referenced, so no object can be named.
-    fn stopped_findings(&self, state: &Self::State, stop: ExpansionStop) -> Vec<Self::Finding> {
-        contracts::stopped_invariants(self, state, stop.cause).unwrap_or_default()
+    fn stopped_findings(
+        &self,
+        state: &Self::State,
+        stop: ExpansionStop,
+        ctx: &mut EvalContext<'_>,
+    ) -> Vec<Self::Finding> {
+        contracts::stopped_invariants(self, state, stop.cause, ctx).unwrap_or_default()
     }
 
     /// FR-162: [`ModelSystem::footprint`], which reads the transition alone.
@@ -6640,11 +6671,16 @@ impl TransitionSystem for ModelRunView<'_, '_> {
     }
 
     #[implements("FR-752-AC-22")]
-    fn stopped_findings(&self, state: &Self::State, stop: ExpansionStop) -> Vec<Self::Finding> {
+    fn stopped_findings(
+        &self,
+        state: &Self::State,
+        stop: ExpansionStop,
+        ctx: &mut EvalContext<'_>,
+    ) -> Vec<Self::Finding> {
         if self.system.initial_domain {
             Vec::new()
         } else {
-            self.system.stopped_findings(state, stop)
+            self.system.stopped_findings(state, stop, ctx)
         }
     }
 }

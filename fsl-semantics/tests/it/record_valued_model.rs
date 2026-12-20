@@ -333,7 +333,7 @@ fn the_type_environment_gives_record_fields_the_record_value_type() {
         .body();
     assert_eq!(
         read.value_type(),
-        &crate::kernel::option_type(address.clone()),
+        &crate::kernel::option_type(address.checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()).expect("copied")),
         "reading Account.previous exposes Option<Address> while the raw declaration keeps presence separate"
     );
 

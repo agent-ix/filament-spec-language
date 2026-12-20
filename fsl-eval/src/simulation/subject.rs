@@ -12,7 +12,7 @@ use std::borrow::Cow;
 use crate::fairness::{Constraint, Identity, Strength};
 use crate::simulation::expansion::{Expansion, ExpansionStop};
 use crate::context::EvalContext;
-use crate::simulation::explore::{InitialStream, Plain, TransitionSystem};
+use crate::simulation::explore::{InitialStream, TransitionSystem};
 use crate::simulation::key::{StateKey, StateKeyError};
 use fsl_foundation::diagnostic::EncodingRefusal;
 use crate::simulation::model::{ModelFinding, ModelSimState, ModelSystem, TerminalClass};
@@ -498,7 +498,7 @@ impl SubjectSystem for ModelSystem<'_> {
         &self,
         max_states: usize,
     ) -> impl InitialStream<Self::State, InitialStateRefusal> + '_ {
-        Plain(self.generated_initial_for_check(max_states, None))
+        self.generated_initial_for_check(max_states, None)
     }
 
     fn initial_for_check_with_symmetry<'a>(
@@ -506,7 +506,7 @@ impl SubjectSystem for ModelSystem<'_> {
         max_states: usize,
         symmetry: &'a crate::simulation::SymmetryGroup,
     ) -> impl InitialStream<Self::State, InitialStateRefusal> + 'a {
-        Plain(self.generated_initial_for_check(max_states, Some(symmetry)))
+        self.generated_initial_for_check(max_states, Some(symmetry))
     }
 
     #[implements("FR-259-AC-6", "FR-259-AC-7", "FR-126-AC-26")]
@@ -516,7 +516,7 @@ impl SubjectSystem for ModelSystem<'_> {
         symmetry: &'a crate::simulation::SymmetryGroup,
         identity: IdentityLimits,
     ) -> impl InitialStream<Self::State, InitialStateRefusal> + 'a {
-        Plain(self.generated_initial_for_check_with_identity(max_states, Some(symmetry), identity))
+        self.generated_initial_for_check_with_identity(max_states, Some(symmetry), identity)
     }
 
     #[implements("FR-126-AC-26", "FR-126-AC-34", "FR-259-AC-6", "FR-259-AC-7")]
@@ -527,12 +527,12 @@ impl SubjectSystem for ModelSystem<'_> {
         identity: Option<IdentityLimits>,
         observed_distinct: Option<&'a std::cell::Cell<usize>>,
     ) -> Box<dyn InitialStream<Self::State, InitialStateRefusal> + 'a> {
-        Box::new(Plain(self.generated_initial_for_search(
+        Box::new(self.generated_initial_for_search(
             max_states,
             symmetry,
             identity.unwrap_or_default(),
             observed_distinct,
-        )))
+        ))
     }
 
     fn state_key(

@@ -209,8 +209,8 @@ fn decimal_members_have_the_golden_policy_types() {
     for entry in expected["members"].as_array().expect("members") {
         let member = entry["member"].as_str().expect("member");
         let declared = match member {
-            "Meter.adjust.by" => by.clone(),
-            "Meter.adjust.result" => result.clone(),
+            "Meter.adjust.by" => by.checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()).expect("copied"),
+            "Meter.adjust.result" => result.checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()).expect("copied"),
             other => checked.field(other.strip_prefix("Meter.").expect("a Meter member")),
         };
         let scale = entry["smax"].as_u64().expect("a scale");

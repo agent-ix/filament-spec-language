@@ -590,8 +590,8 @@ fn an_equivalence_derives_one_class_with_the_least_key_as_root() {
     let [least, greater] = equivalence.dimensions.clone();
     assert!(least < greater);
     let one = crate::kernel::whole(filament_exact::Integer::one());
-    assert_eq!(classes.class(least.clone()), (least.clone(), one.clone()));
-    assert_eq!(classes.class(greater), (least, one.clone()));
+    assert_eq!(classes.class(least.clone()), (least.clone(), one.checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()).expect("copied")));
+    assert_eq!(classes.class(greater), (least, one.checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()).expect("copied")));
     assert!(admitted("dimension Other;").is_empty());
 
     let (_, assembled) = assemble(
