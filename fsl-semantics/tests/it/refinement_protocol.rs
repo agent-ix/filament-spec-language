@@ -203,6 +203,33 @@ fn only(found: &[Found]) -> &Found {
     only
 }
 
+/// The node types and literals of every object and step row expression.
+fn row_nodes<'g>(refinement: &Refinement<'g>) -> Vec<(&'g ValueType, Option<String>)> {
+    let mut rows: Vec<&'g filament_checked::model::refinement::CheckedRow> = Vec::new();
+    for object in refinement.objects() {
+        rows.extend(object.fields().iter().map(|field| field.expression()));
+    }
+    for step in refinement.steps() {
+        match step.target() {
+            CheckedStepTarget::Abstract {
+                receiver,
+                arguments,
+                ..
+            } => {
+                rows.push(receiver);
+                rows.extend(arguments.iter().flatten());
+            }
+            CheckedStepTarget::Node { arguments, .. } => rows.extend(arguments.iter().flatten()),
+            CheckedStepTarget::Stutter | CheckedStepTarget::Any => {}
+        }
+    }
+    let mut out = Vec::new();
+    for row in rows {
+        super::hyper_clauses::typed_nodes(row.body().root(), &mut out);
+    }
+    out
+}
+
 fn the_refinement(graph: &SourceCheckedGraph) -> Refinement<'_> {
     let all = refinements(graph);
     let [refinement] = all[..] else {
@@ -935,6 +962,11 @@ fn the_protocol_is_checked_before_the_refinement_whatever_the_source_order() {
     assert_eq!(
         format!("{:?}", before.populations()),
         format!("{:?}", after.populations())
+    );
+    assert!(before.populations() == after.populations());
+    assert!(
+        row_nodes(&before) == row_nodes(&after),
+        "a row's node types or literals differ"
     );
 
     // `Twice` refused by its own checks: a role on a type that is no object
