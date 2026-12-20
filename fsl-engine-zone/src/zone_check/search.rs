@@ -3577,6 +3577,9 @@ fn record<'m>(
     }
 }
 
+/// The scale factor and each place's lower and upper constants.
+type ScaledBounds = (BigInt, Vec<Option<BigInt>>, Vec<Option<BigInt>>);
+
 /// Each place's `L` and `U` and the scale factor: every constant of the
 /// timed model, with 1, scaled to integers.
 fn scaled_bounds(
@@ -3584,7 +3587,7 @@ fn scaled_bounds(
     window: Option<&WindowClaim>,
     automaton_constants: &[Rational],
     ctx: &EvalContext<'_>,
-) -> Result<(BigInt, Vec<Option<BigInt>>, Vec<Option<BigInt>>), Halt> {
+) -> Result<ScaledBounds, Halt> {
     let num = Numbers::under(ctx.bounds(), ctx.builder());
     let one = num.one()?;
     let mut constants: Vec<&Rational> = vec![&one];

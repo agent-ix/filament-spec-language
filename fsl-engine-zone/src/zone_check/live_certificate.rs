@@ -154,7 +154,7 @@ impl Run<'_, '_, '_, '_> {
         };
         let num = self.num();
         Ok(Proof {
-            scale: num.from_big(&self.scale)?,
+            scale: num.integer_of_big(&self.scale)?,
             lu_bounds: LuBounds {
                 lower: integers(&num, &first.bounds)?,
                 upper: integers(&num, &first.bounds)?,

@@ -214,7 +214,7 @@ fn member(
         if matches!(clock.role, ClockRole::Task(_)) {
             ceilings.push(TaskClockCeiling {
                 clock: clock.name.clone(),
-                maximum: num.from_big(&graph.ceilings[index])?,
+                maximum: num.integer_of_big(&graph.ceilings[index])?,
             });
         }
     }
@@ -231,7 +231,7 @@ fn member(
                 TaskDiagonalOperator::GreaterOrEqual
             },
             right: name(diagonal.right),
-            constant: num.from_big(&num.to_big(value.numerator())?)?,
+            constant: num.integer_of_big(&num.to_big(value.numerator())?)?,
         });
     }
     let mut subtractions = Vec::with_capacity(graph.subtractions.len());
@@ -239,7 +239,7 @@ fn member(
         subtractions.push(TaskSubtraction {
             transition: row.template.clone(),
             clock: row.clock.clone(),
-            constant: num.from_big(&row.constant)?,
+            constant: num.integer_of_big(&row.constant)?,
         });
     }
     Ok(
@@ -372,7 +372,7 @@ pub fn task_product_certificate(
         .ok_or(Refusal::NoMember)?;
     Ok(StoredZoneCertificate {
         obligation,
-        scale: num.from_big(&graph.scale).map_err(Refusal::Stopped)?,
+        scale: num.integer_of_big(&graph.scale).map_err(Refusal::Stopped)?,
         lu_bounds: fsl_replay_base::certificate::zone_certificate::vocabulary::LuBounds {
             lower: Vec::new(),
             upper: Vec::new(),

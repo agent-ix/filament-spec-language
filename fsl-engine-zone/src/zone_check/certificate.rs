@@ -121,7 +121,7 @@ pub fn state_graph_certificate<S>(
     });
     Ok(StoredZoneCertificate {
         obligation,
-        scale: num.from_big(&graph.scale).map_err(refusal_of_stop)?,
+        scale: num.integer_of_big(&graph.scale).map_err(refusal_of_stop)?,
         lu_bounds: LuBounds {
             lower: integer_bounds(&graph.lower)?,
             upper: integer_bounds(&graph.upper)?,
@@ -249,7 +249,7 @@ impl Run<'_, '_, '_, '_> {
         };
         let num = self.num();
         Ok(Proof {
-            scale: num.from_big(&self.scale)?,
+            scale: num.integer_of_big(&self.scale)?,
             lu_bounds: LuBounds {
                 lower: integers(&num, &self.lower)?,
                 upper: integers(&num, &self.upper)?,
@@ -279,7 +279,7 @@ pub(super) fn stored_zone(
         .into_iter()
         .map(|bound| {
             bound
-                .map(|(value, strict)| Ok((num.from_big(&value)?, strict)))
+                .map(|(value, strict)| Ok((num.integer_of_big(&value)?, strict)))
                 .transpose()
         })
         .collect::<Result<Vec<_>, Stop>>()?;
@@ -293,7 +293,7 @@ pub(super) fn integers(
 ) -> Result<Vec<Option<Integer>>, Stop> {
     bounds
         .iter()
-        .map(|bound| bound.as_ref().map(|value| num.from_big(value)).transpose())
+        .map(|bound| bound.as_ref().map(|value| num.integer_of_big(value)).transpose())
         .collect()
 }
 

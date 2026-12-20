@@ -693,7 +693,7 @@ impl<'r, 's, 'a, 'b> Zones<'r, 's, 'a, 'b> {
                     let live = self
                         .timed
                         .live(place, &self.states[target].state, &self.ctx())
-                        .map_err(|stop| ZoneCheckRefusal::from(stop))?;
+                        .map_err(ZoneCheckRefusal::from)?;
                     if !live {
                         next.free(index + 1)
                             .map_err(|_| ZoneCheckRefusal::Fault("dbm-shape"))?;

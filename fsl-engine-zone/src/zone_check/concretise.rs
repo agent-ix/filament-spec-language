@@ -407,7 +407,7 @@ pub(super) fn concretise_from(
         if times.is_empty() {
             return Err(NotConcretised::Infeasible);
         }
-        let delay = num.ratio(&num.from_big(&delay)?, &num.from_big(&unit)?)?;
+        let delay = num.ratio(&num.integer_of_big(&delay)?, &num.integer_of_big(&unit)?)?;
         let stamp = num.add(&stamps[index], &delay)?;
         for (place, value) in values.iter_mut().enumerate() {
             let since = last_reset[place];

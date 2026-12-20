@@ -108,7 +108,7 @@ impl<'c> Numbers<'c> {
     }
 
     /// `value` as a big integer, through its canonical decimal text.
-    pub(crate) fn to_big(&self, value: &Integer) -> Result<BigInt, Stop> {
+    pub(crate) fn to_big(self, value: &Integer) -> Result<BigInt, Stop> {
         let text = value.to_decimal_text(self.bounds, self.storage)?;
         Ok(text
             .as_str()
@@ -117,7 +117,7 @@ impl<'c> Numbers<'c> {
     }
 
     /// The integer whose value is `value`.
-    pub(crate) fn from_big(&self, value: &BigInt) -> Result<Integer, Stop> {
+    pub(crate) fn integer_of_big(&self, value: &BigInt) -> Result<Integer, Stop> {
         let (sign, digits) = value.to_u64_digits();
         let base = Integer::from(1_i128 << 64);
         let mut whole = Integer::zero();
@@ -154,7 +154,7 @@ impl<'c> Numbers<'c> {
 
     /// The rational whose value is the big integer `value`.
     pub(crate) fn rational_of_big(&self, value: &BigInt) -> Result<Rational, Stop> {
-        self.rational(&self.from_big(value)?)
+        self.rational(&self.integer_of_big(value)?)
     }
 
     fn rational_arithmetic(&self, operation: RationalArithmetic<'_>) -> Result<Rational, Stop> {
@@ -218,11 +218,6 @@ impl<'c> Numbers<'c> {
     /// `left < right`.
     pub(crate) fn less(&self, left: &Rational, right: &Rational) -> Result<bool, Stop> {
         self.holds(OrderingOperator::Less, left, right)
-    }
-
-    /// `left <= right`.
-    pub(crate) fn at_most(&self, left: &Rational, right: &Rational) -> Result<bool, Stop> {
-        self.holds(OrderingOperator::LessOrEqual, left, right)
     }
 
     /// `left > right`.
