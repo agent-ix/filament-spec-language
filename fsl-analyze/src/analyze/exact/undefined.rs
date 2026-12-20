@@ -32,7 +32,7 @@ pub(super) fn run(
     cancel: &Cancel,
     subject: SubjectLimits<'_>,
     tamper: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
-    exec: &mut EvalContext<'_>,
+    exec: &ItemExec<'_>,
     accounting: &mut accounting::Capture,
 ) -> EngineReport {
     // The checked-subject undefined entry is independent of the numerical
@@ -50,8 +50,8 @@ pub(super) fn run(
         return not_yet(NOT_YET);
     }
     let refusal_claim = (!claim.activation().is_each()).then_some(claim);
-    let checker = check_subject(&simulation, exec);
-    let system = match admit_in_scope(simulation, &mut *exec, cancel) {
+    let checker = check_subject(&simulation, &mut exec.ctx_mut());
+    let system = match admit_in_scope(simulation, exec, cancel) {
         Ok(system) => system,
         Err(error) => return build_refusal(error, subject),
     };
@@ -77,7 +77,6 @@ pub(super) fn run(
         accounting::replay(accounting, limits),
         cancel,
     );
-    let exec: &EvalContext<'_> = exec;
     match replay {
         Ok(ProbabilityWitnessReplay::Reproduced(token)) => {
             let bound = match &claim.form() {
@@ -303,18 +302,39 @@ fn materialize_inner(
         (_, None) if measured || timed => None,
         _ => return Err(ProbabilityWitnessError::Refused),
     };
-    let key = |state: &crate::exact_probabilistic::ProbKey, exec: &EvalContext<'_>| -> Result<ProbabilityProductKey, ProbabilityWitnessError> {
+    let key = |state: &crate::exact_probabilistic::ProbKey,
+               exec: &EvalContext<'_>|
+     -> Result<ProbabilityProductKey, ProbabilityWitnessError> {
         match monitor.as_ref() {
-            Some(monitor) => bounded_product_key(state, reference, monitor, limits.document, cancel).map_err(ProbabilityWitnessError::from),
+            Some(monitor) => {
+                bounded_product_key(state, reference, monitor, limits.document, cancel)
+                    .map_err(ProbabilityWitnessError::from)
+            }
             None if state.certificate_state.is_some() => Ok(state
                 .certificate_state
                 .clone()
                 .ok_or(ProbabilityWitnessError::Refused)?),
             None if measured => {
-                let mut storage=measure_storage.borrow_mut();
-                super::measure_document::measure_product_key(reference,&state.model,state.monitor.ok_or(ProbabilityWitnessError::Refused)?,state.accumulator.as_ref().ok_or(ProbabilityWitnessError::Refused)?,None,reward.as_ref(),document_limits,cancel,exec,&mut storage).map_err(ProbabilityWitnessError::from)
-            },
-            None => keys::model_state_key(reference, &state.model, limits.document, cancel).map_err(ProbabilityWitnessError::from),
+                let mut storage = measure_storage.borrow_mut();
+                super::measure_document::measure_product_key(
+                    reference,
+                    &state.model,
+                    state.monitor.ok_or(ProbabilityWitnessError::Refused)?,
+                    state
+                        .accumulator
+                        .as_ref()
+                        .ok_or(ProbabilityWitnessError::Refused)?,
+                    None,
+                    reward.as_ref(),
+                    document_limits,
+                    cancel,
+                    exec,
+                    &mut storage,
+                )
+                .map_err(ProbabilityWitnessError::from)
+            }
+            None => keys::model_state_key(reference, &state.model, limits.document, cancel)
+                .map_err(ProbabilityWitnessError::from),
         }
     };
     let initials = system.try_initial(exec)?;
@@ -720,7 +740,12 @@ fn materialize_inner(
             let pending = system
                 .pending_key_bytes_with_budget(action, &draw, identity, exec)
                 .map_err(|error| model_key_failure(exec, error))?;
-            charge(exec, &mut storage, document_limits.storage_bytes, pending.len())?;
+            charge(
+                exec,
+                &mut storage,
+                document_limits.storage_bytes,
+                pending.len(),
+            )?;
             let pending = super::measure_document::measure_product_key(
                 reference,
                 &raw,
@@ -880,7 +905,8 @@ fn charge(
     storage_bound: u64,
     bytes: usize,
 ) -> Result<(), ProbabilityWitnessError> {
-    let mut admission = super::candidate::NativeProbabilityAdmission::new(exec, storage, storage_bound);
+    let mut admission =
+        super::candidate::NativeProbabilityAdmission::new(exec, storage, storage_bound);
     admission
         .reserve(bytes)
         .map_err(|_| ProbabilityWitnessError::from(admission.denied()))

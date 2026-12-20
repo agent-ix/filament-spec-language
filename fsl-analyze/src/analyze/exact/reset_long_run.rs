@@ -29,7 +29,7 @@ use document::document;
 pub(super) fn run(
     request: ProductRequest<'_>,
     cancel: &Cancel,
-    exec: &mut EvalContext<'_>,
+    exec: &ItemExec<'_>,
     tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
     accounting: &mut accounting::Capture,
@@ -65,7 +65,7 @@ pub(super) fn run(
         Ok(system) => system,
         Err(error) => return build_refusal(error, subject),
     };
-    let timed = match TimedSystem::for_subject(&system, claim.subject(), exec) {
+    let timed = match TimedSystem::for_subject(&system, claim.subject(), &exec.ctx()) {
         Ok(timed) => timed,
         Err(_) => return unavailable(subject),
     };
@@ -84,7 +84,7 @@ pub(super) fn run(
         claim.subject(),
         accounting::timed_model(accounting, &limits),
         cancel,
-        &mut *exec,
+        exec,
         candidate::NativeProbabilityOperations,
     ) {
         Ok(source) => source,
@@ -109,7 +109,7 @@ pub(super) fn run(
         Err(error) => return build_refusal(error, subject),
     };
     if let Err(error) = candidate.reserve(
-        exec,
+        &exec.ctx(),
         usize::try_from(source.retained_bytes).unwrap_or(usize::MAX),
     ) {
         return document_failure(error, subject);
@@ -187,7 +187,7 @@ pub(super) fn run(
             }
         }
         // The key closure and the expansion share the route context.
-        let ctx: &EvalContext<'_> = exec;
+        let ctx = exec.ctx();
         let expanded = kernel::expand(
             &source,
             &held,
@@ -243,7 +243,7 @@ pub(super) fn run(
         &system,
         timed.source().unit_node().clone(),
         &mut candidate,
-        exec,
+        &mut exec.ctx_mut(),
     ) {
         Ok(document) => document,
         Err(error) => return document_failure(error, subject),
@@ -313,7 +313,7 @@ pub(super) fn run(
             &limits,
             subject,
             cancel,
-            exec,
+            &exec.ctx(),
         );
     }
     let mut certificate = ExactProbabilityCertificate {

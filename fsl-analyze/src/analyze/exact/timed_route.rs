@@ -4,7 +4,7 @@
 //! and the time-lock fact from EN-6's zone search. It names two engines, so
 //! it lives in the adapter (ADR-040 D-2).
 
-use filament_exact::{Cancel, CancelCause};
+use filament_exact::CancelCause;
 use fsl_eval::simulation::model::{en5_route, ModelSystem, RegionCause, RouteChoice, TimedSystem};
 use fsl_replay::ModelCheckLimit;
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
@@ -12,14 +12,14 @@ use fsl_route::reductions::{ObligationReductions, Reductions};
 use ix_trace_rs::implements;
 
 use crate::exact_probabilistic::route::conditions;
-use crate::exact_probabilistic::{timed_region_route, ExactProbLimits, ProductStop};
+use crate::exact_probabilistic::{timed_region_route, ExactProbLimits, ItemExec, ProductStop};
 use crate::zone_check::{
     check_timed_model, ZoneCheckItem, ZoneCheckLimit, ZoneCheckLimits, ZoneCheckOutcome,
     ZoneCheckRefusal, ZoneCheckRequest, ZoneStop, ZoneUndecided,
 };
 
 /// How EN-5 reads one claim over a timed subject.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum TimedRoute {
     /// The timed product builds it: digital clocks where the table admits
     /// the claim, and for a strict constraint, interval or `M < c` the
@@ -44,9 +44,9 @@ pub(super) fn timed_route(
     timed: &TimedSystem<'_, '_>,
     claim: fsl_replay::ClaimRef<'_>,
     limits: &ExactProbLimits,
-    cancel: &Cancel,
+    exec: &ItemExec<'_>,
 ) -> Option<TimedRoute> {
-    timed_route_with_limits(system, timed, claim, limits, cancel, &mut |_, _, _| {})
+    timed_route_with_limits(system, timed, claim, limits, exec, &mut |_, _, _| {})
 }
 
 /// The route of `claim` read as its fairness-free twin: FR-198 settles a
@@ -58,17 +58,9 @@ pub(super) fn fairness_free_route(
     timed: &TimedSystem<'_, '_>,
     claim: fsl_replay::ClaimRef<'_>,
     limits: &ExactProbLimits,
-    cancel: &Cancel,
+    exec: &ItemExec<'_>,
 ) -> Option<TimedRoute> {
-    route_of(
-        system,
-        timed,
-        claim,
-        limits,
-        cancel,
-        true,
-        &mut |_, _, _| {},
-    )
+    route_of(system, timed, claim, limits, exec, true, &mut |_, _, _| {})
 }
 
 /// Preserve the actual optional time-lock search configuration and typed stop.
@@ -78,10 +70,10 @@ pub(super) fn timed_route_with_limits(
     timed: &TimedSystem<'_, '_>,
     claim: fsl_replay::ClaimRef<'_>,
     limits: &ExactProbLimits,
-    cancel: &Cancel,
+    exec: &ItemExec<'_>,
     observe: &mut dyn FnMut(&ZoneCheckLimits, u64, Option<ZoneStop>),
 ) -> Option<TimedRoute> {
-    route_of(system, timed, claim, limits, cancel, false, observe)
+    route_of(system, timed, claim, limits, exec, false, observe)
 }
 
 fn route_of(
@@ -89,11 +81,11 @@ fn route_of(
     timed: &TimedSystem<'_, '_>,
     claim: fsl_replay::ClaimRef<'_>,
     limits: &ExactProbLimits,
-    cancel: &Cancel,
+    exec: &ItemExec<'_>,
     fairness_free: bool,
     observe: &mut dyn FnMut(&ZoneCheckLimits, u64, Option<ZoneStop>),
 ) -> Option<TimedRoute> {
-    let conditions = match conditions(system, timed, claim, cancel) {
+    let conditions = match conditions(system, timed, claim, exec) {
         Ok(Some(mut conditions)) => {
             conditions.fairness &= !fairness_free;
             conditions
@@ -101,7 +93,7 @@ fn route_of(
         Ok(None) => return None,
         Err(stop) => return Some(TimedRoute::Stopped(ProductStop::NativeConstruction(stop))),
     };
-    let lock = || match time_lock(timed, limits, cancel, observe) {
+    let lock = || match time_lock(timed, limits, exec, observe) {
         TimeLockFact::None => Ok(false),
         TimeLockFact::ReachableOrUnknown => Ok(true),
         TimeLockFact::Stopped(stop) => Err(stop),
@@ -129,9 +121,9 @@ pub(super) fn region_product(
     timed: &TimedSystem<'_, '_>,
     claim: fsl_replay::ClaimRef<'_>,
     limits: &ExactProbLimits,
-    cancel: &Cancel,
+    exec: &ItemExec<'_>,
 ) -> Result<bool, ProductStop> {
-    region_product_with_limits(system, timed, claim, limits, cancel, &mut |_, _, _| {})
+    region_product_with_limits(system, timed, claim, limits, exec, &mut |_, _, _| {})
 }
 
 /// Preserve the actual optional time-lock search configuration and typed stop.
@@ -141,16 +133,16 @@ pub(super) fn region_product_with_limits(
     timed: &TimedSystem<'_, '_>,
     claim: fsl_replay::ClaimRef<'_>,
     limits: &ExactProbLimits,
-    cancel: &Cancel,
+    exec: &ItemExec<'_>,
     observe: &mut dyn FnMut(&ZoneCheckLimits, u64, Option<ZoneStop>),
 ) -> Result<bool, ProductStop> {
     let strict = timed_region_route(timed, claim);
     let Some(conditions) =
-        conditions(system, timed, claim, cancel).map_err(ProductStop::NativeConstruction)?
+        conditions(system, timed, claim, exec).map_err(ProductStop::NativeConstruction)?
     else {
         return Ok(strict);
     };
-    let lock = || match time_lock(timed, limits, cancel, observe) {
+    let lock = || match time_lock(timed, limits, exec, observe) {
         TimeLockFact::None => Ok(false),
         TimeLockFact::ReachableOrUnknown => Ok(true),
         TimeLockFact::Stopped(stop) => Err(stop),
@@ -176,11 +168,11 @@ enum TimeLockFact {
 fn time_lock(
     timed: &TimedSystem<'_, '_>,
     limits: &ExactProbLimits,
-    cancel: &Cancel,
+    exec: &ItemExec<'_>,
     observe: &mut dyn FnMut(&ZoneCheckLimits, u64, Option<ZoneStop>),
 ) -> TimeLockFact {
-    if cancel.poll() {
-        if let Some(cause) = cancel.tripped() {
+    if exec.cancel().poll() {
+        if let Some(cause) = exec.cancel().tripped() {
             return TimeLockFact::Stopped(ProductStop::Cancelled(cause));
         }
     }
@@ -215,7 +207,7 @@ fn time_lock(
             limits: search_limits,
             reductions: &Reductions::default(),
         },
-        cancel,
+        exec,
     );
     if let Ok(ZoneCheckOutcome::Stopped { cause, .. }) = &outcome {
         observe(&search_limits, timed.max_clocks().get(), Some(*cause));
@@ -241,7 +233,7 @@ fn time_lock(
             }
             ZoneStop::LimitReached(_) => TimeLockFact::ReachableOrUnknown,
             ZoneStop::Cancelled => TimeLockFact::Stopped(ProductStop::Cancelled(
-                cancel.tripped().unwrap_or(CancelCause::Requested),
+                exec.cancel().tripped().unwrap_or(CancelCause::Requested),
             )),
         },
         _ => TimeLockFact::ReachableOrUnknown,
