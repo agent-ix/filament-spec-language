@@ -14,11 +14,16 @@ use std::collections::BTreeMap;
 // These three byte files are emitted together by the source fixture in
 // fsl-eval's timed_availability_tests; only optional operation_effects is absent.
 fn fixture(duplicate_model: bool, check: impl FnOnce(&BarePackage<'_>)) {
-    let packages = fsl_model_intake::package_input([include_bytes!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../examples/config-version/model.semantic-ir.json"
-    ))
-    .as_slice()])
+    let setup = fsl_package_base::V2ReadLimits::fixture().native_join_budget();
+    let packages = fsl_model_intake::package_input(
+        [include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../examples/config-version/model.semantic-ir.json"
+        ))
+        .as_slice()],
+        setup.bounds(),
+        setup.storage(),
+    )
     .unwrap();
     let limits = fsl_package_base::V2ReadLimits::bounded(1 << 24);
     let mut wire: serde_json::Value =
@@ -37,7 +42,8 @@ fn fixture(duplicate_model: bool, check: impl FnOnce(&BarePackage<'_>)) {
     )
     .unwrap();
     if duplicate_model {
-        let roots = TimedModelNodes::from_admitted(&original).unwrap();
+        let roots = TimedModelNodes::from_admitted(&original, authority.bounds(), authority.storage())
+            .unwrap();
         let owner = &original_identities.source_objects()[0].structural_node;
         let source = roots.iter().find(|root| &root.model == owner).unwrap();
         let imported = roots.iter().find(|root| &root.model != owner).unwrap();
@@ -81,8 +87,13 @@ fn fixture(duplicate_model: bool, check: impl FnOnce(&BarePackage<'_>)) {
         &mut authority,
     )
     .unwrap();
-    let equality =
-        ReadEqualityRows::read(include_bytes!("fixtures/equality.json"), &admitted).unwrap();
+    let equality = ReadEqualityRows::read(
+        include_bytes!("fixtures/equality.json"),
+        &admitted,
+        authority.bounds(),
+        authority.storage(),
+    )
+    .unwrap();
     let bare = BarePackage::new(&admitted)
         .with_supply(
             BareSupply {
@@ -141,10 +152,12 @@ fn unavailable_duplicate_model_roots_refuse_the_second_original_root() {
         );
         let state = StateModel::from_views(
             Vec::new(),
-            &filament_semantic_value::declaration::TypeEnvironment::default(),
+            filament_semantic_value::declaration::TypeEnvironment::default(),
             Default::default(),
         );
-        let operations = state.operation_table(&BTreeMap::new()).unwrap();
+        let operations = state
+            .operation_table(&BTreeMap::new(), original.bounds(), original.storage())
+            .unwrap();
         let mut preparation = InputPreparation::of(&original, phase_locus());
         let Err(BareTimedModelFailure::Unread(node)) =
             owner.direct_dense_tables(&state, &operations, &keys, &mut preparation)

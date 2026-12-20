@@ -72,7 +72,7 @@ fn native_lookup_preserves_exact_raw_membership_and_original_inverse_association
     );
     let legacy = rows
         .iter()
-        .map(|row| keys.key(&row.node_id))
+        .map(|row| keys.key(&row.node_id, original.bounds(), original.storage()))
         .collect::<Result<Vec<_>, _>>();
     match (legacy, lookup.entries(&package, &keys)) {
         (Ok(legacy), Ok(native)) => {

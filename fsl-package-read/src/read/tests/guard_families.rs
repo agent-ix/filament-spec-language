@@ -37,7 +37,11 @@ fn dense_failure(
     .unwrap();
     let roots = crate::TimedModelNodes::from_admitted_funded(admitted, &mut preparation).unwrap();
     let operations = state
-        .operation_table(&std::collections::BTreeMap::new())
+        .operation_table(
+            &std::collections::BTreeMap::new(),
+            budget.bounds(),
+            budget.storage(),
+        )
         .unwrap();
     crate::BarePackage::new(admitted)
         .direct_dense_tables(state, &operations, &roots, &keys, &mut preparation)
@@ -290,7 +294,7 @@ fn guard_families_direct_dense_consumer_names_the_guard_and_construct() {
     );
     let state = fsl_semantics::model::state::StateModel::from_views(
         Vec::new(),
-        &filament_semantic_value::declaration::TypeEnvironment::default(),
+        filament_semantic_value::declaration::TypeEnvironment::default(),
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
     );
     let budget = V2ReadLimits::fixture().native_join_budget();
@@ -337,7 +341,7 @@ fn guard_families_direct_dense_consumer_names_the_guard_and_construct() {
     };
     let missing = crate::BareSelectionFailure::Identity(crate::IdentityWitnessRefusal::Missing);
     assert_eq!(
-        crate::BarePackage::new(&admitted).state_clause_declarations(),
+        crate::BarePackage::new(&admitted).state_clause_declarations(budget.bounds(), budget.storage()),
         Err(missing.clone()),
         "the legacy bare package intentionally supplies no identity witness"
     );

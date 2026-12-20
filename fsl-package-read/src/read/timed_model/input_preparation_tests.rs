@@ -6,7 +6,7 @@ use crate::bare_timed::probability::TimedReadContext;
 use crate::input_preparation::{InputPreparation, InputPreparationStop};
 use crate::{BarePackage, ProbabilityReadFailure};
 use filament_contract_model::{NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource};
-use filament_exact::{CancelCause, Rational, Stop};
+use filament_exact::{CancelCause, Integer, Rational, Stop};
 use ix_trace_rs::trace;
 use std::sync::Arc;
 
@@ -22,11 +22,15 @@ fn membership_fixture<R>(
     original: &mut NativeJoinBudget,
     check: impl FnOnce(&BarePackage<'_>, &mut NativeJoinBudget) -> R,
 ) -> R {
-    let packages = fsl_model_intake::package_input([include_bytes!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../examples/config-version/model.semantic-ir.json"
-    ))
-    .as_slice()])
+    let packages = fsl_model_intake::package_input(
+        [include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../examples/config-version/model.semantic-ir.json"
+        ))
+        .as_slice()],
+        original.bounds(),
+        original.storage(),
+    )
     .unwrap();
     let limits = fsl_package_base::V2ReadLimits::bounded(1 << 24);
     let admitted = crate::package_admission::admit_checked_package(
@@ -44,6 +48,8 @@ fn membership_fixture<R>(
     let equality = crate::ReadEqualityRows::read(
         include_bytes!("../../source_model_availability/timed/fixtures/equality.json"),
         &admitted,
+        original.bounds(),
+        original.storage(),
     )
     .unwrap();
     let bare = BarePackage::new(&admitted)
@@ -85,7 +91,10 @@ fn select_repeated(
                     filament_contract_model::ModelForm::ObjectType,
                 ))
                 && bare.package().resolved_graph().nodes.iter().any(|node| {
-                    keys.key(&node.node_id).unwrap() == keys.key(&root.model).unwrap()
+                    keys.key(&node.node_id, original.bounds(), original.storage()).unwrap()
+                        == keys
+                            .key(&root.model, original.bounds(), original.storage())
+                            .unwrap()
                         && matches!(&node.owner, Some(CheckedNodeOwner::Model { .. }))
                 })
         })
@@ -101,8 +110,12 @@ fn select_repeated(
             .expect("one selected owner");
         assert_eq!(actual, expected);
         assert_ne!(
-            keys.key(&actual.model).unwrap(),
-            keys.key(&subject).unwrap()
+            keys
+                .key(&actual.model, original.bounds(), original.storage())
+                .unwrap(),
+            keys
+                .key(&subject, original.bounds(), original.storage())
+                .unwrap()
         );
     }
     Ok(3)
@@ -512,6 +525,7 @@ fn read_constraints(
     keys: &fsl_package_base::wire_id::WireGraph,
     preparation: &mut InputPreparation<'_>,
 ) -> Result<usize, ProbabilityReadFailure> {
+    let plain = NativeJoinBudget::new(u64::MAX, u64::MAX);
     let context = TimedReadContext {
         roots: models,
         keys,
@@ -555,15 +569,23 @@ fn read_constraints(
                     ClockComparison::Ge => filament_checked::model::task::ClockOp::GreaterOrEqual,
                     ClockComparison::Gt => filament_checked::model::task::ClockOp::Greater,
                 };
+                let integer = |text: &str| Integer::from(text.parse::<i128>().unwrap());
                 let expected = fsl_semantics::source::package_constraint(
                     filament_checked::model::timed::ClockId::from_index(index),
                     Vec::new(),
                     Vec::new(),
                     None,
                     op,
-                    Rational::new(numerator.parse().unwrap(), denominator.parse().unwrap())
+                    Rational::from_parts(
+                        &integer(numerator),
+                        &integer(denominator),
+                        plain.bounds(),
+                        plain.storage(),
+                    )
+                    .unwrap(),
+                    bare.node_key(&constraint.metadata.node_id, plain.bounds(), plain.storage())
+                        .unwrap()
                         .unwrap(),
-                    bare.node_key(&constraint.metadata.node_id).unwrap(),
                     None,
                 );
                 assert_eq!(
@@ -629,7 +651,8 @@ fn repeated_probability_constraints_share_one_projection() {
     )
     .unwrap();
     assert!(count >= 3, "repeat real admitted constraints");
-    let declared = TimedModelNodes::from_admitted(&package).unwrap();
+    let declared =
+        TimedModelNodes::from_admitted(&package, original.bounds(), original.storage()).unwrap();
     assert_eq!(
         models, declared,
         "funding preserves every admitted table and its declared order"

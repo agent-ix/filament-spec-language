@@ -38,7 +38,12 @@ fn with_fixture<R>(
     original: &mut NativeJoinBudget,
     check: impl FnOnce(&BarePackage<'_>, &TimedReadContext<'_, '_>) -> R,
 ) -> R {
-    let packages = fsl_model_intake::package_input(fixture.domains.iter().copied()).unwrap();
+    let packages = fsl_model_intake::package_input(
+        fixture.domains.iter().copied(),
+        original.bounds(),
+        original.storage(),
+    )
+    .unwrap();
     let admitted = crate::package_admission::admit_checked_package(
         fixture.package,
         &packages,
@@ -46,7 +51,13 @@ fn with_fixture<R>(
     )
     .unwrap();
     let identities = ReadIdentityRows::read(fixture.identities, &admitted, original).unwrap();
-    let equality = ReadEqualityRows::read(fixture.equality, &admitted).unwrap();
+    let equality = ReadEqualityRows::read(
+        fixture.equality,
+        &admitted,
+        original.bounds(),
+        original.storage(),
+    )
+    .unwrap();
     let bare = BarePackage::new(&admitted)
         .with_supply(
             BareSupply {
@@ -79,13 +90,14 @@ fn occurrence(
     name: &str,
 ) -> OccurrenceKey {
     let selected = crate::AnalysisView::claim_name(bare, name).unwrap();
-    OccurrenceKey::new(
-        context.key(&selected.declaration).unwrap(),
-        filament_exact::Origin::new(
-            filament_exact::Role::new("claim"),
-            selected.occurrence.ordinal,
-        ),
-    )
+    let node = context.key(&selected.declaration).unwrap();
+    let preparation = context.preparation.borrow();
+    let (bounds, storage) = (preparation.bounds(), preparation.storage_owner());
+    let role = filament_exact::Role::construct("claim".into(), bounds, storage).unwrap();
+    let origin =
+        filament_exact::Origin::construct(role, selected.occurrence.ordinal, bounds, storage)
+            .unwrap();
+    OccurrenceKey::new(node, origin)
 }
 
 // Exercise only the existing representation decoder. Product calls always
@@ -96,7 +108,7 @@ fn decode(
     context: &TimedReadContext<'_, '_>,
 ) -> Result<PackageProbabilityClaimForm, ProbabilityReadFailure> {
     context.work(1)?;
-    let (_, read, row) = bare.probability_claim_read_in(claim, Some(context))?;
+    let (_, read, row) = bare.probability_claim_read_in(claim, ProbabilityRoute::Timed(context))?;
     let projected = bare
         .additional_probability_form(claim, read, row, context)?
         .expect("the fixture's additional representation");
@@ -104,7 +116,14 @@ fn decode(
 }
 
 fn number(value: u64) -> Rational {
-    Rational::from_integer(Integer::from(value))
+    let budget = NativeJoinBudget::new(u64::MAX, u64::MAX);
+    Rational::from_parts(
+        &Integer::from(value),
+        &Integer::from(1u64),
+        budget.bounds(),
+        budget.storage(),
+    )
+    .unwrap()
 }
 
 #[trace("FR-254-AC-16", "FR-940-AC-67")]
@@ -152,7 +171,12 @@ fn predicate_policy_requires_the_graph_of_the_held_package() {
         );
 
         // Even matching keys cannot transfer the capability of an independent read.
-        let packages = fsl_model_intake::package_input(PLACES.domains.iter().copied()).unwrap();
+        let packages = fsl_model_intake::package_input(
+            PLACES.domains.iter().copied(),
+            preparation.bounds(),
+            preparation.storage_owner(),
+        )
+        .unwrap();
         let separately_admitted = crate::package_admission::admit_checked_package(
             PLACES.package,
             &packages,
@@ -186,7 +210,13 @@ fn predicate_policy_requires_the_graph_of_the_held_package() {
         };
         assert_eq!(policy.construct, TimedConstruct::ClockReadingPredicate);
         assert_eq!(policy.fact, "probabilistic-clock-predicate");
-        assert_eq!(context.keys.key(&policy.node).unwrap(), *claim.node());
+        assert_eq!(
+            context
+                .keys
+                .key(&policy.node, preparation.bounds(), preparation.storage_owner())
+                .unwrap(),
+            *claim.node()
+        );
 
         let locus = NativeJoinLocus {
             source: NativeJoinLocusSource::Package,
@@ -219,7 +249,7 @@ fn predicate_policy_preserves_the_original_cancellation() {
     with_fixture(&PLACES, &mut original, |bare, context| {
         let occurrence = occurrence(bare, context, "Alpha");
         let (_, read, _) = bare
-            .probability_claim_read_in(&occurrence, Some(context))
+            .probability_claim_read_in(&occurrence, ProbabilityRoute::Timed(context))
             .unwrap();
         let ProbabilisticClaimForm::ExpectedElapsed { until, .. } = &read.form else {
             panic!("the real emitted timed claim")
@@ -252,14 +282,14 @@ fn predicate_policy_preserves_the_original_cancellation() {
             let ProbabilityReadFailure::Preparation(original) = error else {
                 panic!("the original cancellation, not policy")
             };
-            let stop = original.stop().unwrap();
+            let stop = original.stop().unwrap().clone();
             assert_eq!(
-                *stop,
+                stop,
                 filament_exact::Stop::Cancelled {
                     cause: CancelCause::Deadline
                 }
             );
-            assert_eq!(*first.get_or_insert(stop), stop);
+            assert_eq!(*first.get_or_insert(stop.clone()), stop);
         }
     });
 }
@@ -327,7 +357,7 @@ fn model_root<'a>(
 ) -> &'a TimedModelNodes {
     let mut matching = context.roots.iter().filter(|root| {
         bare.package().resolved_graph().nodes.iter().any(|node| {
-            context.keys.key(&node.node_id).unwrap() == context.keys.key(&root.model).unwrap()
+            context.key(&node.node_id).unwrap() == context.key(&root.model).unwrap()
                 && matches!(&node.owner, Some(filament_contract_model::CheckedNodeOwner::Model { identity: owner, .. }) if owner.as_ref() == identity)
         })
     });
@@ -404,7 +434,13 @@ fn the_decoder_requires_its_joined_witness_while_policy_needs_no_witness() {
         };
         assert_eq!(policy.construct, TimedConstruct::ClockReadingPredicate);
         assert_eq!(policy.fact, "probabilistic-clock-predicate");
-        assert_eq!(context.keys.key(&policy.node).unwrap(), *claim.node());
+        assert_eq!(
+            context
+                .keys
+                .key(&policy.node, preparation.bounds(), preparation.storage_owner())
+                .unwrap(),
+            *claim.node()
+        );
     });
 }
 
@@ -420,7 +456,8 @@ fn ordinary_projection_refuses_a_physical_clock_predicate_at_its_original_node()
             CheckedNodeKind::Expression(ExpressionForm::ClockPredicate),
         );
         let predicate = context.key(source).unwrap();
-        let Err(rejected) = bare.project_probability_predicate_node(&claim, &predicate) else {
+        let plain = NativeJoinBudget::new(u64::MAX, u64::MAX);
+        let Err(rejected) = bare.project_probability_predicate_node(&claim, &predicate, plain.bounds(), plain.storage()) else {
             panic!("ordinary projection must refuse the original physical clock predicate");
         };
         let BareSelectionFailure::Unsupported(view) = rejected else {

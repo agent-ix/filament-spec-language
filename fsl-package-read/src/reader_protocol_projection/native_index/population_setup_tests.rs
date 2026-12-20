@@ -31,7 +31,10 @@ fn locus() -> NativeJoinLocus {
 }
 
 fn stop(error: InputPreparationFailure) -> InputPreparationStop {
-    error.stop().expect("retain the original preparation stop")
+    error
+        .stop()
+        .expect("retain the original preparation stop")
+        .clone()
 }
 
 /// The setup's failure, how often it reached the slot request, and the
@@ -48,11 +51,11 @@ fn prepare(
     let projections = ExactProjections::default();
     let original = NativeJoinBudget::new(u64::MAX, storage);
     let mut entered = 0;
-    let mut held = 0;
+    let held;
     let failure = {
         let mut preparation = InputPreparation::of(&original, locus());
         preparation.work(7).unwrap();
-        preparation.storage(3, 0).unwrap();
+        InputPreparation::storage(&mut preparation, 3, 0).unwrap();
         let rows = &admitted.resolved_graph().nodes;
         let graph = WireGraph::try_with_operand_rows_native(
             rows.iter().map(|row| &row.node_id),
@@ -71,12 +74,15 @@ fn prepare(
         let predicate = rows
             .iter()
             .position(|row| {
-                row.body.literal_read().is_some_and(|literal| {
-                    matches!(
-                        literal.value,
-                        filament_contract_model::CheckedLiteralValue::Boolean(_)
-                    )
-                })
+                row.body
+                    .literal_read(original.bounds(), original.storage())
+                    .unwrap()
+                    .is_some_and(|literal| {
+                        matches!(
+                            literal.value,
+                            filament_contract_model::CheckedLiteralValue::Boolean(_)
+                        )
+                    })
             })
             .expect("the authentic admitted fixture has a Boolean predicate literal");
         let root = &graph.keys()[predicate];

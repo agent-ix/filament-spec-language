@@ -5,9 +5,18 @@ use filament_exact::{CancelCause, PathSegment};
 use ix_trace_rs::trace;
 
 fn original_key(name: &str) -> NodeKey {
-    let owner = NodeKey::new("original", vec![PathSegment::Text("Object".into())], 0).unwrap();
-    NodeKey::new(
-        "original",
+    let budget = NativeJoinBudget::new(u64::MAX, u64::MAX);
+    let (bounds, storage) = (budget.bounds(), budget.storage());
+    let owner = NodeKey::construct(
+        "original".into(),
+        vec![PathSegment::Text("Object".into())],
+        0,
+        bounds,
+        storage,
+    )
+    .unwrap();
+    NodeKey::construct(
+        "original".into(),
         vec![
             PathSegment::Text("claim".into()),
             PathSegment::Node(owner),
@@ -17,6 +26,8 @@ fn original_key(name: &str) -> NodeKey {
             )),
         ],
         0,
+        bounds,
+        storage,
     )
     .unwrap()
 }
