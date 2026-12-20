@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use filament_exact::{EffectiveId, Integer, NodeKey, ObjectReference, Value, ValueType};
+use filament_exact::{EffectiveId, NodeKey, ObjectReference, Value, ValueType};
 use fsl_foundation::budget::DiagnosticBudget;
 use fsl_semantics::model::object_environment::ReferenceOrigins;
 use ix_trace_rs::implements;
@@ -840,7 +840,7 @@ fn size_overflow() -> ProjectionStop {
 #[cfg(test)]
 mod tests {
     use filament_exact::{
-        admit_text, Cancel, ClockPlaceReference, Decimal, NodeKey, Outcome, PathSegment,
+        admit_text, Cancel, ClockPlaceReference, Decimal, Integer, NodeKey, Outcome, PathSegment,
         ScalarLimits, TextPayload, TextProfile, TextProvenance, TextType, UniverseId, ValueArc,
     };
     use fsl_foundation::budget::BudgetStop;

@@ -517,8 +517,7 @@ pub(crate) fn package_operation_footprint_diagnostic_selecting(
         let Some(owner) = &clause.declaration.operation else {
             continue;
         };
-        if owner.declaring != operation.declaring || owner.operation != operation.operation.name()
-        {
+        if owner.declaring != operation.declaring || owner.operation != operation.operation.name() {
             continue;
         }
         let admitted = match selected {
@@ -648,21 +647,22 @@ impl<'a> TextLease<'a> {
     }
 
     fn copy(&mut self, text: &str) -> Result<String, filament_exact::Stop> {
+        use filament_exact::{Needed, PhysicalStop, Stop};
         let bytes = filament_exact::length_amount(text.len());
         match self.lease.as_mut() {
             Some(lease) => {
-                let total = lease.bytes().checked_add(bytes).ok_or(
-                    filament_exact::Stop::Physical(filament_exact::PhysicalStop::Capacity {
-                        requested: filament_exact::Needed::Unrepresentable,
-                    }),
-                )?;
+                let total = lease.bytes().checked_add(bytes).ok_or(Stop::Physical(
+                    PhysicalStop::Capacity {
+                        requested: Needed::Unrepresentable,
+                    },
+                ))?;
                 lease.resize(total)?;
             }
             None => self.lease = Some(self.storage.reserve(bytes)?),
         }
         let mut output = String::new();
         output.try_reserve_exact(text.len()).map_err(|_| {
-            filament_exact::Stop::Physical(filament_exact::PhysicalStop::Allocation {
+            Stop::Physical(PhysicalStop::Allocation {
                 requested_bytes: text.len(),
             })
         })?;

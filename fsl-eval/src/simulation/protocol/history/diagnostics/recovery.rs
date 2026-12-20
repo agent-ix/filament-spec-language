@@ -25,8 +25,7 @@ use super::{
 };
 use crate::simulation::expansion::ExpansionStop;
 use crate::simulation::model::{
-    DiagnosticValueBuild, DiagnosticValueConstructor, ExpansionLimits, FootprintBuildError,
-    ModelSystem, UniverseError,
+    DiagnosticValueBuild, DiagnosticValueConstructor, ExpansionLimits, ModelSystem,
 };
 use crate::simulation::protocol::program::Program;
 use crate::simulation::protocol::ProtocolPreparation;

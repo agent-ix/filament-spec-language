@@ -119,9 +119,7 @@ impl<'owner> LoadBufferingDiagnostics<'owner> {
 // The checkpoint's genuine original-owner preparer is shared immediately.
 // Tests retain their existing diagnostics::prepare_source_points spelling.
 pub(super) use super::point_preparation::prepare_source_points;
-pub(super) use super::point_preparation::{
-    add_source_body_points, point_fault, point_overflow,
-};
+pub(super) use super::point_preparation::{add_source_body_points, point_fault, point_overflow};
 
 /// Own the actual field roots after the guarded native owner visitor returns.
 /// The same request ledger pins their payload; these are the separately funded

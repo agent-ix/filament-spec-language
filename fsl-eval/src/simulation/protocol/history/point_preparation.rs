@@ -54,23 +54,11 @@ pub(super) fn prepare_source_points<'a>(
         }
         for clause in source.state_clauses() {
             super::driver::work(owner, 1)?;
-            add_source_body_points(
-                &mut points,
-                source,
-                clause.body(),
-                owner,
-                producers,
-            )?;
+            add_source_body_points(&mut points, source, clause.body(), owner, producers)?;
         }
         for clause in source.operation_clauses() {
             super::driver::work(owner, 1)?;
-            add_source_body_points(
-                &mut points,
-                source,
-                clause.body(),
-                owner,
-                producers,
-            )?;
+            add_source_body_points(&mut points, source, clause.body(), owner, producers)?;
         }
         index = index.checked_add(1).ok_or_else(point_overflow)?;
     }
@@ -89,10 +77,9 @@ fn add_recorded_source_points<'a>(
 ) -> Result<(), super::native::Stop> {
     // The rows borrow the graph's own keys and origins; nothing is copied.
     graph
-        .try_for_each_diagnostic_point(
-            &mut PointBudget(owner),
-            &mut |location, occurrence, _| points.push_source(graph, location, occurrence),
-        )
+        .try_for_each_diagnostic_point(&mut PointBudget(owner), &mut |location, occurrence, _| {
+            points.push_source(graph, location, occurrence)
+        })
         .map_err(super::native::Stop::Frame)
 }
 

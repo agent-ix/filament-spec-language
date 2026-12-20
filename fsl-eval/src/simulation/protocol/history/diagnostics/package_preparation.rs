@@ -141,13 +141,9 @@ pub(super) fn prepare_package<'package>(
             Ok(())
         },
     )?;
-    visit_program_rows::<_, _, SetupStop>(
-        owner,
-        || prepared.joins.iter(),
-        &mut |projection| {
-            collect_equality_inputs(package, projection, owner, &mut prepared.equality_inputs)
-        },
-    )?;
+    visit_program_rows::<_, _, SetupStop>(owner, || prepared.joins.iter(), &mut |projection| {
+        collect_equality_inputs(package, projection, owner, &mut prepared.equality_inputs)
+    })?;
     visit_program_rows::<_, _, SetupStop>(
         owner,
         || prepared.slots.iter(),
@@ -426,10 +422,7 @@ fn copy_clause(
 
 /// A key shares the original's storage owner; the copy retains its handle.
 #[implements("FR-226-AC-13")]
-fn copy_node(
-    original: &NodeKey,
-    owner: &DiagnosticBudget,
-) -> Result<NodeKey, ProjectionStop> {
+fn copy_node(original: &NodeKey, owner: &DiagnosticBudget) -> Result<NodeKey, ProjectionStop> {
     super::super::driver::work(owner, 1)?;
     retain(owner, 8)?;
     Ok(original.clone())

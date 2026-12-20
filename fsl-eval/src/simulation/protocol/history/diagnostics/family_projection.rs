@@ -157,8 +157,8 @@ pub(super) fn project(
 /// Retain one projected allocation in the request owner before it is made.
 #[implements("FR-226-AC-13")]
 fn retain(owner: &DiagnosticBudget, bytes: usize) -> Result<(), ProjectionStop> {
-    let bytes = u64::try_from(bytes)
-        .map_err(|_| ProjectionStop::Native(ModelKeyError::SizeOverflow))?;
+    let bytes =
+        u64::try_from(bytes).map_err(|_| ProjectionStop::Native(ModelKeyError::SizeOverflow))?;
     owner.retain(bytes).map_err(ProjectionStop::Owned)
 }
 

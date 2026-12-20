@@ -10,8 +10,8 @@ use filament_eval::SessionLimits;
 use filament_exact::NodeKey;
 use fsl_foundation::budget::{DiagnosticBudget, DiagnosticContextUnavailable, DiagnosticStop};
 use fsl_foundation::diagnostic::{DiagnosticEvaluation, DiagnosticFrameError, ProtocolFrame};
-use fsl_package_read::{BareSlot, BareWorld};
 use fsl_package_read::reader_protocol_projection::ReaderProtocolProjection;
+use fsl_package_read::{BareSlot, BareWorld};
 use fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable;
 use fsl_semantics::model::object_environment::ReferenceOrigins;
 

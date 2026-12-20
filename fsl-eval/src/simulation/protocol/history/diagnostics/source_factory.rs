@@ -338,13 +338,9 @@ impl<'owner> LoadBufferingDiagnostics<'owner> {
                     "the-original-source-protocol-retains-its-lowered-key-table",
                 ))
             })?;
-        let points = prepare_program_source_points(
-            source.checked(),
-            system.program,
-            self.owner,
-            producers,
-        )
-        .map_err(before)?;
+        let points =
+            prepare_program_source_points(source.checked(), system.program, self.owner, producers)
+                .map_err(before)?;
         let mut wire = prepare_wire_points(&points, self.owner, project)
             .map_err(|original| (Box::new(original), None, None))?;
         let mut data = PreparedDataRoots::new(self.owner, producers).map_err(before)?;

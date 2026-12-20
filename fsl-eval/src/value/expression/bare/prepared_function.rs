@@ -11,9 +11,12 @@ pub(crate) fn call_prepared_package_function(
     objects: &ObjectEnvironment,
     ctx: &mut EvalContext<'_>,
 ) -> Result<Evaluation, CallFailure> {
-    let cancel = ctx.bounds().cancel().clone();
-    let mut run = SuppliedRun::new(SuppliedLimits::default(), cancel)
-        .map_err(|stop| CallFailure::from(SuppliedFailure::Stop(stop)))?;
+    let mut run = SuppliedRun::new(
+        SuppliedLimits::default(),
+        ctx.bounds().clone(),
+        ctx.builder().clone(),
+    )
+    .map_err(CallFailure::Supplied)?;
     call(world, projection, arguments, objects, ctx, &mut run)
 }
 

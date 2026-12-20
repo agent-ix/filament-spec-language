@@ -46,8 +46,7 @@ use super::slot_supply::{admit_slot_supply, AdmittedSupply, SlotHost, SourceView
 use super::{
     unsupported_projection, ApplicationObservation, ApplicationObservationOptions,
     CheckedPackageEvaluation, ClauseEvaluation, ClauseSetEvaluation, FrameEvaluation,
-    QualifiedName, Separation, SuppliedLimits, SuppliedRun,
-    ValueInvariantEvaluation,
+    QualifiedName, Separation, SuppliedLimits, SuppliedRun, ValueInvariantEvaluation,
 };
 use crate::context::{EvalContext, StorageSettings};
 mod prepared_function;
