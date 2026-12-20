@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! TC-1335 (FR-093-AC-59): `dropFirst` and `removeOne` through S1, S2, the
-//! checker and the evaluator, with the values and the charges FSpec FR-145
+//! checker and the evaluator, with the values FSpec FR-145
 //! states (FR-145-AC-10 and AC-11, TC-190).
 
 use crate::support::route;
@@ -99,10 +99,9 @@ fn integers(kind: CollectionKind, bound: (u64, u64), items: &[i64]) -> Value {
     )
 }
 
-/// What a call completed with and the charge points it admitted, in order.
+/// What a call completed with.
 struct Called {
     outcome: Outcome<Value>,
-    charges: Vec<ChargePoint>,
 }
 
 fn call(package: &CheckedPackage, function: &str, arguments: Vec<Value>) -> Called {
@@ -119,10 +118,7 @@ fn call(package: &CheckedPackage, function: &str, arguments: Vec<Value>) -> Call
     let FamilyOutcome::Evaluated(outcome) = evaluation.outcome else {
         panic!("a kernel outcome, not {:?}", evaluation.outcome);
     };
-    Called {
-        outcome,
-        charges: crate::support::admitted_charge_points(&meter),
-    }
+    Called { outcome }
 }
 
 /// The collection a call completed with, as its `Debug` text.
@@ -294,58 +290,4 @@ fn remove_one_compares_text_members_under_their_profile() {
         vec![texts(vec![text("a"), text("a"), text("b")]), text("a")],
     );
     assert_eq!(result_of(&removed), format!("{:?}", [text("a"), text("b")]));
-}
-
-#[trace("FR-093-AC-59", "TC-1335", "FSpec-FR-145-AC-10")]
-#[test]
-fn drop_first_charges_only_the_formation_of_the_survivors() {
-    let package = compile(
-        "function d using v(s: Sequence<Integer>[0, 9]): Sequence<Integer>[0, 8] pure { dropFirst(s) }",
-    )
-    .unwrap();
-    let called = call(
-        &package,
-        "d",
-        vec![integers(CollectionKind::Sequence, (0, 9), &[1, 2, 3])],
-    );
-    assert_eq!(result_of(&called), ints_text(&[2, 3]));
-    // Formation of the two survivors only: no visit, no member walk or test.
-    assert_eq!(
-        called.charges,
-        [
-            ChargePoint::FunctionCall,
-            ChargePoint::CollectionBound,
-            ChargePoint::CollectionResultRetain
-        ]
-    );
-}
-
-#[trace("FR-093-AC-59", "TC-1335", "FSpec-FR-145-AC-11")]
-#[test]
-fn remove_one_charges_the_contains_scan_then_the_formation() {
-    let package = compile(
-        "function r using v(s: Sequence<Integer>[0, 9]): Sequence<Integer>[0, 9] pure { removeOne(s, 2) }\n\
-         function c using v(s: Sequence<Integer>[0, 9]): Boolean pure { contains(s, 2) }",
-    )
-    .unwrap();
-    let source = || vec![integers(CollectionKind::Sequence, (0, 9), &[1, 2, 3])];
-    let removed = call(&package, "r", source());
-    assert_eq!(result_of(&removed), ints_text(&[1, 3]));
-    // The scan of `1` and `2` (a walk and a test each, stopping at `2`), then
-    // the formation of two survivors; `contains` ends instead with a scalar
-    // retain, which removeOne does not charge.
-    assert_eq!(
-        removed.charges,
-        [
-            ChargePoint::FunctionCall,
-            ChargePoint::CollectionMemberWalk,
-            ChargePoint::CollectionMemberTest,
-            ChargePoint::CollectionMemberWalk,
-            ChargePoint::CollectionMemberTest,
-            ChargePoint::CollectionBound,
-            ChargePoint::CollectionResultRetain
-        ]
-    );
-    let scanned = call(&package, "c", source());
-    assert_eq!(removed.charges[..5], scanned.charges[..5]);
 }

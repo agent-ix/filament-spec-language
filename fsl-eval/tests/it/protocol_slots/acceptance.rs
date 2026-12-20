@@ -815,7 +815,7 @@ fn nested_population_closure_uses_object_fields_then_relationship_ends() {
     ];
     let call =
         |observation: &ObservationAdmission<fsl_package::AdmittedProtocolObservation<'_>>,
-         meter: &mut Meter| {
+         meter: &mut fsl_eval::context::EvalContext<'_>| {
             package.evaluate_protocol_slot(
                 &slot(
                     &package,
@@ -944,7 +944,7 @@ fn root_reference_occurrence_requires_the_exact_nodes_declaration() {
     );
     let observation = ep_observation(&package, &view, None, true);
     let slot = slot(&package, "Pipeline", "Got", "related.from", Some(0));
-    let invoke = |metadata: Vec<ProtocolReferenceOccurrence>, meter: &mut Meter| {
+    let invoke = |metadata: Vec<ProtocolReferenceOccurrence>, meter: &mut fsl_eval::context::EvalContext<'_>| {
         package.evaluate_protocol_slot(
             &slot,
             &ProtocolSupply {

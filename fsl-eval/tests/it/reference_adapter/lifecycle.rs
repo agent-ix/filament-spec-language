@@ -668,7 +668,7 @@ pub(crate) fn no_std_kernel_loss_vector() -> Result<Evaluation, CallFailure> {
         prepare: PrepareLimits::default(),
         session: SessionLimits::default(),
     };
-    let mut run = SuppliedRun::new(SuppliedLimits::default(), route::bounds(), route::builder(route::STORAGE_BYTES))
+    let mut run = SuppliedRun::new(SuppliedLimits::default(), filament_exact::Bounds::new(route::LIMITS, cancel.clone()), route::builder(route::STORAGE_BYTES))
         .expect("supplied run initializes");
     let actual = fsl_eval::execution::execute(
         &package,
@@ -1137,7 +1137,7 @@ fn a_pre_cancelled_handle_stops_count_call_and_execute_before_the_first_charge()
         },
         backend: ExecutionBackendChoice::Interpreter,
     };
-    let mut run = filament_semantic_value::supplied_stop::SuppliedRun::new(filament_semantic_value::supplied_stop::SuppliedLimits::default(), route::bounds(), route::builder(route::STORAGE_BYTES))
+    let mut run = filament_semantic_value::supplied_stop::SuppliedRun::new(filament_semantic_value::supplied_stop::SuppliedLimits::default(), filament_exact::Bounds::new(route::LIMITS, cancel.clone()), route::builder(route::STORAGE_BYTES))
     .expect("the supplied run initializes");
     let executed = fsl_eval::execution::execute(
         &package,

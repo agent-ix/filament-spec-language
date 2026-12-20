@@ -96,7 +96,7 @@ pub(super) fn no_std_all_instances_over_recorded_population() -> Result<Evaluati
         let cancel = filament_exact::Cancel::new();
         let meter_bounds = filament_exact::Bounds::new(route::LIMITS, cancel.clone());
         let mut meter = route::root(&meter_bounds);
-        let mut run = filament_semantic_value::supplied_stop::SuppliedRun::new(filament_semantic_value::supplied_stop::SuppliedLimits::default(), route::bounds(), route::builder(route::STORAGE_BYTES))
+        let mut run = filament_semantic_value::supplied_stop::SuppliedRun::new(filament_semantic_value::supplied_stop::SuppliedLimits::default(), filament_exact::Bounds::new(route::LIMITS, cancel.clone()), route::builder(route::STORAGE_BYTES))
         .expect("supplied run initializes");
         let actual = fsl_eval::execution::execute(
             &package,

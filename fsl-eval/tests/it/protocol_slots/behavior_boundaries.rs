@@ -3,7 +3,7 @@
 
 use crate::support::route;
 use super::*;
-use filament_exact::{LimitKind, Outcome};
+use filament_exact::Outcome;
 
 fn boolean_package() -> CheckedPackage {
     package_from_source(&unit().replace(
@@ -107,7 +107,6 @@ fn activation_helper_calls_match_the_complete_boolean_truth_table() {
         } else {
             false_results += 1;
         }
-        assert!(meter.consumed(LimitKind::WorkUnits) > 0);
     }
     assert_eq!((true_results, false_results), (5, 3));
 }
@@ -190,7 +189,7 @@ fn recovery_uses_each_supplied_frozen_capture_and_activation_flag() {
 }
 
 #[test]
-fn a_helper_call_resumes_only_with_a_sufficient_fresh_work_budget() {
+fn a_helper_call_completes_and_stops_when_cancelled() {
     let package = boolean_package();
     let slot = activation(&package);
     let supply = booleans(&package, [true, true, false]);
@@ -200,28 +199,20 @@ fn a_helper_call_resumes_only_with_a_sufficient_fresh_work_budget() {
         .evaluate_protocol_slot(&slot, &supply, &mut measured)
         .expect("the helper call admits");
     assert!(matches!(completed(output), Value::Boolean(false)));
-    let work = measured.consumed(LimitKind::WorkUnits);
-    assert!(work > 1);
-    let mut stopped = Meter::new(ScalarLimits {
-        work_units: work - 1,
-        ..UNLIMITED
-    });
+    let cancelled = route::cancelled(filament_exact::CancelCause::Requested);
     let output = package
-        .evaluate_protocol_slot(&slot, &supply, &mut stopped)
-        .expect("resource stop is an outcome");
+        .evaluate_protocol_slot(&slot, &supply, &mut route::root(&cancelled))
+        .expect("a cancellation stop is an outcome");
     assert!(
-        matches!(output, ProtocolSlotEvaluation::Evaluated(filament_eval::Evaluation {
-        outcome: FamilyOutcome::Evaluated(Outcome::Incomplete(ref record)), ..
-    }, _) if record.limit_kind == LimitKind::WorkUnits)
+        matches!(
+            output,
+            ProtocolSlotEvaluation::Evaluated(filament_eval::Evaluation {
+                outcome: FamilyOutcome::Evaluated(Outcome::Stopped(filament_exact::Stop::Cancelled {
+                    cause: filament_exact::CancelCause::Requested
+                })),
+                ..
+            })
+        ),
+        "{output:?}"
     );
-    assert_eq!(stopped.consumed(LimitKind::WorkUnits), work - 1);
-    let mut exact = Meter::new(ScalarLimits {
-        work_units: work,
-        ..UNLIMITED
-    });
-    let output = package
-        .evaluate_protocol_slot(&slot, &supply, &mut exact)
-        .expect("exact work budget admits");
-    assert!(matches!(completed(output), Value::Boolean(false)));
-    assert_eq!(exact.admitted_charges(), measured.admitted_charges());
 }

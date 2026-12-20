@@ -132,7 +132,7 @@ fn fr403_value_call_vectors_never_return_unsupported() {
 
     let supplied_cancel = Cancel::new();
     supplied_cancel.cancel(CancelCause::Requested);
-    let mut supplied = SuppliedRun::new(SuppliedLimits::default(), route::bounds(), route::builder(route::STORAGE_BYTES))
+    let mut supplied = SuppliedRun::new(SuppliedLimits::default(), filament_exact::Bounds::new(route::LIMITS, supplied_cancel), route::builder(route::STORAGE_BYTES))
         .expect("supplied run initializes");
     assert_no_unsupported(
         no_std_call(

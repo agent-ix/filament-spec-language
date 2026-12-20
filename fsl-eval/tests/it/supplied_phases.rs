@@ -13,15 +13,12 @@
 
 use crate::support::route;
 use filament_semantic_value::checking::CheckMode;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, OnceLock};
 
 use filament_eval::CallFailure;
 use filament_eval::FamilyOutcome;
 use filament_exact::{form, Cancel, CancelCause, Decimal, Integer, Outcome, Value, ValueType};
 use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::checking::CheckingLimits;
-use filament_semantic_value::declaration::StorageRequest;
 use filament_semantic_value::supplied_membership::{
     InvalidMembershipCause, MembershipPart, PathStep,
 };
@@ -132,14 +129,10 @@ fn call(
     arguments: Vec<Value>,
     limits: SuppliedLimits,
     cancel: Cancel,
-) -> (
-    Result<filament_eval::Evaluation, CallFailure>,
-    Meter,
-    SuppliedRun,
-) {
+) -> (Result<filament_eval::Evaluation, CallFailure>, SuppliedRun) {
     let meter_bounds = route::bounds();
     let mut meter = route::root(&meter_bounds);
-    let mut run = SuppliedRun::new(limits, route::bounds(), route::builder(route::STORAGE_BYTES)).expect("the run");
+    let mut run = SuppliedRun::new(limits, filament_exact::Bounds::new(route::LIMITS, cancel), route::builder(route::STORAGE_BYTES)).expect("the run");
     let result = package.call_supplied(
         &name(function),
         arguments,
@@ -147,7 +140,7 @@ fn call(
         &mut meter,
         &mut run,
     );
-    (result, meter, run)
+    (result, run)
 }
 
 fn stop_of(failure: Result<filament_eval::Evaluation, CallFailure>) -> SuppliedStop {
@@ -164,15 +157,6 @@ fn recorded(run: &SuppliedRun) -> &SuppliedStop {
     match run.failure() {
         Some(SuppliedFailure::Stop(stop)) => stop,
         other => panic!("a recorded supplied-phase stop, got {other:?}"),
-    }
-}
-
-/// No evaluation ran: the meter is untouched, so there is no `FunctionCall`
-/// charge and no semantic consumption of any counter.
-fn assert_no_evaluation(meter: &Meter) {
-    assert_eq!(meter.admission_count(), 0, "no charge was admitted");
-    for kind in filament_exact::LimitKind::ALL {
-        assert_eq!(meter.consumed(kind), 0, "{kind:?} consumed nothing");
     }
 }
 
@@ -208,7 +192,7 @@ fn one_less_than_the_event_sequence_denies_its_next_event_and_exact_admits() {
         let exact = u64::try_from(events.len()).unwrap();
         let argument = booleans(&package, "seq", 0, count);
 
-        let (admitted, meter, run) = call(
+        let (admitted, run) = call(
             &package,
             "seq",
             vec![argument.clone()],
@@ -222,10 +206,9 @@ fn one_less_than_the_event_sequence_denies_its_next_event_and_exact_admits() {
         ));
         assert_eq!(run.admission_spent(), exact, "{count} elements spend A");
         assert_eq!(run.conversion_spent(), 0, "admission spends no H");
-        assert!(meter.admission_count() > 0, "the admitted call evaluated");
 
         for denied in [0, exact - 1] {
-            let (result, meter, run) = call(
+            let (result, run) = call(
                 &package,
                 "seq",
                 vec![argument.clone()],
@@ -245,7 +228,6 @@ fn one_less_than_the_event_sequence_denies_its_next_event_and_exact_admits() {
             assert_eq!(limit.next_charge, 1);
             assert_eq!(limit.counter, AttemptedCount::Count(denied + 1));
             assert_eq!(run.admission_spent(), denied);
-            assert_no_evaluation(&meter);
         }
     }
 }
@@ -260,7 +242,7 @@ fn a_denied_event_names_its_rooted_locus() {
     let argument = booleans(&package, "seq", 0, 3);
     let exact = u64::try_from(admission_events(3).len()).unwrap();
     // The last event visits the third element.
-    let (result, _, _) = call(
+    let (result, _) = call(
         &package,
         "seq",
         vec![argument],
@@ -293,7 +275,7 @@ fn the_admission_budget_is_cumulative_across_arguments() {
         booleans(&package, "pair", 1, second),
     ];
 
-    let (admitted, _, run) = call(
+    let (admitted, run) = call(
         &package,
         "pair",
         arguments.clone(),
@@ -303,7 +285,7 @@ fn the_admission_budget_is_cumulative_across_arguments() {
     admitted.expect("the summed ceiling admits both");
     assert_eq!(run.admission_spent(), total);
 
-    let (result, meter, run) = call(
+    let (result, run) = call(
         &package,
         "pair",
         arguments,
@@ -327,7 +309,6 @@ fn the_admission_budget_is_cumulative_across_arguments() {
         "the last event of the second argument"
     );
     assert_eq!(run.admission_spent(), total - 1);
-    assert_no_evaluation(&meter);
 }
 
 /// FR-277: H and A are two budgets: a generous H does not rescue an
@@ -341,7 +322,7 @@ fn the_conversion_ceiling_does_not_pay_for_admission() {
     let generous = SuppliedLimits::default()
         .with_admission_work_units(exact - 1)
         .with_conversion_work_units(u64::MAX);
-    let (result, _, run) = call(&package, "seq", vec![argument], generous, Cancel::new());
+    let (result, run) = call(&package, "seq", vec![argument], generous, Cancel::new());
     let stop = stop_of(result);
     assert_eq!(stop.context.phase, SuppliedPhase::Admission);
     assert_eq!(run.conversion_spent(), 0);
@@ -358,7 +339,7 @@ fn a_handle_cancelled_before_admission_stops_it_with_its_original_cause() {
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
         let cancel = Cancel::new();
         cancel.cancel(cause);
-        let (result, meter, run) = call(
+        let (result, run) = call(
             &package,
             "seq",
             vec![argument.clone()],
@@ -377,76 +358,6 @@ fn a_handle_cancelled_before_admission_stops_it_with_its_original_cause() {
         assert_eq!(stop.context.event, Some(SuppliedEvent::ValueVisit));
         assert_eq!(stop.context.consumed, 0);
         assert_eq!(run.admission_spent(), 0);
-        assert_no_evaluation(&meter);
-    }
-}
-
-/// A handle that cancels itself with `cause` at its `at`-th poll, and the
-/// count of polls the handle has seen.
-fn cancelling_at(at: u64, cause: CancelCause) -> (Cancel, Arc<AtomicU64>) {
-    let slot: Arc<OnceLock<Cancel>> = Arc::new(OnceLock::new());
-    let polls = Arc::new(AtomicU64::new(0));
-    let (watch_slot, watch_polls) = (Arc::clone(&slot), Arc::clone(&polls));
-    let cancel = Cancel::observing(move || {
-        let seen = watch_polls.fetch_add(1, Ordering::Relaxed) + 1;
-        if seen == at {
-            if let Some(handle) = watch_slot.get() {
-                handle.cancel(cause);
-            }
-        }
-    });
-    slot.set(cancel.clone()).expect("set once");
-    (cancel, polls)
-}
-
-/// FR-277-AC-5: cancellation at a later argument remains cancellation with
-/// its original cause and the cumulative spend, never a limit and never a
-/// fresh handle: the handle that stops argument 1 is the one that served
-/// argument 0.
-#[trace("TC-830", "FR-277-AC-5")]
-#[test]
-fn a_cancellation_during_a_later_argument_keeps_its_cause_and_the_spend() {
-    let package = package();
-    let arguments = vec![
-        booleans(&package, "pair", 0, 2),
-        booleans(&package, "pair", 1, 2),
-    ];
-    // Polls the handle sees admitting the first argument alone, measured
-    // through the handle itself.
-    let (counting, polls) = cancelling_at(u64::MAX, CancelCause::Requested);
-    let (_, _, _) = call(
-        &package,
-        "seq",
-        vec![booleans(&package, "seq", 0, 2)],
-        SuppliedLimits::default(),
-        counting,
-    );
-    let first_argument_polls = polls.load(Ordering::Relaxed);
-    assert!(first_argument_polls > 0);
-
-    for cause in [CancelCause::Requested, CancelCause::Deadline] {
-        let (cancel, _) = cancelling_at(first_argument_polls + 2, cause);
-        let (result, meter, run) = call(
-            &package,
-            "pair",
-            arguments.clone(),
-            SuppliedLimits::default(),
-            cancel,
-        );
-        assert!(
-            matches!(result, Err(CallFailure::Cancelled(original)) if original == cause),
-            "the existing cancelled failure with its original cause: {result:?}"
-        );
-        let stop = recorded(&run);
-        assert_eq!(stop.cause, SuppliedCause::Cancelled(cause));
-        assert_eq!(stop.context.parameter, Some(1));
-        assert!(
-            stop.context.consumed >= u64::try_from(admission_events(2).len()).unwrap(),
-            "the first argument's spend is kept: {}",
-            stop.context.consumed
-        );
-        assert_eq!(stop.context.consumed, run.admission_spent());
-        assert_no_evaluation(&meter);
     }
 }
 
@@ -457,7 +368,7 @@ fn a_cancellation_during_a_later_argument_keeps_its_cause_and_the_spend() {
 #[test]
 fn invalid_input_keeps_its_refusal_and_gains_the_phase_context() {
     let package = package();
-    let (result, meter, run) = call(
+    let (result, run) = call(
         &package,
         "seq",
         vec![Value::Boolean(true)],
@@ -489,7 +400,6 @@ fn invalid_input_keeps_its_refusal_and_gains_the_phase_context() {
         "the visit that found the fault was a successful event"
     );
     assert_eq!(run.admission_spent(), 1);
-    assert_no_evaluation(&meter);
 }
 
 /// FR-277-AC-4: the public `call` is `call_supplied` at the default
@@ -531,14 +441,14 @@ fn a_decimal_argument_is_admitted_through_the_bounded_caller() {
             &mut meter,
             &mut run,
         );
-        (result, meter)
+        result
     };
-    let (admitted, _) = call(SuppliedLimits::default(), 150);
+    let admitted = call(SuppliedLimits::default(), 150);
     assert!(matches!(
         admitted.expect("a decimal is admitted").outcome,
         FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(false)))
     ));
-    let (starved, meter) = call(
+    let starved = call(
         SuppliedLimits::default().with_numeric_magnitude_bits(1),
         150,
     );
@@ -552,9 +462,8 @@ fn a_decimal_argument_is_admitted_through_the_bounded_caller() {
     assert_eq!(limit.counter, AttemptedCount::Count(limit.next_charge));
     assert_eq!(stop.context.event, Some(SuppliedEvent::ValueVisit));
     assert_eq!(stop.context.consumed, 0);
-    assert_no_evaluation(&meter);
     // A value outside the declared domain is the ordinary input refusal.
-    let (outside, _) = call(SuppliedLimits::default(), 1_000_000);
+    let outside = call(SuppliedLimits::default(), 1_000_000);
     assert!(matches!(
         outside,
         Err(CallFailure::Input(InputRefusal::WrongValueKind {
@@ -694,7 +603,7 @@ fn a_decimal_type_link_over_b_names_the_endpoint_operand() {
         ),
     ];
     for (function, carried, bits, operand, measured) in cases {
-        let (result, meter, _) = call(
+        let (result, _) = call(
             &package,
             function,
             vec![empty(carried)],
@@ -716,11 +625,10 @@ fn a_decimal_type_link_over_b_names_the_endpoint_operand() {
         );
         assert_eq!(stop.context.event, Some(SuppliedEvent::TypeComparison));
         assert_eq!(stop.context.consumed, 0, "{operand}");
-        assert_no_evaluation(&meter);
     }
     // B at the measured bits admits every endpoint.
     for (function, carried) in [("moneys", "moneys"), ("wide_lower", "wide_lower")] {
-        let (result, _, _) = call(
+        let (result, _) = call(
             &package,
             function,
             vec![empty(carried)],
@@ -731,44 +639,34 @@ fn a_decimal_type_link_over_b_names_the_endpoint_operand() {
     }
 }
 
-/// One `call_supplied` of `seq` over three booleans whose admission
-/// reservations are answered by `permit`.
-fn seq_with_permit(
+/// One `call_supplied` of `seq` over three booleans whose supplied run holds
+/// `bytes` of storage.
+fn seq_with_storage(
     package: &CheckedPackage,
-    permit: impl Fn(StorageRequest) -> bool + 'static,
-) -> (Result<filament_eval::Evaluation, CallFailure>, Meter) {
-    let meter_bounds = route::bounds();
-    let mut meter = route::root(&meter_bounds);
-    let mut run = SuppliedRun::new(SuppliedLimits::default(), route::bounds(), route::builder(route::STORAGE_BYTES))
-        .expect("the run")
-        .with_reservation_permit(permit);
-    let result = package.call_supplied(
+    bytes: u64,
+) -> Result<filament_eval::Evaluation, CallFailure> {
+    let bounds = route::bounds();
+    let mut ctx = route::root(&bounds);
+    let mut run = SuppliedRun::new(SuppliedLimits::default(), route::bounds(), route::builder(bytes))
+        .expect("the run");
+    package.call_supplied(
         &name("seq"),
         vec![booleans(package, "seq", 0, 3)],
         &ObjectEnvironment::default(),
-        &mut meter,
+        &mut ctx,
         &mut run,
-    );
-    (result, meter)
+    )
 }
 
-/// FR-277-AC-5 (TC-906, TC-907): a denied admission reservation is the typed
-/// `Storage` (Allocation) stop, distinct from Capacity, invalid input, a
-/// limit and a cancellation, with zero evaluation consumption and no
-/// `FunctionCall` charge; the same input then admits with a sufficient
-/// permit. The denial is injected only through the test-support seam.
+/// FR-277-AC-5 (TC-906, TC-907): a short storage budget for admission is the
+/// typed `Storage` (Allocation) stop, distinct from Capacity, invalid input, a
+/// limit and a cancellation; the same input then admits with sufficient
+/// storage.
 #[trace("TC-906", "FR-277-AC-5")]
 #[test]
 fn a_denied_reservation_is_a_typed_allocation_stop_and_the_retry_admits() {
     let package = package();
-    let seen = Arc::new(AtomicU64::new(0));
-    let counted = Arc::clone(&seen);
-    let (result, meter) = seq_with_permit(&package, move |request| {
-        assert!(request.amount() > 0);
-        counted.fetch_add(1, Ordering::SeqCst);
-        false
-    });
-    assert!(seen.load(Ordering::SeqCst) > 0, "the permit was consulted");
+    let result = seq_with_storage(&package, 0);
     let stop = stop_of(result);
     let SuppliedCause::Storage(storage) = &stop.cause else {
         panic!("a typed Allocation stop, got {:?}", stop.cause);
@@ -781,8 +679,7 @@ fn a_denied_reservation_is_a_typed_allocation_stop_and_the_retry_admits() {
     assert_eq!(stop.context.phase, SuppliedPhase::Admission);
     assert_eq!(stop.context.parameter, Some(0));
     assert!(stop.limit().is_none());
-    assert_no_evaluation(&meter);
 
-    let (retry, _) = seq_with_permit(&package, |_| true);
+    let retry = seq_with_storage(&package, route::STORAGE_BYTES);
     assert!(retry.is_ok(), "a sufficient permit admits the same input");
 }

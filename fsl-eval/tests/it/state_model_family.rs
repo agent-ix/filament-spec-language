@@ -680,7 +680,7 @@ fn clause_sets_stop_at_a_non_true_precondition_and_skip_postconditions() {
     let single = package
         .evaluate_clause_set(
             &[(f_name.clone(), &f)],
-            fsl_semantics::check::SCALAR_LIMITS_UNLIMITED,
+            &mut route::root(&route::bounds()),
         )
         .expect("one admitted precondition evaluates");
     assert_eq!(single.outcome, ClauseSetOutcome::Undecided);
@@ -695,7 +695,7 @@ fn clause_sets_stop_at_a_non_true_precondition_and_skip_postconditions() {
     let together = package
         .evaluate_clause_set(
             &[(g_name.clone(), &g), (f_name.clone(), &f)],
-            fsl_semantics::check::SCALAR_LIMITS_UNLIMITED,
+            &mut route::root(&route::bounds()),
         )
         .expect("the two admitted preconditions are accepted");
     assert_eq!(
@@ -716,7 +716,7 @@ fn clause_sets_stop_at_a_non_true_precondition_and_skip_postconditions() {
     let post_skipped = package
         .evaluate_clause_set(
             &[(h_name, &h), (f_name.clone(), &f)],
-            fsl_semantics::check::SCALAR_LIMITS_UNLIMITED,
+            &mut route::root(&route::bounds()),
         )
         .expect("admitted precondition and postcondition evaluate");
     assert_eq!(post_skipped.results.len(), 1);
@@ -726,7 +726,7 @@ fn clause_sets_stop_at_a_non_true_precondition_and_skip_postconditions() {
     let false_stops = package
         .evaluate_clause_set(
             &[(e_name, &e), (g_name.clone(), &g)],
-            fsl_semantics::check::SCALAR_LIMITS_UNLIMITED,
+            &mut route::root(&route::bounds()),
         )
         .expect("the false precondition is admitted");
     assert_eq!(false_stops.outcome, ClauseSetOutcome::False);
@@ -740,18 +740,15 @@ fn clause_sets_stop_at_a_non_true_precondition_and_skip_postconditions() {
     let incomplete_stops = package
         .evaluate_clause_set(
             &[(f_name.clone(), &f), (g_name, &g)],
-            filament_exact::ScalarLimits {
-                work_units: 0,
-                ..fsl_semantics::check::SCALAR_LIMITS_UNLIMITED
-            },
+            &mut route::root(&route::cancelled(filament_exact::CancelCause::Deadline)),
         )
-        .expect("the exhausted precondition is admitted");
+        .expect("the cancelled precondition is admitted");
     assert_eq!(incomplete_stops.outcome, ClauseSetOutcome::Incomplete);
     assert_eq!(incomplete_stops.results.len(), 1);
     assert_eq!(incomplete_stops.results[0].name.render_double_colon(), "F");
     assert!(matches!(
         &incomplete_stops.results[0].evaluation.evaluation.outcome,
-        FamilyOutcome::Evaluated(Outcome::Incomplete(_))
+        FamilyOutcome::Evaluated(Outcome::Stopped(_))
     ));
 
     let (true_graph, true_view) = graph(clauses, true);
@@ -779,7 +776,7 @@ fn clause_sets_stop_at_a_non_true_precondition_and_skip_postconditions() {
     let true_result = true_package
         .evaluate_clause_set(
             &[(f_name, &true_observations)],
-            fsl_semantics::check::SCALAR_LIMITS_UNLIMITED,
+            &mut route::root(&route::bounds()),
         )
         .expect("the true effective precondition evaluates");
     assert_eq!(true_result.outcome, ClauseSetOutcome::True);
@@ -801,7 +798,7 @@ fn clause_set_combines_kernel_undefined_refused_and_incomplete_verdicts() {
     let body = "\
         function kernelUndefined using v(): Boolean pure { 1 mod 0 = 0 }\n\
         function kernelRefused using v(): Boolean pure { convert<Integer>(convert<Int[0, 1]>(2)) = 1 }\n\
-        function kernelExpensive using v(): Boolean pure { 1 + 1 + 1 + 1 + 1 + 1 = 6 }\n\
+        function kernelExpensive using v(): Boolean pure { 4096 * 4096 = 16777216 }\n\
         post T using v on M::A::ready { true }\n\
         post T2 using v on M::A::ready { true }\n\
         post F using v on M::A::ready { false }\n\
@@ -864,7 +861,7 @@ fn clause_set_combines_kernel_undefined_refused_and_incomplete_verdicts() {
         );
     }
     let package = CheckedPackage::link(checked);
-    let evaluate = |names: &[&str], limits: filament_exact::ScalarLimits| {
+    let evaluate = |names: &[&str], bounds: &filament_exact::Bounds| {
         let entries: Vec<_> = names
             .iter()
             .map(|name| {
@@ -875,10 +872,11 @@ fn clause_set_combines_kernel_undefined_refused_and_incomplete_verdicts() {
             })
             .collect();
         package
-            .evaluate_clause_set(&entries, limits)
+            .evaluate_clause_set(&entries, &mut route::root(bounds))
             .expect("the admitted clause set evaluates")
     };
-    let unlimited = fsl_semantics::check::SCALAR_LIMITS_UNLIMITED;
+    let live = route::bounds();
+    let unlimited = &live;
 
     assert_eq!(evaluate(&[], unlimited).outcome, ClauseSetOutcome::True);
     assert_eq!(
@@ -925,10 +923,11 @@ fn clause_set_combines_kernel_undefined_refused_and_incomplete_verdicts() {
         ClauseSetOutcome::Undecided
     );
 
-    let tight = filament_exact::ScalarLimits {
-        work_units: 4,
-        ..unlimited
-    };
+    // `kernelExpensive` forms a 25-bit integer; the other entries fit in 16 bits.
+    let tight = &route::bounds_of(filament_exact::ValueLimits {
+        integer_bits: 16,
+        ..route::LIMITS
+    });
     for name in ["T", "F", "U", "R"] {
         let combination = evaluate(&[name, "ZIncomplete"], tight);
         assert_eq!(
@@ -951,7 +950,7 @@ fn clause_set_combines_kernel_undefined_refused_and_incomplete_verdicts() {
                 .evaluation
                 .evaluation
                 .outcome,
-            FamilyOutcome::Evaluated(Outcome::Incomplete(_))
+            FamilyOutcome::Evaluated(Outcome::Stopped(_))
         ));
     }
 }
