@@ -26,7 +26,7 @@ fn arithmetic_type_mismatch_retains_operator_and_operand_types() {
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = build_unit(&parsed).expect("S2 builds the unit");
-    let declarations = PackageDeclarations::assemble(
+    let declarations = crate::kernel::assemble(
         parsed.source().reference().clone(),
         "diagnostic-messages".to_owned(),
         unit,
@@ -67,7 +67,7 @@ fn assembler_duplicate_case_refusal_names_its_enum() {
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = build_unit(&parsed).expect("S2 builds the unit");
-    let refusal = PackageDeclarations::assemble(
+    let refusal = crate::kernel::assemble(
         parsed.source().reference().clone(),
         "diagnostic-messages".to_owned(),
         unit,

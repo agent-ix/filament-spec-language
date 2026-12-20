@@ -34,8 +34,8 @@ impl RewardEvaluator for PopulationFixtureRewardEvaluator {
         _arguments: Vec<Value>,
         _bounds: &Bounds,
         _storage: &StorageBudget,
-    ) -> Result<Value, RewardEvaluationFailure> {
-        Ok(Value::Integer(Integer::zero()))
+    ) -> Result<Result<Value, RewardEvaluationFailure>, filament_exact::Stop> {
+        Ok(Ok(Value::Integer(Integer::zero())))
     }
 }
 
@@ -269,13 +269,13 @@ pub(crate) fn check_with_checker(
     .expect("S1 parses the unit");
     assert!(parsed.is_admissible(), "S1: {:?}", parsed.diagnostics());
     let built = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
-    let models = admit_unit(
+    let models = crate::kernel::admit_unit(
         &built.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
     )
     .expect("the model selection admits");
-    let assembled = PackageDeclarations::assemble(
+    let assembled = crate::kernel::assemble(
         parsed.source().reference().clone(),
         crate::TEST_PACKAGE_NAME.to_owned(),
         built,

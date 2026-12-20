@@ -263,7 +263,7 @@ fn the_configversion_state_clauses_check() {
         attribute_types.contains(&&version_number_type),
         "self.versionNumber: Int[0, 1000]: {attribute_types:?}"
     );
-    let parent_type = ValueType::option(ValueType::Reference(parent_order.context().clone()));
+    let parent_type = crate::kernel::option_type(ValueType::Reference(parent_order.context().clone()));
     assert!(
         attribute_types.contains(&&parent_type),
         "self.parent: Option<Reference<Config::ConfigVersion>>: {attribute_types:?}"
@@ -362,7 +362,7 @@ fn dereference_fields_and_operation_roles_resolve_on_the_checked_route() {
         "the dereferenced and the self versionNumber reads: {attributes:?}"
     );
     assert!(
-        attributes.contains(&&ValueType::option(ValueType::Reference(
+        attributes.contains(&&crate::kernel::option_type(ValueType::Reference(
             parent.context().clone()
         )))
     );
@@ -1800,6 +1800,8 @@ fn run_frame_clause_labeled(
         &provisions,
         &selection,
         limits,
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     )
 }
 
@@ -2391,7 +2393,7 @@ fn run_tc464_pre_call(
             }),
             parameters: parameters
                 .into_iter()
-                .map(|(name, value)| (filament_exact::Identifier::new(name).unwrap(), value))
+                .map(|(name, value)| (crate::kernel::identifier(name).unwrap(), value))
                 .collect(),
         },
         snapshots,
@@ -2608,7 +2610,7 @@ fn tc464_step5_a_non_reference_parameter_requires_no_population() {
                 key: "a".to_owned(),
             }),
             parameters: BTreeMap::from([(
-                filament_exact::Identifier::new("b").unwrap(),
+                crate::kernel::identifier("b").unwrap(),
                 tc464_reference(archive, "a1"),
             )]),
         },
@@ -2734,7 +2736,7 @@ fn a_supertype_object_refuses_a_subtype_parameter_with_wrong_value_kind() {
                 key: "a".to_owned(),
             }),
             parameters: BTreeMap::from([(
-                filament_exact::Identifier::new("target").unwrap(),
+                crate::kernel::identifier("target").unwrap(),
                 tc464_reference(TC464_CONFIG_HISTORY, "a"),
             )]),
         },
@@ -3166,6 +3168,8 @@ fn run_tc465_with_clauses_under(
                     &provisions,
                     &selection,
                     limits,
+                    &crate::kernel::bounds(),
+                    &crate::kernel::storage(),
                 )
             })
             .expect("spawn the admission thread")
@@ -5775,7 +5779,7 @@ fn an_out_of_range_argument_refuses_whatever_the_limits() {
                     key: "a".to_owned(),
                 }),
                 parameters: BTreeMap::from([(
-                    filament_exact::Identifier::new("amount").unwrap(),
+                    crate::kernel::identifier("amount").unwrap(),
                     fsl_semantics::model::observation::SnapshotValue::integer(amount),
                 )]),
             },
@@ -5843,7 +5847,7 @@ fn tc465_check_frame(
     use fsl_semantics::model::observation::{
         admit_frame_invocation, FrameFacts, ObservationLimits, OperationFacts, Provisions,
     };
-    let identifier = |text: &str| filament_exact::Identifier::new(text).expect("an identifier");
+    let identifier = |text: &str| crate::kernel::identifier(text).expect("an identifier");
     let documents =
         tc465_invocation_documents(mutate_pre, mutate_post, |value: &mut serde_json::Value| {
             value["operation"] = json!(operation);
@@ -5867,7 +5871,7 @@ fn tc465_check_frame(
         )
         .expect("the operation resolves");
     let (context, operation_frame) = graph
-        .operation_frame(&selection)
+        .operation_frame(&selection, &crate::kernel::bounds(), &crate::kernel::storage())
         .expect("a clause names the operation, so the package holds its frame");
     let facts = FrameFacts {
         context,
@@ -5890,10 +5894,12 @@ fn tc465_check_frame(
         &provisions,
         &documents.invocation,
         ObservationLimits::default(),
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     )
     .unwrap_or_else(|failure| panic!("expected admission, got {failure:?}"));
     admitted
-        .check_frame(effect)
+        .check_frame(effect, &crate::kernel::bounds(), &crate::kernel::storage())
         .expect("check 11 does not fault")
 }
 

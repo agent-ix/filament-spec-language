@@ -41,7 +41,7 @@ pub(crate) fn compile(
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = build_unit(&parsed).expect("S2 builds the unit");
-    PackageDeclarations::assemble(
+    crate::kernel::assemble(
         parsed.source().reference().clone(),
         crate::TEST_PACKAGE_NAME.to_owned(),
         unit,
@@ -85,7 +85,7 @@ pub(crate) fn admitted_library(
     };
     Ok(AdmittedImport {
         identity: library,
-        view: ImportView::of(&package).expect("a valid import view"),
+        view: ImportView::of(&package, &crate::kernel::bounds(), &crate::kernel::storage()).expect("a valid import view"),
         graph: Arc::new(graph),
     })
 }

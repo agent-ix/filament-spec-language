@@ -30,7 +30,7 @@ use ix_trace_rs::trace;
 
 /// A structural node key for a fixture, distinct per `tag`.
 fn fixture_key(tag: u8) -> filament_exact::NodeKey {
-    filament_exact::NodeKey::new(
+    crate::kernel::node_key(
         "fixture",
         vec![filament_exact::PathSegment::Text(format!("node{tag}"))],
         0,
@@ -83,10 +83,10 @@ impl Orders {
     }
 
     fn reference(&self, universe: u8, type_name: &str, object: &str) -> ObjectReference {
-        ObjectReference::new(
-            UniverseId::new(fixture_key(universe)),
+        crate::kernel::object_reference(
+            crate::kernel::universe_id(fixture_key(universe)),
             self.id(type_name),
-            ObjectId::new(object.to_owned()).expect("a nonempty object id"),
+            crate::kernel::object_id(object.to_owned()).expect("a nonempty object id"),
         )
     }
 
@@ -146,6 +146,8 @@ impl Orders {
             key(population),
             covered.iter().map(|name| self.id(name)),
             complete,
+            &crate::kernel::bounds(),
+            &crate::kernel::storage(),
         )
         .expect("a nonempty population row")
     }
@@ -245,6 +247,8 @@ fn admit(
         extents,
         &mut rows,
         1,
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     )
 }
 
@@ -269,6 +273,8 @@ fn admit_positions(
         }],
         &mut rows,
         1,
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     )
 }
 
@@ -693,7 +699,7 @@ fn manifest_rows(
     extents: &RelationshipExtents,
     orders: &Orders,
 ) -> (ManifestState, Vec<(DeclarationKey, Vec<EffectiveId>, bool)>) {
-    let manifest = extents.manifest(orders.types()).expect("a manifest");
+    let manifest = extents.manifest(orders.types(), &crate::kernel::bounds(), &crate::kernel::storage()).expect("a manifest");
     (
         manifest.state(),
         manifest
@@ -721,6 +727,8 @@ fn with_rows(
         extents,
         &mut Rows::new(rows),
         limit,
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     )
     .expect("the observation admits")
 }
@@ -780,6 +788,8 @@ fn an_enumerator_exhausted_exactly_at_its_row_limit_closes_the_manifest() {
         vec![],
         &mut rows,
         2,
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     )
     .expect("admits");
     // Two rows, then the pull that reports exhaustion.
@@ -804,9 +814,11 @@ fn an_enumerator_failure_leaves_a_partial_manifest() {
         vec![],
         &mut rows,
         2,
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     )
     .expect("admits");
-    let manifest = extents.manifest(orders.types()).expect("a manifest");
+    let manifest = extents.manifest(orders.types(), &crate::kernel::bounds(), &crate::kernel::storage()).expect("a manifest");
     assert_eq!(manifest.state(), ManifestState::Partial);
     assert_eq!(manifest.rows().count(), 1);
     assert_eq!(
@@ -823,6 +835,8 @@ fn closure(orders: &Orders, held: &[ObjectReference]) -> ObjectClosure {
         orders.types(),
         held.iter().cloned().map(|object| (object, vec![])),
         &[],
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     )
     .expect("a closure of fieldless objects")
 }
@@ -839,7 +853,7 @@ fn resolve(
         &bundle_key,
         Keyed {
             key: bundle_key.clone(),
-            part: extents.manifest(orders.types()).expect("a manifest"),
+            part: extents.manifest(orders.types(), &crate::kernel::bounds(), &crate::kernel::storage()).expect("a manifest"),
         },
         Keyed {
             key: bundle_key.clone(),
@@ -917,6 +931,8 @@ fn a_partial_manifest_makes_every_missing_object_undecidable() {
         vec![],
         &mut rows,
         2,
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     )
     .expect("admits");
     let held = held(&orders);
@@ -959,11 +975,11 @@ fn a_type_no_row_covers_is_undecidable_never_vacuously_dangling() {
         Resolution::Dangling
     );
     // Row 11: a reference whose type is no object type of the model.
-    let unknown = EffectiveId::new(None, OriginalDeclarationKey::new("fixture", "unknown"));
-    let stranger = ObjectReference::new(
-        UniverseId::new(fixture_key(9)),
+    let unknown = crate::kernel::effective_id(None, crate::kernel::original_key("fixture", "unknown"));
+    let stranger = crate::kernel::object_reference(
+        crate::kernel::universe_id(fixture_key(9)),
         unknown,
-        ObjectId::new("v1".to_owned()).expect("an id"),
+        crate::kernel::object_id("v1".to_owned()).expect("an id"),
     );
     assert_eq!(
         resolve(&orders, &plain, &held, &stranger),
@@ -1124,11 +1140,11 @@ fn condition_three_checks_the_type_of_an_end_whose_object_is_absent() {
     let refusal = refused(wrong(orders.at("Tank", "t1")).expect_err("a wrong type, held"));
     assert_eq!(refusal.catalog.cause(), "wrong-value-kind");
     // A reference whose type is no object type of the model.
-    let unknown = EffectiveId::new(None, OriginalDeclarationKey::new("fixture", "unknown"));
-    let stranger = ObjectReference::new(
-        UniverseId::new(fixture_key(9)),
+    let unknown = crate::kernel::effective_id(None, crate::kernel::original_key("fixture", "unknown"));
+    let stranger = crate::kernel::object_reference(
+        crate::kernel::universe_id(fixture_key(9)),
         unknown,
-        ObjectId::new("x".to_owned()).expect("an id"),
+        crate::kernel::object_id("x".to_owned()).expect("an id"),
     );
     let refusal = refused(wrong(stranger).expect_err("an unknown type"));
     assert_eq!(refusal.catalog.cause(), "wrong-value-kind");
@@ -1168,7 +1184,7 @@ fn a_part_with_another_key_is_refused_before_it_can_classify_anything() {
             &selected,
             Keyed {
                 key: manifest_key.clone(),
-                part: bound.manifest(orders.types()).expect("a manifest"),
+                part: bound.manifest(orders.types(), &crate::kernel::bounds(), &crate::kernel::storage()).expect("a manifest"),
             },
             Keyed {
                 key: closure_key.clone(),

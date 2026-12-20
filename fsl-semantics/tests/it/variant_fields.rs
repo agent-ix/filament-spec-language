@@ -20,7 +20,7 @@ use fsl_semantics::check::{
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::domain_package::{DomainPackage, DomainPackageRecord, ValueTypeRef};
-use fsl_semantics::model::intake::{admit_unit, admit_units_with_cancel};
+use fsl_semantics::model::intake::{admit_unit};
 use ix_trace_rs::trace;
 use serde_json::Value;
 
@@ -63,7 +63,7 @@ fn declarations_of(
     .expect("S1 reads the source unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = build_unit(&parsed).expect("S2 builds the source unit");
-    let selected = admit_unit(
+    let selected = crate::kernel::admit_unit(
         &unit.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
@@ -73,7 +73,7 @@ fn declarations_of(
         .iter()
         .map(|model| model.view.domain_package().clone())
         .collect();
-    let assembled = PackageDeclarations::assemble(
+    let assembled = crate::kernel::assemble(
         parsed.source().reference().clone(),
         crate::TEST_PACKAGE_NAME.to_owned(),
         unit,
@@ -266,7 +266,7 @@ fn intake_refusals(document: &Value) -> Vec<fsl_semantics::model::normalize::Mod
     )
     .expect("S1 reads the source unit");
     let unit = build_unit(&parsed).expect("S2 builds the source unit");
-    match admit_unit(
+    match crate::kernel::admit_unit(
         &unit.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
@@ -458,13 +458,13 @@ fn a_second_alias_names_the_same_variant_record_and_object_types() {
     .expect("S1 reads the source unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = build_unit(&parsed).expect("S2 builds the source unit");
-    let selected = admit_unit(
+    let selected = crate::kernel::admit_unit(
         &unit.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
     )
     .expect("the one package admits under both aliases");
-    let declarations = PackageDeclarations::assemble(
+    let declarations = crate::kernel::assemble(
         parsed.source().reference().clone(),
         crate::TEST_PACKAGE_NAME.to_owned(),
         unit,
@@ -557,20 +557,18 @@ fn assemble_fixture_units(
         .iter()
         .map(|(_, unit)| unit.selections().models.as_slice())
         .collect();
-    let selected = admit_units_with_cancel(
+    let selected = crate::kernel::admit_units(
         &selections,
         &packages,
         ModelNormalizationLimits::default(),
-        &Cancel::new(),
     )
     .expect("the one package admits under every unit's alias");
-    PackageDeclarations::assemble_units(
+    crate::kernel::assemble_units(
         crate::TEST_PACKAGE_NAME.to_owned(),
         units,
         selected,
         Vec::new(),
         AssemblyLimits::default(),
-        &Cancel::new(),
     )
 }
 
@@ -779,13 +777,13 @@ fn undeclared_case(case: &str) -> CheckCause {
 fn a_case_literal_and_every_variant_producing_form_check_as_the_variant_type() {
     let c = checked();
     let tier = &c.tier;
-    let option = ValueType::option(tier.clone());
+    let option = crate::kernel::option_type(tier.clone());
     let boolean = ValueType::Boolean;
-    let collection = ValueType::collection(filament_exact::CollectionType::new(
+    let collection = crate::kernel::collection_type(
         CollectionKind::Sequence,
         tier.clone(),
         None,
-    ));
+    );
     let gold = || name("Config::Tier::Gold");
     type Form<'a> = (&'a str, Vec<(&'a str, &'a ValueType)>, Expression);
     let forms: Vec<Form<'_>> = vec![
@@ -846,13 +844,13 @@ fn each_mistyped_use_of_a_variant_type_refuses_with_its_cause() {
     let tier = &c.tier;
     let level = &c.level;
     let sequence = |element: &ValueType| {
-        ValueType::collection(filament_exact::CollectionType::new(
+        crate::kernel::collection_type(
             CollectionKind::Sequence,
             element.clone(),
             None,
-        ))
+        )
     };
-    let option_tier = ValueType::option(tier.clone());
+    let option_tier = crate::kernel::option_type(tier.clone());
     let tiers = sequence(tier);
     let levels = sequence(level);
     let refuses = |parameters: &[(&str, &ValueType)],
@@ -1267,13 +1265,13 @@ fn an_unknown_variant_type_name_in_a_type_position_refuses_at_the_assembler() {
         )
         .unwrap();
         let unit = build_unit(&parsed).unwrap();
-        let selected = admit_unit(
+        let selected = crate::kernel::admit_unit(
             &unit.selections().models,
             &packages,
             ModelNormalizationLimits::default(),
         )
         .unwrap();
-        PackageDeclarations::assemble(
+        crate::kernel::assemble(
             parsed.source().reference().clone(),
             crate::TEST_PACKAGE_NAME.to_owned(),
             unit,
@@ -1389,6 +1387,8 @@ impl Replay {
             &provision,
             &reference,
             ObservationLimits::default(),
+            &crate::kernel::bounds(),
+            &crate::kernel::storage(),
         )
         .map(|(environment, _)| environment.objects().clone())
     }
@@ -1411,6 +1411,8 @@ impl Replay {
             &self.packages,
             ModelNormalizationLimits::default(),
             account.clone(),
+            &crate::kernel::bounds(),
+            &crate::kernel::storage(),
         )
         .expect("the Account universe");
         let reference = closure.find(universe, "a1").expect("the admitted object");
@@ -1438,7 +1440,7 @@ impl Replay {
             .iter()
             .position(|case| case.name() == name)
             .expect("the case is declared");
-        Datum::Enum(EnumMember::new(
+        Datum::Enum(crate::kernel::enum_member(
             declared.cases()[rank].variant(),
             u32::try_from(rank).unwrap(),
         ))
@@ -1447,7 +1449,7 @@ impl Replay {
 
 /// Whether two values are one value by the kernel's canonical key order.
 fn same_value(left: &Datum, right: &Datum) -> bool {
-    filament_exact::compare_keys(left, right) == Some(std::cmp::Ordering::Equal)
+    filament_exact::compare_keys(left, right, &crate::kernel::bounds(), &crate::kernel::storage()) == Some(std::cmp::Ordering::Equal)
 }
 
 fn variant_json(type_node: &str, case_name: &str) -> serde_json::Value {
@@ -1501,6 +1503,8 @@ fn a_variant_form_names_a_non_identifier_case_by_its_exact_bytes() {
         replay.graph.scope().types(),
         &replay.packages,
         ModelNormalizationLimits::default(),
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     )
     .expect("the encoder reads the selected package");
     for case in ODD_CASES {
@@ -1514,7 +1518,7 @@ fn a_variant_form_names_a_non_identifier_case_by_its_exact_bytes() {
         assert!(same_value(&grade, &replay.case("Odd", case)), "{case}");
         assert_eq!(
             encoder
-                .encode(&grade)
+                .encode(&grade, &crate::kernel::bounds(), &crate::kernel::storage())
                 .expect("a variant value encodes")
                 .to_json()
                 .expect("encodes"),
@@ -1938,6 +1942,8 @@ impl Replay {
                 input: ClauseSelectionInput::Invocation { invocation },
             },
             ObservationLimits::default(),
+            &crate::kernel::bounds(),
+            &crate::kernel::storage(),
         )
     }
 }
@@ -2107,7 +2113,7 @@ use fsl_semantics::model::observation::ValueEncoder;
 
 /// A structural node key for a fixture, distinct per `tag`.
 fn fixture_key(tag: u8) -> filament_exact::NodeKey {
-    filament_exact::NodeKey::new(
+    crate::kernel::node_key(
         "fixture",
         vec![filament_exact::PathSegment::Text(format!("node{tag}"))],
         0,
@@ -2128,6 +2134,8 @@ fn an_admitted_variant_value_encodes_as_its_form_and_decodes_to_itself() {
         replay.graph.scope().types(),
         &replay.packages,
         ModelNormalizationLimits::default(),
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     )
     .expect("the encoder reads the selected package");
     let standard = json!({"variant": {"case": "Standard", "type": id("Tier")}});
@@ -2142,7 +2150,7 @@ fn an_admitted_variant_value_encodes_as_its_form_and_decodes_to_itself() {
     let FieldValue::Present(tier) = replay.slot(&closure, "tier") else {
         panic!("present");
     };
-    let encoded = encoder.encode(&tier).expect("a variant value encodes");
+    let encoded = encoder.encode(&tier, &crate::kernel::bounds(), &crate::kernel::storage()).expect("a variant value encodes");
     assert_eq!(
         encoded.to_json().expect("encodes"),
         variant_json("Tier", "Gold")
@@ -2163,7 +2171,7 @@ fn an_admitted_variant_value_encodes_as_its_form_and_decodes_to_itself() {
         .encode(&filament_exact::OptionValue::from_admitted(
             ValueType::Enum(tier_shape),
             Some(backup.clone()),
-        ))
+        ), &crate::kernel::bounds(), &crate::kernel::storage())
         .expect("an Option of a variant encodes");
     assert_eq!(
         present.to_json().expect("encodes"),
@@ -2174,7 +2182,7 @@ fn an_admitted_variant_value_encodes_as_its_form_and_decodes_to_itself() {
         panic!("present");
     };
     let written_history = encoder
-        .encode(&history)
+        .encode(&history, &crate::kernel::bounds(), &crate::kernel::storage())
         .expect("a sequence encodes")
         .to_json()
         .expect("encodes");
@@ -2229,11 +2237,13 @@ fn an_admitted_variant_value_encodes_as_its_form_and_decodes_to_itself() {
                     FieldValue::Present(Datum::Integer(filament_exact::Integer::from(3_i64))),
                 ),
             ],
+            &crate::kernel::bounds(),
+            &crate::kernel::storage(),
         )
         .expect("Settings constructs");
     assert_eq!(
         encoder
-            .encode(&settings)
+            .encode(&settings, &crate::kernel::bounds(), &crate::kernel::storage())
             .expect("a record encodes")
             .to_json()
             .expect("encodes"),
@@ -2245,10 +2255,10 @@ fn an_admitted_variant_value_encodes_as_its_form_and_decodes_to_itself() {
 
     // A value of no variant type does not encode.
     assert!(encoder
-        .encode(&Datum::Enum(EnumMember::new(
-            filament_exact::VariantId::new(fixture_key(9), "case").expect("a nonempty case"),
+        .encode(&Datum::Enum(crate::kernel::enum_member(
+            crate::kernel::variant_id(fixture_key(9), "case").expect("a nonempty case"),
             0
-        )))
+        )), &crate::kernel::bounds(), &crate::kernel::storage())
         .is_none());
 }
 
@@ -2307,7 +2317,7 @@ fn a_variant_type_with_non_identifier_cases_has_an_enum_shape_over_the_exact_nam
     for case in odd.cases() {
         assert_eq!(
             case.variant(),
-            fsl_semantics::value::enumeration::mint_variant_id(odd.node(), case.name())
+            fsl_semantics::value::enumeration::mint_variant_id(odd.node(), case.name(), &crate::kernel::bounds(), &crate::kernel::storage())
                 .expect("a declared case has a name"),
             "{}",
             case.name()
@@ -2384,6 +2394,8 @@ fn the_encoder_writes_set_and_bag_elements_in_canonical_form() {
         replay.graph.scope().types(),
         &replay.packages,
         ModelNormalizationLimits::default(),
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     )
     .expect("the encoder reads the selected package");
     let exec = TestExec::roomy();
@@ -2420,7 +2432,7 @@ fn the_encoder_writes_set_and_bag_elements_in_canonical_form() {
     let bag = encoder
         // The kernel keeps the first spelling of a bag member, here the
         // decomposed one, once per occurrence.
-        .encode(&form(CollectionKind::Bag, vec![decomposed(), composed()]))
+        .encode(&form(CollectionKind::Bag, vec![decomposed(), composed()]), &crate::kernel::bounds(), &crate::kernel::storage())
         .expect("a bag of Text encodes");
     assert_eq!(
         bag.to_json().expect("encodes"),
@@ -2430,7 +2442,7 @@ fn the_encoder_writes_set_and_bag_elements_in_canonical_form() {
         .encode(&form(
             CollectionKind::Sequence,
             vec![composed(), decomposed()],
-        ))
+        ), &crate::kernel::bounds(), &crate::kernel::storage())
         .expect("a sequence of Text encodes");
     assert_eq!(
         sequence.to_json().expect("encodes"),
@@ -2457,21 +2469,21 @@ fn the_encoder_writes_set_and_bag_elements_in_canonical_form() {
             .collect::<Vec<_>>())
     };
     let set = encoder
-        .encode(&integers(CollectionKind::Set, &["9", "10"]))
+        .encode(&integers(CollectionKind::Set, &["9", "10"]), &crate::kernel::bounds(), &crate::kernel::storage())
         .expect("a set of integers encodes");
     assert_eq!(
         set.to_json().expect("encodes"),
         json!({"set": written(&["10", "9"])})
     );
     let bag = encoder
-        .encode(&integers(CollectionKind::Bag, &["9", "10", "9"]))
+        .encode(&integers(CollectionKind::Bag, &["9", "10", "9"]), &crate::kernel::bounds(), &crate::kernel::storage())
         .expect("a bag of integers encodes");
     assert_eq!(
         bag.to_json().expect("encodes"),
         json!({"bag": written(&["10", "9", "9"])})
     );
     let ordered = encoder
-        .encode(&integers(CollectionKind::OrderedSet, &["9", "10"]))
+        .encode(&integers(CollectionKind::OrderedSet, &["9", "10"]), &crate::kernel::bounds(), &crate::kernel::storage())
         .expect("an ordered set of integers encodes");
     assert_eq!(
         ordered.to_json().expect("encodes"),

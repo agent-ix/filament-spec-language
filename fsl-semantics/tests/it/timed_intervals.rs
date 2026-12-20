@@ -34,7 +34,7 @@ use crate::model_operations::{
 
 /// A structural node key for a fixture, distinct per `tag`.
 fn fixture_key(tag: u8) -> filament_exact::NodeKey {
-    filament_exact::NodeKey::new(
+    crate::kernel::node_key(
         "fixture",
         vec![filament_exact::PathSegment::Text(format!("node{tag}"))],
         0,
@@ -69,12 +69,10 @@ fn dense_ms() -> ModelTimeSource {
         declared_in: None,
         // The model node of `Config`'s state object, which names the timed
         // model's package.
-        model_node: fsl_semantics::model::key::object_type_node_key(
-            &filament_checked::key::DeclarationKey {
+        model_node: fsl_semantics::model::key::object_type_node_key(&filament_checked::key::DeclarationKey {
                 package: PACKAGE_IDENTITY.to_owned(),
                 node: format!("ix://{PACKAGE_IDENTITY}/ConfigVersion"),
-            },
-        )
+            }, &crate::kernel::bounds(), &crate::kernel::storage())
         .expect("a model node key"),
         tick_operation_key: None,
         tick_operation_span: None,
@@ -145,7 +143,7 @@ fn first(text: &str, needle: &str) -> Span {
 }
 
 fn ratio(numerator: u64, denominator: u64) -> Rational {
-    Rational::new(Integer::from(numerator), Integer::from(denominator)).expect("nonzero")
+    crate::kernel::rational(Integer::from(numerator), Integer::from(denominator)).expect("nonzero")
 }
 
 fn whole(value: u64) -> Rational {
@@ -173,14 +171,12 @@ fn model_clause(
 fn rpc_time(source: TimeSourceKind) -> ModelTimeSource {
     ModelTimeSource {
         model: "Rpc".to_owned(),
-        model_node: fsl_semantics::model::key::object_type_node_key(
-            &filament_checked::key::DeclarationKey {
+        model_node: fsl_semantics::model::key::object_type_node_key(&filament_checked::key::DeclarationKey {
                 package: PACKAGE_IDENTITY.to_owned(),
                 node: crate::timed_model::call("")
                     .trim_end_matches('/')
                     .to_owned(),
-            },
-        )
+            }, &crate::kernel::bounds(), &crate::kernel::storage())
         .expect("the Call model node"),
         source,
         ..dense_ms()
@@ -316,11 +312,11 @@ fn model_time_source_and_period_change_binding_keys_and_time_differs_from_steps(
     let steps = clause(TimeSourceKind::Dense, "ev", "model-steps", "[0,3]");
     let step_node = steps.1.operators()[0].node;
     let time_node = dense.1.operators()[0].node;
-    assert_eq!(timed_interval_key(&steps.0, &steps.1, step_node), None);
+    assert_eq!(timed_interval_key(&steps.0, &steps.1, step_node, &crate::kernel::bounds(), &crate::kernel::storage()), None);
     assert_eq!(interval_key(&dense.0, &dense.1, time_node), None);
     let step_key = interval_key(&steps.0, &steps.1, step_node).expect("a typed step interval key");
     let time_key =
-        timed_interval_key(&dense.0, &dense.1, time_node).expect("a typed timed interval key");
+        timed_interval_key(&dense.0, &dense.1, time_node, &crate::kernel::bounds(), &crate::kernel::storage()).expect("a typed timed interval key");
     assert_eq!((step_key.lower(), step_key.upper()), (0, 3));
     assert_eq!(
         (time_key.interval().lower(), time_key.interval().upper()),
@@ -423,7 +419,7 @@ fn timed_intervals_keep_their_openness_and_refuse_empty_or_inverted_bounds() {
         let (_, clause) = checked(body);
         let operator = clause.1.operators()[0].node;
         assert_eq!(interval_key(&clause.0, &clause.1, operator), None, "{body}");
-        let key = timed_interval_key(&clause.0, &clause.1, operator).expect("a timed interval key");
+        let key = timed_interval_key(&clause.0, &clause.1, operator, &crate::kernel::bounds(), &crate::kernel::storage()).expect("a timed interval key");
         (only_interval(&clause).clone(), key)
     };
     let (closed, closed_key) = key("eventually[0 ms, 3 ms] holds(c.healthy)");

@@ -2,12 +2,12 @@
 //! Restore checked clock shapes from the canonical state form.
 
 use super::{
-    bad, DeclarationKey, MapType, ModelKeyError, ModelRestoreError, NodeRef, Restore, Value,
-    ValueType,
+    bad, completed, stopped, unreadable, DeclarationKey, MapType, ModelKeyError, ModelRestoreError,
+    NodeRef, Restore, Value, ValueType,
 };
 use crate::simulation::model::clock_size::{collection_kind, collection_tag};
 use filament_checked::model::timed::ClockCollectionShape;
-use filament_exact::{CardinalityBound, Integer, IntegerInterval, Outcome, PhysicalStop, Stop};
+use filament_exact::{Bounds, CardinalityBound, Integer, IntegerInterval, StorageBudget};
 use fsl_semantics::model::domain_package::{
     DomainPackageRecord, NativeValueType, ScalarValueDomain, ValueTypeRef,
 };
@@ -46,7 +46,7 @@ impl<'s> Restore<'s, '_, '_> {
             .max()
             .and_then(|max| CardinalityBound::new(shape.min(), max).ok());
         let map = MapType::new(key_type, ValueType::Boolean, bound).map_err(|_| bad())?;
-        filament_exact::from_admitted_map(map, entries, self.budget.bounds(), self.budget.storage())
+        filament_exact::from_admitted_map(map, entries, self.ctx.bounds(), self.ctx.builder())
             .map_err(stopped)
     }
 
@@ -57,7 +57,7 @@ impl<'s> Restore<'s, '_, '_> {
         let system = self.system;
         for view in &system.model.views {
             for record in &view.view.domain_package().records {
-                self.tick(1)?;
+                self.tick()?;
                 if record.key() == key {
                     return Ok(record);
                 }
@@ -73,12 +73,12 @@ impl<'s> Restore<'s, '_, '_> {
         let mut aliases = Vec::new();
         loop {
             match value {
-                ValueTypeRef::Resolved(value) => return Ok(Kind::Value((**value).clone())),
+                ValueTypeRef::Resolved(value) => return Ok(Kind::Value(self.copy_type(value)?)),
                 ValueTypeRef::Native(native) => {
                     return native_type(*native).map(Kind::Value).ok_or_else(bad)
                 }
                 ValueTypeRef::Package(key) => {
-                    self.tick(aliases.len())?;
+                    self.tick()?;
                     if aliases.contains(&key) {
                         return Err(bad());
                     }
@@ -87,7 +87,12 @@ impl<'s> Restore<'s, '_, '_> {
                         DomainPackageRecord::MapType(map) => return Ok(Kind::Map(map)),
                         DomainPackageRecord::AliasType(alias) => value = &alias.target,
                         DomainPackageRecord::ScalarType(scalar) => {
-                            return scalar_type(&scalar.domain).map(Kind::Value).ok_or_else(bad);
+                            return scalar_type(
+                                &scalar.domain,
+                                self.ctx.bounds(),
+                                self.ctx.builder(),
+                            )
+                            .map(Kind::Value);
                         }
                         _ => return Err(bad()),
                     }
@@ -115,47 +120,32 @@ fn native_type(native: NativeValueType) -> Option<ValueType> {
     }
 }
 
-fn scalar_type(domain: &ScalarValueDomain) -> Option<ValueType> {
-    match domain {
-        ScalarValueDomain::Integer { lower, upper } => {
-            IntegerInterval::new(Integer::from(*lower), Integer::from(*upper))
-                .ok()
-                .map(ValueType::Int)
+fn scalar_type(
+    domain: &ScalarValueDomain,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<ValueType, ModelRestoreError> {
+    Ok(match domain {
+        ScalarValueDomain::Integer { lower, upper } => ValueType::Int(
+            IntegerInterval::construct(
+                Integer::from(*lower),
+                Integer::from(*upper),
+                bounds,
+                storage,
+            )
+            .map_err(unreadable)?,
+        ),
+        ScalarValueDomain::Text(text) => ValueType::Text(*text),
+        ScalarValueDomain::Decimal(decimal) => {
+            ValueType::Decimal(decimal.checked_copy(bounds, storage).map_err(stopped)?)
         }
-        ScalarValueDomain::Text(text) => Some(ValueType::Text(*text)),
-        ScalarValueDomain::Decimal(decimal) => Some(ValueType::Decimal(decimal.clone())),
         ScalarValueDomain::Rational {
             domain: Some(domain),
             unit: None,
-        } => Some(ValueType::Rational(domain.clone())),
-        ScalarValueDomain::Native(native) => native_type(*native),
-        _ => None,
-    }
-}
-
-/// A kernel stop as the restoration's refusal: a construction refusal is a
-/// malformed key, cancellation keeps its observed cause, and every other stop
-/// is carried unchanged.
-fn stopped(stop: Stop) -> ModelRestoreError {
-    match stop {
-        Stop::Semantic(_) => bad(),
-        Stop::Cancelled { cause } => ModelKeyError::Cancelled(cause).into(),
-        Stop::Physical(PhysicalStop::Allocation { requested_bytes }) => {
-            ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
-                requested: requested_bytes,
-            })
-            .into()
-        }
-        other => ModelRestoreError::Stopped(Box::new(other)),
-    }
-}
-
-/// The value of a completed kernel construction.
-fn finished<T>(outcome: Outcome<T>) -> Result<T, ModelRestoreError> {
-    match outcome {
-        Outcome::Completed(value) => Ok(value),
-        Outcome::Stopped(stop) => Err(stopped(stop)),
-    }
+        } => ValueType::Rational(domain.checked_copy(bounds, storage).map_err(stopped)?),
+        ScalarValueDomain::Native(native) => native_type(*native).ok_or_else(bad)?,
+        _ => return Err(bad()),
+    })
 }
 
 impl Restore<'_, '_, '_> {
@@ -173,12 +163,10 @@ impl Restore<'_, '_, '_> {
         let system = self.system;
         let mut shapes = Vec::new();
         for selected in &system.clock_size_places {
-            self.tick(1)?;
+            self.tick()?;
             if selected.needs_snapshot_shape()
                 && selected.field.field() == &field.key
-                && system.model.type_identity(owner).is_some_and(|owner| {
-                    system.types.conforms(owner, selected.field.owner().clone())
-                })
+                && self.owner_conforms(owner, selected.field.owner())?
             {
                 self.push(&mut shapes, (selected, Vec::new()))?;
             }
@@ -186,7 +174,7 @@ impl Restore<'_, '_, '_> {
         if shapes.is_empty() {
             return Ok(None);
         }
-        let ValueType::Collection(collection) = &field.value_type else {
+        let ValueType::Collection(collection) = &*field.value_type else {
             return Err(bad());
         };
         let ValueType::Composite(expected) = collection.element() else {
@@ -205,7 +193,11 @@ impl Restore<'_, '_, '_> {
                         == Some(name)
                 })
                 .ok_or_else(bad)?;
-            if !system.types.composite_conforms(own.key(), expected.clone()) {
+            if !system
+                .types
+                .composite_conforms(&own.key(), expected, self.ctx.bounds(), self.ctx.builder())
+                .map_err(stopped)?
+            {
                 return Err(bad());
             }
             let CompositeShape::Record(fields) = own.shape() else {
@@ -217,7 +209,7 @@ impl Restore<'_, '_, '_> {
             }
             let mut values = Vec::new();
             for declared in fields {
-                self.tick(rows.len())?;
+                self.tick()?;
                 let raw = field_value(&rows, declared.name())?;
                 let value = if matches!(raw.node(), Node::Null)
                     && declared.presence() == Presence::Optional
@@ -234,7 +226,7 @@ impl Restore<'_, '_, '_> {
                 else {
                     return Err(bad());
                 };
-                self.tick(rows.len())?;
+                self.tick()?;
                 let raw = field_value(&rows, name)?;
                 let kind = collection_kind(*slot);
                 tagged(raw, collection_tag(kind))?;
@@ -256,37 +248,37 @@ impl Restore<'_, '_, '_> {
                 };
                 self.push(values, value)?;
             }
-            let record = finished(filament_exact::from_admitted_slots(
+            let record = completed(filament_exact::from_admitted_slots(
                 own.key(),
                 values.into_boxed_slice(),
-                self.budget.bounds(),
-                self.budget.storage(),
+                self.ctx.bounds(),
+                self.ctx.builder(),
             ))?;
             self.push(&mut data, record)?;
         }
         let mut original = Vec::new();
         if !collection.kind().is_ordered() {
             for record in &data {
-                self.tick(1)?;
+                self.tick()?;
                 let copy = record
-                    .checked_copy(self.budget.bounds(), self.budget.storage())
+                    .checked_copy(self.ctx.bounds(), self.ctx.builder())
                     .map_err(stopped)?;
                 self.push(&mut original, copy)?;
             }
         }
         let formed = if collection.kind() == CollectionKind::Bag {
-            finished(filament_exact::form_grouped(
+            completed(filament_exact::form_grouped(
                 collection,
                 data,
-                self.budget.bounds(),
-                self.budget.storage(),
+                self.ctx.bounds(),
+                self.ctx.builder(),
             ))?
         } else {
-            finished(filament_exact::form(
+            completed(filament_exact::form(
                 collection,
                 data,
-                self.budget.bounds(),
-                self.budget.storage(),
+                self.ctx.bounds(),
+                self.ctx.builder(),
             ))?
         };
         let Value::Collection(records) = &formed else {
@@ -301,7 +293,7 @@ impl Restore<'_, '_, '_> {
                 let Value::Composite(record) = record else {
                     return Err(bad());
                 };
-                self.tick(original.len())?;
+                self.tick()?;
                 let index = original
                     .iter()
                     .position(|candidate| {
@@ -320,11 +312,12 @@ impl Restore<'_, '_, '_> {
                 let [_, _, _, ClockPlaceStep::Slot(slot)] = selected.field.path() else {
                     return Err(bad());
                 };
-                ValueType::collection(CollectionType::new(
-                    collection_kind(*slot),
-                    ValueType::Boolean,
-                    None,
-                ))
+                ValueType::collection(
+                    CollectionType::new(collection_kind(*slot), ValueType::Boolean, None),
+                    self.ctx.bounds(),
+                    self.ctx.builder(),
+                )
+                .map_err(stopped)?
             } else {
                 ValueType::Integer
             };
@@ -354,11 +347,11 @@ impl Restore<'_, '_, '_> {
         values: Vec<Value>,
     ) -> Result<Value, ModelRestoreError> {
         let ty = filament_exact::CollectionType::new(kind, element, None);
-        finished(filament_exact::form_collection(
+        completed(filament_exact::form_collection(
             &ty,
             values,
-            self.budget.bounds(),
-            self.budget.storage(),
+            self.ctx.bounds(),
+            self.ctx.builder(),
         ))
     }
 }

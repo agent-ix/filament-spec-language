@@ -170,7 +170,7 @@ fn only_a_task_set_with_a_checked_release_requires_a_task_product() {
         .iter()
         .find(|claim| claim.task_set() == "Ctl")
         .expect("a schedulability claim");
-    let release_occurrence = fsl_semantics::check::schedule_claim_occurrence(release_claim)
+    let release_occurrence = fsl_semantics::check::schedule_claim_occurrence(release_claim, &crate::kernel::bounds(), &crate::kernel::storage())
         .expect("a keyed schedulability claim");
     assert!(released.requirements()[&release_occurrence]
         .requirements()
@@ -184,7 +184,7 @@ fn only_a_task_set_with_a_checked_release_requires_a_task_product() {
         .iter()
         .find(|claim| claim.task_set() == "Ctl")
         .expect("a schedulability claim");
-    let unbacked_occurrence = fsl_semantics::check::schedule_claim_occurrence(unbacked_claim)
+    let unbacked_occurrence = fsl_semantics::check::schedule_claim_occurrence(unbacked_claim, &crate::kernel::bounds(), &crate::kernel::storage())
         .expect("a keyed schedulability claim");
     assert_eq!(release_claim.node(), unbacked_claim.node());
     assert_eq!(release_occurrence, unbacked_occurrence);

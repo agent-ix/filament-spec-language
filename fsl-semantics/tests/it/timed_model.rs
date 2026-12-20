@@ -186,7 +186,7 @@ pub(super) fn timed(graph: &SourceCheckedGraph) -> &TimedModel {
 }
 
 pub(super) fn exact(numerator: i64, denominator: i64) -> Rational {
-    Rational::new(Integer::from(numerator), Integer::from(denominator)).expect("a rational")
+    crate::kernel::rational(Integer::from(numerator), Integer::from(denominator)).expect("a rational")
 }
 
 /// The one timed refusal of `body` over `document`, with the text it is
@@ -372,6 +372,8 @@ fn check_with_other(
         &built.selections().models,
         &packages,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     )
     .expect("I1 admits both packages")
     .with_parsed_operation_clauses(|text| {
@@ -394,7 +396,7 @@ fn check_with_other(
     .source()
     .reference()
     .clone();
-    let checked = fsl_semantics::check::PackageDeclarations::assemble(
+    let checked = crate::kernel::assemble(
         raw,
         crate::TEST_PACKAGE_NAME.to_owned(),
         built,
@@ -1445,7 +1447,6 @@ fn a_later_units_timed_predicate_names_types_through_its_own_alias() {
     use filament_exact::Cancel;
     use fsl_semantics::check::{AssemblyLimits, PackageDeclarations};
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
-    use fsl_semantics::model::intake::admit_units_with_cancel;
 
     let unit = |identity: &str, declarations: &str| {
         let source = format!(
@@ -1478,20 +1479,18 @@ fn a_later_units_timed_predicate_names_types_through_its_own_alias() {
         .iter()
         .map(|(_, unit)| unit.selections().models.as_slice())
         .collect();
-    let selected = admit_units_with_cancel(
+    let selected = crate::kernel::admit_units(
         &selections,
         &packages,
         ModelNormalizationLimits::default(),
-        &Cancel::new(),
     )
     .expect("b's model selection admits");
-    let graph = PackageDeclarations::assemble_units(
+    let graph = crate::kernel::assemble_units(
         crate::TEST_PACKAGE_NAME.to_owned(),
         units,
         selected,
         Vec::new(),
         AssemblyLimits::default(),
-        &Cancel::new(),
     )
     .unwrap_or_else(|refusal| panic!("both units assemble: {refusal:?}"))
     .with_unwritten_timed_members()
@@ -1525,7 +1524,6 @@ fn a_clock_reading_parameter_names_its_own_units_package() {
     use filament_exact::Cancel;
     use fsl_semantics::check::{AssemblyLimits, PackageDeclarations};
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
-    use fsl_semantics::model::intake::admit_units_with_cancel;
 
     const CLOCKLESS: &str = "example/clockless-config-version";
     let unit = |identity: &str, declarations: &str| {
@@ -1567,20 +1565,18 @@ fn a_clock_reading_parameter_names_its_own_units_package() {
         .iter()
         .map(|(_, unit)| unit.selections().models.as_slice())
         .collect();
-    let selected = admit_units_with_cancel(
+    let selected = crate::kernel::admit_units(
         &selections,
         &packages,
         ModelNormalizationLimits::default(),
-        &Cancel::new(),
     )
     .expect("each unit's model selection admits");
-    let graph = PackageDeclarations::assemble_units(
+    let graph = crate::kernel::assemble_units(
         crate::TEST_PACKAGE_NAME.to_owned(),
         units,
         selected,
         Vec::new(),
         AssemblyLimits::default(),
-        &Cancel::new(),
     )
     .unwrap_or_else(|refusal| panic!("both units assemble: {refusal:?}"))
     .with_unwritten_timed_members()

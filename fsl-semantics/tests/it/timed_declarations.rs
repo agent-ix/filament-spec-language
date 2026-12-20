@@ -366,7 +366,7 @@ fn tick_source_resolves_its_operation_and_exact_period() {
         )
         .expect("the operation and positive period check");
     assert!(
-        matches!(&checked.time_sources()[0].source, filament_checked::model::temporal::TimeSourceKind::Tick { operation, period } if operation == &config_version_identity("attemptUpdate") && *period == filament_exact::Rational::new(1_i64.into(), 2_i64.into()).expect("half"))
+        matches!(&checked.time_sources()[0].source, filament_checked::model::temporal::TimeSourceKind::Tick { operation, period } if operation == &config_version_identity("attemptUpdate") && *period == crate::kernel::rational(1_i64.into(), 2_i64.into()).expect("half"))
     );
     assert!(checked.time_sources()[0].tick_operation_anchor.is_some());
     assert!(checked.time_sources()[0].tick_operation_span.is_some());
@@ -401,7 +401,7 @@ fn the_published_time_source_returns_what_it_was_built_from_and_no_span() {
         published.source(),
         filament_checked::model::temporal::TimeSourceKind::Tick { operation, period }
             if operation == &config_version_identity("attemptUpdate")
-                && *period == filament_exact::Rational::new(1_i64.into(), 2_i64.into()).expect("half")
+                && *period == crate::kernel::rational(1_i64.into(), 2_i64.into()).expect("half")
     ));
     assert!(published.tick_operation_key().is_some());
     assert_eq!(
@@ -485,7 +485,7 @@ fn tick_period_converts_exactly_to_the_model_unit() {
         )
         .expect("S3 converts the period exactly");
     assert!(
-        matches!(&checked.time_sources()[0].source, filament_checked::model::temporal::TimeSourceKind::Tick { period, .. } if *period == filament_exact::Rational::new(3_i64.into(), 1000_i64.into()).expect("three milliseconds"))
+        matches!(&checked.time_sources()[0].source, filament_checked::model::temporal::TimeSourceKind::Tick { period, .. } if *period == crate::kernel::rational(3_i64.into(), 1000_i64.into()).expect("three milliseconds"))
     );
 }
 
@@ -508,7 +508,7 @@ fn a_ten_to_fortieth_tick_period_is_checked_exactly() {
         )
         .expect("a 10^40 period is representable");
     assert!(
-        matches!(&checked.time_sources()[0].source, filament_checked::model::temporal::TimeSourceKind::Tick { period, .. } if *period == filament_exact::Rational::from_integer(filament_exact::Integer::power_of_ten(40)))
+        matches!(&checked.time_sources()[0].source, filament_checked::model::temporal::TimeSourceKind::Tick { period, .. } if *period == crate::kernel::whole(filament_exact::Integer::power_of_ten(40, &crate::kernel::bounds(), &crate::kernel::storage()).expect("the roomy test limits stop nothing")))
     );
 }
 
@@ -581,7 +581,7 @@ fn tick_sources_check_and_refuse_at_their_spans() {
     };
     assert_eq!(
         *period,
-        filament_exact::Rational::new(1_i64.into(), 2_i64.into()).expect("half")
+        crate::kernel::rational(1_i64.into(), 2_i64.into()).expect("half")
     );
     for (line, code, tag, at) in [
         (
@@ -946,7 +946,7 @@ fn a_unit_without_the_timed_facet_refuses_every_timed_construct() {
     )
     .expect("S1 reads the unit");
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
-    let refusals = fsl_semantics::check::PackageDeclarations::assemble(
+    let refusals = crate::kernel::assemble(
         parsed.source().reference().clone(),
         crate::TEST_PACKAGE_NAME.to_owned(),
         unit,
@@ -1127,7 +1127,7 @@ fn a_delay_is_recorded_exactly_in_the_models_unit_and_a_free_delay_is_none() {
     let [delay] = model.delays() else {
         panic!("one delay, got {:?}", model.delays());
     };
-    let thousand = |n: i64| filament_exact::Rational::new(n.into(), 1_i64.into()).expect("integer");
+    let thousand = |n: i64| crate::kernel::rational(n.into(), 1_i64.into()).expect("integer");
     assert_eq!(
         delay.distribution(),
         &filament_checked::model::probabilistic::DelayDistribution::UniformRange {
@@ -1235,7 +1235,7 @@ fn malformed_delay(declarations: &str) -> (fsl_semantics::check::DelayFault, Str
 }
 
 fn milliseconds(numerator: i64, denominator: i64) -> filament_exact::Rational {
-    filament_exact::Rational::new(numerator.into(), denominator.into()).expect("a rational")
+    crate::kernel::rational(numerator.into(), denominator.into()).expect("a rational")
 }
 
 /// QSL-1110 (SR-17238 FND-001): a `delay` on a `time tick` model refuses
@@ -1629,7 +1629,7 @@ fn tick_period(packages: &[(&str, &str, Vec<u8>)], body: &str) -> filament_exact
 }
 
 fn whole(value: i64) -> filament_exact::Rational {
-    filament_exact::Rational::from_integer(value.into())
+    crate::kernel::whole(value.into())
 }
 
 const GUARDED: &str = "time R dense unit R::ms;\n\

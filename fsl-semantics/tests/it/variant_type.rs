@@ -160,12 +160,12 @@ fn read(document: &Value) -> Result<DomainPackage, Vec<ModelRefusal>> {
         IntakeLimits::default(),
     )
     .expect("the selected authored package passes byte admission");
-    read_domain_package(selection, &admitted)
+    crate::kernel::read_domain_package(selection, &admitted)
 }
 
 fn admitted(document: &Value) -> DomainPackage {
     let package = read(document).expect("the variant types are read");
-    let (outcome, _) = normalize_with_meter(&package, ModelNormalizationLimits::default());
+    let (outcome, _) = crate::kernel::normalize_with_meter(&package, ModelNormalizationLimits::default());
     assert!(
         matches!(outcome, NormalizeOutcome::Completed(_)),
         "{outcome:?}"
@@ -180,7 +180,7 @@ fn refusals(document: &Value) -> Vec<ModelRefusal> {
         Ok(package) => package,
         Err(refusals) => return refusals,
     };
-    let (outcome, _) = normalize_with_meter(&package, ModelNormalizationLimits::default());
+    let (outcome, _) = crate::kernel::normalize_with_meter(&package, ModelNormalizationLimits::default());
     match outcome {
         NormalizeOutcome::Refused(refusals) => refusals.iter().cloned().collect(),
         other => panic!("the document must refuse, got {other:?}"),
@@ -643,7 +643,7 @@ fn a_unit_naming_a_variant_type_leaves_the_declaration_and_exports_unchanged() {
     let step_one = admitted(&document);
     let (unit, packages) = config_unit_with_body(&bytes, body);
     let built = parse_and_build(&unit);
-    let models = admit_unit(
+    let models = crate::kernel::admit_unit(
         &built.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
@@ -872,7 +872,7 @@ fn an_undeclared_signature_type_keeps_the_operations_origin() {
             }
         }
     }
-    let (outcome, _) = normalize_with_meter(&package, ModelNormalizationLimits::default());
+    let (outcome, _) = crate::kernel::normalize_with_meter(&package, ModelNormalizationLimits::default());
     let NormalizeOutcome::Refused(found) = outcome else {
         panic!("the undeclared type must refuse: {outcome:?}");
     };
@@ -933,7 +933,7 @@ fn an_empty_and_mis_shaped_variant_type_reports_both() {
 /// The effective view normalization completes for `document`.
 fn view_of(document: &Value) -> EffectiveView {
     let package = read(document).expect("the variant types are read");
-    match normalize_with_meter(&package, ModelNormalizationLimits::default()).0 {
+    match crate::kernel::normalize_with_meter(&package, ModelNormalizationLimits::default()).0 {
         NormalizeOutcome::Completed(view) => view,
         other => panic!("normalization must complete, got {other:?}"),
     }

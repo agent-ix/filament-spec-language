@@ -543,13 +543,13 @@ pub(crate) fn assemble(
     .expect("S1 admits the unit");
     assert_eq!(parsed.diagnostics(), [], "the unit is admissible: {text}");
     let built = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
-    let selected = admit_unit(
+    let selected = crate::kernel::admit_unit(
         &built.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
     )
     .unwrap_or_else(|refusal| panic!("I1 refused: {refusal:?}"));
-    let declarations = PackageDeclarations::assemble(
+    let declarations = crate::kernel::assemble(
         parsed.source().reference().clone(),
         crate::TEST_PACKAGE_NAME.to_owned(),
         built,

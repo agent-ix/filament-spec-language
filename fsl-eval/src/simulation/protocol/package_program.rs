@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use crate::context::EvalContext;
 use filament_checked::model::protocol::{EdgeKind, Port, ProtocolNodeId};
 use filament_eval::CallFailure;
-use filament_exact::NodeKey;
+use filament_exact::{NodeKey, Stop, StorageBox};
 use filament_semantic_value::memory::MemoryModelName;
 use filament_semantic_value::protocol::{ChannelCapacity, ChannelDelivery, ChannelOverflow};
 use fsl_package_read::protocol_view::{
@@ -26,7 +26,7 @@ use crate::simulation::model::{ModelCheckInput, ModelEvaluator, OperationRef, Pr
 use crate::value::{ProtocolSlot, ProtocolSlotEvaluation, ProtocolSuppliedValue, ProtocolSupply};
 
 /// Typed checker premises selected from the admitted repeat itself.
-#[derive(Clone)]
+/// Retained in a storage box, so programs built from it share it.
 pub(super) struct PackageLoopProof {
     pub(super) invariant: fsl_package_read::BareProtocolProof,
     pub(super) variant: fsl_package_read::BareProtocolProof,
@@ -72,7 +72,7 @@ pub struct PackageControl {
     /// The FR-531 identity of the result or payload binder.
     pub binder_key: Option<NodeKey>,
     /// The admitted value type of the result or payload binder.
-    pub binder_type: Option<filament_exact::ValueType>,
+    pub binder_type: Option<StorageBox<filament_exact::ValueType>>,
     /// The admitted channel selected by a send or receive.
     pub(super) channel: Option<filament_contract_model::CheckedNodeId>,
     /// The admitted send selected by a receive's `of` member.
@@ -282,9 +282,25 @@ pub(super) fn member<'t>(
     })
 }
 
+/// The decoded literal value of `term`, or `None` when it is no literal.
+///
+/// # Errors
+///
+/// Returns the stop of decoding the literal under `bounds` and `storage`.
+fn literal_value<'t>(
+    term: &'t filament_contract_model::CheckedTerm,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<Option<filament_contract_model::CheckedLiteralValue<'t>>, Stop> {
+    Ok(term
+        .literal_read(bounds, storage)?
+        .map(|literal| literal.value))
+}
+
 fn channels(
     input: &ModelCheckInput<'_>,
     form: &ProtocolExecutionView<'_>,
+    ctx: &EvalContext<'_>,
 ) -> Result<Vec<PackageChannel>, PackageProgramRefusal> {
     for queue in &form.queues {
         let channel = protocol_view::queue_channel(queue)
@@ -314,7 +330,13 @@ fn channels(
                     binder: binder.clone(),
                     slot: input
                         .evaluator
-                        .package_protocol_slot(&channel.node_id, "ordering.key", None)
+                        .package_protocol_slot(
+                            &channel.node_id,
+                            "ordering.key",
+                            None,
+                            ctx.bounds(),
+                            ctx.builder(),
+                        )?
                         .ok_or_else(absent)?,
                 })
             }
@@ -413,6 +435,55 @@ pub enum PackageProgramRefusal {
     /// An attempt's role is absent from the package protocol.
     #[error("the package protocol has no role node {0:?}")]
     MissingRole(filament_contract_model::CheckedNodeId),
+    /// The caller's bounds, storage or cancellation stopped reading the
+    /// package form: a stop, never a refusal of the protocol.
+    #[error("package protocol construction stopped: {0:?}")]
+    Stopped(Stop),
+}
+
+impl From<Stop> for PackageProgramRefusal {
+    fn from(stop: Stop) -> Self {
+        Self::Stopped(stop)
+    }
+}
+
+/// The caller's stop a selection failure carries when its read stopped.
+pub(super) fn selection_stop(failure: &fsl_package_read::BareSelectionFailure) -> Option<Stop> {
+    match failure {
+        fsl_package_read::BareSelectionFailure::Slot(
+            fsl_package_read::SlotSelectionFailure::Stopped(stop),
+        ) => Some(stop.clone()),
+        fsl_package_read::BareSelectionFailure::NativeJoin(join) => join.stop().cloned(),
+        _ => None,
+    }
+}
+
+impl PackageProgramRefusal {
+    /// The refusal of a selection failure: the caller's stop it carries stays
+    /// a stop; any other failure is the refusal `refuse` builds.
+    pub(super) fn of_selection(
+        failure: fsl_package_read::BareSelectionFailure,
+        refuse: impl FnOnce(fsl_package_read::BareSelectionFailure) -> Self,
+    ) -> Self {
+        match selection_stop(&failure) {
+            Some(stop) => Self::Stopped(stop),
+            None => refuse(failure),
+        }
+    }
+
+    /// The refusal of reading the admitted type of `node` in `package`: the
+    /// caller's stop stays a stop.
+    pub(super) fn parameter_type(
+        package: &str,
+        node: &filament_contract_model::CheckedNodeId,
+        failure: fsl_package_read::BareSelectionFailure,
+    ) -> Self {
+        Self::of_selection(failure, |failure| Self::ParameterType {
+            package: package.to_owned(),
+            node: node.clone(),
+            failure: Box::new(failure),
+        })
+    }
 }
 
 impl<'a> PackageProtocolProgram<'a> {
@@ -422,6 +493,7 @@ impl<'a> PackageProtocolProgram<'a> {
         input: &'a ModelCheckInput<'a>,
         name: &str,
         selection: &[MemorySelection],
+        ctx: &EvalContext<'_>,
     ) -> Result<Self, PackageProgramRefusal> {
         let definition = input.protocol_definition(name).ok_or_else(|| {
             PackageProgramRefusal::UnknownProtocol {
@@ -434,7 +506,7 @@ impl<'a> PackageProtocolProgram<'a> {
             });
         };
         let memory = ResolvedMemory::resolve_package(&form, selection)?;
-        Self::with_memory(input, *form, memory)
+        Self::with_memory(input, *form, memory, ctx)
     }
 
     /// Build the package-native execution form from an already resolved
@@ -443,8 +515,9 @@ impl<'a> PackageProtocolProgram<'a> {
         input: &ModelCheckInput<'a>,
         form: ProtocolExecutionView<'a>,
         memory: ResolvedMemory,
+        ctx: &EvalContext<'_>,
     ) -> Result<Self, PackageProgramRefusal> {
-        Self::from_form(input, form, memory)
+        Self::from_form(input, form, memory, ctx)
     }
 
     #[ix_trace_rs::string_edge]
@@ -468,14 +541,16 @@ impl<'a> PackageProtocolProgram<'a> {
         input: &ModelCheckInput<'a>,
         form: ProtocolExecutionView<'a>,
         memory: ResolvedMemory,
+        ctx: &EvalContext<'_>,
     ) -> Result<Self, PackageProgramRefusal> {
+        let (bounds, storage) = (ctx.bounds(), ctx.builder());
         let admitted =
             input
                 .admitted_package()
                 .ok_or_else(|| PackageProgramRefusal::UnknownProtocol {
                     name: form.name.clone(),
                 })?;
-        let channels = channels(input, &form)?;
+        let channels = channels(input, &form, ctx)?;
         let terminal = match form.protocol.terminal() {
             None => PackageTerminal::None,
             Some(id) => {
@@ -491,27 +566,27 @@ impl<'a> PackageProtocolProgram<'a> {
                                     name,
                                     value,
                                     ..
-                                } if &**name == "mode" => {
-                                    match value.literal_read().map(|literal| literal.value) {
-                                        Some(
-                                            filament_contract_model::CheckedLiteralValue::Text(
-                                                mode,
-                                            ),
-                                        ) => Some(mode),
-                                        _ => None,
-                                    }
-                                }
+                                } if &**name == "mode" => Some(&**value),
                                 _ => None,
                             })
                         }
                         _ => None,
                     });
+                let mode = match mode {
+                    Some(term) => match literal_value(term, bounds, storage)? {
+                        Some(filament_contract_model::CheckedLiteralValue::Text(mode)) => {
+                            Some(mode)
+                        }
+                        _ => None,
+                    },
+                    None => None,
+                };
                 match mode {
                     Some("any") => PackageTerminal::Any,
                     Some("when") => PackageTerminal::When(
                         input
                             .evaluator
-                            .package_protocol_slot(id, "condition", None)
+                            .package_protocol_slot(id, "condition", None, bounds, storage)?
                             .ok_or_else(|| PackageProgramRefusal::MissingIdentity(id.clone()))?,
                     ),
                     _ => return Err(PackageProgramRefusal::MissingIdentity(id.clone())),
@@ -552,26 +627,31 @@ impl<'a> PackageProtocolProgram<'a> {
                     .iter()
                     .find(|node| &node.node_id == binder)
                     .ok_or_else(|| PackageProgramRefusal::MissingIdentity(binder.clone()))?;
-                let name = member(&binder_node.body, "name")
-                    .and_then(|term| term.literal_read())
-                    .and_then(|literal| match literal.value {
-                        filament_contract_model::CheckedLiteralValue::Text(name) => {
+                let name = match member(&binder_node.body, "name") {
+                    Some(term) => match literal_value(term, bounds, storage)? {
+                        Some(filament_contract_model::CheckedLiteralValue::Text(name)) => {
                             Some(name.to_owned())
                         }
                         _ => None,
-                    })
-                    .ok_or_else(|| PackageProgramRefusal::MissingIdentity(binder.clone()))?;
+                    },
+                    None => None,
+                }
+                .ok_or_else(|| PackageProgramRefusal::MissingIdentity(binder.clone()))?;
                 let value_type = input
                     .evaluator
-                    .package_protocol_parameter_type(binder)
-                    .map_err(|failure| PackageProgramRefusal::ParameterType {
-                        package: admitted.name().to_owned(),
-                        node: binder.clone(),
-                        failure: Box::new(failure),
+                    .package_protocol_parameter_type(binder, bounds, storage)
+                    .map_err(|failure| {
+                        PackageProgramRefusal::parameter_type(admitted.name(), binder, failure)
                     })?;
                 let initializer = input
                     .evaluator
-                    .package_protocol_slot(&clause.node_id, "captures", Some(index))
+                    .package_protocol_slot(
+                        &clause.node_id,
+                        "captures",
+                        Some(index),
+                        bounds,
+                        storage,
+                    )?
                     .ok_or_else(|| {
                         PackageProgramRefusal::MissingIdentity(clause.node_id.clone())
                     })?;
@@ -611,17 +691,22 @@ impl<'a> PackageProtocolProgram<'a> {
                 let select = |kind| {
                     input
                         .evaluator
-                        .package_protocol_proof(&control.node.node_id, kind)
-                        .map_err(|_| PackageProgramRefusal::RepeatProof {
-                            node: control.node.node_id.clone(),
+                        .package_protocol_proof(&control.node.node_id, kind, bounds, storage)
+                        .map_err(|failure| {
+                            PackageProgramRefusal::of_selection(failure, |_| {
+                                PackageProgramRefusal::RepeatProof {
+                                    node: control.node.node_id.clone(),
+                                }
+                            })
                         })
                 };
-                Some(super::program::LoopProof::Package(Box::new(
-                    PackageLoopProof {
-                        invariant: select(fsl_package_read::ProtocolProofKind::Invariant)?,
-                        variant: select(fsl_package_read::ProtocolProofKind::Variant)?,
-                    },
-                )))
+                let proof = PackageLoopProof {
+                    invariant: select(fsl_package_read::ProtocolProofKind::Invariant)?,
+                    variant: select(fsl_package_read::ProtocolProofKind::Variant)?,
+                };
+                Some(super::program::LoopProof::Package(StorageBox::admitted(
+                    proof, bounds, storage,
+                )?))
             };
             let reference = |name| match member(body, name) {
                 Some(filament_contract_model::CheckedTerm::Reference { target }) => {
@@ -637,9 +722,9 @@ impl<'a> PackageProtocolProgram<'a> {
             };
             let max = match maximum.as_slice() {
                 [] => None,
-                [maximum] => match maximum.literal_read().map(|literal| literal.value) {
+                [maximum] => match literal_value(maximum, bounds, storage)? {
                     Some(filament_contract_model::CheckedLiteralValue::Integer(value)) => {
-                        Some(value.to_string().parse::<u64>().map_err(|_| absent())?)
+                        Some(value.to_u64().ok_or_else(absent)?)
                     }
                     _ => return Err(absent()),
                 },
@@ -660,7 +745,7 @@ impl<'a> PackageProtocolProgram<'a> {
             };
             let post_test = match member(body, "test") {
                 None => false,
-                Some(test) => match test.literal_read().map(|literal| literal.value) {
+                Some(test) => match literal_value(test, bounds, storage)? {
                     Some(filament_contract_model::CheckedLiteralValue::Text("post")) => true,
                     _ => return Err(absent()),
                 },
@@ -788,7 +873,13 @@ impl<'a> PackageProtocolProgram<'a> {
                     let end = |member| {
                         input
                             .evaluator
-                            .package_protocol_slot(&control.node.node_id, member, Some(index))
+                            .package_protocol_slot(
+                                &control.node.node_id,
+                                member,
+                                Some(index),
+                                bounds,
+                                storage,
+                            )?
                             .ok_or_else(missing)
                     };
                     premises.push(PackageRelated {
@@ -834,7 +925,9 @@ impl<'a> PackageProtocolProgram<'a> {
                                 .package_node_key(
                                     join.predicate
                                         .ok_or(PackageProgramRefusal::UnknownControl)?,
-                                )
+                                    bounds,
+                                    storage,
+                                )?
                                 .ok_or(PackageProgramRefusal::UnknownControl)?,
                         },
                     };
@@ -889,7 +982,9 @@ impl<'a> PackageProtocolProgram<'a> {
                                     &control.node.node_id,
                                     "cases.guard",
                                     Some(index),
-                                )
+                                    bounds,
+                                    storage,
+                                )?
                                 .ok_or_else(|| {
                                     PackageProgramRefusal::MissingIdentity(
                                         control.node.node_id.clone(),
@@ -969,12 +1064,15 @@ impl<'a> PackageProtocolProgram<'a> {
                     contracts,
                     ..
                 } => {
-                    let anchor = input.evaluator.package_node_key(operation).ok_or_else(|| {
-                        PackageProgramRefusal::MissingIdentity((*operation).clone())
-                    })?;
+                    let anchor = input
+                        .evaluator
+                        .package_node_key(operation, bounds, storage)?
+                        .ok_or_else(|| {
+                            PackageProgramRefusal::MissingIdentity((*operation).clone())
+                        })?;
                     let (operation_declaring, operation_name) = input
                         .evaluator
-                        .package_protocol_operation(operation)
+                        .package_protocol_operation(operation, bounds, storage)?
                         .ok_or_else(|| {
                             PackageProgramRefusal::MissingIdentity((*operation).clone())
                         })?;
@@ -1153,7 +1251,9 @@ impl<'a> PackageProtocolProgram<'a> {
                                 "constraint"
                             },
                             None,
-                        )
+                            bounds,
+                            storage,
+                        )?
                         .ok_or_else(|| {
                             PackageProgramRefusal::MissingIdentity(control.node.node_id.clone())
                         })?,
@@ -1166,7 +1266,7 @@ impl<'a> PackageProtocolProgram<'a> {
                 .map(|contract| {
                     input
                         .evaluator
-                        .package_node_key(contract)
+                        .package_node_key(contract, bounds, storage)?
                         .ok_or_else(|| PackageProgramRefusal::MissingIdentity(contract.clone()))
                 })
                 .collect::<Result<Vec<_>, _>>()?;
@@ -1209,7 +1309,7 @@ impl<'a> PackageProtocolProgram<'a> {
                 .map(|role| {
                     input
                         .evaluator
-                        .package_node_key(role)
+                        .package_node_key(role, bounds, storage)?
                         .ok_or_else(|| PackageProgramRefusal::MissingIdentity(role.clone()))
                 })
                 .transpose()?;
@@ -1218,7 +1318,7 @@ impl<'a> PackageProtocolProgram<'a> {
                 .map(|binder| {
                     input
                         .evaluator
-                        .package_node_key(binder)
+                        .package_node_key(binder, bounds, storage)?
                         .ok_or_else(|| PackageProgramRefusal::MissingIdentity(binder.clone()))
                 })
                 .transpose()?;
@@ -1227,11 +1327,12 @@ impl<'a> PackageProtocolProgram<'a> {
                 .map(|binder| {
                     input
                         .evaluator
-                        .package_protocol_parameter_type(binder)
-                        .map_err(|failure| PackageProgramRefusal::ParameterType {
-                            package: admitted.name().to_owned(),
-                            node: binder.clone(),
-                            failure: Box::new(failure),
+                        .package_protocol_parameter_type(binder, bounds, storage)
+                        .map_err(|failure| {
+                            PackageProgramRefusal::parameter_type(admitted.name(), binder, failure)
+                        })
+                        .and_then(|value_type| {
+                            Ok(StorageBox::admitted(value_type, bounds, storage)?)
                         })
                 })
                 .transpose()?;
@@ -1275,11 +1376,13 @@ impl<'a> PackageProtocolProgram<'a> {
                     ProtocolRoleModel::Type(model) => {
                         let model_key = input
                             .evaluator
-                            .package_node_key(model)
-                            .ok_or_else(|| PackageProgramRefusal::MissingIdentity(model.clone()))?;
+                            .package_node_key(model, bounds, storage)?
+                            .ok_or_else(|| {
+                            PackageProgramRefusal::MissingIdentity(model.clone())
+                        })?;
                         let model_identity = input
                             .evaluator
-                            .package_protocol_role_model(model)
+                            .package_protocol_role_model(model, bounds, storage)?
                             .ok_or_else(|| PackageProgramRefusal::MissingIdentity(model.clone()))?;
                         let model_package = model_identity.original().package().to_owned();
                         (
@@ -1302,16 +1405,17 @@ impl<'a> PackageProtocolProgram<'a> {
                     let model_identity = model_identity.as_ref().ok_or_else(absent)?;
                     let replication = member(&role.node.body, "replication").ok_or_else(absent)?;
                     let text = |name| {
-                        member(replication, name)
-                            .and_then(|term| term.literal_read())
-                            .and_then(|literal| match literal.value {
-                                filament_contract_model::CheckedLiteralValue::Text(text) => {
-                                    Some(text)
-                                }
-                                _ => None,
-                            })
+                        let Some(term) = member(replication, name) else {
+                            return Ok(None);
+                        };
+                        Ok::<_, Stop>(match literal_value(term, bounds, storage)? {
+                            Some(filament_contract_model::CheckedLiteralValue::Text(text)) => {
+                                Some(text)
+                            }
+                            _ => None,
+                        })
                     };
-                    lifetime = match text("lifetime") {
+                    lifetime = match text("lifetime")? {
                         Some("workflow") => PackageLifetime::Workflow,
                         Some("scope") => PackageLifetime::Scope,
                         Some("until") => PackageLifetime::Until(
@@ -1321,12 +1425,14 @@ impl<'a> PackageProtocolProgram<'a> {
                                     &role.node.node_id,
                                     "replication.until",
                                     None,
-                                )
+                                    bounds,
+                                    storage,
+                                )?
                                 .ok_or_else(absent)?,
                         ),
                         _ => return Err(absent()),
                     };
-                    if text("population").is_none_or(str::is_empty) || role.maximum.is_none() {
+                    if text("population")?.is_none_or(str::is_empty) || role.maximum.is_none() {
                         return Err(absent());
                     }
                     let Some(filament_contract_model::CheckedTerm::Reference {
@@ -1337,11 +1443,13 @@ impl<'a> PackageProtocolProgram<'a> {
                     };
                     let binder_type = input
                         .evaluator
-                        .package_protocol_parameter_type(role_binder)
-                        .map_err(|failure| PackageProgramRefusal::ParameterType {
-                            package: admitted.name().to_owned(),
-                            node: role_binder.clone(),
-                            failure: Box::new(failure),
+                        .package_protocol_parameter_type(role_binder, bounds, storage)
+                        .map_err(|failure| {
+                            PackageProgramRefusal::parameter_type(
+                                admitted.name(),
+                                role_binder,
+                                failure,
+                            )
                         })?;
                     if binder_type != filament_exact::ValueType::Reference(model_identity.clone()) {
                         return Err(absent());
@@ -1366,7 +1474,13 @@ impl<'a> PackageProtocolProgram<'a> {
         let finish = form.finish.constraint.map(|_| {
             input
                 .evaluator
-                .package_protocol_slot(&form.finish.node.node_id, "constraint", None)
+                .package_protocol_slot(
+                    &form.finish.node.node_id,
+                    "constraint",
+                    None,
+                    bounds,
+                    storage,
+                )?
                 .ok_or_else(|| {
                     PackageProgramRefusal::MissingIdentity(form.finish.node.node_id.clone())
                 })
@@ -1377,18 +1491,22 @@ impl<'a> PackageProtocolProgram<'a> {
             .map(|binder| {
                 let value_type = input
                     .evaluator
-                    .package_protocol_activation_record_type(&binder)
-                    .map_err(|failure| PackageProgramRefusal::ParameterType {
-                        package: admitted.name().to_owned(),
-                        node: binder.clone(),
-                        failure: Box::new(failure),
+                    .package_protocol_activation_record_type(&binder, bounds, storage)
+                    .map_err(|failure| {
+                        PackageProgramRefusal::parameter_type(admitted.name(), &binder, failure)
                     })?;
                 let guard = member(&clause.body, "activation")
                     .and_then(|activation| member(activation, "guard"))
                     .map(|_| {
                         input
                             .evaluator
-                            .package_protocol_slot(&clause.node_id, "activation.guard", None)
+                            .package_protocol_slot(
+                                &clause.node_id,
+                                "activation.guard",
+                                None,
+                                bounds,
+                                storage,
+                            )?
                             .ok_or_else(|| {
                                 PackageProgramRefusal::MissingIdentity(clause.node_id.clone())
                             })
@@ -1396,7 +1514,7 @@ impl<'a> PackageProtocolProgram<'a> {
                     .transpose()?;
                 let key = input
                     .evaluator
-                    .package_node_key(&binder)
+                    .package_node_key(&binder, bounds, storage)?
                     .ok_or_else(|| PackageProgramRefusal::MissingIdentity(binder.clone()))?;
                 Ok::<_, PackageProgramRefusal>(PackageActivation {
                     binder,
@@ -1409,28 +1527,24 @@ impl<'a> PackageProtocolProgram<'a> {
         let over = form.protocol.over().clone();
         let over_key = input
             .evaluator
-            .package_node_key(&over)
+            .package_node_key(&over, bounds, storage)?
             .ok_or_else(|| PackageProgramRefusal::MissingIdentity(over.clone()))?;
         let over_type = input
             .evaluator
-            .package_protocol_parameter_type(&over)
-            .map_err(|failure| PackageProgramRefusal::ParameterType {
-                package: admitted.name().to_owned(),
-                node: over.clone(),
-                failure: Box::new(failure),
+            .package_protocol_parameter_type(&over, bounds, storage)
+            .map_err(|failure| {
+                PackageProgramRefusal::parameter_type(admitted.name(), &over, failure)
             })?;
         let finish_binder = form.finish.binder.clone();
         let finish_binder_key = input
             .evaluator
-            .package_node_key(&finish_binder)
+            .package_node_key(&finish_binder, bounds, storage)?
             .ok_or_else(|| PackageProgramRefusal::MissingIdentity(finish_binder.clone()))?;
         let finish_binder_type = input
             .evaluator
-            .package_protocol_parameter_type(&finish_binder)
-            .map_err(|failure| PackageProgramRefusal::ParameterType {
-                package: admitted.name().to_owned(),
-                node: finish_binder.clone(),
-                failure: Box::new(failure),
+            .package_protocol_parameter_type(&finish_binder, bounds, storage)
+            .map_err(|failure| {
+                PackageProgramRefusal::parameter_type(admitted.name(), &finish_binder, failure)
             })?;
         let mut program = Self {
             related,
@@ -1457,7 +1571,7 @@ impl<'a> PackageProtocolProgram<'a> {
             finish_binder_key,
             finish_binder_type,
         };
-        program.templates = super::program::package_templates(&program, admitted)?;
+        program.templates = super::program::package_templates(&program, admitted, ctx)?;
         Ok(program)
     }
 
@@ -1568,12 +1682,13 @@ impl<'a> PackageProtocolProgram<'a> {
                 fsl_package_read::evaluation_view::AdmittedProtocolObservation<'obs>,
             >,
         >,
+        ctx: &EvalContext<'_>,
     ) -> Result<ProtocolSupply<'obs>, PackageProgramRefusal> {
         let binders = binders
             .into_iter()
             .map(|(node, value)| {
                 self.evaluator
-                    .package_node_key(&node)
+                    .package_node_key(&node, ctx.bounds(), ctx.builder())?
                     .map(|key| (key, value))
                     .ok_or(PackageProgramRefusal::MissingIdentity(node))
             })
@@ -1602,8 +1717,9 @@ impl<'a> PackageProtocolProgram<'a> {
                 fsl_package_read::evaluation_view::AdmittedProtocolObservation<'obs>,
             >,
         >,
+        ctx: &EvalContext<'_>,
     ) -> Result<ProtocolSupply<'obs>, PackageProgramRefusal> {
-        let required = self.slot_binders(slot)?;
+        let required = self.slot_binders(slot, ctx)?;
         let required = required
             .into_iter()
             .collect::<std::collections::BTreeSet<_>>();
@@ -1611,22 +1727,23 @@ impl<'a> PackageProtocolProgram<'a> {
         for (node, value) in binders {
             let key = self
                 .evaluator
-                .package_node_key(&node)
+                .package_node_key(&node, ctx.bounds(), ctx.builder())?
                 .ok_or_else(|| PackageProgramRefusal::MissingIdentity(node.clone()))?;
             if required.contains(&key) {
                 selected.push((node, value));
             }
         }
-        self.supply(selected, observation)
+        self.supply(selected, observation, ctx)
     }
 
     /// The admitted binder reads of one selected expression slot.
     pub(super) fn slot_binders(
         &self,
         slot: &ProtocolSlot,
+        ctx: &EvalContext<'_>,
     ) -> Result<Vec<NodeKey>, PackageProgramRefusal> {
         self.evaluator
-            .package_protocol_slot_binders(slot)
+            .package_protocol_slot_binders(slot, ctx.bounds(), ctx.builder())?
             .ok_or_else(|| PackageProgramRefusal::MissingSlotBinders {
                 node: slot.node.clone(),
                 member: slot.member.clone(),

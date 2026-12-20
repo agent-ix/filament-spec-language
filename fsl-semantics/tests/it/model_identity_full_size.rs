@@ -74,7 +74,7 @@ fn child() {
             .spawn_scoped(scope, || {
                 let started = Instant::now();
                 let (outcome, meter) =
-                    normalize_with_meter(&package, ModelNormalizationLimits::default());
+                    crate::kernel::normalize_with_meter(&package, ModelNormalizationLimits::default());
                 let elapsed = started.elapsed();
                 (
                     elapsed,

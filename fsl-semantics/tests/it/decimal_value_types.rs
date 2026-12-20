@@ -60,13 +60,13 @@ fn check_result(document: &[u8], unit: &str) -> Result<Checked, Vec<SemanticChec
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let assemble = || {
         let built = build_unit(&parsed).expect("S2 builds the unit");
-        let selected = admit_unit(
+        let selected = crate::kernel::admit_unit(
             &built.selections().models,
             &packages,
             ModelNormalizationLimits::default(),
         )
         .unwrap_or_else(|refusal| panic!("I1 admits the package: {refusal:?}"));
-        PackageDeclarations::assemble(
+        crate::kernel::assemble(
             parsed.source().reference().clone(),
             crate::TEST_PACKAGE_NAME.to_owned(),
             built,
@@ -172,7 +172,7 @@ fn intake_refusals(document: &Value) -> Vec<Refused> {
     )
     .expect("S1 reads the unit");
     let built = build_unit(&parsed).expect("S2 builds the unit");
-    let refusal = admit_unit(
+    let refusal = crate::kernel::admit_unit(
         &built.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
@@ -290,13 +290,13 @@ fn target_bound_cash_without_policy_is_operator_ineligible() {
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let built = build_unit(&parsed).expect("S2 builds the unit");
-    let selected = admit_unit(
+    let selected = crate::kernel::admit_unit(
         &built.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
     )
     .unwrap_or_else(|refusal| panic!("I1 admits Cash: {refusal:?}"));
-    let declarations = PackageDeclarations::assemble(
+    let declarations = crate::kernel::assemble(
         parsed.source().reference().clone(),
         crate::TEST_PACKAGE_NAME.to_owned(),
         built,
@@ -856,6 +856,8 @@ fn admit_meter(
         &provision,
         &reference,
         ObservationLimits::default(),
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     ) {
         Ok(_) => Ok(()),
         Err(AdmissionFailure::Refused(record)) => {

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-940's package normal form, without source expressions or recursive walks.
 
-use super::{malformed, pending, Nodes, FORMULA_VISITS};
+use super::{malformed, pending, Nodes};
 use crate::bare_term::FairnessWork;
 use crate::BareClauseRefusal;
 use filament_checked::model::hyper::{CopyGenerator, CopyGroup};
@@ -20,109 +20,136 @@ pub(super) struct Inputs<'a, 'p> {
     pub(super) kind: &'a dyn Fn(&CheckedNodeId) -> Option<CheckedNodeKind>,
 }
 
-/// Cumulative admission: bytes are never refunded, so repeated encodings and
-/// growing unary suffixes consume the same finite allowance as expression work.
+/// The caller's bounds and live storage owner for one normal form. Bytes are
+/// never refunded while the form is built: every reservation stays held until
+/// this value is dropped, so repeated encodings and growing unary suffixes
+/// hold the same owner's bytes. Cancellation is observed at each admission.
 pub(super) struct Budget<'a> {
-    node: &'a CheckedNodeId,
-    work: u64,
-    storage: u64,
     /// The caller's value bounds and cancellation handle.
     pub(super) bounds: &'a filament_exact::Bounds,
     /// The caller's live storage owner.
     pub(super) owner: &'a filament_exact::StorageBudget,
+    /// Every byte this form admitted so far.
+    held: Option<filament_exact::StorageLease>,
+    /// The stop a canonical-encoder reservation was refused with: the encoder
+    /// reports only that it was denied.
+    denied: Option<filament_exact::Stop>,
+}
+
+/// A size past every representable byte count.
+pub(super) fn unrepresentable() -> BareClauseRefusal {
+    filament_exact::Stop::Physical(filament_exact::PhysicalStop::Capacity {
+        requested: filament_exact::Needed::Unrepresentable,
+    })
+    .into()
+}
+
+/// The allocator refused `requested_bytes` the owner had already admitted.
+pub(super) fn allocation(requested_bytes: usize) -> BareClauseRefusal {
+    filament_exact::Stop::Physical(filament_exact::PhysicalStop::Allocation { requested_bytes })
+        .into()
+}
+
+/// Counts the bytes an encoding writes without holding them.
+struct Count(usize);
+
+impl std::io::Write for Count {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0 = self
+            .0
+            .checked_add(bytes.len())
+            .ok_or_else(|| std::io::Error::other("unrepresentable size"))?;
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// A canonical sink that only measures.
+struct Discard;
+
+impl filament_canonical::Sink for Discard {
+    fn write_bytes(&mut self, _: &[u8]) -> Result<(), filament_canonical::Error> {
+        Ok(())
+    }
 }
 
 impl Budget<'_> {
+    /// Observe the caller's cancellation.
+    pub(super) fn poll(&self) -> Result<(), BareClauseRefusal> {
+        self.bounds.poll().map_err(BareClauseRefusal::Stopped)
+    }
+
+    /// Reserve `bytes` on the caller's owner before they are allocated and
+    /// hold them with the form's earlier bytes.
+    pub(super) fn retain(&mut self, bytes: usize) -> Result<(), BareClauseRefusal> {
+        self.poll()?;
+        let bytes = u64::try_from(bytes).map_err(|_| unrepresentable())?;
+        match &mut self.held {
+            Some(lease) => lease.resize(lease.bytes().saturating_add(bytes))?,
+            None => self.held = Some(self.owner.reserve(bytes)?),
+        }
+        Ok(())
+    }
+
     fn json(&mut self, value: &impl serde::Serialize) -> Result<Vec<u8>, BareClauseRefusal> {
-        struct Count {
-            bytes: usize,
-            limit: u64,
-        }
-        impl std::io::Write for Count {
-            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-                let total = self
-                    .bytes
-                    .checked_add(bytes.len())
-                    .ok_or_else(|| std::io::Error::other("normal form bound"))?;
-                if u64::try_from(total).map_or(true, |total| total > self.limit) {
-                    return Err(std::io::Error::other("normal form bound"));
-                }
-                self.bytes = total;
-                Ok(bytes.len())
-            }
-            fn flush(&mut self) -> std::io::Result<()> {
-                Ok(())
-            }
-        }
-        let mut count = Count {
-            bytes: 0,
-            limit: self.work.min(self.storage),
-        };
-        serde_json::to_writer(&mut count, value)
-            .map_err(|_| pending(self.node, "hyper-normal-form-work"))?;
-        self.charge(count.bytes.saturating_mul(2), count.bytes)?;
-        serde_json::to_vec(value).map_err(|_| pending(self.node, "hyper-normal-form-work"))
+        let mut count = Count(0);
+        serde_json::to_writer(&mut count, value).map_err(|_| unrepresentable())?;
+        self.retain(count.0)?;
+        let mut bytes = Vec::new();
+        bytes
+            .try_reserve_exact(count.0)
+            .map_err(|_| allocation(count.0))?;
+        serde_json::to_writer(&mut bytes, value).map_err(|_| unrepresentable())?;
+        Ok(bytes)
     }
     fn copy(&mut self, bytes: &[u8]) -> Result<Vec<u8>, BareClauseRefusal> {
-        self.charge(bytes.len(), bytes.len())?;
+        self.retain(bytes.len())?;
         Ok(bytes.to_vec())
     }
     fn operands(&mut self, operands: &[u64]) -> Result<Vec<u8>, BareClauseRefusal> {
-        let size = operands
-            .len()
-            .checked_mul(8)
-            .ok_or_else(|| pending(self.node, "hyper-normal-form-work"))?;
-        self.charge(size, size)?;
+        let size = operands.len().checked_mul(8).ok_or_else(unrepresentable)?;
+        self.retain(size)?;
         Ok(operands
             .iter()
             .flat_map(|operand| operand.to_be_bytes())
             .collect())
     }
-    pub(super) fn charge(&mut self, work: usize, storage: usize) -> Result<(), BareClauseRefusal> {
-        let work = u64::try_from(work).ok();
-        let storage = u64::try_from(storage).ok();
-        let admitted = work
-            .and_then(|work| self.work.checked_sub(work))
-            .zip(storage.and_then(|storage| self.storage.checked_sub(storage)));
-        let Some((work, storage)) = admitted else {
-            return Err(pending(self.node, "hyper-normal-form-work"));
-        };
-        self.work = work;
-        self.storage = storage;
-        Ok(())
+
+    /// The failure of a canonical encoding: the stop a reservation was
+    /// refused with, else an encoding of an admitted value that cannot be
+    /// written.
+    fn encoding_failure(&mut self) -> BareClauseRefusal {
+        match self.denied.take() {
+            Some(stop) => stop.into(),
+            None => crate::bare_term::fault("hyper-normal-form-canonical-encoding").into(),
+        }
     }
 }
 
-/// The canonical size bounds a structural comparison without cloning an
-/// effective owner or recursively walking a package path.
+/// The canonical size of a structural comparison, measured without cloning
+/// an effective owner or recursively walking a package path.
 #[implements("FR-940-AC-82")]
 fn comparison_size(
     value: &impl filament_canonical::Encode,
     budget: &mut Budget<'_>,
 ) -> Result<usize, BareClauseRefusal> {
-    struct Discard;
-    impl filament_canonical::Sink for Discard {
-        fn write_bytes(&mut self, _: &[u8]) -> Result<(), filament_canonical::Error> {
-            Ok(())
-        }
-    }
+    budget.poll()?;
     let size = filament_canonical::encode_with_reservation(
         &mut Discard,
         value,
-        filament_canonical::Limits::new(budget.work),
+        filament_canonical::Limits::new(u64::MAX),
         budget,
     )
-    .map_err(|_| pending(budget.node, "hyper-normal-form-work"))?;
-    let size = usize::try_from(size).map_err(|_| pending(budget.node, "hyper-normal-form-work"))?;
-    budget.charge(size, 0)?;
-    Ok(size)
+    .map_err(|_| budget.encoding_failure())?;
+    usize::try_from(size).map_err(|_| unrepresentable())
 }
 
 impl filament_canonical::Reservation for Budget<'_> {
     #[implements("FR-940-AC-82")]
     fn reserve(&mut self, bytes: usize) -> Result<(), filament_canonical::ReservationDenied> {
-        self.charge(0, bytes)
-            .map_err(|_| filament_canonical::ReservationDenied)
+        self.request(filament_canonical::ReservationRequest::Capacity { bytes })
     }
 
     #[implements("FR-940-AC-82")]
@@ -131,13 +158,19 @@ impl filament_canonical::Reservation for Budget<'_> {
         request: filament_canonical::ReservationRequest,
     ) -> Result<(), filament_canonical::ReservationDenied> {
         use filament_canonical::ReservationRequest;
-        match request {
-            ReservationRequest::Work { units, .. } => self.charge(units, 0),
+        let admitted = match request {
             ReservationRequest::Initialized { bytes, .. }
-            | ReservationRequest::Capacity { bytes } => self.charge(0, bytes),
-            _ => Ok(()),
+            | ReservationRequest::Capacity { bytes } => self.retain(bytes),
+            _ => self.poll(),
+        };
+        match admitted {
+            Ok(()) => Ok(()),
+            Err(BareClauseRefusal::Stopped(stop)) => {
+                self.denied = Some(stop);
+                Err(filament_canonical::ReservationDenied)
+            }
+            Err(_) => Err(filament_canonical::ReservationDenied),
         }
-        .map_err(|_| filament_canonical::ReservationDenied)
     }
 }
 
@@ -146,35 +179,34 @@ impl FairnessWork for Budget<'_> {
 
     #[implements("FR-940-AC-82")]
     fn visit(&mut self) -> Result<(), Self::Error> {
-        self.charge(1, 0)
+        self.poll()
     }
 
     #[implements("FR-940-AC-82")]
     fn items(&mut self, count: usize) -> Result<(), Self::Error> {
-        self.charge(count, count.saturating_mul(size_of::<FairnessConstraint>()))
+        self.retain(count.saturating_mul(size_of::<FairnessConstraint>()))
     }
 
     #[implements("FR-940-AC-82")]
     fn text(&mut self, text: &str) -> Result<(), Self::Error> {
-        self.charge(text.len(), text.len())
+        self.retain(text.len())
     }
 
     #[implements("FR-940-AC-82")]
     fn inspect(&mut self, node: &CheckedNodeId) -> Result<(), Self::Error> {
-        let size = comparison_size(node, self)?;
-        self.charge(size, 0)
+        comparison_size(node, self).map(drop)
     }
 
     #[implements("FR-940-AC-82")]
     fn node(&mut self, node: &CheckedNodeId) -> Result<(), Self::Error> {
         self.inspect(node)?;
-        self.charge(1, size_of_val(node.path.as_slice()))
+        self.retain(size_of_val(node.path.as_slice()))
     }
 
     #[implements("FR-940-AC-82")]
     fn effective(&mut self, owner: &filament_exact::EffectiveId) -> Result<(), Self::Error> {
         let chain = owner.owner_chain();
-        self.charge(chain.len(), size_of_val(chain))?;
+        self.retain(size_of_val(chain))?;
         for original in chain {
             self.text(original.package())?;
             self.text(original.node())?;
@@ -194,7 +226,6 @@ pub(super) fn fairness_set(
     let mut bytes = 0usize;
     for index in 0..constraints.len() {
         let size = comparison_size(&constraints[index], budget)?;
-        budget.charge(kept.saturating_mul(size), 0)?;
         if !constraints[..kept].contains(&constraints[index]) {
             bytes = bytes.saturating_add(size);
             constraints.swap(index, kept);
@@ -202,10 +233,7 @@ pub(super) fn fairness_set(
         }
     }
     constraints.truncate(kept);
-    budget.charge(
-        bytes.saturating_mul(kept.saturating_add(2)),
-        bytes.saturating_add(size_of_val(constraints.as_slice())),
-    )?;
+    budget.retain(bytes.saturating_add(size_of_val(constraints.as_slice())))?;
     Ok(constraints)
 }
 
@@ -221,8 +249,7 @@ fn same_fairness(
         return Ok(false);
     }
     for constraint in left {
-        let size = comparison_size(constraint, budget)?;
-        budget.charge(size.saturating_mul(right.len()), 0)?;
+        budget.poll()?;
         if !right.contains(constraint) {
             return Ok(false);
         }
@@ -251,19 +278,15 @@ impl Inputs<'_, '_> {
             .graph
             .key(node, budget.bounds, budget.owner)
             .map_err(super::hyper_key(claim))?;
-        struct Discard;
-        impl filament_canonical::Sink for Discard {
-            fn write_bytes(&mut self, _: &[u8]) -> Result<(), filament_canonical::Error> {
-                Ok(())
-            }
-        }
-        let limits = filament_canonical::Limits::new(budget.work.min(budget.storage));
-        let size = filament_canonical::encode(&mut Discard, &NodeBytes(&key), limits)
-            .map_err(|_| pending(budget.node, "hyper-normal-form-work"))?;
-        let size =
-            usize::try_from(size).map_err(|_| pending(budget.node, "hyper-normal-form-work"))?;
-        budget.charge(size.saturating_mul(2), size)?;
-        filament_canonical::to_vec(&NodeBytes(&key), limits).map_err(|_| malformed(claim))
+        let size = filament_canonical::encode(
+            &mut Discard,
+            &NodeBytes(&key),
+            filament_canonical::Limits::new(u64::MAX),
+        )
+        .map_err(|_| malformed(claim))?;
+        budget.retain(usize::try_from(size).map_err(|_| unrepresentable())?)?;
+        filament_canonical::to_vec(&NodeBytes(&key), filament_canonical::Limits::new(size))
+            .map_err(|_| malformed(claim))
     }
 }
 
@@ -295,12 +318,12 @@ fn segments<'a>(
         .try_fold(0usize, |total, part| {
             total.checked_add(8)?.checked_add(part.len())
         })
-        .ok_or_else(|| pending(budget.node, "hyper-normal-form-work"))?;
-    budget.charge(size, size)?;
+        .ok_or_else(unrepresentable)?;
+    budget.retain(size)?;
     let mut bytes = Vec::new();
     bytes
         .try_reserve_exact(size)
-        .map_err(|_| pending(budget.node, "hyper-normal-form-work"))?;
+        .map_err(|_| allocation(size))?;
     for part in fields {
         bytes.extend_from_slice(&u64::try_from(part.len()).unwrap_or(u64::MAX).to_be_bytes());
         bytes.extend_from_slice(part);
@@ -326,8 +349,8 @@ fn combine(
                     .map_or(1, |(_, parts)| parts.len()),
             )
         })
-        .ok_or_else(|| pending(budget.node, "hyper-normal-form-work"))?;
-    budget.charge(count, count.saturating_mul(std::mem::size_of::<Encoded>()))?;
+        .ok_or_else(unrepresentable)?;
+    budget.retain(count.saturating_mul(std::mem::size_of::<Encoded>()))?;
     let opaque = children.iter().any(|child| child.opaque);
     let traces = children
         .iter()
@@ -341,13 +364,7 @@ fn combine(
         }
     }
     if associative || symmetric {
-        let bytes = parts
-            .iter()
-            .try_fold(0usize, |sum, part| sum.checked_add(part.len()))
-            .ok_or_else(|| pending(budget.node, "hyper-normal-form-work"))?;
-        // Every pair can compare the entire shorter value. Reserve that
-        // conservative bound before the infallible library sort starts.
-        budget.charge(bytes.saturating_mul(parts.len()), 0)?;
+        budget.poll()?;
         parts.sort();
     }
     Ok(Encoded {
@@ -418,7 +435,7 @@ impl HyperNormalSlot {
                 .map_err(|_| malformed(claim))
         };
         let index = number(trace)?;
-        budget.charge(1, size_of::<usize>())?;
+        budget.retain(size_of::<usize>())?;
         let bytes = match self {
             Self::Ordinary(code, _) => segments(
                 b"slot",
@@ -476,10 +493,7 @@ fn local(
         Scope::Conjunct => malformed(claim),
         Scope::Atom => pending(id, "hyper-local-binder"),
     })?;
-    budget.charge(
-        traces.len(),
-        traces.len().saturating_mul(size_of::<Encoded>()),
-    )?;
+    budget.retain(traces.len().saturating_mul(size_of::<Encoded>()))?;
     let level = u64::try_from(level)
         .map_err(|_| malformed(claim))?
         .to_be_bytes();
@@ -502,13 +516,12 @@ fn expression(
     budget: &mut Budget<'_>,
     claim: &OccurrenceKey,
 ) -> Result<Encoded, BareClauseRefusal> {
-    budget.charge(1, std::mem::size_of::<Work<'_>>())?;
+    budget.retain(std::mem::size_of::<Work<'_>>())?;
     let mut pending_work = vec![Work::Node(root)];
     let mut values: Vec<Encoded> = Vec::new();
     let mut locals: BTreeMap<&CheckedNodeId, BTreeSet<usize>> = BTreeMap::new();
     while let Some(work) = pending_work.pop() {
-        budget.charge(
-            1,
+        budget.retain(
             std::mem::size_of::<Work<'_>>().saturating_add(std::mem::size_of::<Encoded>()),
         )?;
         match work {
@@ -639,8 +652,7 @@ fn expression(
                         }
                         _ => return Err(pending(root, "hyper-normal-form-member")),
                     };
-                    budget.charge(
-                        read.constraints.len(),
+                    budget.retain(
                         read.constraints
                             .len()
                             .saturating_mul(std::mem::size_of::<Vec<u8>>()),
@@ -679,8 +691,7 @@ fn expression(
                         ],
                         budget,
                     )?;
-                    budget.charge(
-                        arguments.len(),
+                    budget.retain(
                         arguments
                             .len()
                             .saturating_mul(std::mem::size_of::<Work<'_>>()),
@@ -710,8 +721,7 @@ fn expression(
                             .map_err(|_| malformed(claim))?
                             .to_be_bytes();
                         let tag = encode(b"let", &[tag, budget.copy(&level)?], budget)?;
-                        budget
-                            .charge(3, 3_usize.saturating_mul(std::mem::size_of::<Work<'_>>()))?;
+                        budget.retain(3_usize.saturating_mul(std::mem::size_of::<Work<'_>>()))?;
                         pending_work.push(Work::Finish {
                             tag,
                             count: 2,
@@ -743,8 +753,7 @@ fn expression(
             },
             Work::BindLet { binder, body } => {
                 let traces = &values.last().ok_or_else(|| malformed(claim))?.traces;
-                budget.charge(
-                    2 + traces.len(),
+                budget.retain(
                     2_usize
                         .saturating_mul(std::mem::size_of::<Work<'_>>())
                         .saturating_add(
@@ -844,22 +853,18 @@ fn body(
     budget: &mut Budget<'_>,
     claim: &OccurrenceKey,
 ) -> Result<EncodedBody, BareClauseRefusal> {
-    budget.charge(
-        formula.len(),
+    budget.retain(
         formula
             .len()
             .saturating_mul(std::mem::size_of::<Option<Encoded>>()),
     )?;
-    budget.charge(
-        atoms.len(),
-        atoms.len().saturating_mul(std::mem::size_of::<Encoded>()),
-    )?;
+    budget.retain(atoms.len().saturating_mul(std::mem::size_of::<Encoded>()))?;
     let mut atom_bytes = Vec::new();
     let mut by_index = BTreeMap::new();
     for (at, key, _) in atoms {
         let mut found = None;
         for id in inputs.nodes.keys() {
-            budget.charge(1, 0)?;
+            budget.poll()?;
             match inputs.graph.key(id, budget.bounds, budget.owner) {
                 Ok(read) if read == *key => {
                     found = Some(*id);
@@ -876,7 +881,7 @@ fn body(
     }
     let mut encoded: Vec<Option<Encoded>> = vec![None; formula.len()];
     for (at, node) in formula.iter().enumerate().rev() {
-        budget.charge(1, 0)?;
+        budget.poll()?;
         let (tag, children, associative, symmetric) = match node {
             PackageFormulaNode::Constant(value) => (
                 format!("constant:{value}").into_bytes(),
@@ -955,21 +960,9 @@ fn exchange(
     swapped: &[Vec<u8>],
     budget: &mut Budget<'_>,
 ) -> Result<Option<Vec<usize>>, BareClauseRefusal> {
-    let bytes = plain
-        .iter()
-        .chain(swapped)
-        .try_fold(0usize, |sum, bytes| sum.checked_add(bytes.len()))
-        .ok_or_else(|| pending(budget.node, "hyper-normal-form-work"))?;
-    budget.charge(
-        bytes.saturating_mul(
-            usize::try_from(plain.len().max(1).ilog2())
-                .unwrap_or(usize::MAX)
-                .saturating_add(1),
-        ),
-        plain.len().saturating_mul(
-            std::mem::size_of::<VecDeque<usize>>() + 2 * std::mem::size_of::<usize>(),
-        ),
-    )?;
+    budget.retain(plain.len().saturating_mul(
+        std::mem::size_of::<VecDeque<usize>>() + 2 * std::mem::size_of::<usize>(),
+    ))?;
     let mut positions: BTreeMap<&[u8], VecDeque<usize>> = BTreeMap::new();
     for (index, bytes) in plain.iter().enumerate() {
         positions.entry(bytes).or_default().push_back(index);
@@ -998,16 +991,14 @@ pub(super) struct Conjunct<'p> {
 }
 
 pub(super) fn new_budget<'a>(
-    node: &'a CheckedNodeId,
     bounds: &'a filament_exact::Bounds,
     owner: &'a filament_exact::StorageBudget,
 ) -> Budget<'a> {
     Budget {
-        node,
         bounds,
         owner,
-        work: FORMULA_VISITS,
-        storage: filament_semantic_value::identity_limits::IdentityLimits::default().input_bytes,
+        held: None,
+        denied: None,
     }
 }
 
@@ -1019,10 +1010,7 @@ pub(super) fn conjunct_normals(
     claim: &OccurrenceKey,
     budget: &mut Budget<'_>,
 ) -> Result<Vec<Vec<u8>>, BareClauseRefusal> {
-    budget.charge(
-        conjuncts.len(),
-        conjuncts.len().saturating_mul(size_of::<Vec<u8>>()),
-    )?;
+    budget.retain(conjuncts.len().saturating_mul(size_of::<Vec<u8>>()))?;
     conjuncts
         .iter()
         .map(|conjunct| {
@@ -1040,18 +1028,16 @@ pub(super) fn conjunct_normals(
         .collect()
 }
 
-/// In-place heap sort can stop at a refused comparison without changing
-/// the ordering relation mid-sort or allocating temporary operand copies.
+/// In-place heap sort observes the caller's cancellation at every comparison
+/// without changing the ordering relation mid-sort or allocating temporary
+/// operand copies.
 #[implements("FR-940-AC-84")]
-fn sort_operands(
-    operands: &mut [Vec<u8>],
-    budget: &mut Budget<'_>,
-) -> Result<(), BareClauseRefusal> {
-    let mut less = |a: &[u8], b: &[u8]| {
-        budget.charge(1 + a.len().min(b.len()), 0)?;
+fn sort_operands(operands: &mut [Vec<u8>], budget: &Budget<'_>) -> Result<(), BareClauseRefusal> {
+    let less = |a: &[u8], b: &[u8]| {
+        budget.poll()?;
         Ok::<_, BareClauseRefusal>(a < b)
     };
-    let mut sift = |heap: &mut [Vec<u8>], mut root: usize| {
+    let sift = |heap: &mut [Vec<u8>], mut root: usize| {
         while root < heap.len() / 2 {
             let mut child = root * 2 + 1;
             if child + 1 < heap.len() && less(&heap[child], &heap[child + 1])? {
@@ -1085,10 +1071,7 @@ fn mu_universal(
     budget: &mut Budget<'_>,
     claim: &OccurrenceKey,
 ) -> Result<(Vec<u8>, bool), BareClauseRefusal> {
-    budget.charge(
-        conjuncts.len(),
-        conjuncts.len().saturating_mul(size_of::<Vec<u8>>()),
-    )?;
+    budget.retain(conjuncts.len().saturating_mul(size_of::<Vec<u8>>()))?;
     let mut operands = Vec::with_capacity(conjuncts.len());
     let mut opaque = false;
     for conjunct in conjuncts.iter().filter(|conjunct| conjunct.universal) {
@@ -1120,8 +1103,7 @@ pub(super) fn copy_group_with_budget(
     claim: &OccurrenceKey,
     budget: &mut Budget<'_>,
 ) -> Result<(Vec<u8>, CopyGroup), BareClauseRefusal> {
-    budget.charge(
-        quantifiers.len(),
+    budget.retain(
         quantifiers.len().saturating_mul(
             std::mem::size_of::<CopyGenerator>() + 4 * std::mem::size_of::<usize>(),
         ),
@@ -1143,19 +1125,16 @@ pub(super) fn copy_group_with_budget(
     let mut classes: Vec<Vec<usize>> = Vec::new();
     let mut generators = Vec::new();
     for later in 0..quantifiers.len() {
-        budget.charge(
-            1 + quantifiers[later].variable.len(),
-            quantifiers[later].variable.len(),
-        )?;
+        budget.retain(quantifiers[later].variable.len())?;
         let mut joined = false;
         for class in &mut classes {
-            budget.charge(1, 0)?;
+            budget.poll()?;
             let Some(&earlier) = class.last() else {
                 return Err(malformed(claim));
             };
             let first = &quantifiers[earlier];
             let second = &quantifiers[later];
-            budget.charge(first.alias.len().min(second.alias.len()), 0)?;
+            budget.poll()?;
             if first.alias != second.alias
                 || !same_fairness(&first.fairness, &second.fairness, budget)?
             {
@@ -1174,13 +1153,13 @@ pub(super) fn copy_group_with_budget(
                 budget,
                 claim,
             )?;
-            budget.charge(plain.len().min(swapped.len()), 0)?;
+            budget.poll()?;
             if swapped != plain {
                 continue;
             }
             let (swapped_mu, _) =
                 mu_universal(&inputs, conjuncts, Some((earlier, later)), budget, claim)?;
-            budget.charge(plain_mu.len().min(swapped_mu.len()), 0)?;
+            budget.poll()?;
             if swapped_mu != plain_mu {
                 continue;
             }
@@ -1233,7 +1212,7 @@ mod tests {
             graph.key(&root, &bounds, &owner).unwrap(),
             crate::exact::origin("claim", 0, &bounds, &owner).unwrap(),
         );
-        let mut budget = new_budget(&root, &bounds, &owner);
+        let mut budget = new_budget(&bounds, &owner);
         let ordinary = HyperNormalSlot::Ordinary(1, 0)
             .normal(None, &mut budget, &claim)
             .unwrap();
@@ -1275,9 +1254,27 @@ mod tests {
         }
     }
 
+    /// A live storage owner of `bound` bytes.
+    fn owner_of(bound: u64) -> filament_exact::StorageBudget {
+        filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, bound)
+    }
+
+    fn workspace_stop(refusal: &BareClauseRefusal) -> bool {
+        matches!(
+            refusal,
+            BareClauseRefusal::Stopped(filament_exact::Stop::Physical(
+                filament_exact::PhysicalStop::WorkspaceLimit { .. }
+            ))
+        )
+    }
+
+    /// The normal forms and the swap hold every byte they admit on the
+    /// caller's owner until the form's budget is dropped: an owner one byte
+    /// below those held bytes stops the same run, an owner of exactly those
+    /// bytes admits it, and nothing stays held afterwards.
     #[trace("FR-940-AC-84")]
     #[test]
-    fn argument_normals_and_swap_spend_one_cumulative_allowance() {
+    fn argument_normals_and_swap_hold_their_bytes_on_the_callers_owner() {
         let (bounds, owner) = crate::term_scan::deep::limits();
         let root: CheckedNodeId = serde_json::from_value(serde_json::json!({
             "package": "test", "path": ["claim"], "ordinal": 0
@@ -1314,8 +1311,6 @@ mod tests {
                 graph: &graph,
                 kind: &|_| None,
             };
-            // A successful earlier join consumes a nonzero prefix on both axes.
-            budget.charge(31, 47)?;
             let normals = conjunct_normals(&inputs, &rows, &claim, budget)?;
             assert_ne!(normals[0], normals[1]);
             if swaps {
@@ -1334,33 +1329,52 @@ mod tests {
             Ok::<_, BareClauseRefusal>(())
         };
         for swaps in [false, true] {
-            let mut budget = new_budget(&root, &bounds, &owner);
-            let (work, storage) = (budget.work, budget.storage);
+            let funded = owner_of(1 << 20);
+            let mut budget = new_budget(&bounds, &funded);
             run(&mut budget, swaps).unwrap();
-            let (work, storage) = (work - budget.work, storage - budget.storage);
-            run(
-                &mut Budget {
-                    node: &root,
-                    work,
-                    storage,
-                    bounds: &bounds,
-                    owner: &owner,
-                },
-                swaps,
-            )
-            .unwrap();
-            for (work, storage) in [(work - 1, storage), (work, storage - 1)] {
-                let mut budget = Budget {
-                    node: &root,
-                    work,
-                    storage,
-                    bounds: &bounds,
-                    owner: &owner,
-                };
-                assert!(matches!(run(&mut budget, swaps),
-                    Err(BareClauseRefusal::Pending { fact:"hyper-normal-form-work", node }) if node == root));
-            }
+            let held = funded.live();
+            assert!(held > 0, "the run holds the bytes it admitted");
+            drop(budget);
+            assert_eq!(funded.live(), 0, "dropping the form releases its bytes");
+
+            let exact = owner_of(held);
+            run(&mut new_budget(&bounds, &exact), swaps).unwrap();
+            assert_eq!(exact.live(), 0);
+
+            let short = owner_of(held - 1);
+            let error = run(&mut new_budget(&bounds, &short), swaps).unwrap_err();
+            assert!(workspace_stop(&error), "{error:?}");
+            assert_eq!(short.live(), 0);
         }
+    }
+
+    /// The caller's cancellation stops a normal form as a stop, not as a
+    /// finding about the clause.
+    #[trace("FR-940-AC-84")]
+    #[test]
+    fn a_cancelled_caller_stops_the_normal_form() {
+        let (bounds, owner) = crate::term_scan::deep::limits();
+        let root: CheckedNodeId = serde_json::from_value(serde_json::json!({
+            "package": "test", "path": ["claim"], "ordinal": 0
+        }))
+        .unwrap();
+        let graph = crate::wire_id::WireGraph::new([&root], &bounds, &owner).unwrap();
+        let claim = OccurrenceKey::new(
+            graph.key(&root, &bounds, &owner).unwrap(),
+            crate::exact::origin("claim", 0, &bounds, &owner).unwrap(),
+        );
+        bounds
+            .cancel()
+            .cancel(filament_exact::CancelCause::Requested);
+        let mut budget = new_budget(&bounds, &owner);
+        assert!(matches!(
+            HyperNormalSlot::Ordinary(1, 0).normal(None, &mut budget, &claim),
+            Err(BareClauseRefusal::Stopped(
+                filament_exact::Stop::Cancelled {
+                    cause: filament_exact::CancelCause::Requested
+                }
+            ))
+        ));
     }
 
     #[trace("FR-940-AC-82")]
@@ -1369,15 +1383,11 @@ mod tests {
         clippy::disallowed_methods,
         reason = "synthetic admitted operation identity"
     )]
-    fn fairness_deduplication_and_swaps_use_the_form_allowance() {
+    fn fairness_deduplication_and_swaps_use_the_callers_owner() {
         use filament_semantic_value::fairness::{
             FairnessGranularity, FairnessKind, FairnessOperation,
         };
         let (bounds, owner) = crate::term_scan::deep::limits();
-        let root: CheckedNodeId = serde_json::from_value(serde_json::json!({
-            "package": "test", "path": ["claim"], "ordinal": 0
-        }))
-        .expect("node id");
         let original =
             crate::exact::original_key("test", "ConfigVersion", &bounds, &owner).unwrap();
         let effective = crate::exact::effective_id(None, original, &bounds, &owner).unwrap();
@@ -1391,7 +1401,7 @@ mod tests {
             FairnessOperation::new(effective, "attemptUpdate".into()),
             FairnessGranularity::Each,
         );
-        let mut budget = new_budget(&root, &bounds, &owner);
+        let mut budget = new_budget(&bounds, &owner);
         let xy = fairness_set(vec![x.clone(), y.clone(), x.clone()], &mut budget)
             .expect("first occurrences");
         let yx = vec![y, x];
@@ -1401,23 +1411,16 @@ mod tests {
         );
         assert!(same_fairness(&xy, &yx, &mut budget).expect("permutation"));
         assert!(!same_fairness(&xy, &yx[..1], &mut budget).expect("unequal sets"));
-        budget.work = 0;
-        assert!(matches!(
-            same_fairness(&xy, &yx, &mut budget),
-            Err(BareClauseRefusal::Pending { fact: "hyper-normal-form-work", node }) if node == root
-        ));
-        let mut budget = new_budget(&root, &bounds, &owner);
-        budget.storage = 0;
-        assert!(matches!(
-            fairness_set(xy, &mut budget),
-            Err(BareClauseRefusal::Pending { fact: "hyper-normal-form-work", node }) if node == root
-        ));
+        let empty = owner_of(0);
+        let error = fairness_set(xy, &mut new_budget(&bounds, &empty)).unwrap_err();
+        assert!(workspace_stop(&error), "{error:?}");
     }
 
-    /// Atom-free formulas still pay for every repeated encoding and swap.
+    /// Atom-free formulas still hold every repeated encoding and swap on
+    /// the caller's owner.
     #[trace("FR-940-AC-16")]
     #[test]
-    fn atom_free_formulas_and_swap_trials_share_finite_work_and_storage() {
+    fn atom_free_formulas_and_swap_trials_share_the_callers_owner() {
         let (bounds, owner) = crate::term_scan::deep::limits();
         let root: CheckedNodeId = serde_json::from_value(serde_json::json!({
             "package": "test", "path": ["claim"], "ordinal": 0
@@ -1430,7 +1433,7 @@ mod tests {
         );
         let nodes = BTreeMap::new();
         let slots = BTreeMap::new();
-        let run = |depth: usize, copies: usize, work: u64, storage: u64| {
+        let run = |depth: usize, copies: usize, storage: &filament_exact::StorageBudget| {
             let mut formula: Vec<_> = (0..depth)
                 .map(|at| PackageFormulaNode::Not(at + 1))
                 .collect();
@@ -1443,13 +1446,6 @@ mod tests {
                     fairness: Vec::new(),
                 })
                 .collect();
-            let mut budget = Budget {
-                node: &root,
-                work,
-                storage,
-                bounds: &bounds,
-                owner: &owner,
-            };
             copy_group_with_budget(
                 Inputs {
                     nodes: &nodes,
@@ -1462,66 +1458,40 @@ mod tests {
                 &quantifiers,
                 &[],
                 &claim,
-                &mut budget,
+                &mut new_budget(&bounds, storage),
             )
         };
-        let (_, group) = run(0, 2, 2_000, 1_000_000).expect("a small atom-free swap admits");
+        let (_, group) = run(0, 2, &owner_of(1 << 20)).expect("a small atom-free swap admits");
         assert_eq!(group.classes(), [vec!["t0".to_owned(), "t1".to_owned()]]);
         assert_eq!(group.generators().len(), 1);
         assert!(
-            run(64, 1, 1_000_000, 1_000_000).is_ok(),
+            run(64, 1, &owner_of(1 << 20)).is_ok(),
             "the formula itself is valid"
         );
-        for (depth, copies, work, storage) in [
-            (64, 1, 2_000, 1_000_000),
-            (0, 64, 2_000, 1_000_000),
-            (64, 1, 1_000_000, 10_000),
-        ] {
-            let error = run(depth, copies, work, storage).expect_err("shared normal-form bound");
-            assert!(
-                matches!(error, BareClauseRefusal::Pending { fact: "hyper-normal-form-work", node } if node == root)
-            );
-        }
+        let small = owner_of(10_000);
+        let error = run(64, 1, &small).expect_err("the owner bounds the normal form");
+        assert!(workspace_stop(&error), "{error:?}");
+        assert_eq!(small.live(), 0);
     }
 
-    /// Encoding admission precedes allocation and leaves both counters intact
-    /// if either limit cannot admit the complete output.
+    /// Encoding reserves its complete size on the caller's owner before it
+    /// allocates, and holds nothing when the owner cannot admit it.
     #[trace("FR-940-AC-16")]
     #[test]
-    fn encoding_checks_the_complete_size_before_spending_or_allocating() {
-        let (bounds, owner) = crate::term_scan::deep::limits();
-        let root: CheckedNodeId = serde_json::from_value(serde_json::json!({
-            "package": "test", "path": ["claim"], "ordinal": 0
-        }))
-        .expect("node id");
-        for (work, storage) in [(8, 100), (100, 8)] {
-            let mut budget = Budget {
-                node: &root,
-                work,
-                storage,
-                bounds: &bounds,
-                owner: &owner,
-            };
-            assert!(matches!(
-                encode(b"x", &[], &mut budget),
-                Err(BareClauseRefusal::Pending {
-                    fact: "hyper-normal-form-work",
-                    ..
-                })
-            ));
-            assert_eq!((budget.work, budget.storage), (work, storage));
-        }
-        let mut budget = Budget {
-            node: &root,
-            work: 9,
-            storage: 9,
-            bounds: &bounds,
-            owner: &owner,
-        };
+    fn encoding_reserves_the_complete_size_before_allocating() {
+        let (bounds, _) = crate::term_scan::deep::limits();
+        let short = owner_of(8);
+        let error = encode(b"x", &[], &mut new_budget(&bounds, &short)).unwrap_err();
+        assert!(workspace_stop(&error), "{error:?}");
+        assert_eq!(short.live(), 0);
+        let exact = owner_of(9);
+        let mut budget = new_budget(&bounds, &exact);
         assert_eq!(
             encode(b"x", &[], &mut budget).expect("exact bound").len(),
             9
         );
-        assert_eq!((budget.work, budget.storage), (0, 0));
+        assert_eq!(exact.live(), 9);
+        drop(budget);
+        assert_eq!(exact.live(), 0);
     }
 }

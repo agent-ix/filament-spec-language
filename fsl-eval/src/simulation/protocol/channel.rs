@@ -30,8 +30,8 @@ use super::memory::MemoryModel;
 use super::program::{Channel, ChannelKey, Cursor, Message};
 use super::steps::{jcs_with_identity, Gathered, Reader};
 use super::{
-    broken, undetermined, Bound, Entry, FifoKey, Instance, ProtocolRefusal, ProtocolState,
-    ProtocolSystem, QueueKey,
+    broken, program_stop, undetermined, Bound, Entry, FifoKey, Instance, ProtocolRefusal,
+    ProtocolState, ProtocolSystem, QueueKey,
 };
 use crate::simulation::expansion::ExpansionStop;
 use crate::simulation::model::encode::value_enc;
@@ -245,8 +245,8 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     ctx,
                 )?;
                 let supply = package
-                    .supply_for_slot(slot, binders, Some(&observation))
-                    .map_err(|_| broken())?;
+                    .supply_for_slot(slot, binders, Some(&observation), &*ctx)
+                    .map_err(program_stop)?;
                 match self
                     .evaluator
                     .evaluate_package_protocol_slot(slot, &supply, &mut *ctx)

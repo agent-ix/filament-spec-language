@@ -28,7 +28,7 @@ fn an_unnarrowed_division_retains_its_otherwise_unreferenced_interval_type_node(
     .expect("the unbounded consumer checks");
     assert_eq!(graph.requirements().len(), 1);
     let (_, record) = graph.requirements().iter().next().expect("mod record");
-    let expected = ValueType::Int(IntegerInterval::new(0_i64.into(), 11_i64.into()).unwrap());
+    let expected = ValueType::Int(crate::kernel::interval(0_i64.into(), 11_i64.into()).unwrap());
     assert_eq!(record.result_bound().value_type(), &expected);
     let body = graph
         .checked()
@@ -96,7 +96,7 @@ fn assemble(headers: &str, declarations: &str) -> Result<PackageDeclarations, St
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = build_unit(&parsed).expect("S2 builds the unit");
-    PackageDeclarations::assemble(
+    crate::kernel::assemble(
         parsed.source().reference().clone(),
         crate::TEST_PACKAGE_NAME.to_owned(),
         unit,
@@ -363,14 +363,14 @@ fn a_mod_node_is_typed_by_its_divisor_interval() {
         assert_eq!(
             modulo.value_type(),
             &ValueType::Int(
-                IntegerInterval::new(lower.into(), upper.into()).expect("valid interval")
+                crate::kernel::interval(lower.into(), upper.into()).expect("valid interval")
             ),
             "checked mod node type for {source}"
         );
         assert_eq!(
             body_type,
             &ValueType::Int(
-                IntegerInterval::new(lower.into(), upper.into()).expect("valid interval")
+                crate::kernel::interval(lower.into(), upper.into()).expect("valid interval")
             ),
             "checked mod node type for {source}"
         );
@@ -490,7 +490,7 @@ fn modulo_uses_literal_and_derived_operand_ranges() {
     };
     assert_eq!(
         literal_mod.value_type(),
-        &ValueType::Int(IntegerInterval::new(2_i64.into(), 2_i64.into()).expect("interval")),
+        &ValueType::Int(crate::kernel::interval(2_i64.into(), 2_i64.into()).expect("interval")),
         "the checked literal mod node has its singleton type"
     );
     let too_narrow = check(

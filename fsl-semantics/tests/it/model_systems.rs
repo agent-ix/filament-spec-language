@@ -446,7 +446,7 @@ fn y01_every_kind_resolves_to_its_exact_producer_key() {
 #[test]
 fn y01_roleless_systems_connection_survives_model_normalization() {
     let domain_package = fixture_y(|_| {});
-    match normalize(&domain_package, ModelNormalizationLimits::UNLIMITED) {
+    match crate::kernel::normalize(&domain_package, ModelNormalizationLimits::UNLIMITED) {
         NormalizeOutcome::Completed(_) => {}
         other => panic!("the role-less systems connection must survive normalization: {other:?}"),
     }
@@ -457,7 +457,7 @@ fn y01_roleless_systems_connection_survives_model_normalization() {
 #[trace("FSpec-TC-197", "FSpec-FR-150-AC-1")]
 #[test]
 fn systems_members_have_effective_owner_entries() {
-    let view = match normalize(&fixture_y(|_| {}), ModelNormalizationLimits::UNLIMITED) {
+    let view = match crate::kernel::normalize(&fixture_y(|_| {}), ModelNormalizationLimits::UNLIMITED) {
         NormalizeOutcome::Completed(view) => view,
         other => panic!("systems fixture must normalize: {other:?}"),
     };
@@ -505,7 +505,7 @@ fn systems_members_have_effective_owner_entries() {
 #[trace("TC-213", "FSpec-TC-197", "FSpec-FR-150-AC-1")]
 #[test]
 fn systems_members_inherit_with_ordered_duplicate_end_facts() {
-    let view = match normalize(&fixture_y(|_| {}), ModelNormalizationLimits::UNLIMITED) {
+    let view = match crate::kernel::normalize(&fixture_y(|_| {}), ModelNormalizationLimits::UNLIMITED) {
         NormalizeOutcome::Completed(view) => view,
         other => panic!("systems subtype fixture must normalize: {other:?}"),
     };
@@ -616,7 +616,7 @@ fn systems_members_inherit_with_ordered_duplicate_end_facts() {
     // the first inherited systems member fact, so this boundary cannot pass
     // if the ancestor members are dropped before phase 3.
     limits.derivation_facts = 21;
-    match normalize(&systems_only_repeated_fixture(), limits) {
+    match crate::kernel::normalize(&systems_only_repeated_fixture(), limits) {
         NormalizeOutcome::Incomplete(incomplete) => {
             assert_eq!(
                 incomplete.charge_point,
@@ -1230,7 +1230,7 @@ fn two_components_sharing_one_declaration_key_refuse_conflicting_binding() {
             }),
         ],
     );
-    match normalize(&domain_package, ModelNormalizationLimits::UNLIMITED) {
+    match crate::kernel::normalize(&domain_package, ModelNormalizationLimits::UNLIMITED) {
         NormalizeOutcome::Refused(refusal) => {
             assert_eq!(
                 refusal.len(),

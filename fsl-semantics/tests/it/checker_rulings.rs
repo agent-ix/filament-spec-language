@@ -56,7 +56,7 @@ fn check_source(
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "S1: {:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
-    let declarations = fsl_semantics::check::PackageDeclarations::assemble(
+    let declarations = crate::kernel::assemble(
         parsed.source().reference().clone(),
         crate::TEST_PACKAGE_NAME.to_owned(),
         unit,
@@ -249,11 +249,11 @@ fn relationship_key(id: &str) -> DeclarationKey {
 }
 
 fn collection(kind: CollectionKind, element: ValueType, bound: Option<(u64, u64)>) -> ValueType {
-    ValueType::collection(CollectionType::new(
+    crate::kernel::collection_type(
         kind,
         element,
         bound.map(|(lower, upper)| CardinalityBound::new(lower, upper).expect("a bound")),
-    ))
+    )
 }
 
 /// The collection type a navigation case expects, built from the checked graph.
@@ -323,7 +323,7 @@ fn unbounded_and_ordered_ends_navigate_to_their_collection_types() {
         (
             "first",
             "present(self.first)",
-            Box::new(|g| ValueType::option(ValueType::Reference(object(g, "Step")))),
+            Box::new(|g| crate::kernel::option_type(ValueType::Reference(object(g, "Step")))),
         ),
     ];
     for (role, body, expected) in cases {

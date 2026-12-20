@@ -100,8 +100,8 @@ impl RewardEvaluator for ZeroRewardEvaluator {
         _arguments: Vec<KernelValue>,
         _bounds: &Bounds,
         _storage: &StorageBudget,
-    ) -> Result<KernelValue, RewardEvaluationFailure> {
-        Ok(KernelValue::Integer(Integer::from(0_i64)))
+    ) -> Result<Result<KernelValue, RewardEvaluationFailure>, filament_exact::Stop> {
+        Ok(Ok(KernelValue::Integer(Integer::from(0_i64))))
     }
 }
 
@@ -115,15 +115,15 @@ impl RewardEvaluator for NegativeRewardEvaluator {
         arguments: Vec<KernelValue>,
         bounds: &Bounds,
         storage: &StorageBudget,
-    ) -> Result<KernelValue, RewardEvaluationFailure> {
+    ) -> Result<Result<KernelValue, RewardEvaluationFailure>, filament_exact::Stop> {
         let value = arguments[0]
             .checked_copy(bounds, storage)
             .expect("the recorded argument is copied");
         self.0.borrow_mut().push((reward.name().to_owned(), value));
-        Ok(KernelValue::Integer(match self.0.borrow().len() {
+        Ok(Ok(KernelValue::Integer(match self.0.borrow().len() {
             1 => Integer::from(0_i64),
             _ => Integer::from(-1_i64),
-        }))
+        })))
     }
 }
 
@@ -426,7 +426,7 @@ fn assemble_over(document: &[u8], body: &str) -> PackageDeclarations {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let (unit, packages) = service_unit_over(document, body);
     let built = parse_and_build(&unit);
-    let models = admit_unit(
+    let models = crate::kernel::admit_unit(
         &built.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
@@ -452,7 +452,7 @@ fn assemble_over(document: &[u8], body: &str) -> PackageDeclarations {
     .source()
     .reference()
     .clone();
-    PackageDeclarations::assemble(
+    crate::kernel::assemble(
         raw,
         crate::TEST_PACKAGE_NAME.to_owned(),
         built,
@@ -560,7 +560,7 @@ fn service(replacing: Option<(&str, &str)>, extra: &str) -> String {
 }
 
 fn ratio(numerator: i64, denominator: i64) -> Rational {
-    Rational::new(Integer::from(numerator), Integer::from(denominator)).expect("nonzero")
+    crate::kernel::rational(Integer::from(numerator), Integer::from(denominator)).expect("nonzero")
 }
 
 /// TC-620 step 1 (FR-185-AC-1): `Service` checks, and the checked graph
@@ -611,7 +611,7 @@ fn the_service_model_checks_and_records_its_declarations() {
     assert_eq!(duration.operation(), d.operation());
     assert_eq!(
         duration.value_type(),
-        &ValueType::Int(IntegerInterval::new(1_i64.into(), 12_i64.into()).expect("an interval"))
+        &ValueType::Int(crate::kernel::interval(1_i64.into(), 12_i64.into()).expect("an interval"))
     );
     assert_eq!(duration.parameters().len(), 2);
 
@@ -960,11 +960,11 @@ fn exact_values_are_bounded_as_written() {
     for (value, expected) in [
         (
             format!("rational({m}, 1)"),
-            Rational::from_integer(m.parse().expect("an integer")),
+            crate::kernel::whole(m.parse().expect("an integer")),
         ),
         (
             "decimal(1, 19728)".to_owned(),
-            Rational::from_integer(Integer::one()).divided_by_power_of_ten(19_728),
+            crate::kernel::whole(Integer::one()).divided_by_power_of_ten(19_728, &crate::kernel::bounds(), &crate::kernel::storage()).expect("the roomy test limits stop nothing"),
         ),
         ("decimal(25, 3)".to_owned(), ratio(1, 40)),
         ("decimal(5, 0)".to_owned(), ratio(5, 1)),
@@ -1574,7 +1574,7 @@ fn a_checked_claim_and_a_reward_are_both_lowered() {
             "integer_range",
             "Millis is Int[1, 12]"
         );
-        let integer_type = NodeKey::new(
+        let integer_type = crate::kernel::node_key(
             "fsl-semantics-integration-tests",
             vec![
                 PathSegment::Text("scalar_type".to_owned()),
@@ -1583,7 +1583,7 @@ fn a_checked_claim_and_a_reward_are_both_lowered() {
             0,
         )
         .expect("the scalar integer type identity");
-        let expected_result = NodeKey::new(
+        let expected_result = crate::kernel::node_key(
             "fsl-semantics-integration-tests",
             vec![
                 PathSegment::Text("bounded_domain".to_owned()),
@@ -4003,15 +4003,14 @@ impl RewardEvaluator for UndefinedRewardEvaluator {
         _arguments: Vec<KernelValue>,
         _bounds: &Bounds,
         _storage: &StorageBudget,
-    ) -> Result<KernelValue, RewardEvaluationFailure> {
+    ) -> Result<Result<KernelValue, RewardEvaluationFailure>, filament_exact::Stop> {
         self.0.borrow_mut().push(reward.name().to_owned());
-        Err(RewardEvaluationFailure {
+        Ok(Err(RewardEvaluationFailure {
             diagnostic_code: Code::UndefinedExpression,
             catalog: CatalogCode::new("undefined_expression", "unproved-nonzero"),
             fields: vec![("reason", "division-by-zero".to_owned())],
             semantic_incomplete: None,
-            meter_incomplete: None,
-        })
+        }))
     }
 }
 
@@ -4657,7 +4656,7 @@ fn assert_rebuilds_s3(document: &[u8], body: &str) {
             .random_parameters()
             .iter()
             .map(|random| PackageRandomParameter {
-                declaring: object_type_node_key(random.operation().declaring_key().unwrap())
+                declaring: object_type_node_key(random.operation().declaring_key().unwrap(), &crate::kernel::bounds(), &crate::kernel::storage())
                     .unwrap(),
                 operation: random.operation().name().to_owned(),
                 parameter: random.parameter().to_owned(),
@@ -4676,12 +4675,12 @@ fn assert_rebuilds_s3(document: &[u8], body: &str) {
             .iter()
             .map(|workload| PackageWorkload {
                 name: workload.name().to_owned(),
-                model: object_type_node_key(workload.model_key().expect("a model type")).unwrap(),
+                model: object_type_node_key(workload.model_key().expect("a model type"), &crate::kernel::bounds(), &crate::kernel::storage()).unwrap(),
                 weights: workload
                     .operations()
                     .iter()
                     .map(|(operation, weight)| PackageWeight {
-                        declaring: object_type_node_key(operation.declaring_key().unwrap())
+                        declaring: object_type_node_key(operation.declaring_key().unwrap(), &crate::kernel::bounds(), &crate::kernel::storage())
                             .unwrap(),
                         operation: operation.name().to_owned(),
                         weight: weight.clone(),
@@ -4693,7 +4692,7 @@ fn assert_rebuilds_s3(document: &[u8], body: &str) {
         rewards: Vec::new(),
     };
     let (read, _) =
-        package_probabilistic_model(&model, graph.scope().operations(), &package, Vec::new())
+        package_probabilistic_model(&model, graph.scope().operations(), &package, Vec::new(), &crate::kernel::bounds(), &crate::kernel::storage())
             .unwrap_or_else(|refusal| panic!("{body}: the records rebuild: {refusal}"));
     let content = |operation: &ProbabilisticOperation| {
         (
@@ -4792,7 +4791,7 @@ fn enum_literals_rebuild_against_their_package_under_a_shared_alias() {
             .random_parameters()
             .iter()
             .map(|random| PackageRandomParameter {
-                declaring: object_type_node_key(random.operation().declaring_key().unwrap())
+                declaring: object_type_node_key(random.operation().declaring_key().unwrap(), &crate::kernel::bounds(), &crate::kernel::storage())
                     .unwrap(),
                 operation: random.operation().name().to_owned(),
                 parameter: random.parameter().to_owned(),
@@ -4820,7 +4819,7 @@ fn enum_literals_rebuild_against_their_package_under_a_shared_alias() {
     )
     .expect("both selected package models");
     let (rebuilt, _) =
-        package_probabilistic_model(&model, graph.scope().operations(), &package, Vec::new())
+        package_probabilistic_model(&model, graph.scope().operations(), &package, Vec::new(), &crate::kernel::bounds(), &crate::kernel::storage())
             .expect("random parameters rebuild against their selected packages");
 
     let actual: Vec<_> = rebuilt
@@ -4882,9 +4881,9 @@ fn s3_passes_the_evaluator_the_returned_graph_s_identity() {
             _arguments: Vec<KernelValue>,
             _bounds: &Bounds,
             _storage: &StorageBudget,
-        ) -> Result<KernelValue, RewardEvaluationFailure> {
+        ) -> Result<Result<KernelValue, RewardEvaluationFailure>, filament_exact::Stop> {
             self.0.borrow_mut().push(graph.identity().clone());
-            Ok(KernelValue::Integer(Integer::from(0_i64)))
+            Ok(Ok(KernelValue::Integer(Integer::from(0_i64))))
         }
     }
     let body = service(

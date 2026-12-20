@@ -10,7 +10,7 @@ use fsl_semantics::model::object_environment::PlacePresences;
 use fsl_semantics::model::object_environment::{
     ReferenceOccurrence, ReferenceOriginProjectionError, ReferenceOrigins,
 };
-use fsl_semantics::model::observation::Observation;
+use fsl_semantics::model::observation::{AdmissionFailure, Observation};
 use fsl_semantics::model::state::ModelState;
 use ix_trace_rs::implements;
 use std::borrow::Cow;
@@ -48,17 +48,30 @@ pub(super) fn fund_reference_origins(
     system: &ModelSystem<'_>,
     bytes: usize,
 ) -> Result<(), ReferenceOriginProjectionError> {
+    use fsl_foundation::budget::BudgetStop;
+    let requested = bytes;
     let accounting = system
         .diagnostic_budget
         .as_ref()
-        .ok_or(ReferenceOriginProjectionError::Denied)?;
+        .ok_or(ReferenceOriginProjectionError::Allocation { requested })?;
     let bytes = u64::try_from(bytes).map_err(|_| ReferenceOriginProjectionError::SizeOverflow)?;
     accounting.budget.retain(bytes).map_err(|failure| {
+        let error = match &failure {
+            BudgetStop::Kernel(stop) => ReferenceOriginProjectionError::Stopped(stop.clone()),
+            BudgetStop::Cancelled(cause) => {
+                ReferenceOriginProjectionError::Stopped(filament_exact::Stop::Cancelled {
+                    cause: *cause,
+                })
+            }
+            BudgetStop::Limit(_) | BudgetStop::NotHeld(_) => {
+                ReferenceOriginProjectionError::Allocation { requested }
+            }
+        };
         let mut stopped = accounting.stopped.lock().expect("diagnostic stop lock");
         if stopped.is_none() {
             *stopped = Some(failure.into());
         }
-        ReferenceOriginProjectionError::Denied
+        error
     })
 }
 
@@ -648,7 +661,7 @@ impl<'s, 'a, 'b> Walk<'s, 'a, 'b> {
         let identity = self.diagnostic_identity.ok_or_else(|| stop(BROKEN))?;
         let mut frame = Some(frame);
         let mut evaluated = None;
-        construct(&mut |ctx, session, admission| {
+        construct(&mut |ctx, session, _admission| {
             let frame = frame
                 .take()
                 .ok_or_else(|| super::ModelKeyExpansionError::Expansion(stop(BROKEN)))?;
@@ -659,7 +672,7 @@ impl<'s, 'a, 'b> Walk<'s, 'a, 'b> {
                 frame,
                 (ctx, session, identity),
                 owner,
-                (points, admission),
+                points,
             ) {
                 Ok(original) => {
                     evaluated = Some(original);
@@ -712,7 +725,7 @@ impl<'s, 'a, 'b> Walk<'s, 'a, 'b> {
         let identity = self.diagnostic_identity.ok_or_else(|| stop(BROKEN))?;
         let mut frame = Some(frame);
         let mut evaluated = None;
-        construct(&mut |ctx, session, admission| {
+        construct(&mut |ctx, session, _admission| {
             let frame = frame
                 .take()
                 .ok_or_else(|| super::ModelKeyExpansionError::Expansion(stop(BROKEN)))?;
@@ -723,7 +736,7 @@ impl<'s, 'a, 'b> Walk<'s, 'a, 'b> {
                 frame,
                 (ctx, session, identity),
                 owner,
-                (points, admission),
+                points,
             ) {
                 Ok(original) => {
                     evaluated = Some(Ok(original));
@@ -799,7 +812,7 @@ impl<'s, 'a, 'b> Walk<'s, 'a, 'b> {
         let identity = self.diagnostic_identity.ok_or_else(|| stop(BROKEN))?;
         let mut frame = Some(frame);
         let mut evaluation = None;
-        construct(&mut |ctx, session, admission| {
+        construct(&mut |ctx, session, _admission| {
             let frame = frame
                 .take()
                 .ok_or_else(|| super::ModelKeyExpansionError::Expansion(stop(BROKEN)))?;
@@ -810,7 +823,7 @@ impl<'s, 'a, 'b> Walk<'s, 'a, 'b> {
                 observations,
                 frame,
                 (ctx, session, identity),
-                (owner, points, admission),
+                (owner, points),
             ) {
                 Ok(original) => {
                     evaluation = Some(Ok(original));
@@ -837,8 +850,8 @@ impl<'s, 'a, 'b> Walk<'s, 'a, 'b> {
     #[implements("FR-226-AC-13")]
     pub(super) fn origin_failure(error: ReferenceOriginProjectionError) -> ExpansionStop {
         match error {
-            ReferenceOriginProjectionError::Denied
-            | ReferenceOriginProjectionError::Allocation { .. }
+            ReferenceOriginProjectionError::Stopped(cause) => stopped(cause),
+            ReferenceOriginProjectionError::Allocation { .. }
             | ReferenceOriginProjectionError::SizeOverflow => stop(EXHAUSTED),
             ReferenceOriginProjectionError::Unavailable { .. }
             | ReferenceOriginProjectionError::InvalidPrefix { .. } => stop(BROKEN),
@@ -918,15 +931,6 @@ impl<'s, 'a, 'b> Walk<'s, 'a, 'b> {
         else {
             return Ok(None);
         };
-        let fund = |bytes| self.origin_funding(bytes);
-        let references = super::domain::ReferenceDomains::attributed(
-            objects,
-            populations,
-            &clocks.values,
-            &clocks.populations,
-            &fund,
-        )
-        .with_tester_quantities(self.system.tester_quantities());
         let bits = match self
             .system
             .max_value_bits
@@ -935,16 +939,42 @@ impl<'s, 'a, 'b> Walk<'s, 'a, 'b> {
             0 => None,
             bits => Some(bits),
         };
-        super::domain::Domain::of_attributed(
-            value_type,
-            &references,
-            self.system.types,
-            &self.system.record_orders,
-            bits,
-            self.diagnostic_value_constructor
-                .ok_or_else(|| stop(BROKEN))?,
-            &|cause| self.record_scalar_stop(cause),
-        )
+        let tester_quantities = self.system.tester_quantities();
+        self.diagnostic_build(|ctx| {
+            let references = super::domain::ReferenceDomains::attributed(
+                objects,
+                populations,
+                &clocks.values,
+                &clocks.populations,
+                ctx,
+            )
+            .with_tester_quantities(tester_quantities);
+            super::domain::Domain::of_bounded_with_references(
+                value_type,
+                &references,
+                self.system.types,
+                &self.system.record_orders,
+                bits,
+            )
+        })
+    }
+
+    /// Run one domain construction or count under the context of the actual
+    /// diagnostic value constructor, which records whatever stops it.
+    #[implements("FR-226-AC-13")]
+    pub(super) fn diagnostic_build<T>(
+        &self,
+        mut build: impl FnMut(&EvalContext<'_>) -> Result<T, super::ModelKeyExpansionError>,
+    ) -> Result<T, ExpansionStop> {
+        let construct = self
+            .diagnostic_value_constructor
+            .ok_or_else(|| stop(BROKEN))?;
+        let mut built = None;
+        construct(&mut |ctx, _session, _admission| {
+            built = Some(build(ctx)?);
+            Ok(None)
+        })?;
+        built.ok_or_else(|| stop(BROKEN))
     }
 
     #[implements("FR-226-AC-13")]
@@ -971,23 +1001,14 @@ impl<'s, 'a, 'b> Walk<'s, 'a, 'b> {
         &self,
         support: &super::probabilistic::RandomSupport,
     ) -> Result<super::domain::Domain, ExpansionStop> {
-        let construct = self
-            .diagnostic_value_constructor
-            .ok_or_else(|| stop(BROKEN))?;
-        super::domain::Domain::listed_with_origins(support, construct, &|cause| {
-            self.record_scalar_stop(cause)
-        })
+        self.diagnostic_build(|ctx| super::domain::Domain::listed_with_origins(support, ctx))
     }
 
     pub(super) fn diagnostic_domain_len(
         &self,
         domain: &super::domain::Domain,
     ) -> Result<u128, ExpansionStop> {
-        let construct = self
-            .diagnostic_value_constructor
-            .ok_or_else(|| stop(BROKEN))?;
-        let fund = |bytes| self.origin_funding(bytes);
-        domain.len_with_origins(&fund, construct, &|cause| self.record_scalar_stop(cause))
+        self.diagnostic_build(|ctx| domain.len_with_origins(ctx))
     }
 
     pub(super) fn diagnostic_odometer(
@@ -1045,7 +1066,7 @@ impl<'s, 'a, 'b> Walk<'s, 'a, 'b> {
             let radices = input
                 .take()
                 .ok_or_else(|| super::ModelKeyExpansionError::Expansion(stop(BROKEN)))?;
-            odometer = super::domain::Odometer::new_funded(radices, &mut admission);
+            odometer = super::domain::Odometer::new_admitted(radices, &mut admission);
             if let Some(error) = admission.stopped {
                 return Err(error);
             }
@@ -1064,7 +1085,7 @@ impl<'s, 'a, 'b> Walk<'s, 'a, 'b> {
         let mut digits = None;
         construct(&mut |ctx, _session, _budget| {
             let mut admission = super::domain::values::Values::new(ctx);
-            digits = odometer.next_funded(&mut admission);
+            digits = odometer.next_admitted(&mut admission);
             if let Some(error) = admission.stopped {
                 return Err(error);
             }
@@ -1184,28 +1205,8 @@ impl<'s, 'a, 'b> Walk<'s, 'a, 'b> {
         domain: &super::domain::Domain,
         index: u128,
     ) -> Result<Option<(Value, ReferenceOrigins)>, ExpansionStop> {
-        let construct_value = self
-            .diagnostic_value_constructor
-            .ok_or_else(|| stop(BROKEN))?;
-        let witness = self.diagnostic_stop.ok_or_else(|| stop(BROKEN))?;
-        let record = |cause| {
-            if let Err(cause) = self.system.remember_diagnostic_stop(cause) {
-                // The immutable entry witness is the same original slot;
-                // retain a returned cause even if this private invariant fails.
-                let mut first = witness.lock().expect("diagnostic stop lock");
-                if first.is_none() {
-                    *first = Some(cause);
-                }
-            }
-        };
-        let fund = |bytes| self.origin_funding(bytes);
-        let Some((value, references)) = domain.nth_with_origins(
-            index,
-            &fund,
-            construct_value,
-            &record,
-            &Self::origin_failure,
-        )?
+        let Some((value, references)) =
+            self.diagnostic_build(|ctx| domain.nth_with_origins(index, ctx))?
         else {
             return Ok(None);
         };
@@ -1233,7 +1234,7 @@ impl<'s, 'a, 'b> Walk<'s, 'a, 'b> {
         {
             return Ok(Some(super::domain::Domain::Listed(Vec::new())));
         }
-        if matches!(&field.value_type, filament_exact::ValueType::Integer) {
+        if matches!(&*field.value_type, filament_exact::ValueType::Integer) {
             return self.field_domain(type_key, field, objects);
         }
         self.attributed_value_domain(&field.value_type, objects, populations)
@@ -1244,8 +1245,12 @@ impl<'s, 'a, 'b> Walk<'s, 'a, 'b> {
         value_type: &filament_exact::ValueType,
         objects: &[ObjectReference],
     ) -> Result<Option<super::domain::Domain>, ExpansionStop> {
-        self.system
-            .value_domain_with_clock_selectors(value_type, objects, self.clock_selectors)
+        self.system.value_domain_with_clock_selectors(
+            value_type,
+            objects,
+            self.clock_selectors,
+            &self.ctx(),
+        )
     }
 
     pub(super) fn field_domain(
@@ -1259,6 +1264,7 @@ impl<'s, 'a, 'b> Walk<'s, 'a, 'b> {
             field,
             objects,
             self.clock_selectors,
+            &self.ctx(),
         )
     }
 
@@ -1317,9 +1323,9 @@ impl<'s, 'a, 'b> Walk<'s, 'a, 'b> {
         row: &Row,
         application: &Application,
         select: impl Fn(filament_exact::NodeKey) -> bool,
-    ) -> Selected<'c> {
-        let cached = self.unselected(row, application);
-        Selected {
+    ) -> Result<Selected<'c>, ExpansionStop> {
+        let cached = self.unselected(row, application)?;
+        Ok(Selected {
             preconditions: cached
                 .preconditions
                 .iter()
@@ -1334,7 +1340,7 @@ impl<'s, 'a, 'b> Walk<'s, 'a, 'b> {
                 .collect(),
             operation_preconditions: Vec::new(),
             operation_postconditions: Vec::new(),
-        }
+        })
     }
 
     /// Model steps additionally read their actual operation's contracts.
@@ -1344,22 +1350,26 @@ impl<'s, 'a, 'b> Walk<'s, 'a, 'b> {
         row: &Row,
         application: &Application,
         select: impl Fn(filament_exact::NodeKey) -> bool,
-    ) -> Selected<'c> {
-        let cached = self.unselected(row, application);
-        let mut selected = self.selected(row, application, select);
+    ) -> Result<Selected<'c>, ExpansionStop> {
+        let cached = self.unselected(row, application)?;
+        let mut selected = self.selected(row, application, select)?;
         selected
             .operation_preconditions
             .clone_from(&cached.operation_preconditions);
         selected
             .operation_postconditions
             .clone_from(&cached.operation_postconditions);
-        selected
+        Ok(selected)
     }
 
     /// Ordered clause metadata depends on type and actual operation, never on
     /// the receiver, arguments or a caller's clause selection.
     #[implements("FR-120-AC-2", "FR-120-AC-15", "FR-940-AC-85")]
-    fn unselected(&self, row: &Row, application: &Application) -> Rc<Selected<'s>> {
+    fn unselected(
+        &self,
+        row: &Row,
+        application: &Application,
+    ) -> Result<Rc<Selected<'s>>, ExpansionStop> {
         use filament_semantic_value::location::OperationClauseKind;
         if let Some(selected) = self
             .selected_cache
@@ -1367,7 +1377,7 @@ impl<'s, 'a, 'b> Walk<'s, 'a, 'b> {
             .get(row.type_id())
             .and_then(|operations| operations.get(&application.key))
         {
-            return Rc::clone(selected);
+            return Ok(Rc::clone(selected));
         }
         let system: &'s ModelSystem<'a> = self.system;
         let mut selected = Selected {
@@ -1376,13 +1386,13 @@ impl<'s, 'a, 'b> Walk<'s, 'a, 'b> {
                 row,
                 application.declaring.clone(),
                 &application.name,
-            ),
+            )?,
             postconditions: self.applicable(
                 &system.clauses.postconditions,
                 row,
                 application.declaring.clone(),
                 &application.name,
-            ),
+            )?,
             operation_preconditions: Vec::new(),
             operation_postconditions: Vec::new(),
         };
@@ -1409,7 +1419,7 @@ impl<'s, 'a, 'b> Walk<'s, 'a, 'b> {
             .entry(row.type_id().clone())
             .or_default()
             .insert(application.key.clone(), Rc::clone(&selected));
-        selected
+        Ok(selected)
     }
 
     /// The clauses in `group` that apply to `row` as the receiver of the
@@ -1423,20 +1433,25 @@ impl<'s, 'a, 'b> Walk<'s, 'a, 'b> {
         row: &Row,
         declaring: EffectiveId,
         name: &str,
-    ) -> Vec<&'c ClauseInfo> {
-        group
-            .iter()
-            .filter(|clause| {
-                clause
-                    .operation
-                    .as_ref()
-                    .is_some_and(|(owner, operation)| owner == &declaring && operation == name)
-                    && self
-                        .system
-                        .types
-                        .conforms(row.type_id().clone(), clause.context.clone())
-            })
-            .collect()
+    ) -> Result<Vec<&'c ClauseInfo>, ExpansionStop> {
+        let ctx = self.ctx();
+        let mut applicable = Vec::new();
+        for clause in group {
+            if clause
+                .operation
+                .as_ref()
+                .is_some_and(|(owner, operation)| owner == &declaring && operation == name)
+                && self.system.types.conforms(
+                    row.type_id(),
+                    &clause.context,
+                    ctx.bounds(),
+                    ctx.builder(),
+                )?
+            {
+                applicable.push(clause);
+            }
+        }
+        Ok(applicable)
     }
 }
 
@@ -1475,7 +1490,6 @@ pub(super) struct FindingCase {
 /// One successor of one application (FR-120 "Applications and transition
 /// identities"): its transition identity, the state it reaches, and the
 /// receiver, argument vector and result the application chose.
-#[derive(Clone)]
 pub(crate) struct Applied {
     /// The FR-120 transition identity.
     pub(crate) transition: ModelTransition,
@@ -1487,6 +1501,35 @@ pub(crate) struct Applied {
     pub(crate) arguments: Vec<Value>,
     /// The result; `None` for an operation with no result.
     pub(crate) result: Option<Value>,
+}
+
+impl Applied {
+    /// A copy whose values are admitted under the caller's route.
+    ///
+    /// # Errors
+    ///
+    /// The kernel stop of the first value copy the bounds or storage refuse.
+    pub(crate) fn checked_copy(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, filament_exact::Stop> {
+        Ok(Self {
+            transition: self.transition.clone(),
+            state: self.state.clone(),
+            receiver: self.receiver.clone(),
+            arguments: self
+                .arguments
+                .iter()
+                .map(|value| value.checked_copy(bounds, storage))
+                .collect::<Result<_, _>>()?,
+            result: self
+                .result
+                .as_ref()
+                .map(|value| value.checked_copy(bounds, storage))
+                .transpose()?,
+        })
+    }
 }
 
 /// The original present-row traversal, with storage/identity construction
@@ -1531,8 +1574,8 @@ impl RowConstruction for OrdinaryRows<'_, '_> {
     ) -> Result<ObjectReference, Self::Error> {
         system
             .model
-            .object_reference(type_key, object)
-            .map_err(|_| stop(BROKEN))
+            .object_reference(type_key, object, self.ctx.bounds(), self.ctx.builder())
+            .map_err(reference_failure)
     }
     fn unique(&mut self, _: &[Row], reference: &ObjectReference) -> Result<bool, Self::Error> {
         Ok(self.seen.insert(reference.clone()))
@@ -1737,8 +1780,24 @@ pub(super) fn diagnostic_rows_with_absent(
     construct: &DiagnosticValueConstructor<'_>,
 ) -> Result<Vec<Row>, ExpansionStop> {
     let mut rows = diagnostic_rows_of(system, state.state(), construct)?;
-    rows.extend(absent_rows(system, state));
+    let mut absent = None;
+    construct(&mut |ctx, _session, _budget| {
+        absent = Some(absent_rows(system, state, ctx)?);
+        Ok(None)
+    })?;
+    rows.extend(absent.ok_or_else(|| stop(BROKEN))?);
     Ok(rows)
+}
+
+/// The expansion's stop for a failed model admission: a kernel stop stays
+/// that stop, and every other failure means the admitted model is broken.
+fn reference_failure(failure: AdmissionFailure) -> ExpansionStop {
+    match failure {
+        AdmissionFailure::Stopped(original) => stopped(original),
+        AdmissionFailure::Refused(_)
+        | AdmissionFailure::Incomplete(_)
+        | AdmissionFailure::Fault(_) => stop(BROKEN),
+    }
 }
 
 pub(super) fn diagnostic_rows_of(
@@ -2130,28 +2189,43 @@ fn expand<'s>(
 ) -> Result<Expansion<ModelTransition, ModelSimState, ModelFinding>, ExpansionStop> {
     // FR-120: every expansion entry point runs the bound check first, so an
     // expansion never meets a granted field with no finite domain.
-    debug_assert!(
-        match selection.clock_selectors {
-            Some(selectors) => super::check_model_bounds_with_clock_selectors(
+    if cfg!(debug_assertions) {
+        let admitted = match selection.clock_selectors {
+            Some(selectors) => match super::check_model_bounds_with_clock_selectors(
                 system,
                 crate::simulation::BOUND_POSITIONS,
-                Some(selectors)
-            )
-            .is_ok(),
-            None => system.bounded(),
-        },
-        "FR-120: a system the requires-bound check refuses is never expanded"
-    );
+                Some(selectors),
+                ctx,
+            ) {
+                Ok(()) => true,
+                Err(super::NotSimulated::Stopped(original)) => return Err(stopped(original)),
+                Err(_) => false,
+            },
+            None => system.bounded(ctx)?,
+        };
+        debug_assert!(
+            admitted,
+            "FR-120: a system the requires-bound check refuses is never expanded"
+        );
+    }
     let mut walk = walk_of(system, state, enforcement, ctx)?;
     walk.result_policy = selection.result_policy;
     walk.key_policy = key_policy;
     walk.post_presence = selection.post_presence;
     walk.clock_selectors = selection.clock_selectors;
     if !system.clock_size_places.is_empty() {
+        let fallback;
+        let policy: &dyn super::key_budget::KeyPolicy = match key_policy {
+            Some(policy) => policy,
+            None => {
+                fallback = super::key_budget::KeyScope::new(Default::default(), &walk.ctx());
+                &fallback
+            }
+        };
         if let Some(observations) = system.clock_size_observations(
             state.state(),
             walk.observation.environment.clock_slot_rows(),
-            key_policy,
+            policy,
         )? {
             walk.observation
                 .to_mut()
@@ -2175,7 +2249,7 @@ fn expand<'s>(
         for application in applications {
             let clauses = walk.model_selected(row, application, |identity| {
                 selection.omitted_clause != Some(&identity)
-            });
+            })?;
             frames::apply(
                 &walk,
                 row,
@@ -2256,23 +2330,19 @@ fn contract_finding_order(
     left: &ContractFinding,
     right: &ContractFinding,
 ) -> Result<std::cmp::Ordering, ExpansionStop> {
-    let order = super::encode::compare_bytes(walk, &left.transition, &right.transition)?;
+    let poll = || walk.map_or(Ok(()), Walk::poll);
+    poll()?;
+    let order = left.transition.cmp(&right.transition);
     if !order.is_eq() {
         return Ok(order);
     }
-    if let Some(walk) = walk {
-        walk.poll()?;
-    }
-    let order = match (left.candidate.as_deref(), right.candidate.as_deref()) {
-        (None, None) => std::cmp::Ordering::Equal,
-        (None, Some(_)) => std::cmp::Ordering::Less,
-        (Some(_), None) => std::cmp::Ordering::Greater,
-        (Some(left), Some(right)) => super::encode::compare_bytes(walk, left, right)?,
-    };
+    poll()?;
+    let order = left.candidate.cmp(&right.candidate);
     if !order.is_eq() {
         return Ok(order);
     }
-    super::encode::compare_bytes(walk, left.clause.as_bytes(), right.clause.as_bytes())
+    poll()?;
+    Ok(left.clause.as_bytes().cmp(right.clause.as_bytes()))
 }
 
 /// Retain the original sibling order without an uncharged sort scratch
@@ -2332,7 +2402,8 @@ pub(super) fn identities_of(
     ctx: &mut EvalContext<'_>,
 ) -> Result<Vec<ModelTransition>, ExpansionStop> {
     let mut walk = walk_of(system, state, None, ctx)?;
-    walk.rows.extend(absent_rows(system, state));
+    let absent = absent_rows(system, state, &walk.ctx())?;
+    walk.rows.extend(absent);
     let mut budget = system.budget();
     let mut found = Vec::new();
     for row in &walk.rows {
@@ -2350,7 +2421,12 @@ pub(super) fn identities_of(
 /// One row for each universe key a population does not hold at `state`, at
 /// each non-abstract object type that conforms to a member type of the
 /// population.
-pub(super) fn absent_rows(system: &ModelSystem<'_>, state: &ModelSimState) -> Vec<Row> {
+pub(super) fn absent_rows(
+    system: &ModelSystem<'_>,
+    state: &ModelSimState,
+    ctx: &EvalContext<'_>,
+) -> Result<Vec<Row>, ExpansionStop> {
+    let (bounds, storage) = (ctx.bounds(), ctx.builder());
     let mut rows = Vec::new();
     for population in &system.populations {
         let Some(keys) = system.universes.get(&population.key) else {
@@ -2362,30 +2438,43 @@ pub(super) fn absent_rows(system: &ModelSystem<'_>, state: &ModelSimState) -> Ve
             .filter(|key| !held.is_some_and(|held| held.contains_key(key.as_str())))
         {
             for declaration in system.types.object_types() {
+                poll(ctx)?;
                 let Some(type_key) = system.model.type_key(declaration.key()) else {
                     continue;
                 };
-                let admitted = population.member_types.iter().any(|member| {
-                    system
-                        .model
-                        .type_identity(member)
-                        .is_some_and(|member| system.types.conforms(declaration.key(), member))
-                });
+                let mut admitted = false;
+                for member in &population.member_types {
+                    let Some(member) = system.model.type_identity(member) else {
+                        continue;
+                    };
+                    if system
+                        .types
+                        .conforms(&declaration.key(), &member, bounds, storage)?
+                    {
+                        admitted = true;
+                        break;
+                    }
+                }
                 if system.model.is_abstract(type_key) || !admitted {
                     continue;
                 }
-                if let Ok(reference) = system.model.object_reference(type_key, key) {
-                    rows.push(Row {
+                match system
+                    .model
+                    .object_reference(type_key, key, bounds, storage)
+                {
+                    Ok(reference) => rows.push(Row {
                         population: population.key.clone(),
                         key: key.clone(),
                         type_key: type_key.clone(),
                         reference,
-                    });
+                    }),
+                    Err(AdmissionFailure::Stopped(original)) => return Err(stopped(original)),
+                    Err(_) => {}
                 }
             }
         }
     }
-    rows
+    Ok(rows)
 }
 
 /// The original scalar stop slot and immutable converted owner, shared by
@@ -2546,7 +2635,7 @@ mod selected_cache_tests {
             .iter()
             .find(|operation| operation.name == "other")
             .expect("other");
-        let all = walk.selected(first, touch, |_| true);
+        let all = walk.selected(first, touch, |_| true).expect("selection");
         let names = |selected: &super::Selected<'_>| {
             selected
                 .preconditions
@@ -2556,10 +2645,18 @@ mod selected_cache_tests {
         };
         assert_eq!(names(&all), ["A", "B"]);
         let omit = all.preconditions[1].identity.clone();
-        let filtered = walk.selected(second, touch, |identity| identity != omit);
+        let filtered = walk
+            .selected(second, touch, |identity| identity != omit)
+            .expect("selection");
         assert_eq!(names(&filtered), ["A"]);
-        assert_eq!(names(&walk.selected(first, touch, |_| true)), ["A", "B"]);
-        assert_eq!(names(&walk.selected(second, other, |_| true)), ["C"]);
+        assert_eq!(
+            names(&walk.selected(first, touch, |_| true).expect("selection")),
+            ["A", "B"]
+        );
+        assert_eq!(
+            names(&walk.selected(second, other, |_| true).expect("selection")),
+            ["C"]
+        );
         for (row, selected, expected) in [(first, &all, 0), (second, &filtered, 1)] {
             let mut budget = system.budget();
             let mut findings = Vec::new();

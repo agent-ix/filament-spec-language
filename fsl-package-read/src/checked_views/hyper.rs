@@ -483,7 +483,7 @@ impl BarePackage<'_> {
         let quantifiers_term =
             group_member(&node.body, "quantifiers").ok_or_else(|| malformed(claim))?;
         let elements = members(quantifiers_term).ok_or_else(|| malformed(claim))?;
-        let mut budget = normal::new_budget(&node.node_id, bounds, storage);
+        let mut budget = normal::new_budget(bounds, storage);
         let mut quantifiers = Vec::new();
         for entry in elements {
             let variable = group_member(entry, "variable")
@@ -510,13 +510,13 @@ impl BarePackage<'_> {
                     &mut budget,
                     false,
                     |_, document, name, owner, constraint, budget| -> Result<_, E> {
-                        budget.charge(1 + selected.len().min(document.len()), 0)?;
+                        budget.poll()?;
                         if document != selected.as_ref() {
                             return Err(malformed(claim).into());
                         }
                         budget.effective(owner)?;
-                        check(owner.clone(), name, &mut |work, storage| {
-                            budget.charge(work, storage)
+                        check(owner.clone(), name, &mut |_, storage| {
+                            budget.retain(storage)
                         })?;
                         Ok(constraint)
                     },
@@ -848,7 +848,7 @@ impl BarePackage<'_> {
                 match_conjuncts: projected,
             }));
         }
-        budget.charge(1, size_of::<PackageHyperForm>())?;
+        budget.retain(size_of::<PackageHyperForm>())?;
         Ok(View::Form(Box::new(PackageHyperForm {
             name,
             span,
