@@ -59,7 +59,7 @@ fn a_seeded_counterexample_shrinks_to_the_shortest_failing_prefix() {
         let shrunk = shrink_model_trace(
             &system,
             &generated,
-            violates_small,
+            |trace, _| violates_small(trace),
             &mut route::root(&route::bounds()),
         )
         .expect("the failure-preserving trace replays");
@@ -143,7 +143,7 @@ fn shrinking_removes_an_interior_invocation_and_replays_the_failure() {
     let shrunk = shrink_model_trace(
         &system,
         &generated,
-        violates_small,
+        |trace, _| violates_small(trace),
         &mut route::root(&route::bounds()),
     )
     .expect("each accepted reduction replays natively");
@@ -197,7 +197,7 @@ fn shrinking_decreases_an_operation_argument_while_preserving_failure() {
     let shrunk = shrink_model_trace(
         &system,
         &generated,
-        violates_small,
+        |trace, _| violates_small(trace),
         &mut route::root(&route::bounds()),
     )
     .expect("each argument reduction replays natively");

@@ -13,13 +13,7 @@ use sha2::{Digest, Sha256};
 const SEED: u64 = 424_242;
 
 fn rational(numerator: i64, denominator: i64) -> Rational {
-    Rational::construct(
-        Integer::from(numerator),
-        Integer::from(denominator),
-        &route::bounds(),
-        &route::builder(route::STORAGE_BYTES),
-    )
-    .expect("nonzero")
+    crate::kernel::rational(Integer::from(numerator), Integer::from(denominator)).expect("nonzero")
 }
 
 fn rationals(values: &[(i64, i64)]) -> Vec<Rational> {
@@ -107,8 +101,9 @@ fn reference(point: ChoicePoint, scaled: &[u64]) -> usize {
 fn tc_210_uniform_vector_reproduces_as_unit_weights_at_choice_zero() {
     let unit = weights(&[(1, 1); 5]);
     assert_eq!(
-        unit.scaled(&route::bounds(), &route::builder(route::STORAGE_BYTES)),
-        integers(&[1, 1, 1, 1, 1])
+        unit.scaled(&route::bounds(), &route::builder(route::STORAGE_BYTES))
+            .map(|(scaled, _)| scaled),
+        Ok(integers(&[1, 1, 1, 1, 1]))
     );
     let ones = rationals(&[(1, 1); 5]);
     let selected: Vec<usize> = (0..5).map(|step| select(at(0, step, 0), &ones)).collect();
@@ -134,8 +129,10 @@ fn tc_354_weighted_vectors_reproduce() {
 
     let halves = weights(&[(1, 2), (3, 4)]);
     assert_eq!(
-        halves.scaled(&route::bounds(), &route::builder(route::STORAGE_BYTES)),
-        integers(&[2, 3])
+        halves
+            .scaled(&route::bounds(), &route::builder(route::STORAGE_BYTES))
+            .map(|(scaled, _)| scaled),
+        Ok(integers(&[2, 3]))
     );
     assert_eq!(halves.total(), &Integer::from(5u64));
 }
@@ -149,8 +146,10 @@ fn tc_354_weighted_vectors_reproduce() {
 fn rational_weights_scale_and_select_as_the_reference_computes() {
     let scaled = weights(&[(1, 3), (1, 6), (1, 2)]);
     assert_eq!(
-        scaled.scaled(&route::bounds(), &route::builder(route::STORAGE_BYTES)),
-        integers(&[2, 1, 3])
+        scaled
+            .scaled(&route::bounds(), &route::builder(route::STORAGE_BYTES))
+            .map(|(scaled, _)| scaled),
+        Ok(integers(&[2, 1, 3]))
     );
     assert_eq!(scaled.total(), &Integer::from(6u64));
     let thirds = rationals(&[(1, 3), (1, 6), (1, 2)]);

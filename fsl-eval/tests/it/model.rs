@@ -104,6 +104,16 @@ pub(crate) fn object_reference(
     .expect("the route bounds admit a reference")
 }
 
+/// `value` held in a shared box whose bytes the test route admits.
+pub(crate) fn boxed<T>(value: T) -> filament_exact::StorageBox<T> {
+    filament_exact::StorageBox::admitted(
+        value,
+        &support::route::bounds(),
+        &support::route::builder(support::route::STORAGE_BYTES),
+    )
+    .expect("the route bounds admit the box")
+}
+
 /// A copy of a kernel value made under the route bounds, for fixtures that
 /// supply the same value twice.
 pub(crate) trait RouteCopy: Sized {

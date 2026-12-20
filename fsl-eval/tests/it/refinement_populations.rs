@@ -4,7 +4,6 @@
 //! ADR-020 §8's ring buffer (`tests/support/ring_queue.rs`).
 
 use crate::support::route;
-use crate::RouteCopy as _;
 use std::sync::Arc;
 
 use std::collections::BTreeMap;
@@ -12,9 +11,7 @@ use std::collections::BTreeMap;
 use filament_checked::model::refinement::{CheckedRefinement, PopulationValue};
 use filament_eval::Evaluation;
 use filament_eval::{FamilyOutcome, FamilyResult};
-use filament_exact::{
-    Integer, IntegerInterval, ObjectId, ObjectReference, Outcome, Value, ValueType,
-};
+use filament_exact::{Integer, IntegerInterval, ObjectReference, Outcome, Value, ValueType};
 use filament_semantic_value::catalog::UndefinedReason;
 use fsl_eval::value::evaluate_refinement_row;
 use fsl_foundation::Code;
@@ -78,6 +75,7 @@ impl World {
             &route::bounds(),
             &route::builder(route::STORAGE_BYTES),
         )
+        .expect("the route bounds admit the universes")
     }
 
     fn refinement(&self) -> &CheckedRefinement {
@@ -116,8 +114,8 @@ impl World {
             Arc::new(StateObject {
                 type_identity: key(RING, "Ring"),
                 fields: BTreeMap::from([
-                    (ring("head"), integer(head)),
-                    (ring("size"), integer(size)),
+                    (ring("head"), crate::boxed(integer(head))),
+                    (ring("size"), crate::boxed(integer(size))),
                 ]),
             }),
         )]);
@@ -130,12 +128,15 @@ impl World {
                     Arc::new(StateObject {
                         type_identity: key(RING, "Slot"),
                         fields: BTreeMap::from([
-                            (slot("ring"), Value::Reference(self.reference("Ring", "r"))),
+                            (
+                                slot("ring"),
+                                crate::boxed(Value::Reference(self.reference("Ring", "r"))),
+                            ),
                             (
                                 slot("index"),
-                                integer(i64::try_from(index).expect("an index")),
+                                crate::boxed(integer(i64::try_from(index).expect("an index"))),
                             ),
-                            (slot("value"), integer(*value)),
+                            (slot("value"), crate::boxed(integer(*value))),
                         ]),
                     }),
                 )
@@ -154,9 +155,16 @@ impl World {
         let graph = &self.package.checked();
         StateModel::new(
             graph.model_selections(),
-            graph.scope().types(),
+            crate::kernel::built(
+                graph
+                    .scope()
+                    .types()
+                    .checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()),
+            ),
             &self.packages,
             ModelNormalizationLimits::default(),
+            &crate::kernel::bounds(),
+            &crate::kernel::storage(),
         )
         .expect("model views")
         .observation(
@@ -467,7 +475,8 @@ fn a_sum_with_a_positive_summand_includes_zero_in_its_bound() {
                 size,
                 &route::bounds(),
                 &route::builder(route::STORAGE_BYTES)
-            ),
+            )
+            .expect("the route bounds admit the population type"),
             Some(ValueType::Int(expected))
         );
     }
@@ -484,8 +493,17 @@ fn a_sum_with_a_positive_summand_includes_zero_in_its_bound() {
             2,
             &route::bounds(),
             &route::builder(route::STORAGE_BYTES)
-        ),
-        Some(ValueType::Int(bound.route_copy()))
+        )
+        .expect("the route bounds admit the population type"),
+        Some(ValueType::Int(
+            IntegerInterval::construct(
+                0_i64.into(),
+                4_i64.into(),
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
+            )
+            .expect("an interval")
+        ))
     );
     let universe = BTreeMap::from([(key(RING, "slots"), 2)]);
     assert!(wide.admit_universes(&universe).is_ok());
@@ -519,7 +537,8 @@ fn a_sum_with_a_positive_summand_includes_zero_in_its_bound() {
             2,
             &route::bounds(),
             &route::builder(route::STORAGE_BYTES)
-        ),
+        )
+        .expect("the route bounds admit the population type"),
         Some(ValueType::Int(bound))
     );
     let refusals = narrow
@@ -568,7 +587,7 @@ fn a_sum_with_a_positive_summand_includes_zero_in_its_bound() {
     {
         Arc::make_mut(slot).fields.insert(
             key(RING, "Slot/ring"),
-            Value::Reference(wide.reference("Ring", "q")),
+            crate::boxed(Value::Reference(wide.reference("Ring", "q"))),
         );
     }
     assert_eq!(render(&wide.value(&moved, TOTAL)), render(&integer(0)));

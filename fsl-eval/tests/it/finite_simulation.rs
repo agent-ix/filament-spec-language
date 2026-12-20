@@ -146,9 +146,8 @@ impl TransitionSystem for EdgeGraph {
 
     fn initial_iter(
         &self,
-    ) -> impl fsl_eval::simulation::explore::InitialStream<Self::State, Self::InitialError> + '_
-    {
-        fsl_eval::simulation::explore::Plain(self.initial.iter().cloned().map(Ok))
+    ) -> impl fsl_eval::simulation::InitialStream<Self::State, Self::InitialError> + '_ {
+        fsl_eval::simulation::Plain(self.initial.iter().cloned().map(Ok))
     }
 
     fn key(&self, state: &String) -> String {
@@ -231,9 +230,8 @@ impl TransitionSystem for EnvelopeGraph {
 
     fn initial_iter(
         &self,
-    ) -> impl fsl_eval::simulation::explore::InitialStream<Self::State, Self::InitialError> + '_
-    {
-        fsl_eval::simulation::explore::Plain(std::iter::once(Ok(0)))
+    ) -> impl fsl_eval::simulation::InitialStream<Self::State, Self::InitialError> + '_ {
+        fsl_eval::simulation::Plain(std::iter::once(Ok(0)))
     }
 
     fn key(&self, state: &usize) -> Document {
@@ -286,9 +284,9 @@ impl TransitionSystem for RecordingSystem {
 
     fn initial_iter(
         &self,
-    ) -> impl fsl_eval::simulation::explore::InitialStream<Self::State, Self::InitialError> + '_
-    {
-        fsl_eval::simulation::explore::Plain(self.calls.set(self.calls.get() + 1))
+    ) -> impl fsl_eval::simulation::InitialStream<Self::State, Self::InitialError> + '_ {
+        self.calls.set(self.calls.get() + 1);
+        fsl_eval::simulation::Plain(std::iter::once(Ok(())))
     }
 
     fn key(&self, _state: &()) {
@@ -322,9 +320,8 @@ impl TransitionSystem for BigIntKeyGraph {
 
     fn initial_iter(
         &self,
-    ) -> impl fsl_eval::simulation::explore::InitialStream<Self::State, Self::InitialError> + '_
-    {
-        fsl_eval::simulation::explore::Plain(std::iter::once(Ok(())))
+    ) -> impl fsl_eval::simulation::InitialStream<Self::State, Self::InitialError> + '_ {
+        fsl_eval::simulation::Plain(std::iter::once(Ok(())))
     }
 
     fn key(&self, _state: &()) -> u64 {
@@ -349,7 +346,7 @@ fn no_successors<S>() -> Expansion<Transition, S, ()> {
 }
 
 fn empty_types() -> TypeEnvironment {
-    TypeEnvironment::new([], []).expect("an empty type environment admits")
+    crate::kernel::type_environment([], []).expect("an empty type environment admits")
 }
 
 fn generous_limits() -> ExplorationLimits {

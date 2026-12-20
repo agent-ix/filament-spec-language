@@ -228,9 +228,11 @@ fn temporal_context_bound_checks_each_live_position_before_the_letter() {
                     };
                     assert_eq!(at.index(), 1);
                     assert!(
-                        matches!(evaluation.outcome, FamilyOutcome::Evaluated(Outcome::Refused(
-                        filament_exact::Refusal::CardinalityOutOfBound { bound, count: 2, .. },
-                    )) if bound == expected_bound)
+                        matches!(evaluation.outcome, FamilyOutcome::Evaluated(Outcome::Stopped(
+                            filament_exact::Stop::Semantic(filament_exact::SemanticStop::Refused(
+                                filament_exact::Refusal::CardinalityOutOfBound { bound, count: 2, .. },
+                            )),
+                        )) if bound == expected_bound)
                     );
                 }
             }

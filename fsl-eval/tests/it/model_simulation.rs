@@ -7,9 +7,7 @@ use filament_semantic_value::checking::CheckMode;
 use std::collections::BTreeMap;
 
 use filament_checked::key::DeclarationKey;
-use filament_exact::Cancel;
-use filament_exact::{Integer, LimitKind};
-use filament_exact::{IntegerInterval, ObjectId, ObjectReference, Value};
+use filament_exact::{IntegerInterval, ObjectReference, Value};
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::selection::DefinitionRef;
@@ -24,9 +22,7 @@ use fsl_eval::simulation::{
     replay_with, sample_probabilistic, Exploration, ExplorationLimits, NotSimulated, Outcome,
     ReplayError, ReplayWithError, SampleStop, StopReason, TransitionSystem,
 };
-use fsl_foundation::budget::Budget;
 use fsl_foundation::diagnostic::Code;
-use fsl_foundation::intake_limits::IntakeLimits;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
@@ -432,11 +428,20 @@ impl World {
     }
 
     fn model(&self) -> StateModel {
+        let bounds = route::bounds();
+        let storage = route::builder(route::STORAGE_BYTES);
         StateModel::new(
             self.package.checked().model_selections(),
-            self.package.checked().scope().types(),
+            self.package
+                .checked()
+                .scope()
+                .types()
+                .checked_copy(&bounds, &storage)
+                .expect("the route bounds admit the type environment copy"),
             &self.packages,
             ModelNormalizationLimits::default(),
+            &bounds,
+            &storage,
         )
         .expect("model views")
     }
@@ -506,8 +511,9 @@ fn int_field(state: &ModelState, object: &str, name: &str) -> String {
     match state.populations[&counters()][object]
         .fields
         .get(&field(name))
+        .map(|value| &**value)
     {
-        Some(Value::Integer(value)) => value.to_string(),
+        Some(Value::Integer(value)) => crate::kernel::integer_text(value),
         other => panic!("{object}.{name} is not an integer: {other:?}"),
     }
 }
@@ -893,8 +899,11 @@ fn checked_packed_states_round_trip_to_the_same_canonical_keys() {
         .map(|value| world.start(&format!("s{value}"), &[Obj("c1", value, 0, None)]))
         .collect();
     let system = system(&world, initial, &["c1", "c2"]);
+    let bounds = route::bounds();
+    let ctx = route::root(&bounds);
     let layout = system
-        .packed_layout(&route::root(&route::bounds()))
+        .packed_layout(&ctx)
+        .expect("the layout is formed within the route bounds")
         .expect("bounded fields and finite object universes have a layout");
     let states = system
         .try_initial(&mut route::root(&route::bounds()))
@@ -903,7 +912,8 @@ fn checked_packed_states_round_trip_to_the_same_canonical_keys() {
         .iter()
         .map(|state| {
             system
-                .pack_state(state, &route::root(&route::bounds()))
+                .pack_state(state, &ctx)
+                .expect("the state packs within the route bounds")
                 .expect("the state is in the layout")
         })
         .collect();
@@ -918,22 +928,26 @@ fn checked_packed_states_round_trip_to_the_same_canonical_keys() {
         .collect();
 
     for ((state, packed_state), key) in states.iter().zip(&packed).zip(&canonical) {
-        let unpacked = layout.unpack(packed_state).expect("packed state unpacks");
+        let unpacked = layout
+            .unpack(packed_state, ctx.bounds(), ctx.builder())
+            .expect("the packed state unpacks within the route bounds")
+            .expect("packed state unpacks");
         let Value::Integer(unpacked_value) =
-            &unpacked.populations[&counters()]["c1"].fields[&field("value")]
+            &*unpacked.populations[&counters()]["c1"].fields[&field("value")]
         else {
             panic!("unpacked value remains an integer");
         };
         let Value::Integer(source_value) =
-            &state.state().populations[&counters()]["c1"].fields[&field("value")]
+            &*state.state().populations[&counters()]["c1"].fields[&field("value")]
         else {
             panic!("source value remains an integer");
         };
         assert_eq!(unpacked_value, source_value);
         assert_eq!(
             system
-                .packed_state_key(packed_state)
+                .packed_state_key(packed_state, &ctx)
                 .expect("canonical key")
+                .expect("the packed state is in the layout")
                 .as_bytes(),
             key,
         );
@@ -962,13 +976,15 @@ fn unbounded_model_states_retain_and_restore_the_canonical_byte_fallback() {
         .remove(0);
     assert!(system
         .packed_layout(&route::root(&route::bounds()))
+        .expect("the layout forms within the route bounds")
         .is_none());
 
     let retained = system
         .packed_state(&state, &route::root(&route::bounds()))
+        .expect("packing stays within the route bounds")
         .expect("canonical bytes cover model states without a finite layout");
     let restored = system
-        .restore_packed_state(&retained)
+        .restore_packed_state(&retained, &route::root(&route::bounds()))
         .expect("the model recognizes its retained snapshot")
         .expect("the retained canonical bytes restore");
     assert_eq!(
@@ -1017,6 +1033,7 @@ fn finite_layout_fallback_states_coalesce_by_exact_canonical_identity() {
     let system = self::system(&world, initial, &["c1", "c2"]);
     assert!(system
         .packed_layout(&route::root(&route::bounds()))
+        .expect("the layout forms within the route bounds")
         .is_some());
 
     let states = system
@@ -1060,15 +1077,17 @@ fn finite_layout_fallback_states_coalesce_by_exact_canonical_identity() {
         assert_eq!(
             system
                 .pack_state(state, &route::root(&route::bounds()))
+                .expect("packing stays within the route bounds")
                 .is_none(),
             !state.state().extents.is_empty(),
             "only states with extents need the canonical-byte fallback"
         );
         let retained = system
             .packed_state(state, &route::root(&route::bounds()))
+            .expect("packing stays within the route bounds")
             .expect("fallback retains every encodable model state");
         let restored = system
-            .restore_packed_state(&retained)
+            .restore_packed_state(&retained, &route::root(&route::bounds()))
             .expect("the system recognizes the fallback snapshot")
             .expect("canonical bytes restore the state with extents");
         assert_eq!(
@@ -1233,7 +1252,10 @@ fn an_exhausted_budget_is_undetermined_or_stops_the_run() {
         };
         assert_eq!(clause, "Small");
         assert_eq!(self_object, &world.reference("c1"));
-        assert!(matches!(evaluation.as_ref(), ClauseOutcome::Incomplete(_)));
+        assert!(matches!(
+            evaluation.as_ref(),
+            ClauseOutcome::KernelStopped(_)
+        ));
         assert_eq!(evaluation.incomplete_code(), Some(exhausted()));
     }
 
@@ -1325,8 +1347,10 @@ fn finite_replay_admission_and_its_request_copy_stop_on_a_cancelled_handle() {
     assert!(matches!(
         model
             .finite_replay_simulation(&route::root(&cancelled))
-            .expect_err("a cancelled handle stops the request copy"),
-        PolicyStateError::Cancelled(filament_exact::CancelCause::Deadline)
+            .err(),
+        Some(PolicyStateError::Cancelled(
+            filament_exact::CancelCause::Deadline
+        ))
     ));
     let copy = model
         .finite_replay_simulation(&route::root(&route::bounds()))
@@ -1845,6 +1869,7 @@ fn a_query_result_is_step_effect_data() {
     }
     assert!(system
         .domains(&route::root(&route::bounds()))
+        .expect("the domains form within the route bounds")
         .iter()
         .any(|(_, value_type)| matches!(value_type, filament_exact::ValueType::Boolean)));
 }
@@ -1921,6 +1946,11 @@ fn expansion_leaves_its_inputs_unchanged() {
     let first = explore(&system);
     let second = explore(&system);
     assert_exploration_matches(&system, &first, &second);
+    assert_eq!(
+        key(&system),
+        before,
+        "exploration leaves the initial state key unchanged"
+    );
     assert_eq!(
         int_field(
             system
@@ -2253,7 +2283,7 @@ fn an_undecided_contract_is_an_undecided_successor() {
                     7,
                     0,
                     3,
-                    &Cancel::new()
+                    &mut route::root(&route::bounds())
                 )
                 .expect_err("undefined"),
                 SampleStop::UndefinedContract(_)
@@ -2476,6 +2506,7 @@ fn an_ungranted_unbounded_field_is_neither_probed_nor_a_root() {
     assert_eq!(successors_of(&system, 0).len(), 3);
     assert!(system
         .domains(&route::root(&route::bounds()))
+        .expect("the domains form within the route bounds")
         .iter()
         .all(|(_, value_type)| !matches!(value_type, filament_exact::ValueType::Integer)));
     assert_eq!(stats(&explore(&system)).0, 3);
@@ -2983,6 +3014,7 @@ fn float_bits(state: &ModelState, object: &str) -> u64 {
     match state.populations[&counters()][object]
         .fields
         .get(&field("a"))
+        .map(|value| &**value)
     {
         Some(Value::Float(value)) => value.bits(),
         other => panic!("{object}.a is not a float: {other:?}"),
@@ -3178,19 +3210,22 @@ fn float_model_state_keys_distinguish_signed_zero() {
     assert!(
         system
             .packed_layout(&route::root(&route::bounds()))
+            .expect("the layout forms within the route bounds")
             .is_none(),
         "float fields use the byte fallback"
     );
     let plus_payload = system
         .packed_state(plus, &route::root(&route::bounds()))
+        .expect("packing stays within the route bounds")
         .expect("the exact canonical key is a retained fallback");
     let minus_payload = system
         .packed_state(minus, &route::root(&route::bounds()))
+        .expect("packing stays within the route bounds")
         .expect("the exact canonical key is a retained fallback");
     assert_ne!(plus_payload, minus_payload);
     for (source, payload) in [(plus, plus_payload), (minus, minus_payload)] {
         let restored = system
-            .restore_packed_state(&payload)
+            .restore_packed_state(&payload, &route::root(&route::bounds()))
             .expect("the model recognizes its fallback")
             .expect("canonical fallback restores");
         assert_eq!(
@@ -3247,17 +3282,18 @@ fn float_snapshot_admission_preserves_ieee_values_and_collections() {
     let state = initial[0].state();
     assert_eq!(float_bits(state, "c1"), 0x3ff0_0000_0000_0000);
     assert!(matches!(
-        state.populations[&counters()]["c1"].fields.get(&field("b")),
+        state.populations[&counters()]["c1"].fields.get(&field("b")).map(|value| &**value),
         Some(Value::Float(value)) if value.bits() == 0x7ff8_0000_0000_0001
     ));
     assert!(matches!(
-        state.populations[&counters()]["c1"].fields.get(&field("f32")),
+        state.populations[&counters()]["c1"].fields.get(&field("f32")).map(|value| &**value),
         Some(Value::Float(value)) if value.width() == filament_exact::IeeeWidth::Binary32
             && value.bits() == 0x7f80_0001
     ));
     let Some(Value::Collection(levels)) = state.populations[&counters()]["c1"]
         .fields
         .get(&field("levels"))
+        .map(|value| &**value)
     else {
         panic!("levels is an admitted Set<Float64>")
     };
@@ -3286,6 +3322,7 @@ fn float_snapshot_admission_preserves_ieee_values_and_collections() {
     let Some(Value::Collection(taps)) = state.populations[&counters()]["c1"]
         .fields
         .get(&field("taps"))
+        .map(|value| &**value)
     else {
         panic!("taps is an admitted Bag<Float32>")
     };
@@ -3482,6 +3519,7 @@ fn checked_float_field_graph_compares_nan_and_signed_zero() {
         let Some(Value::Collection(levels)) = state.state().populations[&counters()]["c1"]
             .fields
             .get(&field("levels"))
+            .map(|value| &**value)
         else {
             panic!("levels is an admitted Set<Float64>")
         };
@@ -3772,6 +3810,7 @@ fn a_large_unique_float_set_is_admitted() {
     let Some(Value::Collection(levels)) = initial[0].state().populations[&counters()]["c1"]
         .fields
         .get(&field("levels"))
+        .map(|value| &**value)
     else {
         panic!("levels is an admitted Set<Float64>")
     };

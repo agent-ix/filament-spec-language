@@ -150,8 +150,6 @@ fn clause_terminal_and_claim_entries_read_the_actual_current_state() {
             };
             assert_eq!(actual, value == 1, "current counter value {value}");
         }
-        for meter in [&terminal_meter, &claim_meter, &clause_meter] {}
-        // Route parity is distinct from independent-evaluator comparison.
     }
 }
 
@@ -175,8 +173,6 @@ fn rewards_run_the_checked_arithmetic_and_charge_the_kernel_operations() {
         panic!("the reward must complete: {:?}", evaluation.outcome);
     };
     assert_eq!(actual, filament_exact::Integer::from(5_i64));
-    let kernel_meter_bounds = route::bounds();
-    let mut kernel_meter = route::root(&kernel_meter_bounds);
     let two = filament_exact::Integer::from(2_i64);
     let three = filament_exact::Integer::from(3_i64);
     let expected = filament_exact::evaluate_integer_arithmetic(

@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::collections::BTreeMap;
 
 use filament_eval::{Evaluation, FamilyOutcome, FamilyResult};
-use filament_exact::{Integer, ObjectId, ObjectReference, Value};
+use filament_exact::{Integer, Value};
 use fsl_eval::value::evaluate_refinement_row;
 use fsl_package::CheckedPackage;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
@@ -29,8 +29,14 @@ fn state() -> ModelState {
         Arc::new(StateObject {
             type_identity: key(CLOCKS, "Call"),
             fields: BTreeMap::from([
-                (key(CLOCKS, "Call/n"), Value::Integer(Integer::from(n))),
-                (key(CLOCKS, "Call/d"), Value::Integer(Integer::from(0_i64))),
+                (
+                    key(CLOCKS, "Call/n"),
+                    crate::boxed(Value::Integer(Integer::from(n))),
+                ),
+                (
+                    key(CLOCKS, "Call/d"),
+                    crate::boxed(Value::Integer(Integer::from(0_i64))),
+                ),
             ]),
         })
     };
@@ -88,9 +94,16 @@ fn evaluate_row_outcome(
     let receiver = crate::object_reference(universe, effective, crate::object_id(receiver));
     let observed = StateModel::new(
         package.model_inputs(),
-        graph.scope().types(),
+        crate::kernel::built(
+            graph
+                .scope()
+                .types()
+                .checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()),
+        ),
         packages,
         ModelNormalizationLimits::default(),
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     )
     .expect("model views")
     .observation(
@@ -331,9 +344,16 @@ fn raw_clock_data_outcomes_on_the_refinement_route() {
     let graph = package.checked();
     let model = StateModel::new(
         package.model_inputs(),
-        graph.scope().types(),
+        crate::kernel::built(
+            graph
+                .scope()
+                .types()
+                .checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()),
+        ),
         &checked.packages,
         ModelNormalizationLimits::default(),
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     )
     .expect("actual model");
     let identity = DocumentRef {
@@ -441,9 +461,16 @@ fn numeric_selectors_do_not_authorize_a_map_template() {
     let graph = package.checked();
     let model = StateModel::new(
         package.model_inputs(),
-        graph.scope().types(),
+        crate::kernel::built(
+            graph
+                .scope()
+                .types()
+                .checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()),
+        ),
         &checked.packages,
         ModelNormalizationLimits::default(),
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     )
     .expect("model");
     let owner = model
@@ -495,13 +522,15 @@ fn numeric_selectors_do_not_authorize_a_map_template() {
     )
     .expect("hostile v2 value in the actual owner's universe");
     assert!(
-        !declared.contains(
-            &forged,
-            &owner,
-            graph.scope().types(),
-            &route::bounds(),
-            &route::builder(route::STORAGE_BYTES)
-        ),
+        !declared
+            .contains(
+                &forged,
+                &owner,
+                graph.scope().types(),
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES)
+            )
+            .expect("the route bounds admit the membership check"),
         "a map template never authenticates a numeric place ID"
     );
 }

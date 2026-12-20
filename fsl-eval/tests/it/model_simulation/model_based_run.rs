@@ -18,6 +18,15 @@ use fsl_eval::simulation::model::{
     ModelOperationCoverageSummaryStatus, NativeAdmission, RootAdmission,
 };
 
+/// Every state `stream` generates under a fresh test route, in order.
+fn generated_states(
+    mut stream: fsl_eval::simulation::model::GeneratedInitial<'_, '_>,
+) -> Vec<Result<fsl_eval::simulation::model::ModelSimState, fsl_eval::simulation::ExpansionStop>> {
+    let bounds = route::bounds();
+    let ctx = route::root(&bounds);
+    std::iter::from_fn(|| stream.pull(&ctx)).collect()
+}
+
 const INC: &str = "pre CanInc using v on M::Counter::inc { self.value < 5 }\n\
                    post Inc using v on M::Counter::inc { self.value = pre(self.value) + 1 }";
 const RESET: &str = "pre CanReset using v on M::Counter::reset { self.value = 5 }\n\
@@ -251,8 +260,13 @@ fn passing_run_reports_native_operation_coverage() {
     let counter_partitions: Vec<_> = result
         .partitions
         .iter()
-        .filter(|partition| partition.domain == counter_domain)
-        .map(|partition| (partition.kind, partition.value.to_string()))
+        .filter(|partition| *partition.domain == counter_domain)
+        .map(|partition| {
+            (
+                partition.kind,
+                crate::kernel::integer_text(&partition.value),
+            )
+        })
         .collect();
     assert_eq!(
         counter_partitions,
@@ -738,8 +752,13 @@ fn an_unbounded_integer_parameter_uses_and_records_max_value_bits() {
     let partitions: Vec<_> = result
         .partitions
         .iter()
-        .filter(|partition| partition.domain == bounded_domain)
-        .map(|partition| (partition.kind, partition.value.to_string()))
+        .filter(|partition| *partition.domain == bounded_domain)
+        .map(|partition| {
+            (
+                partition.kind,
+                crate::kernel::integer_text(&partition.value),
+            )
+        })
         .collect();
     assert_eq!(
         partitions,
@@ -796,7 +815,7 @@ fn value_function_boundaries_precede_seeded_cases_in_declared_parameter_order() 
                 .expect("value cases retain their typed assignments")
                 .iter()
                 .map(|value| match value {
-                    filament_exact::Value::Integer(value) => value.to_string(),
+                    filament_exact::Value::Integer(value) => crate::kernel::integer_text(value),
                     other => panic!("expected integer boundary value, got {other:?}"),
                 })
                 .collect()
@@ -871,7 +890,7 @@ fn unbounded_value_function_uses_size_order_partitions_before_seeded_draws() {
             else {
                 panic!("expected one integer parameter")
             };
-            value.to_string()
+            crate::kernel::integer_text(value)
         })
         .collect();
     assert_eq!(values, ["0", "-1", "1", "-255", "255"]);
@@ -1014,7 +1033,7 @@ fn text_partitions_are_independent_of_max_value_bits() {
             .map(|partition| {
                 (
                     partition.kind,
-                    partition.value.to_string(),
+                    crate::kernel::integer_text(&partition.value),
                     partition.text_value.clone(),
                 )
             })
@@ -1215,7 +1234,7 @@ fn unbounded_value_failure_shrinks_to_the_least_failing_integer() {
     let [filament_exact::Value::Integer(value)] = counterexample.as_slice() else {
         panic!("expected one integer parameter");
     };
-    assert_eq!(value.to_string(), "200");
+    assert_eq!(crate::kernel::integer_text(value), "200");
 }
 
 /// A later decrease can enable another decrease of an earlier root.
@@ -1259,7 +1278,7 @@ fn value_shrinking_revisits_earlier_parameters_until_one_minimal() {
                 let filament_exact::Value::Integer(value) = value else {
                     panic!("integer parameters");
                 };
-                value.to_string()
+                crate::kernel::integer_text(value)
             })
             .collect();
         assert_eq!(values, ["1", "1"], "one-minimal assignment for seed {seed}");
@@ -1272,7 +1291,7 @@ fn value_shrinking_revisits_earlier_parameters_until_one_minimal() {
                     &route::builder(route::STORAGE_BYTES),
                 )
                 .expect("function name"),
-                assignment,
+                crate::RouteCopy::route_copy(&*assignment),
                 &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
                 &mut route::root(&route::bounds()),
             )
@@ -1546,7 +1565,7 @@ fn contract_cases_start_with_ordered_domain_partitions() {
         .map(|partition| {
             (
                 partition.path.clone(),
-                partition.value.to_string(),
+                crate::kernel::integer_text(&partition.value),
                 partition.kind,
             )
         })
@@ -1839,7 +1858,7 @@ fn model_based_entry_refuses_missing_and_invalid_request_members() {
         exploration: ExplorationLimits::default(),
         position_limit: 10_000,
     };
-    let cancel = filament_exact::Cancel::new();
+    let bounds = route::bounds();
     request.max_cases = 0;
     assert_eq!(
         fsl_eval::simulation::model::run_model_based_test(
@@ -1848,7 +1867,7 @@ fn model_based_entry_refuses_missing_and_invalid_request_members() {
             )),
             &request,
             &NativeAdmission,
-            &cancel,
+            &mut route::root(&bounds),
         )
         .map_err(expect_model_request_refusal)
         .expect_err("zero cases refuse")
@@ -1864,7 +1883,7 @@ fn model_based_entry_refuses_missing_and_invalid_request_members() {
             )),
             &request,
             &NativeAdmission,
-            &cancel,
+            &mut route::root(&bounds),
         )
         .map_err(expect_model_request_refusal)
         .expect_err("zero trace length refuses")
@@ -1879,7 +1898,7 @@ fn model_based_entry_refuses_missing_and_invalid_request_members() {
             )),
             &request,
             &NativeAdmission,
-            &cancel,
+            &mut route::root(&bounds),
         )
         .map_err(expect_model_request_refusal)
         .expect_err("state clause needs a trace length")
@@ -1895,7 +1914,7 @@ fn model_based_entry_refuses_missing_and_invalid_request_members() {
             )),
             &request,
             &NativeAdmission,
-            &cancel,
+            &mut route::root(&bounds),
         )
         .map_err(expect_model_request_refusal)
         .expect_err("state clause needs a subject")
@@ -1910,7 +1929,7 @@ fn model_based_entry_refuses_missing_and_invalid_request_members() {
     });
     request.clause = Some(
         filament_exact::NodeKey::construct(
-            PACKAGE,
+            PACKAGE.to_owned(),
             vec![filament_exact::PathSegment::Text("unknown".to_owned())],
             0,
             &route::bounds(),
@@ -1925,7 +1944,7 @@ fn model_based_entry_refuses_missing_and_invalid_request_members() {
             )),
             &request,
             &NativeAdmission,
-            &cancel,
+            &mut route::root(&bounds),
         )
         .map_err(expect_model_request_refusal)
         .expect_err("unknown clause refuses")
@@ -1967,7 +1986,7 @@ fn model_based_entry_refuses_missing_and_invalid_request_members() {
         )),
         &value_request,
         &NativeAdmission,
-        &cancel,
+        &mut route::root(&bounds),
     )
     .expect("a value clause accepts max_trace_length and does not use it");
     let mut without_length = value_request.clone();
@@ -1978,7 +1997,7 @@ fn model_based_entry_refuses_missing_and_invalid_request_members() {
         )),
         &without_length,
         &NativeAdmission,
-        &cancel,
+        &mut route::root(&bounds),
     )
     .expect("the same value clause runs without max_trace_length");
     assert_eq!(with_length.counts, without_length.counts);
@@ -1992,7 +2011,7 @@ fn model_based_entry_refuses_missing_and_invalid_request_members() {
             )),
             &value_request,
             &NativeAdmission,
-            &cancel,
+            &mut route::root(&bounds),
         )
         .map_err(expect_model_request_refusal)
         .expect_err("finite roots do not consume max_value_bits")
@@ -2027,7 +2046,7 @@ fn model_based_entry_refuses_missing_and_invalid_request_members() {
         )),
         &request,
         &NativeAdmission,
-        &cancel,
+        &mut route::root(&bounds),
     )
     .expect("native admission settles the AC-7 model");
     assert_eq!(native_result.evidence, ModelBasedTestEvidence::Tested);
@@ -2037,7 +2056,7 @@ fn model_based_entry_refuses_missing_and_invalid_request_members() {
             .iter()
             .find(|partition| {
                 partition.path == [1, 0, 0]
-                    && partition.value == filament_exact::Integer::from(refusal_value)
+                    && *partition.value == filament_exact::Integer::from(refusal_value)
             })
             .expect("AC-7 parameter refusal partition");
         assert!(matches!(
@@ -2055,7 +2074,7 @@ fn model_based_entry_refuses_missing_and_invalid_request_members() {
         )),
         &request,
         &NativeAdmission,
-        &cancel,
+        &mut route::root(&bounds),
     )
     .expect("the coverage limit leaves the run tested");
     assert_eq!(limited_result.evidence, ModelBasedTestEvidence::Tested);
@@ -2064,7 +2083,7 @@ fn model_based_entry_refuses_missing_and_invalid_request_members() {
         .partitions
         .iter()
         .find(|partition| {
-            partition.path == [1, 0, 0] && partition.value == filament_exact::Integer::from(6_i64)
+            partition.path == [1, 0, 0] && *partition.value == filament_exact::Integer::from(6_i64)
         })
         .expect("by=6 partition");
     assert_eq!(
@@ -2136,7 +2155,7 @@ fn model_based_entry_refuses_missing_and_invalid_request_members() {
         )),
         &empty_request,
         &NativeAdmission,
-        &cancel,
+        &mut route::root(&bounds),
     )
     .map_err(expect_model_request_refusal)
     .expect_err("an empty checked domain refuses before generation");
@@ -3333,8 +3352,8 @@ fn no_initial_states_enumerate_the_supplied_keys_and_finite_fields() {
         &mut route::root(&route::bounds()),
     )
     .unwrap();
-    let states: Vec<_> = system
-        .generated_initial()
+    let states: Vec<_> = generated_states(system.generated_initial())
+        .into_iter()
         .collect::<Result<Vec<_>, _>>()
         .expect("the fixture native initial domain constructs");
     let values: Vec<_> = states
@@ -3370,14 +3389,20 @@ fn no_initial_states_enumerate_the_supplied_keys_and_finite_fields() {
             &mut route::root(&route::bounds()),
         )
         .unwrap();
+        let bounds = route::bounds();
+        let mut ctx = route::root(&bounds);
         let mut roots = fsl_eval::simulation::SubjectSystem::initial_for_check(&limited, budget);
         for _ in 0..budget {
-            assert!(roots.next().unwrap().is_ok());
+            assert!(
+                fsl_eval::simulation::InitialStream::next_with(&mut roots, &mut ctx)
+                    .unwrap()
+                    .is_ok()
+            );
         }
         assert!(
-            matches!(roots.next(), Some(Err(fsl_eval::simulation::InitialStateRefusal::OverBudget(limit))) if limit == budget)
+            matches!(fsl_eval::simulation::InitialStream::next_with(&mut roots, &mut ctx), Some(Err(fsl_eval::simulation::InitialStateRefusal::OverBudget(limit))) if limit == budget)
         );
-        assert!(roots.next().is_none());
+        assert!(fsl_eval::simulation::InitialStream::next_with(&mut roots, &mut ctx).is_none());
         #[cfg(feature = "test-support")]
         assert_eq!(
             limited.generated_initial_count(),
@@ -3396,11 +3421,15 @@ fn no_initial_states_enumerate_the_supplied_keys_and_finite_fields() {
             keys: vec!["c1".into(), "c2".into()],
         }],
     };
+    let bounds = route::bounds();
+    let mut ctx = route::root(&bounds);
     let mut roots =
         fsl_eval::simulation::SubjectSystem::initial_for_check_with_symmetry(&symmetric, 2, &group);
     let mut canonical = std::collections::BTreeSet::new();
     for _ in 0..3 {
-        let state = roots.next().unwrap().unwrap();
+        let state = fsl_eval::simulation::InitialStream::next_with(&mut roots, &mut ctx)
+            .unwrap()
+            .unwrap();
         let (state, _) = symmetric
             .canonical(&state, &group, &mut route::root(&route::bounds()))
             .unwrap()
@@ -3418,12 +3447,12 @@ fn no_initial_states_enumerate_the_supplied_keys_and_finite_fields() {
     }
     assert_eq!(canonical.len(), 2, "symmetry merges the middle two recipes");
     assert!(matches!(
-        roots.next(),
+        fsl_eval::simulation::InitialStream::next_with(&mut roots, &mut ctx),
         Some(Err(fsl_eval::simulation::InitialStateRefusal::OverBudget(
             2
         )))
     ));
-    assert!(roots.next().is_none());
+    assert!(fsl_eval::simulation::InitialStream::next_with(&mut roots, &mut ctx).is_none());
     #[cfg(feature = "test-support")]
     assert_eq!(symmetric.generated_initial_count(), 3);
     let explored = explore(&system);
@@ -3442,7 +3471,7 @@ fn no_initial_states_enumerate_the_supplied_keys_and_finite_fields() {
         .collect();
     keys.sort_by(|left, right| left.0.cmp(&right.0));
     let weights: [filament_exact::Rational; 4] =
-        std::array::from_fn(|_| filament_exact::Rational::from_integer(1_i64.into()));
+        std::array::from_fn(|_| crate::kernel::whole(filament_exact::Integer::from(1_i64)));
     let mut distinguishes_cycle = false;
     for seed in 7..10 {
         for trace in 0..3 {
@@ -3551,11 +3580,15 @@ fn no_initial_states_enumerate_the_supplied_keys_and_finite_fields() {
         &mut route::root(&route::bounds()),
     )
     .unwrap();
-    let prefix: Vec<_> = wide
-        .generated_initial()
-        .take(2)
-        .collect::<Result<Vec<_>, _>>()
-        .expect("the fixture native initial prefix constructs");
+    let prefix: Vec<_> = {
+        let bounds = route::bounds();
+        let ctx = route::root(&bounds);
+        let mut stream = wide.generated_initial();
+        std::iter::from_fn(|| stream.pull(&ctx))
+            .take(2)
+            .collect::<Result<Vec<_>, _>>()
+    }
+    .expect("the fixture native initial prefix constructs");
     assert_eq!(prefix.len(), 2);
     for (index, state) in prefix.iter().enumerate() {
         let objects = &state.state().populations[&counters()];
@@ -3626,7 +3659,7 @@ fn no_initial_states_enumerate_the_supplied_keys_and_finite_fields() {
     let shrunk = fsl_eval::simulation::model::shrink_model_trace(
         &wide,
         &sampled,
-        |_| true,
+        |_, _| true,
         &mut route::root(&route::bounds()),
     )
     .unwrap();
@@ -3649,7 +3682,7 @@ fn no_initial_states_enumerate_the_supplied_keys_and_finite_fields() {
         fsl_eval::simulation::model::shrink_model_trace(
             &wide,
             &tampered,
-            |_| true,
+            |_, _| true,
             &mut route::root(&route::bounds())
         ),
         Err(fsl_eval::simulation::model::ModelShrinkError::Replay(
@@ -3662,7 +3695,7 @@ fn no_initial_states_enumerate_the_supplied_keys_and_finite_fields() {
         fsl_eval::simulation::model::shrink_model_trace(
             &wide,
             &tampered,
-            |_| true,
+            |_, _| true,
             &mut route::root(&route::bounds())
         ),
         Err(fsl_eval::simulation::model::ModelShrinkError::Replay(
@@ -3875,8 +3908,8 @@ fn no_initial_operation_coverage_admits_roots_before_materialization() {
         counterexample.trace.findings.is_empty(),
         "no authored anchor is invented"
     );
-    let roots: Vec<_> = system
-        .generated_initial()
+    let roots: Vec<_> = generated_states(system.generated_initial())
+        .into_iter()
         .collect::<Result<Vec<_>, _>>()
         .expect("the fixture native initial domain constructs");
     assert!(roots.iter().all(|state| state.anchor().is_none()));
@@ -3903,7 +3936,7 @@ fn no_initial_operation_coverage_admits_roots_before_materialization() {
     let shrunk = fsl_eval::simulation::model::shrink_model_trace(
         &system,
         counterexample,
-        |candidate| candidate.trace.initial == counterexample.trace.initial,
+        |candidate, _| candidate.trace.initial == counterexample.trace.initial,
         &mut route::root(&route::bounds()),
     )
     .unwrap();

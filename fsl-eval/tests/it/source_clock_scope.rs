@@ -149,9 +149,17 @@ fn source_route_admits_transported_clock_data_of_a_source_declared_population() 
     let snapshots = snapshot(&place);
     let model = StateModel::new(
         package.model_inputs(),
-        package.checked().scope().types(),
+        crate::kernel::built(
+            package
+                .checked()
+                .scope()
+                .types()
+                .checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()),
+        ),
         &packages,
         ModelNormalizationLimits::default(),
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     )
     .expect("model");
     let (state, _) = model
@@ -211,9 +219,17 @@ fn a_source_scope_identity_naming_another_population_or_scope_is_an_invalid_valu
     let (package, packages) = checked();
     let model = StateModel::new(
         package.model_inputs(),
-        package.checked().scope().types(),
+        crate::kernel::built(
+            package
+                .checked()
+                .scope()
+                .types()
+                .checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()),
+        ),
         &packages,
         ModelNormalizationLimits::default(),
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     )
     .expect("model");
     model

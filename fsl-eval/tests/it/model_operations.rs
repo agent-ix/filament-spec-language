@@ -175,7 +175,11 @@ fn admit_invocation(
         context: checked.context().clone(),
         operation: checked.operation().map(|operation| OperationFacts {
             declaring: operation.declaring().clone(),
-            declaration: operation.declaration().clone(),
+            declaration: crate::kernel::built(
+                operation
+                    .declaration()
+                    .checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()),
+            ),
         }),
         operations: Default::default(),
         named_populations: fsl_semantics::source::state_clause_named_reads(checked),

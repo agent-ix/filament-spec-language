@@ -285,6 +285,7 @@ fn admitted_dispatch_selects_override_or_base_by_runtime_receiver() {
                             &route::bounds(),
                             &route::builder(route::STORAGE_BYTES),
                         )
+                        .expect("the route bounds admit the node key")
                         .as_ref()
                             == Some(&observations.clause)
                             && data

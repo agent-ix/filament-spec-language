@@ -172,6 +172,7 @@ fn rebuilt(
             bare,
             &packages(),
             ModelNormalizationLimits::default(),
+            &mut V2ReadLimits::fixture().native_join_budget(),
         )
     })
 }
@@ -196,7 +197,10 @@ fn assert_equal_to_s3(rebuilt: &CheckedProbabilisticModel, source: &CheckedProba
         assert_eq!(found.operation().name(), expected.operation().name());
         assert_eq!(found.position(), expected.position());
         assert_eq!(found.value_type(), expected.value_type());
-        assert_eq!(found.support(), expected.support());
+        assert_eq!(
+            format!("{:?}", found.support()),
+            format!("{:?}", expected.support())
+        );
     }
     for expected in source.workloads() {
         let found = rebuilt
@@ -237,7 +241,7 @@ fn the_package_route_rebuilds_a_source_random_parameter_and_workload() {
     let probabilities: Vec<_> = random
         .support()
         .iter()
-        .map(|support| support.probability().to_string())
+        .map(|support| crate::kernel::rational_text(support.probability()))
         .collect();
     assert_eq!(probabilities, ["1/4", "3/4"]);
 }
@@ -347,7 +351,7 @@ fn a_probabilistic_node_over_an_unread_parameter_type_is_refused_at_the_row() {
             .first_unread_model_form()
             .map(|(_, node)| node.clone())
             .expect("the package holds a source object row");
-        assert_eq!(fault.node(), &node);
+        assert_eq!(fault.node(), Some(&node));
     });
 }
 
@@ -363,8 +367,13 @@ fn the_model_check_input_retains_source_object_declarations_and_effects() {
          workload W on O { weight O::step = 1; }\n",
     );
     through_the_route("source-object-probabilistic", &package, |bare| {
-        let input = PackageModelInput::of(bare, &packages(), ModelNormalizationLimits::default())
-            .expect("the carried source-object declarations admit");
+        let input = PackageModelInput::of(
+            bare,
+            &packages(),
+            ModelNormalizationLimits::default(),
+            &mut V2ReadLimits::fixture().native_join_budget(),
+        )
+        .expect("the carried source-object declarations admit");
         let owners = input
             .refinement_model()
             .normalized_models()
@@ -487,6 +496,7 @@ fn a_malformed_source_operation_identity_is_refused_at_the_row() {
                 bare,
                 &packages(),
                 ModelNormalizationLimits::default(),
+                &mut V2ReadLimits::fixture().native_join_budget(),
             )
         },
     ) else {
@@ -566,7 +576,13 @@ fn the_package_route_rebuilds_every_collection_kind_of_a_parameter() {
                                 parameter.key.clone(),
                                 parameter.multiplicity,
                                 parameter.presence,
-                                parameter.value_type.to_string(),
+                                parameter
+                                    .value_type
+                                    .identity(
+                                        &route::bounds(),
+                                        &route::builder(route::STORAGE_BYTES),
+                                    )
+                                    .expect("the route bounds admit the type identity"),
                             )
                         })
                         .collect::<Vec<_>>(),
@@ -775,14 +791,14 @@ fn the_rebuilt_source_package_declares_each_direct_field_in_source_order() {
         field("d", ValueTypeRef::Clock, one, Presence::Required, 0),
         field(
             "n",
-            ValueTypeRef::Resolved(Box::new(ValueType::Integer)),
+            ValueTypeRef::Resolved(crate::boxed(ValueType::Integer)),
             one,
             Presence::Required,
             1,
         ),
         field(
             "s",
-            ValueTypeRef::Resolved(Box::new(ValueType::Integer)),
+            ValueTypeRef::Resolved(crate::boxed(ValueType::Integer)),
             Multiplicity {
                 lower: 1,
                 upper: Some(3),
@@ -794,7 +810,7 @@ fn the_rebuilt_source_package_declares_each_direct_field_in_source_order() {
         ),
         field(
             "b",
-            ValueTypeRef::Resolved(Box::new(ValueType::Boolean)),
+            ValueTypeRef::Resolved(crate::boxed(ValueType::Boolean)),
             one,
             Presence::Optional,
             3,

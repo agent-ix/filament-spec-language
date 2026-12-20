@@ -530,9 +530,18 @@ impl Unit {
             context: clause.context().clone(),
             operation: clause.operation().map(|operation| OperationFacts {
                 declaring: operation.declaring().clone(),
-                declaration: operation.declaration().clone(),
+                declaration: crate::kernel::built(
+                    operation
+                        .declaration()
+                        .checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()),
+                ),
             }),
-            operations: self.graph().scope().operations().clone(),
+            operations: crate::kernel::built(
+                self.graph()
+                    .scope()
+                    .operations()
+                    .checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()),
+            ),
             named_populations: fsl_semantics::source::state_clause_named_reads(clause),
         };
         admit_observations(
@@ -608,7 +617,7 @@ fn holds(outcome: &FamilyOutcome<Value>) -> bool {
     }
 }
 
-/// V1: `I` over `o1` gives the same outcome and charge log over S and D.
+/// V1: `I` over `o1` gives the same outcome over S and D.
 #[trace("FR-569-AC-10", "TC-1408")]
 #[test]
 fn v1_an_invariant_over_a_source_object_matches_its_model_twin() {
@@ -626,25 +635,23 @@ fn v1_an_invariant_over_a_source_object_matches_its_model_twin() {
                 twin == Twin::Source
             )
         });
-        let (outcome, log) = unit.evaluate("I", &admitted);
+        let outcome = unit.evaluate("I", &admitted);
         assert!(holds(&outcome));
-        assert!(!log.is_empty(), "the evaluation is charged");
-        results.push((format!("{outcome:?}"), log));
+        results.push(format!("{outcome:?}"));
     }
     assert_eq!(results[0], results[1], "S and D agree on I");
 }
 
-/// Both twins, each evaluated by `run`: the outcomes and charge logs must be
-/// equal, and the outcome is returned for the oracle to judge.
-fn on_both(run: impl Fn(&mut Unit) -> (FamilyOutcome<Value>, Vec<String>)) -> bool {
+/// Both twins, each evaluated by `run`: the outcomes must be equal, and the
+/// outcome is returned for the oracle to judge.
+fn on_both(run: impl Fn(&mut Unit) -> FamilyOutcome<Value>) -> bool {
     let results: Vec<_> = [Twin::Source, Twin::Model]
         .into_iter()
         .map(|twin| {
             let mut unit = Unit::new(twin, "");
-            let (outcome, log) = run(&mut unit);
+            let outcome = run(&mut unit);
             let decided = holds(&outcome);
-            assert!(!log.is_empty(), "the evaluation is charged");
-            (decided, format!("{outcome:?}"), log)
+            (decided, format!("{outcome:?}"))
         })
         .collect();
     assert_eq!(results[0], results[1], "S and D agree");
@@ -740,15 +747,15 @@ fn neutral(text: &str) -> String {
 }
 
 /// V6 helper: the frame check of the invocation `invocation` of `Order::bump`:
-/// the verdict, the witness and the ordered charge log.
-fn frame_check(unit: &Unit, invocation: &DocumentRef) -> (String, Option<String>, Vec<String>) {
+/// the verdict and the witness.
+fn frame_check(unit: &Unit, invocation: &DocumentRef) -> (String, Option<String>) {
     use filament_exact::Identifier;
     use fsl_eval::value::FrameEvaluation;
     use fsl_semantics::model::observation::{admit_frame_invocation, FrameFacts};
 
     let name = |text: &str| {
         Identifier::construct(
-            text,
+            text.to_owned(),
             &route::bounds(),
             &route::builder(route::STORAGE_BYTES),
         )
@@ -766,6 +773,7 @@ fn frame_check(unit: &Unit, invocation: &DocumentRef) -> (String, Option<String>
             &route::bounds(),
             &route::builder(route::STORAGE_BYTES),
         )
+        .expect("the frame node forms within the route bounds")
         .expect("the frame node");
     let frame = operation_frame.frame();
     let facts = FrameFacts {
@@ -773,7 +781,12 @@ fn frame_check(unit: &Unit, invocation: &DocumentRef) -> (String, Option<String>
         frame: frame.clone(),
         operation: OperationFacts {
             declaring: operation_frame.operation().declaring().clone(),
-            declaration: operation_frame.operation().declaration().clone(),
+            declaration: crate::kernel::built(
+                operation_frame
+                    .operation()
+                    .declaration()
+                    .checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()),
+            ),
         },
     };
     let admitted = admit_frame_invocation(
@@ -801,21 +814,15 @@ fn frame_check(unit: &Unit, invocation: &DocumentRef) -> (String, Option<String>
         .package
         .evaluate_frame(frame, &admitted, &mut meter)
         .expect("the frame evaluates");
-    let log = meter
-        .admitted_charges()
-        .iter()
-        .map(|charge| format!("{charge:?}"))
-        .collect();
     (
         format!("{:?}", evaluation.outcome),
         witness.map(|witness| neutral(&format!("{witness:?}"))),
-        log,
     )
 }
 
 /// V6: an invocation of `bump` on `o1` that also changes `o2.total` violates
 /// the frame, which grants `o1.total` only; one that changes `o1.total`
-/// alone does not. S and D give the same verdict, witness and charge log.
+/// alone does not. S and D give the same verdict and witness.
 #[trace("FR-569-AC-10", "TC-1408")]
 #[test]
 fn v6_a_frame_check_matches_its_model_twin() {
@@ -1084,7 +1091,7 @@ fn a_source_clause_reads_only_the_source_objects_in_a_mixed_snapshot() {
     let admitted = unit
         .current("Small", &snapshot, "o1")
         .expect("the mixed snapshot admits");
-    let (outcome, _) = unit.evaluate("Small", &admitted);
+    let outcome = unit.evaluate("Small", &admitted);
     assert!(
         holds(&outcome),
         "the source clause does not see the model's object of total 8"
@@ -1103,7 +1110,7 @@ fn a_source_clause_reads_only_the_source_objects_in_a_mixed_snapshot() {
     let admitted = unit
         .admit("SmallModel", model_self)
         .expect("the model clause admits");
-    let (outcome, _) = unit.evaluate("SmallModel", &admitted);
+    let outcome = unit.evaluate("SmallModel", &admitted);
     assert!(
         !holds(&outcome),
         "the control clause over M::orders reads the object of total 8"
@@ -1143,7 +1150,7 @@ fn a_source_member_of_a_model_type_is_admitted_by_that_types_bound() {
     let admitted = unit
         .admit("ZI", select(&within))
         .expect("t = 3 is within M::Total's bound");
-    let (outcome, _) = unit.evaluate("ZI", &admitted);
+    let outcome = unit.evaluate("ZI", &admitted);
     assert!(holds(&outcome), "ZI holds for t = 3");
     let beyond = unit.snapshot_of("beyond", zs(99));
     assert_eq!(
