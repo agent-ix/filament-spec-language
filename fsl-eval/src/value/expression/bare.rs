@@ -455,11 +455,13 @@ pub(super) fn refusal(package: &BarePackage<'_>, failure: BareSelectionFailure) 
 
 fn clock_declarations(
     package: &BarePackage<'_>,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable, CallFailure>
 {
     use fsl_semantics::model::observation::AdmissionFailure;
     package
-        .clock_declaration_table(ctx.bounds(), ctx.builder())
+        .clock_declaration_table(bounds, storage)
         .map_err(|failure| match failure {
             AdmissionFailure::Fault(fault) => CallFailure::Fault(fault),
             AdmissionFailure::Refused(record) => CallFailure::Admission(Box::new(
@@ -723,11 +725,21 @@ struct BareHost<'w, 'p> {
     package: &'w BarePackage<'p>,
     world: &'w BareWorld,
     levels: BTreeMap<NodeKey, usize>,
+    bounds: &'w filament_exact::Bounds,
+    storage: &'w filament_exact::StorageBudget,
 }
 
 impl SlotHost for BareHost<'_, '_> {
     fn types(&self) -> &filament_semantic_value::declaration::TypeEnvironment {
         self.world.types()
+    }
+
+    fn bounds(&self) -> &filament_exact::Bounds {
+        self.bounds
+    }
+
+    fn storage(&self) -> &filament_exact::StorageBudget {
+        self.storage
     }
 
     fn clock_declarations(
@@ -736,7 +748,7 @@ impl SlotHost for BareHost<'_, '_> {
         fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable,
         CallFailure,
     > {
-        clock_declarations(self.package)
+        clock_declarations(self.package, self.bounds, self.storage)
     }
 
     fn binder_level(&self, key: &NodeKey) -> usize {
@@ -1642,6 +1654,8 @@ fn evaluate_protocol_projection_with_mode<const PRESERVE: bool>(
             .iter()
             .map(|source| (source.binder().to_owned(), source.level()))
             .collect(),
+        bounds: ctx.bounds(),
+        storage: ctx.builder(),
     };
     let AdmittedSupply {
         mut frame,
@@ -1656,7 +1670,8 @@ fn evaluate_protocol_projection_with_mode<const PRESERVE: bool>(
         .map(|observation| observation.environment())
         .unwrap_or(&empty);
     let no_reads = BTreeMap::new();
-    frame.resize(projection.frame_slots().max(frame.len()), None);
+    frame.resize_with(projection.frame_slots().max(frame.len()), || None);
+    let declarations = clock_declarations(package, ctx.bounds(), ctx.builder())?;
     let machine = Machine::with_world(
         World::Bytes(&world),
         objects,
@@ -1665,7 +1680,7 @@ fn evaluate_protocol_projection_with_mode<const PRESERVE: bool>(
         ctx,
         &[],
     )
-    .with_clock_declarations(clock_declarations(package)?)
+    .with_clock_declarations(declarations)
     .with_reference_origins(reference_origins);
     let machine = match session {
         Some(session) => machine.with_session_limits(session),
@@ -1707,7 +1722,9 @@ fn clause_arguments(
     over: &Value,
     captures: &[Value],
 ) -> Result<Vec<Value>, CallFailure> {
-    let mut arguments = vec![None; term.binders().len()];
+    let mut arguments = std::iter::repeat_with(|| None)
+        .take(term.binders().len())
+        .collect::<Vec<_>>();
     for (slot, binder) in term.binders() {
         let source = match binder {
             ClauseBinder::Over | ClauseBinder::Trigger => over,
@@ -1982,6 +1999,7 @@ fn run_state_clause(
             .into_iter()
             .map(|location| (location, Observation::Pre))
             .collect();
+    let declarations = clock_declarations(package, ctx.bounds(), ctx.builder())?;
     let (evaluation, trail) = Machine::with_world(
         World::BytesWithTypes {
             world: &world,
@@ -1993,7 +2011,7 @@ fn run_state_clause(
         ctx,
         &[],
     )
-    .with_clock_declarations(clock_declarations(package)?)
+    .with_clock_declarations(declarations)
     .with_checked_population_bounds(Some(bounds))
     .with_reference_origins(reference_origins)
     .with_trail(trail)
@@ -2165,7 +2183,7 @@ pub(crate) fn post_targets(
             .map(|location| (location, Observation::Pre))
             .collect();
     let mut frame: Vec<Option<Value>> = binding.bindings.into_iter().map(Some).collect();
-    frame.resize(clause.projection().frame_slots().max(frame.len()), None);
+    frame.resize_with(clause.projection().frame_slots().max(frame.len()), || None);
     super::post_targets::targets(
         ReaderNode::root(clause.projection()),
         binds_result,

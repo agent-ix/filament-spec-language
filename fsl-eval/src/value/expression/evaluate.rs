@@ -114,8 +114,12 @@ fn standalone_refusal(
     source_type: &ValueType,
     target_type: &ValueType,
     units: &UnitScope<'_>,
-) -> Option<Stop> {
-    let stop = result.as_ref().err()?;
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<Option<Stop>, Stop> {
+    let Some(stop) = result.as_ref().err() else {
+        return Ok(None);
+    };
     // Standalone narrowing can meet an unproved obligation in
     // Kernel mode. Equality's target admission is the usual refusal.
     use filament_exact::CheckedInvariantCause;
@@ -128,10 +132,10 @@ fn standalone_refusal(
             source_type,
             target_type,
             units,
-            ctx.bounds(),
-            ctx.builder(),
-        );
-    Some(match (stop, target_type) {
+            bounds,
+            storage,
+        )?;
+    Ok(Some(match (stop, target_type) {
         (
             Stop::Semantic(SemanticStop::Refused(Refusal::CheckedInvariant {
                 cause:
@@ -140,7 +144,11 @@ fn standalone_refusal(
             })),
             ValueType::Int(target),
         ) if narrowing => refused(Refusal::IntegerOutOfDomain {
-            target: Box::new(target.clone()),
+            target: StorageBox::admitted(
+                target.checked_copy(bounds, storage)?,
+                bounds,
+                storage,
+            )?,
         }),
         (
             Stop::Semantic(SemanticStop::Refused(Refusal::CheckedInvariant {
@@ -148,7 +156,11 @@ fn standalone_refusal(
             })),
             ValueType::Rational(target),
         ) if narrowing => refused(Refusal::RationalOutOfDomain {
-            target: Box::new(target.clone()),
+            target: StorageBox::admitted(
+                target.checked_copy(bounds, storage)?,
+                bounds,
+                storage,
+            )?,
         }),
         (
             Stop::Semantic(SemanticStop::Refused(Refusal::CheckedInvariant {
@@ -156,10 +168,14 @@ fn standalone_refusal(
             })),
             ValueType::Decimal(target),
         ) if narrowing => refused(Refusal::DecimalOutOfDomain {
-            target: Box::new(target.clone()),
+            target: StorageBox::admitted(
+                target.checked_copy(bounds, storage)?,
+                bounds,
+                storage,
+            )?,
         }),
-        _ => return None,
-    })
+        _ => return Ok(None),
+    }))
 }
 
 #[cfg(kani)]
@@ -755,11 +771,15 @@ fn sum_zero(value_type: &ValueType, ctx: &EvalContext<'_>) -> Result<Value, Halt
 /// Whether `value` is a member of the total type `N` of a `sum<N>`: a carried
 /// quantity is a quantity of its unit inside its carrier (FR-142 "Carried
 /// quantity sum"), which the kernel's `admits` does not decide.
-fn sum_admits(value_type: &ValueType, value: &Value) -> bool {
+fn sum_admits(
+    value_type: &ValueType,
+    value: &Value,
+    ctx: &EvalContext<'_>,
+) -> Result<bool, Stop> {
     match (value_type, value) {
         (ValueType::CarriedQuantity(carried), Value::Quantity(quantity)) => {
-            quantity.unit() == carried.unit()
-                && carried_sum::carrier_admits(carried, quantity.magnitude())
+            Ok(quantity.unit() == carried.unit()
+                && carried_sum::carrier_admits(carried, quantity.magnitude(), ctx)?)
         }
         _ => value_type.admits(value, ctx.bounds(), ctx.builder()),
     }
@@ -1546,27 +1566,17 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                 ValueType::Option(payload),
             ) if matches!(payload.as_ref(), ValueType::Integer | ValueType::Int(_)) => {
                 if !witnessed {
-                    match self.world.types().admits(payload, value, ctx.bounds(), ctx.builder()) {
+                    use filament_semantic_value::declaration::{
+                        EnvironmentError, EnvironmentFailure,
+                    };
+                    let (bounds, storage) = (self.ctx.bounds(), self.ctx.builder());
+                    match self.world.types().admits(payload, value, bounds, storage) {
                         Ok(true) => {}
                         Ok(false) => return Err(invariant("field-option-payload-rejected")),
-                        Err(
-                            filament_semantic_value::declaration::EnvironmentFailure::Allocation(_),
-                        ) => {
-                            return Err(invariant(
-                                "field-option-payload-admission-allocation-denied",
-                            ));
-                        }
-                        Err(
-                            filament_semantic_value::declaration::EnvironmentFailure::Capacity(_),
-                        ) => {
-                            return Err(invariant(
-                                "field-option-payload-admission-capacity-overflow",
-                            ));
-                        }
-                        Err(
-                            filament_semantic_value::declaration::EnvironmentFailure::Limit(_)
-                            | filament_semantic_value::declaration::EnvironmentFailure::Refused(_),
-                        ) => {
+                        Err(EnvironmentError::Stopped(stop)) => return Err(stop.into()),
+                        Err(EnvironmentError::Failure(
+                            EnvironmentFailure::Limit(_) | EnvironmentFailure::Refused(_),
+                        )) => {
                             return Err(invariant(
                                 "field-option-payload-admission-contract-broken",
                             ));
@@ -1574,8 +1584,9 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                     }
                 }
                 let copied = self.native_integer_copy(integer)?;
+                let payload = payload.checked_copy(self.ctx.bounds(), self.ctx.builder())?;
                 Ok(into_stop(OptionValue::construct(
-                    (**payload).clone(),
+                    payload,
                     Some(Value::Integer(copied)),
                     self.ctx.bounds(),
                     self.ctx.builder(),
@@ -1835,8 +1846,8 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
             owner,
             declarations,
             self.world.types(),
-            ctx.bounds(),
-            ctx.builder(),
+            self.ctx.bounds(),
+            self.ctx.builder(),
         ) {
             return Err(undefined(Undefined::NoElement).into());
         }
@@ -2252,7 +2263,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
             Integer::zero()
         };
         let mut frame: Vec<Option<Value>> = arguments.into_iter().map(Some).collect();
-        frame.resize(slots.max(frame.len()), None);
+        frame.resize_with(slots.max(frame.len()), || None);
         let mut provenance = vec![false; frame.len()];
         for absent in &self.absent_parameters {
             if let Some(slot) = provenance.get_mut(absent.slot) {
@@ -3075,7 +3086,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
             return Ok(value);
         }
         let Some(total) = total else {
-            if !sum_admits(value_type, &summand) {
+            if !sum_admits(value_type, &summand, self.ctx)? {
                 return Err(self.sum_seed_stop(body));
             }
             return Ok(summand);
@@ -3513,7 +3524,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                     .ok_or_else(|| invariant("evaluation-callable-unresolved"))?;
                 let next_charge = frame_occurrences(self.ctx, &arguments)?;
                 let mut frame: Vec<Option<Value>> = arguments.into_iter().map(Some).collect();
-                frame.resize(callable.slots.max(frame.len()), None);
+                frame.resize_with(callable.slots.max(frame.len()), || None);
                 let provenance = vec![false; frame.len()];
                 let record = self.frame_record(body_function);
                 self.push_frame_owned(
@@ -4129,7 +4140,8 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                     return Err(invariant("map-value-expected"));
                 };
                 self.ctx.bounds().poll()?;
-                let value = crate::value::map_entry(&map, &key)
+                let (bounds, storage) = (self.ctx.bounds(), self.ctx.builder());
+                let value = crate::value::map_entry(&map, &key, bounds, storage)?
                     .ok_or_else(|| undefined(Undefined::NoElement))?;
                 self.copy_value(value)?
             }
@@ -4363,7 +4375,11 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                 let value = self.pop_integer()?;
                 if !target.contains(&value) {
                     return Err(refused(Refusal::IntegerOutOfDomain {
-                        target: Box::new(target.clone()),
+                        target: StorageBox::admitted(
+                            target.checked_copy(bounds, storage)?,
+                            bounds,
+                            storage,
+                        )?,
                     })
                     .into());
                 }
@@ -4868,7 +4884,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                 // this: any other operand outside its type still faults.
                 let outside_declared_range = |id, value: &Value| {
                     matches!(value, Value::Integer(_))
-                        && !node.at(id).value_type().admits(value, ctx.bounds(), ctx.builder())
+                        && !node.at(id).value_type().admits(value, self.ctx.bounds(), self.ctx.builder())
                         && self.reads_witnessed(node.at(id))
                 };
                 let result = match (&left, &right) {
@@ -5341,7 +5357,10 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                     // only.
                     Value::Map(map) => {
                         self.ctx.bounds().poll()?;
-                        Value::Boolean(crate::value::map_entry(&map, &item).is_some())
+                        let (bounds, storage) = (self.ctx.bounds(), self.ctx.builder());
+                        Value::Boolean(
+                            crate::value::map_entry(&map, &item, bounds, storage)?.is_some(),
+                        )
                     }
                     Value::Boolean(_)
                     | Value::Integer(_)
@@ -5452,7 +5471,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
         let next_charge = frame_occurrences(self.ctx, &arguments)?;
         self.enter_function_case()?;
         let mut frame: Vec<Option<Value>> = arguments.into_iter().map(Some).collect();
-        frame.resize(callable.slots.max(frame.len()), None);
+        frame.resize_with(callable.slots.max(frame.len()), || None);
         let mut frame_provenance = provenance;
         frame_provenance.resize(frame.len(), false);
         let record = self.frame_record(*function);
@@ -5509,7 +5528,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
         let next_charge = frame_occurrences(self.ctx, &arguments)?;
         self.enter_function_case()?;
         let mut frame: Vec<Option<Value>> = arguments.into_iter().map(Some).collect();
-        frame.resize(callable.slots.max(frame.len()), None);
+        frame.resize_with(callable.slots.max(frame.len()), || None);
         let mut frame_provenance = provenance;
         frame_provenance.resize(frame.len(), false);
         let record = FrameRecord {
@@ -5612,7 +5631,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
             return Ok(Value::Quantity(Quantity::new(magnitude, unit_id)));
         }
         if matches!(target_type, ValueType::Integer)
-            && source_type.admits(&value, ctx.bounds(), ctx.builder())
+            && source_type.admits(&value, self.ctx.bounds(), self.ctx.builder())
             && matches!(&value, Value::Rational(value) if !value.is_integer())
         {
             // Integer has no finite domain to put in an IntegerOutOfDomain
@@ -5629,8 +5648,9 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
             self.ctx.bounds(),
             self.ctx.builder(),
         );
+        let (bounds, storage) = (self.ctx.bounds(), self.ctx.builder());
         if let Some(replacement) =
-            standalone_refusal(&converted, source_type, target_type, &self.units)
+            standalone_refusal(&converted, source_type, target_type, &self.units, bounds, storage)?
         {
             return Err(replacement.into());
         }
@@ -5795,7 +5815,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                             .into_iter()
                             .map(Some)
                             .collect();
-                        frame.resize(callable.slots.max(frame.len()), None);
+                        frame.resize_with(callable.slots.max(frame.len()), || None);
                         let provenance = vec![false; frame.len()];
                         let record = self.frame_record(precondition_function);
                         self.push_frame_owned(
@@ -5829,7 +5849,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                         let next_charge = frame_occurrences(self.ctx, &full_arguments)?;
                         let mut frame: Vec<Option<Value>> =
                             full_arguments.into_iter().map(Some).collect();
-                        frame.resize(callable.slots.max(frame.len()), None);
+                        frame.resize_with(callable.slots.max(frame.len()), || None);
                         let provenance = vec![false; frame.len()];
                         let record = self.frame_record(body);
                         self.push_frame_owned(
@@ -6360,7 +6380,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
         };
         let types = self.world.types();
         let manifest = extents
-            .manifest(types, ctx.bounds(), ctx.builder())
+            .manifest(types, self.ctx.bounds(), self.ctx.builder())
             .map_err(|_| invariant("navigate-manifest-unavailable"))?;
         let multi_valued = matches!(node.value_type(), ValueType::Collection(_));
         let mut elements = Vec::with_capacity(selected.len());
@@ -6516,7 +6536,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
         let extents = objects.extents();
         let types = self.world.types();
         let manifest = extents
-            .map(|extents| extents.manifest(types, ctx.bounds(), ctx.builder()))
+            .map(|extents| extents.manifest(types, self.ctx.bounds(), self.ctx.builder()))
             .transpose()
             .map_err(|_| invariant("reaches-manifest-unavailable"))?;
         // A neighbour or the start decided as `navigate` decides a target.
@@ -7618,7 +7638,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
             && !collections::is_exact_sum(spec.value_type())
         {
             let zero = sum_zero(spec.value_type(), self.ctx)?;
-            if !sum_admits(spec.value_type(), &zero) {
+            if !sum_admits(spec.value_type(), &zero, self.ctx)? {
                 return Err(undefined(Undefined::SumOutOfDomain).into());
             }
             state.accumulator = Some(zero);

@@ -2449,13 +2449,9 @@ fn admit_argument_values(
                 }
                 Value::Collection(collection) => pending.extend(collection.elements()),
                 Value::Map(map) => {
-                    let Some(entries) = crate::value::ordered_map_entries(map) else {
-                        return Err(CallFailure::Fault(InternalFault::new(
-                            "FR-650",
-                            "admitted-map-key-has-canonical-order",
-                        )));
-                    };
-                    pending.extend(entries.into_iter().rev().map(|(_, value)| value));
+                    // A dangling reference refuses the parameter whichever entry
+                    // holds it, so the entries are walked in their held order.
+                    pending.extend(map.entries().iter().map(|(_, value)| value));
                 }
                 Value::Union(union) => pending.extend(union.payload()),
                 Value::Boolean(_)
@@ -4275,6 +4271,8 @@ impl CheckedPackageEvaluation for CheckedPackage {
             &slot_supply::CheckedHost {
                 package: self,
                 selected,
+                bounds: ctx.bounds(),
+                storage: ctx.builder(),
             },
             &sources,
             selected.frame_len(),

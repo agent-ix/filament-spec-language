@@ -151,7 +151,9 @@ fn integer_refusal_mapping() {
         // Keep the three input variants concrete through the decision.
         let replacement = |input| {
             let input = ManuallyDrop::new(input);
-            ManuallyDrop::new(standalone_refusal(&input, source, target, &units))
+            ManuallyDrop::new(
+                standalone_refusal(&input, source, target, &units, bounds, &storage).unwrap(),
+            )
         };
         if !source_ok {
             let input = Err(refused(Refusal::CheckedInvariant {
