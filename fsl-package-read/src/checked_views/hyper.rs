@@ -382,6 +382,8 @@ impl BarePackage<'_> {
 
     /// Read the selected claim against its admitted model, including inherited
     /// argument operations. The separate fairness check requires exact ownership.
+    /// `model` is the admitted state model with its type environment and
+    /// operation table.
     ///
     /// # Errors
     /// Returns the reader's first refusal or `shape` on a failed typed join.
@@ -391,9 +393,11 @@ impl BarePackage<'_> {
         claim: &OccurrenceKey,
         bounds: &filament_exact::Bounds,
         storage: &filament_exact::StorageBudget,
-        model: &fsl_semantics::model::state::StateModel,
-        types: &filament_semantic_value::declaration::TypeEnvironment,
-        operations: &filament_checked::model::operation::OperationTable,
+        model: (
+            &fsl_semantics::model::state::StateModel,
+            &filament_semantic_value::declaration::TypeEnvironment,
+            &filament_checked::model::operation::OperationTable,
+        ),
         shape: fn() -> E,
         check: impl FnMut(
             filament_exact::EffectiveId,
@@ -401,6 +405,7 @@ impl BarePackage<'_> {
             &mut dyn FnMut(usize, usize) -> Result<(), BareClauseRefusal>,
         ) -> Result<(), E>,
     ) -> Result<PackageHyperForm, E> {
+        let (model, types, operations) = model;
         self.read_hyper(
             claim,
             bounds,

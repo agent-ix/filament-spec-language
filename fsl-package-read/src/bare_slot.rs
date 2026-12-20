@@ -892,7 +892,6 @@ impl<'p> BarePackage<'p> {
             Some(&identities),
             Some(&declarations),
             true,
-            None,
             bounds,
             storage,
         )?
@@ -965,8 +964,6 @@ impl<'p> BarePackage<'p> {
             &graph,
             self.exact_type_projections(),
             source_object_ids,
-            None,
-            None,
             None,
         )
         .with_exact(bounds, storage);
@@ -1104,8 +1101,6 @@ impl<'p> BarePackage<'p> {
             &admission,
             (node, operation),
             checker,
-            bounds,
-            storage,
         ) {
             Ok(slot) => Ok(slot),
             Err(preparation::SlotFailure::Selection(original)) => Err(original),
@@ -1199,8 +1194,6 @@ impl<'p> BarePackage<'p> {
             admission,
             (node, operation),
             false,
-            bounds,
-            storage,
         )
     }
 
@@ -1274,9 +1267,8 @@ impl<'p> BarePackage<'p> {
         admission: &preparation::SlotAdmission<'_>,
         slot: (&Node, ControlOperation),
         checker: bool,
-        bounds: &filament_exact::Bounds,
-        storage: &filament_exact::StorageBudget,
     ) -> Result<BareSlot, preparation::SlotFailure> {
+        let (bounds, storage) = admission.exact();
         let (node, op) = slot;
         let package = self.package();
         let (_, identities) = self
@@ -1300,15 +1292,12 @@ impl<'p> BarePackage<'p> {
             self.exact_type_projections(),
             None,
             None,
-            admission.provision(),
-            None,
         )
+        .with_preparation(admission.provision())
         .with_exact(bounds, storage)
         .with_projection_rows(walker.index.projection_rows());
         let resolve = |descriptor: &ProtocolSlotDescriptor| {
-            self.resolve_protocol_slot_using(
-                descriptor, node, op, &reader, admission, checker, bounds, storage,
-            )
+            self.resolve_protocol_slot_using(descriptor, node, op, &reader, admission, checker)
         };
         let slot = resolve(descriptor)?;
         let root =
@@ -1464,9 +1453,8 @@ impl<'p> BarePackage<'p> {
         reader: &TypeReader<'node>,
         admission: &preparation::SlotAdmission<'_>,
         checker: bool,
-        bounds: &filament_exact::Bounds,
-        storage: &filament_exact::StorageBudget,
     ) -> Result<Resolved<'node>, preparation::SlotFailure> {
+        let (bounds, storage) = admission.exact();
         let package = reader.admitted;
         let graph = reader.graph;
         let nodes = reader
@@ -1924,7 +1912,7 @@ impl<'p> BarePackage<'p> {
         storage: &filament_exact::StorageBudget,
     ) -> Result<Option<ReaderProtocolProjection>, BareSelectionFailure> {
         self.project_selected_function_with_source_objects(
-            function, None, None, false, None, bounds, storage,
+            function, None, None, false, bounds, storage,
         )
     }
 
@@ -1938,7 +1926,6 @@ impl<'p> BarePackage<'p> {
             &[filament_semantic_value::declaration::ObjectTypeDeclaration],
         >,
         include_source_objects_in_world: bool,
-        prepared_world: Option<&crate::BareWorld>,
         bounds: &filament_exact::Bounds,
         storage: &filament_exact::StorageBudget,
     ) -> Result<Option<ReaderProtocolProjection>, BareSelectionFailure> {
@@ -1957,14 +1944,10 @@ impl<'p> BarePackage<'p> {
         ))?
         .with_source_objects(source_object_ids, source_object_declarations);
         let world = || {
-            if let Some(world) = prepared_world {
-                return Ok(std::borrow::Cow::Borrowed(world));
-            }
             if include_source_objects_in_world {
                 self.world_with_source_objects(bounds, storage)
-                    .map(std::borrow::Cow::Owned)
             } else {
-                self.world(bounds, storage).map(std::borrow::Cow::Owned)
+                self.world(bounds, storage)
             }
         };
         let unrepresentable = |value_type: &ValueType, types: &TypeEnvironment| {

@@ -293,9 +293,7 @@ impl crate::BarePackage<'_> {
         bounds: &filament_exact::Bounds,
         storage: &filament_exact::StorageBudget,
     ) -> Result<crate::ReaderProtocolProjection, RefinementRowRefusal> {
-        self.project_refinement_row_with_parameter(
-            term, None, region, world, false, bounds, storage,
-        )
+        self.project_refinement_row_with_parameter(term, None, region, world, bounds, storage)
     }
 
     /// Project one argument expression of an admitted refinement step,
@@ -314,12 +312,13 @@ impl crate::BarePackage<'_> {
             Some(receiver),
             region,
             world,
-            true,
             bounds,
             storage,
         )
     }
 
+    /// A step argument (one with a `receiver`) may bind its checked
+    /// source-operation parameter; a mapping row may not.
     #[ix_trace_rs::string_edge]
     fn project_refinement_row_with_parameter(
         &self,
@@ -327,11 +326,11 @@ impl crate::BarePackage<'_> {
         receiver: Option<&CheckedTerm>,
         region: &CheckedSourceRegion,
         world: &crate::BareWorld,
-        allow_operation_parameter: bool,
         bounds: &filament_exact::Bounds,
         storage: &filament_exact::StorageBudget,
     ) -> Result<crate::ReaderProtocolProjection, RefinementRowRefusal> {
         use RefinementViewCode as Code;
+        let allow_operation_parameter = receiver.is_some();
         let unsupported = |code, fact| RefinementViewRefusal::new(code, fact);
         let CheckedTerm::Reference { target } = term else {
             return Err(unsupported(Code::Expression, "inline mapping expression").into());

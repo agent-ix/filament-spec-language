@@ -232,8 +232,6 @@ impl BarePackage<'_> {
             name,
             graph,
             &admission,
-            crate::reader_protocol_projection::ReaderProvision::bounds(&caller),
-            crate::reader_protocol_projection::ReaderProvision::storage_budget(&caller),
             || {
                 BareWalker::new_with_retained_graph(
                     self.package(),

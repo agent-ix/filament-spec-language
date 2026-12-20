@@ -1949,6 +1949,15 @@ impl BareStateClause {
     }
 }
 
+/// One state-clause node selected for projection: the node, its structural
+/// key and the clause's declared name.
+#[derive(Clone, Copy)]
+pub(crate) struct StateClauseSite<'a> {
+    pub(crate) node: &'a CheckedSemanticNodeV2,
+    pub(crate) key: &'a NodeKey,
+    pub(crate) name: &'a str,
+}
+
 impl<'p> BarePackage<'p> {
     /// Project a state clause using this package's original world and the
     /// caller's diagnostic admission for every native preparation step.
@@ -1977,8 +1986,6 @@ impl<'p> BarePackage<'p> {
                 name,
                 &graph,
                 &admission,
-                bounds,
-                storage,
                 || {
                     BareWalker::new(
                         self.package(),
@@ -2010,8 +2017,6 @@ impl<'p> BarePackage<'p> {
         name: &str,
         graph: &crate::wire_id::WireGraph,
         admission: &SlotAdmission<'_>,
-        bounds: &Bounds,
-        storage: &StorageBudget,
         make_walker: impl FnOnce() -> Result<BareWalker<'view>, BareProtocolPreparationError>,
         validate: impl FnMut(
             &mut ReaderProtocolProjection,
@@ -2019,6 +2024,7 @@ impl<'p> BarePackage<'p> {
             &CheckedNodeId,
         ) -> Result<(), SlotFailure>,
     ) -> Result<BareStateClause, SlotFailure> {
+        let (bounds, storage) = admission.exact();
         let package = self.package();
         let mut found = None;
         for node in &package.resolved_graph().nodes {
@@ -2045,13 +2051,13 @@ impl<'p> BarePackage<'p> {
             }
         };
         self.project_state_clause_node_using(
-            node,
-            clause,
-            name,
+            StateClauseSite {
+                node,
+                key: clause,
+                name,
+            },
             graph,
             admission,
-            bounds,
-            storage,
             None,
             || {
                 let walker = admission
@@ -2074,13 +2080,9 @@ impl<'p> BarePackage<'p> {
 
     fn project_state_clause_node_using<P>(
         &self,
-        node: &CheckedSemanticNodeV2,
-        clause: &NodeKey,
-        name: &str,
+        site: StateClauseSite<'_>,
         graph: &crate::wire_id::WireGraph,
         admission: &SlotAdmission<'_>,
-        bounds: &Bounds,
-        storage: &StorageBudget,
         selected_claim: Option<(&filament_contract_model::CheckedOccurrence, usize)>,
         prepare_project: impl FnOnce() -> Result<P, SlotFailure>,
         mut validate: impl FnMut(
@@ -2098,6 +2100,12 @@ impl<'p> BarePackage<'p> {
     {
         use filament_checked::model::observation::Observation;
         use filament_contract_model::StateClauseKind;
+        let StateClauseSite {
+            node,
+            key: clause,
+            name,
+        } = site;
+        let (bounds, storage) = admission.exact();
         let package = self.package();
         let malformed = || -> SlotFailure {
             match admission.key_copy(clause) {
@@ -2311,8 +2319,6 @@ impl<'p> BarePackage<'p> {
             name,
             &graph,
             &admission,
-            bounds,
-            storage,
             || {
                 BareWalker::new(
                     package,

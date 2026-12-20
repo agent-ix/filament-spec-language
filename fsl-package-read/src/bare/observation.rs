@@ -26,6 +26,28 @@ use ix_trace_rs::implements;
 use super::BarePackage;
 use crate::AdmittedProtocolObservation;
 
+/// The caller's domain package documents and the limits their models are
+/// normalized under.
+#[derive(Clone, Copy, Debug)]
+pub struct ModelDocuments<'a> {
+    /// The domain package documents.
+    pub packages: &'a ModelPackageInput,
+    /// The model normalization limits.
+    pub limits: ModelNormalizationLimits,
+}
+
+/// The caller's snapshot provision: the snapshot documents, the one selected
+/// and the limits its observation is read under.
+#[derive(Clone, Copy, Debug)]
+pub struct SnapshotProvision<'a> {
+    /// The snapshot documents by reference.
+    pub snapshots: &'a BTreeMap<DocumentRef, Vec<u8>>,
+    /// The selected snapshot.
+    pub selected: &'a DocumentRef,
+    /// The observation limits.
+    pub limits: ObservationLimits,
+}
+
 /// One native model prepared by this exact bare-package owner from its
 /// authenticated original world. Its model and clock authority are retained
 /// intact for all observations within the model's current native run.
@@ -375,8 +397,7 @@ impl BarePackage<'_> {
     pub fn admit_protocol_state(
         &self,
         model: &DomainPackageRef,
-        packages: &ModelPackageInput,
-        model_limits: ModelNormalizationLimits,
+        documents: ModelDocuments<'_>,
         state: &fsl_semantics::model::state::ModelState,
         identity: DocumentRef,
         bounds: &Bounds,
@@ -437,8 +458,8 @@ impl BarePackage<'_> {
                     )
                     .with_clock_declaration_table(&table),
                     types,
-                    packages,
-                    model_limits,
+                    documents.packages,
+                    documents.limits,
                     bounds,
                     storage,
                 )
@@ -466,11 +487,8 @@ impl BarePackage<'_> {
     /// V2 package and its supplied package rows.
     pub fn admit_call_snapshot(
         &self,
-        packages: &ModelPackageInput,
-        model_limits: ModelNormalizationLimits,
-        snapshots: &BTreeMap<DocumentRef, Vec<u8>>,
-        selected: &DocumentRef,
-        limits: ObservationLimits,
+        documents: ModelDocuments<'_>,
+        provision: SnapshotProvision<'_>,
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<
@@ -481,7 +499,7 @@ impl BarePackage<'_> {
         AdmissionFailure,
     > {
         let (world, model_selections) =
-            self.call_snapshot_world(packages, model_limits, bounds, storage)?;
+            self.call_snapshot_world(documents.packages, documents.limits, bounds, storage)?;
         let model_selections = model_selections
             .map(|selection| vec![selection])
             .unwrap_or_else(|| self.model_selections());
@@ -493,11 +511,11 @@ impl BarePackage<'_> {
             )
             .with_clock_declaration_table(&table),
             world.types(),
-            packages,
-            model_limits,
-            snapshots,
-            selected,
-            limits,
+            documents.packages,
+            documents.limits,
+            provision.snapshots,
+            provision.selected,
+            provision.limits,
             bounds,
             storage,
         )
@@ -508,11 +526,8 @@ impl BarePackage<'_> {
     /// The returned views are moved from admission without normalization.
     pub fn admit_call_snapshot_with_views(
         &self,
-        packages: &ModelPackageInput,
-        model_limits: ModelNormalizationLimits,
-        snapshots: &BTreeMap<DocumentRef, Vec<u8>>,
-        selected: &DocumentRef,
-        limits: ObservationLimits,
+        documents: ModelDocuments<'_>,
+        provision: SnapshotProvision<'_>,
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<
@@ -524,7 +539,7 @@ impl BarePackage<'_> {
         AdmissionFailure,
     > {
         let (world, model_selections) =
-            self.call_snapshot_world(packages, model_limits, bounds, storage)?;
+            self.call_snapshot_world(documents.packages, documents.limits, bounds, storage)?;
         let model_selections = model_selections
             .map(|selection| vec![selection])
             .unwrap_or_else(|| self.model_selections());
@@ -536,11 +551,11 @@ impl BarePackage<'_> {
             )
             .with_clock_declaration_table(&table),
             world.types(),
-            packages,
-            model_limits,
-            snapshots,
-            selected,
-            limits,
+            documents.packages,
+            documents.limits,
+            provision.snapshots,
+            provision.selected,
+            provision.limits,
             bounds,
             storage,
         )
@@ -551,11 +566,8 @@ impl BarePackage<'_> {
     /// keeps the exact identities and original meter used by this admission.
     pub fn admit_call_snapshot_with_provenance(
         &self,
-        packages: &ModelPackageInput,
-        model_limits: ModelNormalizationLimits,
-        snapshots: &BTreeMap<DocumentRef, Vec<u8>>,
-        selected: &DocumentRef,
-        limits: ObservationLimits,
+        documents: ModelDocuments<'_>,
+        provision: SnapshotProvision<'_>,
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<
@@ -567,18 +579,18 @@ impl BarePackage<'_> {
         AdmissionFailure,
     > {
         let (world, model_selections) =
-            self.call_snapshot_world(packages, model_limits, bounds, storage)?;
+            self.call_snapshot_world(documents.packages, documents.limits, bounds, storage)?;
         let model_selections = model_selections
             .map(|selection| vec![selection])
             .unwrap_or_else(|| self.model_selections());
         fsl_semantics::model::observation::admit_current_snapshot_with_provenance(
             model_selections.as_slice(),
             world.types(),
-            packages,
-            model_limits,
-            snapshots,
-            selected,
-            limits,
+            documents.packages,
+            documents.limits,
+            provision.snapshots,
+            provision.selected,
+            provision.limits,
             bounds,
             storage,
         )
@@ -712,11 +724,8 @@ impl BarePackage<'_> {
     pub fn admit_protocol_observation(
         &self,
         model: &DomainPackageRef,
-        packages: &ModelPackageInput,
-        model_limits: ModelNormalizationLimits,
-        snapshots: &BTreeMap<DocumentRef, Vec<u8>>,
-        selected: &DocumentRef,
-        limits: ObservationLimits,
+        documents: ModelDocuments<'_>,
+        provision: SnapshotProvision<'_>,
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<ObservationAdmission<AdmittedProtocolObservation<'static>>, Stop> {
@@ -748,7 +757,7 @@ impl BarePackage<'_> {
             };
         }
         let world = if self.call_model.is_some() {
-            match self.call_snapshot_world(packages, model_limits, bounds, storage) {
+            match self.call_snapshot_world(documents.packages, documents.limits, bounds, storage) {
                 Ok((world, Some(selected))) if &selected == model => world,
                 Ok(_) => {
                     return Ok(ObservationAdmission::Refused(refused(
@@ -778,11 +787,11 @@ impl BarePackage<'_> {
             )
             .with_clock_declaration_table(&table),
             world.types(),
-            packages,
-            model_limits,
-            snapshots,
-            selected,
-            limits,
+            documents.packages,
+            documents.limits,
+            provision.snapshots,
+            provision.selected,
+            provision.limits,
             bounds,
             storage,
         ) {
@@ -792,9 +801,9 @@ impl BarePackage<'_> {
                     AdmittedProtocolObservation::admitted_by_bare(
                         self.owner(),
                         model.clone(),
-                        selected.clone(),
+                        provision.selected.clone(),
                         Observation {
-                            identity: selected.clone(),
+                            identity: provision.selected.clone(),
                             populations,
                             environment,
                             out_of_range: Vec::new(),

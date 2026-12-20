@@ -3124,7 +3124,7 @@ mod model_tuple;
 mod model_union;
 mod observation;
 mod refinement;
-pub use observation::PreparedProtocolModel;
+pub use observation::{ModelDocuments, PreparedProtocolModel, SnapshotProvision};
 mod state_model;
 pub use state_model::{
     state_model_with_population_domains, state_model_with_population_domains_and_type_owner,

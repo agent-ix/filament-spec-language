@@ -41,6 +41,14 @@ mod paths;
 pub(crate) mod probability;
 mod tables;
 
+/// The state model and operation table a timed model's clocks and operations
+/// are read against.
+#[derive(Clone, Copy)]
+struct ModelTables<'a> {
+    state: &'a StateModel,
+    operations: &'a OperationTable,
+}
+
 /// Whether a checked parameter's declared name is the receiver, `self`.
 #[ix_trace_rs::string_edge]
 fn is_self_name(name: &str) -> bool {
@@ -174,7 +182,6 @@ impl BarePackage<'_> {
             binders,
             types,
             None,
-            None,
             bounds,
             storage,
         )
@@ -247,7 +254,6 @@ impl BarePackage<'_> {
         binders: Vec<filament_exact::NodeKey>,
         parameter_types: Vec<ValueType>,
         state_clause_owner: Option<(String, usize)>,
-        type_declaration_owner: Option<String>,
         bounds: &filament_exact::Bounds,
         storage: &filament_exact::StorageBudget,
     ) -> Result<PredicateEntry, BareSelectionFailure> {
@@ -259,7 +265,7 @@ impl BarePackage<'_> {
             binders.len(),
             binders.clone(),
             state_clause_owner.clone(),
-            type_declaration_owner.clone(),
+            None,
         );
         let projected = self.project_timed_predicate(&provisional, bounds, storage)?;
         let mut parameters = Vec::with_capacity(binders.len());
@@ -291,7 +297,7 @@ impl BarePackage<'_> {
             runtime_slots,
             runtime_binders,
             state_clause_owner,
-            type_declaration_owner,
+            None,
         );
         Ok(package_predicate(parameters, package, reads_self))
     }
@@ -543,12 +549,14 @@ impl BarePackage<'_> {
             if !selections.insert(model.model().to_owned()) {
                 return Err(bad());
             }
+            let tables = ModelTables {
+                state,
+                operations: operation_table,
+            };
             let source = self.timed_source(
                 root,
-                &model,
-                &model_node,
-                state,
-                operation_table,
+                (&model, &model_node),
+                tables,
                 shared_region,
                 bounds,
                 storage,
@@ -567,8 +575,7 @@ impl BarePackage<'_> {
                 self.timed_parameter_ranges(
                     root,
                     &model,
-                    state,
-                    operation_table,
+                    tables,
                     &state_clauses,
                     bounds,
                     storage,

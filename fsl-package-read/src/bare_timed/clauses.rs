@@ -125,8 +125,10 @@ impl TimedClauses<'_, '_> {
             let position = package.timed_clock_parameter(
                 operation,
                 parameter,
-                state,
-                operation_table,
+                ModelTables {
+                    state,
+                    operations: operation_table,
+                },
                 model.model(),
                 self.value_bounds,
                 self.storage,
@@ -309,7 +311,6 @@ impl TimedClauses<'_, '_> {
                 predicate_binders,
                 parameter_types,
                 Some(predicate_owner),
-                None,
                 self.value_bounds,
                 self.storage,
             )
@@ -442,8 +443,10 @@ impl TimedClauses<'_, '_> {
                 let position = package.timed_clock_parameter(
                     &reset.operation,
                     parameter,
-                    state,
-                    operation_table,
+                    ModelTables {
+                        state,
+                        operations: operation_table,
+                    },
                     model.model(),
                     self.value_bounds,
                     self.storage,

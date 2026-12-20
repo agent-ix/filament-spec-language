@@ -186,9 +186,8 @@ impl BarePackage<'_> {
                 graph,
                 world,
                 model,
-                &root,
+                (&root, owner.clone()),
                 &mut frame,
-                owner.clone(),
                 preparation,
             )?;
             native_row::node(preparation, LOCUS, &node.node_id)?;
@@ -295,11 +294,11 @@ impl BarePackage<'_> {
         graph: &WireGraph,
         world: &crate::BareWorld,
         model: &StateModel,
-        root: &NodeKey,
+        expression: (&NodeKey, ExpressionOwner),
         frame: &mut ImportedBinders,
-        owner: ExpressionOwner,
         preparation: &mut InputPreparation<'_>,
     ) -> Result<ReaderProtocolProjection, ImportedClauseFailure> {
+        let (root, owner) = expression;
         let (_, identities) = self.witness()?;
         let context = std::cell::RefCell::new(preparation);
         let lookup = LookupPreparation::new(&context);

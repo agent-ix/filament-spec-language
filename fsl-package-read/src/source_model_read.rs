@@ -601,8 +601,6 @@ impl BarePackage<'_> {
             self.exact_type_projections(),
             Some(&object_ids),
             None,
-            None,
-            None,
         )
         .with_exact(bounds, storage);
         let route = Route::Plain(bounds, storage);
@@ -822,8 +820,6 @@ impl BarePackage<'_> {
             graph,
             self.exact_type_projections(),
             Some(&object_ids),
-            None,
-            None,
             native.map(|native| native as &dyn NativeTypeProvision),
         );
         let types = match route {

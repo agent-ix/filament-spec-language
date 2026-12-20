@@ -84,10 +84,9 @@ impl BarePackage<'_> {
             prepared.graph,
             self.exact_type_projections(),
             Some(source_objects),
-            Some((prepared.model, prepared.native)),
-            None,
             Some(prepared.native),
         )
+        .with_process_model(Some((prepared.model, prepared.native)))
     }
 
     #[implements("FR-1039-AC-19", "FR-940-AC-77")]

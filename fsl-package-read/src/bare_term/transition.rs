@@ -64,13 +64,13 @@ impl BarePackage<'_> {
                     .key(graph, &node.node_id)
                     .map_err(|_| caller.stopped())?;
                 let result = self.project_state_clause_node_using(
-                    node,
-                    &key,
-                    &row.name,
+                    super::StateClauseSite {
+                        node,
+                        key: &key,
+                        name: &row.name,
+                    },
                     graph,
                     &admission,
-                    crate::reader_protocol_projection::ReaderProvision::bounds(caller),
-                    crate::reader_protocol_projection::ReaderProvision::storage_budget(caller),
                     Some((&row.occurrence, index)),
                     || {
                         Ok(|root: &NodeKey, keys: &[NodeKey], owner| {

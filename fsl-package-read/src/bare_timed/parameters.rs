@@ -4,16 +4,15 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::model::observation::Observation;
-use filament_checked::model::operation::{ClauseOperation, OperationTable};
+use filament_checked::model::operation::ClauseOperation;
 use filament_contract_model::{
     CheckedLiteralValue, CheckedNodeId, CheckedNodeKind, ExpressionForm,
 };
 use fsl_semantics::check::package_clause_operation;
-use fsl_semantics::model::state::StateModel;
 use fsl_semantics::source::TimedModelDraft;
 use ix_trace_rs::implements;
 
-use super::BareTimedModelFailure;
+use super::{BareTimedModelFailure, ModelTables};
 use crate::bare_term::BareStateClauseDeclaration;
 use crate::{BarePackage, BareSelectionFailure, CheckedResetTarget, TimedModelNodes};
 
@@ -60,12 +59,12 @@ impl BarePackage<'_> {
         &self,
         anchor: &CheckedNodeId,
         name: &str,
-        state: &StateModel,
-        operations: &OperationTable,
+        tables: ModelTables<'_>,
         model: &str,
         bounds: &filament_exact::Bounds,
         storage: &filament_exact::StorageBudget,
     ) -> Result<usize, BareTimedModelFailure> {
+        let ModelTables { state, operations } = tables;
         let bad = || BareTimedModelFailure::Unread(anchor.clone());
         let frame = self
             .protocol_operation(anchor, bounds, storage)
@@ -92,12 +91,12 @@ impl BarePackage<'_> {
         &self,
         root: &TimedModelNodes,
         model: &TimedModelDraft,
-        state: &StateModel,
-        operations: &OperationTable,
+        tables: ModelTables<'_>,
         clauses: &[BareStateClauseDeclaration],
         bounds: &filament_exact::Bounds,
         storage: &filament_exact::StorageBudget,
     ) -> Result<Vec<(ClauseOperation, BTreeSet<usize>)>, BareTimedModelFailure> {
+        let ModelTables { state, operations } = tables;
         let bad = || BareTimedModelFailure::Unread(root.metadata.node_id.clone());
         let mut reset_positions: BTreeMap<(filament_exact::EffectiveId, String), BTreeSet<usize>> =
             BTreeMap::new();
@@ -111,8 +110,7 @@ impl BarePackage<'_> {
             let position = self.timed_clock_parameter(
                 &reset.operation,
                 parameter,
-                state,
-                operations,
+                tables,
                 model.model(),
                 bounds,
                 storage,

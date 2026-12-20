@@ -1790,8 +1790,7 @@ impl<'wire> WireIndex<'wire> {
             admitted,
             projections,
             std::borrow::Cow::Owned(graph),
-            bounds,
-            storage,
+            (bounds, storage),
             None,
         )
     }
@@ -1803,11 +1802,11 @@ impl<'wire> WireIndex<'wire> {
         admitted: &'wire CheckedPackageV2,
         projections: Held<'wire, ExactProjections>,
         graph: std::borrow::Cow<'wire, WireGraph>,
-        bounds: &'wire filament_exact::Bounds,
-        storage: &'wire filament_exact::StorageBudget,
+        exact: (&'wire filament_exact::Bounds, &'wire filament_exact::StorageBudget),
         native: Option<&'wire dyn native_index::NativeLookup>,
     ) -> Result<Self, crate::input_preparation::InputPreparationFailure> {
         use crate::wire_id::{admit_node_key_comparisons_with, WireGraphPreparationError};
+        let (bounds, storage) = exact;
         let mut nodes = BTreeMap::new();
         let mut ids = std::collections::HashMap::new();
         let native_ids = match native {
@@ -2020,10 +2019,9 @@ impl<'wire> WireIndex<'wire> {
             &self.graph,
             &self.projections,
             self.source_object_ids,
-            self.process_model.zip(native),
-            None,
             native,
         )
+        .with_process_model(self.process_model.zip(native))
         .with_native_lookup(self.native)
         .with_projection_rows(self.projection_rows.as_deref())
         .with_exact(self.bounds, self.storage)
@@ -2537,8 +2535,7 @@ impl<'wire> BareWalker<'wire> {
             admitted,
             Held::Borrowed(projections),
             Cow::Borrowed(graph),
-            lookup.bounds(),
-            lookup.storage_budget(),
+            (lookup.bounds(), lookup.storage_budget()),
             Some(lookup),
         )?;
         for dependency in dependencies {
@@ -2552,8 +2549,7 @@ impl<'wire> BareWalker<'wire> {
                 dependency.package(),
                 Held::Borrowed(dependency.exact_type_projections()),
                 Cow::Owned(graph),
-                lookup.bounds(),
-                lookup.storage_budget(),
+                (lookup.bounds(), lookup.storage_budget()),
                 Some(lookup),
             )?;
             lookup.dependency_room(&mut index.dependencies)?;
@@ -3764,16 +3760,18 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
             &self.index.graph,
             &self.index.projections,
             self.index.source_object_ids,
+            self.index
+                .native
+                .map(|native| native as &dyn preparation::native_type::NativeTypeProvision),
+        )
+        .with_process_model(
             self.index.process_model.zip(
                 self.index
                     .native
                     .map(|native| native as &dyn preparation::native_type::NativeTypeProvision),
             ),
-            self.preparation,
-            self.index
-                .native
-                .map(|native| native as &dyn preparation::native_type::NativeTypeProvision),
         )
+        .with_preparation(self.preparation)
         .with_native_lookup(self.index.native)
         .with_projection_rows(self.index.projection_rows.as_deref())
         .with_exact(self.index.bounds, self.index.storage)
@@ -6150,11 +6148,6 @@ impl<'projection> TypeReader<'projection> {
         source_object_ids: Option<
             &'projection BTreeMap<CheckedNodeId, filament_exact::EffectiveId>,
         >,
-        process_model: Option<(
-            &'projection StateModel,
-            &'projection dyn preparation::native_type::NativeTypeProvision,
-        )>,
-        preparation: Option<&'projection dyn preparation::caller::ReaderProvision>,
         native_preparation: Option<&'projection dyn preparation::native_type::NativeTypeProvision>,
     ) -> Self {
         Self {
@@ -6164,13 +6157,32 @@ impl<'projection> TypeReader<'projection> {
             graph,
             projections,
             source_object_ids,
-            process_model,
-            preparation,
+            process_model: None,
+            preparation: None,
             native_preparation,
             native_lookup: None,
             projection_rows: None,
             exact: None,
         }
+    }
+
+    pub(crate) fn with_process_model(
+        mut self,
+        process_model: Option<(
+            &'projection StateModel,
+            &'projection dyn preparation::native_type::NativeTypeProvision,
+        )>,
+    ) -> Self {
+        self.process_model = process_model;
+        self
+    }
+
+    pub(crate) fn with_preparation(
+        mut self,
+        preparation: Option<&'projection dyn preparation::caller::ReaderProvision>,
+    ) -> Self {
+        self.preparation = preparation;
+        self
     }
 
     pub(crate) fn with_native_lookup(

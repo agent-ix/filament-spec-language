@@ -294,14 +294,13 @@ impl BarePackage<'_> {
     pub(super) fn timed_source(
         &self,
         root: &TimedModelNodes,
-        model: &TimedModelDraft,
-        model_node: &filament_exact::NodeKey,
-        state: &StateModel,
-        operation_table: &OperationTable,
+        model: (&TimedModelDraft, &filament_exact::NodeKey),
+        tables: ModelTables<'_>,
         shared_region: Option<&CheckedSourceRegion>,
         bounds: &filament_exact::Bounds,
         storage: &filament_exact::StorageBudget,
     ) -> Result<ModelTimeSource, BareTimedModelFailure> {
+        let (model, model_node) = model;
         let bad = || BareTimedModelFailure::Unread(root.metadata.node_id.clone());
         let unit_node = self
             .node_key(&root.source.unit, bounds, storage)
@@ -371,8 +370,8 @@ impl BarePackage<'_> {
                     .map_err(BareTimedModelFailure::Stopped)?
                     .ok_or_else(bad)?;
                 let operation = fsl_semantics::source::package_probabilistic_operation(
-                    state,
-                    operation_table,
+                    tables.state,
+                    tables.operations,
                     &declaring,
                     &name,
                     bounds,
