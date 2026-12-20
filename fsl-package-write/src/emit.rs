@@ -247,18 +247,18 @@ fn check_dependency_emission(
 ) -> Result<Arc<Emission>, LinkRefusal> {
     let emission = match remembered_emission(&import.package) {
         Some(emission) => emission,
-        None => Arc::new(
-            if checked_data::source_use_owner(&import.package).is_some() {
+        None => {
+            let emitted = if checked_data::source_use_owner(&import.package).is_some() {
                 original_source_operation(&import.package)
                     .and_then(|mut operation| operation.emit(&crate::EmitRequest::new(emit)))
             } else {
                 crate::emit(&import.package, &crate::EmitRequest::new(emit))
-            }
-            .map_err(|refusal| LinkRefusal::DependencyEmission {
+            };
+            emitted.map_err(|refusal| LinkRefusal::DependencyEmission {
                 identity: import.identity.clone(),
                 refusal: Some(Box::new(refusal)),
-            })?,
-        ),
+            })?
+        }
     };
     if !emission.omitted().is_empty() {
         return Err(LinkRefusal::DependencyEmission {
@@ -4608,7 +4608,7 @@ fn checked_term_data(
         checked_dispatch_tables(graph, emitted_node_ids, source_map, source_keys, bounds, storage)?;
     meter.charge(&term_data.dispatch_tables)?;
     term_data.protocol_locations =
-        protocol_locations::checked_protocol_locations(graph, producer_node_ids)?;
+        protocol_locations::checked_protocol_locations(graph, producer_node_ids, bounds, storage)?;
     meter.charge(&term_data.protocol_locations)?;
     term_data.probabilistic_claims = checked_probabilistic_claims(graph, producer_node_ids)?;
     meter.charge(&term_data.probabilistic_claims)?;
@@ -4622,6 +4622,8 @@ fn checked_term_data(
         &term_data.dispatch_tables,
         source_keys,
         meter,
+        bounds,
+        storage,
     )?;
     term_data.body_locations = locations;
     if !names.is_empty() {
@@ -5265,6 +5267,8 @@ fn refinement_node(
     refinement: &CheckedRefinement,
     facts: &RefinementFacts,
     region: &SourceRegion,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<
     (
         CheckedSemanticNodeV2,
@@ -5273,7 +5277,7 @@ fn refinement_node(
     ),
     EmitRefusal,
 > {
-    let emission = refinement_body(refinement, facts)?;
+    let emission = refinement_body(refinement, facts, bounds, storage)?;
     let proof_eligible =
         emission.proof_eligible && !refinement_has_unmapped_clock_field(graph, refinement, facts);
     let concrete_node = node_id(
@@ -5423,6 +5427,7 @@ fn write_external_keys(
     body: &mut CheckedTerm,
     bounds: &Bounds,
     storage: &StorageBudget,
+    use_budget: &UseEmissionBudget,
 ) -> Result<(), EmitRefusal> {
     use filament_contract_model::{
         CheckedNodePathSegment as Segment, RefinementAbstractClass, RefinementKey,
@@ -5465,7 +5470,7 @@ fn write_external_keys(
         let structural = keys.key(&external.node, bounds, storage).map_err(|error| {
             wire_id_refusal(error, fsl_package_base::EmitRefusal::SourceMapInvariant)
         })?;
-        external.node = foreign.wire_id(package, &library, limits, &structural)?;
+        external.node = foreign.wire_id(package, &library, limits, &structural, use_budget)?;
     }
     Ok(())
 }
@@ -6663,7 +6668,6 @@ fn replace_term_data_node(
 ) -> Result<(), EmitRefusal> {
     if let Some(budget) = use_budget {
         use fsl_semantics::check::SourceUseBudget;
-        use use_locations::UseProducerBudget;
         for (index, row) in data.use_locations.iter().flatten().enumerate() {
             let locus = fsl_semantics::check::SourceUseLocus::OutputRow(index);
             for _ in changes {
@@ -7025,8 +7029,7 @@ fn settle_clock_predicates(
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<Vec<(NodeKey, NodeKey)>, EmitRefusal> {
-    let settled = timed_order::order_clock_predicates(nodes, source_map)
-        .map_err(fsl_package_base::EmitRefusal::TimedOrder)?;
+    let settled = timed_order::order_clock_predicates(nodes, source_map, bounds, storage)?;
     let mut keys = ids.key_reader();
     let mut changes = Vec::with_capacity(settled.len());
     for (at, parts) in settled {
@@ -7961,6 +7964,8 @@ pub fn emit_timed_models(
         },
         &mut probe,
         None,
+        bounds,
+        storage,
     )?;
     order_dependencies(
         &mut nodes,
@@ -7969,7 +7974,13 @@ pub fn emit_timed_models(
         storage,
     )?;
     let (requirement_rows, path_condition_frames, renumbered, synthetics) =
-        value_validity_requirements::carry_rows(base, &mut nodes, &mut source_map)?;
+        value_validity_requirements::carry_rows(
+            base,
+            &mut nodes,
+            &mut source_map,
+            bounds,
+            storage,
+        )?;
     if let Some(data) = &mut checked_term_data {
         value_validity_requirements::ordinals::relabel_term_data_with_budget(
             &renumbered,
@@ -8678,7 +8689,7 @@ fn emit_package_nodes_with(
     let declared_forms = declared_forms_for_emission(graph, bounds, storage)?;
     // FSpec FR-491: a component's subject and clauses are nodes of a
     // dependency, whose operands this package names by their position there.
-    let mut foreign = ForeignNodes::of(package, limits)?;
+    let mut foreign = ForeignNodes::of(package, limits, use_budget)?;
     let abstraction = package
         .abstraction()
         .map(|relation| graph.abstraction_nodes(relation, bounds, storage))
@@ -8762,6 +8773,8 @@ fn emit_package_nodes_with(
         &mut nodes,
         &mut source_map,
         &mut sources,
+        bounds,
+        storage,
     )?;
     let clock_union_reset_projection =
         project_clock_union_resets(graph, &mut nodes, &source_map, &order, use_budget)?;
@@ -8782,6 +8795,7 @@ fn emit_package_nodes_with(
         &mut sources,
         bounds,
         storage,
+        use_budget,
     )?;
     let mut timed_substitutions: Vec<(NodeKey, NodeKey)> = Vec::new();
     if !graph.time_sources().is_empty() {
@@ -8792,6 +8806,8 @@ fn emit_package_nodes_with(
                 .values()
                 .flatten()
                 .flat_map(|timed| timed.place_nodes()),
+            bounds,
+            storage,
         )?;
         let text_type = match literal_type(&nodes, "text") {
             Some(id) => id,
@@ -8823,6 +8839,8 @@ fn emit_package_nodes_with(
             rational_type: &rational_type,
             nodes: &mut nodes,
             source_map: &mut source_map,
+            bounds,
+            storage,
         })?;
         drop(lookup);
         timed_substitutions.extend(emit_time_source_models(
@@ -8890,15 +8908,26 @@ fn emit_package_nodes_with(
         &mut nodes,
         &mut source_map,
         &mut meter,
+        bounds,
+        storage,
     )?;
     normalize_model_declaration_occurrences(&mut nodes, &mut source_map)?;
-    probabilistic::append_probabilistic_nodes(ids, graph, &mut nodes, &mut source_map)?;
+    probabilistic::append_probabilistic_nodes(
+        ids,
+        graph,
+        &mut nodes,
+        &mut source_map,
+        bounds,
+        storage,
+    )?;
     probabilistic::write_claim_bodies(
         ids,
         graph,
         &timed_substitutions,
         &mut nodes,
         &mut source_map,
+        bounds,
+        storage,
     )?;
     let mut schedulability_claim_rows = append_schedulability_claims(
         ids,
@@ -8927,6 +8956,8 @@ fn emit_package_nodes_with(
         &value_validity_region,
         &omitted_causes,
         &timed_substitutions,
+        bounds,
+        storage,
     )?;
     omitted.extend(value_validity.omitted.iter().cloned());
     omitted.sort_by(|left, right| {
@@ -9000,6 +9031,8 @@ fn emit_package_nodes_with(
         original_roots
             .as_ref()
             .map(|roots| (roots, &mut *use_budget)),
+        bounds,
+        storage,
     )?;
     drop(original_roots);
     let correspondence_views_by_id = correspondence_nodes
@@ -9031,6 +9064,8 @@ fn emit_package_nodes_with(
         &source_map,
         temporal_selections,
         retained_graph.as_deref_mut(),
+        bounds,
+        storage,
     );
     let missing_selection = retained_graph
         .as_ref()
@@ -9050,6 +9085,8 @@ fn emit_package_nodes_with(
         &producer_node_ids,
         &nodes,
         &source_map,
+        bounds,
+        storage,
     )?;
     meter.charge(&claim_names)?;
     let mut equality_producer_identity_rows = equality_producer_emission_rows_excluding(
@@ -9112,7 +9149,9 @@ fn emit_package_nodes_with(
             &mut equality_producer_identity_rows,
             &mut equality_fact_witness_rows,
             &source_map,
-        );
+            bounds,
+            storage,
+        )?;
     }
     probe.event(EmitProbeEvent::PhaseFinished(
         S4Phase::ProducerTemporalClaimTerm,
@@ -9169,11 +9208,19 @@ fn emit_package_nodes_with(
         &relation_rows,
         &omitted_causes,
         &timed_substitutions,
+        bounds,
+        storage,
     )?;
     value_validity_requirements::renumber_records(&requirement_rows, &mut nodes, &mut source_map)?;
     meter.charge(&requirement_rows)?;
     let path_condition_frames =
-        value_validity_requirements::frame_rows(ids, &producer_node_ids, &value_validity.frames)?;
+        value_validity_requirements::frame_rows(
+            ids,
+            &producer_node_ids,
+            &value_validity.frames,
+            bounds,
+            storage,
+        )?;
     let type_invariant_forms = type_invariants::rows(graph, &producer_node_ids)?;
     if let Some(rows) = &type_invariant_forms {
         meter.charge(rows)?;
@@ -9203,9 +9250,7 @@ fn emit_package_nodes_with(
                 &nodes,
                 &operand_rows,
                 &producer_node_ids,
-                cancel,
                 use_budget,
-                probe,
             )?;
         }
         return Err(refusal);
@@ -9476,9 +9521,7 @@ fn retain_refused_graph(
     nodes: &[CheckedSemanticNodeV2],
     operand_rows: &[Vec<CheckedOperandEntry>],
     producer_node_ids: &HashMap<NodeKey, CheckedNodeId>,
-    cancel: &Cancel,
     use_budget: &mut UseEmissionBudget,
-    probe: &mut dyn EmitProbe,
 ) -> Result<(), EmitRefusal> {
     let (bounds, storage) = execution(use_budget);
     let node_ids = nodes
@@ -9655,6 +9698,8 @@ fn emit_time_source_models(
             .values()
             .flatten()
             .flat_map(|timed| timed.place_nodes()),
+        bounds,
+        storage,
     )?;
     let text_type = match literal_type(nodes, "text") {
         Some(id) => id,
@@ -9704,9 +9749,7 @@ fn emit_time_source_models(
     // FSpec FR-322 "Aggregate order": the lists are written in declared
     // order, which reads the nodes' regions and structure alone, and
     // the nodes whose lists moved are rekeyed.
-    if timed_order::order_timed_aggregates(nodes, source_map)
-        .map_err(fsl_package_base::EmitRefusal::TimedOrder)?
-    {
+    if timed_order::order_timed_aggregates(nodes, source_map, bounds, storage)? {
         timed_substitutions.extend(rekey_timed_model_nodes(
             ids, nodes, source_map, &mut None, use_budget,
         )?);
@@ -9784,6 +9827,8 @@ fn write_time_source(
         },
         text_type.clone(),
         rational_type.clone(),
+        bounds,
+        storage,
     )?;
     let source_region = SourceRegion::new(
         unit_source.clone(),
@@ -10059,6 +10104,7 @@ fn append_refinement_nodes<'g>(
     sources: &mut BTreeSet<CheckedSourceRef>,
     bounds: &Bounds,
     storage: &StorageBudget,
+    use_budget: &UseEmissionBudget,
 ) -> Result<EmittedRefinements<'g>, EmitRefusal> {
     let graph = package.checker_record();
     let mut emitted_refinements = Vec::new();
@@ -10077,7 +10123,8 @@ fn append_refinement_nodes<'g>(
             .refinement_declaration_region(facts)
             .filter(|region| region.start() < region.end())
             .ok_or(fsl_package_base::EmitRefusal::UnlocatedRefinementDeclaration)?;
-        let (mut node, entries, rows) = refinement_node(ids, graph, refinement, facts, &region)?;
+        let (mut node, entries, rows) =
+            refinement_node(ids, graph, refinement, facts, &region, bounds, storage)?;
         let occurrence = facts
             .requirement_occurrence()
             .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
@@ -10087,7 +10134,16 @@ fn append_refinement_nodes<'g>(
         {
             return Err(fsl_package_base::EmitRefusal::SourceMapInvariant);
         }
-        write_external_keys(ids, package, limits, foreign, &mut node.body, bounds, storage)?;
+        write_external_keys(
+            ids,
+            package,
+            limits,
+            foreign,
+            &mut node.body,
+            bounds,
+            storage,
+            use_budget,
+        )?;
         step_rows.extend(rows);
         let insertion = nodes.partition_point(|existing| existing.node_id < node.node_id);
         nodes.insert(insertion, node.clone());
@@ -11881,6 +11937,8 @@ fn claim_name_rows(
     producer_node_ids: &HashMap<NodeKey, CheckedNodeId>,
     nodes: &[CheckedSemanticNodeV2],
     source_map: &[CheckedSourceMapEntry],
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<Vec<filament_contract_model::ClaimNameRow>, EmitRefusal> {
     // Each claim-bearing declaration: its own occurrence, name and span.
     let mut sites: Vec<(OccurrenceKey, &str, fsl_foundation::Span)> = Vec::new();
@@ -11933,7 +11991,9 @@ fn claim_name_rows(
     }
     for (index, claim) in graph.checked().task_sets().claims().iter().enumerate() {
         // A claim whose task set did not convert has no node.
-        if let Some(occurrence) = fsl_semantics::source::schedule_claim_occurrence(claim) {
+        let occurrence =
+            fsl_semantics::source::schedule_claim_occurrence(claim, bounds, storage)?;
+        if let Some(occurrence) = occurrence {
             let span = graph
                 .task_set_facts()
                 .claim_span(index)
@@ -12132,8 +12192,8 @@ fn claim_name_rows(
             if named.contains(&(node.node_id.clone(), occurrence.clone())) {
                 continue;
             }
-            let origin =
-                filament_exact::Origin::new(filament_exact::Role::new(role), occurrence.ordinal);
+            let role = Role::construct(role.into(), bounds, storage)?;
+            let origin = Origin::construct(role, occurrence.ordinal, bounds, storage)?;
             let Some(location) = graph
                 .checked()
                 .occurrences()
@@ -12306,6 +12366,8 @@ fn temporal_binding_rows(
     source_map: &[CheckedSourceMapEntry],
     selections: &[TemporalClockSelection],
     capture: Option<&mut AnalysisGraphCapture>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<WrittenTemporalRows, EmitRefusal> {
     use filament_checked::model::temporal::TemporalProfile;
 
@@ -12395,9 +12457,19 @@ fn temporal_binding_rows(
         if let filament_contract_model::ClockConfiguration::TimestampedEvent { timestamp_unit } =
             clock
         {
-            if fsl_semantics::source::duration_window_units(clause)
-                .any(|unit| !fsl_semantics::check::is_clock_unit_node(unit, timestamp_unit))
-            {
+            let mut off_clock = false;
+            for unit in fsl_semantics::source::duration_window_units(clause) {
+                if !fsl_semantics::check::is_clock_unit_node(
+                    unit,
+                    timestamp_unit,
+                    bounds,
+                    storage,
+                )? {
+                    off_clock = true;
+                    break;
+                }
+            }
+            if off_clock {
                 return Err(fsl_package_base::EmitRefusal::InvalidTemporalClockValue {
                     source_ref: source.clone(),
                     span,
@@ -13232,6 +13304,35 @@ struct ForeignNodes {
     graph_cache_limit: u64,
 }
 
+/// The wire graph of a dependency's emitted `bytes`, read under the use
+/// budget's ledger and cancellation. A stop of the caller's bounds or storage
+/// owner stays a stop; any other failure is a writer fault.
+fn read_foreign_graph(
+    bytes: &[u8],
+    use_budget: &UseEmissionBudget,
+) -> Result<crate::wire_id::WireGraph, EmitRefusal> {
+    use crate::wire_id::{
+        StructuralKeyMaterializationError as Materialization, WireGraphError,
+        WireGraphPreparationError as Preparation, WireIdError,
+    };
+    let cancel = use_budget.cancel();
+    let read = use_budget.with_ledger(|ledger| {
+        crate::wire_id::WireGraph::read_package_bytes_accounted(
+            bytes,
+            ledger,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+            &cancel,
+        )
+    });
+    read.map_err(|error| match error {
+        WireGraphError::Cancelled(cause) => Stop::Cancelled { cause }.into(),
+        WireGraphError::Materialization(Materialization::Stopped { stop, .. })
+        | WireGraphError::Materialization(Materialization::Wire(WireIdError::Stopped(stop)))
+        | WireGraphError::Preparation(Preparation::Stopped(stop)) => stop.into(),
+        _ => fsl_package_base::EmitRefusal::SourceMapInvariant,
+    })
+}
+
 impl ForeignNodes {
     /// Retain a parsed graph only while the aggregate encoded graph size
     /// stays within this emission's cache budget.
@@ -13256,7 +13357,11 @@ impl ForeignNodes {
     /// Positions for dependency nodes used by compositions. Refinement wire
     /// graphs are loaded lazily and kept only when a refinement uses them.
     #[implements("FR-640-AC-17")]
-    fn of(package: &CheckedPackage, limits: EmitLimits) -> Result<Self, EmitRefusal> {
+    fn of(
+        package: &CheckedPackage,
+        limits: EmitLimits,
+        use_budget: &UseEmissionBudget,
+    ) -> Result<Self, EmitRefusal> {
         let mut foreign = Self {
             graph_cache_limit: fsl_package_base::internal::emit_limit_values(&limits)
                 .0
@@ -13274,8 +13379,7 @@ impl ForeignNodes {
             // Read the dependency's wire order from its own bytes, held by the
             // link-time emission to `fsl_package_base::internal::emit_limit_values(&limits).0`.
             // Retain only the positions needed by composition operands.
-            let graph = crate::wire_id::WireGraph::read_package_bytes(emission.package().bytes())
-                .map_err(|_| fsl_package_base::EmitRefusal::SourceMapInvariant)?;
+            let graph = read_foreign_graph(emission.package().bytes(), use_budget)?;
             for (at, key) in (0_u64..).zip(graph.keys()) {
                 foreign
                     .positions
@@ -13329,6 +13433,7 @@ impl ForeignNodes {
         identity: &fsl_semantics::library::LibraryName,
         limits: EmitLimits,
         key: &NodeKey,
+        use_budget: &UseEmissionBudget,
     ) -> Result<CheckedNodeId, EmitRefusal> {
         if !self.graphs.contains_key(identity) {
             if !package.dependencies().contains_key(identity) {
@@ -13339,8 +13444,7 @@ impl ForeignNodes {
             let graph_bytes = emission.package().bytes();
             let graph_source_bytes = u64::try_from(graph_bytes.len())
                 .map_err(|_| fsl_package_base::EmitRefusal::SourceMapInvariant)?;
-            let graph = crate::wire_id::WireGraph::read_package_bytes(graph_bytes)
-                .map_err(|_| fsl_package_base::EmitRefusal::SourceMapInvariant)?;
+            let graph = read_foreign_graph(graph_bytes, use_budget)?;
             let wire_id = graph
                 .wire_id(key)
                 .map_err(|_| fsl_package_base::EmitRefusal::SourceMapInvariant)?;
@@ -13529,14 +13633,26 @@ fn component_operand_local_key(
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<NodeKey, EmitRefusal> {
-    fsl_semantics::check::structural_node_key(
+    use filament_exact::PathSegmentView;
+    let path = source_key
+        .view()
+        .path()
+        .map(|segment| {
+            Ok(match segment {
+                PathSegmentView::Text(text) => PathSegment::Text(text.to_owned()),
+                PathSegmentView::Node(nested) => PathSegment::Node(
+                    fsl_semantics::check::owned_node_key(nested, bounds, storage)?,
+                ),
+            })
+        })
+        .collect::<Result<Vec<_>, Stop>>()?;
+    Ok(fsl_semantics::check::structural_node_key(
         package,
-        source_key.path().to_vec(),
+        path,
         source_key.ordinal(),
         bounds,
         storage,
-    )
-    .map_err(EmitRefusal::from)
+    )?)
 }
 
 #[implements("FSpec-FR-322-AC-137")]
@@ -13707,6 +13823,8 @@ struct IndexSegmentInput<'a> {
 fn component_target_packages(
     ids: &mut crate::wire_id::StructuralKeys,
     node: &CheckedSemanticNodeV2,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<HashMap<NodeKey, Box<str>>, EmitRefusal> {
     let CheckedTerm::ComponentComposition {
         components,
@@ -13723,7 +13841,7 @@ fn component_target_packages(
     for component in components {
         packages_by_component.insert(component.name.as_ref(), component.package.as_ref());
         targets.insert(
-            ids.key(&component.subject)
+            ids.key(&component.subject, bounds, storage)
                 .map_err(|_| fsl_package_base::EmitRefusal::SourceMapInvariant)?,
             component.package.clone(),
         );
@@ -13734,7 +13852,7 @@ fn component_target_packages(
                 .get(clause.component.as_ref())
                 .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
             targets.insert(
-                ids.key(&clause.clause)
+                ids.key(&clause.clause, bounds, storage)
                     .map_err(|_| fsl_package_base::EmitRefusal::SourceMapInvariant)?,
                 (*package).into(),
             );
@@ -13775,6 +13893,8 @@ fn write_index_segments(
     input: IndexSegmentInput<'_>,
     probe: &mut dyn EmitProbe,
     mut original_roots: Option<(&original_roots::OriginalRoots<'_>, &mut UseEmissionBudget)>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<(HashMap<NodeKey, CheckedNodeId>, Vec<NodeKey>), EmitRefusal> {
     let IndexSegmentInput {
         ids,
@@ -13820,7 +13940,7 @@ fn write_index_segments(
             };
             match original {
                 Some(key) => Ok(key),
-                None => keys.key(&node.node_id).map_err(invariant),
+                None => keys.key(&node.node_id, bounds, storage).map_err(invariant),
             }
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -13839,7 +13959,7 @@ fn write_index_segments(
         // package and path must both use the local identity. Rewriting only
         // its operand segments would leave a dependency package paired with
         // local graph indices, which IR correctly refuses.
-        let source_identity = keys.key(id).map_err(invariant)?;
+        let source_identity = keys.key(id, bounds, storage).map_err(invariant)?;
         let local_id = interned_aliases
             .get(&source_identity)
             .map(|alias| node_id(ids, alias))
@@ -13849,7 +13969,7 @@ fn write_index_segments(
             .iter()
             .map(|segment| match segment {
                 Segment::Node(operand) => {
-                    let source_key = keys.key(operand).map_err(invariant)?;
+                    let source_key = keys.key(operand, bounds, storage).map_err(invariant)?;
                     let key = interned_aliases.get(&source_key).unwrap_or(&source_key);
                     index
                         .get(key)
@@ -13881,7 +14001,7 @@ fn write_index_segments(
     let repeated_reference = probe.repeated_compile_index_rewrites();
     for (node, key) in nodes.iter_mut().zip(&graph_keys) {
         let holder = node.node_id.clone();
-        let target_packages = component_target_packages(&mut keys, node)?;
+        let target_packages = component_target_packages(&mut keys, node, bounds, storage)?;
         if repeated_reference {
             #[cfg(any(test, feature = "test-support"))]
             {
@@ -13966,7 +14086,7 @@ fn write_index_segments(
                 if is_preindexed_foreign(id, &holder) {
                     return None;
                 }
-                let id_key = match keys.key(id) {
+                let id_key = match keys.key(id, bounds, storage) {
                     Ok(key) => key,
                     Err(_) => {
                         refusal = Some(fsl_package_base::EmitRefusal::SourceMapInvariant);
@@ -14036,7 +14156,7 @@ fn write_index_segments(
                         .linear_work_units
                         .saturating_add(2 + 2 * id.path.len());
                 }
-                let key = keys.key(id).map_err(invariant)?;
+                let key = keys.key(id, bounds, storage).map_err(invariant)?;
                 *id = graph_wire
                     .get(&key)
                     .cloned()
@@ -14224,7 +14344,7 @@ fn provide_closure_emissions(
     root: &CheckedPackage,
     _limits: EmitLimits,
     already_admitted: Option<&AdmittedPackages>,
-) -> Result<BTreeMap<LibraryName, Emission>, ImportViewRefusal> {
+) -> Result<BTreeMap<LibraryName, Arc<Emission>>, ImportViewRefusal> {
     let mut held = BTreeMap::new();
     let mut packages = vec![root];
     while let Some(package) = packages.pop() {
@@ -14351,7 +14471,7 @@ pub fn supply_closure(
 #[implements("FR-640-AC-17")]
 pub fn read_evaluation_emission<'package>(
     package: &'package CheckedPackage,
-    emission: &Emission,
+    emission: &Arc<Emission>,
     identity: LibraryName,
     domain_packages: &fsl_semantics::model::intake::ModelPackageInput,
     limits: V2ReadLimits,

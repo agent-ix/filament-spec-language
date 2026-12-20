@@ -357,7 +357,7 @@ pub fn read_evaluation_emission<'package>(
     identity: LibraryName,
     domain_packages: &fsl_semantics::model::intake::ModelPackageInput,
     limits: V2ReadLimits,
-    mut emissions: BTreeMap<LibraryName, Emission>,
+    mut emissions: BTreeMap<LibraryName, Arc<Emission>>,
     witnesses: impl EvaluationWitnessSupplier + 'package,
 ) -> Result<AdmittedPackageRead<'package>, ImportViewRefusal> {
     let mut held = BTreeMap::new();
@@ -393,10 +393,7 @@ pub fn read_evaluation_emission<'package>(
         witnesses: Box::new(witnesses),
         read,
         dependencies: crate::internal::read::admitted_packages_from_map(closure),
-        dependency_emissions: emissions
-            .into_iter()
-            .map(|(name, emission)| (name, Arc::new(emission)))
-            .collect(),
+        dependency_emissions: emissions,
         reader_nodes,
         identity: admitted_identity,
     })
@@ -778,7 +775,7 @@ pub fn supply_closure(
     package: &CheckedPackage,
     domain_packages: &fsl_semantics::model::intake::ModelPackageInput,
     limits: V2ReadLimits,
-    emissions: &BTreeMap<LibraryName, Emission>,
+    emissions: &BTreeMap<LibraryName, Arc<Emission>>,
     evidence: &mut CheckedPackageEvidence,
 ) -> Result<(), ImportViewRefusal> {
     let mut held = BTreeMap::new();
@@ -817,7 +814,7 @@ struct ClosureReader<'p> {
     domain_packages: &'p fsl_semantics::model::intake::ModelPackageInput,
     admitted: BTreeMap<LibraryName, Arc<CheckedPackageV2>>,
     limits: V2ReadLimits,
-    emissions: &'p BTreeMap<LibraryName, Emission>,
+    emissions: &'p BTreeMap<LibraryName, Arc<Emission>>,
 }
 
 impl ClosureReader<'_> {

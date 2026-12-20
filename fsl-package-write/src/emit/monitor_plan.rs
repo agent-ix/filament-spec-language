@@ -444,6 +444,8 @@ fn emit_monitor_plan(
         },
         &mut probe,
         None,
+        &bounds,
+        &storage,
     )?;
     // The generated nodes belong to the package being compiled, which the
     // selected clause is a node of (a domain package's nodes may come first).
