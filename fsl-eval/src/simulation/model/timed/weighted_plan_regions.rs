@@ -42,7 +42,8 @@ impl NativeWeightedPlanHistory {
         grow_policy_storage(&mut states, 1, ctx)?;
         let state = copy_state(timed, start.discrete(), ctx)?;
         states.push(retain(state, ctx)?);
-        let probability = retain(Rational::from_integer(filament_exact::Integer::one()), ctx)?;
+        let one = crate::temporal::Numbers::of(ctx).one()?;
+        let probability = retain(one, ctx)?;
         let offsets = retain(offsets, ctx)?;
         retain(
             Self {
@@ -377,9 +378,9 @@ where
             scheduled.next()
         }
         .ok_or_else(inconsistent_actions)?;
-        let copied = system
-            .clone_value_with_budget(original, system.identity_limits(), ctx)
-            .map_err(PolicyStateError::NativeKey)?;
+        let copied = original
+            .checked_copy(ctx.bounds(), ctx.builder())
+            .map_err(PolicyStateError::from)?;
         arguments.push(copied);
     }
     if random.next().is_some() || scheduled.next().is_some() || parameters.next().is_some() {

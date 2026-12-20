@@ -161,6 +161,7 @@ use fsl_package_base::CheckedPackage;
 
 fn protocol_reference_failure(
     authority: &fsl_package_read::evaluation_view::AdmittedProtocolObservation<'_>,
+    slot: usize,
     binder: NodeKey,
     failure: fsl_semantics::model::observation::AdmissionFailure,
 ) -> CallFailure {
@@ -169,6 +170,9 @@ fn protocol_reference_failure(
         fsl_semantics::model::observation::AdmissionFailure::Incomplete(record) => (*record, true),
         fsl_semantics::model::observation::AdmissionFailure::Fault(fault) => {
             return CallFailure::Fault(fault);
+        }
+        fsl_semantics::model::observation::AdmissionFailure::Stopped(stop) => {
+            return bare::call_stop(slot, stop);
         }
     };
     let locus = match record.fields.get("population") {
@@ -389,7 +393,9 @@ impl fsl_semantics::model::reward::RewardEvaluator for S6aRewardEvaluator {
             FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
                 refusal,
             )))) => {
-                let Some(record) = kernel_refusal_record(&refusal, None) else {
+                let spelling =
+                    fsl_foundation::diagnostic::Spelling::new(ctx.bounds(), ctx.builder());
+                let Some(record) = kernel_refusal_record(&refusal, None, &spelling)? else {
                     return Ok(Err(failure(
                         Code::RuntimeInvariant,
                         CatalogCode::new("runtime_invariant", "established-invariant-broken"),
@@ -617,8 +623,16 @@ pub fn evaluate_model_relation_transitions(
         .iter()
         .map(|execution| (execution.alias().to_owned(), execution.operation().clone()))
         .collect();
-    let arguments =
-        bind_model_relation_transitions(&executions, relation.parameters(), transitions, results)?;
+    let arguments = match bind_model_relation_transitions(
+        &executions,
+        relation.parameters(),
+        transitions,
+        results,
+        ctx,
+    ) {
+        Ok(arguments) => arguments,
+        Err(halt) => return halt.settle(),
+    };
     let evaluation = evaluate_model_relation(
         package,
         relation,
@@ -630,14 +644,49 @@ pub fn evaluate_model_relation_transitions(
     settle_model_relation_evaluation(evaluation)
 }
 
+/// Why binding a relation's transitions ended before the body ran: a broken
+/// checked invariant, or the kernel stop of a bounded decode.
+pub(crate) enum RelationBindHalt {
+    /// A checked invariant the transitions break.
+    Fault(InternalFault),
+    /// The kernel stop a decode met.
+    Stopped(Stop),
+}
+
+impl From<InternalFault> for RelationBindHalt {
+    fn from(fault: InternalFault) -> Self {
+        Self::Fault(fault)
+    }
+}
+
+impl From<Stop> for RelationBindHalt {
+    fn from(stop: Stop) -> Self {
+        Self::Stopped(stop)
+    }
+}
+
+impl RelationBindHalt {
+    /// The relation evaluation a halted binding settles to: a stop leaves the
+    /// relation undetermined, as a stop of its body does.
+    pub(crate) fn settle(self) -> Result<ModelRelationEvaluation, InternalFault> {
+        match self {
+            Self::Fault(fault) => Err(fault),
+            Self::Stopped(stop) => Ok(ModelRelationEvaluation::Undetermined(
+                crate::simulation::model::ClauseOutcome::KernelStopped(stop),
+            )),
+        }
+    }
+}
+
 #[ix_trace_rs::string_edge]
 pub(crate) fn bind_model_relation_transitions(
     executions: &[(String, filament_checked::model::operation::OperationKey)],
     parameters: &[(String, ValueType)],
     transitions: &[&ModelTransition],
     results: &[Option<&str>],
-) -> Result<Vec<Value>, InternalFault> {
-    let fault = |invariant| InternalFault::new("S6a", invariant);
+    ctx: &EvalContext<'_>,
+) -> Result<Vec<Value>, RelationBindHalt> {
+    let fault = |invariant| RelationBindHalt::Fault(InternalFault::new("S6a", invariant));
     if transitions.len() != executions.len() || results.len() != transitions.len() {
         return Err(fault(
             "relation-binds-one-transition-and-result-per-execution",
@@ -660,10 +709,15 @@ pub(crate) fn bind_model_relation_transitions(
         if self_name != &format!("{variable}.self") {
             return Err(fault("relation-self-binders-follow-execution-order"));
         }
-        let receiver = transition
-            .receiver()
-            .and_then(crate::simulation::model::encode::parse_reference)
-            .ok_or_else(|| fault("relation-transition-receiver-decodes"))?;
+        let receiver = match transition.receiver() {
+            Some(text) => crate::simulation::model::encode::parse_reference(
+                text,
+                ctx.bounds(),
+                ctx.builder(),
+            )?,
+            None => None,
+        }
+        .ok_or_else(|| fault("relation-transition-receiver-decodes"))?;
         arguments.push(Value::Reference(receiver));
         slot += 1;
         if parameters
@@ -671,11 +725,11 @@ pub(crate) fn bind_model_relation_transitions(
             .is_some_and(|(name, _)| name == &format!("{variable}.result"))
         {
             let (_, result_type) = &parameters[slot];
-            arguments.push(
-                results[index]
-                    .and_then(|text| crate::hyper::decode(text, result_type))
-                    .ok_or_else(|| fault("relation-transition-result-decodes"))?,
-            );
+            let result = match results[index] {
+                Some(text) => crate::hyper::decode(text, result_type, ctx)?,
+                None => None,
+            };
+            arguments.push(result.ok_or_else(|| fault("relation-transition-result-decodes"))?);
             slot += 1;
         }
         for text in transition.arguments() {
@@ -686,7 +740,7 @@ pub(crate) fn bind_model_relation_transitions(
                 return Err(fault("relation-argument-binders-follow-execution-order"));
             }
             arguments.push(
-                crate::hyper::decode(text, value_type)
+                crate::hyper::decode(text, value_type, ctx)?
                     .ok_or_else(|| fault("relation-transition-argument-decodes"))?,
             );
             slot += 1;
@@ -802,10 +856,7 @@ pub(crate) fn evaluate_state_predicate_with_reference_bindings(
         predicate.body(),
         predicate.slots(),
         current,
-        over.map(Value::Reference)
-            .into_iter()
-            .chain(further)
-            .collect(),
+        Ok(over.map(Value::Reference).into_iter().chain(further).collect()),
         reference_bindings,
         ctx,
     )
@@ -821,7 +872,7 @@ fn evaluate_checked_state_predicate(
     body: Option<CheckedNode<'_>>,
     slots: usize,
     current: &ObjectEnvironment,
-    arguments: Vec<Value>,
+    arguments: Result<Vec<Value>, Stop>,
     reference_bindings: Option<&crate::simulation::model::ReferenceBindings>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<Evaluation, InternalFault> {
@@ -842,6 +893,7 @@ fn evaluate_checked_state_predicate(
         Some(bindings) => machine.with_reference_bindings(bindings),
         None => machine,
     };
+    let (machine, arguments) = machine.with_entry(arguments);
     machine.run(
         body.ok_or_else(|| InternalFault::new("FR-940", "source-predicate-has-checked-body"))?,
         slots,
@@ -1009,6 +1061,7 @@ fn evaluate_state_clause_frame_diagnostic_using<
         frame,
         reference_origins,
         unavailable,
+        binder_slots: _,
     } = frame;
     if let Err(original) = owner.retain(24) {
         return Ok(fsl_foundation::diagnostic::DiagnosticEvaluation::Stopped {
@@ -1123,6 +1176,7 @@ fn evaluate_operation_contract_frame_diagnostic_using<
         frame,
         reference_origins,
         unavailable,
+        binder_slots: _,
     } = frame;
     if let Err(original) = owner.retain(24) {
         return Ok(fsl_foundation::diagnostic::DiagnosticEvaluation::Stopped {
@@ -1256,7 +1310,8 @@ pub(crate) fn evaluate_holds_at_claim(
     claim: &filament_semantic_value::provenance::OccurrenceKey,
 ) -> Result<Evaluation, CallFailure> {
     let (clause, condition, slots) = source_condition_for_use(package.checked(), atom, claim)?;
-    Machine::new(
+    let bindings = holds_bindings(clause, over, captures, ctx);
+    let (machine, bindings) = Machine::new(
         package.checked().scope(),
         package.checked(),
         Some(package.clock_declaration_table()),
@@ -1264,7 +1319,9 @@ pub(crate) fn evaluate_holds_at_claim(
         ctx,
         package.checked().dispatch_tables(),
     )
-    .run(condition, slots, holds_bindings(clause, over, captures))
+    .with_entry(bindings);
+    machine
+        .run(condition, slots, bindings)
     .map_err(CallFailure::Fault)
 }
 
@@ -1283,6 +1340,19 @@ pub(crate) fn evaluate_model_holds_at_claim(
 ) -> Result<Evaluation, CallFailure> {
     let (clause, condition, slots) = source_condition_for_use(package.checked(), atom, claim)?;
     let reads = std::collections::BTreeMap::new();
+    let absent = match absent_population {
+        Some(population) => {
+            let Value::Reference(key) = &over else {
+                return Err(CallFailure::Fault(InternalFault::new(
+                    "FR-125",
+                    "absent-model-over-is-reference",
+                )));
+            };
+            Some((population, key.clone()))
+        }
+        None => None,
+    };
+    let bindings = holds_bindings(clause, over, captures, ctx);
     let mut machine = Machine::with_pre(
         package.checked().scope(),
         package.checked(),
@@ -1296,20 +1366,15 @@ pub(crate) fn evaluate_model_holds_at_claim(
         package.checked().dispatch_tables(),
     )
     .with_reference_bindings(reference_bindings);
-    if let Some(population) = absent_population {
-        let Value::Reference(key) = &over else {
-            return Err(CallFailure::Fault(InternalFault::new(
-                "FR-125",
-                "absent-model-over-is-reference",
-            )));
-        };
+    if let Some((population, key)) = absent {
         machine = machine.with_absent_key(0, population.as_str().to_owned(), key.clone());
         if clause.clause().trigger().is_some() {
-            machine = machine.with_absent_key(1, population.as_str().to_owned(), key.clone());
+            machine = machine.with_absent_key(1, population.as_str().to_owned(), key);
         }
     }
+    let (machine, bindings) = machine.with_entry(bindings);
     machine
-        .run(condition, slots, holds_bindings(clause, over, captures))
+        .run(condition, slots, bindings)
         .map_err(CallFailure::Fault)
 }
 
@@ -1334,7 +1399,8 @@ pub fn evaluate_holds_traced_at_claim(
     let mut trail = s6a::separation::Trail::new(observation.clone(), None);
     trail.receiver = Some(over.clone());
     trail.bindings.push(Some(subject.clone()));
-    let (evaluation, trail) = Machine::new(
+    let bindings = holds_bindings(clause, Value::Reference(over.clone()), captures, ctx);
+    let (machine, bindings) = Machine::new(
         package.checked().scope(),
         package.checked(),
         Some(package.clock_declaration_table()),
@@ -1343,11 +1409,9 @@ pub fn evaluate_holds_traced_at_claim(
         package.checked().dispatch_tables(),
     )
     .with_trail(trail)
-    .run_traced(
-        condition,
-        slots,
-        holds_bindings(clause, Value::Reference(over.clone()), captures),
-    )
+    .with_entry(bindings);
+    let (evaluation, trail) = machine
+    .run_traced(condition, slots, bindings)
     .map_err(CallFailure::Fault)?;
     Ok(ClauseEvaluation::new(
         evaluation,
@@ -1373,7 +1437,8 @@ pub(crate) fn evaluate_guard_at_claim(
     let (guard, slots) = source_clause_for_use(package.checked(), clause, claim)?
         .guard()
         .ok_or_else(|| CallFailure::Fault(InternalFault::new("S6a", "guard-resolved-by-clause")))?;
-    Machine::new(
+    let bindings = guard_bindings(over, ctx);
+    let (machine, bindings) = Machine::new(
         package.checked().scope(),
         package.checked(),
         Some(package.clock_declaration_table()),
@@ -1381,7 +1446,9 @@ pub(crate) fn evaluate_guard_at_claim(
         ctx,
         package.checked().dispatch_tables(),
     )
-    .run(guard.root(), slots, vec![over.clone(), over])
+    .with_entry(bindings);
+    machine
+        .run(guard.root(), slots, bindings)
     .map_err(CallFailure::Fault)
 }
 
@@ -1401,6 +1468,19 @@ pub(crate) fn evaluate_model_guard_at_claim(
         .guard()
         .ok_or_else(|| CallFailure::Fault(InternalFault::new("S6a", "guard-resolved-by-clause")))?;
     let reads = std::collections::BTreeMap::new();
+    let absent = match absent_population {
+        Some(population) => {
+            let Value::Reference(key) = &over else {
+                return Err(CallFailure::Fault(InternalFault::new(
+                    "FR-125",
+                    "absent-model-over-is-reference",
+                )));
+            };
+            Some((population, key.clone()))
+        }
+        None => None,
+    };
+    let bindings = guard_bindings(over, ctx);
     let mut machine = Machine::with_pre(
         package.checked().scope(),
         package.checked(),
@@ -1414,19 +1494,14 @@ pub(crate) fn evaluate_model_guard_at_claim(
         package.checked().dispatch_tables(),
     )
     .with_reference_bindings(reference_bindings);
-    if let Some(population) = absent_population {
-        let Value::Reference(key) = &over else {
-            return Err(CallFailure::Fault(InternalFault::new(
-                "FR-125",
-                "absent-model-over-is-reference",
-            )));
-        };
+    if let Some((population, key)) = absent {
         for slot in [0, 1] {
             machine = machine.with_absent_key(slot, population.as_str().to_owned(), key.clone());
         }
     }
+    let (machine, bindings) = machine.with_entry(bindings);
     machine
-        .run(guard.root(), slots, vec![over.clone(), over])
+        .run(guard.root(), slots, bindings)
         .map_err(CallFailure::Fault)
 }
 
@@ -1588,17 +1663,38 @@ fn source_condition<'g>(
 /// S3"): `over` at slot 0, the hidden trigger slot of an `on each` clause
 /// bound to `over` as well (no condition reads it), then the activation's
 /// `captures` in source order (FR-860).
+///
+/// # Errors
+///
+/// The kernel stop of a bounded copy of `over` or a capture.
 fn holds_bindings(
     clause: &filament_checked::model::temporal::CheckedTemporalClauseNode,
     over: Value,
     captures: &[Value],
-) -> Vec<Value> {
-    let mut bindings = vec![over.clone()];
-    if clause.clause().trigger().is_some() {
-        bindings.push(over);
+    ctx: &EvalContext<'_>,
+) -> Result<Vec<Value>, Stop> {
+    let (bounds, storage) = (ctx.bounds(), ctx.builder());
+    let trigger = match clause.clause().trigger() {
+        Some(_) => Some(over.checked_copy(bounds, storage)?),
+        None => None,
+    };
+    let mut bindings = vec![over];
+    bindings.extend(trigger);
+    for capture in captures {
+        bindings.push(capture.checked_copy(bounds, storage)?);
     }
-    bindings.extend(captures.iter().cloned());
-    bindings
+    Ok(bindings)
+}
+
+/// The slot bindings of a guard of `clause`: `over` at slot 0 and at the
+/// hidden trigger slot 1.
+///
+/// # Errors
+///
+/// The kernel stop of the bounded copy of `over`.
+fn guard_bindings(over: Value, ctx: &EvalContext<'_>) -> Result<Vec<Value>, Stop> {
+    let copy = over.checked_copy(ctx.bounds(), ctx.builder())?;
+    Ok(vec![over, copy])
 }
 
 /// FR-337 "Capture observation": evaluate a capture's initializer `capture`
@@ -1788,7 +1884,7 @@ pub fn evaluate_protocol_slot(
     current: &ObjectEnvironment,
     ctx: &mut EvalContext<'_>,
 ) -> Result<Evaluation, InternalFault> {
-    frame.resize(body.frame_slots(frame.len()), None);
+    frame.resize_with(body.frame_slots(frame.len()), || None);
     let reads = std::collections::BTreeMap::new();
     Machine::with_pre(
         package.checked().scope(),
@@ -1822,8 +1918,9 @@ pub(crate) fn evaluate_protocol_slot_native_frame(
         mut frame,
         reference_origins,
         unavailable,
+        binder_slots: _,
     } = frame;
-    frame.resize(body.frame_slots(frame.len()), None);
+    frame.resize_with(body.frame_slots(frame.len()), || None);
     let reads = std::collections::BTreeMap::new();
     Machine::with_pre(
         package.checked().scope(),
@@ -1946,6 +2043,7 @@ fn evaluate_protocol_slot_diagnostic_using(
         mut frame,
         reference_origins,
         unavailable,
+        binder_slots: _,
     } = frame;
     let slots = body.frame_slots(frame.len());
     let extra = slots.saturating_sub(frame.len());
@@ -1987,7 +2085,7 @@ fn evaluate_protocol_slot_diagnostic_using(
             locus: None,
         });
     }
-    frame.resize(slots, None);
+    frame.resize_with(slots, || None);
     let work = |units| diagnostic::work(owner, units);
     let storage = |bytes| diagnostic::storage(owner, bytes);
     let reads = std::collections::BTreeMap::new();
@@ -2010,19 +2108,17 @@ fn evaluate_protocol_slot_diagnostic_using(
         Some(points) => machine.with_diagnostic_points(points),
         None => machine,
     };
-    let seeded = match formed_units {
-        Some(formed) => machine
-            .with_formed_units(formed)
-            .map_err(fsl_foundation::budget::DiagnosticStop::from),
-        None => Ok(machine),
+    let mut machine = match formed_units {
+        Some(formed) => machine.with_formed_units(formed),
+        None => machine,
     };
-    match seeded {
-        Ok(machine) => machine.run_protocol_frame_diagnostic(body.root(), frame, unavailable),
+    match machine.take_entry_stop() {
+        None => machine.run_protocol_frame_diagnostic(body.root(), frame, unavailable),
         // Seeding is preparation before the native body starts. Its original
         // stop has no detected VM point; no later lookup or location clone may
         // replace it.
-        Err(cause) => Ok(fsl_foundation::diagnostic::DiagnosticEvaluation::Stopped {
-            cause,
+        Some(stop) => Ok(fsl_foundation::diagnostic::DiagnosticEvaluation::Stopped {
+            cause: fsl_foundation::budget::DiagnosticStop::from(stop),
             location: None,
             locus: None,
         }),
@@ -2059,7 +2155,7 @@ pub fn evaluate_plan_node(
     mut frame: Vec<Option<Value>>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<Evaluation, InternalFault> {
-    frame.resize(node.body().frame_slots(frame.len()), None);
+    frame.resize_with(node.body().frame_slots(frame.len()), || None);
     let objects = ObjectEnvironment::default();
     let reads = std::collections::BTreeMap::new();
     Machine::with_pre(
@@ -2217,12 +2313,13 @@ fn prepare_join_frame(
             requested: count * std::mem::size_of::<evaluate::ReferenceOrigins>(),
         })?;
     frame.extend(arguments.into_iter().map(Some));
-    frame.resize(count, None);
+    frame.resize_with(count, || None);
     origins.resize_with(count, evaluate::ReferenceOrigins::default);
     let frame = ProtocolFrame {
         frame,
         reference_origins: origins,
         unavailable: std::collections::BTreeMap::new(),
+        binder_slots: std::collections::BTreeMap::new(),
     };
     Ok(frame)
 }
@@ -2449,13 +2546,9 @@ fn admit_argument_values(
                 }
                 Value::Collection(collection) => pending.extend(collection.elements()),
                 Value::Map(map) => {
-                    let Some(entries) = crate::value::ordered_map_entries(map) else {
-                        return Err(CallFailure::Fault(InternalFault::new(
-                            "FR-650",
-                            "admitted-map-key-has-canonical-order",
-                        )));
-                    };
-                    pending.extend(entries.into_iter().rev().map(|(_, value)| value));
+                    // A dangling reference refuses the parameter whichever entry
+                    // holds it, so the entries are walked in their held order.
+                    pending.extend(map.entries().iter().map(|(_, value)| value));
                 }
                 Value::Union(union) => pending.extend(union.payload()),
                 Value::Boolean(_)
@@ -2586,13 +2679,12 @@ pub fn expression_locus(
     location: &filament_semantic_value::location::ExpressionLocation,
 ) -> Option<filament_semantic_value::provenance::OccurrenceKey> {
     let graph = package.checked();
-    let expression = filament_exact::Role::new("expression");
     let mut found = graph
         .occurrences()
         .iter()
         .filter(|(key, at)| {
             *at == location
-                && *key.origin().role() == expression
+                && key.origin().role().as_str() == "expression"
                 && graph
                     .semantic_graph()
                     .node(key.node())
@@ -3340,6 +3432,7 @@ impl<'a> ClauseSetup<'a> {
         package: &'a CheckedPackage,
         clause: &QualifiedName,
         observations: &'a fsl_semantics::model::observation::AdmittedObservations,
+        ctx: &EvalContext<'_>,
     ) -> Result<Self, CallFailure> {
         let declaration = resolve_clause(package, clause, observations)?;
         let names: Vec<String> = declaration
@@ -3359,6 +3452,7 @@ impl<'a> ClauseSetup<'a> {
             &names,
             declaration.binds_result(),
             observations,
+            ctx,
         )?;
         Ok(Self {
             declaration,
@@ -3384,6 +3478,14 @@ pub(super) struct ClauseBinding<'a> {
     pub(super) receiver_path: Option<s6a::separation::RuntimeValuePath>,
 }
 
+/// A bounded copy of the observed value bound at clause slot `slot`; a stop
+/// of the copy is the stop of admitting that slot's argument.
+fn copy_binding(value: &Value, slot: usize, ctx: &EvalContext<'_>) -> Result<Value, CallFailure> {
+    value
+        .checked_copy(ctx.bounds(), ctx.builder())
+        .map_err(|stop| bare::call_stop(slot, stop))
+}
+
 /// FR-107: bind a state clause whose reads take `observation`, whose slot
 /// names are `parameters` (`self` first, then `result` when
 /// `binds_result`, then the operation's parameters), over `observations`.
@@ -3394,6 +3496,7 @@ pub(super) fn bind_clause<'a>(
     parameters: &[String],
     binds_result: bool,
     observations: &'a fsl_semantics::model::observation::AdmittedObservations,
+    ctx: &EvalContext<'_>,
 ) -> Result<ClauseBinding<'a>, CallFailure> {
     // The clause's own observation (FR-107): `current` for an
     // invariant, `post` for a postcondition, and `pre` for a
@@ -3420,21 +3523,20 @@ pub(super) fn bind_clause<'a>(
     // rule) -- never decided here by comparing a parameter's name.
     if binds_result {
         remaining.next();
-        let result = observations.result.clone().ok_or_else(|| {
+        let result = observations.result.as_ref().ok_or_else(|| {
             CallFailure::Fault(InternalFault::new("S6a", "postcondition-result-missing"))
         })?;
-        bindings.push(result);
+        bindings.push(copy_binding(result, bindings.len(), ctx)?);
     }
     for parameter in remaining {
-        let value = observations
+        let (_, value) = observations
             .parameters
             .iter()
             .find(|(name, _)| name == parameter)
-            .map(|(_, value)| value.clone())
             .ok_or_else(|| {
                 CallFailure::Fault(InternalFault::new("S6a", "clause-parameter-not-admitted"))
             })?;
-        bindings.push(value);
+        bindings.push(copy_binding(value, bindings.len(), ctx)?);
     }
     let mut reference_origins: Vec<ReferenceOrigins> =
         vec![ReferenceOrigins::default(); bindings.len()];
@@ -3915,7 +4017,7 @@ pub(crate) fn evaluate_source_clause_with_observation(
     ctx: &mut EvalContext<'_>,
     limits: Option<ConsequentObservationLimits>,
 ) -> Result<ClauseEvaluation, CallFailure> {
-    let mut setup = ClauseSetup::of(package, clause, observations)?;
+    let mut setup = ClauseSetup::of(package, clause, observations, ctx)?;
     setup.trail.consequents = limits.map(ConsequentObservation::new);
     let identity = setup.declaration.identity();
     // FR-380-AC-7: an observation listing more objects of a bounded
@@ -4033,7 +4135,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
             Some(expression.0),
             expression.1,
             objects,
-            holds_bindings(clause, over, captures),
+            holds_bindings(clause, over, captures, ctx),
             None,
             ctx,
         )
@@ -4271,10 +4373,13 @@ impl CheckedPackageEvaluation for CheckedPackage {
             mut frame,
             reference_origins,
             unavailable,
+            binder_slots: _,
         } = slot_supply::admit_slot_supply(
             &slot_supply::CheckedHost {
                 package: self,
                 selected,
+                bounds: ctx.bounds(),
+                storage: ctx.builder(),
             },
             &sources,
             selected.frame_len(),
@@ -4312,7 +4417,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
             match selected.reader_slot() {
                 None => {
                     let body = selected.checked_body();
-                    frame.resize(body.frame_slots(frame.len()), None);
+                    frame.resize_with(body.frame_slots(frame.len()), || None);
                     machine!()
                         .run_protocol_frame(body.root(), frame, unavailable)
                         .map_err(CallFailure::Fault)
@@ -4328,7 +4433,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
                             "reader-slot-binder-is-the-selected-frame-slot",
                         )))
                     } else {
-                        frame.resize(projection.frame_slots().max(frame.len()), None);
+                        frame.resize_with(projection.frame_slots().max(frame.len()), || None);
                         let root = evaluate::reader_source::ReaderNode::root(projection);
                         machine!()
                             .run_protocol_frame(root, frame, unavailable)
@@ -4361,7 +4466,8 @@ impl CheckedPackageEvaluation for CheckedPackage {
         ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, CallFailure> {
         let (clause, condition, slots) = source_condition(self.checked(), atom)?;
-        Machine::new(
+        let bindings = holds_bindings(clause, over, captures, ctx);
+        let (machine, bindings) = Machine::new(
             self.checked().scope(),
             self.checked(),
             Some(self.clock_declaration_table()),
@@ -4369,7 +4475,9 @@ impl CheckedPackageEvaluation for CheckedPackage {
             ctx,
             self.checked().dispatch_tables(),
         )
-        .run(condition, slots, holds_bindings(clause, over, captures))
+        .with_entry(bindings);
+        machine
+            .run(condition, slots, bindings)
         .map_err(CallFailure::Fault)
     }
 
@@ -4386,6 +4494,19 @@ impl CheckedPackageEvaluation for CheckedPackage {
     ) -> Result<Evaluation, CallFailure> {
         let (clause, condition, slots) = source_condition(self.checked(), atom)?;
         let reads = std::collections::BTreeMap::new();
+        let absent = match absent_population {
+            Some(population) => {
+                let Value::Reference(key) = &over else {
+                    return Err(CallFailure::Fault(InternalFault::new(
+                        "FR-125",
+                        "absent-model-over-is-reference",
+                    )));
+                };
+                Some((population, key.clone()))
+            }
+            None => None,
+        };
+        let bindings = holds_bindings(clause, over, captures, ctx);
         let mut machine = Machine::with_pre(
             self.checked().scope(),
             self.checked(),
@@ -4399,20 +4520,15 @@ impl CheckedPackageEvaluation for CheckedPackage {
             self.checked().dispatch_tables(),
         )
         .with_reference_bindings(reference_bindings);
-        if let Some(population) = absent_population {
-            let Value::Reference(key) = &over else {
-                return Err(CallFailure::Fault(InternalFault::new(
-                    "FR-125",
-                    "absent-model-over-is-reference",
-                )));
-            };
+        if let Some((population, key)) = absent {
             machine = machine.with_absent_key(0, population.as_str().to_owned(), key.clone());
             if clause.clause().trigger().is_some() {
-                machine = machine.with_absent_key(1, population.as_str().to_owned(), key.clone());
+                machine = machine.with_absent_key(1, population.as_str().to_owned(), key);
             }
         }
+        let (machine, bindings) = machine.with_entry(bindings);
         machine
-            .run(condition, slots, holds_bindings(clause, over, captures))
+            .run(condition, slots, bindings)
             .map_err(CallFailure::Fault)
     }
 
@@ -4433,7 +4549,8 @@ impl CheckedPackageEvaluation for CheckedPackage {
         let mut trail = s6a::separation::Trail::new(observation.clone(), None);
         trail.receiver = Some(over.clone());
         trail.bindings.push(Some(subject.clone()));
-        let (evaluation, trail) = Machine::new(
+        let bindings = holds_bindings(clause, Value::Reference(over.clone()), captures, ctx);
+        let (machine, bindings) = Machine::new(
             self.checked().scope(),
             self.checked(),
             Some(self.clock_declaration_table()),
@@ -4442,11 +4559,9 @@ impl CheckedPackageEvaluation for CheckedPackage {
             self.checked().dispatch_tables(),
         )
         .with_trail(trail)
-        .run_traced(
-            condition,
-            slots,
-            holds_bindings(clause, Value::Reference(over.clone()), captures),
-        )
+        .with_entry(bindings);
+        let (evaluation, trail) = machine
+        .run_traced(condition, slots, bindings)
         .map_err(CallFailure::Fault)?;
         Ok(ClauseEvaluation::new(
             evaluation,
@@ -4471,7 +4586,8 @@ impl CheckedPackageEvaluation for CheckedPackage {
             .ok_or_else(|| {
                 CallFailure::Fault(InternalFault::new("S6a", "guard-resolved-by-clause"))
             })?;
-        Machine::new(
+        let bindings = guard_bindings(over, ctx);
+        let (machine, bindings) = Machine::new(
             self.checked().scope(),
             self.checked(),
             Some(self.clock_declaration_table()),
@@ -4479,7 +4595,9 @@ impl CheckedPackageEvaluation for CheckedPackage {
             ctx,
             self.checked().dispatch_tables(),
         )
-        .run(guard.root(), slots, vec![over.clone(), over])
+        .with_entry(bindings);
+        machine
+            .run(guard.root(), slots, bindings)
         .map_err(CallFailure::Fault)
     }
 
@@ -4498,6 +4616,19 @@ impl CheckedPackageEvaluation for CheckedPackage {
                 CallFailure::Fault(InternalFault::new("S6a", "guard-resolved-by-clause"))
             })?;
         let reads = std::collections::BTreeMap::new();
+        let absent = match absent_population {
+            Some(population) => {
+                let Value::Reference(key) = &over else {
+                    return Err(CallFailure::Fault(InternalFault::new(
+                        "FR-125",
+                        "absent-model-over-is-reference",
+                    )));
+                };
+                Some((population, key.clone()))
+            }
+            None => None,
+        };
+        let bindings = guard_bindings(over, ctx);
         let mut machine = Machine::with_pre(
             self.checked().scope(),
             self.checked(),
@@ -4511,20 +4642,15 @@ impl CheckedPackageEvaluation for CheckedPackage {
             self.checked().dispatch_tables(),
         )
         .with_reference_bindings(reference_bindings);
-        if let Some(population) = absent_population {
-            let Value::Reference(key) = &over else {
-                return Err(CallFailure::Fault(InternalFault::new(
-                    "FR-125",
-                    "absent-model-over-is-reference",
-                )));
-            };
+        if let Some((population, key)) = absent {
             for slot in [0, 1] {
                 machine =
                     machine.with_absent_key(slot, population.as_str().to_owned(), key.clone());
             }
         }
+        let (machine, bindings) = machine.with_entry(bindings);
         machine
-            .run(guard.root(), slots, vec![over.clone(), over])
+            .run(guard.root(), slots, bindings)
             .map_err(CallFailure::Fault)
     }
 
@@ -4682,25 +4808,35 @@ impl CheckedPackageEvaluation for CheckedPackage {
                 .position(|quantifier| quantifier.variable() == trace)
                 .and_then(|index| labels.get(index))
                 .ok_or_else(|| fault("step-predicate-label-of-a-trace"))?;
-            values.push(
-                crate::hyper::slot_value(read, label)
-                    .map_err(|_| fault("step-label-decodes-at-its-type"))?,
-            );
+            match crate::hyper::slot_value(read, label, ctx) {
+                Ok(value) => values.push(value),
+                Err(crate::hyper::SlotFailure::Stopped(stop)) => {
+                    return Err(bare::call_stop(values.len(), stop));
+                }
+                Err(crate::hyper::SlotFailure::Undecodable) => {
+                    return Err(fault("step-label-decodes-at-its-type"));
+                }
+            }
         }
         let (condition, count) = predicate.condition();
         let no_objects: Vec<(filament_exact::ObjectReference, Vec<(&str, FieldValue)>)> =
             Vec::new();
-        let objects = ObjectEnvironment::new(
-            filament_semantic_value::object_closure::ObjectClosure::new(
-                self.checked().scope().types(),
-                no_objects,
-                &[],
-                ctx.bounds(),
-                ctx.builder(),
-            )
-            .map_err(|_| fault("empty-object-closure-admits"))?,
-        );
-        Machine::new(
+        // A stop building the empty closure is held and reported at the
+        // condition's root; the run then reads no object.
+        let (objects, values) = match filament_semantic_value::object_closure::ObjectClosure::new(
+            self.checked().scope().types(),
+            no_objects,
+            &[],
+            ctx.bounds(),
+            ctx.builder(),
+        ) {
+            Ok(closure) => (ObjectEnvironment::new(closure), Ok(values)),
+            Err(filament_semantic_value::object_closure::ObjectClosureError::Stopped(stop)) => {
+                (ObjectEnvironment::default(), Err(stop))
+            }
+            Err(_) => return Err(fault("empty-object-closure-admits")),
+        };
+        let (machine, values) = Machine::new(
             self.checked().scope(),
             self.checked(),
             Some(self.clock_declaration_table()),
@@ -4708,8 +4844,10 @@ impl CheckedPackageEvaluation for CheckedPackage {
             ctx,
             self.checked().dispatch_tables(),
         )
-        .run(condition.root(), count, values)
-        .map_err(CallFailure::Fault)
+        .with_entry(values);
+        machine
+            .run(condition.root(), count, values)
+            .map_err(CallFailure::Fault)
     }
 
     #[implements("FR-107-AC-21", "FR-107-AC-22", "FR-107-AC-23")]
@@ -4772,7 +4910,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
         claim: WitnessClaim<'_>,
         ctx: &mut EvalContext<'_>,
     ) -> Result<Separation, CallFailure> {
-        let setup = ClauseSetup::of(self, clause, observations)?;
+        let setup = ClauseSetup::of(self, clause, observations, ctx)?;
         let graph = self.checked();
         let declaration = setup.declaration;
         let Some((lets, quantifier)) = resolve_quantifier(graph, declaration, claim.quantifier)
@@ -4819,7 +4957,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
         written: &filament_checked::model::timed::CheckedClockWritten,
         ctx: &mut EvalContext<'_>,
     ) -> Result<Option<collection_write::WrittenCollection>, CallFailure> {
-        let setup = ClauseSetup::of(self, clause, observations)?;
+        let setup = ClauseSetup::of(self, clause, observations, ctx)?;
         collection_write::evaluate(self, &setup, field, written, ctx)
     }
 
@@ -4862,20 +5000,21 @@ pub(crate) fn source_post_targets(
     observations: &fsl_semantics::model::observation::AdmittedObservations,
     ctx: &mut EvalContext<'_>,
 ) -> Result<post_targets::PostTargets, CallFailure> {
-    let setup = ClauseSetup::of(package, clause, observations)?;
+    let setup = ClauseSetup::of(package, clause, observations, ctx)?;
     let graph = package.checked();
     let reads: std::collections::BTreeMap<_, _> = setup
         .declaration
         .reads()
         .map(|(location, observation)| (location.clone(), observation))
         .collect();
-    let mut frame: Vec<Option<Value>> = setup.bindings.iter().cloned().map(Some).collect();
-    frame.resize(setup.declaration.slots().max(frame.len()), None);
+    let mut frame: Vec<Option<Value>> = setup.bindings.into_iter().map(Some).collect();
+    frame.resize_with(setup.declaration.slots().max(frame.len()), || None);
     let evaluator_body = setup.declaration.body();
     post_targets::targets(
         evaluator_body.root(),
         setup.declaration.binds_result(),
         |node| {
+            let frame = bare::copy_frame(&*ctx, &frame)?;
             Machine::with_pre(
                 graph.scope(),
                 graph,
@@ -4889,7 +5028,7 @@ pub(crate) fn source_post_targets(
                 graph.dispatch_tables(),
             )
             .with_reference_origins(setup.reference_origins.clone())
-            .run_frame(node, frame.clone())
+            .run_frame(node, frame)
             .map(|evaluation| evaluation.outcome)
             .map_err(CallFailure::Fault)
         },

@@ -44,6 +44,7 @@ mod input;
 mod ledger;
 mod letters;
 mod numbers;
+pub(crate) use numbers::Numbers;
 mod observed;
 mod observed_aggregate;
 mod observed_window;
@@ -65,6 +66,8 @@ mod tuple;
 
 mod visit;
 mod window;
+
+pub(crate) use visit::refusal as stop_refusal;
 
 pub use fsl_eval_kernel::temporal_subject::samples_subject_admitted;
 

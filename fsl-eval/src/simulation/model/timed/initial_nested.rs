@@ -64,7 +64,7 @@ fn holders<'a>(
             for (owner, field, min, max) in &system.clock_counts {
                 policy.poll()?;
                 if *owner != object.type_identity
-                    || matches!(&field.value_type, ValueType::Collection(ty) if ty.element()==&ValueType::Boolean)
+                    || matches!(&*field.value_type, ValueType::Collection(ty) if ty.element()==&ValueType::Boolean)
                     || super::super::clock_size::selected_map(&system.clock_size_places, &field.key)
                 {
                     continue;
@@ -123,7 +123,7 @@ fn materialize(
     for holder in holders {
         policy.poll()?;
         let count = digits.next().ok_or_else(|| stop(BROKEN))?.value;
-        let value = if let ValueType::Collection(sequence) = &holder.field.value_type {
+        let value = if let ValueType::Collection(sequence) = &*holder.field.value_type {
             let mut lengths = Vec::new();
             reserve(
                 p,
@@ -153,10 +153,10 @@ fn materialize(
         )?;
     }
     visit(p)?;
-    let mut values = Vec::new();
-    reserve(p, &mut values, dimension)?;
-    values.resize(dimension, zero());
-    Ok(TimedState::new(next, ClockValuation::new(values)))
+    let numbers = Numbers::of(ctx);
+    let clocks = ClockValuation::from_fn(dimension, ctx.bounds(), ctx.builder(), |_| numbers.zero())
+        .map_err(super::super::walk::stopped)?;
+    Ok(TimedState::new(next, clocks))
 }
 
 /// Walk the prefix tree left to right. A holder's first digit determines

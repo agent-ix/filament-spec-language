@@ -92,7 +92,7 @@ pub(super) fn evaluate(
         return Ok(None);
     };
     let mut frame: Vec<Option<Value>> = setup.bindings.iter().cloned().map(Some).collect();
-    frame.resize(setup.declaration.slots().max(frame.len()), None);
+    frame.resize_with(setup.declaration.slots().max(frame.len()), || None);
     let mut walk = Walk {
         graph: package.checked(),
         clocks: package.clock_declaration_table(),
@@ -264,7 +264,7 @@ impl Walk<'_, '_, '_, '_> {
         run: impl FnOnce(&mut Self) -> Result<T, Short>,
     ) -> Result<T, Short> {
         if self.frame.len() <= slot {
-            self.frame.resize(slot + 1, None);
+            self.frame.resize_with(slot + 1, || None);
         }
         let held = self.frame.get_mut(slot).map(|held| held.replace(value));
         let result = run(self);

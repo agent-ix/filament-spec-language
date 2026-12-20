@@ -12,8 +12,11 @@
 
 use crate::context::EvalContext;
 use crate::simulation::model::ModelKeyError;
-use filament_exact::{Integer, NonZeroInteger, Rational, Stop, StorageLease};
+use crate::temporal::Numbers;
+use filament_exact::{Rational, Stop, StorageBox, StorageLease};
+use fsl_eval_kernel::try_sort_by;
 use fsl_foundation::diagnostic::EncodingRefusal;
+use std::cmp::Ordering;
 use std::convert::Infallible;
 
 use filament_checked::model::probabilistic::DelayDistribution;
@@ -24,15 +27,16 @@ use filament_checked::model::timed::CheckedClockWritten;
 use filament_checked::model::timed::ClockPlaceStep;
 use ix_trace_rs::implements;
 
-use super::{zero, GuardedStep, PlaceConstraint, TimedState, TimedStop, TimedSystem};
+use super::{GuardedStep, PlaceConstraint, TimedState, TimedStop, TimedSystem};
 use crate::simulation::model::TerminalClass;
 
 /// An interval of delays, `lower` to `upper`, each end with whether it is
-/// included; no `upper` is unbounded above.
+/// included; no `upper` is unbounded above. Its ends are held in storage
+/// boxes, so a copy of the interval shares them.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DelayInterval {
-    lower: (Rational, bool),
-    upper: Option<(Rational, bool)>,
+    lower: (StorageBox<Rational>, bool),
+    upper: Option<(StorageBox<Rational>, bool)>,
 }
 
 /// One enabled transition and the finite union of delays at which its clock
@@ -41,52 +45,78 @@ pub struct DelayInterval {
 pub struct ScheduledWindow {
     /// The concrete transition, including its selected arguments.
     pub transition: GuardedStep,
-    /// The delay law declared for this operation; `None` means its delay is
-    /// free and must be chosen by a scheduler.
-    pub distribution: Option<DelayDistribution>,
+    /// The position of the delay law declared for this operation among the
+    /// model's declared delays ([`TimedSystem::delay_law`]); `None` means
+    /// its delay is free and must be chosen by a scheduler.
+    pub delay_law: Option<usize>,
     /// The operation's window, in ascending interval order.
     pub intervals: Vec<DelayInterval>,
 }
 
+/// `value` held under the bounds of `ctx`.
+fn held(value: Rational, ctx: &EvalContext<'_>) -> Result<StorageBox<Rational>, Stop> {
+    StorageBox::admitted(value, ctx.bounds(), ctx.builder())
+}
+
+/// The delay 0 held under the bounds of `ctx`.
+fn held_zero(ctx: &EvalContext<'_>) -> Result<StorageBox<Rational>, Stop> {
+    held(Numbers::of(ctx).zero()?, ctx)
+}
+
 impl DelayInterval {
     /// Every delay `>= 0`.
-    fn all() -> Self {
-        Self {
-            lower: (zero(), true),
+    fn all(ctx: &EvalContext<'_>) -> Result<Self, Stop> {
+        Ok(Self {
+            lower: (held_zero(ctx)?, true),
             upper: None,
-        }
+        })
     }
 
-    /// `[lower, upper]`.
-    pub(crate) fn closed(lower: Rational, upper: Rational) -> Self {
-        Self {
-            lower: (lower, true),
-            upper: Some((upper, true)),
-        }
+    /// `[lower, upper]`, its ends copied under the bounds of `ctx`.
+    pub(crate) fn closed(
+        lower: &Rational,
+        upper: &Rational,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Self, Stop> {
+        let numbers = Numbers::of(ctx);
+        Ok(Self {
+            lower: (held(numbers.copy(lower)?, ctx)?, true),
+            upper: Some((held(numbers.copy(upper)?, ctx)?, true)),
+        })
     }
 
     /// An interval with each end and whether it is included.
     #[cfg(test)]
-    pub(crate) fn between(lower: (Rational, bool), upper: Option<(Rational, bool)>) -> Self {
+    pub(crate) fn between(
+        lower: (StorageBox<Rational>, bool),
+        upper: Option<(StorageBox<Rational>, bool)>,
+    ) -> Self {
         Self { lower, upper }
     }
 
     /// Whether the interval has positive length.
-    pub(crate) fn has_length(&self) -> bool {
-        self.upper
-            .as_ref()
-            .is_none_or(|(upper, _)| *upper > self.lower.0)
+    pub(crate) fn has_length(&self, ctx: &EvalContext<'_>) -> Result<bool, Stop> {
+        match &self.upper {
+            None => Ok(true),
+            Some((upper, _)) => {
+                Ok(Numbers::of(ctx).order(upper, &self.lower.0)? == Ordering::Greater)
+            }
+        }
     }
 
     /// The union of the non-empty `intervals`, in time order, as intervals
     /// that share no delay. Two that meet at an end join only when one of
     /// them includes it, so an excluded delay stays excluded.
     #[implements("FSpec-FR-420-AC-2")]
-    pub(crate) fn union(mut intervals: Vec<Self>) -> Vec<Self> {
-        intervals.sort_by(|left, right| {
-            let by_value = left.lower.0.cmp(&right.lower.0);
-            by_value.then(right.lower.1.cmp(&left.lower.1))
-        });
+    pub(crate) fn union(
+        mut intervals: Vec<Self>,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Vec<Self>, Stop> {
+        let numbers = Numbers::of(ctx);
+        try_sort_by(&mut intervals, |left, right| {
+            let by_value = numbers.order(&left.lower.0, &right.lower.0)?;
+            Ok(by_value.then(right.lower.1.cmp(&left.lower.1)))
+        })?;
         let mut joined: Vec<Self> = Vec::with_capacity(intervals.len());
         for next in intervals {
             let Some(last) = joined.last_mut() else {
@@ -96,21 +126,28 @@ impl DelayInterval {
             let Some((end, end_closed)) = &last.upper else {
                 continue;
             };
-            let meets =
-                next.lower.0 < *end || (next.lower.0 == *end && (*end_closed || next.lower.1));
+            let meets = match numbers.order(&next.lower.0, end)? {
+                Ordering::Less => true,
+                Ordering::Equal => *end_closed || next.lower.1,
+                Ordering::Greater => false,
+            };
             if !meets {
                 joined.push(next);
                 continue;
             }
             let further = match &next.upper {
                 None => true,
-                Some((upper, closed)) => upper > end || (upper == end && *closed),
+                Some((upper, closed)) => match numbers.order(upper, end)? {
+                    Ordering::Greater => true,
+                    Ordering::Equal => *closed,
+                    Ordering::Less => false,
+                },
             };
             if further {
                 last.upper = next.upper;
             }
         }
-        joined
+        Ok(joined)
     }
 
     /// The least delay, and whether it is included.
@@ -121,71 +158,103 @@ impl DelayInterval {
     /// The greatest delay and whether it is included; `None` when the
     /// interval is unbounded above.
     pub fn upper(&self) -> Option<(&Rational, bool)> {
-        self.upper.as_ref().map(|(value, closed)| (value, *closed))
+        self.upper.as_ref().map(|(value, closed)| (&**value, *closed))
     }
 
     /// Whether the interval holds no delay.
-    pub fn is_empty(&self) -> bool {
-        match &self.upper {
+    ///
+    /// # Errors
+    ///
+    /// The stop of the bounded comparison of its ends under `ctx`.
+    pub fn is_empty(&self, ctx: &EvalContext<'_>) -> Result<bool, Stop> {
+        Ok(match &self.upper {
             None => false,
-            Some((upper, closed)) => {
-                upper < &self.lower.0 || (upper == &self.lower.0 && !(*closed && self.lower.1))
-            }
-        }
+            Some((upper, closed)) => match Numbers::of(ctx).order(upper, &self.lower.0)? {
+                Ordering::Less => true,
+                Ordering::Equal => !(*closed && self.lower.1),
+                Ordering::Greater => false,
+            },
+        })
     }
 
     /// Whether `delay` is in the interval.
-    pub fn contains(&self, delay: &Rational) -> bool {
-        let above = delay > &self.lower.0 || (delay == &self.lower.0 && self.lower.1);
-        let below = self
-            .upper
-            .as_ref()
-            .is_none_or(|(upper, closed)| delay < upper || (delay == upper && *closed));
-        above && below
+    ///
+    /// # Errors
+    ///
+    /// The stop of a bounded comparison under `ctx`.
+    pub fn contains(&self, delay: &Rational, ctx: &EvalContext<'_>) -> Result<bool, Stop> {
+        let numbers = Numbers::of(ctx);
+        let above = match numbers.order(delay, &self.lower.0)? {
+            Ordering::Greater => true,
+            Ordering::Equal => self.lower.1,
+            Ordering::Less => false,
+        };
+        let below = match &self.upper {
+            None => true,
+            Some((upper, closed)) => match numbers.order(delay, upper)? {
+                Ordering::Less => true,
+                Ordering::Equal => *closed,
+                Ordering::Greater => false,
+            },
+        };
+        Ok(above && below)
     }
 
     /// The intersection with `other`.
-    #[must_use]
-    pub fn meet(&self, other: &Self) -> Self {
-        let lower = match self.lower.0.cmp(&other.lower.0) {
-            std::cmp::Ordering::Greater => self.lower.clone(),
-            std::cmp::Ordering::Less => other.lower.clone(),
-            std::cmp::Ordering::Equal => (self.lower.0.clone(), self.lower.1 && other.lower.1),
+    ///
+    /// # Errors
+    ///
+    /// The stop of a bounded comparison under `ctx`.
+    pub fn meet(&self, other: &Self, ctx: &EvalContext<'_>) -> Result<Self, Stop> {
+        let numbers = Numbers::of(ctx);
+        let lower = match numbers.order(&self.lower.0, &other.lower.0)? {
+            Ordering::Greater => self.lower.clone(),
+            Ordering::Less => other.lower.clone(),
+            Ordering::Equal => (self.lower.0.clone(), self.lower.1 && other.lower.1),
         };
         let upper = match (&self.upper, &other.upper) {
             (None, upper) | (upper, None) => upper.clone(),
-            (Some(left), Some(right)) => Some(match left.0.cmp(&right.0) {
-                std::cmp::Ordering::Less => left.clone(),
-                std::cmp::Ordering::Greater => right.clone(),
-                std::cmp::Ordering::Equal => (left.0.clone(), left.1 && right.1),
+            (Some(left), Some(right)) => Some(match numbers.order(&left.0, &right.0)? {
+                Ordering::Less => left.clone(),
+                Ordering::Greater => right.clone(),
+                Ordering::Equal => (left.0.clone(), left.1 && right.1),
             }),
         };
-        Self { lower, upper }
+        Ok(Self { lower, upper })
     }
 
     /// The delays `t` at which `value + t op bound` holds.
-    fn of(value: &Rational, op: ClockOp, bound: &Rational) -> Self {
-        let edge = bound.sub(value);
-        match op {
-            ClockOp::Less => Self::below(edge, false),
-            ClockOp::LessOrEqual => Self::below(edge, true),
+    fn of(
+        value: &Rational,
+        op: ClockOp,
+        bound: &Rational,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Self, Stop> {
+        let edge = held(Numbers::of(ctx).sub(bound, value)?, ctx)?;
+        Ok(match op {
+            ClockOp::Less => Self::below(edge, false, ctx)?,
+            ClockOp::LessOrEqual => Self::below(edge, true, ctx)?,
             ClockOp::Equal => Self {
                 lower: (edge.clone(), true),
                 upper: Some((edge, true)),
             },
             ClockOp::GreaterOrEqual => Self::above(edge, true),
             ClockOp::Greater => Self::above(edge, false),
-        }
+        })
     }
 
-    fn below(edge: Rational, closed: bool) -> Self {
-        Self {
-            lower: (zero(), true),
+    fn below(
+        edge: StorageBox<Rational>,
+        closed: bool,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Self, Stop> {
+        Ok(Self {
+            lower: (held_zero(ctx)?, true),
             upper: Some((edge, closed)),
-        }
+        })
     }
 
-    fn above(edge: Rational, closed: bool) -> Self {
+    fn above(edge: StorageBox<Rational>, closed: bool) -> Self {
         Self {
             lower: (edge, closed),
             upper: None,
@@ -193,32 +262,51 @@ impl DelayInterval {
     }
 
     /// The empty interval.
-    fn none() -> Self {
-        Self {
-            lower: (zero(), false),
-            upper: Some((zero(), false)),
-        }
+    fn none(ctx: &EvalContext<'_>) -> Result<Self, Stop> {
+        let zero = held_zero(ctx)?;
+        Ok(Self {
+            lower: (zero.clone(), false),
+            upper: Some((zero, false)),
+        })
     }
 }
 
 /// Whether the union of `intervals` holds every delay in `[0, delay]`.
-fn covers(intervals: &[DelayInterval], delay: &Rational) -> bool {
+fn covers(
+    intervals: &[DelayInterval],
+    delay: &Rational,
+    ctx: &EvalContext<'_>,
+) -> Result<bool, Stop> {
+    let numbers = Numbers::of(ctx);
     // `[0, reach]` is covered when `included`, `[0, reach)` otherwise.
-    let mut reach = zero();
+    let mut reach = held_zero(ctx)?;
     let mut included = false;
     loop {
+        ctx.bounds().poll()?;
         let mut grew = false;
-        for interval in intervals.iter().filter(|interval| !interval.is_empty()) {
+        for interval in intervals {
+            if interval.is_empty(ctx)? {
+                continue;
+            }
             let (lower, lower_closed) = &interval.lower;
-            let joins = lower < &reach || (lower == &reach && (*lower_closed || included));
+            let joins = match numbers.order(lower, &reach)? {
+                Ordering::Less => true,
+                Ordering::Equal => *lower_closed || included,
+                Ordering::Greater => false,
+            };
             if !joins {
                 continue;
             }
             match &interval.upper {
-                None => return true,
+                None => return Ok(true),
                 Some((upper, closed)) => {
-                    if upper > &reach || (upper == &reach && *closed && !included) {
-                        reach.clone_from(upper);
+                    let grows = match numbers.order(upper, &reach)? {
+                        Ordering::Greater => true,
+                        Ordering::Equal => *closed && !included,
+                        Ordering::Less => false,
+                    };
+                    if grows {
+                        reach = upper.clone();
                         included = *closed;
                         grew = true;
                     }
@@ -226,7 +314,11 @@ fn covers(intervals: &[DelayInterval], delay: &Rational) -> bool {
             }
         }
         if !grew {
-            return &reach > delay || (&reach == delay && included);
+            return Ok(match numbers.order(&reach, delay)? {
+                Ordering::Greater => true,
+                Ordering::Equal => included,
+                Ordering::Less => false,
+            });
         }
     }
 }
@@ -277,35 +369,42 @@ impl TimedSystem<'_, '_> {
         let admissible = self.admissible_delays(state, ctx)?;
         let mut windows = Vec::new();
         for transition in self.guarded_steps(&state.discrete, ctx)? {
-            let intervals: Vec<_> = self
-                .enabled_delays(state, &transition, ctx)?
-                .into_iter()
-                .map(|window| window.meet(&admissible))
-                .filter(|window| !window.is_empty())
-                .collect();
+            let mut intervals = Vec::new();
+            for window in self.enabled_delays(state, &transition, ctx)? {
+                let window = window.meet(&admissible, ctx)?;
+                if !window.is_empty(ctx)? {
+                    intervals.push(window);
+                }
+            }
             if intervals.is_empty() {
                 continue;
             }
-            let distribution = self
+            let delay_law = self
                 .system
                 .input()
                 .probabilistic
                 .delays()
                 .iter()
-                .find(|delay| {
+                .position(|delay| {
                     let operation = delay.operation();
                     self.system
                         .operation_text(operation.declaring().clone(), operation.name())
                         == Some(transition.operation())
-                })
-                .map(|delay| delay.distribution().clone());
+                });
             windows.push(ScheduledWindow {
                 transition,
-                distribution,
+                delay_law,
                 intervals,
             });
         }
         Ok(windows)
+    }
+
+    /// The delay law of `window`'s operation, `None` for a free delay.
+    #[must_use]
+    pub fn delay_law(&self, window: &ScheduledWindow) -> Option<&DelayDistribution> {
+        let delays = self.system.input().probabilistic.delays();
+        Some(delays.get(window.delay_law?)?.distribution())
     }
 
     /// The delays admissible at `state` (FR-231 "Delay"): `[0, 0]` under a
@@ -321,12 +420,14 @@ impl TimedSystem<'_, '_> {
         ctx: &mut EvalContext<'_>,
     ) -> Result<DelayInterval, TimedStop> {
         if self.tick.is_some() || self.is_urgent(&state.discrete, ctx)? {
+            let zero = held_zero(ctx)?;
             return Ok(DelayInterval {
-                lower: (zero(), true),
-                upper: Some((zero(), true)),
+                lower: (zero.clone(), true),
+                upper: Some((zero, true)),
             });
         }
-        Ok(self.within(&state.clocks, &self.invariants(&state.discrete, ctx)?, &[]))
+        let invariants = self.invariants(&state.discrete, ctx)?;
+        Ok(self.within(&state.clocks, &invariants, &[], ctx)?)
     }
 
     /// The delays at which every constraint of `constraints` holds of
@@ -336,8 +437,9 @@ impl TimedSystem<'_, '_> {
         clocks: &super::ClockValuation,
         constraints: &[PlaceConstraint],
         reset: &[(usize, Rational)],
-    ) -> DelayInterval {
-        let mut interval = DelayInterval::all();
+        ctx: &EvalContext<'_>,
+    ) -> Result<DelayInterval, Stop> {
+        let mut interval = DelayInterval::all(ctx)?;
         for constraint in constraints {
             let fixed = reset
                 .iter()
@@ -345,18 +447,22 @@ impl TimedSystem<'_, '_> {
                 .find(|(place, _)| *place == constraint.place())
                 .map(|(_, value)| value);
             let Some(value) = clocks.get(constraint.place()) else {
-                return DelayInterval::none();
+                return DelayInterval::none(ctx);
             };
             let holding = match fixed {
-                Some(value) if constraint.op().holds(value, constraint.bound()) => {
-                    DelayInterval::all()
+                Some(value) => {
+                    let bound = constraint.bound();
+                    if constraint.op().holds(value, bound, ctx.bounds(), ctx.builder())? {
+                        DelayInterval::all(ctx)?
+                    } else {
+                        DelayInterval::none(ctx)?
+                    }
                 }
-                Some(_) => DelayInterval::none(),
-                None => DelayInterval::of(value, constraint.op(), constraint.bound()),
+                None => DelayInterval::of(value, constraint.op(), constraint.bound(), ctx)?,
             };
-            interval = interval.meet(&holding);
+            interval = interval.meet(&holding, ctx)?;
         }
-        interval
+        Ok(interval)
     }
 
     /// The delays after which `step` is enabled from `state` (FR-232
@@ -372,17 +478,16 @@ impl TimedSystem<'_, '_> {
         step: &GuardedStep,
         ctx: &mut EvalContext<'_>,
     ) -> Result<Vec<DelayInterval>, TimedStop> {
-        let target = self.within(
-            &state.clocks,
-            &self.invariants(&step.post, ctx)?,
-            &step.resets,
-        );
-        Ok(step
-            .parts
-            .iter()
-            .map(|part| self.within(&state.clocks, part, &[]).meet(&target))
-            .filter(|interval| !interval.is_empty())
-            .collect())
+        let invariants = self.invariants(&step.post, ctx)?;
+        let target = self.within(&state.clocks, &invariants, &step.resets, ctx)?;
+        let mut delays = Vec::new();
+        for part in step.parts.iter() {
+            let interval = self.within(&state.clocks, part, &[], ctx)?.meet(&target, ctx)?;
+            if !interval.is_empty(ctx)? {
+                delays.push(interval);
+            }
+        }
+        Ok(delays)
     }
 
     /// The class of `state` over time (FR-232 "Deadlocks over time").
@@ -398,12 +503,10 @@ impl TimedSystem<'_, '_> {
     ) -> Result<TimedTerminalClass, TimedStop> {
         let admissible = self.admissible_delays(state, ctx)?;
         for step in self.guarded_steps(&state.discrete, ctx)? {
-            if self
-                .enabled_delays(state, &step, ctx)?
-                .iter()
-                .any(|interval| !interval.meet(&admissible).is_empty())
-            {
-                return Ok(TimedTerminalClass::NotTerminal);
+            for interval in self.enabled_delays(state, &step, ctx)? {
+                if !interval.meet(&admissible, ctx)?.is_empty(ctx)? {
+                    return Ok(TimedTerminalClass::NotTerminal);
+                }
             }
         }
         if admissible.upper.is_some() && self.tick.is_none() {
@@ -447,20 +550,23 @@ impl TimedSystem<'_, '_> {
     /// `place` is attained (a closed bound); `false` for a strict bound or no
     /// upper bound. The rule of [`Self::time_lock_attained`] for a clock whose
     /// value is not fixed.
+    ///
+    /// # Errors
+    ///
+    /// The stop of a bounded comparison under `ctx`.
     #[implements("FR-204-AC-44")]
-    #[must_use]
-    pub fn upper_bound_attained(constraints: &[PlaceConstraint], place: usize) -> bool {
-        let tightest = constraints
-            .iter()
-            .filter(|constraint| constraint.place() == place)
-            .fold(DelayInterval::all(), |interval, constraint| {
-                interval.meet(&DelayInterval::of(
-                    &zero(),
-                    constraint.op(),
-                    constraint.bound(),
-                ))
-            });
-        upper_included(&tightest)
+    pub fn upper_bound_attained(
+        constraints: &[PlaceConstraint],
+        place: usize,
+        ctx: &EvalContext<'_>,
+    ) -> Result<bool, Stop> {
+        let zero = Numbers::of(ctx).zero()?;
+        let mut tightest = DelayInterval::all(ctx)?;
+        for constraint in constraints.iter().filter(|constraint| constraint.place() == place) {
+            let bound = DelayInterval::of(&zero, constraint.op(), constraint.bound(), ctx)?;
+            tightest = tightest.meet(&bound, ctx)?;
+        }
+        Ok(upper_included(&tightest))
     }
 
     /// Whether every clock that `constraints` bound from above has its
@@ -468,18 +574,25 @@ impl TimedSystem<'_, '_> {
     /// all closed above can reach an attained end of time; one strict bound
     /// on any clock only approaches it, so no lock is attained (FR-204-AC-44).
     /// A clock with no upper bound is not constrained here.
+    ///
+    /// # Errors
+    ///
+    /// The stop of a bounded comparison under `ctx`.
     #[implements("FR-204-AC-44")]
-    #[must_use]
-    pub fn upper_bounds_attained(constraints: &[PlaceConstraint]) -> bool {
-        constraints
-            .iter()
-            .filter(|constraint| {
-                matches!(
-                    constraint.op(),
-                    ClockOp::Less | ClockOp::LessOrEqual | ClockOp::Equal
-                )
-            })
-            .all(|constraint| Self::upper_bound_attained(constraints, constraint.place()))
+    pub fn upper_bounds_attained(
+        constraints: &[PlaceConstraint],
+        ctx: &EvalContext<'_>,
+    ) -> Result<bool, Stop> {
+        for constraint in constraints {
+            let above = matches!(
+                constraint.op(),
+                ClockOp::Less | ClockOp::LessOrEqual | ClockOp::Equal
+            );
+            if above && !Self::upper_bound_attained(constraints, constraint.place(), ctx)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     /// FR-124's `deadlocked` over time: `state` is terminal after every
@@ -503,7 +616,11 @@ impl TimedSystem<'_, '_> {
     /// Whether `state` admits a positive delay.
     fn delays(&self, state: &TimedState, ctx: &mut EvalContext<'_>) -> Result<bool, TimedStop> {
         let admissible = self.admissible_delays(state, ctx)?;
-        Ok(admissible.upper.is_none_or(|(upper, _)| upper > zero()))
+        let Some((upper, _)) = admissible.upper else {
+            return Ok(true);
+        };
+        let numbers = Numbers::of(ctx);
+        Ok(numbers.order(&upper, &numbers.zero()?)? == Ordering::Greater)
     }
 
     /// Whether `state` is a time-lock that time cannot leave: `Local` when no
@@ -532,10 +649,10 @@ impl TimedSystem<'_, '_> {
         }
         // `Rational` caches, so the visited timed states are a list, which
         // `budget` keeps short.
-        let mut seen = vec![self.key(state)?];
+        let mut seen = vec![self.key(state, ctx)?];
         let mut frontier: Vec<TimedState> = first.into_iter().map(|(_, next)| next).collect();
         while let Some(next) = frontier.pop() {
-            let key = self.key(&next)?;
+            let key = self.key(&next, ctx)?;
             if seen.contains(&key) {
                 continue;
             }
@@ -548,16 +665,17 @@ impl TimedSystem<'_, '_> {
         Ok(Some(TimeLock::NonLocal))
     }
 
-    /// A timed state's identity: its state key and clock valuation.
-    fn key(&self, state: &TimedState) -> Result<(Vec<u8>, super::ClockValuation), TimedStop> {
-        let (bytes, _) = self
-            .system
-            .state_key(
-                &state.discrete,
-                filament_semantic_value::identity_limits::IdentityLimits::default(),
-            )
-            .map_err(|_| crate::simulation::model::walk::stop(crate::simulation::model::BROKEN))?;
-        Ok((bytes, state.clocks.clone()))
+    /// A timed state's identity: its canonical key over the discrete state
+    /// and the clock valuation.
+    fn key(
+        &self,
+        state: &TimedState,
+        ctx: &EvalContext<'_>,
+    ) -> Result<crate::simulation::StateKey, TimedStop> {
+        self.state_key(state, ctx).map_err(|error| match error {
+            ModelKeyError::Stopped(stop) => TimedStop::from(stop),
+            _ => crate::simulation::model::walk::stop(crate::simulation::model::BROKEN).into(),
+        })
     }
 
     /// Whether some step that `constrained` names is enabled at every
@@ -575,7 +693,7 @@ impl TimedSystem<'_, '_> {
                 intervals.extend(self.enabled_delays(state, &step, ctx)?);
             }
         }
-        Ok(covers(&intervals, delay))
+        Ok(covers(&intervals, delay, ctx)?)
     }
 
     /// Every atomic clock constraint of the model: each guard part's, those
@@ -682,23 +800,32 @@ impl TimedSystem<'_, '_> {
 
     /// The largest constant any guard, time invariant or reset of the model
     /// compares a clock with (FR-236 "Timed lasso").
+    ///
+    /// # Errors
+    ///
+    /// The stop of a bounded comparison or copy under `ctx`.
     #[implements("FR-236-AC-3")]
-    pub fn max_constant(&self) -> Rational {
+    pub fn max_constant(&self, ctx: &EvalContext<'_>) -> Result<Rational, Stop> {
+        let numbers = Numbers::of(ctx);
+        let mut max = numbers.zero()?;
         let Some(model) = self.timed_model() else {
-            return zero();
+            return Ok(max);
         };
         let compared = self
             .compared_constraints()
             .into_iter()
-            .map(|constraint| constraint.bound().clone());
+            .map(CheckedClockConstraint::bound);
         let resets = model
             .resets()
             .iter()
             .flat_map(|resets| resets.resets())
-            .map(|reset| reset.value().clone());
-        compared
-            .chain(resets)
-            .fold(zero(), |max, value| if value > max { value } else { max })
+            .map(|reset| reset.value());
+        for value in compared.chain(resets) {
+            if numbers.order(value, &max)? == Ordering::Greater {
+                max = numbers.copy(value)?;
+            }
+        }
+        Ok(max)
     }
 
     /// FR-232 "Fairness over time": whether the loop of `behaviour` from
@@ -728,7 +855,7 @@ impl TimedSystem<'_, '_> {
         constrained: impl Fn(&GuardedStep) -> bool,
         ctx: &mut EvalContext<'_>,
     ) -> Result<bool, TimedStop> {
-        let Some(repetition) = self.repetition(behaviour, entry, stutter_delay) else {
+        let Some(repetition) = self.repetition(behaviour, entry, stutter_delay, ctx)? else {
             return Ok(true);
         };
         if repetition.takes(&constrained) {
@@ -736,10 +863,11 @@ impl TimedSystem<'_, '_> {
         }
         let mut state = repetition.start.clone();
         for (delay, step) in &repetition.windows {
-            if !self.enabled_throughout(&state, &self.instants(delay), &constrained, ctx)? {
+            let instants = self.instants(delay, ctx)?;
+            if !self.enabled_throughout(&state, &instants, &constrained, ctx)? {
                 return Ok(true);
             }
-            state = Self::after(state, delay, *step);
+            state = Self::after(state, delay, *step, ctx)?;
         }
         Ok(false)
     }
@@ -764,7 +892,7 @@ impl TimedSystem<'_, '_> {
         constrained: impl Fn(&GuardedStep) -> bool,
         ctx: &mut EvalContext<'_>,
     ) -> Result<bool, TimedStop> {
-        let Some(repetition) = self.repetition(behaviour, entry, stutter_delay) else {
+        let Some(repetition) = self.repetition(behaviour, entry, stutter_delay, ctx)? else {
             return Ok(true);
         };
         if repetition.takes(&constrained) {
@@ -792,7 +920,7 @@ impl TimedSystem<'_, '_> {
         stutter_delay: &Rational,
         ctx: &mut EvalContext<'_>,
     ) -> Result<Vec<Vec<GuardedStep>>, TimedStop> {
-        match self.repetition(behaviour, entry, stutter_delay) {
+        match self.repetition(behaviour, entry, stutter_delay, ctx)? {
             Some(repetition) => self.enabled_by_window(&repetition, ctx),
             None => Ok(Vec::new()),
         }
@@ -807,49 +935,58 @@ impl TimedSystem<'_, '_> {
         let mut enabled = Vec::with_capacity(repetition.windows.len());
         for (delay, step) in &repetition.windows {
             let window = DelayInterval {
-                lower: (zero(), true),
-                upper: Some((self.instants(delay), true)),
+                lower: (held_zero(ctx)?, true),
+                upper: Some((held(self.instants(delay, ctx)?, ctx)?, true)),
             };
             let mut here = Vec::new();
             for candidate in self.guarded_steps(&state.discrete, ctx)? {
-                if self
-                    .enabled_delays(&state, &candidate, ctx)?
-                    .iter()
-                    .any(|interval| !interval.meet(&window).is_empty())
-                {
+                let mut open = false;
+                for interval in self.enabled_delays(&state, &candidate, ctx)? {
+                    if !interval.meet(&window, ctx)?.is_empty(ctx)? {
+                        open = true;
+                        break;
+                    }
+                }
+                if open {
                     here.push(candidate);
                 }
             }
             enabled.push(here);
-            state = Self::after(state, delay, *step);
+            state = Self::after(state, delay, *step, ctx)?;
         }
         Ok(enabled)
     }
 
     /// The delays of a window of `delay` at which the loop is observed:
     /// all of `[0, delay]`, or only 0 under a tick source.
-    fn instants(&self, delay: &Rational) -> Rational {
+    fn instants(&self, delay: &Rational, ctx: &EvalContext<'_>) -> Result<Rational, Stop> {
+        let numbers = Numbers::of(ctx);
         if self.tick.is_some() {
-            zero()
+            numbers.zero()
         } else {
-            delay.clone()
+            numbers.copy(delay)
         }
     }
 
     /// The timed state after a window: `delay`, then `step` (the idle
     /// tail's stutter when `None`).
-    fn after(state: TimedState, delay: &Rational, step: Option<&GuardedStep>) -> TimedState {
-        let delayed = state.clocks.delayed(delay);
-        match step {
+    fn after(
+        state: TimedState,
+        delay: &Rational,
+        step: Option<&GuardedStep>,
+        ctx: &EvalContext<'_>,
+    ) -> Result<TimedState, Stop> {
+        let delayed = state.clocks.delayed(delay, ctx.bounds(), ctx.builder())?;
+        Ok(match step {
             Some(step) => TimedState {
                 discrete: step.post.clone(),
-                clocks: step.reset(&delayed),
+                clocks: step.reset(&delayed, ctx.bounds(), ctx.builder())?,
             },
             None => TimedState {
                 discrete: state.discrete,
                 clocks: delayed,
             },
-        }
+        })
     }
 
     /// The repetition of the loop of `behaviour` from `entry` that every
@@ -859,9 +996,13 @@ impl TimedSystem<'_, '_> {
         behaviour: &'b super::TimedBehaviour,
         entry: usize,
         stutter_delay: &Rational,
-    ) -> Option<Repetition<'b>> {
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<Repetition<'b>>, Stop> {
+        let numbers = Numbers::of(ctx);
         let positions = behaviour.positions();
-        let looped = positions.get(entry..).filter(|looped| !looped.is_empty())?;
+        let Some(looped) = positions.get(entry..).filter(|looped| !looped.is_empty()) else {
+            return Ok(None);
+        };
         let steps: Vec<&GuardedStep> = looped
             .iter()
             .skip(1)
@@ -869,52 +1010,54 @@ impl TimedSystem<'_, '_> {
             .collect();
         // Each window of one repetition: the delay before it and the step
         // that ends it, the idle tail's being the stutter step.
-        let windows: Vec<(Rational, Option<&GuardedStep>)> = if looped.len() == 1 {
-            vec![(stutter_delay.clone(), None)]
+        let mut windows: Vec<(Rational, Option<&GuardedStep>)> = Vec::new();
+        if looped.len() == 1 {
+            windows.push((numbers.copy(stutter_delay)?, None));
         } else {
-            looped
-                .windows(2)
-                .map(|pair| {
-                    let tick = pair[1]
-                        .step
-                        .as_ref()
-                        .map_or_else(zero, |step| self.tick_of(&step.operation));
-                    (
-                        pair[1].stamp.sub(&pair[0].stamp).sub(&tick),
-                        pair[1].step.as_ref(),
-                    )
-                })
-                .collect()
-        };
-        let total = windows
-            .iter()
-            .fold(zero(), |sum, (delay, _)| sum.add(delay));
+            for pair in looped.windows(2) {
+                ctx.bounds().poll()?;
+                let mut delay = numbers.sub(&pair[1].stamp, &pair[0].stamp)?;
+                let step = pair[1].step.as_ref();
+                if let Some(tick) = step.and_then(|step| self.tick_of(&step.operation)) {
+                    delay = numbers.sub(&delay, tick)?;
+                }
+                windows.push((delay, step));
+            }
+        }
+        let zero = numbers.zero()?;
+        let mut total = numbers.zero()?;
+        for (delay, _) in &windows {
+            total = numbers.add(&total, delay)?;
+        }
         // Shift each clock the loop never resets past every constant.
         let mut clocks = looped[0].state.clocks.clone();
-        if total > zero() {
-            let ceiling = self.max_constant();
+        if numbers.order(&total, &zero)? == Ordering::Greater {
+            let ceiling = self.max_constant(ctx)?;
             let reset = |place: usize| {
                 steps
                     .iter()
                     .any(|step| step.resets.iter().any(|(reset, _)| *reset == place))
             };
-            let mut shifted = clocks.0.clone();
-            for (place, value) in shifted.iter_mut().enumerate() {
-                if reset(place) {
-                    continue;
-                }
-                *value = past(value, &ceiling, &total);
-            }
-            clocks = super::ClockValuation(shifted);
+            let start = looped[0].state.clocks.values();
+            clocks = super::ClockValuation::from_fn(
+                start.len(),
+                ctx.bounds(),
+                ctx.builder(),
+                |place| match start.get(place) {
+                    Some(value) if reset(place) => numbers.copy(value),
+                    Some(value) => past(value, &ceiling, &total, numbers),
+                    None => numbers.zero(),
+                },
+            )?;
         }
-        Some(Repetition {
+        Ok(Some(Repetition {
             start: TimedState {
                 discrete: looped[0].state.discrete.clone(),
                 clocks,
             },
             windows,
             steps,
-        })
+        }))
     }
 }
 
@@ -937,20 +1080,22 @@ impl Repetition<'_> {
 /// at least 1 when `value <= ceiling` and 0 otherwise; `total` is positive.
 /// Computed at once, so a constant of any size costs no more than a small
 /// one.
-fn past(value: &Rational, ceiling: &Rational, total: &Rational) -> Rational {
-    if value > ceiling {
-        return value.clone();
+fn past(
+    value: &Rational,
+    ceiling: &Rational,
+    total: &Rational,
+    numbers: Numbers<'_>,
+) -> Result<Rational, Stop> {
+    if numbers.order(value, ceiling)? == Ordering::Greater {
+        return numbers.copy(value);
     }
-    // `gap >= 0`, and its denominator is positive, so nonzero.
-    let Some(gap) = ceiling.sub(value).div(total) else {
-        return value.clone();
+    // `gap >= 0`; `total` is positive, so the division is defined.
+    let Some(gap) = numbers.div(&numbers.sub(ceiling, value)?, total)? else {
+        return numbers.copy(value);
     };
-    let Ok(denominator) = NonZeroInteger::try_from(gap.denominator()) else {
-        return value.clone();
-    };
-    let (whole, _) = gap.numerator().div_mod_floor(denominator);
-    let count = Rational::from_integer(whole.add(&Integer::one()));
-    value.add(&total.mul(&count))
+    let whole = numbers.rational(&numbers.floor(&gap)?)?;
+    let count = numbers.add(&whole, &numbers.one()?)?;
+    numbers.add(value, &numbers.mul(total, &count)?)
 }
 
 /// Funding hooks for this one original source walk and carry closure. The
@@ -984,11 +1129,8 @@ impl<'a, 'b> CallerFunding<'a, 'b> {
     const fn new(ctx: &'a EvalContext<'b>) -> Self {
         Self { ctx, lease: None }
     }
-    fn stopped(stop: Stop) -> ModelKeyError {
-        match stop {
-            Stop::Cancelled { cause } => ModelKeyError::Cancelled(cause),
-            other => ModelKeyError::Stopped(other),
-        }
+    const fn stopped(stop: Stop) -> ModelKeyError {
+        ModelKeyError::Stopped(stop)
     }
     fn poll(&self) -> Result<(), ModelKeyError> {
         self.ctx.bounds().poll().map_err(Self::stopped)

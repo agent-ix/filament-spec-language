@@ -111,6 +111,16 @@ pub enum NotSimulated {
     /// stops at the first state or successor that fails to encode.
     #[error(transparent)]
     KeyEncoding(#[from] EncodingRefusal),
+    /// The kernel stopped the request under the caller's bounds or storage
+    /// before it was decided: a stop, never a verdict about the request.
+    #[error("the request stopped: {0:?}")]
+    Stopped(filament_exact::Stop),
+}
+
+impl From<filament_exact::Stop> for NotSimulated {
+    fn from(stop: filament_exact::Stop) -> Self {
+        Self::Stopped(stop)
+    }
 }
 
 impl NotSimulated {
@@ -124,6 +134,9 @@ impl NotSimulated {
                 }
                 _ => None,
             },
+            Self::Stopped(stop) | Self::Extent(ClassifyFailure::Stopped(stop)) => {
+                crate::simulation::ExpansionStop::from_stop(stop.clone()).allocation_requested
+            }
             _ => None,
         }
     }
@@ -193,6 +206,9 @@ impl NotSimulated {
             Self::Extent(ClassifyFailure::Limit(exceeded))
             | Self::KeyEncoding(EncodingRefusal::Limit(exceeded)) => Some(exceeded.catalog_code()),
             Self::Extent(ClassifyFailure::Fault(fault)) => Some(fault.catalog_code()),
+            Self::Stopped(stop) | Self::Extent(ClassifyFailure::Stopped(stop)) => {
+                Some(crate::simulation::ExpansionStop::from_stop(stop.clone()).cause)
+            }
         }
     }
 
@@ -218,7 +234,9 @@ impl NotSimulated {
             | Self::ProtocolInitial(_)
             | Self::KeyEncoding(EncodingRefusal::NoEncoding(_))
             | Self::Extent(ClassifyFailure::Fault(_))
-            | Self::GeneratorMismatch { .. } => None,
+            | Self::GeneratorMismatch { .. }
+            | Self::Stopped(_)
+            | Self::Extent(ClassifyFailure::Stopped(_)) => None,
         }
     }
 }
