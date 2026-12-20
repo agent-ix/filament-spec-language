@@ -14,26 +14,27 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::context::EvalContext;
+use crate::temporal::numbers::Numbers;
 use filament_checked::model::temporal::{
     Activation, BinaryTemporal, CheckedFormula, CheckedInterval, FormulaNode, TemporalProfile,
     UnaryTemporal,
-};
-use filament_eval::CallFailure;
-use filament_exact::Meter;
-use fsl_package_read::checked_views::{
-    activation_relation, instance_bound_atoms as view_bound_atoms, temporal_subject,
-    ActivationArgument as WireActivation, ClauseOccurrence, FormulaNodeUse, FormulaOperation,
-    TemporalSubjectView, ViewRefusal,
 };
 use filament_contract_model::{
     CheckedNodeId, CheckedNodeKind, CheckedOccurrence, CheckedPackageV2, CheckedSelection,
     ExactTypeProjection, ExactTypeProjectionError, NativeJoinBudget, SelectedExactIdentities,
     TemporalBinding,
 };
+use filament_eval::CallFailure;
 use fsl_package_base::Emission;
-use fsl_package_read::BarePackage;
-use fsl_package_read::source_read::AdmittedPackageRead;
 use fsl_package_base::TemporalClauseRef;
+use fsl_package_read::checked_views::{
+    activation_relation, instance_bound_atoms as view_bound_atoms, temporal_subject,
+    ActivationArgument as WireActivation, ClauseOccurrence, FormulaNodeUse, FormulaOperation,
+    TemporalSubjectView, ViewRefusal,
+};
+use fsl_package_read::source_read::AdmittedPackageRead;
+use fsl_package_read::BarePackage;
 
 use super::call::{
     evaluate_temporal_evidence, fault, refusal, select_occurrence, EvaluatedEvidence,
@@ -275,7 +276,9 @@ impl<'p> EvidencePackage<'p> {
                 fsl_package_base::internal::temporal_clause_ref_fields(found);
             let source_name = graph
                 .temporal_clauses()
-                .get(fsl_package_base::internal::temporal_clause_ref_position(found))
+                .get(fsl_package_base::internal::temporal_clause_ref_position(
+                    found,
+                ))
                 .map(|node| node.clause().name());
             rows.names.iter().any(|row| {
                 row.declaration == *declaration
@@ -574,6 +577,7 @@ impl<'p> EvidencePackage<'p> {
         &self,
         clause: &CheckedNodeId,
         occurrence: Option<&CheckedOccurrence>,
+        ctx: &EvalContext<'_>,
     ) -> Result<EvidenceSubject<'_>, CallFailure> {
         let unresolved = || refusal("clause-root-unresolved", "clause", &[]);
         let unreadable = |reason: &'static str| {
@@ -626,7 +630,7 @@ impl<'p> EvidencePackage<'p> {
         let profile = finite_window_profile(profile_row.definition.identity.as_ref())
             .ok_or_else(|| unreadable("profile-unknown"))?;
         let graph = view.formula_graph();
-        let formula = ClauseFormula::of_graph(graph);
+        let formula = ClauseFormula::of_graph(graph, ctx);
         let reads = view_bound_atoms(&view).map_err(|_| unreadable("atom-count"))?;
         let instance_bound =
             bound_atom_indices(graph, &reads).ok_or_else(|| unreadable("atom-count"))?;
@@ -661,10 +665,12 @@ impl<'p> EvidencePackage<'p> {
                 .source()
                 .checked()
                 .temporal_clauses()
-                .get(fsl_package_base::internal::temporal_clause_ref_position(found))
+                .get(fsl_package_base::internal::temporal_clause_ref_position(
+                    found,
+                ))
                 .ok_or_else(unresolved)?;
             let evaluator_clause = node.clause();
-            if !same_formula(graph, evaluator_clause.formula()) {
+            if !same_formula(graph, evaluator_clause.formula(), &Numbers::of(ctx)) {
                 return Err(unreadable("formula-differs"));
             }
         }
@@ -726,10 +732,10 @@ impl<'p> EvidencePackage<'p> {
         producer: &filament_observation::AdmittedStaticBundle,
         clause: &CheckedNodeId,
         request: &EvidenceRequest,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<EvaluatedEvidence, CallFailure> {
-        let subject = self.subject(clause, request.occurrence.as_ref())?;
-        evaluate_temporal_evidence(producer, &subject, request, meter)
+        let subject = self.subject(clause, request.occurrence.as_ref(), &*ctx)?;
+        evaluate_temporal_evidence(producer, &subject, request, ctx)
     }
 }
 
@@ -783,33 +789,40 @@ enum IntervalKey {
 }
 
 /// The operation identity of `node` and its interval.
-fn operation_of(node: &FormulaNode) -> Option<(&'static str, Option<IntervalKey>)> {
+fn operation_of(
+    node: &FormulaNode,
+    numbers: &Numbers<'_>,
+) -> Option<(&'static str, Option<IntervalKey>)> {
     use filament_semantic_value::bound::TemporalUpper;
-    let key = |interval: &Option<CheckedInterval>| {
-        interval.as_ref().map(|interval| match interval {
-            CheckedInterval::Steps(steps) => IntervalKey::Steps {
-                lower: steps.lower(),
-                upper: match steps.upper() {
-                    TemporalUpper::Finite(upper) => Some(upper),
-                    TemporalUpper::Open => None,
-                },
-            },
-            // A finite-window clause holds only step intervals (FR-326): a
-            // timed interval is the timed profile's, in its rational form.
-            CheckedInterval::Timed(timed) => IntervalKey::Timed {
-                lower: (
-                    timed.lower().numerator().to_string(),
-                    timed.lower().denominator().to_string(),
-                ),
-                upper: timed.upper().map(|upper| {
-                    (
-                        upper.numerator().to_string(),
-                        upper.denominator().to_string(),
-                    )
+    let pair = |ratio: &filament_exact::Rational| -> Option<(String, String)> {
+        Some((
+            numbers.decimal(ratio.numerator()).ok()?,
+            numbers.decimal(ratio.denominator()).ok()?,
+        ))
+    };
+    let key = |interval: &Option<CheckedInterval>| -> Option<Option<IntervalKey>> {
+        interval
+            .as_ref()
+            .map(|interval| match interval {
+                CheckedInterval::Steps(steps) => Some(IntervalKey::Steps {
+                    lower: steps.lower(),
+                    upper: match steps.upper() {
+                        TemporalUpper::Finite(upper) => Some(upper),
+                        TemporalUpper::Open => None,
+                    },
                 }),
-                closed: (timed.lower_closed(), timed.upper_closed()),
-            },
-        })
+                // A finite-window clause holds only step intervals (FR-326): a
+                // timed interval is the timed profile's, in its rational form.
+                CheckedInterval::Timed(timed) => Some(IntervalKey::Timed {
+                    lower: pair(timed.lower())?,
+                    upper: match timed.upper() {
+                        Some(upper) => Some(pair(upper)?),
+                        None => None,
+                    },
+                    closed: (timed.lower_closed(), timed.upper_closed()),
+                }),
+            })
+            .transpose()
     };
     Some(match node {
         FormulaNode::Constant(true) => ("filament.op.temporal.true", None),
@@ -829,7 +842,7 @@ fn operation_of(node: &FormulaNode) -> Option<(&'static str, Option<IntervalKey>
                 UnaryTemporal::Once => "filament.op.temporal.once",
                 UnaryTemporal::Historically => "filament.op.temporal.historically",
             },
-            key(interval),
+            key(interval)?,
         ),
         FormulaNode::Binary {
             operator, interval, ..
@@ -840,17 +853,20 @@ fn operation_of(node: &FormulaNode) -> Option<(&'static str, Option<IntervalKey>
                 BinaryTemporal::Since => "filament.op.temporal.since",
                 BinaryTemporal::Triggered => "filament.op.temporal.triggered",
             },
-            key(interval),
+            key(interval)?,
         ),
     })
 }
 
 /// The interval of a package entry as [`operation_of`] keys the checked one.
-fn graph_key(node: &FormulaNodeUse<'_>) -> Option<Option<IntervalKey>> {
+fn graph_key(node: &FormulaNodeUse<'_>, numbers: &Numbers<'_>) -> Option<Option<IntervalKey>> {
     use filament_contract_model::CheckedIntervalEnd::Closed;
     use filament_contract_model::CheckedOperationInterval as Interval;
     let pair = |bound: &filament_contract_model::CheckedOperationRational| {
-        (bound.numerator.to_string(), bound.denominator.to_string())
+        Some((
+            numbers.decimal(&bound.numerator).ok()?,
+            numbers.decimal(&bound.denominator).ok()?,
+        ))
     };
     Some(match node.interval.as_ref() {
         None => None,
@@ -874,8 +890,11 @@ fn graph_key(node: &FormulaNodeUse<'_>) -> Option<Option<IntervalKey>> {
                 })
             }
             _ => Some(IntervalKey::Timed {
-                lower: pair(lower),
-                upper: upper.as_ref().map(pair),
+                lower: pair(lower)?,
+                upper: match upper.as_ref() {
+                    Some(upper) => Some(pair(upper)?),
+                    None => None,
+                },
                 closed: (*lower_end == Closed, *upper_end == Closed),
             }),
         },
@@ -889,7 +908,11 @@ fn graph_key(node: &FormulaNodeUse<'_>) -> Option<Option<IntervalKey>> {
 /// and its work counters and atom mapping on the package's, so the two must
 /// agree for the call to assess the clause the package holds (FR-515 "One
 /// evaluator formula").
-fn same_formula(graph: &[FormulaNodeUse<'_>], formula: &CheckedFormula) -> bool {
+fn same_formula(
+    graph: &[FormulaNodeUse<'_>],
+    formula: &CheckedFormula,
+    numbers: &Numbers<'_>,
+) -> bool {
     let mut position = 0_usize;
     let mut operands: Vec<Vec<usize>> = vec![Vec::new(); graph.len()];
     let mut pending = vec![(formula.root(), None::<usize>)];
@@ -898,10 +921,10 @@ fn same_formula(graph: &[FormulaNodeUse<'_>], formula: &CheckedFormula) -> bool 
         else {
             return false;
         };
-        let Some((operation, interval)) = operation_of(node) else {
+        let Some((operation, interval)) = operation_of(node, numbers) else {
             return false;
         };
-        if entry.operation != operation || graph_key(entry) != Some(interval) {
+        if entry.operation != operation || graph_key(entry, numbers) != Some(interval) {
             return false;
         }
         if let Some(parent) = parent {
@@ -952,7 +975,7 @@ pub fn native_atom_operands(view: &TemporalSubjectView<'_>) -> Vec<Option<Checke
 
 #[cfg(test)]
 mod tests {
-    use super::{finite_window_profile, operation_of};
+    use super::{finite_window_profile, operation_of, Numbers};
     use filament_checked::model::temporal::{FormulaNode, TemporalProfile};
 
     /// FR-516 "Window aggregate atoms": the package cross-check reads no
@@ -963,14 +986,18 @@ mod tests {
         // source spans are read from `TemporalClauseFacts`, asserted in
         // `an_aggregate_and_a_holds_atom_read_their_source_spans_from_the_clause_facts`
         // (tests/it/package_aggregate_route.rs).
-        assert_eq!(
-            operation_of(&FormulaNode::Aggregate),
-            Some(("filament.op.temporal.aggregate", None))
-        );
-        assert_eq!(
-            operation_of(&FormulaNode::Holds).map(|(identity, _)| identity),
-            Some("filament.op.temporal.holds")
-        );
+        let bounds = crate::temporal::testing::bounds();
+        crate::temporal::testing::with_context(&bounds, |ctx| {
+            let numbers = Numbers::of(&*ctx);
+            assert_eq!(
+                operation_of(&FormulaNode::Aggregate, &numbers),
+                Some(("filament.op.temporal.aggregate", None))
+            );
+            assert_eq!(
+                operation_of(&FormulaNode::Holds, &numbers).map(|(identity, _)| identity),
+                Some("filament.op.temporal.holds")
+            );
+        });
     }
 
     /// FR-532 `profile`, FR-531-AC-6: the closed table of the finite-window

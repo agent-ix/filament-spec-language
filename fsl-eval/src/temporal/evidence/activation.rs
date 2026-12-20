@@ -17,7 +17,7 @@ use filament_checked::model::temporal::Activation as ClauseActivation;
 use crate::temporal::facts::ClauseFacts;
 use filament_exact::ValueType;
 
-use super::counters::{CallMeter, EvidenceStop, Visit};
+use super::counters::{CallCounters, EvidenceStop, Visit};
 use super::ledger::{
     CaptureEntry, CaptureEnvironment, EvidenceLedger, ObligationKey, RetainedInstance,
     SourceBinding,
@@ -237,7 +237,7 @@ pub enum ActivationStop {
     Contradiction(Contradiction),
     /// A surplus-capture refusal; nothing was charged.
     Surplus(SurplusCapture),
-    /// A counter or the meter stopped the work.
+    /// A counter or the execution context stopped the work.
     Stop(EvidenceStop),
 }
 
@@ -331,12 +331,12 @@ struct Arrival<'a> {
 ///
 /// [`ActivationStop::Contradiction`] when one identity carries two payloads
 /// (nothing is charged and the ledger is as it was), and
-/// [`ActivationStop::Stop`] when a counter or the meter refuses a charge.
+/// [`ActivationStop::Stop`] when a counter or the execution context refuses a charge.
 pub fn activate(
     clause: &ClauseShape,
     obligation: &ObligationKey,
     input: ActivationInput,
-    call: &mut CallMeter<'_>,
+    call: &mut CallCounters<'_, '_>,
 ) -> Result<ActivationResult, ActivationStop> {
     if let Some(contradiction) = input.contradiction(obligation) {
         return Err(ActivationStop::Contradiction(contradiction));
@@ -464,7 +464,7 @@ pub(super) fn retained_instance(
     identity: &SemanticTriggerIdentity,
     entry: &RetainedInstance,
     input: &ActivationInput,
-    call: &mut CallMeter<'_>,
+    call: &mut CallCounters<'_, '_>,
 ) -> Result<Instance, EvidenceStop> {
     let fault = retained_fault(input, identity, entry, call)?;
     Ok(instance_of(identity, entry, fault))
@@ -474,7 +474,7 @@ fn retained_fault(
     input: &ActivationInput,
     identity: &SemanticTriggerIdentity,
     entry: &RetainedInstance,
-    call: &mut CallMeter<'_>,
+    call: &mut CallCounters<'_, '_>,
 ) -> Result<Option<ActivationFault>, EvidenceStop> {
     for capture in entry.environment().entries() {
         if input.is_evicted_capture(identity, capture.name()) {
@@ -500,7 +500,7 @@ fn establish(
     clause: &ClauseShape,
     input: &ActivationInput,
     arrival: &Arrival<'_>,
-    call: &mut CallMeter<'_>,
+    call: &mut CallCounters<'_, '_>,
     created: u64,
 ) -> Result<Established, EvidenceStop> {
     let fault = |subject, kind| Ok(Established::Faulted(ActivationFault { subject, kind }));

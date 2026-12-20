@@ -6,7 +6,7 @@
 //!
 //! [`evaluate`] settles a [`CheckedTemporalClause`] on a [`TemporalTrace`]:
 //! it reads the clause's letter through a [`TemporalLetters`], visits the
-//! formula with a work unit charged on the caller's meter for each visit,
+//! formula with one dispatch of the caller's execution context for each visit,
 //! and returns a [`TemporalOutcome`], or [`TemporalRefusal`] for a trace it
 //! cannot read. [`evaluate_at`] reads the formula at one position, and
 //! [`unrolling`] states the positions a lasso is unrolled to (ADR-018 SM-8).
@@ -43,6 +43,7 @@ mod finite_window;
 mod input;
 mod ledger;
 mod letters;
+mod numbers;
 mod observed;
 mod observed_aggregate;
 mod observed_window;
@@ -52,6 +53,8 @@ mod position;
 mod steps;
 mod stream;
 mod tape;
+#[cfg(test)]
+pub(crate) mod testing;
 mod tick_monitor;
 mod tick_shape;
 mod timed;
@@ -60,6 +63,7 @@ mod timed_idle;
 mod timed_measure;
 mod tuple;
 
+mod visit;
 mod window;
 
 pub use fsl_eval_kernel::temporal_subject::samples_subject_admitted;
@@ -105,7 +109,8 @@ pub use outcome::{
 pub use position::{PositionRefusal, TemporalPosition};
 pub use stream::{ClauseStream, StreamStop};
 pub use tape::{
-    read_object_letter, read_sample_letter, LetterTape, TapeEntry, TapeLetter, TapeReading,
+    read_object_letter, read_sample_letter, share_value, LetterTape, TapeEntry, TapeLetter,
+    TapeReading,
 };
 pub use tick_monitor::{
     definitely_before, within_bound, TickBound, TickMonitorReference, TickMonitorSpec, TickOutcome,
@@ -129,8 +134,8 @@ pub use window::{
     DEFAULT_MAX_WINDOW_VALUES, MAX_WINDOW_VALUES_SETTING,
 };
 
+use crate::context::EvalContext;
 use filament_checked::model::temporal::CheckedTemporalClause;
-use filament_exact::Meter;
 use ix_trace_rs::implements;
 
 /// Evaluate `clause` on `trace` under the clause's profile (FR-327 for a
@@ -143,14 +148,14 @@ pub fn evaluate<L: TemporalLetters>(
     clause: &CheckedTemporalClause,
     trace: TemporalTrace,
     letters: &mut L,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<TemporalOutcome, TemporalRefusal> {
     engine::run(
         engine::Subject::of_clause(clause),
         trace,
         engine::Goal::Clause,
         letters,
-        meter,
+        ctx,
     )
 }
 
@@ -165,7 +170,7 @@ pub(crate) fn evaluate_plan_stutter<L: TemporalLetters>(
     clause: &CheckedTemporalClause,
     len: u64,
     letters: &mut L,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<TemporalOutcome, TemporalRefusal> {
     use filament_checked::model::temporal::TemporalProfile;
 
@@ -189,7 +194,7 @@ pub(crate) fn evaluate_plan_stutter<L: TemporalLetters>(
         },
         engine::Goal::Clause,
         letters,
-        meter,
+        ctx,
     )
 }
 
@@ -202,7 +207,7 @@ pub fn evaluate_with_enabledness<L: TemporalLetters>(
     clause: &CheckedTemporalClause,
     trace: TemporalTrace,
     letters: &mut L,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<TemporalOutcome, TemporalRefusal> {
     engine::run(
         engine::Subject {
@@ -212,17 +217,17 @@ pub fn evaluate_with_enabledness<L: TemporalLetters>(
         trace,
         engine::Goal::Clause,
         letters,
-        meter,
+        ctx,
     )
 }
 
 /// [`evaluate_with_enabledness`] that also finds the decisive atom of a
-/// violation (FR-330 "The decisive atom") on the same evaluator and meter.
+/// violation (FR-330 "The decisive atom") on the same evaluator and context.
 pub fn evaluate_with_enabledness_decisive<L: TemporalLetters>(
     clause: &CheckedTemporalClause,
     trace: TemporalTrace,
     letters: &mut L,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> (
     Result<TemporalOutcome, TemporalRefusal>,
     Option<DecisiveSearch>,
@@ -236,7 +241,7 @@ pub fn evaluate_with_enabledness_decisive<L: TemporalLetters>(
         engine::Goal::Clause,
         true,
         letters,
-        meter,
+        ctx,
     );
     (result, decisive)
 }
@@ -248,7 +253,7 @@ pub fn evaluate_reporting_inactive<L: TemporalLetters>(
     clause: &CheckedTemporalClause,
     trace: TemporalTrace,
     letters: &mut L,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> (Result<TemporalOutcome, TemporalRefusal>, bool) {
     let (result, _, inactive) = engine::run_seeking(
         engine::Subject::of_clause(clause),
@@ -256,7 +261,7 @@ pub fn evaluate_reporting_inactive<L: TemporalLetters>(
         engine::Goal::Clause,
         false,
         letters,
-        meter,
+        ctx,
     );
     (result, inactive)
 }
@@ -271,7 +276,7 @@ pub fn evaluate_open_prefix<L: TemporalLetters>(
     clause: &CheckedTemporalClause,
     len: u64,
     letters: &mut L,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<TemporalOutcome, TemporalRefusal> {
     engine::run(
         engine::Subject {
@@ -282,7 +287,7 @@ pub fn evaluate_open_prefix<L: TemporalLetters>(
         TemporalTrace::Finite { len },
         engine::Goal::Clause,
         letters,
-        meter,
+        ctx,
     )
 }
 
@@ -296,13 +301,13 @@ pub fn evaluate_at<L: TemporalLetters>(
     trace: TemporalTrace,
     position: TemporalPosition,
     letters: &mut L,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<TemporalOutcome, TemporalRefusal> {
     engine::run(
         engine::Subject::of_clause(clause),
         trace,
         engine::Goal::At(position),
         letters,
-        meter,
+        ctx,
     )
 }

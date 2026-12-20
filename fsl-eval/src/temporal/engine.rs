@@ -20,9 +20,10 @@
 //! `N = n + m * L` positions, and a position `q >= N` reads the position of
 //! the last copy congruent to it modulo `L`.
 //!
-//! **Work.** One work unit is charged for each (operator node, position)
-//! first visit, before the visit runs, and one for each (atom, position) the
-//! letter reads (ADR-014 TR-5). A visit is memoized, so it is charged once.
+//! **Steps.** One dispatch of the evaluation's step counter begins each
+//! (operator node, position) first visit, before the visit runs, and each
+//! (atom, position) the letter reads (ADR-014 TR-5). A visit is memoized, so
+//! it is counted once. The count is diagnostic: nothing is refused for it.
 //! Evaluation keeps an explicit frame stack: a formula of any depth, and any
 //! window length, evaluates without recursion.
 
@@ -32,9 +33,11 @@ use std::collections::{HashMap, HashSet};
 use filament_checked::model::temporal::{
     Activation, CaptureSite, CheckedFormula, CheckedTemporalClause, FormulaNodeId, TemporalProfile,
 };
-use filament_exact::{Charge, ChargePoint, Incomplete, Meter};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::fairness::FairnessConstraint;
+use fsl_foundation::stop_record::StopRecord;
+
+use crate::context::EvalContext;
 
 use super::input::TemporalTrace;
 use super::letters::{AtomReading, CaptureReading, LetterStop, TemporalLetters, UndefinedCause};
@@ -45,11 +48,6 @@ use super::plan::{fault, slot, Direction, Node, Plan, Scan, Window};
 use super::position::TemporalPosition;
 use super::steps::{LoopShape, ReadStop, Steps};
 use super::window::{WindowLimitReached, WindowRefusal};
-
-/// The named point every visit charges, one work unit each: `temporal.visit`
-/// (`filament.value.accounting/v1`), charged once per visit this evaluator makes.
-/// `graph.expand` is reserved for `reaches` and is never charged here.
-const VISIT: ChargePoint = ChargePoint::TemporalVisit;
 
 /// What a trace's positions past its represented ones are, and how a clause
 /// settles on it.
@@ -110,7 +108,7 @@ impl Tri {
 /// Why evaluation stopped before a value.
 pub(super) enum Stop {
     NativeConstruction(Box<crate::simulation::model::ClauseOutcome>),
-    Incomplete(Incomplete),
+    Incomplete(Box<StopRecord>),
     FamilyIncomplete(Box<crate::semantic_incomplete::SemanticIncomplete>),
     /// A condition the clause reads was refused at this position.
     ConditionRefused(TemporalPosition),
@@ -140,9 +138,9 @@ impl From<LetterStop> for Stop {
     }
 }
 
-impl From<Incomplete> for Stop {
-    fn from(incomplete: Incomplete) -> Self {
-        Self::Incomplete(incomplete)
+impl From<Box<StopRecord>> for Stop {
+    fn from(record: Box<StopRecord>) -> Self {
+        Self::Incomplete(record)
     }
 }
 
@@ -389,9 +387,9 @@ pub(super) fn run<L: TemporalLetters>(
     trace: TemporalTrace,
     goal: Goal,
     source: &mut L,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<TemporalOutcome, TemporalRefusal> {
-    run_seeking(clause, trace, goal, false, source, meter).0
+    run_seeking(clause, trace, goal, false, source, ctx).0
 }
 
 /// The decisive atom of a violation (FR-330 "The decisive atom"), found by
@@ -409,8 +407,8 @@ pub struct DecisiveAtom {
 pub enum DecisiveStop {
     /// The original native failure encountered by the actual descent.
     NativeConstruction(Box<crate::simulation::model::ClauseOutcome>),
-    /// The descent's visits exhausted the run's meter.
-    Incomplete(Incomplete),
+    /// The descent was interrupted or reached a bound.
+    Incomplete(Box<StopRecord>),
     /// The atom returned a semantic family incomplete result.
     FamilyIncomplete(Box<crate::semantic_incomplete::SemanticIncomplete>),
     /// Canonical identity encoding refused the selected caller allowance.
@@ -425,14 +423,14 @@ pub type DecisiveSearch = Result<Option<DecisiveAtom>, DecisiveStop>;
 
 /// [`run`], which, when `seek` is set and the clause is violated, also
 /// descends to the violation's decisive atom with the same evaluator and
-/// meter, so the descent's visits are the run's work.
+/// context, so the descent's visits are the run's steps.
 pub(super) fn run_seeking<L: TemporalLetters>(
     clause: Subject<'_>,
     trace: TemporalTrace,
     goal: Goal,
     seek: bool,
     source: &mut L,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> (
     Result<TemporalOutcome, TemporalRefusal>,
     Option<DecisiveSearch>,
@@ -447,7 +445,7 @@ pub(super) fn run_seeking<L: TemporalLetters>(
         seek.then_some(&mut decisive),
         &mut inactive,
         source,
-        meter,
+        ctx,
     );
     (outcome, decisive, inactive)
 }
@@ -460,7 +458,7 @@ fn run_goal<L: TemporalLetters>(
     decisive: Option<&mut Option<DecisiveSearch>>,
     inactive: &mut bool,
     source: &mut L,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<TemporalOutcome, TemporalRefusal> {
     let no_progress = clause.profile.is_bounded()
         && matches!(trace, TemporalTrace::Lasso { .. })
@@ -487,10 +485,15 @@ fn run_goal<L: TemporalLetters>(
             loop_len: shape.real_loop,
             edge_counts: source.counts_loop_edge(),
         });
-        match Steps::read(shape.represented, lasso, &*source, meter) {
+        match Steps::read(shape.represented, lasso, &*source, ctx) {
             Ok(steps) => steps,
             Err(ReadStop::Incomplete(incomplete)) => {
                 return Ok(TemporalOutcome::Incomplete(incomplete))
+            }
+            Err(ReadStop::Allocation { requested }) => {
+                return Err(TemporalRefusal::Encoding(
+                    fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
+                ))
             }
             Err(ReadStop::Fault(internal)) => return Err(TemporalRefusal::Fault(internal)),
         }
@@ -498,7 +501,7 @@ fn run_goal<L: TemporalLetters>(
         None
     };
     let seek = decisive.is_some();
-    let evaluation = Evaluator::new(clause, plan, shape, steps, meter).and_then(|mut evaluator| {
+    let evaluation = Evaluator::new(clause, plan, shape, steps, ctx).and_then(|mut evaluator| {
         evaluator.seek = seek;
         let outcome = evaluator.execute(clause, goal, source);
         if let Some(slot) = decisive {
@@ -512,7 +515,9 @@ fn run_goal<L: TemporalLetters>(
         Err(Stop::Incomplete(incomplete)) => Ok(TemporalOutcome::Incomplete(incomplete)),
         Err(Stop::FamilyIncomplete(cause)) => Ok(TemporalOutcome::FamilyIncomplete(cause)),
         Err(Stop::ConditionRefused(at)) => Err(TemporalRefusal::ConditionRefused { at }),
-        Err(Stop::PopulationRefused(at, refusal)) => Err(TemporalRefusal::PopulationRefused { at, refusal }),
+        Err(Stop::PopulationRefused(at, refusal)) => {
+            Err(TemporalRefusal::PopulationRefused { at, refusal })
+        }
         Err(Stop::WindowLimit(limit)) => Ok(TemporalOutcome::WindowLimitReached(limit)),
         Err(Stop::Window(refusal)) => Err(TemporalRefusal::Window(refusal)),
         Err(Stop::NativeConstruction(outcome)) => Err(TemporalRefusal::NativeConstruction(outcome)),
@@ -686,7 +691,7 @@ pub(super) struct PositionReader<'a> {
 impl PositionReader<'_> {
     /// Read the clause's letter at `index` from `source`, which holds it at
     /// `at`: the `when` condition when the activation has one, the captures
-    /// at an activation, then each atom in clause-node order, one work unit
+    /// at an activation, then each atom in clause-node order, one dispatch
     /// each. The reading stops at the first undefined guard or capture, at a
     /// refused condition, and after the position's atoms when one of them is
     /// undefined; an atom undefined earlier in clause-node order at the same
@@ -696,11 +701,11 @@ impl PositionReader<'_> {
         source: &mut L,
         at: TemporalPosition,
         index: TemporalPosition,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<PositionLetter, Stop> {
         let undefined = |cause| PositionStop::Undefined(UndefinedEvaluation { at: index, cause });
         let mut letter = PositionLetter::default();
-        if let Err(stop) = super::letters::enter_position(source, at, meter) {
+        if let Err(stop) = super::letters::enter_position(source, at, ctx) {
             return match stop {
                 LetterStop::Refused => {
                     letter.stop = Some(PositionStop::Refused(index));
@@ -715,7 +720,7 @@ impl PositionReader<'_> {
         }
         let mut activates = true;
         if self.guarded {
-            let reading = match source.activation(at, meter) {
+            let reading = match source.activation(at, ctx) {
                 Err(LetterStop::Refused) => {
                     letter.stop = Some(PositionStop::Refused(index));
                     return Ok(letter);
@@ -743,7 +748,7 @@ impl PositionReader<'_> {
             CaptureSite::Activations => true,
         };
         if activates && activation_position {
-            let reading = match source.captures(at, meter) {
+            let reading = match source.captures(at, ctx) {
                 Err(LetterStop::Refused) => {
                     letter.stop = Some(PositionStop::Refused(index));
                     return Ok(letter);
@@ -760,12 +765,12 @@ impl PositionReader<'_> {
             if self.deferred.contains(&node) {
                 continue;
             }
-            meter.charge(Charge::new(VISIT))?;
+            super::visit::visit(ctx)?;
             let id = self
                 .formula
                 .node_id(node)
                 .ok_or_else(|| fault("atom-has-node-id"))?;
-            let reading = match source.atom(id, at, meter) {
+            let reading = match source.atom(id, at, ctx) {
                 Err(LetterStop::Refused) => {
                     letter.stop = Some(match undefined_here {
                         Some(cause) => undefined(cause),
@@ -803,10 +808,10 @@ impl PositionReader<'_> {
     }
 }
 
-struct Evaluator<'a> {
+struct Evaluator<'a, 'c> {
     formula: &'a CheckedFormula,
     plan: Plan,
-    meter: &'a mut Meter,
+    ctx: &'a mut EvalContext<'c>,
     mode: Mode,
     represented: u64,
     geometry: Geometry,
@@ -833,13 +838,13 @@ struct Evaluator<'a> {
     inactive: bool,
 }
 
-impl<'a> Evaluator<'a> {
+impl<'a, 'c> Evaluator<'a, 'c> {
     fn new(
         clause: Subject<'a>,
         plan: Plan,
         shape: Shape,
         steps: Option<Steps>,
-        meter: &'a mut Meter,
+        ctx: &'a mut EvalContext<'c>,
     ) -> Result<Self, Stop> {
         let unrolled = unroll(
             &plan,
@@ -861,7 +866,7 @@ impl<'a> Evaluator<'a> {
         Ok(Self {
             formula: clause.formula,
             plan,
-            meter,
+            ctx,
             mode: shape.mode,
             represented: shape.represented,
             geometry,
@@ -882,7 +887,7 @@ impl<'a> Evaluator<'a> {
     }
 
     fn charge(&mut self) -> Result<(), Stop> {
-        self.meter.charge(Charge::new(VISIT))?;
+        super::visit::visit(self.ctx)?;
         Ok(())
     }
 
@@ -908,7 +913,7 @@ impl<'a> Evaluator<'a> {
         };
         for position in 0..read {
             let at = TemporalPosition::new(position);
-            let letter = reader.read(source, at, at, &mut *self.meter)?;
+            let letter = reader.read(source, at, at, &mut *self.ctx)?;
             if let Some(when) = letter.when {
                 whens.insert(position, when);
             }
@@ -962,12 +967,12 @@ impl<'a> Evaluator<'a> {
             let at = TemporalPosition::new(position);
             let mut undefined_here = None;
             for &node in deferred {
-                self.meter.charge(Charge::new(VISIT))?;
+                super::visit::visit(self.ctx)?;
                 let id = self
                     .formula
                     .node_id(node)
                     .ok_or_else(|| fault("atom-has-node-id"))?;
-                let reading = match source.atom(id, at, &mut *self.meter) {
+                let reading = match source.atom(id, at, &mut *self.ctx) {
                     Err(LetterStop::Refused) => match undefined_here {
                         // An atom undefined earlier at the same position is
                         // returned in place of the refused one.
@@ -1233,9 +1238,10 @@ impl<'a> Evaluator<'a> {
             Stop::FamilyIncomplete(cause) => DecisiveStop::FamilyIncomplete(cause),
             Stop::Encoding(error) => DecisiveStop::Encoding(error),
             Stop::Fault(internal) => DecisiveStop::Fault(internal),
-            Stop::ConditionRefused(_) | Stop::PopulationRefused(..) | Stop::WindowLimit(_) | Stop::Window(_) => {
-                DecisiveStop::Fault(fault("decisive-descent-reads-no-letter"))
-            }
+            Stop::ConditionRefused(_)
+            | Stop::PopulationRefused(..)
+            | Stop::WindowLimit(_)
+            | Stop::Window(_) => DecisiveStop::Fault(fault("decisive-descent-reads-no-letter")),
         })
     }
 
