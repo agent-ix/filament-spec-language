@@ -21,8 +21,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use filament_eval::{CallFailure, FamilyOutcome};
 use filament_exact::{
     CardinalityBound, CollectionKind, CollectionType, Decimal, DecimalType, Integer,
-    IntegerInterval, Meter, Outcome, Rational, RationalDomain, RoundingMode, ScalarLimits, Value,
-    ValueType,
+    IntegerInterval, Outcome, Rational, RationalDomain, RoundingMode, Value, ValueType,
 };
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_eval::value::CheckedPackageEvaluation;
@@ -34,6 +33,9 @@ use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
 use proptest::prelude::*;
 use proptest::test_runner::TestCaseError;
+
+use crate::support::kernel::{self, bounds, built, storage};
+use crate::support::route;
 
 /// Operations whose result the checker leaves to run time, so that a refused
 /// outcome of a checked expression is allowed for them. The checker's
@@ -76,20 +78,6 @@ const OPERATIONS: &[(&str, bool)] = &[
 
 const HEADER: &str =
     "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\n";
-
-const UNLIMITED: ScalarLimits = ScalarLimits {
-    integer_bits: u64::MAX,
-    decimal_digits: u64::MAX,
-    scale_expansion: u64::MAX,
-    text_input_bytes: u64::MAX,
-    text_scalars: u64::MAX,
-    normalized_scalars: u64::MAX,
-    unit_edges: u64::MAX,
-    value_occurrences: u64::MAX,
-    work_units: u64::MAX,
-    result_units: u64::MAX,
-    projection_bytes: u64::MAX,
-};
 
 // ------------------------------------------------------------ expressions
 
@@ -241,7 +229,7 @@ enum Kind {
 }
 
 /// One generated case: a body, its parameter types and its arguments.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 struct Case {
     family: &'static str,
     body: String,
@@ -253,22 +241,29 @@ struct Case {
 }
 
 fn interval(lower: i64, upper: i64) -> IntegerInterval {
-    IntegerInterval::new(Integer::from(lower), Integer::from(upper)).expect("ordered bounds")
+    built(kernel::interval(Integer::from(lower), Integer::from(upper)))
 }
 
 fn rational_domain() -> ValueType {
-    ValueType::Rational(RationalDomain::new(interval(-3, 3), interval(1, 4)).expect("domain"))
+    ValueType::Rational(built(RationalDomain::construct(
+        interval(-3, 3),
+        interval(1, 4),
+        &bounds(),
+        &storage(),
+    )))
 }
 
 fn decimal_type() -> ValueType {
     ValueType::Decimal(
-        DecimalType::new(
+        built(DecimalType::from_bounds(
             Integer::from(-20_000_i64),
             Integer::from(20_000_i64),
             0,
             3,
             RoundingMode::Exact,
-        )
+            &bounds(),
+            &storage(),
+        ))
         .expect("decimal type"),
     )
 }
@@ -327,9 +322,10 @@ fn rational_cases() -> BoxedStrategy<Case> {
                 arguments: values
                     .iter()
                     .map(|(n, d)| {
-                        Value::Rational(
-                            Rational::new(Integer::from(*n), Integer::from(*d)).expect("nonzero"),
-                        )
+                        Value::Rational(built(kernel::rational(
+                            Integer::from(*n),
+                            Integer::from(*d),
+                        )))
                     })
                     .collect(),
                 shown: format!("{values:?}"),
@@ -356,7 +352,7 @@ fn decimal_cases() -> BoxedStrategy<Case> {
                     .collect(),
                 arguments: values
                     .iter()
-                    .map(|(c, s)| Value::Decimal(Decimal::new(Integer::from(*c), *s)))
+                    .map(|(c, s)| Value::Decimal(kernel::decimal(Integer::from(*c), *s)))
                     .collect(),
                 shown: format!("{values:?}"),
             }
@@ -453,7 +449,7 @@ fn parsed_unit(function: &str) -> PackageDeclarations {
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{text}: {:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
-    PackageDeclarations::assemble(
+    kernel::assemble(
         parsed.source().reference().clone(),
         "typed-value-differential".to_owned(),
         unit,
@@ -484,19 +480,44 @@ fn check(case: &Case) -> Result<Checked, String> {
         .expect("a trivial package checks");
     let expression = graph
         .check_expression(
-            case.parameters.clone(),
+            parameters(case),
             &body,
             None,
             CheckMode::Linked,
             CheckingLimits::default(),
         )
         .map_err(|refusal| format!("{refusal:?}"))?;
-    let node_type = expression.term().body().root().value_type().clone();
+    let node_type = built(
+        expression
+            .term()
+            .body()
+            .root()
+            .value_type()
+            .checked_copy(&bounds(), &storage()),
+    );
     Ok(Checked {
         package: CheckedPackage::link(graph),
         expression,
         node_type,
     })
+}
+
+/// A copy of `value` under the roomy fixture limits.
+fn copy(value: &Value) -> Value {
+    built(value.checked_copy(&bounds(), &storage()))
+}
+
+/// A copy of the case's parameters.
+fn parameters(case: &Case) -> Vec<(String, ValueType)> {
+    case.parameters
+        .iter()
+        .map(|(name, ty)| (name.clone(), built(ty.checked_copy(&bounds(), &storage()))))
+        .collect()
+}
+
+/// Whether `ty` admits `value`.
+fn admits(ty: &ValueType, value: &Value) -> bool {
+    built(ty.admits(value, &bounds(), &storage()))
 }
 
 /// What one evaluation did.
@@ -507,12 +528,15 @@ enum Run {
 }
 
 fn run(case: &Case, checked: &Checked) -> Run {
-    let result = checked.package.evaluate(
-        &checked.expression,
-        case.arguments.clone(),
-        &ObjectEnvironment::default(),
-        &mut Meter::new(UNLIMITED),
-    );
+    let arguments = case.arguments.iter().map(copy).collect();
+    let result = route::with_ctx(|ctx| {
+        checked.package.evaluate(
+            &checked.expression,
+            arguments,
+            &ObjectEnvironment::default(),
+            ctx,
+        )
+    });
     match result {
         Ok(evaluation) => match evaluation.outcome {
             FamilyOutcome::Evaluated(Outcome::Completed(value)) => Run::Completed(value),
@@ -527,11 +551,14 @@ fn run(case: &Case, checked: &Checked) -> Run {
 fn inside(value: &Value, ty: &ValueType) -> Result<(), String> {
     match (ty, value) {
         (ValueType::Integer, Value::Integer(_)) | (ValueType::Boolean, Value::Boolean(_)) => Ok(()),
-        (ValueType::Int(range), Value::Integer(i)) if range.contains(i) => Ok(()),
-        (ValueType::Rational(domain), Value::Rational(r)) if domain.contains(r) => Ok(()),
+        (ValueType::Int(_), Value::Integer(_)) | (ValueType::Rational(_), Value::Rational(_))
+            if admits(ty, value) =>
+        {
+            Ok(())
+        }
         (ValueType::Decimal(decimal), Value::Decimal(d)) => {
             let scale = d.representation().scale();
-            if decimal.contains(d) && decimal.min_scale() <= scale && scale <= decimal.max_scale() {
+            if admits(ty, value) && decimal.min_scale() <= scale && scale <= decimal.max_scale() {
                 Ok(())
             } else {
                 Err(format!(
