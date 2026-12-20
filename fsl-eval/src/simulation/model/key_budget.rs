@@ -407,7 +407,10 @@ impl<'a> KeyScope<'a> {
             return Err(error);
         }
         self.admission.poll()?;
-        result.map_err(|_| ModelKeyError::Unsupported("model copy admission"))
+        result.map_err(|stop| match stop.into_kernel_stop() {
+            Ok(stop) => ModelKeyError::Stopped(stop),
+            Err(_) => ModelKeyError::Unsupported("model copy admission"),
+        })
     }
 
     pub(super) fn finish<T>(

@@ -13,7 +13,7 @@ use crate::fairness::{Constraint, Identity, Strength};
 use crate::simulation::expansion::{Expansion, ExpansionStop};
 use crate::context::EvalContext;
 use crate::simulation::explore::{InitialStream, Plain, TransitionSystem};
-use crate::simulation::key::StateKey;
+use crate::simulation::key::{StateKey, StateKeyError};
 use fsl_foundation::diagnostic::EncodingRefusal;
 use crate::simulation::model::{ModelFinding, ModelSimState, ModelSystem, TerminalClass};
 use crate::simulation::protocol::{
@@ -258,28 +258,51 @@ pub trait SubjectSystem:
     ///
     /// # Errors
     ///
-    /// [`EncodingRefusal`] when the key has no RFC 8785 encoding.
+    /// [`StateKeyError`] when the key has no RFC 8785 encoding, or the kernel
+    /// stops its encoding under `ctx`.
     fn state_key(
         &self,
         state: &Self::State,
-    ) -> Result<(Vec<u8>, crate::simulation::StateKey), EncodingRefusal>;
+        ctx: &EvalContext<'_>,
+    ) -> Result<(Vec<u8>, crate::simulation::StateKey), StateKeyError>;
 
     /// FR-101's canonical state key for internal simulation ordering.
-    fn canonical_state_key(&self, state: &Self::State) -> Result<StateKey, EncodingRefusal>;
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::state_key`].
+    fn canonical_state_key(
+        &self,
+        state: &Self::State,
+        ctx: &EvalContext<'_>,
+    ) -> Result<StateKey, StateKeyError>;
 
     /// The key used only for closing a loop. Protocols canonicalise delivery
     /// labels outside the checked item's read set; step post-states stay concrete.
-    fn loop_state_key(&self, state: &Self::State) -> Result<StateKey, EncodingRefusal> {
-        self.canonical_state_key(state)
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::state_key`].
+    fn loop_state_key(
+        &self,
+        state: &Self::State,
+        ctx: &EvalContext<'_>,
+    ) -> Result<StateKey, StateKeyError> {
+        self.canonical_state_key(state, ctx)
     }
 
     /// The operation-bound key for loop closure, preserving a subject's quotient.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::state_key`].
     fn loop_state_key_with_identity(
         &self,
         state: &Self::State,
         identity: IdentityLimits,
-    ) -> Result<StateKey, EncodingRefusal> {
-        self.encoded_state_key(state, identity)
+        ctx: &EvalContext<'_>,
+    ) -> Result<StateKey, StateKeyError> {
+        self.encoded_state_key(state, identity, ctx)
     }
 
     /// Lift a canonical protocol edge from a concrete source. `None` means
@@ -515,12 +538,17 @@ impl SubjectSystem for ModelSystem<'_> {
     fn state_key(
         &self,
         state: &ModelSimState,
-    ) -> Result<(Vec<u8>, crate::simulation::StateKey), EncodingRefusal> {
-        ModelSystem::state_key(self, state, self.identity_limits())
+        ctx: &EvalContext<'_>,
+    ) -> Result<(Vec<u8>, crate::simulation::StateKey), StateKeyError> {
+        ModelSystem::state_key(self, state, self.identity_limits(), ctx)
     }
 
-    fn canonical_state_key(&self, state: &ModelSimState) -> Result<StateKey, EncodingRefusal> {
-        ModelSystem::canonical_state_key(self, state)
+    fn canonical_state_key(
+        &self,
+        state: &ModelSimState,
+        ctx: &EvalContext<'_>,
+    ) -> Result<StateKey, StateKeyError> {
+        ModelSystem::canonical_state_key(self, state, ctx)
     }
 
     fn transition_key(&self, transition: &Self::TransitionId) -> Result<Vec<u8>, EncodingRefusal> {

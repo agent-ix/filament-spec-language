@@ -703,6 +703,7 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
         let (_, source_key) = self.source.system().state_key(
             state.source.discrete(),
             filament_semantic_value::identity_limits::IdentityLimits::default(),
+            ctx,
         )?;
         let mut key = source_key.hex();
         self.push_source_clocks(&mut key, state, &numbers)?;
@@ -817,6 +818,7 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
         let (_, source_key) = self.source.system().state_key(
             state.source.discrete(),
             filament_semantic_value::identity_limits::IdentityLimits::default(),
+            ctx,
         )?;
         let mut key = source_key.hex();
         self.push_source_clocks(&mut key, state, &numbers)?;

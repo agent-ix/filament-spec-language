@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 mod preparation;
 
 use filament_checked::key::DeclarationKey;
-use filament_exact::Value;
+use filament_exact::{StorageBox, Value};
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_semantics::model::object_environment::{
     ObjectEnvironment, ReferenceOriginIndices, ReferenceOriginWrites,
@@ -146,7 +146,7 @@ impl ModelSimState {
         population: &DeclarationKey,
         object: &str,
         field: &DeclarationKey,
-        value: Option<Value>,
+        value: Option<StorageBox<Value>>,
     ) -> Option<()> {
         // Preserve the old state_mut key-memo reset even for an absent object.
         self.choose_field(population, object, field, || Some(value))
@@ -160,7 +160,7 @@ impl ModelSimState {
         population: &DeclarationKey,
         object: &str,
         field: &DeclarationKey,
-        choose: impl FnOnce() -> Option<Option<Value>>,
+        choose: impl FnOnce() -> Option<Option<StorageBox<Value>>>,
     ) -> Option<()> {
         match self.choose_field_using(
             population,
@@ -181,7 +181,7 @@ impl ModelSimState {
         object: &str,
         field: &DeclarationKey,
         admission: &mut C,
-        choose: impl FnOnce() -> Result<Option<Option<Value>>, C::Error>,
+        choose: impl FnOnce() -> Result<Option<Option<StorageBox<Value>>>, C::Error>,
     ) -> Result<Option<()>, C::Error> {
         admission.reset(self)?;
         let Some(row) = admission.object_mut(&mut self.state, population, object)? else {

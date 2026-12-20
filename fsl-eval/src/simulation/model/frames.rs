@@ -1085,6 +1085,25 @@ fn apply_argument(
     Ok(())
 }
 
+/// The canonical key bytes of a native outcome's post-state, encoded under
+/// the walk's route. A post-state of this system always encodes, so a
+/// refusal is a broken invariant; a kernel stop stays a stop.
+fn outcome_key(
+    walk: &Walk<'_, '_, '_>,
+    state: &super::ModelSimState,
+) -> Result<Vec<u8>, ExpansionStop> {
+    let ctx = walk.ctx();
+    match walk.system.state_key(
+        state,
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+        &ctx,
+    ) {
+        Ok((bytes, _)) => Ok(bytes),
+        Err(key::StateKeyError::Stopped(stopped)) => Err(stopped.into()),
+        Err(key::StateKeyError::Encoding(_)) => Err(stop(BROKEN)),
+    }
+}
+
 /// Declaration -> receiver -> typed argument order, reusing apply_argument.
 /// The supported scalar domains are indexed lazily rather than collected.
 #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2")]
@@ -1203,22 +1222,8 @@ pub(super) fn visit_operation(
                         (None, Some(_)) | (Some(_), None) => return Err(stop(BROKEN).into()),
                     };
                     let order = if result.is_eq() {
-                        let left_key = walk
-                            .system
-                            .state_key(
-                                &left.state,
-                                filament_semantic_value::identity_limits::IdentityLimits::default(),
-                            )
-                            .map_err(|_| stop(BROKEN))?
-                            .0;
-                        let right_key = walk
-                            .system
-                            .state_key(
-                                &right.state,
-                                filament_semantic_value::identity_limits::IdentityLimits::default(),
-                            )
-                            .map_err(|_| stop(BROKEN))?
-                            .0;
+                        let left_key = outcome_key(walk, &left.state)?;
+                        let right_key = outcome_key(walk, &right.state)?;
                         left_key.cmp(&right_key)
                     } else {
                         result
@@ -1245,22 +1250,7 @@ pub(super) fn visit_operation(
                     (None, Some(_)) | (Some(_), None) => return Err(stop(BROKEN).into()),
                 };
                 let same_state = same_result
-                    && walk
-                        .system
-                        .state_key(
-                            &left.state,
-                            filament_semantic_value::identity_limits::IdentityLimits::default(),
-                        )
-                        .map_err(|_| stop(BROKEN))?
-                        .0
-                        == walk
-                            .system
-                            .state_key(
-                                &right.state,
-                                filament_semantic_value::identity_limits::IdentityLimits::default(),
-                            )
-                            .map_err(|_| stop(BROKEN))?
-                            .0;
+                    && outcome_key(walk, &left.state)? == outcome_key(walk, &right.state)?;
                 if same_state {
                     budget.charge_many(successors.len() - at - 1)?;
                     successors.remove(at + 1);

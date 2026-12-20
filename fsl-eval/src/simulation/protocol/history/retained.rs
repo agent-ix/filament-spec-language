@@ -28,7 +28,6 @@ use filament_exact::{
     RationalDomain, StorageBox, TextProvenance, UnionValue, UnitId, Value, ValueArc, ValueType,
     VariantId,
 };
-use filament_exact::value::OptionType;
 use fsl_foundation::budget::DiagnosticBudget;
 use fsl_foundation::node_wire::{project_node_key, NodeIdentitySink};
 use ix_trace_rs::implements;
@@ -65,7 +64,12 @@ enum Seen {
     Union(ValueArc<UnionValue>),
     Collection(ValueArc<CollectionValue>),
     Map(ValueArc<MapValue>),
-    OptionType(StorageBox<OptionType>),
+    /// The kernel does not name the option descriptor's payload type, so its
+    /// strong handle is held erased next to the address it pins.
+    OptionType {
+        id: usize,
+        _pin: Box<dyn std::any::Any>,
+    },
     CollectionType(StorageBox<CollectionType>),
     MapType(StorageBox<MapType>),
     CarriedQuantityType(StorageBox<CarriedQuantityType>),
@@ -120,7 +124,7 @@ impl Seen {
             Self::Union(value) => StorageId::Union(ValueArc::as_ptr(value) as usize),
             Self::Collection(value) => StorageId::Collection(ValueArc::as_ptr(value) as usize),
             Self::Map(value) => StorageId::Map(ValueArc::as_ptr(value) as usize),
-            Self::OptionType(value) => StorageId::OptionType(box_id(value)),
+            Self::OptionType { id, .. } => StorageId::OptionType(*id),
             Self::CollectionType(value) => StorageId::CollectionType(box_id(value)),
             Self::MapType(value) => StorageId::MapType(box_id(value)),
             Self::CarriedQuantityType(value) => StorageId::CarriedQuantityType(box_id(value)),
@@ -1464,7 +1468,10 @@ impl<'owner> LogicalValueRetention<'owner> {
             ValueType::Option(value) => {
                 if self.type_root(
                     StorageId::OptionType(box_id(value)),
-                    || Seen::OptionType(StorageBox::clone(value)),
+                    || Seen::OptionType {
+                        id: box_id(value),
+                        _pin: Box::new(StorageBox::clone(value)),
+                    },
                     copy_reference,
                     storage,
                 )? {

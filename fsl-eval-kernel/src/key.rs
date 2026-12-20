@@ -430,6 +430,25 @@ impl StateKey {
     }
 }
 
+/// Why a state key was not built: the state has no admitted canonical
+/// encoding, or the kernel stopped the encoding under the caller's bounds.
+/// The stop is carried as it arose; it is never an encoding refusal.
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum StateKeyError {
+    /// The key has no RFC 8785 encoding under the caller's identity bound.
+    #[error(transparent)]
+    Encoding(#[from] EncodingRefusal),
+    /// The kernel stopped encoding the state: a value limit, the builder
+    /// storage bound, a cancellation or deadline, or a physical failure.
+    #[error("state key encoding stopped")]
+    Stopped(filament_exact::Stop),
+}
+
+impl From<filament_exact::Stop> for StateKeyError {
+    fn from(stop: filament_exact::Stop) -> Self {
+        Self::Stopped(stop)
+    }
+}
 
 /// `value`'s RFC 8785 canonical state-key bytes and full key identity.
 ///
