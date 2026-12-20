@@ -530,6 +530,8 @@ fn hyper_restore_error(error: HyperReconstructionError) -> StateRebuildError {
     }
 }
 
+// A hyper product holds no context: its components are packed and restored
+// under the route's context.
 macro_rules! retained_hyper_product {
     ($product:ty) => {
         impl RetainedTransitionSystem for $product {
@@ -540,7 +542,8 @@ macro_rules! retained_hyper_product {
                 state: &Self::State,
                 ctx: &EvalContext<'_>,
             ) -> Result<Self::Reconstruction, ReconstructionError> {
-                self.reconstruction_data(state, ctx).map_err(hyper_capture_error)
+                self.reconstruction_data(state, ctx)
+                    .map_err(hyper_capture_error)
             }
 
             fn restore(
