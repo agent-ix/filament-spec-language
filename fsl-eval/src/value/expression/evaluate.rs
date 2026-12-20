@@ -4696,19 +4696,11 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                     self.decimal(node, DecimalOperation::Round(&source), target)?
                 }
                 Value::Rational(source) => {
+                    let numerator = self.native_integer_copy(source.numerator())?;
+                    let denominator = self.native_integer_copy(source.denominator())?;
                     let (bounds, storage) = (self.ctx.bounds(), self.ctx.builder());
-                    let numerator = Decimal::from_coefficient(
-                        self.native_integer_copy(source.numerator())?,
-                        0,
-                        bounds,
-                        storage,
-                    )?;
-                    let denominator = Decimal::from_coefficient(
-                        self.native_integer_copy(source.denominator())?,
-                        0,
-                        bounds,
-                        storage,
-                    )?;
+                    let numerator = Decimal::from_coefficient(numerator, 0, bounds, storage)?;
+                    let denominator = Decimal::from_coefficient(denominator, 0, bounds, storage)?;
                     self.decimal(
                         node,
                         DecimalOperation::Divide(&numerator, &denominator),
@@ -7601,10 +7593,8 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
         path.steps
             .try_reserve_exact(option_layers)
             .map_err(|_| allocation_stop::<ValuePathStep>(option_layers))?;
-        path.steps.extend(core::iter::repeat_n(
-            ValuePathStep::OptionValue,
-            option_layers,
-        ));
+        path.steps
+            .extend(core::iter::repeat_with(|| ValuePathStep::OptionValue).take(option_layers));
         Ok(Some(path))
     }
 
