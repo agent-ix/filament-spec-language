@@ -257,7 +257,7 @@ fn rpc_checks_to_its_clocks_guards_resets_and_invariants() {
                 invariant.name(),
                 model.clock(bound.clock()).expect("a clock").name(),
                 bound.op(),
-                bound.bound().clone(),
+                crate::rat_copy(bound.bound()),
             )
         })
         .collect();
@@ -708,7 +708,7 @@ fn a_disjunctive_guard_splits_into_convex_parts() {
                         .root(),
                 ),
                 constraint.op(),
-                constraint.bound().clone(),
+                crate::rat_copy(constraint.bound()),
             )
         })
         .collect();
@@ -962,7 +962,7 @@ fn parts(model: &TimedModel, guard: usize) -> Vec<(Vec<String>, Vec<Bound>)> {
                                 .name()
                                 .to_owned(),
                             constraint.op(),
-                            constraint.bound().clone(),
+                            crate::rat_copy(constraint.bound()),
                         )
                     })
                     .collect(),
@@ -1205,7 +1205,7 @@ pub(super) fn shown_parts(model: &TimedModel, guard: usize) -> Vec<(Option<Strin
                                 .name()
                                 .to_owned(),
                             constraint.op(),
-                            constraint.bound().clone(),
+                            crate::rat_copy(constraint.bound()),
                         )
                     })
                     .collect(),
@@ -1404,7 +1404,7 @@ fn a_place_selected_by_a_clock_or_a_recursive_expansion_refuses() {
         "{region:?}"
     );
     // A measured declaration whose unfolding never reaches a base case is
-    // stopped by the work budget at its call, not by the stack.
+    // stopped by the node limit at its call, not by the stack.
     let unbounded = format!(
         "{dense}function loop using v(c: Clock, n: Integer): Boolean pure decreases(n) {{ \
              loop(c, n - 1) }}\n\
@@ -1417,7 +1417,7 @@ fn a_place_selected_by_a_clock_or_a_recursive_expansion_refuses() {
     let refusals = admitted
         .check(
             CheckMode::Linked,
-            filament_semantic_value::checking::CheckingLimits::default().with_work_budget(1000),
+            filament_semantic_value::checking::CheckingLimits::new(1000),
             &crate::reward_evaluator::ZeroRewardEvaluator,
         )
         .expect_err("the unfolding does not end");
@@ -1427,7 +1427,7 @@ fn a_place_selected_by_a_clock_or_a_recursive_expansion_refuses() {
     let CheckCause::ResourceExhausted(limit) = refusal.cause.as_ref() else {
         panic!("a stage limit: {refusal:?}");
     };
-    assert_eq!(limit.kind, CheckingLimitKind::WorkBudget);
+    assert_eq!(limit.kind, CheckingLimitKind::Nodes);
     let region = regions.refusal_region(refusal).expect("a region");
     let (text, _) = config_unit_with_profiles(&document, TEMPORAL, &unbounded);
     assert_eq!(
@@ -1773,7 +1773,7 @@ fn a_measured_recursive_clock_reading_unfolds() {
         panic!("one atomic constraint");
     };
     assert_eq!(
-        (constraint.op(), constraint.bound().clone()),
+        (constraint.op(), crate::rat_copy(constraint.bound())),
         (ClockOp::LessOrEqual, exact(3, 1))
     );
     let (cause, text) = refused(&document, &declarations("loop(self.x, self.n)"));
@@ -1790,52 +1790,4 @@ fn a_measured_recursive_clock_reading_unfolds() {
             if cycle == &["loop".to_owned(), "loop".to_owned()]),
         "{cause:?}"
     );
-    // Each unfolding is one work unit, charged as it is read: the smallest
-    // budget that admits a call grows by one for each level of its
-    // argument, a budget short of the unfoldings refuses at the call, and
-    // one unit short of the whole check's work refuses where it runs out.
-    let run = |call: &str, budget: u64| {
-        let unit = declarations(call);
-        let admitted = admit_and_assemble_with_profiles(&document, TEMPORAL, &unit)
-            .expect("S2 builds every timed form")
-            .with_unwritten_timed_members();
-        let regions = admitted.regions();
-        let result = admitted.check(
-            CheckMode::Linked,
-            filament_semantic_value::checking::CheckingLimits::default().with_work_budget(budget),
-            &crate::reward_evaluator::ZeroRewardEvaluator,
-        );
-        (result, regions, unit)
-    };
-    let smallest = |call: &str| {
-        let (mut low, mut high) = (0_u64, 1_u64 << 24);
-        while low + 1 < high {
-            let middle = low + (high - low) / 2;
-            if run(call, middle).0.is_ok() {
-                high = middle;
-            } else {
-                low = middle;
-            }
-        }
-        high
-    };
-    let used = smallest("loop(self.x, 3)");
-    assert_eq!(used, smallest("loop(self.x, 0)") + 3);
-    let work_budget_refusal = |budget: u64| {
-        let (result, regions, unit) = run("loop(self.x, 3)", budget);
-        let refusals = result.expect_err("a short budget refuses");
-        let [refusal] = refusals.as_slice() else {
-            panic!("one refusal: {refusals:?}");
-        };
-        let CheckCause::ResourceExhausted(limit) = refusal.cause.as_ref() else {
-            panic!("a stage limit: {refusal:?}");
-        };
-        assert_eq!(limit.kind, CheckingLimitKind::WorkBudget);
-        let (text, _) = config_unit_with_profiles(&document, TEMPORAL, &unit);
-        regions
-            .refusal_region(refusal)
-            .map(|region| text[region.start() as usize..region.end() as usize].to_owned())
-    };
-    assert_eq!(work_budget_refusal(3).as_deref(), Some("loop(self.x, 3)"));
-    work_budget_refusal(used - 1);
 }

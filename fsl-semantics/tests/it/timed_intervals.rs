@@ -312,11 +312,11 @@ fn model_time_source_and_period_change_binding_keys_and_time_differs_from_steps(
     let steps = clause(TimeSourceKind::Dense, "ev", "model-steps", "[0,3]");
     let step_node = steps.1.operators()[0].node;
     let time_node = dense.1.operators()[0].node;
-    assert_eq!(timed_interval_key(&steps.0, &steps.1, step_node, &crate::kernel::bounds(), &crate::kernel::storage()), None);
+    assert_eq!(timed_interval_key(&steps.0, &steps.1, step_node, &crate::kernel::bounds(), &crate::kernel::storage()).expect("the key renders"), None);
     assert_eq!(interval_key(&dense.0, &dense.1, time_node), None);
     let step_key = interval_key(&steps.0, &steps.1, step_node).expect("a typed step interval key");
     let time_key =
-        timed_interval_key(&dense.0, &dense.1, time_node, &crate::kernel::bounds(), &crate::kernel::storage()).expect("a typed timed interval key");
+        timed_interval_key(&dense.0, &dense.1, time_node, &crate::kernel::bounds(), &crate::kernel::storage()).expect("the key renders").expect("a typed timed interval key");
     assert_eq!((step_key.lower(), step_key.upper()), (0, 3));
     assert_eq!(
         (time_key.interval().lower(), time_key.interval().upper()),
@@ -419,12 +419,17 @@ fn timed_intervals_keep_their_openness_and_refuse_empty_or_inverted_bounds() {
         let (_, clause) = checked(body);
         let operator = clause.1.operators()[0].node;
         assert_eq!(interval_key(&clause.0, &clause.1, operator), None, "{body}");
-        let key = timed_interval_key(&clause.0, &clause.1, operator, &crate::kernel::bounds(), &crate::kernel::storage()).expect("a timed interval key");
-        (only_interval(&clause).clone(), key)
+        let key = timed_interval_key(&clause.0, &clause.1, operator, &crate::kernel::bounds(), &crate::kernel::storage())
+            .expect("the key renders")
+            .expect("a timed interval key");
+        (clause, key)
     };
     let (closed, closed_key) = key("eventually[0 ms, 3 ms] holds(c.healthy)");
+    let closed = only_interval(&closed);
     let (right_open, right_open_key) = key("eventually[0 ms, 3 ms) holds(c.healthy)");
+    let right_open = only_interval(&right_open);
     let (left_open, left_open_key) = key("eventually(1 ms, 3 ms] holds(c.healthy)");
+    let left_open = only_interval(&left_open);
     assert_eq!((closed.lower_closed(), closed.upper_closed()), (true, true));
     assert_eq!(
         (right_open.lower_closed(), right_open.upper_closed()),

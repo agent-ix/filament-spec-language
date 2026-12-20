@@ -683,7 +683,7 @@ fn tick_over(
     document: &[u8],
     operation: &str,
 ) -> Result<
-    Vec<fsl_semantics::source::ModelTimeSource>,
+    SourceCheckedGraph,
     Vec<fsl_semantics::check::SemanticCheckRefusal>,
 > {
     let body = format!("dimension Time;\nunit ms : Time = rational(1, 1);\ntime Config tick {operation} period 1 ms unit ms;\n");
@@ -698,7 +698,6 @@ fn tick_over(
         filament_semantic_value::checking::CheckingLimits::default(),
         &crate::reward_evaluator::ZeroRewardEvaluator,
     )
-    .map(|checked| checked.time_sources().to_vec())
 }
 
 #[trace("TC-685", "FR-230-AC-38")]
@@ -1329,10 +1328,10 @@ fn boundary_and_recorded_delay_distributions_read_back_exactly() {
         let [delay] = model.delays() else {
             panic!("one delay, got {:?}", model.delays());
         };
-        model
+        let distribution = model
             .delay(delay.operation().key())
-            .expect("the delay is recorded under its operation")
-            .clone()
+            .expect("the delay is recorded under its operation");
+        copy_distribution(distribution)
     };
     assert_eq!(
         recorded("uniform[2 ms, 2 ms]"),
@@ -1615,7 +1614,7 @@ fn guard_and_reset(
     let [reset] = resets.resets() else {
         panic!("one reset");
     };
-    (bound.bound().clone(), reset.value().clone())
+    (crate::rat_copy(bound.bound()), crate::rat_copy(reset.value()))
 }
 
 /// The period of `body`'s one tick source.
@@ -1623,7 +1622,7 @@ fn tick_period(packages: &[(&str, &str, Vec<u8>)], body: &str) -> filament_exact
     let (_, checked) = check_selected(packages, body);
     let graph = checked.unwrap_or_else(|refusals| panic!("{body}: {refusals:?}"));
     match &graph.time_sources()[0].source {
-        filament_checked::model::temporal::TimeSourceKind::Tick { period, .. } => period.clone(),
+        filament_checked::model::temporal::TimeSourceKind::Tick { period, .. } => crate::rat_copy(period),
         other => panic!("a tick source: {other:?}"),
     }
 }
@@ -1726,4 +1725,25 @@ fn an_equivalence_of_unequal_roots_carries_its_root_ratio() {
         time_refusal(&packages(&body), &body),
         (Code::IllTyped, "type-mismatch", "3 s".to_owned())
     );
+}
+
+fn copy_distribution(
+    distribution: &filament_checked::model::probabilistic::DelayDistribution,
+) -> filament_checked::model::probabilistic::DelayDistribution {
+    use filament_checked::model::probabilistic::DelayDistribution;
+    match distribution {
+        DelayDistribution::Uniform => DelayDistribution::Uniform,
+        DelayDistribution::UniformRange { lower, upper } => DelayDistribution::UniformRange {
+            lower: crate::rat_copy(lower),
+            upper: crate::rat_copy(upper),
+        },
+        DelayDistribution::Exponential { rate } => DelayDistribution::Exponential {
+            rate: crate::rat_copy(rate),
+        },
+        DelayDistribution::Discrete(rows) => DelayDistribution::Discrete(
+            rows.iter()
+                .map(|(value, weight)| (crate::rat_copy(value), crate::rat_copy(weight)))
+                .collect(),
+        ),
+    }
 }
