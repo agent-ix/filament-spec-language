@@ -620,7 +620,7 @@ impl Product<'_, '_> {
                 for (target_q, alive, cut, survivors) in self.delay_pieces(run, node.q, piece)? {
                     let target_extra = self.abstract_view(run, live, target_q)?.atoms;
                     let candidate_stutters =
-                        self.candidate_stutters(node.q, target_q, &survivors)?;
+                        self.candidate_stutters(run, node.q, target_q, &survivors)?;
                     for (target_cell, part) in
                         run.split(&mut live.cells, &node.state, &target_extra, &alive)?
                     {
@@ -694,6 +694,7 @@ impl Product<'_, '_> {
                         taken: None,
                         auxiliary_transform: None,
                         candidate_stutters: self.candidate_stutters(
+                            run,
                             node.q,
                             node.q,
                             &(0..self.positions[node.q].abstract_states.len()).collect::<Vec<_>>(),

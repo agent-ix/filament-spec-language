@@ -61,7 +61,7 @@ use fsl_eval::simulation::model::{
     PlaceConstraint, TimedSubjectRefusal, TimedSystem,
 };
 use fsl_eval::simulation::BOUND_POSITIONS;
-use fsl_foundation::exec::Exec;
+use fsl_eval::context::EvalContext;
 use fsl_package::CheckedPackage;
 use fsl_replay_base::certificate::simulation::vocabulary::CertifiedPosition;
 use fsl_replay_base::certificate::simulation::vocabulary::{CandidateStep, Taken};
@@ -144,9 +144,9 @@ impl From<ZoneCheckRefusal> for TimedRefinementRefusal {
 /// invariant.
 pub fn check_timed_refinement<S>(
     request: TimedRefinementRequest<'_, S>,
-    exec: &Exec<'_>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<TimedRefinementOutcome<S>, TimedRefinementRefusal> {
-    check_refinement_with_time_source(request, exec, false).map(|run| run.outcome)
+    check_refinement_with_time_source(request, ctx, false).map(|run| run.outcome)
 }
 
 /// EN-6's refinement product for an untimed concrete model with arbitrary
@@ -155,9 +155,9 @@ pub fn check_timed_refinement<S>(
 /// occupy the auxiliary zone dimensions.
 pub fn check_free_delay_refinement<S>(
     request: TimedRefinementRequest<'_, S>,
-    exec: &Exec<'_>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<TimedRefinementOutcome<S>, TimedRefinementRefusal> {
-    check_refinement_with_time_source(request, exec, true).map(|run| run.outcome)
+    check_refinement_with_time_source(request, ctx, true).map(|run| run.outcome)
 }
 
 fn timed_subject_refusal(refusal: TimedSubjectRefusal) -> TimedRefinementRefusal {
@@ -183,16 +183,16 @@ pub struct TimedRefinementRun<'a, S> {
 #[implements("FR-940-AC-61")]
 pub fn check_timed_refinement_retaining_systems<'a, S>(
     request: TimedRefinementRequest<'a, S>,
-    exec: &Exec<'_>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<TimedRefinementRun<'a, S>, TimedRefinementRefusal> {
-    check_refinement_with_time_source(request, exec, false)
+    check_refinement_with_time_source(request, ctx, false)
 }
 
 #[implements("FR-940-AC-61")]
 #[implements("FR-230-AC-78")]
 fn check_refinement_with_time_source<'a, S>(
     request: TimedRefinementRequest<'a, S>,
-    exec: &Exec<'_>,
+    ctx: &mut EvalContext<'_>,
     free_delay: bool,
 ) -> Result<TimedRefinementRun<'a, S>, TimedRefinementRefusal> {
     let refinement = request.refinement;
@@ -205,15 +205,20 @@ fn check_refinement_with_time_source<'a, S>(
         &request.concrete,
         request.abstract_package,
         request.abstract_initial.clone(),
+        ctx,
     )
     .map_err(TimedRefinementRefusal::Subject)?;
     let outcome = (|| {
         // Timed constructors classify data domains with their actual clock
         // profile bound. An untimed abstract subject keeps the generic preflight.
         let timed = if free_delay {
-            TimedSystem::free_delay(&concrete, fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS)
+            TimedSystem::free_delay(
+                &concrete,
+                fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
+                ctx,
+            )
         } else {
-            TimedSystem::new(&concrete, refinement.concrete_model())
+            TimedSystem::new(&concrete, refinement.concrete_model(), ctx)
         }
         .map_err(timed_subject_refusal)?;
         if timed.carries_clocks() {
@@ -225,11 +230,11 @@ fn check_refinement_with_time_source<'a, S>(
             .is_some()
         {
             Some(
-                TimedSystem::new(&abstract_system, refinement.abstract_model())
+                TimedSystem::new(&abstract_system, refinement.abstract_model(), ctx)
                     .map_err(timed_subject_refusal)?,
             )
         } else {
-            check_model_bounds(&abstract_system, BOUND_POSITIONS).map_err(not_simulated)?;
+            check_model_bounds(&abstract_system, BOUND_POSITIONS, ctx).map_err(not_simulated)?;
             None
         };
         if auxiliary_timed
@@ -238,9 +243,29 @@ fn check_refinement_with_time_source<'a, S>(
         {
             return Err(ZoneCheckRefusal::CarriedClocks.into());
         }
-        let mut run = Run::new(&timed, Judged::Refinement, None, &[], request.limits, exec);
+        let mut run = match Run::new(
+            &timed,
+            Judged::Refinement,
+            None,
+            &[],
+            request.limits,
+            ctx,
+        ) {
+            Ok(run) => run,
+            Err(halt) => {
+                return Ok(TimedRefinementOutcome {
+                    safety: safety_of_halt(halt)?,
+                    liveness: None,
+                });
+            }
+        };
         if let Some(auxiliary_timed) = &auxiliary_timed {
-            run.include_auxiliary_timed(auxiliary_timed);
+            if let Err(halt) = run.include_auxiliary_timed(auxiliary_timed) {
+                return Ok(TimedRefinementOutcome {
+                    safety: safety_of_halt(halt)?,
+                    liveness: None,
+                });
+            }
         }
         let mut product = Product {
             refinement,
@@ -284,23 +309,7 @@ fn check_refinement_with_time_source<'a, S>(
         });
         let safety = match ended {
             Ok(outcome) => outcome,
-            Err(Halt::Refusal(refusal)) => return Err(refusal.into()),
-            Err(Halt::Outcome(searched)) => match *searched {
-                Searched::Stopped { cause, stats } => TimedSafetyOutcome::Stopped {
-                    cause: TimedRefinementStop::Zone(cause),
-                    stats,
-                },
-                Searched::Undecided { cause, stats } => TimedSafetyOutcome::Undecided {
-                    cause: TimedRefinementUndecided::Zone(cause),
-                    stats,
-                },
-                Searched::Graph { .. }
-                | Searched::Holds { .. }
-                | Searched::HoldsReduced { .. }
-                | Searched::Violated { .. } => {
-                    return Err(ZoneCheckRefusal::Fault("refinement-halt").into());
-                }
-            },
+            Err(halt) => safety_of_halt(halt)?,
         };
         let liveness = if refinement
             .facts()
@@ -323,6 +332,38 @@ fn check_refinement_with_time_source<'a, S>(
         concrete,
         abstract_system,
     })
+}
+
+/// A state-key error as the run's halt: a kernel stop stays a stop.
+fn key_halt<'r>(
+    run: &'r Run<'_, '_, '_, '_>,
+) -> impl Fn(fsl_eval::simulation::StateKeyError) -> Halt + 'r {
+    move |error| match error {
+        fsl_eval::simulation::StateKeyError::Stopped(stop) => run.stopped(stop),
+        _ => Halt::from(ZoneCheckRefusal::Fault("position-key")),
+    }
+}
+
+/// The safety outcome a halted run settles: its stop or undecided cause, the
+/// refusal otherwise.
+fn safety_of_halt<S>(halt: Halt) -> Result<TimedSafetyOutcome<S>, ZoneCheckRefusal> {
+    match halt {
+        Halt::Refusal(refusal) => Err(refusal),
+        Halt::Outcome(searched) => match *searched {
+            Searched::Stopped { cause, stats } => Ok(TimedSafetyOutcome::Stopped {
+                cause: TimedRefinementStop::Zone(cause),
+                stats,
+            }),
+            Searched::Undecided { cause, stats } => Ok(TimedSafetyOutcome::Undecided {
+                cause: TimedRefinementUndecided::Zone(cause),
+                stats,
+            }),
+            Searched::Graph { .. }
+            | Searched::Holds { .. }
+            | Searched::HoldsReduced { .. }
+            | Searched::Violated { .. } => Err(ZoneCheckRefusal::Fault("refinement-halt")),
+        },
+    }
 }
 
 /// The liveness half over the product of a holding safety half; its
@@ -459,6 +500,7 @@ impl Product<'_, '_> {
     /// source ordinals and compact target order.
     pub(super) fn candidate_stutters(
         &self,
+        run: &Run<'_, '_, '_, '_>,
         source: usize,
         target: usize,
         survivors: &[usize],
@@ -485,13 +527,13 @@ impl Product<'_, '_> {
                     .ok_or(ZoneCheckRefusal::Fault("candidate-stutter-target-ordinal"))?;
                 let pre_state = self
                     .abstract_system
-                    .state_key_of(pre_state)
-                    .map_err(|_| ZoneCheckRefusal::Fault("candidate-stutter-source-key"))?
+                    .state_key_of(pre_state, &run.ctx())
+                    .map_err(key_halt(run))?
                     .0;
                 let post_state = self
                     .abstract_system
-                    .state_key_of(post_state)
-                    .map_err(|_| ZoneCheckRefusal::Fault("candidate-stutter-target-key"))?
+                    .state_key_of(post_state, &run.ctx())
+                    .map_err(key_halt(run))?
                     .0;
                 if pre_state != post_state {
                     return Err(ZoneCheckRefusal::Fault("candidate-stutter-state-preserved").into());
@@ -1228,8 +1270,8 @@ impl Product<'_, '_> {
         for (block, candidate) in source_position.abstract_states.iter().enumerate() {
             let key = self
                 .abstract_system
-                .state_key_of(candidate)
-                .map_err(|_| Halt::from(ZoneCheckRefusal::Fault("position-key")))?
+                .state_key_of(candidate, &run.ctx())
+                .map_err(key_halt(run))?
                 .0;
             let state = timed
                 .system()
@@ -1252,25 +1294,32 @@ impl Product<'_, '_> {
                 let mut found = Vec::new();
                 for (block, _, state) in &candidate_states {
                     if let Some(step) = run
-                        .timed(timed.guarded_steps(state))?
+                        .timed(timed.guarded_steps(state, &mut run.ctx()))?
                         .into_iter()
                         .find(|step| transitions.contains(step.transition()))
                     {
+                        let post_key = self
+                            .abstract_system
+                            .state_key_of(step.post().state(), &run.ctx())
+                            .map_err(key_halt(run))?
+                            .0;
+                        let mut post_candidate = 0;
+                        for (index, candidate) in
+                            self.positions[target].abstract_states.iter().enumerate()
+                        {
+                            let key = self
+                                .abstract_system
+                                .state_key_of(candidate, &run.ctx())
+                                .map_err(key_halt(run))?
+                                .0;
+                            if key == post_key {
+                                post_candidate = index;
+                                break;
+                            }
+                        }
                         found.push(Row {
                             block: *block,
-                            post_candidate: self.positions[target]
-                                .abstract_states
-                                .iter()
-                                .position(|candidate| {
-                                    self.abstract_system.state_key_of(candidate).is_ok_and(
-                                        |(key, _)| {
-                                            self.abstract_system
-                                                .state_key_of(step.post().state())
-                                                .is_ok_and(|(post_key, _)| key == post_key)
-                                        },
-                                    )
-                                })
-                                .unwrap_or(0),
+                            post_candidate,
                             step: Some(step),
                             post_key: None,
                         });
@@ -1292,7 +1341,7 @@ impl Product<'_, '_> {
                         let step = match &row.transition {
                             None => None,
                             Some(transition) => Some(
-                                run.timed(timed.guarded_steps(state))?
+                                run.timed(timed.guarded_steps(state, &mut run.ctx()))?
                                     .into_iter()
                                     .find(|step| step.transition() == transition)
                                     .ok_or(ZoneCheckRefusal::Fault("auxiliary-candidate-step"))?,
@@ -1338,6 +1387,7 @@ impl Product<'_, '_> {
                     transform: None,
                     candidate_stutters: if matches!(taken, Taken::Stutter) {
                         self.candidate_stutters(
+                            run,
                             source,
                             target,
                             &(0..self.positions[source].abstract_states.len()).collect::<Vec<_>>(),
@@ -1531,8 +1581,8 @@ impl Product<'_, '_> {
                     .ok_or(ZoneCheckRefusal::Fault("auxiliary-post-candidate"))?;
                 let key = self
                     .abstract_system
-                    .state_key_of(candidate)
-                    .map_err(|_| Halt::from(ZoneCheckRefusal::Fault("position-key")))?
+                    .state_key_of(candidate, &run.ctx())
+                    .map_err(key_halt(run))?
                     .0;
                 candidates.push(candidate.clone());
                 candidate_keys.push(key);
@@ -1880,7 +1930,7 @@ impl Product<'_, '_> {
                 .iter()
                 .map(|state| {
                     self.abstract_system
-                        .state_key_of(state)
+                        .state_key_of(state, &run.ctx())
                         .map(|(bytes, _)| {
                             fsl_eval::simulation::StateKey::from_canonical_bytes(bytes)
                         })
@@ -1898,7 +1948,7 @@ impl Product<'_, '_> {
             positions.push(CertifiedPosition {
                 concrete: fsl_eval::simulation::StateKey::from_canonical_bytes(
                     concrete
-                        .state_key_of(&position.concrete)
+                        .state_key_of(&position.concrete, &run.ctx())
                         .map_err(encodes)?
                         .0,
                 ),
@@ -1985,13 +2035,13 @@ impl Product<'_, '_> {
     ) -> Result<usize, Halt> {
         let concrete = run.timed.system();
         let encodes = |_| Halt::from(ZoneCheckRefusal::Fault("position-key"));
-        let (state, _) = concrete.state_key_of(&position.concrete).map_err(encodes)?;
+        let (state, _) = concrete.state_key_of(&position.concrete, &run.ctx()).map_err(encodes)?;
         let history = position.history.key(concrete).map_err(encodes)?;
         let mut candidates = Vec::with_capacity(position.abstract_states.len());
         for candidate in &position.abstract_states {
             candidates.push(
                 self.abstract_system
-                    .state_key_of(candidate)
+                    .state_key_of(candidate, &run.ctx())
                     .map_err(encodes)?
                     .0,
             );

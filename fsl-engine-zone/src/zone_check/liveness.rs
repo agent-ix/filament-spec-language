@@ -36,8 +36,8 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::num::NonZeroUsize;
 
+use filament_checked::model::temporal::CaptureSite;
 use filament_exact::Rational;
-use filament_exact::{Integer, Rational};
 use filament_semantic_value::fairness::FairnessGranularity;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_engine_kernel::instance_records::InstanceFold;
