@@ -867,7 +867,10 @@ pub fn execute(
         .iter()
         .find(|(listed, _)| *listed == entry)
     {
-        return Err(CallFailure::Unsupported(unsupported.clone()));
+        let unsupported = unsupported
+            .checked_copy(ctx.bounds(), ctx.builder())
+            .map_err(|stop| call_failure(PrepareFailure::Stopped(stop)))?;
+        return Err(CallFailure::Unsupported(unsupported));
     }
     let evaluation = match &request.selection {
         ExecuteSelection::Function {
