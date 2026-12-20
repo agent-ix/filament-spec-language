@@ -392,17 +392,6 @@ impl<'a> MapFunding<'a> {
     }
 
     #[implements("FR-752-AC-26")]
-    pub(in crate::reader_protocol_projection) fn permit(
-        self,
-        bytes: usize,
-    ) -> Result<(), BuildError> {
-        match self {
-            Self::Diagnostic(caller) => caller.permit_allocation(bytes).map_err(BuildError::from),
-            Self::Native(native) => native.permit(bytes).map_err(BuildError::from),
-        }
-    }
-
-    #[implements("FR-752-AC-26")]
     pub(in crate::reader_protocol_projection) fn allocation(
         self,
         result: Result<(), std::collections::TryReserveError>,

@@ -87,8 +87,7 @@ impl BarePackage<'_> {
         )
         .map_err(crate::BareSelectionFailure::walker(
             "bare-walker-indexes-the-package",
-        ))
-        .map_err(crate::BareSelectionFailure::from)?
+        ))?
         .with_populations(self);
         let projection = walker
             .project_term(
@@ -213,8 +212,7 @@ impl BarePackage<'_> {
         )
         .map_err(crate::BareSelectionFailure::walker(
             "bare-walker-indexes-the-package",
-        ))
-        .map_err(crate::BareSelectionFailure::from)?
+        ))?
         .with_populations(self);
         let projection = walker
             .project_term(

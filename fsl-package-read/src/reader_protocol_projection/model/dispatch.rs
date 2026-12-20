@@ -27,6 +27,10 @@ struct Candidate {
     guard: Option<usize>,
 }
 
+/// A selected dispatch: the member name, the selected body's index and the
+/// index of its effective precondition, if any.
+pub type DispatchSelection<'a> = (&'a str, usize, Option<usize>);
+
 impl ReaderProtocolProjection {
     /// Charge the distinct operations before resolving the runtime receiver.
     /// The result names the member, selected body and effective precondition
@@ -40,7 +44,7 @@ impl ReaderProtocolProjection {
         index: usize,
         receiver: &EffectiveId,
         charge: impl FnOnce(u64) -> Result<(), E>,
-    ) -> Result<Option<(&str, usize, Option<usize>)>, E> {
+    ) -> Result<Option<DispatchSelection<'_>>, E> {
         let Some((member, table)) = self.dispatch_table_at(index) else {
             return Ok(None);
         };

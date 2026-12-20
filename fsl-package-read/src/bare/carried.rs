@@ -49,9 +49,6 @@ impl SourceTupleJson {
         bounds: &filament_exact::Bounds,
         storage: &filament_exact::StorageBudget,
     ) -> Result<Self, IdentityFileRefusal> {
-        let malformed = || IdentityFileRefusal::Malformed {
-            member: IdentityMember::SourceTuples,
-        };
         let original = || super::original(IdentityMember::SourceTuples);
         Ok(Self {
             structural_node: row.structural_node.clone(),
@@ -176,9 +173,6 @@ impl SourceUnionJson {
         bounds: &filament_exact::Bounds,
         storage: &filament_exact::StorageBudget,
     ) -> Result<Self, IdentityFileRefusal> {
-        let malformed = || IdentityFileRefusal::Malformed {
-            member: IdentityMember::SourceUnions,
-        };
         let original = || super::original(IdentityMember::SourceUnions);
         Ok(Self {
             structural_node: row.structural_node.clone(),
@@ -230,9 +224,6 @@ impl SourceUnionJson {
         bounds: &filament_exact::Bounds,
         storage: &filament_exact::StorageBudget,
     ) -> Result<SelectedSourceUnionRow, IdentityFileRefusal> {
-        let malformed = || IdentityFileRefusal::Malformed {
-            member: IdentityMember::SourceUnions,
-        };
         let original = || super::original(IdentityMember::SourceUnions);
         Ok(SelectedSourceUnionRow {
             structural_node: self.structural_node,
@@ -340,9 +331,6 @@ impl SourceRecordJson {
         bounds: &filament_exact::Bounds,
         storage: &filament_exact::StorageBudget,
     ) -> Result<Self, IdentityFileRefusal> {
-        let malformed = || IdentityFileRefusal::Malformed {
-            member: IdentityMember::SourceRecords,
-        };
         let original = || super::original(IdentityMember::SourceRecords);
         Ok(Self {
             structural_node: row.structural_node.clone(),

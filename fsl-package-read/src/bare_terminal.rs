@@ -42,7 +42,7 @@ pub enum BareTerminalDeclaration {
     /// Every terminal state is intended.
     Any,
     /// A terminal state is intended when the condition holds at it.
-    When(BareTerminalPredicate),
+    When(Box<BareTerminalPredicate>),
 }
 
 /// One `terminal` declaration of a package, read from its node.
@@ -222,11 +222,11 @@ impl BarePackage<'_> {
                             UnsupportedView::missing_type(package.name(), condition),
                         )));
                     }
-                    BareTerminalDeclaration::When(BareTerminalPredicate {
+                    BareTerminalDeclaration::When(Box::new(BareTerminalPredicate {
                         context,
                         parameter: !keys.is_empty(),
                         projection,
-                    })
+                    }))
                 }
             };
             terminals.push(BareTerminal {

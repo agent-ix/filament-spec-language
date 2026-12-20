@@ -19,7 +19,7 @@ use filament_contract_model::{
     CheckedTraversalBudget, NativeJoinBudget, NativeJoinLocus, ProtocolForm, SelectedExactIdentity,
     StateForm, TemporalForm,
 };
-use filament_exact::{Bounds, EffectiveId, Identifier, NodeKey, StorageBudget};
+use filament_exact::{Bounds, EffectiveId, NodeKey, StorageBudget};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::fairness::{
     FairnessConstraint, FairnessGranularity, FairnessKind, FairnessOperation,
@@ -45,8 +45,8 @@ use crate::protocol_selection::SlotSelectionFailure;
 use crate::protocol_view::{group_member, text};
 use crate::read::{wire_graph, wire_graph_with};
 use crate::reader_protocol_projection::{
-    preparation_finish, BareWalker, PreparationCaller, ReaderProtocolProjection, ReaderProvision,
-    UnsupportedView, WalkFailure,
+    preparation_finish, BareWalker, PreparationCaller, ReaderProtocolProjection, UnsupportedView,
+    WalkFailure,
 };
 
 #[path = "bare_term_aggregate.rs"]
@@ -3009,7 +3009,7 @@ impl<'p> BarePackage<'p> {
                 let (bounds, storage) = work.exact();
                 let value_type = value_type
                     .checked_copy(bounds, storage)
-                    .map_err(|stop| BareClauseRefusal::Stopped(stop).into())?;
+                    .map_err(BareClauseRefusal::Stopped)?;
                 Ok((name.to_owned(), value_type))
             };
         let over = binder(parts.over)?;
@@ -3048,7 +3048,7 @@ impl<'p> BarePackage<'p> {
             let (bounds, storage) = work.exact();
             let value_type = value_type
                 .checked_copy(bounds, storage)
-                .map_err(|stop| BareClauseRefusal::Stopped(stop).into())?;
+                .map_err(BareClauseRefusal::Stopped)?;
             captures.push((capture.clone(), value_type));
         }
         let uses = parts.formula;

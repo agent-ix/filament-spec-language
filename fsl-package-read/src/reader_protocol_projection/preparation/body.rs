@@ -61,10 +61,7 @@ impl Admission<'_> {
     fn same(&self, left: &CheckedNodeId, right: &CheckedNodeId) -> Result<bool, BuildError> {
         self.work(1)?;
         match self.caller {
-            Some(caller) => caller
-                .compare(left, right)
-                .map(|order| order.is_eq())
-                .map_err(BuildError::from),
+            Some(caller) => caller.compare(left, right).map(|order| order.is_eq()),
             None => Ok(left == right),
         }
     }
@@ -80,7 +77,7 @@ impl Admission<'_> {
     #[implements("FR-226-AC-13")]
     fn copy_id(&self, original: &CheckedNodeId) -> Result<CheckedNodeId, BuildError> {
         match self.caller {
-            Some(caller) => caller.copy_id(original).map_err(BuildError::from),
+            Some(caller) => caller.copy_id(original),
             None => Ok(original.clone()),
         }
     }
@@ -371,7 +368,7 @@ pub(in crate::reader_protocol_projection) fn locate(
                         .as_ref()
                         .ok_or_else(|| fault("captured-body-application-has-admitted-key"))?;
                     let key = match caller {
-                        Some(caller) => caller.copy_key(original_key).map_err(BuildError::from)?,
+                        Some(caller) => caller.copy_key(original_key)?,
                         None => original_key.clone(),
                     };
                     let origin = crate::exact::origin(

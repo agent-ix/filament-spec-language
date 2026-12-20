@@ -33,7 +33,6 @@ use fsl_semantics::model::intake::ModelPackageInput;
 pub(crate) use fsl_package_base::V2ReadLimits;
 pub(crate) use fsl_package_base::{SourceMapDefect, V2ReadRefusal};
 
-use filament_exact::{Origin, Role};
 use fsl_package_base::EmitRefusal;
 
 mod clause_root;

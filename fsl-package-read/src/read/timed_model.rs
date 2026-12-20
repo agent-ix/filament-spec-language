@@ -1,13 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Typed projection of FSpec FR-322's admitted timed-model graph.
 
-use std::str::FromStr;
-
 use filament_contract_model::{
     CheckedDeclaration, CheckedNodeId, CheckedNodeOwner, CheckedNodeTag, CheckedOccurrence,
     CheckedPackageV2, CheckedSemanticNodeV2, CheckedTerm, LiteralKind, TimedModelForm,
 };
-use filament_exact::{Integer, Rational};
 use ix_trace_rs::implements;
 
 mod error;

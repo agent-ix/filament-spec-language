@@ -25,7 +25,6 @@ use ix_trace_rs::implements;
 use crate::bare::BarePackage;
 use crate::bare_slot::BareSelectionFailure;
 use crate::bare_term::{fault, walk_failure};
-use crate::protocol_selection::SlotSelectionFailure;
 use crate::read::wire_graph;
 use crate::reader_protocol_projection::{BareWalker, ReaderProtocolProjection, UnsupportedView};
 
@@ -134,8 +133,7 @@ impl BarePackage<'_> {
         )
         .map_err(crate::BareSelectionFailure::walker(
             "bare-walker-indexes-the-package",
-        ))
-        .map_err(BareSelectionFailure::from)?
+        ))?
         .with_populations(self);
         let world = self.world(bounds, storage)?;
         let owners: BTreeMap<&CheckedNodeId, &CheckedNodeOwner> = package

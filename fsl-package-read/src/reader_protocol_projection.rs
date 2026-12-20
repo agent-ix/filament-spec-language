@@ -1914,12 +1914,8 @@ impl<'wire> WireIndex<'wire> {
             Some(caller) => {
                 let mut selected = None;
                 for (candidate, decision) in self.equality.iter() {
-                    caller.work(1).map_err(BuildError::from)?;
-                    if caller
-                        .compare(candidate, id)
-                        .map_err(BuildError::from)?
-                        .is_eq()
-                    {
+                    caller.work(1)?;
+                    if caller.compare(candidate, id)?.is_eq() {
                         selected = Some(decision);
                         break;
                     }
@@ -1946,8 +1942,7 @@ impl<'wire> WireIndex<'wire> {
     /// The same whole-walk equality precedence, funding native reference
     /// traversal, identity comparisons and inspection lists before growth.
     #[implements("FR-226-AC-13")]
-    #[doc(hidden)]
-    pub fn equality_refusal_with(
+    pub(crate) fn equality_refusal_with(
         &self,
         root: &CheckedNodeId,
         caller: &mut dyn crate::introduced_binders::BinderBudget,
@@ -3854,12 +3849,8 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
         }
         let index = self.index;
         for row in index.identities.model_union_rows() {
-            caller.work(1).map_err(BuildError::from)?;
-            if caller
-                .compare(&row.structural_node, declared)
-                .map_err(BuildError::from)?
-                .is_eq()
-            {
+            caller.work(1)?;
+            if caller.compare(&row.structural_node, declared)?.is_eq() {
                 return Ok(Some(UnionMembers::Model(row)));
             }
         }
@@ -5761,9 +5752,9 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                 MapFunding::Diagnostic(caller) => caller
                     .binders(self.index.admitted, scope, Some(name))
                     .map_err(BuildError::from)?,
-                MapFunding::Native(native) => native
-                    .binders(self.index.admitted, scope, Some(name))
-                    .map_err(BuildError::from)?,
+                MapFunding::Native(native) => {
+                    native.binders(self.index.admitted, scope, Some(name))?
+                }
             };
             if crate::introduced_binders::is_ieee_operand(name) {
                 if found.is_empty() {
@@ -5777,23 +5768,17 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                 let slot = u64::try_from(slot.saturating_add(offset))
                     .map_err(|_| fault("reader-let-slot-is-in-range"))?;
                 for node in found {
-                    caller.work(1).map_err(BuildError::from)?;
+                    caller.work(1)?;
                     let level = parameter_level(&node.body, self.index.bounds, self.index.storage)?;
                     if level == Some(slot) {
-                        return caller
-                            .copy_id(&node.node_id)
-                            .map(Some)
-                            .map_err(BuildError::from);
+                        return caller.copy_id(&node.node_id).map(Some);
                     }
                 }
                 return Err(fault("reader-ieee-operand-binder-is-at-the-let-slot").into());
             }
             return match found.as_slice() {
                 [] => Ok(None),
-                [node] => caller
-                    .copy_id(&node.node_id)
-                    .map(Some)
-                    .map_err(BuildError::from),
+                [node] => caller.copy_id(&node.node_id).map(Some),
                 _ => Err(fault("reader-expression-binder-is-admitted").into()),
             };
         }
@@ -5915,7 +5900,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
             return Err(fault("reader-tuple-projection-has-declared-type").into());
         };
         let position = match self.map_funding() {
-            Some(caller) => caller.integer_u64(position).map_err(BuildError::from)?,
+            Some(caller) => caller.integer_u64(position)?,
             None => position.to_u64(),
         }
         .and_then(|position| usize::try_from(position).ok())
@@ -7871,8 +7856,8 @@ impl UnionMembers<'_> {
     ) -> Result<Option<usize>, BuildError> {
         let equal = |name: &str| -> Result<bool, BuildError> {
             if let Some(caller) = caller {
-                caller.work(name.len()).map_err(BuildError::from)?;
-                caller.work(wanted.len()).map_err(BuildError::from)?;
+                caller.work(name.len())?;
+                caller.work(wanted.len())?;
             }
             Ok(name == wanted)
         };
@@ -7880,7 +7865,7 @@ impl UnionMembers<'_> {
             Self::Source(members) => {
                 for (position, member) in members.iter().enumerate() {
                     if let Some(caller) = caller {
-                        caller.work(1).map_err(BuildError::from)?;
+                        caller.work(1)?;
                     }
                     if let CheckedTerm::Binding { name, .. } = member {
                         if let filament_contract_model::CheckedBindingNameKind::Other(name) =
@@ -7896,7 +7881,7 @@ impl UnionMembers<'_> {
             Self::Model(row) => {
                 for (position, case) in row.cases.iter().enumerate() {
                     if let Some(caller) = caller {
-                        caller.work(1).map_err(BuildError::from)?;
+                        caller.work(1)?;
                     }
                     if equal(&case.name)? {
                         return Ok(Some(position));

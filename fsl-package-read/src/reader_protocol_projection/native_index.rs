@@ -105,11 +105,6 @@ pub(crate) trait NativeLookup: NativeTypeProvision {
     /// The invocation's live storage owner.
     fn storage_budget(&self) -> &StorageBudget;
     fn text(&self, value: &str) -> Result<String, TypeError>;
-    fn text_literal(
-        &self,
-        value: &str,
-        ty: &filament_exact::TextType,
-    ) -> Result<Option<filament_exact::Text>, TypeError>;
     fn json_object_literal(
         &self,
         value: &str,
@@ -121,11 +116,6 @@ pub(crate) trait NativeLookup: NativeTypeProvision {
         name: Option<&str>,
     ) -> Result<Vec<&'p CheckedSemanticNodeV2>, BuildError>;
     fn references<'p>(&self, term: &'p CheckedTerm) -> Result<Vec<&'p CheckedNodeId>, TypeError>;
-    fn rational(
-        &self,
-        numerator: &filament_exact::Integer,
-        denominator: &filament_exact::Integer,
-    ) -> Result<Option<filament_exact::Rational>, TypeError>;
     fn compare_keys(
         &self,
         left: &NodeKey,
@@ -280,31 +270,6 @@ impl NativeLookup for LookupPreparation<'_, '_, '_> {
             })?;
             Ok(references)
         })
-    }
-    #[implements("FR-752-AC-26")]
-    fn rational(
-        &self,
-        numerator: &filament_exact::Integer,
-        denominator: &filament_exact::Integer,
-    ) -> Result<Option<filament_exact::Rational>, TypeError> {
-        self.types()
-            .apply(|input| input.rational(numerator, denominator))
-    }
-    #[implements("FR-752-AC-26")]
-    fn text_literal(
-        &self,
-        value: &str,
-        ty: &filament_exact::TextType,
-    ) -> Result<Option<filament_exact::Text>, TypeError> {
-        self.types()
-            .apply(|input| {
-                match filament_exact::text_from_str(value, ty, input.bounds(), input.storage_owner())
-                {
-                    filament_exact::Outcome::Completed(text) => Ok(Some(text)),
-                    filament_exact::Outcome::Stopped(Stop::Semantic(_)) => Ok(None),
-                    filament_exact::Outcome::Stopped(stop) => Err(stop.into()),
-                }
-            })
     }
     #[implements("FR-752-AC-26")]
     fn json_object_literal(

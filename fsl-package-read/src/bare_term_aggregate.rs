@@ -68,7 +68,7 @@ fn literal<'a, W: FormWork>(
     }
     let (bounds, storage) = work.exact();
     term.literal_read(bounds, storage)
-        .map_err(|stop| BareClauseRefusal::Stopped(stop).into())?
+        .map_err(BareClauseRefusal::Stopped)?
         .map(|read| read.value)
         .ok_or_else(|| malformed().into())
 }

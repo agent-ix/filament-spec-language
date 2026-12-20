@@ -980,8 +980,8 @@ impl BarePackage<'_> {
             .map_err(preparation_stop)
         };
         let scale = arithmetic(filament_exact::RationalArithmetic::Divide(
-            &quantity_scale,
-            &model_scale,
+            quantity_scale,
+            model_scale,
         ))?;
         let elapsed = arithmetic(filament_exact::RationalArithmetic::Multiply(
             &magnitude, &scale,

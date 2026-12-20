@@ -21,9 +21,7 @@ use filament_contract_model::{
     SelectedSourceOperationRow, SelectedSourceOperations, SelectedSourceRecordRow,
     SelectedSourceUnionRow,
 };
-use filament_exact::{
-    EffectiveId, MemberId, MemberOwner, NodeKey, Origin, OriginalDeclarationKey, Role, UnitId,
-};
+use filament_exact::{EffectiveId, MemberId, MemberOwner, NodeKey, UnitId};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::RequestIndex;
 use ix_trace_rs::implements;
@@ -2596,7 +2594,6 @@ impl ReadIdentityRows {
         package: &CheckedPackageV2,
         budget: &NativeJoinBudget,
     ) -> Result<Self, IdentityFileRefusal> {
-        use filament_contract_model::CheckedTraversalBudget;
         use fsl_package_base::wire_id::WireIdError;
         let malformed = |member: IdentityMember| IdentityFileRefusal::Malformed { member };
         let (bounds, storage) = (budget.bounds(), budget.storage());

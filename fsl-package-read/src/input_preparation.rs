@@ -256,11 +256,6 @@ impl<'a> InputPreparation<'a> {
         std::mem::replace(&mut self.locus, locus)
     }
 
-    /// The coordinate this loan currently charges.
-    pub(crate) fn locus(&self) -> NativeJoinLocus {
-        self.locus
-    }
-
     /// Run one input read at its own coordinate on this same owner.
     #[implements("FR-940-AC-67", "FR-940-AC-76")]
     pub fn at_locus<T>(&mut self, locus: NativeJoinLocus, read: impl FnOnce(&mut Self) -> T) -> T {

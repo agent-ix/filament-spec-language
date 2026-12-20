@@ -96,14 +96,7 @@ impl Admission<'_> {
             }
             BuildError::Preparation
         })?;
-        table
-            .insert(
-                0,
-                self.copy_id(id)?,
-                next,
-                self.0.map(MapFunding::Diagnostic),
-            )
-            .map_err(BuildError::from)?;
+        table.insert(0, self.copy_id(id)?, next, self.0.map(MapFunding::Diagnostic))?;
         Ok(previous)
     }
     #[implements("FR-226-AC-13")]
@@ -309,14 +302,12 @@ impl<'a> OriginRows<'a> {
                 .get(0, &row.application, caller.map(MapFunding::Diagnostic))?
                 .is_none()
             {
-                applications
-                    .insert(
-                        0,
-                        admission.copy_id(&row.application)?,
-                        Vec::new(),
-                        caller.map(MapFunding::Diagnostic),
-                    )
-                    .map_err(BuildError::from)?;
+                applications.insert(
+                    0,
+                    admission.copy_id(&row.application)?,
+                    Vec::new(),
+                    caller.map(MapFunding::Diagnostic),
+                )?;
             }
             let group = applications
                 .get_mut(0, &row.application, caller.map(MapFunding::Diagnostic))?

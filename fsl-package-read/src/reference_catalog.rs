@@ -4,8 +4,7 @@
 use filament_checked::key::DeclarationKey;
 use filament_contract_model::{
     CheckedNodeId, CheckedNodeOwner, CheckedNodePathSegment, CheckedPackageV2,
-    ExactTypeProjectionError, NativeJoinBudget,
-    NativeJoinLocus, NativeJoinLocusSource, SelectedExactDeclarationForm,
+    ExactTypeProjectionError, NativeJoinBudget, SelectedExactDeclarationForm,
     SelectedExactDeclarationRow, SelectedExactIdentities, SelectedExactIdentity,
 };
 use filament_exact::EffectiveId;
@@ -194,9 +193,13 @@ fn admit(
     bounds.poll().map_err(ReferenceCatalogError::Denied)?;
     if kind == NativeChargeKind::Storage {
         let bytes = u64::try_from(amount).map_err(|_| ReferenceCatalogError::Allocation)?;
-        storage
-            .reserve(bytes)
-            .map_err(ReferenceCatalogError::Denied)?;
+        // An admission check only: the lease is released at once, so the
+        // catalog holds no reserved bytes after the charge.
+        drop(
+            storage
+                .reserve(bytes)
+                .map_err(ReferenceCatalogError::Denied)?,
+        );
     }
     Ok(())
 }

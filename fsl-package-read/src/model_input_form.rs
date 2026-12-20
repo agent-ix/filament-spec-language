@@ -485,7 +485,7 @@ fn transition_is_covered<'p>(
         let Some(owner) = package.object_declaration_key(context) else {
             return Ok(false);
         };
-        let Some(operation) = model.operation_declaration(&owner, &operation_name) else {
+        let Some(operation) = model.operation_declaration(&owner, operation_name) else {
             return Ok(false);
         };
         if operation.parameters.len() != inputs.len() {

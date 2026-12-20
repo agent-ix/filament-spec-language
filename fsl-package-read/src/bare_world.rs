@@ -12,7 +12,7 @@
 
 use crate::term_scan::step_identity_field;
 use fsl_semantics::source::step_identity_declaration;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{btree_map::Entry, BTreeMap, BTreeSet};
 
 use crate::SourceEnumCatalog;
 use filament_contract_model::{
@@ -804,15 +804,10 @@ impl BarePackage<'_> {
                 {
                     return Err(fault("authenticated-composite-declarations-agree"));
                 }
-                if !composites.contains_key(&declaration.key()) {
-                    composites.insert(
-                        declaration.key(),
-                        declaration
-                            .checked_copy(bounds, storage)
-                            .map_err(BareSelectionFailure::stopped(
-                                "bare-world-dependency-composite",
-                            ))?,
-                    );
+                if let Entry::Vacant(slot) = composites.entry(declaration.key()) {
+                    slot.insert(declaration.checked_copy(bounds, storage).map_err(
+                        BareSelectionFailure::stopped("bare-world-dependency-composite"),
+                    )?);
                 }
             }
             for declaration in world.types.object_types() {
@@ -822,15 +817,10 @@ impl BarePackage<'_> {
                 {
                     return Err(fault("authenticated-object-declarations-agree"));
                 }
-                if !objects.contains_key(&declaration.key()) {
-                    objects.insert(
-                        declaration.key(),
-                        declaration
-                            .checked_copy(bounds, storage)
-                            .map_err(BareSelectionFailure::stopped(
-                                "bare-world-dependency-object",
-                            ))?,
-                    );
+                if let Entry::Vacant(slot) = objects.entry(declaration.key()) {
+                    slot.insert(declaration.checked_copy(bounds, storage).map_err(
+                        BareSelectionFailure::stopped("bare-world-dependency-object"),
+                    )?);
                 }
             }
         }

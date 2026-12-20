@@ -298,7 +298,7 @@ fn identity_output_rows(
         }
     }
     let model_tuples = emission.selected_tuple_declaration_rows().to_vec();
-    Ok(ReadIdentityRows::of_rows_with_source_rows(
+    ReadIdentityRows::of_rows_with_source_rows(
         package,
         declarations,
         fields,
@@ -320,7 +320,7 @@ fn identity_output_rows(
     )
     .with_model_tuples(model_tuples)
     .with_model_unions(emission.selected_model_union_rows().to_vec())
-    .with_model_aliases(fsl_package_base::internal::emission_model_aliases(emission), budget)?)
+    .with_model_aliases(fsl_package_base::internal::emission_model_aliases(emission), budget)
 }
 }
 
