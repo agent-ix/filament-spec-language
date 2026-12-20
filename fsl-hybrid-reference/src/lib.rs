@@ -373,7 +373,8 @@ fn schedule_test_graph(initial: &str, rate: &str, guard: &str) -> SourceCheckedG
     .into_value()
     .package()
     .checker_record()
-    .clone()
+    .checked_copy(context.bounds(), context.storage())
+    .expect("checked graph copy fits fixture limits")
 }
 
 #[cfg(test)]
