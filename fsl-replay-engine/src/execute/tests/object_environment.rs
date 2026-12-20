@@ -389,7 +389,7 @@ fn tc_1042_row_01_the_member_constructs_and_round_trips() {
     assert_eq!(again.obligation_identity(), request.obligation_identity());
     assert_eq!(again.backend(), request.backend());
     assert_eq!(again.state_environment(), request.state_environment());
-    assert_eq!(again.accounting_limits(), request.accounting_limits());
+    assert_eq!(again.value_limits(), request.value_limits());
     assert_eq!(again.stage_limits(), request.stage_limits());
     assert_eq!(again.supplied_limits(), request.supplied_limits());
 }

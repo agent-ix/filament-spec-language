@@ -3,7 +3,7 @@
 
 use fsl_replay_base::bounds::DEFAULT_INPUT_BYTES;
 use fsl_replay_base::identity::TracePosition;
-use crate::result_fixtures::{agrees, charges, record, regions};
+use crate::result_fixtures::{agrees, record, regions};
 use fsl_replay_base::result::*;
 use filament_semantic_value::catalog::Category;
 use fsl_foundation::budget::OutputAdmission;
@@ -27,6 +27,11 @@ fn tc_191_round_trips_the_fr351_record_and_compares_structurally() {
         work_units: 1_000_000,
         output_bytes: 1_000_000,
     });
+    let bounds = fsl_replay_spine::route::test_bounds();
+    let ctx = fsl_replay_spine::route::route_ctx(
+        &bounds,
+        filament_eval::StorageLimits::default(),
+    );
     let first = WitnessArmResult::settle(
         ReplayResultVerdict::from_category(Category::Success),
         ReplayResultVerdict::from_category(Category::Success),
@@ -34,12 +39,11 @@ fn tc_191_round_trips_the_fr351_record_and_compares_structurally() {
         Some(EvaluatedValue::Boolean(true)),
         agrees(record(vec!["outer", "items", "member"])),
         regions(),
-        charges(),
     );
 
     // "Serialize": read the record's own typed fields back out.
     let read_back_record =
-        crate::execute::clone_witness_with_funding(first.record().unwrap(), &mut owner).unwrap();
+        crate::execute::clone_witness_with_funding(first.record().unwrap(), &ctx, &mut owner).unwrap();
 
     // "Read": re-`settle` an independent, second result from exactly
     // those read-back fields -- not from the fixture's own constants --
@@ -49,26 +53,28 @@ fn tc_191_round_trips_the_fr351_record_and_compares_structurally() {
         ReplayResultVerdict::from_category(Category::Success),
         Category::Success,
         Some(EvaluatedValue::Boolean(true)),
-        agrees(crate::execute::clone_witness_with_funding(&read_back_record, &mut owner).unwrap()),
+        agrees(crate::execute::clone_witness_with_funding(&read_back_record, &ctx, &mut owner).unwrap()),
         regions(),
-        charges(),
     );
     assert!(crate::execute::separating_records_equal_with_funding(
         round_tripped
             .record()
             .expect("the decisive record survives"),
         &read_back_record,
+        &ctx,
         &mut owner,
     )
     .unwrap());
     assert_eq!(round_tripped.record().unwrap().index, Some(2));
     assert!(
-        fsl_foundation::runtime_value_path::runtime_value_path_equal_with_funding(
+        fsl_foundation::runtime_value_path::runtime_value_path_equal(
             &round_tripped.record().unwrap().value_path,
             &record(vec!["outer", "items", "member"]).value_path,
+            ctx.bounds(),
+            ctx.builder(),
             &mut owner,
         )
-        .unwrap()
+        .is_ok_and(|equal| equal)
     );
     assert_eq!(
         round_tripped.record().unwrap().trace_position,
@@ -82,23 +88,25 @@ fn tc_191_round_trips_the_fr351_record_and_compares_structurally() {
         Some(EvaluatedValue::Boolean(true)),
         agrees(record(vec!["outer", "items", "other_member"])),
         regions(),
-        charges(),
     );
     // The whole records differ because their native value paths differ;
     // both decisions use typed funded comparisons, never rendered text.
     assert!(!crate::execute::separating_records_equal_with_funding(
         first.record().unwrap(),
         second.record().unwrap(),
+        &ctx,
         &mut owner,
     )
     .unwrap());
     assert!(
-        !fsl_foundation::runtime_value_path::runtime_value_path_equal_with_funding(
+        !fsl_foundation::runtime_value_path::runtime_value_path_equal(
             &first.record().unwrap().value_path,
             &second.record().unwrap().value_path,
+            ctx.bounds(),
+            ctx.builder(),
             &mut owner,
         )
-        .unwrap()
+        .is_ok_and(|equal| equal)
     );
 
     // FR-072-AC-5: an oversized encoding refuses. B3: `read_bounded`
@@ -112,7 +120,6 @@ fn tc_191_round_trips_the_fr351_record_and_compares_structurally() {
         Some(EvaluatedValue::Boolean(true)),
         agrees(record(vec![huge_segment.as_str()])),
         regions(),
-        charges(),
     );
     let oversized = read_bounded(
         ReplayResult::Witness(oversized_result),

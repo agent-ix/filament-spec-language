@@ -1082,9 +1082,6 @@ pub use certificate::zone_certificate::{
     ZoneObligation, UNDEFINED_POSITION_STATE,
 };
 pub use certificate::{CertificateMember, CertificateRule};
-/// FR-255-AC-74: the certificate checker's `storage.checker_bytes` owner and
-/// the value bounds of its route context.
-pub use certificate::resources::{checker_bounds, checker_storage};
 pub use fsl_foundation::ident::{PopulationName, PopulationRef};
 /// FR-322 "Operand index segments": a package's graph and its wire ids.
 pub use fsl_package_base::wire_id::{structural_key, WireGraph, WireIdError};
@@ -1512,7 +1509,7 @@ pub use probability_certificate::{
     OnEachWindowResetPolicy, OnEachWindowRoot, ProbabilityCertificateDocument,
     ProbabilityCertificateLocus, ProbabilityCertificateRejection, ProbabilityCertificateRule,
     ProbabilityConditional, ProbabilityDocumentError, ProbabilityDocumentLimit,
-    ProbabilityDocumentLimits, ProbabilityDocumentPathSegment, ProbabilityDocumentWireLocus,
+    ProbabilityDocumentPathSegment, ProbabilityDocumentWireLocus,
     ProbabilityKeyAdmission, ProbabilityLimitReading, ProbabilityObjective,
     ProbabilityPackageRequest, ProbabilityProductKey, ProbabilityProofDocument,
     ProbabilityRewardObjective, ProbabilitySourceError, ProbabilitySourceLimits,
@@ -1612,7 +1609,8 @@ pub use fsl_foundation::source::provenance::SourceRegion;
 // needs exactly these to build the requests `call_site` and `replay`
 // (FR-098) and `replay_frame` (FR-116) read.
 pub use filament_eval::ExecutionBackendChoice;
-pub use filament_exact::{Identifier, NodeKey, Origin, PathSegment, Role, ScalarLimits, Value};
+pub use filament_exact::{Identifier, NodeKey, Origin, PathSegment, Role, Value};
+pub use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimits;
 pub use filament_semantic_value::supplied_stop::SuppliedLimits;
 pub use fsl_foundation::SourceIdentity;
 // FR-395: the types of `run`'s signature and result that the root did not
@@ -1647,7 +1645,7 @@ pub use filament_semantic_value::call::InputRefusal;
 // conversions -- and the refusals they return. None is a T-12-governed
 // constructor (ADR-011 §3 FB-05).
 pub use filament_checked::model::domain_package::DomainPackageRef;
-pub use filament_exact::{EmptyInterval, Incomplete, Integer, IntegerInterval};
+pub use filament_exact::{EmptyInterval, Integer, IntegerInterval};
 pub use filament_semantic_value::bound::DomainKey;
 pub use filament_semantic_value::value_path::{
     InvocationBinding, InvocationDocumentRef, InvocationIdentity, ObservationIdentity,

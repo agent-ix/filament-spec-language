@@ -2,7 +2,7 @@
 //! FR-358 (TC-907): a composite equality-parity claim settles `Diverged`,
 //! `Agrees` or refused when falsified, and by rows V-1 to V-5 when verified.
 
-use filament_exact::{Integer, LimitKind, ScalarLimits};
+use filament_exact::{Integer, LimitKind, ValueLimits};
 use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::declaration::EqualityOperator;
 use fsl_foundation::bound::DomainKind;
@@ -32,7 +32,16 @@ fn replay_composite_parity_with_input(
 ) -> CompositeParityReport {
     let packages = crate::replay_packages::package_input_for_wire(&wire);
     let mut owner = super::test_output_owner(&wire);
-    crate::composite::replay_composite_parity(wire, &packages, claim, evidence, limits, &mut owner)
+    crate::composite::replay_composite_parity(
+        wire,
+        &packages,
+        claim,
+        evidence,
+        limits,
+        &filament_exact::Cancel::new(),
+        &mut owner,
+    )
+    .expect("composite parity test request settles")
 }
 
 fn settle_verified_shadow_with_input(
@@ -43,7 +52,16 @@ fn settle_verified_shadow_with_input(
 ) -> VerifiedShadowReport {
     let packages = crate::replay_packages::package_input_for_wire(&wire);
     let mut owner = super::test_output_owner(&wire);
-    crate::composite::settle_verified_shadow(wire, &packages, claim, evidence, limits, &mut owner)
+    crate::composite::settle_verified_shadow(
+        wire,
+        &packages,
+        claim,
+        evidence,
+        limits,
+        &filament_exact::Cancel::new(),
+        &mut owner,
+    )
+    .expect("verified shadow test request settles")
 }
 
 const UNIT: &str = "record Q { x: Int[0, 9]; s: Sequence<Int[0, 9]>[0, 3]; }\n\
@@ -73,6 +91,8 @@ fn unit() -> Unit {
     let source = format!("language \"ix:native\" edition \"1-draft\";\n{PROFILE}{UNIT}");
     let identity = SourceIdentity::new(AUTHORITY, IDENTITY);
     let limits = SpineLimits::default();
+    let bounds = fsl_replay_spine::route::test_bounds();
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
     let compiled = recompile_request::<fsl_package::UseEmissionBudget>(CompileRequest::new(
         CompileUnit {
             source: identity.clone(),
@@ -84,7 +104,7 @@ fn unit() -> Unit {
         &DependencyInput::default(),
         Default::default(),
         Default::default(),
-    ))
+    ), &exec)
     .expect("the selected Text law checks and emits");
     let composed = crate::composition_fixture::compose(
         identity,
@@ -114,7 +134,15 @@ fn present(name: &str, value: WitnessValue) -> WitnessField {
 }
 
 fn range(lower: i64, upper: i64) -> FiniteBound {
-    FiniteBound::integer_range(Integer::from(lower), Integer::from(upper)).unwrap()
+    let bounds = fsl_replay_spine::route::test_bounds();
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
+    FiniteBound::integer_range(
+        Integer::from(lower),
+        Integer::from(upper),
+        &bounds,
+        exec.storage().budget(),
+    )
+    .unwrap()
 }
 
 fn bound(node: NodeKey, path: &[u32], bound: FiniteBound) -> ProofBound {
@@ -132,7 +160,10 @@ fn bound(node: NodeKey, path: &[u32], bound: FiniteBound) -> ProofBound {
 }
 
 fn outcome(equal: bool, pair_count: u64) -> EqualityOutcome {
-    EqualityOutcome { equal, pair_count }
+    EqualityOutcome {
+        equal,
+        pair_count: Some(pair_count),
+    }
 }
 
 impl Unit {
@@ -184,8 +215,11 @@ impl Unit {
             })
             .expect("the function applies an equality")
             .key();
+        let bounds = fsl_replay_spine::route::test_bounds();
+        let exec = fsl_replay_spine::route::route_exec(&bounds);
         graph
-            .occurrences()
+            .occurrences(&bounds, exec.storage().budget())
+            .unwrap()
             .filter(|(node, _, location)| {
                 *node == key
                     && matches!(&location.origin,
@@ -274,26 +308,32 @@ impl Unit {
             ReplaySource::Input(vec![]),
         );
         wire.declared_domains = domains;
-        let decoded = fsl_replay_certificate_check::request::decoder::decode(wire.clone(), ReplayLimits::default()).unwrap();
+        let decoded = fsl_replay_certificate_check::request::decoder::decode(wire, ReplayLimits::default()).unwrap();
+        let wire = fsl_replay_certificate_check::request::decoder::to_wire(&decoded)
+            .expect("decoded request round-trips to its wire form");
         let limits = request_limits(
             decoded.stage_limits(),
-            decoded.accounting_limits(),
+            decoded.value_limits(),
             ReplayLimits::default(),
         )
         .unwrap();
         let packages = crate::replay_packages::package_input_for_wire(&wire);
-        let compiled = recompile::<fsl_package::UseEmissionBudget>(&decoded, &packages, &limits).unwrap();
+        let bounds = fsl_replay_spine::route::test_bounds();
+        let exec = fsl_replay_spine::route::route_exec(&bounds);
+        let compiled = recompile::<fsl_package::UseEmissionBudget>(&decoded, &packages, &limits, &exec).unwrap();
+        let mut ctx = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
         let site = locate(
             &compiled,
             crate::execute::function_target(&decoded, fsl_replay_base::target::ReplayEntry::Replay).unwrap(),
             &claim.node,
             &claim.occurrence,
             claim.operator,
+            &mut ctx,
         )
         .expect("the claim names a node of the function");
         // A claim whose bounds are defective has no identity: the refusals
         // that name the defect come before the tie.
-        wire.obligation_identity = parity_preimage(&compiled, &site, claim)
+        wire.obligation_identity = parity_preimage(&compiled, &site, claim, &ctx)
             .ok()
             .and_then(|preimage| parity_obligation(&preimage).ok())
             .unwrap_or_else(|| fsl_package_base::ObligationIdentity::new(fsl_replay_base::test_support::fixture_node(0), None, 0));
@@ -472,7 +512,7 @@ fn tc_907_the_falsified_rows_settle_in_order() {
             NativeParityObservation::ExecutionFault(NativeCause::new(cause.to_owned())),
         ]
     };
-    let tight = || ScalarLimits {
+    let tight = || ValueLimits {
         value_occurrences: 0,
         ..UNLIMITED
     };
@@ -513,7 +553,7 @@ fn tc_907_the_falsified_rows_settle_in_order() {
         evidence.native = native.clone();
         let claim = claim();
         let mut wire = unit.wire("f", &claim, vec![]);
-        wire.accounting_limits = tight();
+        wire.value_limits = tight();
         let report =
             replay_composite_parity_with_input(wire, claim, evidence, ReplayLimits::default());
         assert!(matches!(
@@ -546,7 +586,7 @@ fn tc_907_the_falsified_rows_settle_in_order() {
         evidence.refinement = refinement;
         let claim = claim();
         let mut wire = unit.wire("f", &claim, vec![]);
-        wire.accounting_limits = tight();
+        wire.value_limits = tight();
         let report =
             replay_composite_parity_with_input(wire, claim, evidence, ReplayLimits::default());
         let CompositeParityResult::Incomplete {
@@ -1180,7 +1220,7 @@ fn tc_907_a_refinement_disagreement_overrides_every_row() {
         replay_composite_parity_with_input(wire, claim, evidence, ReplayLimits::default())
     };
     let (left, right) = (unit.q(1, &[2]), unit.q(1, &[3]));
-    let tight = ScalarLimits {
+    let tight = ValueLimits {
         value_occurrences: 0,
         ..UNLIMITED
     };
@@ -1288,7 +1328,7 @@ fn prepared(
     let request = fsl_replay_certificate_check::request::decoder::decode(wire, ReplayLimits::default()).unwrap();
     let limits = request_limits(
         request.stage_limits(),
-        request.accounting_limits(),
+        request.value_limits(),
         ReplayLimits::default(),
     )
     .unwrap();
@@ -1495,7 +1535,7 @@ fn tc_907_every_outcome_carries_the_full_claim() {
     let claim = || unit.claim("f", EqualityOperator::Equal, unit.covering());
     let agreeing = outcome(false, 4);
     let base = || falsified(unit.q(1, &[2]), unit.q(1, &[3]), agreeing);
-    let tight = || ScalarLimits {
+    let tight = || ValueLimits {
         value_occurrences: 0,
         ..UNLIMITED
     };
@@ -1515,7 +1555,7 @@ fn tc_907_every_outcome_carries_the_full_claim() {
         ("F-3", Box::new(|_, _, e| e.operands[0] = unit.q(12, &[2]))),
         (
             "F-4",
-            Box::new(move |w, _, _| w.accounting_limits = tight()),
+            Box::new(move |w, _, _| w.value_limits = tight()),
         ),
         ("F-5", Box::new(move |_, c, _| c.limits = tight())),
         (

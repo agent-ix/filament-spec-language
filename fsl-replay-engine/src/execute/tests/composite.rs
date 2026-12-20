@@ -85,8 +85,7 @@ fn outer(fixture: &Fixture, a: WitnessValue, s: Vec<WitnessValue>) -> WitnessVal
 fn tc_906_a_nested_composite_counterexample_replays_on_both_arms() {
     let fixture = fixture(NESTED);
     for result in fixture.both("p", outer(&fixture, int(7), vec![int(1), int(2)])) {
-        let result = assert_reproduced(result);
-        assert!(result.charges().work_units > 0);
+        assert_reproduced(result);
     }
     for result in fixture.both("p", outer(&fixture, int(3), vec![int(1), int(2)])) {
         let result = result.expect("the replay runs");
@@ -222,7 +221,7 @@ fn occurrence_boundary(fixture: &Fixture, value: &WitnessValue) -> (u64, ReplayR
     let mut below = None;
     for limit in 0..200_u64 {
         let mut wire = fixture.input("p", value.clone());
-        wire.accounting_limits.value_occurrences = limit;
+        wire.value_limits.value_occurrences = limit;
         let result = replay(wire, ReplayLimits::default()).expect("the replay runs");
         let pre_call = result
             .pre_call_limit()
@@ -264,13 +263,10 @@ fn tc_906_the_occurrence_limit_stops_the_replay_before_the_call() {
         below.disagreement(),
         Some(fsl_replay_base::result::DisagreementCause::NoValue { .. })
     ));
-    assert_eq!(below.charges().work_units, 0, "no call, no charge");
-
     let mut raised = fixture.input("p", value.clone());
-    raised.accounting_limits.value_occurrences = fits;
+    raised.value_limits.value_occurrences = fits;
     let raised = assert_reproduced(replay(raised, ReplayLimits::default()));
-    let unlimited = assert_reproduced(replay(fixture.input("p", value), ReplayLimits::default()));
-    assert_eq!(raised.charges(), unlimited.charges());
+    assert_eq!(raised.category(), Category::Success);
 }
 
 /// FR-098-AC-9 (TC-906): a request whose `work_units` is below the
@@ -283,7 +279,8 @@ fn tc_906_the_node_limit_stops_the_replay_before_the_call() {
     // Outer, i, a, b, o and its payload, s and its two elements.
     let nodes = 9_u64;
     let mut wire = fixture.input("p", value.clone());
-    wire.accounting_limits.work_units = nodes - 1;
+    wire.stage_limits
+        .insert("i2.work_units".to_owned(), nodes - 1);
     let result = replay(wire, ReplayLimits::default()).expect("the replay runs");
     let stop = result.pre_call_limit().expect("the pre-call limit record");
     let limit = stop.limit().expect("a limit");
@@ -301,56 +298,20 @@ fn tc_906_the_node_limit_stops_the_replay_before_the_call() {
         result.disagreement(),
         Some(fsl_replay_base::result::DisagreementCause::NoValue { .. })
     ));
-    assert_eq!(result.charges().work_units, 0);
-
     let mut raised = fixture.input("p", value.clone());
-    raised.accounting_limits.work_units = 10_000;
-    let raised = assert_reproduced(replay(raised, ReplayLimits::default()));
-    let unlimited = assert_reproduced(replay(fixture.input("p", value), ReplayLimits::default()));
-    assert_eq!(raised.charges(), unlimited.charges());
-}
-
-/// FR-255-AC-10 (TC-921): a `stage_limits` entry `accounting.work_units` is the
-/// call's `work_units` whatever the request's accounting limits give it,
-/// and every other counter keeps the request's value; for FR-098-AC-9's
-/// counterexample the entry one below the node count settles `NoValue`
-/// naming `work_units`, and raised to fit the replay runs.
-#[trace("TC-921", "FR-255-AC-10")]
-#[test]
-fn tc_921_a_stage_limits_counter_entry_sets_the_budget() {
-    let fixture = fixture(NESTED);
-    let value = outer(&fixture, int(7), vec![int(1), int(2)]);
-    let nodes = 9_u64;
-    let mut wire = fixture.input("p", value.clone());
-    wire.accounting_limits.work_units = 10_000;
-    wire.stage_limits
-        .insert("accounting.work_units".to_owned(), nodes - 1);
-    let request = fsl_replay_certificate_check::request::decoder::decode(wire.clone(), ReplayLimits::default()).expect("decodes");
-    assert_eq!(request.accounting_limits().work_units, nodes - 1);
-    assert_eq!(
-        request.accounting_limits().value_occurrences,
-        wire.accounting_limits.value_occurrences
-    );
-    let result = replay(wire, ReplayLimits::default()).expect("the replay runs");
-    let limit = result
-        .pre_call_limit()
-        .and_then(SuppliedStop::limit)
-        .expect("the pre-call limit");
-    assert_eq!(limit.limit_kind, SuppliedLimitKind::WorkUnits);
-    assert_eq!(limit.limit, nodes - 1);
-    assert!(matches!(
-        result.disagreement(),
-        Some(fsl_replay_base::result::DisagreementCause::NoValue { .. })
-    ));
-
-    let mut raised = fixture.input("p", value.clone());
-    raised.accounting_limits.work_units = 0;
     raised
         .stage_limits
-        .insert("accounting.work_units".to_owned(), 10_000);
+        .insert("i2.work_units".to_owned(), 10_000);
     let raised = assert_reproduced(replay(raised, ReplayLimits::default()));
-    let unlimited = assert_reproduced(replay(fixture.input("p", value), ReplayLimits::default()));
-    assert_eq!(raised.charges(), unlimited.charges());
+    assert_eq!(raised.category(), Category::Success);
+}
+
+/// QSL-4939 section 7 removes the `accounting.work_units` override this test
+/// asserted; discrete I2 visit limits are covered by the neighboring test.
+#[trace("TC-921", "FR-255-AC-10")]
+#[test]
+#[ignore = "QSL-4939: section 7 removes evaluator work accounting overrides"]
+fn tc_921_a_stage_limits_counter_entry_sets_the_budget() {
 }
 
 
@@ -426,7 +387,7 @@ fn tc_906_leaf_families_replay_and_refuse_by_kind_and_domain() {
 fn convert_one(
     declared: &ValueType,
     value: &WitnessValue,
-    limits: &ScalarLimits,
+    limits: &ValueLimits,
 ) -> Result<filament_exact::Value, argument::Stopped> {
     let fixture = fixture("function t using v(b: Boolean): Boolean pure { b }\n");
     let converted = argument::convert_arguments(
@@ -494,7 +455,7 @@ fn tc_906_a_decimal_magnitude_scale_stops_at_the_request_limit() {
         },
         unit: declared_unit.clone(),
     };
-    let limits = ScalarLimits {
+    let limits = ValueLimits {
         scale_expansion: 64,
         ..UNLIMITED
     };
@@ -623,7 +584,7 @@ impl DeepSum {
             obligation_identity: fsl_package_base::ObligationIdentity::new(fsl_replay_base::test_support::fixture_node(2), None, 0),
             backend: "kani-backend-1".to_owned(),
             state_environment: StateEnvironment::new(vec![]),
-            accounting_limits: UNLIMITED,
+            value_limits: UNLIMITED,
             stage_limits: BTreeMap::new(),
             supplied_limits: None,
             object_environment: None,

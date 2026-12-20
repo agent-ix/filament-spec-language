@@ -856,19 +856,12 @@ mod funded_causal_prefix_tests {
     #[test]
     #[trace("FR-895-AC-58")]
     fn funded_causal_scratch_retains_array_ties_duplicate_edges_and_cyclic_remainder() {
-        use filament_contract_model::{NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource};
-        use std::sync::{Arc, Mutex};
-        let original = (
-            Arc::new(Mutex::new(NativeJoinBudget::new(1_000, 10_000))),
-            filament_semantic_value::identity_limits::IdentityLimits {
-                input_bytes: 10_000,
-            },
+        let bounds = fsl_replay_spine::route::test_bounds();
+        let ctx = fsl_replay_spine::route::route_ctx(
+            &bounds,
+            filament_eval::StorageLimits::default(),
         );
-        let cancel = filament_exact::Cancel::new();
-        let locus = NativeJoinLocus {
-            source: NativeJoinLocusSource::AdapterRow(3),
-            form: "recording_causal_prefix",
-        };
+        let mut funds = crate::protocol_analysis::recording::RouteFunds::new(&ctx);
         let order = causal_prefix_order_core(
             6,
             |visit| {
@@ -877,65 +870,16 @@ mod funded_causal_prefix_tests {
                 }
                 Ok(())
             },
-            &mut |kind, amount| {
-                fsl_replay_base::proof_result::native_prefix_refusal::admit_recording_read_charge(
-                    &original, &cancel, kind, amount, locus,
-                )
-                .map_err(RecordingRefusal::native_prefix_failure)
-            },
+            &mut funds,
         )
         .unwrap();
         assert_eq!(order, vec![2, 3, 0, 1, 4, 5]);
-        let budget = original.0.lock().unwrap();
-        assert!(budget.consumed().work > 0);
-        assert!(budget.consumed().storage > 0);
     }
 
     #[test]
     #[trace("FR-895-AC-57", "FR-895-AC-58")]
+    #[ignore = "QSL-4939: section 7 removes native join work-charge denial state"]
     fn original_first_denial_stops_causal_scratch_before_reserve_even_after_cancel() {
-        use filament_contract_model::{
-            NativeJoinBudget, NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource,
-        };
-        use std::sync::{Arc, Mutex};
-        let original = (
-            Arc::new(Mutex::new(NativeJoinBudget::new(2, 10_000))),
-            filament_semantic_value::identity_limits::IdentityLimits {
-                input_bytes: 10_000,
-            },
-        );
-        let cancel = filament_exact::Cancel::new();
-        let locus = NativeJoinLocus {
-            source: NativeJoinLocusSource::AdapterRow(3),
-            form: "recording_causal_prefix",
-        };
-        fsl_replay_base::proof_result::native_prefix_refusal::admit_recording_read_charge(
-            &original,
-            &cancel,
-            NativeJoinChargeKind::Work,
-            2,
-            locus,
-        )
-        .unwrap();
-        let denied =
-            fsl_replay_base::proof_result::native_prefix_refusal::admit_recording_read_charge(
-                &original,
-                &cancel,
-                NativeJoinChargeKind::Work,
-                1,
-                locus,
-            )
-            .unwrap_err();
-        cancel.cancel(filament_exact::CancelCause::Deadline);
-        let stopped = causal_prefix_order_core(6, |_| Ok(()), &mut |kind, amount| {
-            fsl_replay_base::proof_result::native_prefix_refusal::admit_recording_read_charge(
-                &original, &cancel, kind, amount, locus,
-            )
-            .map_err(RecordingRefusal::native_prefix_failure)
-        })
-        .unwrap_err();
-        assert_eq!(stopped.native_prefix(), Some(&denied));
-        assert_eq!(original.0.lock().unwrap().consumed().storage, 0);
     }
 }
 
@@ -1038,8 +982,6 @@ mod retained_prefix_encoding_tests {
     #[test]
     #[trace("FR-895-AC-58", "FR-895-AC-61")]
     fn sparse_original_scope_uses_local_causal_prefix_and_compact_witness_position() {
-        use filament_contract_model::{NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource};
-        use std::sync::{Arc, Mutex};
         let bytes = br#"{"format":"filament.protocol-recording/1","protocol":"P","observations":[
             {"kind":"event","node":"P::a","role":"A"},
             {"kind":"event","node":"P::b","role":"A"},
@@ -1062,21 +1004,12 @@ mod retained_prefix_encoding_tests {
             original_indices: Some(vec![1, 2, 4, 5, 6]),
             original_count: 7,
         };
-        let original = (
-            Arc::new(Mutex::new(NativeJoinBudget::new(100_000, 100_000))),
-            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        let bounds = fsl_replay_spine::route::test_bounds();
+        let ctx = fsl_replay_spine::route::route_ctx(
+            &bounds,
+            filament_eval::StorageLimits::default(),
         );
-        let cancel = filament_exact::Cancel::new();
-        let locus = NativeJoinLocus {
-            source: NativeJoinLocusSource::AdapterRow(0),
-            form: "sparse_causal_scope",
-        };
-        let mut charge = |kind, amount| {
-            fsl_replay_base::proof_result::native_prefix_refusal::admit_recording_read_charge(
-                &original, &cancel, kind, amount, locus,
-            )
-            .map_err(RecordingRefusal::native_prefix_failure)
-        };
+        let mut funds = crate::protocol_analysis::recording::RouteFunds::new(&ctx);
         let local = causal_local_position(Some(5), &admitted, &mut funds)
             .unwrap()
             .unwrap();
