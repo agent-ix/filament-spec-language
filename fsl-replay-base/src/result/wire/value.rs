@@ -190,16 +190,27 @@ mod tests {
                 ],
             )
             .unwrap();
-        let option =
-            OptionValue::from_admitted(ValueType::Composite(money.clone()), Some(child.clone()));
-        let collection = filament_exact::from_admitted(
-            CollectionType::new(
+        let (bounds, storage) = crate::shared_wire::serde_context();
+        let option = OptionValue::construct_admitted(
+            ValueType::Composite(money.clone()),
+            Some(child.clone()),
+            bounds,
+            storage,
+        )
+        .completed()
+        .expect("the option admits");
+        let collection = filament_exact::form_collection(
+            &CollectionType::new(
                 CollectionKind::Sequence,
                 ValueType::Composite(money),
                 Some(CardinalityBound::new(0, 4).unwrap()),
             ),
             vec![child.clone(), plain],
-        );
+            bounds,
+            storage,
+        )
+        .completed()
+        .expect("the collection admits");
         for value in [holder, option, collection] {
             let encoded = encode_element(&value).unwrap();
             let document = filament_canonical::read(encoded.get().as_bytes(), u64::MAX).unwrap();

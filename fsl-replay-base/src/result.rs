@@ -2021,7 +2021,7 @@ mod tests {
 
     fn projected_test_fields() -> filament_semantic_value::catalog::projection::ProjectedFields {
         use filament_semantic_value::catalog::projection::{
-            incomplete_fields_with_funding, FieldFormatter, ProjectionFailure,
+            incomplete_fields, FieldFormatter, ProjectionFailure,
         };
         use filament_semantic_value::incomplete::IncompleteCoded;
         use std::convert::Infallible;
@@ -2046,7 +2046,8 @@ mod tests {
             }
         }
 
-        incomplete_fields_with_funding(&Cause, &mut |_| Ok::<(), Infallible>(()))
+        let (bounds, storage) = crate::shared_wire::serde_context();
+        incomplete_fields(&Cause, bounds, storage, &mut |_| Ok::<(), Infallible>(()))
             .expect("the test owner accepts every field projection request")
             .expect("the test cause provides fields")
             .expect("the field projection is available")

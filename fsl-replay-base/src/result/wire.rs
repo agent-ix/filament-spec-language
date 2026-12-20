@@ -666,6 +666,7 @@ mod tc235_path_tests {
             },
             steps: vec![ValuePathStep::Field("placed".to_owned())],
         };
+        let (bounds, storage) = crate::shared_wire::serde_context();
         let receiver = path(InvocationBinding::Receiver);
         let parameter = path(InvocationBinding::Parameter("flags".to_owned()));
         let mut owner = fsl_foundation::budget::OutputAdmission::new(
@@ -675,8 +676,8 @@ mod tc235_path_tests {
             },
         );
         assert_eq!(
-            fsl_foundation::runtime_value_path::runtime_value_path_cmp_with_funding(
-                &parameter, &receiver, &mut owner,
+            fsl_foundation::runtime_value_path::runtime_value_path_cmp(
+                &parameter, &receiver, bounds, storage, &mut owner,
             )
             .unwrap(),
             std::cmp::Ordering::Less,
@@ -807,6 +808,7 @@ mod tc235_path_tests {
             subject: path.subject.clone(),
             steps: vec![ValuePathStep::MapKey(Value::Boolean(true))],
         };
+        let (bounds, storage) = crate::shared_wire::serde_context();
         let mut owner = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
                 work_units: 1_000,
@@ -814,9 +816,11 @@ mod tc235_path_tests {
             },
         );
         assert!(
-            fsl_foundation::runtime_value_path::runtime_value_path_equal_with_funding(
+            fsl_foundation::runtime_value_path::runtime_value_path_equal(
                 &path,
                 &equivalent,
+                bounds,
+                storage,
                 &mut owner,
             )
             .unwrap()
@@ -840,9 +844,11 @@ mod tc235_path_tests {
             },
         );
         assert!(
-            !fsl_foundation::runtime_value_path::runtime_value_path_equal_with_funding(
+            !fsl_foundation::runtime_value_path::runtime_value_path_equal(
                 &path,
                 &different_key,
+                bounds,
+                storage,
                 &mut second,
             )
             .unwrap()
@@ -854,9 +860,11 @@ mod tc235_path_tests {
             },
         );
         assert!(matches!(
-            fsl_foundation::runtime_value_path::runtime_value_path_equal_with_funding(
+            fsl_foundation::runtime_value_path::runtime_value_path_equal(
                 &path,
                 &equivalent,
+                bounds,
+                storage,
                 &mut denied,
             ),
             Err(
