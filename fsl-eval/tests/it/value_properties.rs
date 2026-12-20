@@ -58,9 +58,9 @@
 
 use filament_eval::FamilyOutcome;
 use filament_exact::{
-    admit_text, form_collection, CardinalityBound, CollectionKind, CollectionType, Decimal,
-    FieldValue, Integer, IntegerInterval, Meter, OptionValue, Outcome, Rational, RationalDomain,
-    Refusal, ScalarLimits, TextPayload, TextProfile, TextType, Undefined, Value, ValueType,
+    admit_text, form_collection, CardinalityBound, CollectionKind, CollectionType, FieldValue,
+    Integer, IntegerInterval, OptionValue, Outcome, RationalDomain, Refusal, SemanticStop, Stop,
+    TextPayload, TextProfile, TextType, Undefined, Value, ValueType,
 };
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_eval::value::CheckedPackageEvaluation;
@@ -68,7 +68,7 @@ use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
 use fsl_proptest_policy as prop;
 use fsl_proptest_policy::value::VALUE_HEADER;
-use fsl_semantics::check::{PackageDeclarations, SemanticCheckRefusal};
+use fsl_semantics::check::SemanticCheckRefusal;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
 use proptest::prelude::{any, BoxedStrategy, Just, Strategy};
@@ -77,19 +77,8 @@ use proptest::test_runner::{TestCaseError, TestError};
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 
-const UNLIMITED: ScalarLimits = ScalarLimits {
-    integer_bits: u64::MAX,
-    decimal_digits: u64::MAX,
-    scale_expansion: u64::MAX,
-    text_input_bytes: u64::MAX,
-    text_scalars: u64::MAX,
-    normalized_scalars: u64::MAX,
-    unit_edges: u64::MAX,
-    value_occurrences: u64::MAX,
-    work_units: u64::MAX,
-    result_units: u64::MAX,
-    projection_bytes: u64::MAX,
-};
+use crate::support::kernel::{self, bounds, built, integer_text, storage};
+use crate::support::route;
 
 // ---------------------------------------------------------------- the reference
 
@@ -137,13 +126,13 @@ fn show(value: &Rv) -> String {
 fn render(value: &Value) -> String {
     match value {
         Value::Boolean(b) => format!("b:{b}"),
-        Value::Integer(i) => format!("i:{i}"),
-        Value::Rational(q) => format!("q:{}/{}", q.numerator(), q.denominator()),
+        Value::Integer(i) => format!("i:{}", integer_text(i)),
+        Value::Rational(q) => format!("q:{}", kernel::rational_text(q)),
         Value::Decimal(d) => {
             let representation = d.representation();
             format!(
                 "d:{}@{}",
-                representation.coefficient(),
+                integer_text(representation.coefficient()),
                 representation.scale()
             )
         }
@@ -320,7 +309,7 @@ impl CollKind {
 }
 
 fn int_interval(lower: i64, upper: i64) -> IntegerInterval {
-    IntegerInterval::new(Integer::from(lower), Integer::from(upper)).expect("ordered bounds")
+    built(kernel::interval(Integer::from(lower), Integer::from(upper)))
 }
 
 fn collection_value(kind: CollKind, minimum: u64, items: &[i64]) -> Value {
@@ -339,14 +328,18 @@ fn collection_value(kind: CollKind, minimum: u64, items: &[i64]) -> Value {
         .iter()
         .map(|v| Value::Integer(Integer::from(*v)))
         .collect();
-    form_collection(&ty, members, &mut Meter::new(UNLIMITED))
-        .expect("members are admitted")
+    form_collection(&ty, members, &bounds(), &storage())
         .completed()
         .expect("the collection forms")
 }
 
 fn rational_domain() -> RationalDomain {
-    RationalDomain::new(int_interval(0, 4), int_interval(1, 2)).expect("bounded rational domain")
+    built(RationalDomain::construct(
+        int_interval(0, 4),
+        int_interval(1, 2),
+        &bounds(),
+        &storage(),
+    ))
 }
 
 fn rational_collection_value(
@@ -368,14 +361,13 @@ fn rational_collection_value(
     let members = items
         .iter()
         .map(|(numerator, denominator)| {
-            Value::Rational(
-                Rational::new(Integer::from(*numerator), Integer::from(*denominator))
-                    .expect("nonzero denominator"),
-            )
+            Value::Rational(built(kernel::rational(
+                Integer::from(*numerator),
+                Integer::from(*denominator),
+            )))
         })
         .collect();
-    form_collection(&ty, members, &mut Meter::new(UNLIMITED))
-        .expect("members are admitted")
+    form_collection(&ty, members, &bounds(), &storage())
         .completed()
         .expect("the collection forms")
 }
@@ -384,14 +376,15 @@ impl Arg {
     fn value(&self) -> Value {
         match self {
             Arg::Int(i) => Value::Integer(Integer::from(*i)),
-            Arg::Rat(n, d) => Value::Rational(
-                Rational::new(Integer::from(*n), Integer::from(*d)).expect("nonzero denominator"),
-            ),
-            Arg::Dec(c, s) => Value::Decimal(Decimal::new(Integer::from(*c), *s)),
+            Arg::Rat(n, d) => Value::Rational(built(kernel::rational(
+                Integer::from(*n),
+                Integer::from(*d),
+            ))),
+            Arg::Dec(c, s) => Value::Decimal(kernel::decimal(Integer::from(*c), *s)),
             Arg::Text(s) => {
                 let ty = TextType::new(0, 16, TextProfile::UnicodeScalars).expect("text bounds");
-                let payload = TextPayload::from_utf8(s.as_bytes()).expect("utf-8");
-                match admit_text(&payload, &ty, &mut Meter::new(UNLIMITED)) {
+                let payload = built(TextPayload::construct(s, None, &bounds(), &storage()));
+                match admit_text(&payload, &ty, &bounds(), &storage()) {
                     Outcome::Completed(text) => Value::Text(text),
                     other => panic!("text is admitted: {other:?}"),
                 }
@@ -403,9 +396,17 @@ impl Arg {
             } => {
                 let ty = ValueType::Int(int_interval(*lower, *upper));
                 match value {
-                    Some(v) => OptionValue::present(ty, Value::Integer(Integer::from(*v)))
-                        .expect("payload admitted"),
-                    None => OptionValue::none(ty),
+                    Some(v) => OptionValue::construct(
+                        ty,
+                        Some(Value::Integer(Integer::from(*v))),
+                        &bounds(),
+                        &storage(),
+                    )
+                    .completed()
+                    .expect("payload admitted"),
+                    None => OptionValue::construct(ty, None, &bounds(), &storage())
+                        .completed()
+                        .expect("the none of the option builds"),
                 }
             }
             Arg::Coll {
@@ -493,7 +494,7 @@ fn compile(source: &str, mode: CheckMode) -> Result<CheckedPackage, Failure> {
     }
     let unit =
         fsl_forms::build_unit(&parsed).map_err(|e| Failure::Front(format!("forms: {e:?}")))?;
-    PackageDeclarations::assemble(
+    kernel::assemble(
         parsed.source().reference().clone(),
         "value-properties".to_owned(),
         unit,
@@ -517,24 +518,26 @@ fn try_compile(source: &str, mode: CheckMode) -> Result<CheckedPackage, String> 
 
 /// The evaluator's answer for `args`, in the reference's terms.
 fn evaluate(package: &CheckedPackage, args: &[Arg]) -> Ref<String> {
-    let evaluation = package
-        .call(
-            &QualifiedName::unqualified("f").expect("identifier"),
-            args.iter().map(Arg::value).collect(),
-            &ObjectEnvironment::default(),
-            &mut Meter::new(UNLIMITED),
-        )
-        .expect("the call returns an outcome");
+    let name = QualifiedName::unqualified("f", &bounds(), &storage()).expect("identifier");
+    let arguments = args.iter().map(Arg::value).collect();
+    let evaluation =
+        route::with_ctx(|ctx| package.call(&name, arguments, &ObjectEnvironment::default(), ctx))
+            .expect("the call returns an outcome");
     let FamilyOutcome::Evaluated(outcome) = evaluation.outcome else {
         panic!("a kernel outcome, not {:?}", evaluation.outcome);
     };
     match outcome {
         Outcome::Completed(value) => Ok(render(&value)),
-        Outcome::Undefined(Undefined::DivisionByZero) => Err(Refuse::DivisionByZero),
-        Outcome::Refused(Refusal::IntegerOutOfDomain { .. }) => Err(Refuse::IntegerDomain),
-        Outcome::Refused(Refusal::InexactDecimal { .. }) => Err(Refuse::DecimalInexact),
-        Outcome::Refused(Refusal::DecimalOutOfDomain { .. }) => Err(Refuse::DecimalDomain),
-        Outcome::Refused(Refusal::RationalOutOfDomain { .. }) => Err(Refuse::RationalDomain),
+        Outcome::Stopped(Stop::Semantic(SemanticStop::Undefined(Undefined::DivisionByZero))) => {
+            Err(Refuse::DivisionByZero)
+        }
+        Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(refusal))) => match refusal {
+            Refusal::IntegerOutOfDomain { .. } => Err(Refuse::IntegerDomain),
+            Refusal::InexactDecimal { .. } => Err(Refuse::DecimalInexact),
+            Refusal::DecimalOutOfDomain { .. } => Err(Refuse::DecimalDomain),
+            Refusal::RationalOutOfDomain { .. } => Err(Refuse::RationalDomain),
+            other => panic!("a refusal with no reference category: {other:?}"),
+        },
         other => panic!("an outcome with no reference category: {other:?}"),
     }
 }
