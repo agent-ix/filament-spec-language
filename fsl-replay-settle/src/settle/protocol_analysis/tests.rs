@@ -170,10 +170,20 @@ fn settle_protocol_realizability<'p>(
 }
 
 fn same_subject<'a>(subject: &ProtocolSubject<'a>) -> ProtocolSubject<'a> {
+    let fixture = FixtureContext::new();
     ProtocolSubject {
         model: ModelSubject {
             simulation: subject.model.simulation.clone(),
-            proof_bounds: subject.model.proof_bounds.clone(),
+            proof_bounds: subject
+                .model
+                .proof_bounds
+                .iter()
+                .map(|bound| {
+                    bound
+                        .checked_copy(fixture.bounds(), fixture.storage())
+                        .expect("fixture proof bound copy is admissible")
+                })
+                .collect(),
         },
         protocol: subject.protocol.clone(),
         over: subject.over.clone(),
