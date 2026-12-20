@@ -191,8 +191,11 @@ impl Source<'_> {
                     body,
                     frame,
                     observation,
-                    *session,
-                    *identity,
+                    (
+                        &mut super::admission::diagnostic_context(owner),
+                        *session,
+                        *identity,
+                    ),
                     owner,
                 )
                 .map_err(|fault| SourceStop::Invariant(ProtocolRefusal::Fault(fault)))?,

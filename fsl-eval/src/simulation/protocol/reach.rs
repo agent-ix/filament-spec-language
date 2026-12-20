@@ -25,8 +25,9 @@ use super::{
     MemoryModel, ProtocolState, ProtocolStateReconstruction, ProtocolSystem, ProtocolTransition,
     Ra, Sc, Tso,
 };
+use crate::context::EvalContext;
 use crate::simulation::expansion::ExpansionStop;
-use crate::simulation::explore::TransitionSystem;
+use crate::simulation::explore::{InitialStream, TransitionSystem};
 use crate::simulation::frontier::Limit;
 use crate::simulation::key::{StateKey, StateKeyMap};
 use crate::simulation::subject::{InitialStateRefusal, SubjectSystem};
@@ -123,6 +124,10 @@ macro_rules! reachable_under {
             /// completes when the frontier is empty, including when the
             /// graph has exactly `max_states` states (FR-126).
             ///
+            /// `route` builds the route context the search pulls its initial
+            /// states under, and one for each expansion worker: every worker
+            /// expands under its own context.
+            ///
             /// # Errors
             ///
             /// [`ReachRefusal::Limit`] before admitting a distinct state
@@ -139,12 +144,13 @@ macro_rules! reachable_under {
             // crate rather than in a caller's.
             #[inline(never)]
             #[implements("FR-126-AC-32")]
-            pub fn reachable(
+            pub fn reachable<'r>(
                 &self,
                 worker_limit: NonZeroUsize,
                 max_states: usize,
+                route: &(dyn Fn() -> EvalContext<'r> + Sync),
             ) -> Result<Reachable<$model>, ReachRefusal> {
-                reachable(self, worker_limit, max_states)
+                reachable(self, worker_limit, max_states, route)
             }
         }
     )+};
@@ -157,9 +163,10 @@ reachable_under!(Sc, Tso, Ra);
 fn expand<M: MemoryModel>(
     system: &ProtocolSystem<'_, M>,
     state: &ProtocolState<M>,
+    ctx: &mut EvalContext<'_>,
 ) -> Expanded<ProtocolTransition, ProtocolState<M>> {
     let mut successors = system
-        .successors(state)?
+        .successors(state, ctx)?
         .successors
         .into_iter()
         .map(|(transition, next)| Ok((system.transition_key(&transition)?, transition, next)))
@@ -175,27 +182,29 @@ fn expand<M: MemoryModel>(
 }
 
 /// [`ProtocolSystem::reachable`] for any memory model.
-fn reachable<M>(
+fn reachable<'r, M>(
     system: &ProtocolSystem<'_, M>,
     worker_limit: NonZeroUsize,
     max_states: usize,
+    route: &(dyn Fn() -> EvalContext<'r> + Sync),
 ) -> Result<Reachable<M>, ReachRefusal>
 where
     M: MemoryModel + Sync,
     M::Component: Send + Sync,
 {
-    let initial = system.initial_for_check(max_states).map(|state| {
-        let state = state.map_err(|error| match error {
+    let mut roots = system.initial_for_check(max_states);
+    let initial = |ctx: &mut EvalContext<'r>| {
+        let state = roots.next_with(ctx)?.map_err(|error| match error {
             InitialStateRefusal::OverBudget(limit) => ReachRefusal::Limit(Limit::States(limit)),
             InitialStateRefusal::Encoding(refusal) => ReachRefusal::Encoding(refusal),
             InitialStateRefusal::Expansion(stop) => ReachRefusal::Expansion(stop),
             InitialStateRefusal::Construction(refusal) => ReachRefusal::Initial(refusal),
-        })?;
-        Ok((system.canonical_state_key(&state)?, state))
-    });
+        });
+        Some(state.and_then(|state| Ok((system.canonical_state_key(&state)?, state))))
+    };
     let (nodes, workers) = search_with_reconstruction(
         initial,
-        |state| expand(system, state),
+        |state, ctx| expand(system, state, ctx),
         |state| {
             system
                 .reconstruction(state)
@@ -203,6 +212,7 @@ where
         },
         worker_limit,
         max_states,
+        route,
     )?;
     let states = nodes
         .into_iter()
@@ -260,17 +270,19 @@ type Searched<S, T, R> = Result<(Vec<Node<S, T, R>>, usize), ReachRefusal>;
 /// writing, so a chunk costs two channel hand-offs per worker, not a thread
 /// spawn.
 #[implements("FR-126-AC-25", "FR-126-AC-26", "FR-126-AC-32")]
-fn search_with_reconstruction<S, T, F, C, R>(
-    initial: impl IntoIterator<Item = Result<(StateKey, S), ReachRefusal>>,
+fn search_with_reconstruction<S, T, W, I, F, C, R>(
+    mut initial: I,
     expand: F,
     capture: C,
     worker_limit: NonZeroUsize,
     max_states: usize,
+    route: &(dyn Fn() -> W + Sync),
 ) -> Searched<S, T, R>
 where
     S: Sync + Send,
     T: Clone + Send + Sync,
-    F: Fn(&S) -> Expanded<T, S> + Sync,
+    I: FnMut(&mut W) -> Option<Result<(StateKey, S), ReachRefusal>>,
+    F: Fn(&S, &mut W) -> Expanded<T, S> + Sync,
     C: Fn(&S) -> Result<R, ReachRefusal> + Sync,
     R: Send + Sync,
 {
@@ -306,7 +318,8 @@ where
         frontier.push(index);
         Ok(index)
     };
-    for entry in initial {
+    let mut ctx = route();
+    while let Some(entry) = initial(&mut ctx) {
         let (key, state) = entry?;
         let mut guard = nodes.write().unwrap_or_else(PoisonError::into_inner);
         admit(
@@ -336,6 +349,7 @@ where
                 let results = results.clone();
                 let (expand, nodes) = (&expand, &nodes);
                 scope.spawn(move || {
+                    let mut ctx = route();
                     while let Ok((positions, next)) = job_rx.recv() {
                         loop {
                             let position = next.fetch_add(1, Ordering::Relaxed);
@@ -347,6 +361,7 @@ where
                                 catch_unwind(AssertUnwindSafe(|| {
                                     expand(
                                         nodes[at].state.as_ref().expect("frontier payload exists"),
+                                        &mut ctx,
                                     )
                                 }))
                             };
@@ -370,7 +385,8 @@ where
                     positions
                         .iter()
                         .map(|&at| {
-                            expand(nodes[at].state.as_ref().expect("frontier payload exists"))
+                            let state = nodes[at].state.as_ref().expect("frontier payload exists");
+                            expand(state, &mut ctx)
                         })
                         .collect()
                 } else {
@@ -438,12 +454,14 @@ where
     T: Clone + Send + Sync,
     F: Fn(&S) -> Expanded<T, S> + Sync,
 {
+    let mut initial = initial.into_iter();
     search_with_reconstruction(
-        initial,
-        expand,
+        move |_: &mut ()| initial.next(),
+        |state: &S, _: &mut ()| expand(state),
         |state| Ok(state.clone()),
         worker_limit,
         max_states,
+        &|| (),
     )
 }
 
@@ -540,8 +558,15 @@ mod tests {
                 Vec::new()
             })
         };
-        let (nodes, _) =
-            search_with_reconstruction(initial, expand, |state| Ok(state.value), workers(1), 2)
+        let mut initial = initial.into_iter();
+        let (nodes, _) = search_with_reconstruction(
+            move |_: &mut ()| initial.next(),
+            |state: &DropState, _: &mut ()| expand(state),
+            |state| Ok(state.value),
+            workers(1),
+            2,
+            &|| (),
+        )
                 .expect("the two-state chain fits its limit");
 
         assert_eq!(nodes.len(), 2);

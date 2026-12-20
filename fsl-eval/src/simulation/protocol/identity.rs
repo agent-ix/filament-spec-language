@@ -13,7 +13,7 @@ mod send_record;
 pub mod shape;
 
 use filament_canonical::{Encode, Error, Sink, Writer};
-use filament_exact::ObjectReference;
+use filament_exact::{ObjectReference, StorageBox};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::protocol::AccessOrdering;
@@ -1131,7 +1131,7 @@ pub struct ProtocolTransition {
     node: Option<String>,
     members: Members,
     recovery_summary: Option<String>,
-    binder_record: Option<filament_exact::Value>,
+    binder_record: Option<StorageBox<filament_exact::Value>>,
     removed: Option<QueueEvent>,
     send_record: Option<SendRecord>,
     memory: Option<CarriedComponent>,
@@ -1313,7 +1313,7 @@ impl ProtocolTransition {
         application: ModelTransition,
         receiver: Enc,
         arguments: Vec<Enc>,
-        binder_record: Option<filament_exact::Value>,
+        binder_record: Option<StorageBox<filament_exact::Value>>,
     ) -> Self {
         Self {
             kind: StepKind::Attempt,
@@ -1464,7 +1464,7 @@ impl ProtocolTransition {
         thread: ThreadPath,
         node: String,
         record: Enc,
-        value: filament_exact::Value,
+        value: StorageBox<filament_exact::Value>,
     ) -> Self {
         Self {
             kind,
@@ -1585,7 +1585,7 @@ impl ProtocolTransition {
     pub(crate) fn cend(
         thread: ThreadPath,
         registration: RegistrationKey,
-        record: Option<(Enc, filament_exact::Value)>,
+        record: Option<(Enc, StorageBox<filament_exact::Value>)>,
     ) -> Self {
         let (record_enc, binder_record) = record
             .map(|(encoded, value)| (Some(encoded), Some(value)))
@@ -1654,7 +1654,7 @@ impl ProtocolTransition {
         kind: StepKind,
         thread: ThreadPath,
         registration: RegistrationKey,
-        record: (Enc, filament_exact::Value),
+        record: (Enc, StorageBox<filament_exact::Value>),
     ) -> Self {
         debug_assert!(matches!(kind, StepKind::CFail | StepKind::CTimeout));
         Self {
@@ -2112,7 +2112,7 @@ impl ProtocolTransition {
     /// `receive`, compensation attempt, `finish` or recovery-view `cend`
     /// transition. It is diagnostic metadata outside the transition identity.
     pub fn binder_record(&self) -> Option<&filament_exact::Value> {
-        self.binder_record.as_ref()
+        self.binder_record.as_deref()
     }
 
     /// For a memory step, its identity (ADR-027 SE-1 d).
