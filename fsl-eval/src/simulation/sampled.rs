@@ -153,7 +153,7 @@ pub struct SampledBehaviour {
 }
 
 /// Why [`sample_probabilistic`] returned no behaviour (FR-188).
-#[derive(Clone, Debug, PartialEq, thiserror::Error)]
+#[derive(Debug, PartialEq, thiserror::Error)]
 pub enum SampleStop {
     /// The sampler is not `filament.simulation.sampler/v1`: FR-101's
     /// `NotSimulated::GeneratorMismatch`, before any draw.
@@ -692,7 +692,7 @@ fn take_step(
             .filter(|action| action.identity.operation == text)
             .collect();
         if !enabled.is_empty() {
-            weights.push(system.weight_of(workload, text)?);
+            weights.push(system.weight_of(workload, text, ctx)?);
             operations.push((text, enabled));
         }
     }
@@ -710,9 +710,11 @@ fn take_step(
 
     let mut random = Vec::new();
     for support in system.random_of_text(operation) {
-        let items = sorted_by_key(support.items.iter().collect(), |item| {
-            order_key(&item.value, system.typing())
-        })?;
+        let items = sorted_by_key(
+            support.items.iter().collect(),
+            |item| order_key(item.value, system.typing(), ctx),
+            ctx,
+        )?;
         let mut weights = Vec::with_capacity(items.len());
         for item in &items {
             weights.push(numbers.copy(&item.weight)?);
@@ -749,7 +751,10 @@ fn take_step(
         transition: TransitionId::Operation(transition.clone()),
         random: held(copied_values(&draw.random, ctx)?, ctx)?,
         probability: held(probability, ctx)?,
-        rewards: held(system.declared_rewards_of(operation, &draw.rewards), ctx)?,
+        rewards: held(
+            system.declared_rewards_of(operation, &draw.rewards, ctx)?,
+            ctx,
+        )?,
     })
 }
 
