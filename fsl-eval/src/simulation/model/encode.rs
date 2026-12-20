@@ -1306,7 +1306,7 @@ pub(super) fn with_initial_model_key<T>(
 #[cfg(test)]
 mod tests {
     use filament_exact::{
-        from_admitted, CollectionKind, CollectionType, Integer, Quantity, Rational, Timestamp,
+        CollectionKind, CollectionType, Integer, Quantity, Rational, Timestamp,
         UnitId, Uuid, ValueType,
     };
     use ix_trace_rs::trace;
@@ -1411,14 +1411,14 @@ mod tests {
         let timestamp = |value| {
             Value::Timestamp(Timestamp::from_canonical_text(value).expect("canonical timestamp"))
         };
-        let ids = from_admitted(
+        let ids = crate::test_support::collection(
             CollectionType::new(CollectionKind::Set, ValueType::Uuid, None),
             vec![
                 uuid("00112233-4455-6677-8899-aabbccddeeff"),
                 uuid("00112233-4455-6677-8899-aabbccddeefe"),
             ],
         );
-        let times = from_admitted(
+        let times = crate::test_support::collection(
             CollectionType::new(CollectionKind::Set, ValueType::Timestamp, None),
             vec![timestamp("2"), timestamp("10")],
         );
@@ -1604,7 +1604,7 @@ mod tests {
     /// with the nullary member `none` and the member `tagged(Tag)` (`33…`),
     /// and the values `Tag { sku }`, `Pair(true, -3)` and `none`.
     pub(super) fn declared() -> (TypeEnvironment, impl Fn(i64) -> Value, Value, Value) {
-        use filament_exact::{from_admitted_slots, Presence, UnionMember, UnionValue};
+        use filament_exact::Presence;
         use filament_semantic_value::declaration::{
             CompositeDeclaration, FieldDeclaration, UnionMemberDeclaration,
         };
@@ -1613,7 +1613,7 @@ mod tests {
             crate::test_ids::node_key([0x22]),
             crate::test_ids::node_key([0x33]),
         );
-        let none = UnionMember::from_admitted(shape.clone(), "none").expect("a member name");
+        let none = crate::test_support::union_member(shape.clone(), "none");
         let types = TypeEnvironment::new(
             [
                 CompositeDeclaration::new(
@@ -1642,7 +1642,7 @@ mod tests {
         )
         .expect("the declarations admit");
         let tag_value = move |sku: i64| {
-            from_admitted_slots(
+            crate::test_support::composite(
                 tag.clone(),
                 vec![
                     FieldValue::Present(Value::Integer(Integer::from(sku))),
@@ -1651,7 +1651,7 @@ mod tests {
                 .into_boxed_slice(),
             )
         };
-        let pair_value = from_admitted_slots(
+        let pair_value = crate::test_support::composite(
             pair,
             vec![
                 FieldValue::Present(Value::Boolean(true)),
@@ -1659,7 +1659,7 @@ mod tests {
             ]
             .into_boxed_slice(),
         );
-        let none_value = UnionValue::from_admitted(none, vec![]);
+        let none_value = crate::test_support::union(none, vec![]);
         (types, tag_value, pair_value, none_value)
     }
 
@@ -1713,14 +1713,14 @@ mod tests {
             )
         };
         let tag_type = ValueType::Composite(crate::test_ids::node_key([0x11]));
-        let option = filament_exact::OptionValue::from_admitted(tag_type.clone(), Some(tag(7)));
+        let option = crate::test_support::option(tag_type.clone(), Some(tag(7)));
         assert_eq!(
             value_enc(&option, typing)
                 .canonical_text(Limits::new(4096))
                 .expect("the option encodes"),
             format!(r#"{{"type":"option","value":{}}}"#, record("7"))
         );
-        let set = from_admitted(
+        let set = crate::test_support::collection(
             CollectionType::new(CollectionKind::Set, tag_type.clone(), None),
             vec![tag(7), tag(10)],
         );
@@ -1738,7 +1738,7 @@ mod tests {
         assert!(!values_equal(&tag(7), &tag(10)));
         // Options and collections of records, and enum members, compare
         // element by element and by variant and rank (SR-1646005).
-        let other = filament_exact::OptionValue::from_admitted(tag_type.clone(), Some(tag(10)));
+        let other = crate::test_support::option(tag_type.clone(), Some(tag(10)));
         assert!(values_equal(&option, &option.clone()));
         assert!(!values_equal(&option, &other));
         assert!(values_equal(&set, &set.clone()));
@@ -1807,7 +1807,7 @@ mod tests {
             .expect("valid decimal type"),
         );
         for kind in [CollectionKind::Set, CollectionKind::Bag] {
-            let collection = from_admitted(
+            let collection = crate::test_support::collection(
                 CollectionType::new(kind, decimal_type.clone(), None),
                 vec![decimal.clone()],
             );
@@ -1828,8 +1828,8 @@ mod tests {
         }
 
         let option_type = ValueType::option(decimal_type.clone());
-        let option = filament_exact::OptionValue::from_admitted(decimal_type, Some(decimal));
-        let nested = from_admitted(
+        let option = crate::test_support::option(decimal_type, Some(decimal));
+        let nested = crate::test_support::collection(
             CollectionType::new(CollectionKind::Set, option_type, None),
             vec![option],
         );
@@ -1871,8 +1871,8 @@ mod tests {
             filament_exact::IntegerInterval::new(Integer::from(0_i64), Integer::from(2_i64))
                 .expect("nonempty"),
         );
-        let none = filament_exact::OptionValue::none(int.clone());
-        let some = filament_exact::OptionValue::from_admitted(
+        let none = crate::test_support::option_none(int.clone());
+        let some = crate::test_support::option(
             int,
             Some(Value::Integer(Integer::from(1_i64))),
         );
@@ -2191,7 +2191,7 @@ mod tests {
                 let mut value = Value::Boolean(leaf);
                 for _ in 0..DEEP {
                     value =
-                        filament_exact::OptionValue::from_admitted(ValueType::Boolean, Some(value));
+                        crate::test_support::option(ValueType::Boolean, Some(value));
                 }
                 value
             };

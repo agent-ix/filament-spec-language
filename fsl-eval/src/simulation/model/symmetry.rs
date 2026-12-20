@@ -1204,27 +1204,34 @@ mod tests {
                 ("b".to_owned(), "a".to_owned()),
             ],
         );
-        let universes = system.universes_of(&class.population);
-        let renaming = permutation
-            .maps()
-            .values()
-            .map(|mapping| (universes.clone(), mapping.clone()))
-            .collect();
-        let projected = super::super::encode::initial_model_key(
-            &system.model,
-            state.state(),
-            system.typing(),
-            &Default::default(),
-            &renaming,
-        );
+        let limits = Limits::new(u64::MAX);
+        let projected = crate::simulation::test_route::with_ctx(|ctx| {
+            let universes = system
+                .universes_of(&class.population, ctx.bounds(), ctx.builder())
+                .expect("the fixture universes fit");
+            let renaming = permutation
+                .maps()
+                .values()
+                .map(|mapping| (universes.clone(), mapping.clone()))
+                .collect();
+            let funded = super::super::encode::Funded::new(&*ctx, None);
+            super::super::encode::with_initial_model_key(
+                &system.model,
+                state.state(),
+                system.typing(),
+                (&Default::default(), &renaming),
+                &funded,
+                |tree| Ok(filament_canonical::to_vec(tree, limits).expect("projected key encodes")),
+            )
+            .expect("the initial key projects")
+        });
         let permuted = system
             .permute_state(state.state(), &permutation)
             .expect("permutation applies");
         let expected = super::super::encode::model_key(&system.model, &permuted, system.typing());
 
-        let limits = Limits::new(u64::MAX);
         assert_eq!(
-            filament_canonical::to_vec(&projected.0, limits).expect("projected key encodes"),
+            projected,
             filament_canonical::to_vec(&expected.0, limits).expect("permuted key encodes"),
         );
     }
@@ -1236,8 +1243,7 @@ mod renaming_walk_tests {
 
     use filament_checked::key::DeclarationKey;
     use filament_exact::{
-        compare_keys, from_admitted, from_admitted_map, from_admitted_slots, CollectionKind,
-        FieldValue, OptionValue, UnionValue, Value,
+        compare_keys, CollectionKind, FieldValue, Value,
     };
     use ix_trace_rs::trace;
 
@@ -1245,12 +1251,12 @@ mod renaming_walk_tests {
     use super::{stop, ExpansionStop, Renaming, BROKEN};
 
     /// The recursive body [`Renaming::value`] replaced.
-    fn recursive(renaming: &Renaming<'_>, value: &Value) -> Result<Value, ExpansionStop> {
+    fn recursive(renaming: &Renaming<'_, '_>, value: &Value) -> Result<Value, ExpansionStop> {
         Ok(match value {
             Value::Reference(reference) => renaming
                 .reference(reference)
                 .map_or_else(|| value.clone(), Value::Reference),
-            Value::Option(option) => OptionValue::from_admitted(
+            Value::Option(option) => crate::test_support::option(
                 option.payload_type().clone(),
                 option
                     .payload()
@@ -1278,7 +1284,7 @@ mod renaming_walk_tests {
                         return Err(stop(BROKEN));
                     }
                 }
-                from_admitted(collection.collection_type().clone(), elements)
+                crate::test_support::collection(collection.collection_type().clone(), elements)
             }
             Value::Composite(composite) => {
                 let slots = composite
@@ -1294,9 +1300,9 @@ mod renaming_walk_tests {
                         })
                     })
                     .collect::<Result<Vec<FieldValue>, ExpansionStop>>()?;
-                from_admitted_slots(composite.declaration().clone(), slots.into_boxed_slice())
+                crate::test_support::composite(composite.declaration().clone(), slots.into_boxed_slice())
             }
-            Value::Union(union) => UnionValue::from_admitted(
+            Value::Union(union) => crate::test_support::union(
                 union.member().clone(),
                 union
                     .payload()
@@ -1310,7 +1316,7 @@ mod renaming_walk_tests {
                     .iter()
                     .map(|(key, value)| Ok((key.clone(), recursive(renaming, value)?)))
                     .collect::<Result<Vec<_>, ExpansionStop>>()?;
-                from_admitted_map(map.map_type().clone(), entries).map_err(|_| stop(BROKEN))?
+                crate::test_support::map(map.map_type().clone(), entries).map_err(|_| stop(BROKEN))?
             }
             _ => value.clone(),
         })

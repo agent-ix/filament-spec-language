@@ -919,16 +919,41 @@ fn charge_seed(work: &mut u128, limit: u64) -> Result<(), ClockDomainRefusal> {
 }
 #[cfg(test)]
 mod tests {
-    use filament_exact::{from_admitted_map, MapType, OptionValue, Value, ValueType};
+    use filament_exact::{ClockPlaceReference, MapType, Value, ValueType};
     use ix_trace_rs::trace;
 
-    use super::{collect_clock_references, ClockDomainRefusal};
+    use super::ClockDomainRefusal;
 
-    /// A permitted reservation still forwards the SDK's real allocation
-    /// failure; no partial candidate domain is published or cached.
+    /// The clock-place seeds of `value`, gathered under a roomy test route.
+    pub(super) fn collect_clock_references(
+        value: &Value,
+        references: &mut Vec<ClockPlaceReference>,
+        work: &mut u128,
+        limit: u64,
+    ) -> Result<(), ClockDomainRefusal> {
+        crate::simulation::test_route::with_ctx(|ctx| {
+            let mut values = super::super::domain::values::Values::new(ctx);
+            super::construction::collect(
+                value,
+                references,
+                work,
+                limit,
+                &mut super::construction::Funded(&mut values),
+            )
+            .expect("the roomy test route stops nothing")
+        })
+    }
+
+    /// A construction stopped by its storage owner or by cancellation
+    /// publishes no partial candidate domain and is never cached; the retry
+    /// under a live route returns the complete original domain.
     #[trace("FR-1040-AC-13")]
     #[test]
-    fn ordinary_clock_domain_preserves_real_allocation_and_retry() {
+    fn ordinary_clock_domain_stop_is_not_cached_and_retries() {
+        use filament_exact::{
+            Bounds, Cancel, CancelCause, PhysicalStop, Stop, StorageBudget, StorageClass,
+        };
+
         let checked = crate::test_native_clock::checked();
         let package = fsl_package_base::CheckedPackage::link(checked.graph);
         let snapshots = crate::test_native_clock::snapshots();
@@ -938,11 +963,9 @@ mod tests {
             &snapshots,
         ))
         .expect("the original complete snapshot admits");
+        let (bounds, storage) = crate::test_support::context();
         let expected = system
-            .build_clock_reference_candidates(
-                None,
-                &mut fsl_foundation::native_allocation::NoQuotaReservation,
-            )
+            .build_clock_reference_candidates(None, &bounds, &storage)
             .expect("the native Clock domain is available");
         assert!(
             !expected.is_empty(),
@@ -950,23 +973,42 @@ mod tests {
         );
         assert!(system.clock_candidates.lock().expect("cache").is_empty());
 
-        let failed = system.clock_reference_candidates_using(
+        let refused = system.build_clock_reference_candidates(
             None,
-            &mut crate::test_native_clock::FailNativeAllocation,
+            &bounds,
+            &StorageBudget::new(StorageClass::Builder, 0),
         );
-        let requested =
-            fsv_failing_allocator::disarm().expect("the original SDK allocator actually failed");
-        assert!(matches!(failed,
-            Err(ClockDomainRefusal::NativeConstruction(
-                filament_exact::ClockPlaceReferenceError::Reservation(
-                    filament_exact::ClockPlaceReferenceReserveError::Allocation { requested: actual }
-                )
-            )) if actual == requested
-        ));
+        assert!(
+            matches!(&refused, Err(ClockDomainRefusal::Stopped(stop))
+                if matches!(
+                    stop.kernel.as_deref(),
+                    Some(Stop::Physical(PhysicalStop::WorkspaceLimit { bound: 0, .. }))
+                )),
+            "an unfunded construction is the storage stop: {refused:?}"
+        );
+
+        let cancel = Cancel::new();
+        cancel.cancel(CancelCause::Deadline);
+        let cancelled_bounds = Bounds::new(crate::test_support::value_limits(), cancel);
+        let cancelled = system.clock_reference_candidates(
+            None,
+            &crate::simulation::test_route::root(&cancelled_bounds),
+        );
+        assert!(
+            matches!(&cancelled, Err(ClockDomainRefusal::Stopped(stop))
+                if matches!(
+                    stop.kernel.as_deref(),
+                    Some(Stop::Cancelled { cause: CancelCause::Deadline })
+                )),
+            "a cancelled route keeps its cause: {cancelled:?}"
+        );
         assert!(system.clock_candidates.lock().expect("cache").is_empty());
-        let retry = system
-            .clock_reference_candidates(None)
-            .expect("disarmed retry returns the complete original domain");
+
+        let retry = crate::simulation::test_route::with_ctx(|ctx| {
+            system
+                .clock_reference_candidates(None, ctx)
+                .expect("the live retry returns the complete original domain")
+        });
         assert_eq!(retry.as_ref(), &expected);
     }
 
@@ -980,7 +1022,7 @@ mod tests {
             panic!("a clock-reference fixture");
         };
         let seed_text = seed.text().to_owned();
-        let nested = OptionValue::from_admitted(
+        let nested = crate::test_support::option(
             ValueType::ClockReference,
             Some(Value::ClockReference(seed)),
         );
@@ -1010,7 +1052,7 @@ mod tests {
         else {
             panic!("a clock-reference value fixture");
         };
-        let key_only = from_admitted_map(
+        let key_only = crate::test_support::map(
             MapType::new(ValueType::ClockReference, ValueType::Boolean, None)
                 .expect("clock references and booleans are map types"),
             vec![(Value::ClockReference(key), Value::Boolean(false))],
@@ -1022,7 +1064,7 @@ mod tests {
             .expect("the clock reference map key is ignored");
         assert!(references.is_empty());
 
-        let value_only = from_admitted_map(
+        let value_only = crate::test_support::map(
             MapType::new(ValueType::Boolean, ValueType::ClockReference, None)
                 .expect("booleans and clock references are map types"),
             vec![(Value::Boolean(false), Value::ClockReference(value.clone()))],
@@ -1044,7 +1086,8 @@ mod walk_tests {
     use ix_trace_rs::trace;
 
     use super::super::frames::shapes::{self, on_small_stack, Rng};
-    use super::{charge_seed, collect_clock_references, ClockDomainRefusal};
+    use super::tests::collect_clock_references;
+    use super::{charge_seed, ClockDomainRefusal};
 
     /// The recursive body [`collect_clock_references`] replaced.
     fn recursive(
@@ -1061,11 +1104,14 @@ mod walk_tests {
             Value::Reference(reference) if is_clock_type(reference.object_type()) => {
                 charge_seed(work, limit)?;
                 references.push(
-                    ClockPlaceReference::new(
-                        reference.universe().clone(),
-                        reference.object().as_str(),
-                        &mut fsl_foundation::native_allocation::NoQuotaReservation,
-                    )
+                    crate::simulation::test_route::with_ctx(|ctx| {
+                        ClockPlaceReference::new(
+                            reference.universe().clone(),
+                            reference.object().as_str(),
+                            ctx.bounds(),
+                            ctx.builder(),
+                        )
+                    })
                     .map_err(|_| ClockDomainRefusal::InvalidAdmittedSeed)?,
                 );
             }

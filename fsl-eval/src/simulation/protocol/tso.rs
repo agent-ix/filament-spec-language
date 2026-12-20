@@ -1384,14 +1384,7 @@ mod retained_component_tests {
         let mut owner = Owner::new(10_000_000, 10_000_000);
         owner
             .0
-            .accounted_charge(
-                filament_contract_model::NativeJoinChargeKind::Work,
-                7,
-                filament_contract_model::NativeJoinLocus {
-                    source: filament_contract_model::NativeJoinLocusSource::Package,
-                    form: "prior-tso-work",
-                },
-            )
+            .charge(super::super::memory::borrowed::tests::ChargeKind::Work, 7)
             .unwrap();
         let mut actual = Vec::new();
         {

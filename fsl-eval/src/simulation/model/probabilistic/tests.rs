@@ -1064,6 +1064,7 @@ fn the_support_graph_is_the_state_graph() {
                         .state_key(
                             post,
                             filament_semantic_value::identity_limits::IdentityLimits::default(),
+                            &live_context(),
                         )
                         .expect("key")
                         .0,
@@ -2302,6 +2303,7 @@ fn a_weight_zero_workload_keeps_every_step_inside_the_state_graph() {
                         .state_key(
                             post,
                             filament_semantic_value::identity_limits::IdentityLimits::default(),
+                            &live_context(),
                         )
                         .expect("key")
                         .0,
@@ -2415,7 +2417,8 @@ fn restored_model_keys_preserve_successors_and_refuse_initial_provenance() {
                     system
                         .state_key(
                             post,
-                            filament_semantic_value::identity_limits::IdentityLimits::default()
+                            filament_semantic_value::identity_limits::IdentityLimits::default(),
+                            &live_context(),
                         )
                         .unwrap()
                         .0,
@@ -2446,17 +2449,17 @@ fn restored_model_keys_preserve_successors_and_refuse_initial_provenance() {
         .state_key(
             noninitial,
             filament_semantic_value::identity_limits::IdentityLimits::default(),
+            &live_context(),
         )
         .unwrap()
         .0;
     assert_ne!(next_bytes, bytes);
     assert!(noninitial.anchor().is_some() && noninitial.reached_by().is_some());
     let restored_next = system
-        .restore_state_key_with_budget(
+        .restore_state_key(
             &next_bytes,
             filament_semantic_value::identity_limits::IdentityLimits::default(),
-            &mut budget,
-            &mut live_context(),
+            &live_context(),
         )
         .unwrap();
     assert!(restored_next.anchor().is_none() && restored_next.reached_by().is_none());
@@ -2482,7 +2485,8 @@ fn restored_model_keys_preserve_successors_and_refuse_initial_provenance() {
                         system
                             .state_key(
                                 post,
-                                filament_semantic_value::identity_limits::IdentityLimits::default()
+                                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                                &live_context(),
                             )
                             .unwrap()
                             .0
@@ -2496,7 +2500,8 @@ fn restored_model_keys_preserve_successors_and_refuse_initial_provenance() {
                         system
                             .state_key(
                                 post,
-                                filament_semantic_value::identity_limits::IdentityLimits::default()
+                                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                                &live_context(),
                             )
                             .unwrap()
                             .0
@@ -2513,45 +2518,53 @@ fn restored_model_keys_preserve_successors_and_refuse_initial_provenance() {
         .find(|row| row["name"] == "attempts")
         .unwrap()["value"] = serde_json::json!({"type":"integer","value":"99"});
     let invalid = fsl_foundation::canonical_json::encode(&invalid).unwrap();
-    let refused = system.restore_state_key_with_budget(
+    let refused = system.restore_state_key(
         &invalid,
         filament_semantic_value::identity_limits::IdentityLimits::default(),
-        &mut budget,
-        &mut live_context(),
+        &live_context(),
     );
     assert!(
         matches!(refused, Err(super::super::ModelRestoreError::Malformed(_))),
         "typed member range must be checked: {refused:?}"
     );
-    let mut exhausted = Budget { used: 4_000_000 };
-    let stopped = system.restore_state_key_with_budget(
+    let exhausted_bounds = test_bounds(Cancel::new());
+    let stopped = system.restore_state_key(
         &next_bytes,
         filament_semantic_value::identity_limits::IdentityLimits::default(),
-        &mut exhausted,
-        &mut live_context(),
+        &EvalContext::route_root(
+            &exhausted_bounds,
+            StorageLimits {
+                pending_bytes: 0,
+                builder_bytes: 0,
+            },
+            STORAGE_SETTINGS,
+        ),
     );
     assert!(
         matches!(
             stopped,
             Err(super::super::ModelRestoreError::Key(
-                super::super::ModelKeyError::Denied
+                super::super::ModelKeyError::Stopped(filament_exact::Stop::Physical(
+                    filament_exact::PhysicalStop::WorkspaceLimit { bound: 0, .. }
+                ))
             ))
         ),
-        "caller storage denial: {stopped:?}"
+        "caller storage stop: {stopped:?}"
     );
     let cancel = Cancel::new();
     cancel.cancel(filament_exact::CancelCause::Deadline);
-    let stopped = system.restore_state_key_with_budget(
+    let stopped = system.restore_state_key(
         &bytes,
         filament_semantic_value::identity_limits::IdentityLimits::default(),
-        &mut budget,
-        &mut test_context(&test_bounds(cancel.clone())),
+        &test_context(&test_bounds(cancel.clone())),
     );
     assert!(
         matches!(
             stopped,
             Err(super::super::ModelRestoreError::Key(
-                super::super::ModelKeyError::Cancelled(filament_exact::CancelCause::Deadline)
+                super::super::ModelKeyError::Stopped(filament_exact::Stop::Cancelled {
+                    cause: filament_exact::CancelCause::Deadline
+                })
             ))
         ),
         "{stopped:?}"

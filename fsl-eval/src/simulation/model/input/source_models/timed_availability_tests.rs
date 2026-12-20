@@ -3,10 +3,8 @@
 
 use super::super::{pending_timed_model, UnreadModelForm};
 use super::{PendingPackageForm, UnavailableSourceModels};
-use filament_contract_model::{
-    NativeJoinBudget, NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource,
-};
-use filament_exact::{Cancel, CancelCause};
+use filament_contract_model::{NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource};
+use filament_exact::{Bounds, Cancel, CancelCause, PhysicalStop, Stop, StorageBudget, StorageClass};
 use fsl_package_read::input_preparation::{InputPreparation, InputPreparationStop};
 use fsl_package_read::source_model_read::SourceModelFault;
 use fsl_package_read::BarePackage;
@@ -108,7 +106,6 @@ fn prepare<'p>(
     bare: &'p BarePackage<'p>,
     packages: &fsl_semantics::model::intake::ModelPackageInput,
     budget: &mut NativeJoinBudget,
-    cancel: &Cancel,
     retain: bool,
 ) -> Result<super::super::PackageModelInput<'p>, PendingPackageForm> {
     super::super::PackageModelInput::of_trace_input_for_refinements(
@@ -117,11 +114,10 @@ fn prepare<'p>(
             package: bare,
             packages,
             normalization: Default::default(),
-            cancel,
             timed_trace: false,
             source_objects: true,
             retain_unavailable_sources: retain,
-            native_budget: Some(budget),
+            budget,
             refinements: None,
             selected_tasks: None,
             held_keys: None,
@@ -143,6 +139,7 @@ fn stopped(original: PendingPackageForm) -> InputPreparationStop {
     };
     original
         .stop()
+        .cloned()
         .expect("the original native stop is retained")
 }
 
@@ -150,9 +147,8 @@ fn stopped(original: PendingPackageForm) -> InputPreparationStop {
 #[test]
 fn unavailable_timed_source_keeps_full_cache_and_distinct_available_model() {
     fixture(true, |bare, packages| {
-        let cancel = Cancel::new();
         let mut budget = NativeJoinBudget::new(u64::MAX, u64::MAX);
-        let owner = prepare(bare, packages, &mut budget, &cancel, true).unwrap();
+        let owner = prepare(bare, packages, &mut budget, true).unwrap();
         assert_eq!(owner.unavailable_sources.timed_model_nodes().len(), 2);
         assert_eq!(
             owner.unavailable_sources.timed_model_nodes(),
@@ -160,13 +156,7 @@ fn unavailable_timed_source_keeps_full_cache_and_distinct_available_model() {
         );
         assert_eq!(owner.timed_models.len(), 1);
         assert_eq!(owner.timed_models[0].model(), "example/config-version");
-        let (_, unprepared) = UnavailableSourceModels::read(
-            bare,
-            true,
-            true,
-            Some(&mut budget),
-            &cancel,
-            Some(&owner.timed_keys),
+        let (_, unprepared) = UnavailableSourceModels::read(bare, true, true, &mut budget, Some(&owner.timed_keys),
         )
         .unwrap();
         assert!(
@@ -175,7 +165,7 @@ fn unavailable_timed_source_keeps_full_cache_and_distinct_available_model() {
                     &owner.model,
                     &owner.operations,
                     &owner.timed_keys,
-                    &mut InputPreparation::new(Some(&mut budget), &cancel, locus()),
+                    &mut InputPreparation::of(&budget, locus()),
                 ),
                 Err(fsl_package_read::BareTimedModelFailure::Unread(_))
             ),
@@ -194,7 +184,7 @@ fn unavailable_timed_source_keeps_full_cache_and_distinct_available_model() {
         let [published] = owner.time_sources.as_slice() else {
             panic!("exactly the independent imported time source is published");
         };
-        let mut identity_preparation = InputPreparation::new(Some(&mut budget), &cancel, locus());
+        let mut identity_preparation = InputPreparation::of(&budget, locus());
         for (actual, original) in [
             (published.model_node(), &imported.model),
             (published.unit_node(), &imported.source.unit),
@@ -230,7 +220,7 @@ fn unavailable_timed_source_keeps_full_cache_and_distinct_available_model() {
                 .last()
         );
         let claim = bare.package().schedulability_claims().next().unwrap();
-        let mut preparation = InputPreparation::new(Some(&mut budget), &cancel, locus());
+        let mut preparation = InputPreparation::of(&budget, locus());
         let original = owner
             .unavailable_sources
             .task_refusal(
@@ -271,10 +261,7 @@ fn unavailable_timed_source_keeps_full_cache_and_distinct_available_model() {
             .occurrence_refusal(
                 &filament_semantic_value::provenance::OccurrenceKey::new(
                     key,
-                    filament_exact::Origin::new(
-                        filament_exact::Role::new(occurrence.role.as_wire()),
-                        occurrence.ordinal,
-                    ),
+                    crate::test_ids::origin(occurrence.role.as_wire(), occurrence.ordinal),
                 ),
                 &mut preparation,
             )
@@ -300,7 +287,7 @@ fn unavailable_timed_source_keeps_full_cache_and_distinct_available_model() {
             Err(fsl_package_read::BareTimedModelFailure::Unread(_))
         ));
         assert!(matches!(
-            prepare(bare, packages, &mut budget, &cancel, false),
+            prepare(bare, packages, &mut budget, false),
             Err(PendingPackageForm::SourceModel(failure))
                 if matches!(failure.as_ref(), SourceModelFault::MissingOperationEffect { .. })
         ));
@@ -311,13 +298,12 @@ fn unavailable_timed_source_keeps_full_cache_and_distinct_available_model() {
 #[test]
 fn complete_timed_source_retains_ordinary_refusal_without_unavailability() {
     fixture(false, |bare, packages| {
-        let cancel = Cancel::new();
         let mut budget = NativeJoinBudget::new(u64::MAX, u64::MAX);
         let (_, mut available) =
-            UnavailableSourceModels::read(bare, true, true, Some(&mut budget), &cancel, None)
+            UnavailableSourceModels::read(bare, true, true, &mut budget, None)
                 .unwrap();
         let original_node = {
-            let mut preparation = InputPreparation::new(Some(&mut budget), &cancel, locus());
+            let mut preparation = InputPreparation::of(&budget, locus());
             available.prepare_timed_models(&mut preparation).unwrap();
             assert_eq!(available.timed_model_nodes().len(), 2);
             let claim = bare.package().schedulability_claims().next().unwrap();
@@ -347,7 +333,7 @@ fn complete_timed_source_retains_ordinary_refusal_without_unavailability() {
             // A complete source stays in the ordinary reader's strict subset:
             // its timed root is not converted into an unavailable-source omission.
             let Err(PendingPackageForm::Form { form, node }) =
-                prepare(bare, packages, &mut budget, &cancel, retain)
+                prepare(bare, packages, &mut budget, retain)
             else {
                 panic!("the complete source must retain the ordinary Form refusal category")
             };
@@ -360,15 +346,14 @@ fn complete_timed_source_retains_ordinary_refusal_without_unavailability() {
 
 #[trace("FR-940-AC-67", "FR-940-AC-77")]
 #[test]
-fn retained_timed_projection_preserves_original_work_storage_and_cancellation() {
+fn retained_timed_projection_preserves_original_storage_and_cancellation() {
     fixture(true, |bare, packages| {
-        let cancel = Cancel::new();
         let mut setup = NativeJoinBudget::new(u64::MAX, u64::MAX);
-        let owner = prepare(bare, packages, &mut setup, &cancel, true).unwrap();
-        let project = |budget: &mut NativeJoinBudget, cancel: &Cancel| {
-            let mut preparation = InputPreparation::new(Some(budget), cancel, locus());
-            preparation.work(7).unwrap();
-            preparation.storage(3, 0).unwrap();
+        let owner = prepare(bare, packages, &mut setup, true).unwrap();
+        let project = |bounds: &Bounds, storage: &StorageBudget| {
+            let mut preparation = InputPreparation::new(bounds, storage, locus());
+            preparation.work(7)?;
+            preparation.storage(3, 0)?;
             owner
                 .unavailable_sources
                 .direct_dense_tables(
@@ -377,115 +362,56 @@ fn retained_timed_projection_preserves_original_work_storage_and_cancellation() 
                     &owner.timed_keys,
                     &mut preparation,
                 )
-                .map_err(pending_timed_model)
+                .map(|tables| tables.0.len())
+                .map_err(|failure| stopped(pending_timed_model(failure)))
         };
-        let counting = cancel.count_charges();
-        let mut full = NativeJoinBudget::new(u64::MAX, u64::MAX);
-        assert_eq!(project(&mut full, &cancel).unwrap().0.len(), 1);
-        let stop_at = cancel.charges() as usize / 2;
-        assert!(stop_at > 2);
-        drop(counting);
-        let paid = full.consumed();
-        for kind in [NativeJoinChargeKind::Work, NativeJoinChargeKind::Storage] {
-            for below in [false, true] {
-                let mut original = match kind {
-                    NativeJoinChargeKind::Work => {
-                        NativeJoinBudget::new(paid.work - u64::from(below), u64::MAX)
-                    }
-                    NativeJoinChargeKind::Storage => {
-                        NativeJoinBudget::new(u64::MAX, paid.storage - u64::from(below))
-                    }
-                };
-                let result = project(&mut original, &cancel);
-                if !below {
-                    assert_eq!(result.unwrap().0.len(), 1);
-                    assert_eq!(original.consumed(), paid);
-                } else {
-                    let stop = stopped(result.unwrap_err());
-                    let InputPreparationStop::Native(
-                        filament_contract_model::CheckedTraversalBudgetError::Exhausted {
-                            denied,
-                            paid: stopped,
-                            bound,
-                            ..
-                        },
-                    ) = stop
-                    else {
-                        panic!("first original native exhaustion")
-                    };
-                    assert_eq!(denied.kind, kind);
-                    assert_eq!(stopped, original.consumed());
-                    assert_eq!(
-                        bound,
-                        match kind {
-                            NativeJoinChargeKind::Work => paid.work - 1,
-                            NativeJoinChargeKind::Storage => paid.storage - 1,
-                        }
-                    );
-                    assert_eq!(original.first_unpaid(), Some(denied));
-                    let prefix = match kind {
-                        NativeJoinChargeKind::Work => stopped.work,
-                        NativeJoinChargeKind::Storage => stopped.storage,
-                    };
-                    assert!(u128::from(prefix) + denied.amount > u128::from(bound));
-                }
+        let bounds = Bounds::new(crate::test_support::value_limits(), Cancel::new());
+        let roomy = StorageBudget::new(StorageClass::Workspace, 1 << 30);
+        assert_eq!(project(&bounds, &roomy), Ok(1));
+
+        // The smallest admitting storage owner admits; one byte below it
+        // the projection stops on the caller's owner.
+        let (mut low, mut high) = (0_u64, 1_u64 << 30);
+        while low < high {
+            let middle = low + (high - low) / 2;
+            if project(&bounds, &StorageBudget::new(StorageClass::Workspace, middle)).is_ok() {
+                high = middle;
+            } else {
+                low = middle + 1;
             }
         }
+        assert!(low > 0, "the projection holds caller bytes");
+        assert_eq!(
+            project(&bounds, &StorageBudget::new(StorageClass::Workspace, low)),
+            Ok(1)
+        );
+        let refused = project(&bounds, &StorageBudget::new(StorageClass::Workspace, low - 1));
+        assert!(
+            matches!(
+                refused,
+                Err(Stop::Physical(PhysicalStop::WorkspaceLimit { .. }))
+            ),
+            "one byte below the held bytes is the storage stop: {refused:?}"
+        );
+
         let cancelled = Cancel::new();
         cancelled.cancel(CancelCause::Deadline);
-        let mut original = NativeJoinBudget::new(u64::MAX, u64::MAX);
+        let cancelled = Bounds::new(crate::test_support::value_limits(), cancelled);
         let failure = owner
             .unavailable_sources
             .direct_dense_tables(
                 &owner.model,
                 &owner.operations,
                 &owner.timed_keys,
-                &mut InputPreparation::new(Some(&mut original), &cancelled, locus()),
+                &mut InputPreparation::new(&cancelled, &roomy, locus()),
             )
             .unwrap_err();
-        assert!(matches!(
-            Some(stopped(pending_timed_model(failure))),
-            Some(InputPreparationStop::Native(
-                filament_contract_model::CheckedTraversalBudgetError::Cancelled {
-                    cause: CancelCause::Deadline,
-                    ..
-                }
-            ))
-        ));
-        use std::sync::{
-            atomic::{AtomicUsize, Ordering},
-            Arc, OnceLock,
-        };
-        let polls = Arc::new(AtomicUsize::new(0));
-        let retained = Arc::new(OnceLock::<Cancel>::new());
-        let weak = Arc::downgrade(&retained);
-        let seen = Arc::clone(&polls);
-        let observing = Cancel::observing(move || {
-            if seen.fetch_add(1, Ordering::SeqCst) + 1 == stop_at {
-                weak.upgrade()
-                    .unwrap()
-                    .get()
-                    .unwrap()
-                    .cancel(CancelCause::Deadline);
+        assert_eq!(
+            stopped(pending_timed_model(failure)),
+            Stop::Cancelled {
+                cause: CancelCause::Deadline
             }
-        });
-        retained.set(observing.clone()).unwrap();
-        let mut original = NativeJoinBudget::new(u64::MAX, u64::MAX);
-        let stop = stopped(project(&mut original, &observing).unwrap_err());
-        let InputPreparationStop::Native(
-            filament_contract_model::CheckedTraversalBudgetError::Cancelled {
-                cause: CancelCause::Deadline,
-                paid,
-                ..
-            },
-        ) = stop
-        else {
-            panic!("original mid-projection Deadline")
-        };
-        assert_eq!(paid, original.consumed());
-        assert!(paid.work >= 7 && paid.work < full.consumed().work);
-        assert_eq!(polls.load(Ordering::SeqCst), stop_at);
-        assert!(original.first_unpaid().is_none());
+        );
     });
 }
 
@@ -500,12 +426,11 @@ fn unavailable_timed_source_does_not_suppress_unrelated_unsupported_root() {
             .find(|root| &root.model != source_owner)
             .unwrap();
         let mut budget = NativeJoinBudget::new(u64::MAX, u64::MAX);
-        let cancel = Cancel::new();
         let claim = bare.package().schedulability_claims().next().unwrap();
         let (_, unavailable) =
-            UnavailableSourceModels::read(bare, true, true, Some(&mut budget), &cancel, None)
+            UnavailableSourceModels::read(bare, true, true, &mut budget, None)
                 .unwrap();
-        let mut preparation = InputPreparation::new(Some(&mut budget), &cancel, locus());
+        let mut preparation = InputPreparation::of(&budget, locus());
         let fault = unavailable
             .task_refusal(
                 claim.declaration(),
@@ -519,7 +444,7 @@ fn unavailable_timed_source_does_not_suppress_unrelated_unsupported_root() {
             SourceModelFault::MissingOperationEffect { .. }
         ));
         let Err(PendingPackageForm::Form { form, node }) =
-            prepare(bare, packages, &mut budget, &cancel, true)
+            prepare(bare, packages, &mut budget, true)
         else {
             panic!("the unrelated root's unsupported provenance must stop preparation")
         };
@@ -532,44 +457,29 @@ fn unavailable_timed_source_does_not_suppress_unrelated_unsupported_root() {
 #[trace("FR-940-AC-67", "FR-940-AC-77")]
 fn timed_native_failure_conversion_keeps_the_original_source_input_and_stopped_payloads() {
     for source_input in [false, true] {
-        let cancel = Cancel::new();
-        let mut original = NativeJoinBudget::new(7, u64::MAX);
+        let bounds = Bounds::new(crate::test_support::value_limits(), Cancel::new());
+        let storage = StorageBudget::new(StorageClass::Workspace, 2);
         let stop = {
-            let mut preparation = InputPreparation::new(Some(&mut original), &cancel, locus());
+            let mut preparation = InputPreparation::new(&bounds, &storage, locus());
             preparation.work(7).unwrap();
-            preparation.storage(3, 0).unwrap();
-            preparation.work(1).unwrap_err()
+            preparation.storage(0, 2).unwrap();
+            preparation.storage(0, 1).unwrap_err()
         };
+        assert!(matches!(
+            stop,
+            Stop::Physical(PhysicalStop::WorkspaceLimit { bound: 2, .. })
+        ));
         let failure = if source_input {
             fsl_package_read::BareTimedModelFailure::SourceInput(Box::new(
-                fsl_package_read::input_preparation::InputPreparationFailure::from(stop).into(),
+                fsl_package_read::input_preparation::InputPreparationFailure::from(stop.clone())
+                    .into(),
             ))
         } else {
-            fsl_package_read::BareTimedModelFailure::Stopped(stop)
+            fsl_package_read::BareTimedModelFailure::Stopped(stop.clone())
         };
         let PendingPackageForm::Preparation(retained) = pending_timed_model(failure) else {
             panic!("native failure must not become source unavailability or a model-form refusal")
         };
-        assert_eq!(retained.stop(), Some(stop));
-        let InputPreparationStop::Native(
-            filament_contract_model::CheckedTraversalBudgetError::Exhausted {
-                paid,
-                locus: at,
-                bound,
-                denied,
-            },
-        ) = stop
-        else {
-            panic!("the exact original work stop")
-        };
-        assert_eq!(paid, original.consumed());
-        assert_eq!(paid.work, 7);
-        assert_eq!(paid.storage, 3);
-        assert_eq!(at, locus());
-        assert_eq!(bound, 7);
-        assert_eq!(denied.amount, 1);
-        assert_eq!(denied.kind, NativeJoinChargeKind::Work);
-        assert_eq!(original.first_unpaid(), Some(denied));
-        assert_eq!(original.first_unpaid_locus(), Some(at));
+        assert_eq!(retained.stop(), Some(&stop));
     }
 }

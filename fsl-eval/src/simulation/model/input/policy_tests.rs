@@ -2,10 +2,8 @@
 //! Selected policy queries borrow the input's original allowance and cancellation.
 
 use super::*;
-use filament_contract_model::{
-    CheckedTraversalBudgetError, NativeJoinBudget, NativeJoinChargeKind,
-};
-use filament_exact::{CancelCause, Origin, Role};
+use filament_contract_model::NativeJoinBudget;
+use filament_exact::{CancelCause, Stop};
 use fsl_package_read::input_preparation::InputPreparationStop;
 use fsl_package_read::{BareClauseRefusal, BareSelectionFailure, ProbabilityReadFailure};
 use ix_trace_rs::trace;
@@ -78,7 +76,7 @@ fn with_owner<R>(
         owner
             .prepare_node_key(owner.package(), &selected.declaration)
             .unwrap(),
-        Origin::new(Role::new("claim"), selected.occurrence.ordinal),
+        crate::test_ids::origin("claim", selected.occurrence.ordinal),
     );
     check(&owner, &ledger, &claim)
 }
@@ -89,16 +87,15 @@ fn repeat(
     claim: &OccurrenceKey,
 ) -> Result<usize, ProbabilityReadFailure> {
     let mut count = 0;
-    let mut previous = ledger.lock().unwrap().consumed();
+    let mut previous = ledger.lock().unwrap().visits();
     for _ in 0..3 {
         let policy = match owner.probability_claim_policy(claim).unwrap_err() {
             ProbabilityReadFailure::Policy(policy) => policy,
             original => return Err(original),
         };
         assert_clock_policy(owner, claim, &policy);
-        let paid = ledger.lock().unwrap().consumed();
-        assert!(paid.work > previous.work);
-        assert!(paid.storage > previous.storage);
+        let paid = ledger.lock().unwrap().visits();
+        assert!(paid > previous);
         previous = paid;
         count += 1;
     }
@@ -128,64 +125,41 @@ fn stop(error: ProbabilityReadFailure) -> InputPreparationStop {
 
 #[trace("FR-940-AC-67")]
 #[test]
-fn selected_policy_queries_share_the_exact_original_work_and_storage_bound() {
+fn selected_policy_queries_share_the_exact_original_visit_bound() {
     let cancel = filament_exact::Cancel::new();
     let required = with_owner(
         NativeJoinBudget::new(u64::MAX, u64::MAX),
         &cancel,
         |owner, ledger, claim| {
             assert_eq!(repeat(owner, ledger, claim).unwrap(), 3);
-            ledger.lock().unwrap().consumed()
+            ledger.lock().unwrap().visits()
         },
     );
-    assert!(required.work > 1 && required.storage > 1);
-    for (work, storage, denied_kind) in [
-        (required.work, required.storage, None),
-        (
-            required.work - 1,
-            required.storage,
-            Some(NativeJoinChargeKind::Work),
-        ),
-        (
-            required.work,
-            required.storage - 1,
-            Some(NativeJoinChargeKind::Storage),
-        ),
-    ] {
-        with_owner(
-            NativeJoinBudget::new(work, storage),
-            &cancel,
-            |owner, ledger, claim| {
-                let result = repeat(owner, ledger, claim);
-                let original = ledger.lock().unwrap();
-                if let Some(kind) = denied_kind {
-                    let InputPreparationStop::Native(CheckedTraversalBudgetError::Exhausted {
-                        denied,
-                        paid,
-                        bound,
-                        locus,
-                    }) = stop(result.unwrap_err())
-                    else {
-                        panic!("the original first exhausted native charge")
-                    };
-                    assert_eq!(denied.kind, kind);
-                    assert_eq!(original.consumed(), paid);
-                    assert_eq!(original.first_unpaid(), Some(denied));
-                    assert_eq!(original.first_unpaid_locus(), Some(locus));
-                    let (expected_bound, paid_amount) = match kind {
-                        NativeJoinChargeKind::Work => (work, paid.work),
-                        NativeJoinChargeKind::Storage => (storage, paid.storage),
-                    };
-                    assert_eq!(bound, expected_bound);
-                    assert!(u128::from(paid_amount) + denied.amount > u128::from(bound));
-                } else {
-                    assert_eq!(result.unwrap(), 3);
-                    assert_eq!(original.consumed(), required);
-                    assert_eq!(original.first_unpaid(), None);
-                }
-            },
-        );
-    }
+    assert!(required > 1);
+    with_owner(
+        NativeJoinBudget::new(required, u64::MAX),
+        &cancel,
+        |owner, ledger, claim| {
+            assert_eq!(repeat(owner, ledger, claim).unwrap(), 3);
+            let original = ledger.lock().unwrap();
+            assert_eq!(original.visits(), required);
+            assert_eq!(original.visit_denial(), None);
+        },
+    );
+    with_owner(
+        NativeJoinBudget::new(required - 1, u64::MAX),
+        &cancel,
+        |owner, ledger, claim| {
+            let refused = repeat(owner, ledger, claim);
+            let original = ledger.lock().unwrap();
+            assert!(
+                original.visit_denial().is_some(),
+                "the shared bound refuses the last visit: {refused:?}"
+            );
+            assert!(original.visits() < required);
+            drop(stop(refused.unwrap_err()));
+        },
+    );
 }
 
 #[trace("FR-940-AC-67")]
@@ -196,21 +170,17 @@ fn selected_policy_query_keeps_original_cancellation_before_classification() {
         NativeJoinBudget::new(u64::MAX, u64::MAX),
         &cancel,
         |owner, ledger, claim| {
-            let prefix = ledger.lock().unwrap().consumed();
+            let prefix = ledger.lock().unwrap().visits();
             cancel.cancel(CancelCause::Deadline);
             for _ in 0..2 {
-                let InputPreparationStop::Native(CheckedTraversalBudgetError::Cancelled {
-                    cause,
-                    paid,
-                    ..
-                }) = stop(owner.probability_claim_policy(claim).unwrap_err())
-                else {
-                    panic!("the original deadline precedes policy")
-                };
-                assert_eq!(cause, CancelCause::Deadline);
-                assert_eq!(paid, prefix);
-                assert_eq!(ledger.lock().unwrap().consumed(), prefix);
-                assert_eq!(ledger.lock().unwrap().first_unpaid(), None);
+                assert_eq!(
+                    stop(owner.probability_claim_policy(claim).unwrap_err()),
+                    Stop::Cancelled {
+                        cause: CancelCause::Deadline
+                    },
+                    "the original deadline precedes policy"
+                );
+                assert_eq!(ledger.lock().unwrap().visits(), prefix);
             }
         },
     );
@@ -225,8 +195,8 @@ fn selected_policy_query_authenticates_the_original_occurrence() {
         |owner, _, claim| {
             let ordinal = claim.origin().ordinal();
             for origin in [
-                Origin::new(Role::new("claim"), ordinal.checked_add(1).unwrap()),
-                Origin::new(Role::new("declaration"), ordinal),
+                crate::test_ids::origin("claim", ordinal.checked_add(1).unwrap()),
+                crate::test_ids::origin("declaration", ordinal),
             ] {
                 let wrong = OccurrenceKey::new(claim.node().clone(), origin);
                 for error in [
@@ -249,7 +219,7 @@ fn selected_policy_query_authenticates_the_original_occurrence() {
                 owner
                     .prepare_node_key(owner.package(), &row.declaration)
                     .unwrap(),
-                Origin::new(Role::new("claim"), row.occurrence.ordinal),
+                crate::test_ids::origin("claim", row.occurrence.ordinal),
             );
             assert_ne!(neighbor.node(), claim.node());
             for occurrence in [claim, &neighbor] {

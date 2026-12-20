@@ -4581,8 +4581,8 @@ mod clock_reference_tests {
 #[cfg(test)]
 pub(super) mod shapes {
     use filament_exact::{
-        from_admitted, from_admitted_map, from_admitted_slots, CollectionKind, CollectionType,
-        FieldValue, Integer, MapType, ObjectId, ObjectReference, OptionValue, Value, ValueType,
+        CollectionKind, CollectionType, FieldValue, Integer, MapType, ObjectId, ObjectReference,
+        Value, ValueType,
     };
 
     /// A deterministic xorshift generator.
@@ -4623,7 +4623,7 @@ pub(super) mod shapes {
                 } else {
                     Some(value(rng, depth - 1, leaf))
                 };
-                OptionValue::from_admitted(ValueType::Boolean, payload)
+                crate::test_support::option(ValueType::Boolean, payload)
             }
             2 => {
                 let kind = [
@@ -4633,7 +4633,7 @@ pub(super) mod shapes {
                 ][rng.below(3)];
                 let count = rng.below(4);
                 let elements = (0..count).map(|_| value(rng, depth - 1, leaf)).collect();
-                from_admitted(
+                crate::test_support::collection(
                     CollectionType::new(kind, ValueType::Boolean, None),
                     elements,
                 )
@@ -4651,7 +4651,7 @@ pub(super) mod shapes {
                         )
                     })
                     .collect();
-                from_admitted_map(
+                crate::test_support::map(
                     MapType::new(ValueType::Integer, ValueType::Boolean, None)
                         .expect("an integer key is a leaf"),
                     entries,
@@ -4667,7 +4667,7 @@ pub(super) mod shapes {
                         _ => FieldValue::Present(value(rng, depth - 1, leaf)),
                     })
                     .collect();
-                from_admitted_slots(crate::test_ids::node_key(b"record"), slots.into())
+                crate::test_support::composite(crate::test_ids::node_key(b"record"), slots.into())
             }
             _ => leaf(rng),
         }
@@ -4677,7 +4677,7 @@ pub(super) mod shapes {
     pub(in crate::simulation::model) fn option_chain(depth: usize, leaf: Value) -> Value {
         let mut value = leaf;
         for _ in 0..depth {
-            value = OptionValue::from_admitted(ValueType::Boolean, Some(value));
+            value = crate::test_support::option(ValueType::Boolean, Some(value));
         }
         value
     }
@@ -4686,7 +4686,7 @@ pub(super) mod shapes {
     pub(in crate::simulation::model) fn sequence_chain(depth: usize, leaf: Value) -> Value {
         let mut value = leaf;
         for _ in 0..depth {
-            value = from_admitted(
+            value = crate::test_support::collection(
                 CollectionType::new(CollectionKind::Sequence, ValueType::Boolean, None),
                 vec![value],
             );

@@ -3,19 +3,13 @@
 
 use super::{PendingPackageForm, UnavailableSourceModels};
 use filament_contract_model::{
-    CheckedNodeId, CheckedTraversalBudgetError, NativeJoinBudget, NativeJoinChargeKind,
-    NativeJoinLocus, NativeJoinLocusSource,
+    CheckedNodeId, NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource,
 };
-use filament_exact::{Cancel, CancelCause};
-use fsl_package_read::input_preparation::InputPreparationStop;
+use filament_exact::{Bounds, Cancel, CancelCause, Stop, StorageBudget, StorageClass};
 use fsl_package_read::input_preparation::{InputPreparation, InputPreparationFailure};
 use fsl_package_read::source_model_read::SourceModelFault;
 use fsl_package_read::BarePackage;
 use ix_trace_rs::trace;
-use std::sync::{
-    atomic::{AtomicUsize, Ordering},
-    Arc, OnceLock,
-};
 
 fn fixture(
     check: impl FnOnce(
@@ -75,7 +69,7 @@ fn fixture(
         .unwrap();
     let mut original = limits.native_join_budget();
     let (_, unavailable) =
-        UnavailableSourceModels::read(&bare, true, true, Some(&mut original), &Cancel::new(), None)
+        UnavailableSourceModels::read(&bare, true, true, &mut original, None)
             .unwrap();
     let mut found = Vec::new();
     for claim in bare.package().schedulability_claims() {
@@ -83,7 +77,7 @@ fn fixture(
             .task_refusal(
                 claim.declaration(),
                 claim.occurrence().ordinal,
-                &mut InputPreparation::new(Some(&mut original), &Cancel::new(), locus(0)),
+                &mut InputPreparation::of(&original, locus(0)),
             )
             .unwrap()
         {
@@ -118,46 +112,47 @@ fn selected_claim<'a>(bare: &'a BarePackage<'a>) -> (&'a CheckedNodeId, u64) {
     (claim.declaration(), claim.occurrence().ordinal)
 }
 
-fn prior(original: &mut NativeJoinBudget) {
-    original
-        .accounted_charge(NativeJoinChargeKind::Work, 7, locus(0))
-        .unwrap();
-}
-
 fn lookup<'a>(
     unavailable: &'a UnavailableSourceModels,
     key: &CheckedNodeId,
     ordinal: u64,
-    original: &mut NativeJoinBudget,
-    cancel: &Cancel,
+    bounds: &Bounds,
 ) -> Result<Option<(&'a str, &'a SourceModelFault)>, PendingPackageForm> {
+    let storage = StorageBudget::new(StorageClass::Workspace, 1 << 30);
     unavailable
         .task_refusal(
             key,
             ordinal,
-            &mut InputPreparation::new(Some(original), cancel, locus(0)),
+            &mut InputPreparation::new(bounds, &storage, locus(0)),
         )
         .map_err(PendingPackageForm::from)
 }
 
-fn stop(error: PendingPackageForm) -> CheckedTraversalBudgetError {
+fn stop(error: PendingPackageForm) -> Stop {
     let PendingPackageForm::Preparation(failure) = error else {
         panic!("original native availability stop: {error:?}")
     };
     match *failure {
-        InputPreparationFailure::Stop(InputPreparationStop::Native(original))
-        | InputPreparationFailure::Graph(
-            fsl_package_base::wire_id::NativeWireGraphError::Funding(InputPreparationStop::Native(
-                original,
-            )),
-        ) => original,
+        InputPreparationFailure::Stop(original)
+        | InputPreparationFailure::Graph(fsl_package_base::wire_id::NativeWireGraphError::Funding(
+            original,
+        )) => original,
         other => panic!("original native availability stop: {other:?}"),
     }
 }
 
+/// Bounds over the fixture limits whose handle `cancelled` decides.
+fn bounds(cancelled: bool) -> Bounds {
+    let cancel = Cancel::new();
+    if cancelled {
+        cancel.cancel(CancelCause::Deadline);
+    }
+    Bounds::new(crate::test_support::value_limits(), cancel)
+}
+
 #[test]
 #[trace("FR-940-AC-67", "FR-940-AC-76", "FR-940-AC-77")]
-fn task_availability_borrows_long_prefix_hits_and_late_misses_at_original_boundaries() {
+fn task_availability_borrows_long_prefix_hits_and_late_misses_and_keeps_the_caller_stop() {
     fixture(|bare, _, unavailable| {
         let (hit, ordinal) = selected_claim(bare);
         // The release's authenticated source owner exercises declaration-only
@@ -169,11 +164,9 @@ fn task_availability_borrows_long_prefix_hits_and_late_misses_at_original_bounda
             .unwrap();
         let binding = claim.release_bindings().next().unwrap();
         let fallback = binding.operation_declaring_identity();
-        let mut original = NativeJoinBudget::new(u64::MAX, u64::MAX);
-        let (expected_identity, expected_fault) =
-            lookup(unavailable, hit, ordinal, &mut original, &Cancel::new())
-                .unwrap()
-                .unwrap();
+        let (expected_identity, expected_fault) = lookup(unavailable, hit, ordinal, &bounds(false))
+            .unwrap()
+            .unwrap();
         let missing_name = format!("{}Z", "TaskAvailabilityLongSharedPrefix".repeat(8));
         let names = bare.package().claim_names().unwrap();
         let missing = &names
@@ -181,73 +174,32 @@ fn task_availability_borrows_long_prefix_hits_and_late_misses_at_original_bounda
             .find(|row| row.name.as_ref() == missing_name)
             .unwrap()
             .declaration;
-        assert!(
-            lookup(unavailable, missing, ordinal, &mut original, &Cancel::new())
-                .unwrap()
-                .is_none()
-        );
         for (key, ordinal, expected) in [
             (hit, ordinal, true),
             (fallback, u64::MAX, true),
             (missing, ordinal, false),
         ] {
-            let mut original = NativeJoinBudget::new(u64::MAX, u64::MAX);
-            prior(&mut original);
-            let found = lookup(unavailable, key, ordinal, &mut original, &Cancel::new()).unwrap();
+            let found = lookup(unavailable, key, ordinal, &bounds(false)).unwrap();
             assert_eq!(found.is_some(), expected);
             if let Some((identity, fault)) = found {
                 assert!(std::ptr::eq(identity.as_ptr(), expected_identity.as_ptr()));
                 assert!(std::ptr::eq(fault, expected_fault));
             }
-            let paid = original.consumed();
-            assert!(paid.work > 7);
-            assert!(paid.storage > 0);
-            for kind in [NativeJoinChargeKind::Work, NativeJoinChargeKind::Storage] {
-                for below in [false, true] {
-                    let bound = match kind {
-                        NativeJoinChargeKind::Work => paid.work,
-                        NativeJoinChargeKind::Storage => paid.storage,
-                    } - u64::from(below);
-                    let mut original = match kind {
-                        NativeJoinChargeKind::Work => NativeJoinBudget::new(bound, u64::MAX),
-                        NativeJoinChargeKind::Storage => NativeJoinBudget::new(u64::MAX, bound),
-                    };
-                    prior(&mut original);
-                    let result = lookup(unavailable, key, ordinal, &mut original, &Cancel::new());
-                    if !below {
-                        assert_eq!(result.unwrap().is_some(), expected);
-                        assert_eq!(original.consumed(), paid);
-                    } else {
-                        let CheckedTraversalBudgetError::Exhausted {
-                            denied,
-                            paid: stopped,
-                            bound: actual,
-                            ..
-                        } = stop(result.unwrap_err())
-                        else {
-                            panic!("first unpaid availability operation");
-                        };
-                        assert_eq!(actual, bound);
-                        assert_eq!(denied.kind, kind);
-                        assert_eq!(stopped, original.consumed());
-                        let prefix = match kind {
-                            NativeJoinChargeKind::Work => stopped.work,
-                            NativeJoinChargeKind::Storage => stopped.storage,
-                        };
-                        assert!(u128::from(prefix) + denied.amount > u128::from(bound));
-                    }
+            assert_eq!(
+                stop(lookup(unavailable, key, ordinal, &bounds(true)).unwrap_err()),
+                Stop::Cancelled {
+                    cause: CancelCause::Deadline
                 }
-            }
+            );
         }
     });
 }
 
 #[test]
 #[trace("FR-940-AC-67", "FR-940-AC-76", "FR-940-AC-77")]
-fn task_availability_observes_cancellation_inside_long_prefix_comparisons() {
+fn task_availability_observes_the_caller_cancellation_through_the_owner() {
     fixture(|bare, packages, _unavailable| {
         let (key, ordinal) = selected_claim(bare);
-        let live = Cancel::new();
         // This direct constructor reaches the selected_tasks=None availability
         // filter; the getter is the same caller used by the package frontend.
         let mut owner_budget = NativeJoinBudget::new(u64::MAX, u64::MAX);
@@ -257,11 +209,10 @@ fn task_availability_observes_cancellation_inside_long_prefix_comparisons() {
                 package: bare,
                 packages,
                 normalization: Default::default(),
-                cancel: &live,
                 timed_trace: false,
                 source_objects: true,
                 retain_unavailable_sources: true,
-                native_budget: Some(&mut owner_budget),
+                budget: &mut owner_budget,
                 refinements: None,
                 selected_tasks: None,
                 held_keys: None,
@@ -269,46 +220,20 @@ fn task_availability_observes_cancellation_inside_long_prefix_comparisons() {
             },
         )
         .unwrap();
-        let call = |budget: &mut NativeJoinBudget, cancel: &Cancel| {
+        let storage = StorageBudget::new(StorageClass::Workspace, 1 << 30);
+        let call = |bounds: &Bounds| {
             owner.task_source_unavailable(
                 key,
                 ordinal,
-                &mut InputPreparation::new(Some(budget), cancel, locus(0)),
+                &mut InputPreparation::new(bounds, &storage, locus(0)),
             )
         };
-        let counting = live.count_charges();
-        let mut baseline = NativeJoinBudget::new(u64::MAX, u64::MAX);
-        prior(&mut baseline);
-        assert!(call(&mut baseline, &live).unwrap());
-        let stop_at = live.charges() as usize / 2;
-        assert!(stop_at > 1);
-        drop(counting);
-        let observed = Arc::new(AtomicUsize::new(0));
-        let slot = Arc::new(OnceLock::<Cancel>::new());
-        let weak = Arc::downgrade(&slot);
-        let seen = Arc::clone(&observed);
-        let cancel = Cancel::observing(move || {
-            if seen.fetch_add(1, Ordering::Relaxed) + 1 == stop_at {
-                weak.upgrade()
-                    .unwrap()
-                    .get()
-                    .unwrap()
-                    .cancel(CancelCause::Deadline);
+        assert!(call(&bounds(false)).unwrap());
+        assert_eq!(
+            stop(call(&bounds(true)).unwrap_err()),
+            Stop::Cancelled {
+                cause: CancelCause::Deadline
             }
-        });
-        slot.set(cancel.clone()).unwrap();
-        let mut original = NativeJoinBudget::new(u64::MAX, u64::MAX);
-        prior(&mut original);
-        assert!(matches!(
-            stop(call(&mut original, &cancel).unwrap_err()),
-            CheckedTraversalBudgetError::Cancelled {
-                cause: CancelCause::Deadline,
-                ..
-            }
-        ));
-        assert_eq!(observed.load(Ordering::Relaxed), stop_at);
-        assert!(
-            original.consumed().work >= 7 && original.consumed().work < baseline.consumed().work
         );
     });
 }

@@ -56,3 +56,12 @@ pub(crate) fn declared_type() -> filament_semantic_value::declaration::Composite
         filament_semantic_value::declaration::CompositeShape::Record(vec![]),
     )
 }
+
+/// The origin `role`#`ordinal`, built under the fixture limits.
+pub(crate) fn origin(role: &str, ordinal: u64) -> filament_exact::Origin {
+    let (bounds, storage) = crate::test_support::context();
+    let role = filament_exact::Role::construct(role.to_owned(), &bounds, &storage)
+        .expect("a fixture role fits");
+    filament_exact::Origin::construct(role, ordinal, &bounds, &storage)
+        .expect("a fixture origin fits")
+}

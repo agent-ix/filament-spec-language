@@ -2130,7 +2130,7 @@ mod tests {
     fn map_projection_uses_canonical_run_key_order() {
         let map_type = MapType::new(ValueType::Integer, ValueType::Boolean, None)
             .expect("integer keys are scalar");
-        let value = filament_exact::from_admitted_map(
+        let value = crate::test_support::map(
             map_type,
             vec![
                 (Value::Integer(Integer::from(9_i64)), Value::Boolean(false)),
@@ -2244,7 +2244,7 @@ mod tests {
                 ValueType::ClockReference,
                 None,
             );
-            encode(&filament_exact::from_admitted(set_type, elements))
+            encode(&crate::test_support::collection(set_type, elements))
         };
         let expected = Enc::tagged(
             "set",
@@ -2262,7 +2262,7 @@ mod tests {
         let map_of = |entries| {
             let map_type = MapType::new(ValueType::ClockReference, ValueType::Boolean, None)
                 .expect("clock references are leaf map keys");
-            let value = filament_exact::from_admitted_map(map_type, entries)
+            let value = crate::test_support::map(map_type, entries)
                 .expect("distinct clock-reference keys form a map");
             encode(&value)
         };

@@ -2846,14 +2846,7 @@ mod tests {
         let mut owner = Owner::new(100_000_000, 100_000_000);
         owner
             .0
-            .accounted_charge(
-                filament_contract_model::NativeJoinChargeKind::Work,
-                7,
-                filament_contract_model::NativeJoinLocus {
-                    source: filament_contract_model::NativeJoinLocusSource::Package,
-                    form: "prior-ra-work",
-                },
-            )
+            .charge(super::super::memory::borrowed::tests::ChargeKind::Work, 7)
             .unwrap();
         let mut actual = Vec::new();
         {

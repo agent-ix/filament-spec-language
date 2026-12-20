@@ -245,7 +245,7 @@ mod tests {
         }
         let wrong = OccurrenceKey::new(
             clauses[1].identity().clone(),
-            Origin::new(Role::new("claim"), u64::MAX),
+            crate::test_ids::origin("claim", u64::MAX),
         );
         let atom = HoldsAtom {
             clause: clauses[1].identity().clone(),

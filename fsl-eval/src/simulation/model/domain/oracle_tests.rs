@@ -8,6 +8,8 @@
 
 use ix_trace_rs::trace;
 
+use filament_exact::CardinalityBound;
+
 use super::roomy::{self, composite, copy, interval, run};
 use super::values::Values;
 use super::*;
