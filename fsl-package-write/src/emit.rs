@@ -331,7 +331,6 @@ pub(crate) trait EmitProbe {
     fn repeated_compile_index_rewrites(&self) -> bool {
         false
     }
-    fn use_location_spend(&mut self, _work: u64, _storage: u64) {}
     fn event(&mut self, event: EmitProbeEvent<'_>);
 }
 
@@ -345,9 +344,6 @@ impl<T: EmitProbe + ?Sized> EmitProbe for &mut T {
     }
     fn repeated_compile_index_rewrites(&self) -> bool {
         (**self).repeated_compile_index_rewrites()
-    }
-    fn use_location_spend(&mut self, work: u64, storage: u64) {
-        (**self).use_location_spend(work, storage);
     }
     fn event(&mut self, event: EmitProbeEvent<'_>) {
         (**self).event(event);
@@ -4210,14 +4206,8 @@ fn project_clock_union_resets(
                     .declared_in
                     .as_ref()
                     .unwrap_or_else(|| graph.source());
-                budget.text_copy(
-                    source.authority(),
-                    fsl_semantics::check::SourceUseLocus::Root(reset_regions.len()),
-                )?;
-                budget.text_copy(
-                    source.identity(),
-                    fsl_semantics::check::SourceUseLocus::Root(reset_regions.len()),
-                )?;
+                use_locations::admit_text(budget, source.authority())?;
+                use_locations::admit_text(budget, source.identity())?;
                 reset_regions.insert((
                     source_artifact(source),
                     u64::try_from(reset.span.start).map_err(encoding)?,
@@ -4265,7 +4255,6 @@ fn project_clock_union_resets(
         let locus = fsl_semantics::check::SourceUseLocus::CanonicalNode(index);
         fsl_semantics::check::SourceUseBudget::visit(budget, 1, locus)?;
         if node.semantic_form.as_ref() == "variant_type" {
-            budget.node_copy(&node.node_id, locus)?;
             variant_types.insert(node.node_id.clone());
         }
         node_types.insert(&node.node_id, node);
@@ -4274,7 +4263,6 @@ fn project_clock_union_resets(
     for (index, entry) in source_map.iter().enumerate() {
         let locus = fsl_semantics::check::SourceUseLocus::SourceMap(index);
         fsl_semantics::check::SourceUseBudget::visit(budget, 1, locus)?;
-        budget.node_copy(&entry.node_id, locus)?;
         source_map_by_node
             .entry(entry.node_id.clone())
             .or_default()
@@ -4327,21 +4315,14 @@ fn project_clock_union_resets(
                     1,
                     fsl_semantics::check::SourceUseLocus::SourceMap(*source_index),
                 )?;
-                budget.text_copy(
-                    &region.source.authority,
-                    fsl_semantics::check::SourceUseLocus::SourceMap(*source_index),
-                )?;
-                budget.text_copy(
-                    &region.source.identity,
-                    fsl_semantics::check::SourceUseLocus::SourceMap(*source_index),
-                )?;
+                use_locations::admit_text(budget, &region.source.authority)?;
+                use_locations::admit_text(budget, &region.source.identity)?;
                 has_regions = true;
                 all_regions_are_resets &=
                     reset_regions.contains(&(region.source.clone(), region.start, region.end));
             }
         }
         if has_regions && all_regions_are_resets {
-            budget.node_copy(&node.node_id, locus)?;
             reset_equalities.insert(node.node_id.clone());
         }
     }
@@ -4354,23 +4335,12 @@ fn project_clock_union_resets(
         1,
         fsl_semantics::check::SourceUseLocus::CanonicalNode(identity_index),
     )?;
-    budget.text_copy(
-        &identity_tag,
-        fsl_semantics::check::SourceUseLocus::CanonicalNode(identity_index),
-    )?;
-    budget.text_copy(
-        &identity_form,
-        fsl_semantics::check::SourceUseLocus::CanonicalNode(identity_index),
-    )?;
-    budget.node_copy(
-        &identity_type,
-        fsl_semantics::check::SourceUseLocus::CanonicalNode(identity_index),
-    )?;
+    use_locations::admit_text(budget, &identity_tag)?;
+    use_locations::admit_text(budget, &identity_form)?;
     let mut identity_dependencies = Vec::new();
     for dependency in &identity.dependencies {
         let locus = fsl_semantics::check::SourceUseLocus::CanonicalNode(identity_index);
         fsl_semantics::check::SourceUseBudget::visit(budget, 1, locus)?;
-        budget.node_copy(dependency, locus)?;
         identity_dependencies.push(dependency.clone());
     }
     for (index, node) in nodes.iter_mut().enumerate() {
@@ -4382,12 +4352,8 @@ fn project_clock_union_resets(
                 1_u128.saturating_add(identity_dependencies.len() as u128),
                 locus,
             )?;
-            budget.text_copy(&identity_tag, locus)?;
-            budget.text_copy(&identity_form, locus)?;
-            budget.node_copy(&identity_type, locus)?;
-            for dependency in &identity_dependencies {
-                budget.node_copy(dependency, locus)?;
-            }
+            use_locations::admit_text(budget, &identity_tag)?;
+            use_locations::admit_text(budget, &identity_form)?;
             node.node_tag = identity_tag.clone();
             node.semantic_form = identity_form.clone();
             node.semantic_type = identity_type.clone();
@@ -4399,7 +4365,6 @@ fn project_clock_union_resets(
     for (index, candidate) in order.iter().enumerate() {
         let locus = fsl_semantics::check::SourceUseLocus::CanonicalNode(index);
         fsl_semantics::check::SourceUseBudget::visit(budget, 1, locus)?;
-        budget.node_copy(&candidate.id, locus)?;
         key_by_id.insert(candidate.id.clone(), candidate.key.clone());
     }
     let mut equality_keys = BTreeSet::new();
@@ -4421,11 +4386,11 @@ fn project_clock_union_resets(
         }
         for region in &entry.regions {
             fsl_semantics::check::SourceUseBudget::visit(budget, 1, locus)?;
-            budget.text_copy(&region.source.authority, locus)?;
-            budget.text_copy(&region.source.identity, locus)?;
+            use_locations::admit_text(budget, &region.source.authority)?;
+            use_locations::admit_text(budget, &region.source.identity)?;
             if reset_regions.contains(&(region.source.clone(), region.start, region.end)) {
-                budget.text_copy(region.source.authority.as_ref(), locus)?;
-                budget.text_copy(region.source.identity.as_ref(), locus)?;
+                use_locations::admit_text(budget, region.source.authority.as_ref())?;
+                use_locations::admit_text(budget, region.source.identity.as_ref())?;
                 use_regions.push(region.clone());
             }
         }
@@ -4580,7 +4545,6 @@ fn original_omitted_use_keys<'a>(
     count
         .checked_mul(std::mem::size_of::<&NodeKey>())
         .ok_or(fsl_package_base::EmitRefusal::UseLocationSizeOverflow { locus })?;
-    budget.metadata_items(count, locus)?;
     let mut keys = Vec::new();
     keys.try_reserve_exact(count).map_err(|source| {
         fsl_package_base::EmitRefusal::UseLocationEntryAllocation {
@@ -6663,7 +6627,6 @@ fn replace_term_data_node(
                 let mut current = id.clone();
                 for (old, new) in changes {
                     if current == *old {
-                        budget.node_copy(new, locus)?;
                         current = new.clone();
                     }
                 }
@@ -8519,11 +8482,10 @@ fn emit_package_nodes(
 }
 
 /// The emission's value bounds and live storage owner: the ones its use
-/// budget's native join context is bound to. Both handles are shared.
+/// budget holds. Both handles are shared.
 fn execution(budget: &UseEmissionBudget) -> (Bounds, StorageBudget) {
-    let state = budget.shared_state();
-    let state = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    (state.ledger.bounds().clone(), state.ledger.storage().clone())
+    use filament_contract_model::CheckedTraversalBudget;
+    (budget.bounds().clone(), budget.storage().clone())
 }
 
 #[implements(
@@ -9006,8 +8968,6 @@ fn emit_package_nodes_with(
             &source_map,
         );
     }
-    let (use_work, use_storage) = use_budget.consumed();
-    probe.use_location_spend(use_work, use_storage);
     probe.event(EmitProbeEvent::PhaseFinished(
         S4Phase::ProducerTemporalClaimTerm,
     ));
@@ -9252,8 +9212,6 @@ fn emit_package_nodes_with(
     .retained_nodes(retained_nodes)
     .temporal_rows(temporal_binding_rows, temporal_rows);
     let emission = fsl_package_base::internal::emission(parts);
-    let (use_work, use_storage) = use_budget.consumed();
-    probe.use_location_spend(use_work, use_storage);
     probe.event(EmitProbeEvent::PhaseFinished(
         S4Phase::RetainedEmissionAssembly,
     ));
@@ -9394,8 +9352,6 @@ fn retain_refused_graph(
         nodes,
         use_budget,
     );
-    let (work, storage) = use_budget.consumed();
-    probe.use_location_spend(work, storage);
     retained.graph = Some(indexed?);
     Ok(())
 }
