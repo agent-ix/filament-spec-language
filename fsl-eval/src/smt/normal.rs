@@ -28,7 +28,7 @@
 
 use filament_exact::{
     divide, evaluate_integer_arithmetic, Bounds, DivisionMember, DivisionProfile, Integer,
-    IntegerArithmetic, IntegerDomain, StorageBudget, Stop,
+    IntegerArithmetic, IntegerDomain, Stop, StorageBudget,
 };
 use fsl_foundation::walk::{fold, Entered, Fold, Kids};
 
@@ -418,9 +418,14 @@ fn linear_form(n: Normalizing<'_>, term: Term) -> Result<Term, Stop> {
             }
         }
     }
-    atoms.sort_by(|(left, _), (right, _)| left.text().as_bytes().cmp(right.text().as_bytes()));
-    let mut terms = Vec::new();
+    // Each atom is printed once, then the atoms are ordered by their bytes.
+    let mut printed = Vec::with_capacity(atoms.len());
     for (atom, coefficient) in atoms {
+        printed.push((atom.text(n.bounds, n.storage)?, atom, coefficient));
+    }
+    printed.sort_by(|(left, ..), (right, ..)| left.as_bytes().cmp(right.as_bytes()));
+    let mut terms = Vec::new();
+    for (_, atom, coefficient) in printed {
         if coefficient.is_zero() {
             continue;
         }
@@ -486,7 +491,10 @@ mod tests {
     use ix_trace_rs::trace;
 
     fn normal(term: Term) -> String {
-        term.normal().text()
+        let (bounds, storage) = crate::test_support::context();
+        term.normal(&bounds, &storage)
+            .and_then(|term| term.text(&bounds, &storage))
+            .expect("the fixture normalizes")
     }
 
     fn c(name: &str) -> Term {
@@ -500,38 +508,40 @@ mod tests {
     fn linear_integer_normal_form_collects_terms() {
         let x = c("x");
         let y = c("y");
-        let left = Term::Scale(
-            Integer::one(),
-            Box::new(Term::Subtract(
-                Box::new(Term::Add(vec![Term::int(1), x.clone()])),
-                Box::new(y.clone()),
-            )),
-        );
+        let left = || {
+            Term::Scale(
+                Integer::one(),
+                Box::new(Term::Subtract(
+                    Box::new(Term::Add(vec![Term::int(1), c("x")])),
+                    Box::new(c("y")),
+                )),
+            )
+        };
         let right = Term::Subtract(
-            Box::new(x.clone()),
-            Box::new(Term::Add(vec![Term::int(-1), y.clone()])),
+            Box::new(c("x")),
+            Box::new(Term::Add(vec![Term::int(-1), c("y")])),
         );
-        assert_eq!(normal(left.clone()), normal(right));
-        assert_eq!(normal(left), "(+ x (- y) 1)");
-        assert_eq!(normal(Term::Add(vec![y.clone(), x.clone()])), "(+ x y)");
-        assert_eq!(normal(Term::Add(vec![x.clone(), y.clone()])), "(+ x y)");
-        assert_eq!(normal(x.clone().plus(y.clone().negated())), "(- x y)");
+        assert_eq!(normal(left()), normal(right));
+        assert_eq!(normal(left()), "(+ x (- y) 1)");
+        assert_eq!(normal(Term::Add(vec![c("y"), c("x")])), "(+ x y)");
+        assert_eq!(normal(Term::Add(vec![c("x"), c("y")])), "(+ x y)");
+        assert_eq!(normal(c("x").plus(c("y").negated())), "(- x y)");
         assert_eq!(
-            normal(Term::Add(vec![x.clone().negated(), y.clone().negated()])),
+            normal(Term::Add(vec![c("x").negated(), c("y").negated()])),
             "(+ (- x) (- y))"
         );
         assert_eq!(
             normal(Term::Add(vec![
-                Term::Scale(Integer::from(2_i64), Box::new(x.clone())),
-                y.clone().negated(),
+                Term::Scale(Integer::from(2_i64), Box::new(c("x"))),
+                c("y").negated(),
             ])),
             "(+ (* 2 x) (- y))"
         );
         assert_eq!(
             normal(Term::Add(vec![
-                x.clone(),
-                x.clone(),
-                Term::Scale(Integer::from(2_i64), Box::new(x.clone()))
+                c("x"),
+                c("x"),
+                Term::Scale(Integer::from(2_i64), Box::new(c("x")))
             ])),
             "(* 4 x)"
         );
@@ -722,64 +732,79 @@ mod walk_tests {
 
     use super::{
         choice, comparison, difference, equality, is_unit_coefficient, junction, negation,
-        opposite, remainder, sum,
+        opposite, remainder, sum, Normalizing,
     };
     use crate::smt::script::{Comparison, Term};
 
     /// The recursive [`Term::normal`] body replaced, kept as its oracle. The
     /// rewrite helpers it calls hold no walk, except `linear_form` and
     /// `product`, whose recursive bodies are kept here too.
-    fn normal_recursive(mut term: Term) -> Term {
+    fn normal_recursive(n: Normalizing<'_>, mut term: Term) -> Term {
         match &mut term {
             Term::Cond(value) => Term::Bool(*value),
             Term::Bool(_) | Term::Int(_) | Term::Const(_) => term,
-            Term::Not(inner) => negation(normal_recursive(inner.take())),
+            Term::Not(inner) => negation(normal_recursive(n, inner.take())),
             Term::And(terms) => junction(
                 true,
-                std::mem::take(terms).into_iter().map(normal_recursive),
+                std::mem::take(terms)
+                    .into_iter()
+                    .map(|term| normal_recursive(n, term)),
             ),
             Term::Or(terms) => junction(
                 false,
-                std::mem::take(terms).into_iter().map(normal_recursive),
+                std::mem::take(terms)
+                    .into_iter()
+                    .map(|term| normal_recursive(n, term)),
             ),
             Term::Implies(left, right) => {
-                let left = negation(normal_recursive(left.take()));
-                junction(false, [left, normal_recursive(right.take())])
+                let left = negation(normal_recursive(n, left.take()));
+                junction(false, [left, normal_recursive(n, right.take())])
             }
             Term::Equal(left, right) => {
-                let left = normal_recursive(left.take());
-                equality(left, normal_recursive(right.take()))
+                let left = normal_recursive(n, left.take());
+                equality(n, left, normal_recursive(n, right.take()))
             }
             Term::Compare(op, left, right) => {
-                let left = normal_recursive(left.take());
-                comparison(*op, left, normal_recursive(right.take()))
+                let left = normal_recursive(n, left.take());
+                comparison(n, *op, left, normal_recursive(n, right.take())).expect("compares")
             }
-            Term::Add(terms) => {
-                linear_form_recursive(sum(std::mem::take(terms).into_iter().map(normal_recursive)))
-            }
+            Term::Add(terms) => linear_form_recursive(
+                n,
+                sum(
+                    n,
+                    std::mem::take(terms)
+                        .into_iter()
+                        .map(|term| normal_recursive(n, term)),
+                ),
+            ),
             Term::Subtract(left, right) => {
-                let left = normal_recursive(left.take());
-                linear_form_recursive(difference(left, normal_recursive(right.take())))
+                let left = normal_recursive(n, left.take());
+                linear_form_recursive(n, difference(n, left, normal_recursive(n, right.take())))
             }
-            Term::Negate(inner) => linear_form_recursive(opposite(normal_recursive(inner.take()))),
+            Term::Negate(inner) => {
+                linear_form_recursive(n, opposite(n, normal_recursive(n, inner.take())))
+            }
             Term::Scale(factor, inner) => {
-                let factor = factor.clone();
-                linear_form_recursive(product_recursive(factor, normal_recursive(inner.take())))
+                let factor = n.copy(factor).expect("copies");
+                linear_form_recursive(
+                    n,
+                    product_recursive(n, factor, normal_recursive(n, inner.take())),
+                )
             }
             Term::Modulo(inner, divisor) => {
-                let divisor = divisor.clone();
-                remainder(normal_recursive(inner.take()), divisor)
+                let divisor = n.copy(divisor).expect("copies");
+                remainder(n, normal_recursive(n, inner.take()), divisor).expect("folds")
             }
             Term::If(condition, then, otherwise) => {
-                let condition = normal_recursive(condition.take());
-                let then = normal_recursive(then.take());
-                choice(condition, then, normal_recursive(otherwise.take()))
+                let condition = normal_recursive(n, condition.take());
+                let then = normal_recursive(n, then.take());
+                choice(condition, then, normal_recursive(n, otherwise.take()))
             }
         }
     }
 
     /// The recursive `product` body replaced.
-    fn product_recursive(factor: Integer, mut term: Term) -> Term {
+    fn product_recursive(n: Normalizing<'_>, factor: Integer, mut term: Term) -> Term {
         if factor.is_zero() {
             return Term::Int(Integer::zero());
         }
@@ -787,16 +812,19 @@ mod walk_tests {
             return term;
         }
         match &mut term {
-            Term::Int(value) => Term::Int(factor.mul(value)),
-            Term::Scale(inner, base) => product_recursive(factor.mul(inner), base.take()),
+            Term::Int(value) => Term::Int(n.mul(&factor, value).expect("folds")),
+            Term::Scale(inner, base) => {
+                product_recursive(n, n.mul(&factor, inner).expect("folds"), base.take())
+            }
             _ => Term::Scale(factor, Box::new(term)),
         }
     }
 
     /// The recursive `linear_form` body replaced, its `collect` recursion
     /// kept.
-    fn linear_form_recursive(term: Term) -> Term {
+    fn linear_form_recursive(n: Normalizing<'_>, term: Term) -> Term {
         fn collect(
+            n: Normalizing<'_>,
             mut term: Term,
             factor: Integer,
             atoms: &mut Vec<(Term, Integer)>,
@@ -806,25 +834,47 @@ mod walk_tests {
                 return;
             }
             match &mut term {
-                Term::Int(value) => *constant = constant.add(&factor.mul(value)),
+                Term::Int(value) => {
+                    *constant = n
+                        .add(constant, &n.mul(&factor, value).expect("folds"))
+                        .expect("folds")
+                }
                 Term::Add(terms) => {
                     for term in std::mem::take(terms) {
-                        collect(term, factor.clone(), atoms, constant);
+                        collect(n, term, n.copy(&factor).expect("copies"), atoms, constant);
                     }
                 }
                 Term::Subtract(left, right) => {
-                    collect(left.take(), factor.clone(), atoms, constant);
-                    collect(right.take(), factor.neg(), atoms, constant);
+                    collect(
+                        n,
+                        left.take(),
+                        n.copy(&factor).expect("copies"),
+                        atoms,
+                        constant,
+                    );
+                    collect(
+                        n,
+                        right.take(),
+                        n.neg(&factor).expect("folds"),
+                        atoms,
+                        constant,
+                    );
                 }
-                Term::Negate(inner) => collect(inner.take(), factor.neg(), atoms, constant),
+                Term::Negate(inner) => collect(
+                    n,
+                    inner.take(),
+                    n.neg(&factor).expect("folds"),
+                    atoms,
+                    constant,
+                ),
                 Term::Scale(scale, inner) => {
-                    let factor = factor.mul(scale);
-                    collect(inner.take(), factor, atoms, constant);
+                    let factor = n.mul(&factor, scale).expect("folds");
+                    collect(n, inner.take(), factor, atoms, constant);
                 }
                 _ => {
                     if let Some((_, coefficient)) = atoms.iter_mut().find(|(seen, _)| *seen == term)
                     {
-                        *coefficient = coefficient.add(&factor);
+                        *coefficient = n.add(coefficient, &factor).expect("folds");
                     } else {
                         atoms.push((term, factor));
                     }
@@ -834,8 +884,9 @@ mod walk_tests {
 
         let mut atoms = Vec::new();
         let mut constant = Integer::zero();
-        collect(term, Integer::one(), &mut atoms, &mut constant);
-        atoms.sort_by(|(left, _), (right, _)| left.text().as_bytes().cmp(right.text().as_bytes()));
+        collect(n, term, Integer::one(), &mut atoms, &mut constant);
+        let spell = |term: &Term| term.text(n.bounds, n.storage).expect("spells");
+        atoms.sort_by(|(left, _), (right, _)| spell(left).as_bytes().cmp(spell(right).as_bytes()));
         let mut terms = Vec::new();
         for (atom, coefficient) in atoms {
             if coefficient.is_zero() {
@@ -861,13 +912,13 @@ mod walk_tests {
                 if let Term::Negate(negative) = &mut first {
                     if is_unit_coefficient(&second) {
                         let negative = negative.take();
-                        return difference(second, negative);
+                        return difference(n, second, negative).expect("folds");
                     }
                 }
                 if let Term::Negate(negative) = &mut second {
                     if is_unit_coefficient(&first) {
                         let negative = negative.take();
-                        return difference(first, negative);
+                        return difference(n, first, negative).expect("folds");
                     }
                 }
                 Term::Add(vec![first, second])
@@ -879,14 +930,16 @@ mod walk_tests {
     /// The recursive `Term::print` body replaced, kept as its oracle.
     fn print_recursive(term: &Term, out: &mut String) {
         fn integer(value: &Integer, out: &mut String) {
-            let text = value.to_string();
+            let (bounds, storage) = crate::test_support::context();
+            let text = value.to_decimal_text(&bounds, &storage).expect("spells");
+            let text = text.as_str();
             match text.strip_prefix('-') {
                 Some(magnitude) => {
                     out.push_str("(- ");
                     out.push_str(magnitude);
                     out.push(')');
                 }
-                None => out.push_str(&text),
+                None => out.push_str(text),
             }
         }
         fn apply<'t>(head: &str, operands: impl IntoIterator<Item = &'t Term>, out: &mut String) {
@@ -1002,6 +1055,12 @@ mod walk_tests {
     #[trace("FR-356-AC-11", "TC-902")]
     #[test]
     fn normal_and_print_match_the_recursive_bodies() {
+        let (bounds, storage) = crate::test_support::context();
+        let n = Normalizing {
+            bounds: &bounds,
+            storage: &storage,
+        };
+        let spell = |term: &Term| term.text(&bounds, &storage).expect("spells");
         let mut rng = Rng(0x2545_F491_4F6C_DD1D);
         let mut changed = 0;
         for _ in 0..4000 {
@@ -1009,12 +1068,15 @@ mod walk_tests {
             let term = random(&mut rng, depth);
             let mut expected_text = String::new();
             print_recursive(&term, &mut expected_text);
-            assert_eq!(term.text(), expected_text);
-            let normal = term.clone().normal();
-            let expected = normal_recursive(term);
+            assert_eq!(spell(&term), expected_text);
+            let normal = term
+                .checked_copy(&bounds, &storage)
+                .and_then(|term| term.normal(&bounds, &storage))
+                .expect("normalizes");
+            let expected = normal_recursive(n, term);
             let mut normal_text = String::new();
             print_recursive(&expected, &mut normal_text);
-            assert_eq!(normal.text(), normal_text);
+            assert_eq!(spell(&normal), normal_text);
             assert!(normal == expected, "{normal:?} against {expected:?}");
             changed += usize::from(normal_text != expected_text);
         }

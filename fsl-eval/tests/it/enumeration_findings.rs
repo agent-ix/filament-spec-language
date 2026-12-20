@@ -172,6 +172,7 @@ fn a_stopped_or_cancelled_horizon_evaluation_is_reported_undetermined() {
             "established-invariant-broken",
         ),
         limit: None,
+        kernel: None,
     };
     let run = walk(
         &Chain {

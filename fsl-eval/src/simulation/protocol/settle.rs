@@ -18,6 +18,7 @@ use std::ops::ControlFlow;
 use filament_checked::model::protocol::ProtocolNodeId;
 
 use filament_checked::CheckedBody;
+use filament_exact::StorageBox;
 use ix_trace_rs::implements;
 
 use super::identity::ThreadPath;
@@ -385,7 +386,10 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                         }
                         Decision::Value(true) => {
                             if let Some(value) = variant {
-                                instance.loop_variants.insert((node, path.clone()), value);
+                                instance.loop_variants.insert(
+                                    (node, path.clone()),
+                                    StorageBox::admitted(value, ctx.bounds(), ctx.builder())?,
+                                );
                             }
                             match repeat.max {
                                 None => Cursor::Enter(repeat.body),

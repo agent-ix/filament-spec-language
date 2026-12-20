@@ -25,7 +25,9 @@ pub(super) fn find_capture(
     let mut lower = 0;
     let mut upper = values.len();
     while lower < upper {
-        ctx.bounds().poll()?;
+        ctx.bounds()
+            .poll()
+            .map_err(|stop| LetterStop::of_kernel(ctx, stop))?;
         let middle = lower + (upper - lower) / 2;
         match values[middle].0.cmp(&position) {
             std::cmp::Ordering::Equal => return Ok(Ok(middle)),
@@ -61,14 +63,18 @@ pub(super) fn retain_capture(
         let Ok(admitted_bytes) = u64::try_from(bytes) else {
             return Err(size_failure());
         };
-        ctx.builder().reserve(admitted_bytes)?;
+        ctx.builder()
+            .reserve(admitted_bytes)
+            .map_err(|stop| LetterStop::of_kernel(ctx, stop))?;
         if values.try_reserve_exact(1).is_err() {
             return Err(LetterStop::Encoding(
                 fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested: bytes },
             ));
         }
     }
-    ctx.bounds().poll()?;
+    ctx.bounds()
+        .poll()
+        .map_err(|stop| LetterStop::of_kernel(ctx, stop))?;
     values.insert(insert, (position, captured));
     Ok(())
 }

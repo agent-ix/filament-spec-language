@@ -466,7 +466,11 @@ impl WindowSource for PackageAggregateSource<'_, '_> {
 
 impl TemporalLetters for PackageLetters<'_> {
     #[implements("FSpec-FR-370-AC-23")]
-    fn begin_position(&mut self, position: TemporalPosition) -> Result<(), LetterStop> {
+    fn begin_position(
+        &mut self,
+        position: TemporalPosition,
+        ctx: &EvalContext<'_>,
+    ) -> Result<(), LetterStop> {
         let PackagePositions::Objects { environments, .. } = self.positions else {
             return Ok(());
         };
@@ -483,6 +487,7 @@ impl TemporalLetters for PackageLetters<'_> {
             objects,
             position,
             &mut self.stopped,
+            ctx,
         )
     }
 

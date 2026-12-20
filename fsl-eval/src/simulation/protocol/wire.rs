@@ -14,6 +14,7 @@ use super::over_value;
 use crate::model_subject::ModelInstance;
 use crate::simulation::model::encode::Enc;
 use crate::simulation::model::{ModelSimulationRequest, ModelSystem};
+use crate::simulation::expansion::ExpansionStop;
 use crate::simulation::Location;
 use ix_trace_rs::implements;
 
@@ -86,31 +87,51 @@ pub fn blocked_json(blocked: &BlockedThread) -> Option<Json> {
 /// The reference the protocol clause `protocol`'s `over` parameter is bound
 /// to under `over`, over the model `simulation` describes (FSpec FR-433's
 /// `subject.over`), or `None` when the model refuses it.
+///
+/// # Errors
+/// The stop of admitting the model or binding `over` under `ctx`.
 #[implements("FR-125-AC-9")]
 pub fn over_reference(
     simulation: ModelSimulationRequest<'_>,
     protocol: &str,
     over: &ModelInstance,
-) -> Option<ObjectReference> {
+    ctx: &mut EvalContext<'_>,
+) -> Result<Option<ObjectReference>, ExpansionStop> {
+    use fsl_semantics::model::observation::AdmissionFailure;
     let input = simulation.input.clone();
     let evaluator = input.evaluator;
-    let model = ModelSystem::new(simulation).ok()?;
+    let model = match ModelSystem::new(simulation, ctx) {
+        Ok(model) => model,
+        Err(AdmissionFailure::Stopped(stop)) => return Err(ExpansionStop::from_stop(stop)),
+        Err(_) => return Ok(None),
+    };
     if let Some(protocol) = evaluator.protocol(protocol) {
-        return match over_value(&model, protocol, over).ok()? {
-            Value::Reference(reference) => Some(reference),
-            _ => None,
+        return match over_value(&model, protocol, over, ctx) {
+            Ok(Value::Reference(reference)) => Ok(Some(reference)),
+            Err(super::ProtocolRefusal::InitialStop(stop)) => Err(stop),
+            Ok(_) | Err(_) => Ok(None),
         };
     }
-    input.evaluator.package_protocol(protocol)?;
-    let program = super::PackageProtocolProgram::new(&input, protocol, &[]).ok()?;
-    let ValueType::Reference(object_type) = &program.over_type else {
-        return None;
-    };
-    let instances = model.instances(&program.over_type).ok()?;
-    if !instances.contains(over) {
-        return None;
+    if input.evaluator.package_protocol(protocol).is_none() {
+        return Ok(None);
     }
-    model.written_reference(object_type.clone(), over).ok()
+    let Ok(program) = super::PackageProtocolProgram::new(&input, protocol, &[]) else {
+        return Ok(None);
+    };
+    let ValueType::Reference(object_type) = &program.over_type else {
+        return Ok(None);
+    };
+    let instances = match model.instances(&program.over_type) {
+        Ok(instances) => instances,
+        Err(crate::simulation::NotSimulated::Stopped(stop)) => {
+            return Err(ExpansionStop::from_stop(stop));
+        }
+        Err(_) => return Ok(None),
+    };
+    if !instances.contains(over) {
+        return Ok(None);
+    }
+    Ok(model.written_reference(object_type.clone(), over).ok())
 }
 
 /// A native transition identity through its original borrowed codec and controls.

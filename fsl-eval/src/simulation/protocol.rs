@@ -384,6 +384,15 @@ fn frame_value(
         .transpose()
 }
 
+/// A copy of `value` retained under `ctx`.
+///
+/// # Errors
+/// The stop of copying or retaining the value under `ctx`.
+fn retained_copy(value: &Value, ctx: &EvalContext<'_>) -> Result<StorageBox<Value>, Stop> {
+    let value = value.checked_copy(ctx.bounds(), ctx.builder())?;
+    StorageBox::admitted(value, ctx.bounds(), ctx.builder())
+}
+
 /// A bounded copy of the evaluation frame `frame` under `ctx`.
 ///
 /// # Errors
@@ -3818,7 +3827,8 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         observed: &ModelSimState,
         ctx: &mut EvalContext<'_>,
     ) -> Result<ClauseEvaluationVerdict, ExpansionStop> {
-        self.evaluate_in(body, frame, &self.model.observation_of(observed)?, ctx)
+        let observation = self.model.observation_of(observed, ctx)?;
+        self.evaluate_in(body, frame, &observation, ctx)
     }
 
     /// Evaluate a checked loop-proof expression without coercing a scalar
@@ -3835,7 +3845,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         observed: &ModelSimState,
         ctx: &mut EvalContext<'_>,
     ) -> Result<Result<Value, ProtocolLoopProofFailure>, ExpansionStop> {
-        let observation = self.model.observation_of(observed)?;
+        let observation = self.model.observation_of(observed, ctx)?;
         let evaluation = self
             .evaluator
             .evaluate_protocol_slot(body, frame, &observation.environment, &mut *ctx)
@@ -3857,7 +3867,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         ctx: &mut EvalContext<'_>,
     ) -> Result<Result<Value, ProtocolLoopProofFailure>, ExpansionStop> {
         let package = self.package_program.as_ref().ok_or_else(broken)?;
-        let observation = self.package_observation(state)?;
+        let observation = self.package_observation(state, ctx)?;
         let required: BTreeSet<_> = proof
             .sources()
             .iter()
@@ -3869,7 +3879,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             .iter()
             .zip(frame)
             .filter_map(|(binder, value)| binder.as_ref().map(|binder| (binder, value)));
-        let binders = self.package_binders_for_reads(frame, &observation, &required)?;
+        let binders = self.package_binders_for_reads(frame, &observation, &required, ctx)?;
         let supply = package
             .supply(binders, Some(&observation))
             .map_err(|_| broken())?;
@@ -3896,16 +3906,20 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     ) -> Result<filament_eval::Evaluation, ExpansionStop> {
         let evaluation = match expression {
             program::Expression::Source(body) => {
-                let observation = self.model.observation_of(state)?;
+                let observation = self.model.observation_of(state, ctx)?;
                 self.evaluator
                     .evaluate_protocol_slot(body, frame, &observation.environment, &mut *ctx)
                     .map_err(|_| broken())
             }
             program::Expression::Package { slot, binders, .. } => {
                 let package = self.package_program.as_ref().ok_or_else(broken)?;
-                let observation = self.package_observation(state)?;
-                let values =
-                    self.package_supplied_binders(binders.iter().zip(frame), &observation, slot)?;
+                let observation = self.package_observation(state, ctx)?;
+                let values = self.package_supplied_binders(
+                    binders.iter().zip(frame),
+                    &observation,
+                    slot,
+                    ctx,
+                )?;
                 let supply = package
                     .supply_for_slot(slot, values, Some(&observation))
                     .map_err(|_| broken())?;
@@ -3931,7 +3945,8 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         observed: &Observed<'_>,
         ctx: &mut EvalContext<'_>,
     ) -> Result<ClauseEvaluationVerdict, ExpansionStop> {
-        self.evaluate_in(body, frame, self.model.observation_at(observed)?, ctx)
+        let observation = self.model.observation_at(observed, ctx)?;
+        self.evaluate_in(body, frame, observation, ctx)
     }
 
     /// `body` with `frame`, read over `observation`.
@@ -3981,8 +3996,8 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         ctx: &mut EvalContext<'_>,
     ) -> Result<Result<Value, ClauseOutcome>, ExpansionStop> {
         let package = self.package_program.as_ref().ok_or_else(broken)?;
-        let observation = self.package_observation(state)?;
-        let binders = self.package_binder_values(frame, &observation, slot)?;
+        let observation = self.package_observation(state, ctx)?;
+        let binders = self.package_binder_values(frame, &observation, slot, ctx)?;
         let supply = package
             .supply_for_slot(slot, binders, Some(&observation))
             .map_err(|_| broken())?;
@@ -4008,14 +4023,14 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     ) -> Result<[Result<Value, ClauseOutcome>; 2], ExpansionStop> {
         match ends {
             program::RelatedEnds::Source(ends) => {
-                let observation = self.model.observation_of(state)?;
+                let observation = self.model.observation_of(state, ctx)?;
                 Ok([
-                    self.evaluate_value_in(ends[0], frame.clone(), &observation, ctx)?,
+                    self.evaluate_value_in(ends[0], copy_frame(&frame, ctx)?, &observation, ctx)?,
                     self.evaluate_value_in(ends[1], frame, &observation, ctx)?,
                 ])
             }
             program::RelatedEnds::Package(ends) => Ok([
-                self.evaluate_package_value(&ends[0], frame.clone(), state, ctx)?,
+                self.evaluate_package_value(&ends[0], copy_frame(&frame, ctx)?, state, ctx)?,
                 self.evaluate_package_value(&ends[1], frame, state, ctx)?,
             ]),
         }
@@ -4055,8 +4070,8 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         ctx: &mut EvalContext<'_>,
     ) -> Result<ClauseEvaluationVerdict, ExpansionStop> {
         let package = self.package_program.as_ref().ok_or_else(broken)?;
-        let observation = self.package_observation(state)?;
-        let binders = self.package_binder_values(frame, &observation, slot)?;
+        let observation = self.package_observation(state, ctx)?;
+        let binders = self.package_binder_values(frame, &observation, slot, ctx)?;
         let supply = package
             .supply_for_slot(slot, binders, Some(&observation))
             .map_err(|_| broken())?;
@@ -4081,8 +4096,8 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         let Some(slot) = package.finish.as_ref() else {
             return Ok(None);
         };
-        let observation = self.package_observation(state)?;
-        let binders = self.package_binder_values(frame, &observation, slot)?;
+        let observation = self.package_observation(state, ctx)?;
+        let binders = self.package_binder_values(frame, &observation, slot, ctx)?;
         let supply = package
             .supply_for_slot(slot, binders, Some(&observation))
             .map_err(|_| broken())?;
@@ -4099,6 +4114,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     fn package_observation(
         &self,
         state: &ModelSimState,
+        ctx: &EvalContext<'_>,
     ) -> Result<
         filament_semantic_value::admission::ObservationAdmission<
             fsl_package_read::evaluation_view::AdmittedProtocolObservation<'static>,
@@ -4132,9 +4148,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             }
         }
         .ok_or_else(broken)?;
-        self.model
-            .package_protocol_observation(selection, state)
-            .map_err(|_| broken())
+        self.model.package_protocol_observation(selection, state, ctx)
     }
 
     fn package_binder_values(
@@ -4144,6 +4158,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             fsl_package_read::evaluation_view::AdmittedProtocolObservation<'_>,
         >,
         slot: &crate::value::ProtocolSlot,
+        ctx: &EvalContext<'_>,
     ) -> Result<
         Vec<(
             filament_contract_model::CheckedNodeId,
@@ -4157,7 +4172,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             .iter()
             .zip(frame)
             .filter_map(|(binder, value)| binder.as_ref().map(|binder| (binder, value)));
-        self.package_supplied_binders(binders, observation, slot)
+        self.package_supplied_binders(binders, observation, slot, ctx)
     }
 
     /// Package live-frame and FIFO payload values without inferring their
@@ -4177,6 +4192,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             fsl_package_read::evaluation_view::AdmittedProtocolObservation<'_>,
         >,
         slot: &crate::value::ProtocolSlot,
+        ctx: &EvalContext<'_>,
     ) -> Result<
         Vec<(
             filament_contract_model::CheckedNodeId,
@@ -4190,7 +4206,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             .map_err(|_| broken())?
             .into_iter()
             .collect();
-        self.package_binders_for_reads(binders, observation, &required)
+        self.package_binders_for_reads(binders, observation, &required, ctx)
     }
 
     /// Canonical parameter nodes can be shared by disjoint source scopes.
@@ -4211,6 +4227,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             fsl_package_read::evaluation_view::AdmittedProtocolObservation<'_>,
         >,
         required: &BTreeSet<NodeKey>,
+        ctx: &EvalContext<'_>,
     ) -> Result<
         Vec<(
             filament_contract_model::CheckedNodeId,
@@ -4227,7 +4244,10 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         let mut selected =
             BTreeMap::<NodeKey, (filament_contract_model::CheckedNodeId, Option<Value>)>::new();
         for (binder, value) in binders {
-            let key = self.evaluator.package_node_key(binder).ok_or_else(broken)?;
+            let key = self
+                .evaluator
+                .package_node_key(binder, ctx.bounds(), ctx.builder())?
+                .ok_or_else(broken)?;
             if !required.contains(&key) {
                 continue;
             }
@@ -4248,7 +4268,8 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         selected
             .into_values()
             .map(|(binder, value)| {
-                let value = package_binder_value(value, &binder, &package.over, &subject.over)?;
+                let value =
+                    package_binder_value(value, &binder, &package.over, &subject.over, ctx)?;
                 Ok((binder, value))
             })
             .collect()
@@ -4296,7 +4317,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                     .take(self.program.slots.len())
                     .collect();
                 if let Some(first) = frame.first_mut() {
-                    *first = Some(state.over.clone());
+                    *first = frame_value(Some(&state.over), ctx)?;
                 }
                 // Only `on origin` lets the predicate read the captures
                 // (FR-381), and then the one instance is ordinal 0.
@@ -4304,7 +4325,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                     for (index, bound) in instance.captures.iter().enumerate() {
                         let slot = self.program.capture_slots.get(index).copied();
                         if let Some(entry) = slot.and_then(|slot| frame.get_mut(slot)) {
-                            *entry = bound.value.clone();
+                            *entry = frame_value(bound.value.as_ref(), ctx)?;
                         }
                     }
                 }
@@ -4315,8 +4336,8 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                     }
                     Terminal::PackageWhen(slot) => {
                         let package = self.package_program.as_ref().ok_or_else(broken)?;
-                        let observation = self.package_observation(&observed)?;
-                        let binders = self.package_binder_values(frame, &observation, slot)?;
+                        let observation = self.package_observation(&observed, ctx)?;
+                        let binders = self.package_binder_values(frame, &observation, slot, ctx)?;
                         let supply = package
                             .supply_for_slot(slot, binders, Some(&observation))
                             .map_err(|_| broken())?;
@@ -4467,6 +4488,7 @@ fn broken() -> ExpansionStop {
         allocation_requested: None,
         cause: BROKEN,
         limit: None,
+        kernel: None,
     }
 }
 
@@ -4565,6 +4587,7 @@ impl<'a, M: MemoryModel> TransitionSystem for ProtocolSystem<'a, M> {
                         cause: BROKEN,
                         limit: None,
                         allocation_requested: None,
+                        kernel: None,
                     },
                 }),
         )
@@ -5468,7 +5491,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                         };
                         scope.push(&mut reads, tag!("pending-access-read",
                             "location" => Part::Location(location,self.potential.cell(location)),
-                            "value" => read.value.as_ref().map_or(Part::Null,Part::Value),
+                            "value" => read.value.as_ref().map_or(Part::Null, |value| Part::Value(value)),
                             "read_depth" => ordinal(read.choice.depth),
                         ))?;
                     }
@@ -5890,13 +5913,17 @@ fn package_binder_value(
     binder: &filament_contract_model::CheckedNodeId,
     over_binder: &filament_contract_model::CheckedNodeId,
     over: &ModelInstance,
+    ctx: &EvalContext<'_>,
 ) -> Result<crate::value::ProtocolSuppliedValue, ExpansionStop> {
     let mut references = Vec::new();
     if binder == over_binder && matches!(&value, Some(Value::Reference(_))) {
         references.push(crate::value::ProtocolReferenceOccurrence {
             path: Vec::new(),
-            population: fsl_semantics::model::key::population_node_key(&over.population)
-                .map_err(|_| broken())?,
+            population: fsl_semantics::model::key::population_node_key(
+                &over.population,
+                ctx.bounds(),
+                ctx.builder(),
+            )?,
         });
     }
     let value = match value {

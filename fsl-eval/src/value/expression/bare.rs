@@ -3250,7 +3250,7 @@ pub(crate) fn evaluate_terminal_predicate(
 
 /// The caller's stop a selection failure carries when its read stopped, so
 /// the stop is reported as a stop and never as a fault.
-fn selection_stop(failure: &BareSelectionFailure) -> Option<Stop> {
+pub(crate) fn selection_stop(failure: &BareSelectionFailure) -> Option<Stop> {
     match failure {
         BareSelectionFailure::Slot(fsl_package_read::SlotSelectionFailure::Stopped(stop)) => {
             Some(stop.clone())

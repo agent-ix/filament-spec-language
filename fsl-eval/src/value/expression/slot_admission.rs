@@ -20,7 +20,7 @@ use std::collections::BTreeMap;
 
 use filament_eval::{CallAdmissionFailure, CallAdmissionLocus, CallAdmissionRecord, CallFailure};
 use filament_exact::{
-    Bounds, FieldValue, ObjectReference, Presence, StorageBudget, Stop, Value, ValueType,
+    Bounds, FieldValue, ObjectReference, Presence, Stop, StorageBudget, Value, ValueType,
 };
 use filament_semantic_value::admission::{AdmissionRecord, PathStep};
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
@@ -513,10 +513,14 @@ mod tests {
     }
 
     fn map_type() -> ValueType {
-        ValueType::Map(std::sync::Arc::new(
+        let (bounds, storage) = crate::test_support::context();
+        ValueType::map(
             filament_exact::MapType::new(ValueType::String, ValueType::Integer, None)
                 .expect("a leaf key"),
-        ))
+            &bounds,
+            &storage,
+        )
+        .expect("admits")
     }
 
     /// An environment built under `caller` whose `E.u` holds `M(P { b })`
@@ -567,13 +571,14 @@ mod tests {
     fn a_record_inside_a_union_payload_is_admitted_against_the_package_record() {
         let package = types(ValueType::Boolean, ValueType::Integer);
         let declared = environment(&package, Value::Boolean(true), int(1));
-        assert!(admit_objects(&declared, &package, &mut run(), 0).is_ok());
+        let (bounds, storage) = crate::test_support::context();
+        let admit = |objects: &ObjectEnvironment| {
+            admit_objects(objects, &package, &mut run(), 0, &bounds, &storage)
+        };
+        assert!(admit(&declared).is_ok());
         let caller = types(ValueType::Integer, ValueType::Integer);
         let foreign = environment(&caller, int(7), int(1));
-        assert_eq!(
-            refused_field(admit_objects(&foreign, &package, &mut run(), 0)).as_deref(),
-            Some("u")
-        );
+        assert_eq!(refused_field(admit(&foreign)).as_deref(), Some("u"));
     }
 
     /// QSL-1565 (FR-049-AC-2/AC-3): the kernel has no map value, so a present
@@ -582,11 +587,20 @@ mod tests {
     #[trace("TC-136", "FR-049-AC-2", "FR-049-AC-3")]
     #[test]
     fn a_present_value_at_a_map_typed_attribute_refuses_at_entry() {
+        let (bounds, storage) = crate::test_support::context();
         let package = types(ValueType::Boolean, map_type());
         let caller = types(ValueType::Boolean, ValueType::Integer);
         let objects = environment(&caller, Value::Boolean(true), int(1));
         assert_eq!(
-            refused_field(admit_objects(&objects, &package, &mut run(), 0)).as_deref(),
+            refused_field(admit_objects(
+                &objects,
+                &package,
+                &mut run(),
+                0,
+                &bounds,
+                &storage
+            ))
+            .as_deref(),
             Some("m")
         );
     }
@@ -605,48 +619,70 @@ mod tests {
 
     /// The recursive body [`widen_integer_ranges`] replaces, kept as its
     /// oracle.
-    fn widen_recursive(value_type: &ValueType) -> ValueType {
+    fn widen_recursive(
+        value_type: &ValueType,
+        (bounds, storage): (&Bounds, &StorageBudget),
+    ) -> ValueType {
+        let widen = |inner: &ValueType| widen_recursive(inner, (bounds, storage));
         match value_type {
             ValueType::Int(_) => ValueType::Integer,
-            ValueType::Option(payload) => ValueType::option(widen_recursive(payload)),
-            ValueType::Collection(collection) => {
-                ValueType::collection(filament_exact::CollectionType::new(
-                    collection.kind(),
-                    widen_recursive(collection.element()),
-                    collection.bound(),
-                ))
+            ValueType::Option(payload) => {
+                ValueType::option(widen(payload.payload()), bounds, storage).expect("admits")
             }
-            ValueType::Map(map) => ValueType::Map(std::sync::Arc::new(
+            ValueType::Collection(collection) => ValueType::collection(
+                filament_exact::CollectionType::new(
+                    collection.kind(),
+                    widen(collection.element()),
+                    collection.bound(),
+                ),
+                bounds,
+                storage,
+            )
+            .expect("admits"),
+            ValueType::Map(map) => ValueType::map(
                 filament_exact::MapType::new(
-                    map.key().clone(),
-                    widen_recursive(map.values()),
+                    map.key().checked_copy(bounds, storage).expect("copies"),
+                    widen(map.values()),
                     map.bound(),
                 )
                 .expect("a built map key is a leaf"),
-            )),
-            other => other.clone(),
+                bounds,
+                storage,
+            )
+            .expect("admits"),
+            other => other.checked_copy(bounds, storage).expect("copies"),
         }
     }
 
     /// Wrap `inner` in the layer `choice` names: an option, a sequence, a
     /// bounded set or a map from strings.
-    fn layer(choice: u64, inner: ValueType) -> ValueType {
+    fn layer(
+        choice: u64,
+        inner: ValueType,
+        (bounds, storage): (&Bounds, &StorageBudget),
+    ) -> ValueType {
+        let sequence = |kind, inner, bound| {
+            ValueType::collection(
+                filament_exact::CollectionType::new(kind, inner, bound),
+                bounds,
+                storage,
+            )
+        };
         match choice % 4 {
-            0 => ValueType::option(inner),
-            1 => ValueType::collection(filament_exact::CollectionType::new(
-                filament_exact::CollectionKind::Sequence,
-                inner,
-                None,
-            )),
-            2 => ValueType::collection(filament_exact::CollectionType::new(
+            0 => ValueType::option(inner, bounds, storage),
+            1 => sequence(filament_exact::CollectionKind::Sequence, inner, None),
+            2 => sequence(
                 filament_exact::CollectionKind::Set,
                 inner,
                 Some(filament_exact::CardinalityBound::new(0, 3).expect("a bound")),
-            )),
-            _ => ValueType::Map(std::sync::Arc::new(
+            ),
+            _ => ValueType::map(
                 filament_exact::MapType::new(ValueType::String, inner, None).expect("a leaf key"),
-            )),
+                bounds,
+                storage,
+            ),
         }
+        .expect("admits")
     }
 
     fn ranged() -> ValueType {
@@ -672,6 +708,8 @@ mod tests {
             state ^= state << 17;
             state
         };
+        let (bounds, storage) = crate::test_support::context();
+        let route = (&bounds, &storage);
         for _ in 0..2000 {
             let depth = next() % 41;
             let mut value_type = match next() % 3 {
@@ -680,11 +718,11 @@ mod tests {
                 _ => ValueType::Boolean,
             };
             for _ in 0..depth {
-                value_type = layer(next(), value_type);
+                value_type = layer(next(), value_type, route);
             }
             assert_eq!(
-                widen_integer_ranges(&value_type),
-                widen_recursive(&value_type)
+                widen_integer_ranges(&value_type, &bounds, &storage).expect("widens"),
+                widen_recursive(&value_type, route)
             );
         }
     }
@@ -697,13 +735,16 @@ mod tests {
         std::thread::Builder::new()
             .stack_size(512 * 1024)
             .spawn(|| {
+                let (bounds, storage) = crate::test_support::context();
+                let route = (&bounds, &storage);
                 let mut value_type = ranged();
                 let mut expected = ValueType::Integer;
                 for at in 0..100_000 {
-                    value_type = layer(at, value_type);
-                    expected = layer(at, expected);
+                    value_type = layer(at, value_type, route);
+                    expected = layer(at, expected, route);
                 }
-                assert!(widen_integer_ranges(&value_type) == expected);
+                let widened = widen_integer_ranges(&value_type, &bounds, &storage).expect("widens");
+                assert!(widened == expected);
             })
             .expect("spawns")
             .join()

@@ -159,7 +159,6 @@ mod tests {
         let (ordinary, ordinary_trail) = run(None);
         let (observed, observed_trail) = run(Some(ConsequentObservationLimits {
             retained_bytes: 10_000,
-            work_units: 10_000,
         }));
         for evaluation in [ordinary, observed] {
             assert!(matches!(

@@ -1096,5 +1096,6 @@ fn model_has_no_protocol_finding() -> ClosedStop {
             "established-invariant-broken",
         ),
         limit: None,
+        kernel: None,
     })
 }

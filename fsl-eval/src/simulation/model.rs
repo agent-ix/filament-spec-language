@@ -6120,19 +6120,22 @@ fn restore_stop(error: ModelRestoreError) -> ExpansionStop {
 }
 
 /// A model key or domain expansion failure met while admitting a system. A
-/// kernel stop stays the stop; a stopped expansion keeps its catalog cause
-/// and the limit it reached, as the explorer reports it; a broken invariant
-/// or a key refusal outside a stop is a fault of the admitted model.
+/// kernel stop stays the stop, whether the key or the expansion carries it; an
+/// expansion incomplete for another reason keeps its catalog cause and the
+/// limit it reached, as the explorer reports it; a broken invariant or a key
+/// refusal outside a stop is a fault of the admitted model.
 fn expansion_failure(error: ModelKeyExpansionError) -> AdmissionFailure {
-    match error {
+    let stop = match error {
         ModelKeyExpansionError::Key(ModelKeyError::Stopped(stop)) => {
-            AdmissionFailure::Stopped(stop)
+            return AdmissionFailure::Stopped(stop)
         }
-        ModelKeyExpansionError::Key(_) => fault("model-key-of-an-admitted-model"),
-        ModelKeyExpansionError::Expansion(stop) if stop.is_internal_failure() => {
-            fault("model-domain-expansion")
-        }
-        ModelKeyExpansionError::Expansion(stop) => {
+        ModelKeyExpansionError::Key(_) => return fault("model-key-of-an-admitted-model"),
+        ModelKeyExpansionError::Expansion(stop) => stop,
+    };
+    match stop.into_kernel_stop() {
+        Ok(kernel) => AdmissionFailure::Stopped(kernel),
+        Err(stop) if stop.is_internal_failure() => fault("model-domain-expansion"),
+        Err(stop) => {
             let limit = stop
                 .limit
                 .map(|limit| ("limit", limit.limit_name().to_owned()));
@@ -6442,6 +6445,7 @@ impl TransitionSystem for ModelSystem<'_> {
                 allocation_requested: None,
                 cause: BROKEN,
                 limit: None,
+                kernel: None,
             }),
         )
     }

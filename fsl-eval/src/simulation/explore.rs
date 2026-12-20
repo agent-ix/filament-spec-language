@@ -374,6 +374,7 @@ pub const CANCELLED_STOP: ExpansionStop = ExpansionStop {
     allocation_requested: None,
     cause: CANCELLED_CAUSE,
     limit: None,
+    kernel: None,
 };
 
 /// What [`TransitionSystem::successors`] returns: an [`Expansion`] or an
@@ -583,6 +584,7 @@ impl<S> QueuedState<S> {
                     allocation_requested: None,
                     cause: CatalogCode::new("runtime_invariant", "established-invariant-broken"),
                     limit: None,
+                    kernel: None,
                 })
             }),
             Self::Original(state) => Ok(state),

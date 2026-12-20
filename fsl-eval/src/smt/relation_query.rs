@@ -10,7 +10,7 @@ use crate::context::EvalContext;
 use crate::model_subject::ModelSubject;
 use crate::simulation::model::ModelSystem;
 use crate::smt::expression::{Reader, Sym, Views};
-use crate::smt::layout::{StateCopy, StateLayout, StateRef};
+use crate::smt::layout::{value_term, StateCopy, StateLayout, StateRef};
 use crate::smt::refusal::ExpressionLocus;
 use crate::smt::script::{Script, Term};
 use crate::smt::{Refusal, SmtEncodingRefusal};
@@ -69,22 +69,25 @@ pub fn encode_relation_tuple(
             ));
         }
     }
-    let system = ModelSystem::new(subject.simulation.clone(), ctx)
-        .map_err(|_| SmtEncodingRefusal::fault("the relation tuple subject is admitted"))?;
-    let symbolic = system.symbolic()?;
-    let layout = StateLayout::of(&symbolic)?;
-    let slots = arguments
-        .iter()
-        .map(|value| match value {
-            Value::Reference(_) => Some(Sym::Object(0)),
-            Value::Boolean(_) | Value::Integer(_) | Value::Enum(_) => {
-                crate::smt::layout::value_term(value).map(|term| match value {
-                    Value::Boolean(_) => Sym::Bool(term),
-                    _ => Sym::Int(term),
-                })
-            }
-            _ => None,
+    let system = ModelSystem::new(subject.simulation.clone(), ctx).map_err(|failure| {
+        SmtEncodingRefusal::admission(failure, |_| {
+            SmtEncodingRefusal::fault("the relation tuple subject is admitted")
         })
+    })?;
+    let symbolic = system.symbolic()?;
+    let (bounds, storage) = (ctx.bounds(), ctx.builder());
+    let layout = StateLayout::of(&symbolic, bounds, storage)?;
+    let mut slots = Vec::new();
+    for value in arguments {
+        slots.push(match value {
+            Value::Reference(_) => Some(Sym::Object(0)),
+            Value::Boolean(_) => value_term(value, bounds, storage)?.map(Sym::Bool),
+            Value::Integer(_) | Value::Enum(_) => value_term(value, bounds, storage)?.map(Sym::Int),
+            _ => None,
+        });
+    }
+    let slots = slots
+        .into_iter()
         .collect::<Option<Vec<_>>>()
         .ok_or_else(|| SmtEncodingRefusal::fault("relation tuple values have QF_LIA terms"))?;
     let state = StateRef::Copy(StateCopy::at(0));
@@ -97,10 +100,14 @@ pub fn encode_relation_tuple(
         Vec::new(),
         &views,
         slots.into_iter().map(Some).collect(),
+        (bounds, storage),
     );
     let (body, defined) = reader.boolean(relation.body().root())?;
-    let refuted = Term::any([!defined.clone(), Term::all([defined, !body])]);
-    let mut script = Script::new();
-    script.assert(&refuted);
-    Ok(script.render())
+    let refuted = Term::any([
+        !defined.checked_copy(bounds, storage)?,
+        Term::all([defined, !body]),
+    ]);
+    let mut script = Script::new(storage)?;
+    script.assert(&refuted, bounds, storage)?;
+    Ok(script.render()?)
 }

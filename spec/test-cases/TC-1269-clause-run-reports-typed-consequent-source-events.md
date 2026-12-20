@@ -26,17 +26,17 @@ native recording is additionally checked against FR-107-AC-21 to AC-23.
 2. Run a `forall`, an `exists` and a function-calling body.
 3. Run with a zero work budget; a `Function` selection; a temporal clause
    over a lasso that holds, one that is violated and a finite pending prefix.
-4. Use `run_clause` with explicit observation byte/work limits for
+4. Use `run_clause` with an explicit observation byte limit for
    forall/exists, map/filter comprehension, fold and seq; include duplicate
    elements, nested contexts, empty domains and quantifier early exits.
 5. Observe repeated/nested local calls, calls inside binders, imported calls
    and selected dispatch precondition/body entries. Compare true owning
    occurrences and independently compiled source-map regions, and compare
    checked-source/admitted-package native recordings on supported routes.
-6. Exhaust each observation allowance independently, test exact/one-short
+6. Exhaust the observation byte allowance, test exact/one-short
    boundaries, missing attribution, and native early stops. At the minimal
    successful native budget run a large statically skipped implication tree
-   and skipped binder/call trees with zero observation limits.
+   and skipped binder/call trees with a zero observation limit.
 
 Tag the tests `#[trace("TC-1269", "FR-109-AC-n")]`.
 
