@@ -418,9 +418,12 @@ fn an_absent_optional_integer_reserves_no_builder_storage() {
         &snapshots,
     );
     let bounds = test_bounds();
+    let name = {
+        let (name_bounds, name_storage) = crate::test_support::context();
+        QualifiedName::unqualified("OptionalAbsent", &name_bounds, &name_storage)
+            .expect("declared clause name")
+    };
     let mut starved = context_with_builder(&bounds, 0);
-    let name = QualifiedName::unqualified("OptionalAbsent", starved.bounds(), starved.builder())
-        .expect("declared clause name");
     let result = package
         .evaluate_clause(&name, &observations, &mut starved)
         .expect("the optional None projection evaluates");
@@ -443,9 +446,12 @@ fn an_inline_integer_literal_reserves_no_builder_storage() {
         &snapshots,
     );
     let bounds = test_bounds();
+    let name = {
+        let (name_bounds, name_storage) = crate::test_support::context();
+        QualifiedName::unqualified("Literal", &name_bounds, &name_storage)
+            .expect("declared clause name")
+    };
     let mut starved = context_with_builder(&bounds, 0);
-    let name = QualifiedName::unqualified("Literal", starved.bounds(), starved.builder())
-        .expect("declared clause name");
     let result = package
         .evaluate_clause(&name, &observations, &mut starved)
         .expect("the inline literal evaluates");

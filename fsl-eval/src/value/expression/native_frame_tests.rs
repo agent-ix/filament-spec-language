@@ -502,7 +502,9 @@ fn native_frame_raw_stops_retain_actual_cause_point_and_session() {
         assert_eq!(stop_of(&source_raw), package_stop);
 
         let cancel = Cancel::new();
-        let package_owner = fsl_foundation::budget::DiagnosticBudget::new(0, LIMITS, &cancel);
+        // The owner's grant also holds the admitted arguments, so it is roomy:
+        // the session's live-occurrence limit is what stops this frame.
+        let package_owner = fsl_foundation::budget::DiagnosticBudget::new(100_000, LIMITS, &cancel);
         let adapted = super::bare::evaluate_generated_package_protocol_slot_diagnostic(
             bare,
             slot,

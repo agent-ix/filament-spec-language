@@ -1664,7 +1664,9 @@ mod tests {
             .stop
             .as_deref()
             .expect("a stopped evaluation carries its stop record");
-        assert!(recorded.location.is_some(), "the stop is located");
+        // The evaluation carries the expression location; its stop record names
+        // the call stack and step (FR-286-AC-5), not a checked occurrence.
+        assert!(stopped.location.is_some(), "the stop is located");
         assert!(!recorded.frames.is_empty(), "the stop has a call stack");
         assert!(recorded.steps >= 1, "the stop is numbered");
 
@@ -1685,7 +1687,7 @@ mod tests {
             .stop
             .as_deref()
             .expect("the replayed evaluation carries its stop record");
-        assert_eq!(reproduced.location, recorded.location);
+        assert_eq!(replayed.location, stopped.location);
         assert_eq!(reproduced.frames, recorded.frames);
         assert_eq!(reproduced.steps, recorded.steps);
         assert_eq!(reproduced, recorded);

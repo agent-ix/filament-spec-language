@@ -3888,7 +3888,7 @@ mod tests {
                         &supplied,
                         SessionLimits::default(),
                         &fsl_foundation::budget::DiagnosticBudget::new(
-                            0,
+                            RETAINED,
                             unlimited(),
                             &filament_exact::Cancel::new(),
                         ),

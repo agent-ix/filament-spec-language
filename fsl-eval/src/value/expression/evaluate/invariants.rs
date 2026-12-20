@@ -2568,7 +2568,9 @@ fn record_present_value_branch_has_a_local_count_and_zip_proof() {
     // The evaluator pops exactly the present slots' values and hands them to
     // the shared construction, whose count and zip carry the proof.
     assert!(record.contains("self.pop_many(present_slots(slots))?"));
-    assert!(record.contains("construct_record(self.world.types(),declaration,slots,values)"));
+    assert!(
+        record.contains("construct_record(self.world.types(),declaration,slots,values,self.ctx)")
+    );
     let shared: String = include_str!("../../composite.rs")
         .chars()
         .filter(|c| !c.is_whitespace())

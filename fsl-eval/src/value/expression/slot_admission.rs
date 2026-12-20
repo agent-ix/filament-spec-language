@@ -743,7 +743,10 @@ mod tests {
         std::thread::Builder::new()
             .stack_size(512 * 1024)
             .spawn(|| {
-                let (bounds, storage) = crate::test_support::context();
+                // Two 100,000-layer stacks and the widened copy are held at once,
+                // well past the shared one-mebibyte fixture owner.
+                let (bounds, _) = crate::test_support::context();
+                let storage = StorageBudget::new(filament_exact::StorageClass::Builder, 1 << 26);
                 let route = (&bounds, &storage);
                 let mut value_type = ranged();
                 let mut expected = ValueType::Integer;
