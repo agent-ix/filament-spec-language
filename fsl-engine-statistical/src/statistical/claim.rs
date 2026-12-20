@@ -5,13 +5,13 @@
 //! over an event (ADR-024 PF-4).
 
 use filament_checked::model::probabilistic::ProbScheduler;
-use filament_exact::Rational;
+use filament_exact::{Rational, Stop, StorageBox};
 use fsl_replay_base::model_check::bound::verdict::BoundComparison;
 use fsl_replay_base::statistical::claim::{ClaimForm, MeasureValue, VerdictBound};
 use fsl_replay_base::statistical::verdict::StatisticalConfidence;
 use fsl_replay_base::statistical::vocabulary::StatisticalRefusal;
 
-use super::bounds::int;
+use super::numbers::Numbers;
 
 /// How a bound compares the true value with its threshold.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -33,23 +33,27 @@ pub struct ClaimBound {
     /// The comparison.
     pub comparison: Comparison,
     /// The threshold `θ`.
-    pub threshold: Rational,
+    pub threshold: StorageBox<Rational>,
 }
 
 impl ClaimBound {
     /// Whether the true value `value` meets the bound.
-    pub fn holds(&self, value: &Rational) -> bool {
-        match self.comparison {
-            Comparison::AtLeast => *value >= self.threshold,
-            Comparison::AtMost => *value <= self.threshold,
-            Comparison::Below => *value < self.threshold,
-        }
+    ///
+    /// # Errors
+    ///
+    /// The kernel stop of the ordering; no verdict is read then.
+    pub fn holds(&self, value: &Rational, n: &Numbers<'_>) -> Result<bool, Stop> {
+        Ok(match self.comparison {
+            Comparison::AtLeast => n.ge(value, &self.threshold)?,
+            Comparison::AtMost => n.le(value, &self.threshold)?,
+            Comparison::Below => n.lt(value, &self.threshold)?,
+        })
     }
 }
 
 /// What EN-4 needs of a checked probabilistic claim (FR-186's
 /// `CheckedProbabilisticClaim`): its form, its bound and its confidence.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct StatisticalClaim {
     form: ClaimForm,
     bound: ClaimBound,
@@ -66,7 +70,7 @@ pub struct StatisticalClaim {
 
 /// Why a form, a bound and confidence parameters are not a claim EN-4
 /// decides.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum ClaimRefusal {
     /// `θ − ι <= 0` or `θ + ι >= 1`: the indifference region leaves `(0, 1)`
     /// (FR-186 `invalid-confidence`), so SPRT's hypotheses are not
@@ -79,6 +83,16 @@ pub enum ClaimRefusal {
     /// A quantile claim built without its written level.
     #[error("a quantile claim states its level and threshold: use `StatisticalClaim::quantile`")]
     QuantileWithoutLevel,
+    /// The kernel stopped the exact arithmetic that checks the claim: no
+    /// claim is read, and the stop is never a verdict.
+    #[error("the claim's exact arithmetic stopped: {0:?}")]
+    Stopped(Stop),
+}
+
+impl From<Stop> for ClaimRefusal {
+    fn from(stop: Stop) -> Self {
+        Self::Stopped(stop)
+    }
 }
 
 impl StatisticalClaim {
@@ -91,11 +105,12 @@ impl StatisticalClaim {
     /// inside `(0, 1)`; [`ClaimRefusal::StrictBound`] for a
     /// [`Comparison::Below`] bound; [`ClaimRefusal::QuantileWithoutLevel`]
     /// for [`ClaimForm::Quantile`], which [`StatisticalClaim::quantile`]
-    /// builds.
+    /// builds; [`ClaimRefusal::Stopped`] for a kernel stop.
     pub fn new(
         form: ClaimForm,
         bound: ClaimBound,
         confidence: StatisticalConfidence,
+        n: &Numbers<'_>,
     ) -> Result<Self, ClaimRefusal> {
         if form == ClaimForm::Quantile {
             return Err(ClaimRefusal::QuantileWithoutLevel);
@@ -108,10 +123,10 @@ impl StatisticalClaim {
         let verdict_bound = VerdictBound {
             form,
             comparison,
-            threshold: bound.threshold.clone(),
+            threshold: n.copy(&bound.threshold)?,
             level: None,
         };
-        Self::checked(form, bound, confidence, verdict_bound)
+        Self::checked(form, bound, confidence, verdict_bound, n)
     }
 
     /// The claim `quantile level of M comparison threshold`, which the counts
@@ -123,10 +138,11 @@ impl StatisticalClaim {
     /// [`ClaimRefusal::NoIndifferenceRegion`] when `[level − ι, level + ι]` is
     /// not inside `(0, 1)`.
     pub fn quantile(
-        level: Rational,
+        level: StorageBox<Rational>,
         comparison: QuantileComparison,
-        threshold: Rational,
+        threshold: StorageBox<Rational>,
         confidence: StatisticalConfidence,
+        n: &Numbers<'_>,
     ) -> Result<Self, ClaimRefusal> {
         let verdict_bound = VerdictBound {
             form: ClaimForm::Quantile,
@@ -134,11 +150,11 @@ impl StatisticalClaim {
                 QuantileComparison::AtLeast => BoundComparison::GreaterOrEqual,
                 QuantileComparison::AtMost => BoundComparison::LessOrEqual,
             },
-            threshold: threshold.clone(),
-            level: Some(level.clone()),
+            threshold: n.copy(&threshold)?,
+            level: Some(n.copy(&level)?),
         };
         let (_, bound) = reduce_quantile(level, comparison, threshold);
-        Self::checked(ClaimForm::Quantile, bound, confidence, verdict_bound)
+        Self::checked(ClaimForm::Quantile, bound, confidence, verdict_bound, n)
     }
 
     fn checked(
@@ -146,9 +162,12 @@ impl StatisticalClaim {
         bound: ClaimBound,
         confidence: StatisticalConfidence,
         verdict_bound: VerdictBound,
+        n: &Numbers<'_>,
     ) -> Result<Self, ClaimRefusal> {
         let iota = confidence.indifference();
-        if bound.threshold.sub(iota) <= int(0) || bound.threshold.add(iota) >= int(1) {
+        if n.le(&n.sub(&bound.threshold, iota)?, &n.int(0)?)?
+            || n.ge(&n.add(&bound.threshold, iota)?, &n.int(1)?)?
+        {
             return Err(ClaimRefusal::NoIndifferenceRegion);
         }
         Ok(Self {
@@ -208,17 +227,21 @@ pub struct MeasureEvent {
     /// Whether the event is `M < c` rather than `M <= c`.
     pub strict: bool,
     /// The threshold `c`.
-    pub threshold: Rational,
+    pub threshold: StorageBox<Rational>,
 }
 
 impl MeasureEvent {
     /// Whether the event holds on a sample with measure `value`; a
     /// censored sample exceeds every finite threshold, so it never holds.
-    pub fn holds(&self, value: &MeasureValue) -> bool {
+    ///
+    /// # Errors
+    ///
+    /// The kernel stop of the ordering; no verdict is read then.
+    pub fn holds(&self, value: &MeasureValue, n: &Numbers<'_>) -> Result<bool, Stop> {
         match value {
-            MeasureValue::Value(value) if self.strict => *value < self.threshold,
-            MeasureValue::Value(value) => *value <= self.threshold,
-            MeasureValue::Censored { .. } => false,
+            MeasureValue::Value(value) if self.strict => n.lt(value, &self.threshold),
+            MeasureValue::Value(value) => n.le(value, &self.threshold),
+            MeasureValue::Censored { .. } => Ok(false),
         }
     }
 }
@@ -227,9 +250,9 @@ impl MeasureEvent {
 /// `quantile q of M >= c` to the strict `Pr(M < c | activated) < q`
 /// (FR-189 "Per sample"; ADR-024 PF-4).
 pub fn reduce_quantile(
-    level: Rational,
+    level: StorageBox<Rational>,
     comparison: QuantileComparison,
-    threshold: Rational,
+    threshold: StorageBox<Rational>,
 ) -> (MeasureEvent, ClaimBound) {
     match comparison {
         QuantileComparison::AtMost => (

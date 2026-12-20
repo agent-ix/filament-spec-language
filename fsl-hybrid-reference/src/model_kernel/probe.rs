@@ -8,8 +8,7 @@ use filament_checked::model::function::CheckedFunctions;
 use filament_exact::{Integer, Rational};
 use fsl_replay::{
     BoundDimension, HybridBox, HybridCertificate, HybridCertificateBody, HybridCertificateBox,
-    HybridCertificateStep, HybridInterval, HybridProbeOutcome, HybridProofCoverage, HybridReadStop,
-    HybridTri,
+    HybridCertificateStep, HybridInterval, HybridProbeOutcome, HybridProofCoverage, HybridTri,
 };
 use fsl_semantics::check::CheckedHybridModel;
 use fsl_semantics::check::{
@@ -681,35 +680,28 @@ pub(super) fn flowpipe<'g>(
     coverage: &HybridProofCoverage,
     resources: &mut super::resources::Resources<'_>,
 ) -> Result<HybridProbeOutcome, Stop> {
-    let mut run = || -> Result<HybridProbeOutcome, Stop> {
-        let mut reader = Reader::with_functions(
-            functions,
-            model,
-            resources.meter,
-            resources.cancel,
-            resources.deadline,
-        )?;
-        let HybridCertificateBody::Flowpipe(steps) = certificate.body() else {
-            return Ok(HybridProbeOutcome::NotRejected);
-        };
-        let Some(layout) = Layout::derive(steps, &reader)? else {
-            return Ok(HybridProbeOutcome::NotRejected);
-        };
-        let Some(endings) = prefix(&mut reader, steps, coverage, &layout)? else {
-            return Ok(HybridProbeOutcome::NotRejected);
-        };
-        Ok(
-            if claim_rule(&mut reader, claim, steps, &layout, &endings)? {
-                HybridProbeOutcome::NotRejected
-            } else {
-                HybridProbeOutcome::ClaimRejected
-            },
-        )
+    let mut reader = Reader::with_functions(
+        functions,
+        model,
+        resources.cancel,
+        resources.deadline,
+    )?;
+    let HybridCertificateBody::Flowpipe(steps) = certificate.body() else {
+        return Ok(HybridProbeOutcome::NotRejected);
     };
-    match run() {
-        Err(Stop::Native(HybridReadStop::WorkLimit)) => Ok(HybridProbeOutcome::NotRejected),
-        result => result,
-    }
+    let Some(layout) = Layout::derive(steps, &reader)? else {
+        return Ok(HybridProbeOutcome::NotRejected);
+    };
+    let Some(endings) = prefix(&mut reader, steps, coverage, &layout)? else {
+        return Ok(HybridProbeOutcome::NotRejected);
+    };
+    Ok(
+        if claim_rule(&mut reader, claim, steps, &layout, &endings)? {
+            HybridProbeOutcome::NotRejected
+        } else {
+            HybridProbeOutcome::ClaimRejected
+        },
+    )
 }
 
 #[cfg(test)]
@@ -718,7 +710,6 @@ mod tests {
     use filament_checked::model::temporal::TemporalProfile;
     use filament_exact::Cancel;
     use filament_exact::Identifier;
-    use fsl_replay::HybridReplayMeter;
     use fsl_semantics::check::{
         CheckedHybridModel, CheckedMode, CompareOp, ContinuousVariable, HybridModelIndex,
         HybridTerm, InitialEntry, ModeIndex, VariableClass, VariableIndex,
@@ -819,9 +810,7 @@ mod tests {
         )));
         for (claim, expected) in [(&positive, true), (&negative, false), (&implication, false)] {
             let cancel = Cancel::new();
-            let mut meter = HybridReplayMeter::new(100);
-            meter.consumed = 7;
-            let mut reader = Reader::new(&graph, &model, &mut meter, &cancel, None).unwrap();
+            let mut reader = Reader::new(&graph, &model, &cancel, None).unwrap();
             let layout = Layout::derive(steps, &reader).unwrap().unwrap();
             let endings = prefix(&mut reader, steps, &coverage, &layout)
                 .unwrap()
@@ -830,16 +819,13 @@ mod tests {
                 claim_rule(&mut reader, claim, steps, &layout, &endings).unwrap(),
                 expected
             );
-            assert!(reader.resources.meter.consumed > 7);
         }
         let invalid = certificate(&model, 44);
         let HybridCertificateBody::Flowpipe(steps) = invalid.body() else {
             panic!("flowpipe");
         };
         let cancel = Cancel::new();
-        let mut meter = HybridReplayMeter::new(100);
-        meter.consumed = 7;
-        let mut reader = Reader::new(&graph, &model, &mut meter, &cancel, None).unwrap();
+        let mut reader = Reader::new(&graph, &model, &cancel, None).unwrap();
         let layout = Layout::derive(steps, &reader).unwrap().unwrap();
         assert!(prefix(&mut reader, steps, &coverage, &layout)
             .unwrap()

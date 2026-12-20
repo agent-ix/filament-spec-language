@@ -4,11 +4,13 @@
 //! quantile EN-4 uses, computed in integer arithmetic by the method FSpec
 //! states, so every rounded quantity can be rounded outward.
 
-use filament_exact::{Integer, Rational};
+use filament_exact::{Rational, Stop};
 use filament_semantic_value::catalog::InternalFault;
-pub(crate) use fsl_eval::simulation::bounds::{ln, Bounds};
+pub(crate) use fsl_eval::simulation::bounds::{ln, Bounds as StoredBounds, BoundsFailure};
 use num_bigint::BigInt;
 use num_integer::Integer as _;
+
+use super::numbers::Numbers;
 
 /// The bit precision of every series tail bound: a series stops once its
 /// tail is below `2^-70` (FSpec FR-408).
@@ -35,6 +37,8 @@ pub(crate) enum QuantileFailure {
     BeyondPrecision,
     /// An arithmetic invariant broke.
     Fault(InternalFault),
+    /// The kernel stopped the exact arithmetic: no bound is decided.
+    Stopped(Stop),
 }
 
 impl From<InternalFault> for QuantileFailure {
@@ -43,95 +47,106 @@ impl From<InternalFault> for QuantileFailure {
     }
 }
 
-pub(crate) fn int(value: i64) -> Rational {
-    Rational::from_integer(Integer::from(value))
+impl From<Stop> for QuantileFailure {
+    fn from(stop: Stop) -> Self {
+        Self::Stopped(stop)
+    }
 }
 
-fn big(value: BigInt) -> Rational {
-    Rational::from_integer(Integer::from_big(value))
+impl From<BoundsFailure> for QuantileFailure {
+    fn from(failure: BoundsFailure) -> Self {
+        match failure {
+            BoundsFailure::Fault(fault) => Self::Fault(fault),
+            BoundsFailure::Stopped(stop) => Self::Stopped(stop),
+        }
+    }
+}
+
+/// A lower and an upper bound on one real number.
+pub(crate) struct Interval {
+    /// At most the true value.
+    pub(crate) lower: Rational,
+    /// At least the true value.
+    pub(crate) upper: Rational,
 }
 
 /// `numerator / denominator`.
 pub(crate) fn quotient(
     numerator: &Rational,
     denominator: &Rational,
-) -> Result<Rational, InternalFault> {
-    numerator.div(denominator).ok_or(DIVISOR)
+    n: &Numbers<'_>,
+) -> Result<Rational, BoundsFailure> {
+    Ok(n.div(numerator, denominator)?.ok_or(DIVISOR)?)
 }
 
 /// `2^-bits`.
-fn epsilon(bits: u64) -> Rational {
-    int(1).divided_by_power_of_two(bits)
-}
-
-/// The least integer at or above `value`.
-pub(crate) fn ceil(value: &Rational) -> Integer {
-    Integer::from_big(
-        value
-            .numerator()
-            .as_big()
-            .div_ceil(value.denominator().as_big()),
-    )
+fn epsilon(bits: u64, n: &Numbers<'_>) -> Result<Rational, Stop> {
+    n.over_power_of_two(&n.int(1)?, bits)
 }
 
 /// Bounds on `√x` for a rational `x >= 0`: the integer square root of
 /// `⌊x · 2^140⌋` and its successor, each scaled by `2^-70`.
-pub(crate) fn sqrt(x: &Rational) -> Result<Bounds, InternalFault> {
-    sqrt_at(x, SQRT_BITS)
+pub(crate) fn sqrt(x: &Rational, n: &Numbers<'_>) -> Result<Interval, BoundsFailure> {
+    sqrt_at(x, SQRT_BITS, n)
 }
 
 /// `√x` bounded as [`sqrt`] at the fixed-point scale `2^-bits`.
-fn sqrt_at(x: &Rational, bits: u64) -> Result<Bounds, InternalFault> {
-    if *x < int(0) {
-        return Err(ROOT_ARGUMENT);
+fn sqrt_at(x: &Rational, bits: u64, n: &Numbers<'_>) -> Result<Interval, BoundsFailure> {
+    if n.lt(x, &n.int(0)?)? {
+        return Err(ROOT_ARGUMENT.into());
     }
-    let scaled = x.numerator().as_big() << (2 * bits);
-    let floor = scaled.div_floor(x.denominator().as_big());
+    let scaled = n.big(x.numerator())? << (2 * bits);
+    let floor = scaled.div_floor(&n.big(x.denominator())?);
     let root = floor.sqrt();
-    Ok(Bounds {
-        lower: big(root.clone()).divided_by_power_of_two(bits),
-        upper: big(root + 1).divided_by_power_of_two(bits),
+    Ok(Interval {
+        lower: n.over_power_of_two(&n.rational_of(&root)?, bits)?,
+        upper: n.over_power_of_two(&n.rational_of(&(root + 1))?, bits)?,
     })
 }
 
 /// Bounds on an alternating series whose terms decrease in magnitude past
 /// `partial`: the partial sum and the partial sum plus the next, signed,
 /// term.
-fn alternating(partial: Rational, next_term: &Rational) -> Bounds {
-    let other = partial.add(next_term);
-    if other < partial {
-        Bounds {
+fn alternating(
+    partial: Rational,
+    next_term: &Rational,
+    n: &Numbers<'_>,
+) -> Result<Interval, Stop> {
+    let other = n.add(&partial, next_term)?;
+    Ok(if n.lt(&other, &partial)? {
+        Interval {
             lower: other,
             upper: partial,
         }
     } else {
-        Bounds {
+        Interval {
             lower: partial,
             upper: other,
         }
-    }
+    })
 }
 
 /// `atan(x) = Σ (−1)^n x^(2n+1) / (2n + 1)` for `0 < x < 1`, summed until
 /// the next term is below `2^-bits`.
-fn atan(x: &Rational, bits: u64) -> Result<Bounds, InternalFault> {
-    let square = x.mul(x);
-    let limit = epsilon(bits);
-    let mut power = x.clone();
-    let mut sum = int(0);
+fn atan(x: &Rational, bits: u64, n: &Numbers<'_>) -> Result<Interval, BoundsFailure> {
+    let square = n.mul(x, x)?;
+    let limit = epsilon(bits, n)?;
+    let mut power = n.copy(x)?;
+    let mut sum = n.int(0)?;
     let mut index: i64 = 0;
     loop {
-        let term = quotient(&power, &int(2 * index + 1))?;
+        n.poll()?;
+        let term = quotient(&power, &n.int(2 * index + 1)?, n)?;
         sum = if index % 2 == 0 {
-            sum.add(&term)
+            n.add(&sum, &term)?
         } else {
-            sum.sub(&term)
+            n.sub(&sum, &term)?
         };
-        power = power.mul(&square);
-        let next = quotient(&power, &int(2 * index + 3))?;
-        if next < limit {
-            let signed = if index % 2 == 0 { next.neg() } else { next };
-            return Ok(alternating(sum, &signed));
+        power = n.mul(&power, &square)?;
+        let next = quotient(&power, &n.int(2 * index + 3)?, n)?;
+        if n.lt(&next, &limit)? {
+            let signed = if index % 2 == 0 { n.neg(&next)? } else { next };
+            return Ok(alternating(sum, &signed, n)?);
         }
         index += 1;
     }
@@ -139,23 +154,26 @@ fn atan(x: &Rational, bits: u64) -> Result<Bounds, InternalFault> {
 
 /// `π = 16 · atan(1/5) − 4 · atan(1/239)` (Machin), each tail below
 /// `2^-bits`.
-fn pi(bits: u64) -> Result<Bounds, InternalFault> {
-    let fifth = atan(&quotient(&int(1), &int(5))?, bits)?;
-    let small = atan(&quotient(&int(1), &int(239))?, bits)?;
-    Ok(Bounds {
-        lower: fifth.lower.mul(&int(16)).sub(&small.upper.mul(&int(4))),
-        upper: fifth.upper.mul(&int(16)).sub(&small.lower.mul(&int(4))),
+fn pi(bits: u64, n: &Numbers<'_>) -> Result<Interval, BoundsFailure> {
+    let fifth = atan(&quotient(&n.int(1)?, &n.int(5)?, n)?, bits, n)?;
+    let small = atan(&quotient(&n.int(1)?, &n.int(239)?, n)?, bits, n)?;
+    let (sixteen, four) = (n.int(16)?, n.int(4)?);
+    Ok(Interval {
+        lower: n.sub(&n.mul(&fifth.lower, &sixteen)?, &n.mul(&small.upper, &four)?)?,
+        upper: n.sub(&n.mul(&fifth.upper, &sixteen)?, &n.mul(&small.lower, &four)?)?,
     })
 }
 
 /// Bounds on `1/√(2π)` at precision `2^-bits`.
-fn inverse_root_two_pi(bits: u64) -> Result<Bounds, InternalFault> {
-    let pi = pi(bits)?;
-    let lower_root = sqrt_at(&pi.lower.mul(&int(2)), bits)?.lower;
-    let upper_root = sqrt_at(&pi.upper.mul(&int(2)), bits)?.upper;
-    Ok(Bounds {
-        lower: quotient(&int(1), &upper_root)?,
-        upper: quotient(&int(1), &lower_root)?,
+fn inverse_root_two_pi(bits: u64, n: &Numbers<'_>) -> Result<Interval, BoundsFailure> {
+    let pi = pi(bits, n)?;
+    let two = n.int(2)?;
+    let lower_root = sqrt_at(&n.mul(&pi.lower, &two)?, bits, n)?.lower;
+    let upper_root = sqrt_at(&n.mul(&pi.upper, &two)?, bits, n)?.upper;
+    let one = n.int(1)?;
+    Ok(Interval {
+        lower: quotient(&one, &upper_root, n)?,
+        upper: quotient(&one, &lower_root, n)?,
     })
 }
 
@@ -164,22 +182,28 @@ fn inverse_root_two_pi(bits: u64) -> Result<Bounds, InternalFault> {
 /// first term past `z²` whose successor is below `2^-bits`; from there its
 /// terms decrease in magnitude, so the partial sum and the next term bound
 /// it.
-fn phi(z: &Rational, c: &Bounds, bits: u64) -> Result<Bounds, InternalFault> {
-    let series = phi_series(z, bits)?;
-    let product_lower = if series.lower >= int(0) {
-        c.lower.mul(&series.lower)
+fn phi(
+    z: &Rational,
+    c: &Interval,
+    bits: u64,
+    n: &Numbers<'_>,
+) -> Result<Interval, BoundsFailure> {
+    let series = phi_series(z, bits, n)?;
+    let zero = n.int(0)?;
+    let product_lower = if n.ge(&series.lower, &zero)? {
+        n.mul(&c.lower, &series.lower)?
     } else {
-        c.upper.mul(&series.lower)
+        n.mul(&c.upper, &series.lower)?
     };
-    let product_upper = if series.upper >= int(0) {
-        c.upper.mul(&series.upper)
+    let product_upper = if n.ge(&series.upper, &zero)? {
+        n.mul(&c.upper, &series.upper)?
     } else {
-        c.lower.mul(&series.upper)
+        n.mul(&c.lower, &series.upper)?
     };
-    let half = quotient(&int(1), &int(2))?;
-    Ok(Bounds {
-        lower: half.add(&product_lower),
-        upper: half.add(&product_upper),
+    let half = quotient(&n.int(1)?, &n.int(2)?, n)?;
+    Ok(Interval {
+        lower: n.add(&half, &product_lower)?,
+        upper: n.add(&half, &product_upper)?,
     })
 }
 
@@ -188,10 +212,10 @@ fn phi(z: &Rational, c: &Bounds, bits: u64) -> Result<Bounds, InternalFault> {
 /// reduced: with `z = p/q`, term `n` is `p^(2n+1) / (q^(2n+1) 2^n n! (2n+1))`,
 /// and the denominator `q^(2n+1) 2^n n! · lcm(1, 3, …, 2n + 1)` grows by an
 /// integer factor at each step.
-fn phi_series(z: &Rational, bits: u64) -> Result<Bounds, InternalFault> {
+fn phi_series(z: &Rational, bits: u64, n: &Numbers<'_>) -> Result<Interval, BoundsFailure> {
     use num_traits::One;
-    let p = z.numerator().as_big().clone();
-    let q = z.denominator().as_big().clone();
+    let p = n.big(z.numerator())?;
+    let q = n.big(z.denominator())?;
     let (p_square, q_square) = (&p * &p, &q * &q);
     // `z²` rounded up, for the monotone-tail condition `n + 1 >= z²`.
     let square_ceiling = p_square.div_ceil(&q_square);
@@ -203,6 +227,7 @@ fn phi_series(z: &Rational, bits: u64) -> Result<Bounds, InternalFault> {
     let mut sum = power.clone();
     let mut index: u64 = 0;
     loop {
+        n.poll()?;
         let step = BigInt::from(2 * (index + 1));
         let next_odd = BigInt::from(2 * index + 3);
         let next_base = &base * &q_square * &step;
@@ -211,19 +236,14 @@ fn phi_series(z: &Rational, bits: u64) -> Result<Bounds, InternalFault> {
         let small = (&next_power << bits) < &next_base * &next_odd;
         if small && BigInt::from(index + 1) >= square_ceiling {
             let denominator = &base * &odd;
-            let partial = Rational::new(Integer::from_big(sum), Integer::from_big(denominator))
-                .map_err(|_| DIVISOR)?;
-            let next = Rational::new(
-                Integer::from_big(next_power),
-                Integer::from_big(next_base * next_odd),
-            )
-            .map_err(|_| DIVISOR)?;
+            let partial = n.ratio_of(&sum, &denominator)?;
+            let next = n.ratio_of(&next_power, &(next_base * next_odd))?;
             let signed = if index.is_multiple_of(2) {
-                next.neg()
+                n.neg(&next)?
             } else {
                 next
             };
-            return Ok(alternating(partial, &signed));
+            return Ok(alternating(partial, &signed, n)?);
         }
         let gcd = odd.gcd(&next_odd);
         let widened = &next_odd / &gcd;
@@ -253,9 +273,10 @@ fn phi_series(z: &Rational, bits: u64) -> Result<Bounds, InternalFault> {
 /// at `δ = 10^-10` it misses by a factor of about `4·10^6`. So the tails
 /// deepen by `3·upper²/4` bits, plus 2 for the factor `W` carries from `c`
 /// and the series, making `W / φ(z) <= 2^-65`.
-fn quantile_bits(upper: &Rational) -> u64 {
-    let ceiling = ceil(&upper.mul(upper).mul(&int(3)).divided_by_power_of_two(2));
-    TAIL_BITS + ceiling.to_u64().map_or(256, |extra| extra.min(256)) + 2
+fn quantile_bits(upper: &Rational, n: &Numbers<'_>) -> Result<u64, Stop> {
+    let scaled = n.mul(&n.mul(upper, upper)?, &n.int(3)?)?;
+    let ceiling = n.ceiling(&n.over_power_of_two(&scaled, 2)?)?;
+    Ok(TAIL_BITS + ceiling.to_u64().map_or(256, |extra| extra.min(256)) + 2)
 }
 
 /// An upper bound on the standard normal quantile `z_{1−δ}` for
@@ -264,30 +285,37 @@ fn quantile_bits(upper: &Rational) -> u64 {
 /// until the bracket is narrower than `2^-65`, with `Φ` bounded at
 /// [`quantile_bits`]. The upper end is never below 0, so it bounds a
 /// negative quantile too.
-pub(crate) fn normal_quantile_upper(delta: &Rational) -> Result<Rational, QuantileFailure> {
-    let target = int(1).sub(delta);
-    let mut lower = int(0);
-    let mut upper = int(1);
+pub(crate) fn normal_quantile_upper(
+    delta: &Rational,
+    n: &Numbers<'_>,
+) -> Result<Rational, QuantileFailure> {
+    let target = n.sub(&n.int(1)?, delta)?;
+    let mut lower = n.int(0)?;
+    let mut upper = n.int(1)?;
+    let ceiling = n.int(QUANTILE_CEILING)?;
+    let two = n.int(2)?;
     loop {
-        let bits = quantile_bits(&upper);
-        let c = inverse_root_two_pi(bits)?;
-        if phi(&upper, &c, bits)?.lower >= target {
+        n.poll()?;
+        let bits = quantile_bits(&upper, n)?;
+        let c = inverse_root_two_pi(bits, n)?;
+        if n.ge(&phi(&upper, &c, bits, n)?.lower, &target)? {
             break;
         }
-        if upper >= int(QUANTILE_CEILING) {
+        if n.ge(&upper, &ceiling)? {
             return Err(QuantileFailure::BeyondPrecision);
         }
-        lower = upper.clone();
-        upper = upper.mul(&int(2));
+        let doubled = n.mul(&upper, &two)?;
+        lower = std::mem::replace(&mut upper, doubled);
     }
     // `φ` is least at the bracket's upper end, so its precision covers the
     // whole bracket.
-    let bits = quantile_bits(&upper);
-    let c = inverse_root_two_pi(bits)?;
-    let width = epsilon(QUANTILE_BITS);
-    while upper.sub(&lower) >= width {
-        let middle = lower.add(&upper).divided_by_power_of_two(1);
-        if phi(&middle, &c, bits)?.lower >= target {
+    let bits = quantile_bits(&upper, n)?;
+    let c = inverse_root_two_pi(bits, n)?;
+    let width = epsilon(QUANTILE_BITS, n)?;
+    while n.ge(&n.sub(&upper, &lower)?, &width)? {
+        n.poll()?;
+        let middle = n.over_power_of_two(&n.add(&lower, &upper)?, 1)?;
+        if n.ge(&phi(&middle, &c, bits, n)?.lower, &target)? {
             upper = middle;
         } else {
             lower = middle;
@@ -299,39 +327,62 @@ pub(crate) fn normal_quantile_upper(delta: &Rational) -> Result<Rational, Quanti
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::statistical::numbers::fixture::Run;
 
     /// `numerator / 10^digits` from a decimal digit string.
-    fn decimal(digits: &str, scale: u64) -> Rational {
-        let value: Integer = digits.parse().expect("decimal digits");
-        Rational::from_integer(value).divided_by_power_of_ten(scale)
+    fn decimal(digits: &str, scale: u64, n: &Numbers<'_>) -> Rational {
+        let value = n
+            .integer(&BigInt::parse_bytes(digits.as_bytes(), 10).expect("decimal digits"))
+            .expect("an integer");
+        n.rational(&value)
+            .and_then(|whole| {
+                whole.divided_by_power_of_ten(scale, n.bounds(), n.storage())
+            })
+            .expect("a decimal")
     }
 
-    fn within(bounds: &Bounds, truth_lower: &Rational, truth_upper: &Rational) {
-        assert!(bounds.lower <= *truth_lower, "lower bound above the value");
-        assert!(bounds.upper >= *truth_upper, "upper bound below the value");
+    fn within(
+        bounds: &Interval,
+        truth_lower: &Rational,
+        truth_upper: &Rational,
+        n: &Numbers<'_>,
+    ) {
         assert!(
-            bounds.upper.sub(&bounds.lower) < epsilon(64),
+            n.le(&bounds.lower, truth_lower).expect("order"),
+            "lower bound above the value"
+        );
+        assert!(
+            n.ge(&bounds.upper, truth_upper).expect("order"),
+            "upper bound below the value"
+        );
+        let width = n.sub(&bounds.upper, &bounds.lower).expect("width");
+        assert!(
+            n.lt(&width, &epsilon(64, n).expect("epsilon")).expect("order"),
             "bounds wider than 2^-64"
         );
     }
 
     #[test]
     fn sqrt_bounds_bracket_an_irrational_root() {
+        let run = Run::new();
+        let n = run.numbers();
         // √2 = 1.41421356237309504880168872420969807856967187537694…
-        let lower = decimal("141421356237309504880168872420969807856", 38);
-        let upper = decimal("141421356237309504880168872420969807857", 38);
-        within(&sqrt(&int(2)).expect("√2"), &lower, &upper);
-        let exact = sqrt(&int(9)).expect("√9");
-        assert_eq!(exact.lower, int(3));
-        assert!(exact.upper > int(3));
+        let lower = decimal("141421356237309504880168872420969807856", 38, &n);
+        let upper = decimal("141421356237309504880168872420969807857", 38, &n);
+        within(&sqrt(&n.int(2).expect("2"), &n).expect("√2"), &lower, &upper, &n);
+        let exact = sqrt(&n.int(9).expect("9"), &n).expect("√9");
+        assert_eq!(exact.lower, n.int(3).expect("3"));
+        assert!(n.gt(&exact.upper, &n.int(3).expect("3")).expect("order"));
     }
 
     #[test]
     fn pi_is_bracketed() {
+        let run = Run::new();
+        let n = run.numbers();
         // π = 3.14159265358979323846264338327950288419716939937510…
-        let lower = decimal("314159265358979323846264338327950288419", 38);
-        let upper = decimal("314159265358979323846264338327950288420", 38);
-        within(&pi(TAIL_BITS).expect("π"), &lower, &upper);
+        let lower = decimal("314159265358979323846264338327950288419", 38, &n);
+        let upper = decimal("314159265358979323846264338327950288420", 38, &n);
+        within(&pi(TAIL_BITS, &n).expect("π"), &lower, &upper, &n);
     }
 
     /// The quantile's upper end lies at or above `z_{1−δ}` and within
@@ -339,22 +390,30 @@ mod tests {
     /// `z_0.99 ≈ 2.3263478740`) and at `δ = 10^-10`, where `φ(z)` is small.
     #[test]
     fn the_upper_normal_quantile_is_within_two_to_the_minus_64() {
+        let run = Run::new();
+        let n = run.numbers();
+        let tenth = |power: u64| {
+            n.int(1)
+                .and_then(|one| one.divided_by_power_of_ten(power, n.bounds(), n.storage()))
+                .expect("10^-power")
+        };
         for (delta, digits) in [
             (
-                quotient(&int(1), &int(100)).expect("1/100"),
+                quotient(&n.int(1).expect("1"), &n.int(100).expect("100"), &n).expect("1/100"),
                 "2326347874040841100885606163346911723351817",
             ),
             (
-                int(1).divided_by_power_of_ten(10),
+                tenth(10),
                 "6361340902404056204695375828265221679203937",
             ),
         ] {
-            let z = normal_quantile_upper(&delta).expect("a quantile");
-            let lower = decimal(digits, 42);
-            let upper = lower.add(&int(1).divided_by_power_of_ten(42));
-            assert!(z >= upper, "the upper end is below the quantile");
+            let z = normal_quantile_upper(&delta, &n).expect("a quantile");
+            let lower = decimal(digits, 42, &n);
+            let upper = n.add(&lower, &tenth(42)).expect("sum");
+            assert!(n.ge(&z, &upper).expect("order"), "the upper end is below the quantile");
+            let gap = n.sub(&z, &lower).expect("gap");
             assert!(
-                z.sub(&lower) < epsilon(64),
+                n.lt(&gap, &epsilon(64, &n).expect("epsilon")).expect("order"),
                 "the upper end is not within 2^-64"
             );
         }
@@ -363,9 +422,11 @@ mod tests {
     /// `1 − Φ(16) ≈ 2^-190`: a `δ` below it is refused, not searched.
     #[test]
     fn a_delta_beyond_the_search_ceiling_is_refused() {
-        let delta = int(1).divided_by_power_of_two(200);
+        let run = Run::new();
+        let n = run.numbers();
+        let delta = epsilon(200, &n).expect("2^-200");
         assert_eq!(
-            normal_quantile_upper(&delta),
+            normal_quantile_upper(&delta, &n),
             Err(QuantileFailure::BeyondPrecision)
         );
     }

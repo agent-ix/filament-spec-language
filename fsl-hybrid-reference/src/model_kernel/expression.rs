@@ -376,7 +376,7 @@ pub(super) fn read<'a>(
     delta: &Rational,
     resources: &mut Resources<'_>,
 ) -> Result<Scalar, Stop> {
-    resources.unit()?;
+    resources.poll()?;
     raw(source, root, reads, delta, resources)
 }
 
@@ -384,7 +384,6 @@ pub(super) fn read<'a>(
 mod tests {
     use super::*;
     use filament_exact::{Cancel, Integer};
-    use fsl_replay::HybridReplayMeter;
     use fsl_semantics::check::{HybridTerm, VariableIndex};
     use ix_trace_rs::trace;
 
@@ -394,7 +393,7 @@ mod tests {
 
     #[trace("FSpec-FR-193-AC-12")]
     #[test]
-    fn unknown_condition_joins_numeric_branches_with_one_original_charge() {
+    fn unknown_condition_joins_numeric_branches() {
         let graph = super::super::test_support::graph();
         let term = HybridTerm::Conditional(
             Box::new(HybridTerm::Compare(
@@ -408,13 +407,7 @@ mod tests {
         let mut source = Source::new(&graph);
         let root = source.root(&term);
         let cancel = Cancel::new();
-        let mut meter = HybridReplayMeter::new(8);
-        meter.consumed = 5;
-        let mut resources = Resources {
-            meter: &mut meter,
-            cancel: &cancel,
-            deadline: None,
-        };
+        let mut resources = Resources::new(&cancel, None);
         source.validate(root, &resources).unwrap();
         let current = [HybridInterval {
             lower: Some(q(-1)),
@@ -432,7 +425,6 @@ mod tests {
                 upper: Some(q(9))
             })
         );
-        assert_eq!(resources.meter.consumed, 6);
     }
 
     #[trace("FR-356-AC-5")]
@@ -449,14 +441,7 @@ mod tests {
                 let mut source = Source::new(&graph);
                 let root = source.root(&term);
                 let cancel = Cancel::new();
-                let _counting = cancel.count_charges();
-                let mut meter = HybridReplayMeter::new(11);
-                meter.consumed = 7;
-                let mut resources = Resources {
-                    meter: &mut meter,
-                    cancel: &cancel,
-                    deadline: None,
-                };
+                let mut resources = Resources::new(&cancel, None);
                 let reads = Reads {
                     current: &[],
                     activation: &[],
@@ -471,8 +456,6 @@ mod tests {
                     );
                     assert_eq!(source.scratch(), original_scratch);
                 }
-                assert_eq!(resources.meter.consumed, 9);
-                assert_eq!(cancel.charges(), 2);
             })
             .unwrap()
             .join()

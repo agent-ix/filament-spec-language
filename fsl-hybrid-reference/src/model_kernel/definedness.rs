@@ -256,11 +256,11 @@ pub(super) fn read<'a>(
     delta: &Rational,
     resources: &mut Resources<'_>,
 ) -> Result<Def, Stop> {
-    resources.unit()?;
+    resources.poll()?;
     raw(source, root, reads, delta, resources)
 }
 
-/// Truth and definedness share the original single reading charge.
+/// Truth and definedness share the original single reading checkpoint.
 pub(super) fn reading<'a>(
     source: &mut Source<'a>,
     root: Cursor<'a>,
@@ -268,7 +268,7 @@ pub(super) fn reading<'a>(
     delta: &Rational,
     resources: &mut Resources<'_>,
 ) -> Result<(HybridTri, Def), Stop> {
-    resources.unit()?;
+    resources.poll()?;
     let definition = raw(source, root, reads, delta, resources)?;
     let truth = if definition.is_yes() {
         expression::raw(source, root, reads, delta, resources)?.truth()
@@ -282,7 +282,6 @@ pub(super) fn reading<'a>(
 mod tests {
     use super::*;
     use filament_exact::{Cancel, Integer};
-    use fsl_replay::HybridReplayMeter;
     use fsl_semantics::check::HybridTerm;
     use ix_trace_rs::trace;
 
@@ -307,13 +306,7 @@ mod tests {
         );
         let mut source = Source::new(&graph);
         let cancel = Cancel::new();
-        let mut meter = HybridReplayMeter::new(9);
-        meter.consumed = 5;
-        let mut resources = Resources {
-            meter: &mut meter,
-            cancel: &cancel,
-            deadline: None,
-        };
+        let mut resources = Resources::new(&cancel, None);
         let reads = Reads {
             current: &[],
             activation: &[],
@@ -329,6 +322,5 @@ mod tests {
             reading(&mut source, root, &reads, &delta, &mut resources).unwrap(),
             (HybridTri::False, Def::Yes)
         ));
-        assert_eq!(resources.meter.consumed, 7);
     }
 }

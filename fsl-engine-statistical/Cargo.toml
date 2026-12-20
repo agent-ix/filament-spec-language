@@ -10,6 +10,7 @@ description = "ADR-040 layer A2: the EN-4 statistical model-checking engine."
 
 [dependencies]
 filament-checked = { workspace = true }
+filament-eval = { workspace = true }
 filament-exact = { workspace = true }
 filament-semantic-value = { workspace = true }
 fsl-engine-kernel = { path = "../fsl-engine-kernel" }

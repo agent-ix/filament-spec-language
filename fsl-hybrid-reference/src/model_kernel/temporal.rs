@@ -435,7 +435,6 @@ pub(super) fn evaluate(
 mod tests {
     use super::*;
     use filament_exact::Cancel;
-    use fsl_replay::HybridReplayMeter;
     use fsl_semantics::check::HybridTerm;
     use ix_trace_rs::trace;
 
@@ -473,13 +472,7 @@ mod tests {
             piece(q(3), q(3), true, HybridTri::True),
         ]];
         let cancel = Cancel::new();
-        let mut meter = HybridReplayMeter::new(9);
-        meter.consumed = 5;
-        let resources = Resources {
-            meter: &mut meter,
-            cancel: &cancel,
-            deadline: None,
-        };
+        let resources = Resources::new(&cancel, None);
         let closed = HybridFormula::Eventually(window(0, 3, false), Box::new(atom()));
         let open = HybridFormula::Eventually(window(0, 3, true), Box::new(atom()));
         assert_eq!(
@@ -490,7 +483,6 @@ mod tests {
             evaluate(&open, &[signal], &spans, &resources).unwrap(),
             HybridTri::False
         );
-        assert_eq!(resources.meter.consumed, 5);
     }
 
     #[trace("FSpec-FR-193-AC-14")]
@@ -519,17 +511,10 @@ mod tests {
             )),
         );
         let cancel = Cancel::new();
-        let mut meter = HybridReplayMeter::new(8);
-        meter.consumed = 7;
-        let resources = Resources {
-            meter: &mut meter,
-            cancel: &cancel,
-            deadline: None,
-        };
+        let resources = Resources::new(&cancel, None);
         assert_eq!(
             evaluate(&formula, &[zero_at_ten, below_one], &spans, &resources).unwrap(),
             HybridTri::True
         );
-        assert_eq!(resources.meter.consumed, 7);
     }
 }

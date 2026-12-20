@@ -27,18 +27,17 @@ mod claim;
 pub mod manifest;
 mod method;
 mod model;
+pub(crate) mod numbers;
 mod regenerative;
 #[cfg(test)]
 mod tests;
 
-use std::collections::BTreeMap;
-
-use filament_exact::{Cancel, CancelCause, Integer, Meter, Rational, ScalarLimits};
+use filament_exact::{Cancel, CancelCause, Integer, Rational, Stop, StorageBox};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::selection::DefinitionRef;
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::{ClauseOutcome, NotMarkov};
-use fsl_eval::simulation::{ExpansionLimit, ExpansionStop, SampleEnd, SampledStep};
+use fsl_eval::simulation::{ExpansionStop, SampleEnd, SampledStep};
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::setting::{Setting, SettingLimits};
 use fsl_replay_base::limits::statistical_limits::{StatisticalLimit, StatisticalLimits};
@@ -46,11 +45,11 @@ use fsl_replay_base::model_check::bound::verdict::{Decision, SampledUndefined, U
 use fsl_replay_base::model_check::counterexample::UndefinedEvaluation;
 use fsl_replay_base::result::terminal_data::IdleTailUndecided;
 use fsl_replay_base::statistical::claim::{
-    ClaimForm, MeasureHorizon, MeasureValue, StatisticalMethod,
+    ClaimForm, MeasureHorizon, MeasureValue, StatisticalMethod, VerdictBound,
 };
 use fsl_replay_base::statistical::verdict::{
-    SampledWitness, StatisticalBasis, StatisticalProvenance, StatisticalVerdict, TestProvenance,
-    TestResult, TraceRange, WitnessValue,
+    SampledWitness, StatisticalBasis, StatisticalConfidence, StatisticalProvenance,
+    StatisticalVerdict, TestProvenance, TestResult, TraceRange, WitnessValue,
 };
 use fsl_replay_base::statistical::vocabulary::{
     StatisticalOutcome, StatisticalRefusal, StatisticalStop, StatisticalUnsupported,
@@ -74,11 +73,13 @@ pub use model::{check_statistical_with_references, StatisticalOutput, Statistica
 #[cfg(feature = "test-support")]
 pub use model::{check_statistical_with_worker_observer, ModelSampleEvent};
 
-use bounds::{int, normal_quantile_upper, quotient, QuantileFailure};
+pub use numbers::Numbers;
+
+use bounds::{normal_quantile_upper, quotient, BoundsFailure, QuantileFailure};
 use claim::Comparison as Cmp;
 use method::{
     clopper_pearson_decision, clopper_pearson_interval, clopper_pearson_sample_count,
-    interval_decision, least, okamoto_sample_count, Sprt, TailStop,
+    interval_decision, okamoto_sample_count, Sprt, TailStop,
 };
 use regenerative::{Cycles, RatioInterval};
 
@@ -127,56 +128,94 @@ pub const DEFAULT_MAX_WITNESSES: u32 = 8;
 
 /// A fraction in `[0, 1]`: one sample's value for a mean of a fraction.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct UnitFraction(Rational);
+pub struct UnitFraction(StorageBox<Rational>);
 
-/// A rational outside `[0, 1]` offered as a [`UnitFraction`].
-#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
-#[error("a fraction lies in [0, 1]")]
-pub struct NotAFraction;
+/// Why a rational is not a [`UnitFraction`].
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum NotAFraction {
+    /// The rational lies outside `[0, 1]`.
+    #[error("a fraction lies in [0, 1]")]
+    Outside,
+    /// The kernel stopped the check: nothing is known of the rational.
+    #[error("the fraction check stopped: {0:?}")]
+    Stopped(Stop),
+}
 
-impl TryFrom<Rational> for UnitFraction {
-    type Error = NotAFraction;
-
-    fn try_from(value: Rational) -> Result<Self, Self::Error> {
-        if value >= int(0) && value <= int(1) {
-            Ok(Self(value))
+impl UnitFraction {
+    /// `value` as a fraction.
+    ///
+    /// # Errors
+    ///
+    /// [`NotAFraction::Outside`] when `value` is not in `[0, 1]`;
+    /// [`NotAFraction::Stopped`] when the kernel stopped the check.
+    pub fn new(value: Rational, n: &Numbers<'_>) -> Result<Self, NotAFraction> {
+        let stopped = NotAFraction::Stopped;
+        if n.ge(&value, &n.int(0).map_err(stopped)?).map_err(stopped)?
+            && n.le(&value, &n.int(1).map_err(stopped)?).map_err(stopped)?
+        {
+            Ok(Self(n.boxed(value).map_err(stopped)?))
         } else {
-            Err(NotAFraction)
+            Err(NotAFraction::Outside)
         }
+    }
+
+    /// The fraction's value.
+    #[must_use]
+    pub fn value(&self) -> &Rational {
+        &self.0
     }
 }
 
 /// A non-negative position weight: 1 unweighted, the reward of the step
 /// that leaves the position under `weighted by R` (FR-190).
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Weight(Rational);
+pub struct Weight(StorageBox<Rational>);
 
-/// A negative rational offered as a [`Weight`].
-#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
-#[error("a position weight is not negative")]
-pub struct NegativeWeight;
+/// Why a rational is not a [`Weight`].
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum NegativeWeight {
+    /// The rational is negative.
+    #[error("a position weight is not negative")]
+    Negative,
+    /// The kernel stopped the check: nothing is known of the rational.
+    #[error("the weight check stopped: {0:?}")]
+    Stopped(Stop),
+}
 
 impl Weight {
     /// The unweighted position's weight, 1.
-    pub fn unit() -> Self {
-        Self(int(1))
+    ///
+    /// # Errors
+    ///
+    /// The kernel stop of the construction.
+    pub fn unit(n: &Numbers<'_>) -> Result<Self, Stop> {
+        Ok(Self(n.boxed(n.int(1)?)?))
     }
-}
 
-impl TryFrom<Rational> for Weight {
-    type Error = NegativeWeight;
-
-    fn try_from(value: Rational) -> Result<Self, Self::Error> {
-        if value >= int(0) {
-            Ok(Self(value))
+    /// `value` as a weight.
+    ///
+    /// # Errors
+    ///
+    /// [`NegativeWeight::Negative`] when `value` is below 0;
+    /// [`NegativeWeight::Stopped`] when the kernel stopped the check.
+    pub fn new(value: Rational, n: &Numbers<'_>) -> Result<Self, NegativeWeight> {
+        let stopped = NegativeWeight::Stopped;
+        if n.ge(&value, &n.int(0).map_err(stopped)?).map_err(stopped)? {
+            Ok(Self(n.boxed(value).map_err(stopped)?))
         } else {
-            Err(NegativeWeight)
+            Err(NegativeWeight::Negative)
         }
+    }
+
+    /// The weight's value.
+    #[must_use]
+    pub fn value(&self) -> &Rational {
+        &self.0
     }
 }
 
 /// One drawn sample, as the claim reads it (FR-189 "Per sample").
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum Sample {
     /// The event, on a sample.
     Event(bool),
@@ -201,7 +240,7 @@ pub enum Sample {
 
 /// One drawn sample and the steps it took (FR-188), which EN-4 keeps when
 /// the sample is a witness (FR-193).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct Drawn {
     /// The sample, as the claim reads it.
     pub sample: Sample,
@@ -213,7 +252,7 @@ pub struct Drawn {
 }
 
 /// One step of a regeneration walk (FR-190).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum WalkStep {
     /// The step leaving the current position.
     Position {
@@ -259,7 +298,7 @@ pub enum SampleHalt {
     /// A choice's scaled weight total exceeds `2^256`.
     TotalAboveDrawRange {
         /// The scaled total.
-        total: Integer,
+        total: StorageBox<Integer>,
     },
     /// The expansion stopped.
     Expansion(ExpansionStop),
@@ -412,7 +451,7 @@ struct Tally {
     sum: Rational,
     /// The counted measures of a quantile claim by value, ascending: the
     /// distinct values are few, so the tally holds counts, not samples.
-    measures: BTreeMap<Rational, u64>,
+    measures: Vec<(Rational, u64)>,
     /// The counted samples whose measure is censored, which exceeds every
     /// value.
     censored: u64,
@@ -420,64 +459,109 @@ struct Tally {
     censored_horizon: Option<Option<MeasureHorizon>>,
 }
 
+/// A copy of a measure's horizon under the run's bounds.
+fn copy_horizon(
+    horizon: Option<&MeasureHorizon>,
+    n: &Numbers<'_>,
+) -> Result<Option<MeasureHorizon>, Stop> {
+    horizon
+        .map(|horizon| {
+            Ok(match horizon {
+                MeasureHorizon::Steps(steps) => MeasureHorizon::Steps(*steps),
+                MeasureHorizon::Time { value, unit } => MeasureHorizon::Time {
+                    value: n.copy(value)?,
+                    unit: unit.clone(),
+                },
+            })
+        })
+        .transpose()
+}
+
+/// A copy of a measure under the run's bounds.
+fn copy_measure(measure: &MeasureValue, n: &Numbers<'_>) -> Result<MeasureValue, Stop> {
+    Ok(match measure {
+        MeasureValue::Value(value) => MeasureValue::Value(n.copy(value)?),
+        MeasureValue::Censored { horizon } => MeasureValue::Censored {
+            horizon: copy_horizon(horizon.as_ref(), n)?,
+        },
+    })
+}
+
 impl Tally {
-    fn new() -> Self {
-        Self {
+    fn new(n: &Numbers<'_>) -> Result<Self, Stop> {
+        Ok(Self {
             counted: 0,
             draws: 0,
             behaviours: 0,
             held: 0,
-            sum: int(0),
-            measures: BTreeMap::new(),
+            sum: n.int(0)?,
+            measures: Vec::new(),
             censored: 0,
             censored_horizon: None,
-        }
+        })
     }
 
     /// Keep one counted sample's `measure`.
     #[implements("FSpec-FR-410-AC-7")]
-    fn measured(&mut self, measure: &MeasureValue) {
+    fn measured(&mut self, measure: &MeasureValue, n: &Numbers<'_>) -> Result<(), Stop> {
         match measure {
             MeasureValue::Value(value) => {
-                let count = self.measures.entry(value.clone()).or_insert(0);
-                *count = count.saturating_add(1);
+                let mut low = 0;
+                let mut high = self.measures.len();
+                while low < high {
+                    let middle = low + (high - low) / 2;
+                    match n.order(&self.measures[middle].0, value)? {
+                        std::cmp::Ordering::Less => low = middle + 1,
+                        std::cmp::Ordering::Greater => high = middle,
+                        std::cmp::Ordering::Equal => {
+                            let count = &mut self.measures[middle].1;
+                            *count = count.saturating_add(1);
+                            return Ok(());
+                        }
+                    }
+                }
+                let kept = n.copy(value)?;
+                self.measures
+                    .try_reserve(1)
+                    .map_err(|_| numbers::allocation_stop(std::mem::size_of::<(Rational, u64)>()))?;
+                self.measures.insert(low, (kept, 1));
             }
             MeasureValue::Censored { horizon } => {
+                if self.censored_horizon.is_none() {
+                    self.censored_horizon = Some(copy_horizon(horizon.as_ref(), n)?);
+                }
                 self.censored = self.censored.saturating_add(1);
-                self.censored_horizon.get_or_insert_with(|| horizon.clone());
             }
         }
+        Ok(())
     }
 
     /// The nearest-rank `q`-quantile of the measures kept (ADR-024 WA-3):
     /// the `⌈q · n⌉`-th smallest of the `n` counted. `None` when none was
     /// kept.
     #[implements("FSpec-FR-410-AC-7")]
-    fn quantile(&self, q: &Rational) -> Option<MeasureValue> {
+    fn quantile(&self, q: &Rational, n: &Numbers<'_>) -> Result<Option<MeasureValue>, Stop> {
         let kept = self
             .measures
-            .values()
-            .fold(self.censored, |sum, count| sum.saturating_add(*count));
+            .iter()
+            .fold(self.censored, |sum, (_, count)| sum.saturating_add(*count));
         if kept == 0 {
-            return None;
+            return Ok(None);
         }
-        let rank = q.mul(&Rational::from_integer(Integer::from(kept)));
+        let rank = n.mul(q, &n.count(kept)?)?;
         let mut seen = 0_u64;
         for (value, count) in &self.measures {
             seen = seen.saturating_add(*count);
-            if Rational::from_integer(Integer::from(seen)) >= rank {
-                return Some(MeasureValue::Value(value.clone()));
+            if n.ge(&n.count(seen)?, &rank)? {
+                return Ok(Some(MeasureValue::Value(n.copy(value)?)));
             }
         }
-        Some(MeasureValue::Censored {
-            horizon: self.censored_horizon.clone().unwrap_or(None),
-        })
+        let horizon = copy_horizon(self.censored_horizon.as_ref().and_then(Option::as_ref), n)?;
+        Ok(Some(MeasureValue::Censored { horizon }))
     }
 
-    fn estimate(&self) -> Option<Rational> {
-        self.sum
-            .add(&Rational::from_integer(Integer::from(self.held)))
-            .div(&Rational::from_integer(Integer::from(self.counted)))
+    fn estimate(&self, n: &Numbers<'_>) -> Result<Option<Rational>, Stop> {
+        n.div(&n.add(&self.sum, &n.count(self.held)?)?, &n.count(self.counted)?)
     }
 }
 
@@ -496,11 +580,13 @@ fn witness(
     steps: Vec<SampledStep>,
     end: Option<SampleEnd>,
     value: WitnessValue,
-) -> SampledWitness {
-    let path_probability = steps
-        .iter()
-        .fold(int(1), |product, step| product.mul(&step.probability));
-    SampledWitness {
+    n: &Numbers<'_>,
+) -> Result<SampledWitness, Stop> {
+    let mut path_probability = n.int(1)?;
+    for step in &steps {
+        path_probability = n.mul(&path_probability, &step.probability)?;
+    }
+    Ok(SampledWitness {
         test,
         trace,
         steps,
@@ -508,7 +594,17 @@ fn witness(
         path_probability,
         value,
         wire: None,
-    }
+    })
+}
+
+/// A copy of an undefined evaluation as a witness's value.
+fn undefined_value(
+    evaluation: &UndefinedEvaluation,
+    n: &Numbers<'_>,
+) -> Result<WitnessValue, Stop> {
+    Ok(WitnessValue::Undefined(
+        evaluation.copy_within(n.bounds(), n.storage())?,
+    ))
 }
 
 impl Witnesses {
@@ -546,8 +642,12 @@ impl Witnesses {
 /// What a sample on the violating side of `bound` evaluated to (FR-193): an
 /// event false against `>= θ` or true against `<= θ` (the reduced strict
 /// bound of a quantile among them), or a fraction below or above `θ`.
-fn violating(bound: &ClaimBound, sample: &Sample) -> Option<WitnessValue> {
-    match sample {
+fn violating(
+    bound: &ClaimBound,
+    sample: &Sample,
+    n: &Numbers<'_>,
+) -> Result<Option<WitnessValue>, Stop> {
+    Ok(match sample {
         Sample::Event(held) => {
             let violates = match bound.comparison {
                 Cmp::AtLeast => !held,
@@ -560,17 +660,26 @@ fn violating(bound: &ClaimBound, sample: &Sample) -> Option<WitnessValue> {
                 Cmp::AtLeast => !holds,
                 Cmp::AtMost | Cmp::Below => *holds,
             };
-            violates.then(|| WitnessValue::Measure(value.clone()))
+            if violates {
+                Some(WitnessValue::Measure(copy_measure(value, n)?))
+            } else {
+                None
+            }
         }
-        Sample::Fraction(UnitFraction(value)) => {
+        Sample::Fraction(fraction) => {
+            let value = fraction.value();
             let violates = match bound.comparison {
-                Cmp::AtLeast => *value < bound.threshold,
-                Cmp::AtMost | Cmp::Below => *value > bound.threshold,
+                Cmp::AtLeast => n.lt(value, &bound.threshold)?,
+                Cmp::AtMost | Cmp::Below => n.gt(value, &bound.threshold)?,
             };
-            violates.then(|| WitnessValue::Fraction(value.clone()))
+            if violates {
+                Some(WitnessValue::Fraction(n.copy(value)?))
+            } else {
+                None
+            }
         }
         Sample::NotActivated | Sample::Undefined(_) | Sample::UndecidedSuccessor => None,
-    }
+    })
 }
 
 /// The regenerative method's per-run constants.
@@ -597,45 +706,54 @@ struct Run {
 }
 
 impl Run {
-    fn new() -> Self {
-        Self {
-            cycles: Cycles::new(),
-            unweighted: Cycles::new(),
-            held: int(0),
-            weight: int(0),
+    fn new(n: &Numbers<'_>) -> Result<Self, Stop> {
+        Ok(Self {
+            cycles: Cycles::new(n)?,
+            unweighted: Cycles::new(n)?,
+            held: n.int(0)?,
+            weight: n.int(0)?,
             held_positions: 0,
             positions: 0,
             cycle_steps: 0,
-        }
+        })
     }
 
     /// Take one position of the open cycle.
-    fn position(&mut self, holds: bool, weight: &Rational) {
+    fn position(&mut self, holds: bool, weight: &Rational, n: &Numbers<'_>) -> Result<(), Stop> {
+        let held = if holds {
+            Some(n.add(&self.held, weight)?)
+        } else {
+            None
+        };
+        let total = n.add(&self.weight, weight)?;
         self.cycle_steps += 1;
         self.positions += 1;
-        if holds {
-            self.held = self.held.add(weight);
+        if let Some(held) = held {
+            self.held = held;
             self.held_positions += 1;
         }
-        self.weight = self.weight.add(weight);
+        self.weight = total;
+        Ok(())
     }
 
     /// Close the open cycle. Under a timed claim a cycle of total delay 0 is
     /// kept only in the unweighted tally: it adds nothing to the weighted
     /// denominator, the weighted cycle count or the half-width.
-    fn close(&mut self, timed: bool) {
-        if !(timed && self.weight == int(0)) {
-            self.cycles.close(&self.held, &self.weight);
+    fn close(&mut self, timed: bool, n: &Numbers<'_>) -> Result<(), Stop> {
+        if !(timed && self.weight.is_zero()) {
+            self.cycles.close(&self.held, &self.weight, n)?;
         }
         self.unweighted.close(
-            &Rational::from_integer(Integer::from(self.held_positions)),
-            &Rational::from_integer(Integer::from(self.positions)),
-        );
-        self.held = int(0);
-        self.weight = int(0);
+            &n.count(self.held_positions)?,
+            &n.count(self.positions)?,
+            n,
+        )?;
+        self.held = n.int(0)?;
+        self.weight = n.int(0)?;
         self.held_positions = 0;
         self.positions = 0;
         self.cycle_steps = 0;
+        Ok(())
     }
 
     /// The cycles the estimate reads: the weighted ones, or the unweighted
@@ -650,8 +768,8 @@ impl Run {
         }
     }
 
-    fn estimate(&self, timed: bool) -> Option<Rational> {
-        self.counted(timed).estimate()
+    fn estimate(&self, timed: bool, n: &Numbers<'_>) -> Result<Option<Rational>, Stop> {
+        self.counted(timed).estimate(n)
     }
 
     fn interval_within(
@@ -659,21 +777,118 @@ impl Run {
         timed: bool,
         z_upper: &Rational,
         limit: &Rational,
-    ) -> Result<Option<RatioInterval>, InternalFault> {
-        self.counted(timed).interval_within(z_upper, limit)
+        n: &Numbers<'_>,
+    ) -> Result<Option<RatioInterval>, BoundsFailure> {
+        self.counted(timed).interval_within(z_upper, limit, n)
     }
 }
 
 /// The per-test constants of one run (FR-189 "Tests").
 struct Plan<'r> {
     request: SampledRequest<'r>,
-    /// The run's cancellation handle, polled before each draw.
-    cancel: &'r Cancel,
+    /// The run's value bounds, storage owner and cancellation handle, which
+    /// is polled before each draw.
+    num: Numbers<'r>,
     tests: u32,
     alpha: Rational,
     beta: Rational,
-    /// The clause's scalar meter, also charged for exact CP tail work.
-    clause_meter: Meter,
+}
+
+/// Why a test cannot continue: the request is refused, or the kernel stopped
+/// an exact operation. A stop stays a stop: it ends the run with no decision
+/// and is never a refusal, a fault or a verdict.
+#[derive(Debug)]
+enum Flow {
+    /// The request is refused (FR-189 "Decision and stops").
+    Refused(StatisticalRefusal),
+    /// The kernel stopped an operation of the test.
+    Stopped(Stop),
+}
+
+impl From<StatisticalRefusal> for Flow {
+    fn from(refusal: StatisticalRefusal) -> Self {
+        Self::Refused(refusal)
+    }
+}
+
+impl From<Stop> for Flow {
+    fn from(stop: Stop) -> Self {
+        Self::Stopped(stop)
+    }
+}
+
+impl From<InternalFault> for Flow {
+    fn from(fault: InternalFault) -> Self {
+        Self::Refused(StatisticalRefusal::Internal(fault))
+    }
+}
+
+impl From<BoundsFailure> for Flow {
+    fn from(failure: BoundsFailure) -> Self {
+        match failure {
+            BoundsFailure::Fault(fault) => fault.into(),
+            BoundsFailure::Stopped(stop) => stop.into(),
+        }
+    }
+}
+
+/// An exact Clopper–Pearson tail that stops. A cancellation or deadline
+/// keeps its `cancelled` cause and a value or storage bound its kernel stop;
+/// neither is a verdict (FSpec FR-408-AC-8, FR-192-AC-8). A broken invariant
+/// stays a refusal.
+#[implements("FR-741-AC-6", "FR-192-AC-8", "FSpec-FR-408-AC-8")]
+impl From<TailStop> for Flow {
+    fn from(stop: TailStop) -> Self {
+        match stop {
+            TailStop::Cancelled(cause) => Self::Stopped(Stop::Cancelled { cause }),
+            TailStop::Kernel(stop) => Self::Stopped(stop),
+            TailStop::Fault(fault) => fault.into(),
+        }
+    }
+}
+
+impl Flow {
+    /// The test's end for a flow that is not a refusal.
+    fn into_end(self) -> Result<TestEnd, StatisticalRefusal> {
+        match self {
+            Self::Refused(refusal) => Err(refusal),
+            Self::Stopped(stop) => Ok(TestEnd::Stopped(stopped(stop))),
+        }
+    }
+
+    /// The refusal of a flow met where no test is running to end: a stop
+    /// there is reported as a stopped native construction.
+    fn into_refusal(self) -> StatisticalRefusal {
+        match self {
+            Self::Refused(refusal) => refusal,
+            Self::Stopped(stop) => setup_stop(stop),
+        }
+    }
+}
+
+/// A copy of a test's interval under the run's bounds.
+fn copy_interval(
+    interval: Option<&(Rational, Rational)>,
+    n: &Numbers<'_>,
+) -> Result<Option<(Rational, Rational)>, Stop> {
+    interval
+        .map(|(lower, upper)| Ok((n.copy(lower)?, n.copy(upper)?)))
+        .transpose()
+}
+
+/// The run's stop for a kernel `stop`: a cancellation or deadline is the
+/// run's `cancelled` cause, every other kernel stop names what ran out.
+fn stopped(stop: Stop) -> StatisticalStop {
+    match stop {
+        Stop::Cancelled { cause } => StatisticalStop::Cancelled(cause),
+        other => StatisticalStop::Expansion(ExpansionStop::from_stop(other)),
+    }
+}
+
+/// The refusal for a kernel `stop` met before any test began: no value
+/// existed yet, so no partial basis is reported.
+fn setup_stop(stop: Stop) -> StatisticalRefusal {
+    StatisticalRefusal::NativeConstruction(ExpansionStop::from_stop(stop))
 }
 
 #[derive(Clone, Debug)]
@@ -708,13 +923,15 @@ fn cancelled(cancel: &Cancel) -> Option<CancelCause> {
 
 /// The test's end for a sampler stop (FR-189 "Decision and stops"), or
 /// the request's refusal for a generator mismatch.
-fn halted(halt: SampleHalt) -> Result<TestEnd, StatisticalRefusal> {
+fn halted(halt: SampleHalt, n: &Numbers<'_>) -> Result<TestEnd, Flow> {
     Ok(match halt {
         SampleHalt::NotMarkov(cause) => {
             TestEnd::Unsupported(StatisticalUnsupported::NotMarkov(cause))
         }
         SampleHalt::TotalAboveDrawRange { total } => {
-            TestEnd::Unsupported(StatisticalUnsupported::TotalAboveDrawRange { total })
+            TestEnd::Unsupported(StatisticalUnsupported::TotalAboveDrawRange {
+                total: n.copy_integer(&total).map_err(Flow::Stopped)?,
+            })
         }
         SampleHalt::Expansion(stop) => TestEnd::Stopped(StatisticalStop::Expansion(stop)),
         SampleHalt::FamilyIncomplete(cause) => {
@@ -728,10 +945,10 @@ fn halted(halt: SampleHalt) -> Result<TestEnd, StatisticalRefusal> {
             TestEnd::Stopped(StatisticalStop::AutomatonStates { value })
         }
         SampleHalt::PredicateRefused(outcome) => {
-            return Err(StatisticalRefusal::PredicateRefused(outcome));
+            return Err(StatisticalRefusal::PredicateRefused(outcome).into());
         }
         SampleHalt::PredicateShared(outcome) => {
-            return Err(StatisticalRefusal::PredicateShared(outcome));
+            return Err(StatisticalRefusal::PredicateShared(outcome).into());
         }
         SampleHalt::NotStochastic { state, identity } => {
             TestEnd::Unsupported(StatisticalUnsupported::NotStochastic { state, identity })
@@ -747,38 +964,13 @@ fn halted(halt: SampleHalt) -> Result<TestEnd, StatisticalRefusal> {
             value,
         }),
         SampleHalt::GeneratorMismatch { supplied } => {
-            return Err(StatisticalRefusal::GeneratorMismatch { supplied });
+            return Err(StatisticalRefusal::GeneratorMismatch { supplied }.into());
         }
     })
 }
 
-/// The test's end when an exact Clopper–Pearson tail stops. The clause
-/// meter denies a tail charge both when its handle is cancelled and when
-/// its budget is spent, so the cause the handle tripped with decides: a
-/// cancellation keeps its existing `cancelled` cause, and only a genuine
-/// shortage is the meter budget's `limit-reached` (FSpec FR-408-AC-8,
-/// FR-192-AC-8). A broken invariant stays a refusal.
-#[implements("FR-741-AC-6", "FR-192-AC-8", "FSpec-FR-408-AC-8")]
-fn tail_stop(stop: TailStop, cancel: &Cancel) -> Result<TestEnd, StatisticalRefusal> {
-    match (stop, cancel.tripped()) {
-        (TailStop::Meter(_), Some(cause)) => {
-            Ok(TestEnd::Stopped(StatisticalStop::Cancelled(cause)))
-        }
-        (TailStop::Meter(incomplete), None) => Ok(TestEnd::Stopped(StatisticalStop::Expansion(
-            ExpansionStop {
-                cause: filament_semantic_value::catalog::CatalogCode::new(
-                    "resource_exhausted",
-                    "insufficient-next-charge",
-                ),
-                limit: Some(ExpansionLimit::EvaluationMeter(incomplete.limit_kind)),
-                allocation_requested: None,
-            },
-        ))),
-        (TailStop::Fault(fault), _) => Err(StatisticalRefusal::Internal(fault)),
-    }
-}
-
 #[implements("FR-191-AC-8")]
+#[allow(clippy::too_many_arguments)] // each argument is a distinct input of one merge
 fn merge_sample(
     index: u32,
     trace: u64,
@@ -787,54 +979,56 @@ fn merge_sample(
     tally: &mut Tally,
     witnesses: &mut Witnesses,
     sequential: &mut Option<Sprt>,
-) -> Result<Option<TestEnd>, StatisticalRefusal> {
+    n: &Numbers<'_>,
+) -> Result<Option<TestEnd>, Flow> {
     let Drawn { sample, steps, end } = match drawn {
-        Err(halt) => return halted(halt).map(Some),
+        Err(halt) => return halted(halt, n).map(Some),
         Ok(drawn) => drawn,
     };
-    if let Some(value) = violating(claim.bound(), &sample) {
-        witnesses.offer(witness(index, trace, steps, end, value));
+    if let Some(value) = violating(claim.bound(), &sample, n)? {
+        witnesses.offer(witness(index, trace, steps, end, value, n)?);
     } else if let Sample::Undefined(evaluation) = &sample {
-        let value = WitnessValue::Undefined(evaluation.clone());
-        witnesses.undefined = Some(witness(index, trace, steps, end, value));
+        let value = undefined_value(evaluation, n)?;
+        witnesses.undefined = Some(witness(index, trace, steps, end, value, n)?);
     }
     let immediate = match sample {
         Sample::NotActivated => None,
         Sample::Event(held) | Sample::Measured { holds: held, .. } => {
             tally.counted += 1;
             if let (Sample::Measured { value, .. }, ClaimForm::Quantile) = (&sample, claim.form()) {
-                tally.measured(value);
+                tally.measured(value, n)?;
             }
             if held {
                 tally.held += 1;
             }
             if let Some(test) = sequential.as_mut() {
                 test.count(held);
-                test.decision().map(|decision| {
-                    TestEnd::Decided(Decided {
+                match test.decision(n)? {
+                    Some(decision) => Some(TestEnd::Decided(Decided {
                         decision,
-                        estimate: tally.estimate(),
+                        estimate: tally.estimate(n)?,
                         interval: None,
                         undefined: None,
-                    })
-                })
+                    })),
+                    None => None,
+                }
             } else {
                 None
             }
         }
-        Sample::Fraction(UnitFraction(value)) => {
+        Sample::Fraction(fraction) => {
             if sequential.is_some() || claim.form() != ClaimForm::MeanOfFraction {
-                return Err(StatisticalRefusal::FractionForEvent);
+                return Err(StatisticalRefusal::FractionForEvent.into());
             }
+            tally.sum = n.add(&tally.sum, fraction.value())?;
             tally.counted += 1;
-            tally.sum = tally.sum.add(&value);
             None
         }
         Sample::Undefined(evaluation) => {
-            return Ok(Some(undefined(index, trace, tally.estimate(), evaluation)));
+            return Ok(Some(undefined(index, trace, tally.estimate(n)?, evaluation)));
         }
         Sample::UndecidedSuccessor => {
-            return Ok(Some(undecided_successor(tally.estimate())));
+            return Ok(Some(undecided_successor(tally.estimate(n)?)));
         }
     };
     Ok(immediate)
@@ -887,23 +1081,17 @@ impl Plan<'_> {
                 self.request.timed_sampling.max_sample_steps,
             ));
         }
-        Budget::from_settings(&limits, *self.clause_meter.limits(), self.cancel)
+        Budget::from_settings(&limits, self.num.bounds().cancel())
     }
 
-    fn budget_stop(
-        &self,
-        stop: BudgetStop,
-        limit: StatisticalLimit,
-    ) -> Result<TestEnd, StatisticalRefusal> {
+    fn budget_stop(&self, stop: BudgetStop, limit: StatisticalLimit) -> Result<TestEnd, Flow> {
         match stop {
             BudgetStop::Cancelled(cause) => Ok(TestEnd::Stopped(StatisticalStop::Cancelled(cause))),
             BudgetStop::Limit(_) => Ok(self.limit_stop(limit)),
-            BudgetStop::Accounting(_) | BudgetStop::NotHeld(_) => {
-                Err(StatisticalRefusal::Internal(InternalFault::new(
-                    "statistical",
-                    "engine-budget-accounting-is-valid",
-                )))
-            }
+            BudgetStop::Kernel(stop) => Err(Flow::Stopped(stop)),
+            BudgetStop::NotHeld(_) => Err(Flow::Refused(StatisticalRefusal::Internal(
+                InternalFault::new("statistical", "engine-budget-is-held"),
+            ))),
         }
     }
 
@@ -918,36 +1106,41 @@ impl Plan<'_> {
     /// index `i · m + j`, until the method decides or a budget is reached.
     #[implements("FR-191-AC-8", "FR-254-AC-3")]
     fn sampled_test<S: BehaviourSampler>(
-        &mut self,
+        &self,
         index: u32,
         subject: &TestSubject,
         sampler: &mut S,
         tally: &mut Tally,
         witnesses: &mut Witnesses,
-    ) -> Result<TestEnd, StatisticalRefusal> {
+    ) -> Result<TestEnd, Flow> {
+        let n = self.num;
         let claim = self.request.claim;
         let iota = claim.confidence().indifference();
         let limits = self.request.limits;
         let budget = self.budget();
         let mut sequential = match self.request.method {
-            StatisticalMethod::Sprt => Some(
-                Sprt::new(claim.bound(), iota, &self.alpha, &self.beta)
-                    .map_err(StatisticalRefusal::Internal)?,
-            ),
+            StatisticalMethod::Sprt => Some(Sprt::new(
+                claim.bound(),
+                iota,
+                &self.alpha,
+                &self.beta,
+                &n,
+            )?),
             StatisticalMethod::Okamoto
             | StatisticalMethod::ClopperPearson
             | StatisticalMethod::Regenerative { .. } => None,
         };
         // The fixed sample count `N`, computed once; SPRT has none.
         let count = match self.request.method {
-            StatisticalMethod::ClopperPearson => Some(
-                clopper_pearson_sample_count(&self.alpha, &self.beta, iota)
-                    .map_err(StatisticalRefusal::Internal)?,
-            ),
-            StatisticalMethod::Okamoto | StatisticalMethod::Regenerative { .. } => Some(
-                okamoto_sample_count(&self.alpha, &self.beta, iota)
-                    .map_err(StatisticalRefusal::Internal)?,
-            ),
+            StatisticalMethod::ClopperPearson => Some(clopper_pearson_sample_count(
+                &self.alpha,
+                &self.beta,
+                iota,
+                &n,
+            )?),
+            StatisticalMethod::Okamoto | StatisticalMethod::Regenerative { .. } => {
+                Some(okamoto_sample_count(&self.alpha, &self.beta, iota, &n)?)
+            }
             StatisticalMethod::Sprt => None,
         };
         // `None` when `N` exceeds every count a test can reach, so only a
@@ -973,43 +1166,38 @@ impl Plan<'_> {
         loop {
             if fixed == Some(tally.counted) {
                 let estimate = tally
-                    .estimate()
+                    .estimate(&n)?
                     .ok_or(StatisticalRefusal::Internal(EMPTY_FIXED_SAMPLE))?;
                 let (decision, interval) = match self.request.method {
                     StatisticalMethod::ClopperPearson => {
-                        let decided = clopper_pearson_decision(
+                        let decision = clopper_pearson_decision(
                             claim.bound(),
                             tally.held,
                             tally.counted,
                             &self.alpha,
                             &self.beta,
-                            &mut self.clause_meter,
-                        )
-                        .and_then(|decision| {
-                            clopper_pearson_interval(
-                                tally.held,
-                                tally.counted,
-                                &self.alpha,
-                                &self.beta,
-                                &mut self.clause_meter,
-                            )
-                            .map(|interval| (decision, Some(interval)))
-                        });
-                        match decided {
-                            Ok(decided) => decided,
-                            Err(stop) => return tail_stop(stop, self.cancel),
-                        }
+                            &n,
+                        )?;
+                        let interval = clopper_pearson_interval(
+                            tally.held,
+                            tally.counted,
+                            &self.alpha,
+                            &self.beta,
+                            &n,
+                        )?;
+                        (decision, Some(interval))
                     }
                     StatisticalMethod::Okamoto | StatisticalMethod::Regenerative { .. } => {
                         let (decision, interval) =
-                            interval_decision(claim.bound(), &estimate, iota);
+                            interval_decision(claim.bound(), &estimate, iota, &n)?;
                         (decision, Some(interval))
                     }
                     StatisticalMethod::Sprt => {
                         return Err(StatisticalRefusal::Internal(InternalFault::new(
                             "statistical",
                             "sprt-has-no-fixed-sample-count",
-                        )));
+                        ))
+                        .into());
                     }
                 };
                 return Ok(TestEnd::Decided(Decided {
@@ -1030,7 +1218,7 @@ impl Plan<'_> {
             {
                 return self.budget_stop(stop, StatisticalLimit::MaxDraws);
             }
-            if let Some(cause) = cancelled(self.cancel) {
+            if let Some(cause) = cancelled(self.num.bounds().cancel()) {
                 return Ok(TestEnd::Stopped(StatisticalStop::Cancelled(cause)));
             }
             {
@@ -1044,7 +1232,8 @@ impl Plan<'_> {
                     return Err(StatisticalRefusal::Internal(InternalFault::new(
                         "statistical",
                         "sampler-declared-zero-sample-batch-width",
-                    )));
+                    ))
+                    .into());
                 }
                 let mut traces = Vec::with_capacity(batch_len);
                 for offset in 0..batch_len {
@@ -1066,12 +1255,14 @@ impl Plan<'_> {
                     subject,
                     self.request.seed,
                     &traces,
-                    self.cancel,
+                    self.num.bounds().cancel(),
                     &mut |sample_trace, drawn| {
                         if traces.get(expected_index) != Some(&sample_trace) {
-                            failure = Some(StatisticalRefusal::Internal(InternalFault::new(
-                                "statistical",
-                                "worker-batch-omitted-or-reordered-a-trace",
+                            failure = Some(Flow::from(StatisticalRefusal::Internal(
+                                InternalFault::new(
+                                    "statistical",
+                                    "worker-batch-omitted-or-reordered-a-trace",
+                                ),
                             )));
                             return false;
                         }
@@ -1148,6 +1339,7 @@ impl Plan<'_> {
                             tally,
                             witnesses,
                             &mut sequential,
+                            &n,
                         ) {
                             Ok(sample_end) => sample_end,
                             Err(error) => {
@@ -1179,7 +1371,7 @@ impl Plan<'_> {
                         fixed != Some(tally.counted)
                             && tally.counted < limits.max_samples
                             && tally.draws < limits.max_draws
-                            && cancelled(self.cancel).is_none()
+                            && cancelled(self.num.bounds().cancel()).is_none()
                     },
                 );
                 if end.is_none()
@@ -1188,12 +1380,13 @@ impl Plan<'_> {
                     && fixed != Some(tally.counted)
                     && tally.counted < limits.max_samples
                     && tally.draws < limits.max_draws
-                    && cancelled(self.cancel).is_none()
+                    && cancelled(self.num.bounds().cancel()).is_none()
                 {
                     return Err(StatisticalRefusal::Internal(InternalFault::new(
                         "statistical",
                         "worker-batch-omitted-a-trace",
-                    )));
+                    ))
+                    .into());
                 }
                 if let Some(error) = failure {
                     return Err(error);
@@ -1201,7 +1394,7 @@ impl Plan<'_> {
                 if let Some(sample_end) = end {
                     return Ok(sample_end);
                 }
-                if let Some(cause) = cancelled(self.cancel) {
+                if let Some(cause) = cancelled(self.num.bounds().cancel()) {
                     return Ok(TestEnd::Stopped(StatisticalStop::Cancelled(cause)));
                 }
             }
@@ -1221,13 +1414,14 @@ impl Plan<'_> {
         regeneration: &Regeneration,
         tally: &mut Tally,
         witnesses: &mut Witnesses,
-    ) -> Result<TestEnd, StatisticalRefusal> {
+    ) -> Result<TestEnd, Flow> {
+        let n = self.num;
         let claim = self.request.claim;
         let iota = claim.confidence().indifference();
         let budget = self.budget();
         let trace = u64::from(index);
         let mut walk = sampler.walk(subject, self.request.seed, trace);
-        let mut run = Run::new();
+        let mut run = Run::new(&n)?;
         loop {
             tally.counted = run.counted(claim.timed).count();
             if let Err(stop) = budget.admit_size(
@@ -1247,13 +1441,13 @@ impl Plan<'_> {
             ) {
                 return self.budget_stop(stop, StatisticalLimit::MaxCycleSteps);
             }
-            if let Some(cause) = cancelled(self.cancel) {
+            if let Some(cause) = cancelled(self.num.bounds().cancel()) {
                 return Ok(TestEnd::Stopped(StatisticalStop::Cancelled(cause)));
             }
             let step = walk.step();
             tally.draws += 1;
-            let (holds, Weight(step_weight), returned) = match step {
-                Err(halt) => return halted(halt),
+            let (holds, step_weight, returned) = match step {
+                Err(halt) => return halted(halt, &n),
                 // FR-193: a long-run fraction keeps no witness but an
                 // undefined one.
                 Ok(WalkStep::Undefined {
@@ -1261,18 +1455,18 @@ impl Plan<'_> {
                     steps,
                     timed,
                 }) => {
-                    let value = WitnessValue::Undefined(evaluation.clone());
+                    let value = undefined_value(&evaluation, &n)?;
                     let end = timed.then_some(SampleEnd::Complete);
-                    witnesses.undefined = Some(witness(index, trace, steps, end, value));
+                    witnesses.undefined = Some(witness(index, trace, steps, end, value, &n)?);
                     return Ok(undefined(
                         index,
                         trace,
-                        run.estimate(claim.timed),
+                        run.estimate(claim.timed, &n)?,
                         evaluation,
                     ));
                 }
                 Ok(WalkStep::UndecidedSuccessor) => {
-                    return Ok(undecided_successor(run.estimate(claim.timed)));
+                    return Ok(undecided_successor(run.estimate(claim.timed, &n)?));
                 }
                 Ok(WalkStep::Terminal { .. } | WalkStep::TimeLocked) => {
                     return self.terminal_behaviours(
@@ -1291,11 +1485,11 @@ impl Plan<'_> {
                     returned,
                 }) => (holds, weight, returned),
             };
-            run.position(holds, &step_weight);
+            run.position(holds, step_weight.value(), &n)?;
             if !returned {
                 continue;
             }
-            run.close(claim.timed);
+            run.close(claim.timed, &n)?;
             tally.counted = run.counted(claim.timed).count();
             if let Err(stop) = budget.admit_size(Setting::StatisticalMaxSamples, tally.counted) {
                 return self.budget_stop(stop, StatisticalLimit::MaxSamples);
@@ -1303,14 +1497,13 @@ impl Plan<'_> {
             if run.counted(claim.timed).count() < regeneration.min_cycles {
                 continue;
             }
-            let Some(interval) = run
-                .interval_within(claim.timed, &regeneration.z_upper, iota)
-                .map_err(StatisticalRefusal::Internal)?
+            let Some(interval) =
+                run.interval_within(claim.timed, &regeneration.z_upper, iota, &n)?
             else {
                 continue;
             };
             let (decision, bounds) =
-                interval_decision(claim.bound(), &interval.estimate, &interval.half_width);
+                interval_decision(claim.bound(), &interval.estimate, &interval.half_width, &n)?;
             return Ok(TestEnd::Decided(Decided {
                 decision,
                 estimate: Some(interval.estimate),
@@ -1336,12 +1529,12 @@ impl Plan<'_> {
         tally: &mut Tally,
         witnesses: &mut Witnesses,
         budget: &Budget,
-    ) -> Result<TestEnd, StatisticalRefusal> {
+    ) -> Result<TestEnd, Flow> {
+        let n = self.num;
         let claim = self.request.claim;
         let iota = claim.confidence().indifference();
         let limits = self.request.limits;
-        let count = okamoto_sample_count(&self.alpha, &self.beta, iota)
-            .map_err(StatisticalRefusal::Internal)?;
+        let count = okamoto_sample_count(&self.alpha, &self.beta, iota, &n)?;
         for limit in [StatisticalLimit::MaxSamples, StatisticalLimit::MaxDraws] {
             let value = limits.value(limit);
             if count > Integer::from(value) {
@@ -1359,7 +1552,7 @@ impl Plan<'_> {
         // The probe behaviour at trace index `test` is not counted: the test
         // entered this mode because it terminated, so it is not an
         // independent draw. `N` fresh behaviours follow it.
-        let mut sum = int(0);
+        let mut sum = n.int(0)?;
         let mut behaviours: u64 = 0;
         while behaviours < required {
             if let Err(stop) =
@@ -1376,7 +1569,7 @@ impl Plan<'_> {
                     tests: self.tests,
                 })?;
             let mut walk = sampler.walk(subject, self.request.seed, trace);
-            let mut run = Run::new();
+            let mut run = Run::new(&n)?;
             let value = loop {
                 if let Err(stop) =
                     budget.admit_size(Setting::StatisticalMaxDraws, tally.draws.saturating_add(1))
@@ -1389,53 +1582,52 @@ impl Plan<'_> {
                 ) {
                     return self.budget_stop(stop, StatisticalLimit::MaxCycleSteps);
                 }
-                if let Some(cause) = cancelled(self.cancel) {
+                if let Some(cause) = cancelled(self.num.bounds().cancel()) {
                     return Ok(TestEnd::Stopped(StatisticalStop::Cancelled(cause)));
                 }
                 let step = walk.step();
                 tally.draws += 1;
                 match step {
-                    Err(halt) => return halted(halt),
+                    Err(halt) => return halted(halt, &n),
                     Ok(WalkStep::Undefined {
                         evaluation,
                         steps,
                         timed,
                     }) => {
-                        let value = WitnessValue::Undefined(evaluation.clone());
+                        let value = undefined_value(&evaluation, &n)?;
                         let end = timed.then_some(SampleEnd::Complete);
-                        witnesses.undefined = Some(witness(index, trace, steps, end, value));
+                        witnesses.undefined = Some(witness(index, trace, steps, end, value, &n)?);
                         return Ok(undefined(index, trace, None, evaluation));
                     }
                     Ok(WalkStep::UndecidedSuccessor) => return Ok(undecided_successor(None)),
-                    Ok(WalkStep::Terminal { holds }) => break int(i64::from(holds)),
-                    Ok(WalkStep::TimeLocked) => break int(0),
+                    Ok(WalkStep::Terminal { holds }) => break n.int(i64::from(holds))?,
+                    Ok(WalkStep::TimeLocked) => break n.int(0)?,
                     Ok(WalkStep::Position {
                         holds,
-                        weight: Weight(weight),
+                        weight,
                         returned,
                     }) => {
-                        run.position(holds, &weight);
+                        run.position(holds, weight.value(), &n)?;
                         if !returned {
                             continue;
                         }
-                        run.close(true);
+                        run.close(true, &n)?;
                         if run.counted(true).count() >= regeneration.min_cycles {
                             break run
-                                .estimate(true)
+                                .estimate(true, &n)?
                                 .ok_or(StatisticalRefusal::Internal(EMPTY_FIXED_SAMPLE))?;
                         }
                     }
                 }
             };
-            sum = sum.add(&value);
+            sum = n.add(&sum, &value)?;
             behaviours += 1;
             // The probe's trace is part of the test's range, uncounted.
             tally.behaviours = behaviours + 1;
             tally.counted = behaviours;
         }
-        let estimate = quotient(&sum, &Rational::from_integer(Integer::from(required)))
-            .map_err(StatisticalRefusal::Internal)?;
-        let (decision, interval) = interval_decision(claim.bound(), &estimate, iota);
+        let estimate = quotient(&sum, &n.count(required)?, &n)?;
+        let (decision, interval) = interval_decision(claim.bound(), &estimate, iota, &n)?;
         Ok(TestEnd::Decided(Decided {
             decision,
             estimate: Some(estimate),
@@ -1444,41 +1636,67 @@ impl Plan<'_> {
         }))
     }
 
-    fn basis(&self, samples: u64, draws: u64) -> StatisticalBasis {
-        StatisticalBasis {
-            method: self.request.method,
-            delay_grid_bits: self
-                .request
-                .claim
-                .timed
-                .then_some(self.request.timed_sampling.q),
-            confidence: self.request.claim.confidence().clone(),
-            samples,
-            draws,
-            tests: self.tests,
-            alpha_per_test: self.alpha.clone(),
-            beta_per_test: self.beta.clone(),
-            coverage: self.request.method.coverage(),
-        }
+    /// The outcome of a run stopped by the kernel before or between tests,
+    /// with the basis and provenance it had reached.
+    fn stopped_outcome(
+        &self,
+        stop: Stop,
+        provenance: Vec<TestProvenance>,
+    ) -> Result<StatisticalOutcome, StatisticalRefusal> {
+        Ok(StatisticalOutcome::Stopped {
+            stop: stopped(stop),
+            partial: Box::new(self.basis(0, 0).map_err(Flow::into_refusal)?),
+            provenance: self.provenance(provenance).map_err(Flow::into_refusal)?,
+        })
     }
 
-    fn provenance(&self, tests: Vec<TestProvenance>) -> StatisticalProvenance {
-        StatisticalProvenance {
-            seed: self.request.seed,
-            sampler: self.request.sampler.clone(),
-            timed_horizon: self.request.claim.timed_horizon().cloned(),
-            delay_grid_bits: self
-                .request
-                .claim
-                .timed
-                .then_some(self.request.timed_sampling.q),
-            max_sample_steps: self
-                .request
-                .claim
-                .timed
-                .then_some(self.request.timed_sampling.max_sample_steps),
-            tests,
-        }
+    fn basis(&self, samples: u64, draws: u64) -> Result<StatisticalBasis, Flow> {
+        self.num.reporting(|n| {
+            let confidence = self.request.claim.confidence();
+            Ok(StatisticalBasis {
+                method: self.request.method,
+                delay_grid_bits: self
+                    .request
+                    .claim
+                    .timed
+                    .then_some(self.request.timed_sampling.q),
+                confidence: StatisticalConfidence::new(
+                    n.copy(confidence.alpha())?,
+                    n.copy(confidence.beta())?,
+                    n.copy(confidence.indifference())?,
+                )
+                .map_err(|_| {
+                    internal_refusal("a-claim-confidence-is-in-the-open-unit-interval")
+                })?,
+                samples,
+                draws,
+                tests: self.tests,
+                alpha_per_test: n.copy(&self.alpha)?,
+                beta_per_test: n.copy(&self.beta)?,
+                coverage: self.request.method.coverage(),
+            })
+        })
+    }
+
+    fn provenance(&self, tests: Vec<TestProvenance>) -> Result<StatisticalProvenance, Flow> {
+        self.num.reporting(|n| {
+            Ok(StatisticalProvenance {
+                seed: self.request.seed,
+                sampler: self.request.sampler.clone(),
+                timed_horizon: n.copy_option(self.request.claim.timed_horizon())?,
+                delay_grid_bits: self
+                    .request
+                    .claim
+                    .timed
+                    .then_some(self.request.timed_sampling.q),
+                max_sample_steps: self
+                    .request
+                    .claim
+                    .timed
+                    .then_some(self.request.timed_sampling.max_sample_steps),
+                tests,
+            })
+        })
     }
 }
 
@@ -1488,8 +1706,9 @@ fn test_result(
     decided: Decided,
     tally: &Tally,
     quantile: Option<&Rational>,
-) -> TestResult {
-    TestResult {
+    n: &Numbers<'_>,
+) -> Result<TestResult, Stop> {
+    Ok(TestResult {
         index,
         initial: subject.initial,
         binding: subject.binding.clone(),
@@ -1497,11 +1716,11 @@ fn test_result(
         decision: decided.decision,
         estimate: decided.estimate,
         interval: decided.interval,
-        quantile: quantile.and_then(|q| tally.quantile(q)),
+        quantile: quantile.map(|q| tally.quantile(q, n)).transpose()?.flatten(),
         samples: tally.counted,
         draws: tally.draws,
         undefined: decided.undefined,
-    }
+    })
 }
 
 /// How unfavourable a decision is to the claim: a rejection most.
@@ -1517,25 +1736,33 @@ fn severity(decision: Decision) -> u8 {
 /// Undecided, then Accepted), then the smallest margin (`estimate − θ` for
 /// `>= θ`, `θ − estimate` for `<= θ` and the strict `< θ`; no estimate is
 /// the worst margin), then the lowest index.
-fn least_favourable(tests: &[TestResult], comparison: Cmp) -> Option<&TestResult> {
-    let worse = |candidate: &TestResult, current: &TestResult| -> bool {
+fn least_favourable<'t>(
+    tests: &'t [TestResult],
+    comparison: Cmp,
+    n: &Numbers<'_>,
+) -> Result<Option<&'t TestResult>, Stop> {
+    let worse = |candidate: &TestResult, current: &TestResult| -> Result<bool, Stop> {
         let (a, b) = (severity(candidate.decision), severity(current.decision));
         if a != b {
-            return a < b;
+            return Ok(a < b);
         }
         match (&candidate.estimate, &current.estimate) {
-            (None, Some(_)) => true,
-            (Some(_) | None, None) => false,
+            (None, Some(_)) => Ok(true),
+            (Some(_) | None, None) => Ok(false),
             (Some(candidate), Some(current)) => match comparison {
-                Cmp::AtLeast => candidate < current,
-                Cmp::AtMost | Cmp::Below => candidate > current,
+                Cmp::AtLeast => n.lt(candidate, current),
+                Cmp::AtMost | Cmp::Below => n.gt(candidate, current),
             },
         }
     };
-    tests.iter().fold(None, |chosen, test| match chosen {
-        Some(current) if !worse(test, current) => Some(current),
-        _ => Some(test),
-    })
+    let mut chosen: Option<&TestResult> = None;
+    for test in tests {
+        chosen = match chosen {
+            Some(current) if !worse(test, current)? => Some(current),
+            _ => Some(test),
+        };
+    }
+    Ok(chosen)
 }
 
 /// The claim's decision from its tests' (FR-189 "Decision and stops"):
@@ -1553,7 +1780,8 @@ fn claim_decision(tests: &[TestResult]) -> Decision {
 }
 
 /// Decide `request`'s claim from `sampler`'s behaviours (FR-189 to
-/// FR-191), polling `cancel` before each draw.
+/// FR-191), polling the run's cancellation before each draw. Its exact
+/// arithmetic runs under `numbers`: the run's value limits and storage owner.
 ///
 /// The outcome is a function of the claim, the tests, the method, the
 /// seed, the sampler's behaviours and the limits (FR-191
@@ -1573,38 +1801,11 @@ fn claim_decision(tests: &[TestResult]) -> Decision {
 /// when the sampler returns a fraction for a Bernoulli test;
 /// [`StatisticalRefusal::Internal`] when an exact-arithmetic invariant
 /// breaks.
+#[implements("FR-621-AC-15")]
 pub fn check_sampled<S: BehaviourSampler>(
     request: SampledRequest<'_>,
     sampler: &mut S,
-    cancel: &Cancel,
-) -> Result<StatisticalOutcome, StatisticalRefusal> {
-    check_sampled_with_meter(
-        request,
-        sampler,
-        cancel,
-        Meter::new(ScalarLimits {
-            integer_bits: u64::MAX,
-            decimal_digits: u64::MAX,
-            scale_expansion: u64::MAX,
-            text_input_bytes: u64::MAX,
-            text_scalars: u64::MAX,
-            normalized_scalars: u64::MAX,
-            unit_edges: u64::MAX,
-            value_occurrences: u64::MAX,
-            work_units: u64::MAX,
-            result_units: u64::MAX,
-            projection_bytes: u64::MAX,
-        })
-        .with_cancel(cancel.clone()),
-    )
-}
-
-#[implements("FR-621-AC-15")]
-fn check_sampled_with_meter<S: BehaviourSampler>(
-    request: SampledRequest<'_>,
-    sampler: &mut S,
-    cancel: &Cancel,
-    clause_meter: Meter,
+    numbers: &Numbers<'_>,
 ) -> Result<StatisticalOutcome, StatisticalRefusal> {
     if request.workers == 0 {
         return Err(StatisticalRefusal::Workers);
@@ -1638,26 +1839,46 @@ fn check_sampled_with_meter<S: BehaviourSampler>(
             tests,
         });
     }
-    let m = int(i64::from(tests));
+    let n = *numbers;
+    let before_tests = |flow: Flow| flow.into_refusal();
+    // The per-test levels are the run's basis: they are built without
+    // observing the cancellation so that a run cancelled before it starts
+    // still ends as a stopped run with its basis, at its first checkpoint.
     let confidence = request.claim.confidence();
-    let mut plan = Plan {
+    let (alpha, beta) = n
+        .reporting(|quiet| -> Result<_, Flow> {
+            let m = quiet.int(i64::from(tests))?;
+            Ok((
+                quotient(confidence.alpha(), &m, quiet)?,
+                quotient(confidence.beta(), &m, quiet)?,
+            ))
+        })
+        .map_err(before_tests)?;
+    let plan = Plan {
         request,
-        cancel,
+        num: n,
         tests,
-        alpha: quotient(confidence.alpha(), &m).map_err(StatisticalRefusal::Internal)?,
-        beta: quotient(confidence.beta(), &m).map_err(StatisticalRefusal::Internal)?,
-        clause_meter,
+        alpha,
+        beta,
     };
     let regenerative = match request.method {
         StatisticalMethod::Regenerative { min_cycles } => {
-            let z = normal_quantile_upper(least(&plan.alpha, &plan.beta)).map_err(|failure| {
-                match failure {
-                    QuantileFailure::BeyondPrecision => {
-                        StatisticalRefusal::ConfidenceBeyondPrecision
-                    }
-                    QuantileFailure::Fault(inner) => StatisticalRefusal::Internal(inner),
+            let least = match n.least(&plan.alpha, &plan.beta) {
+                Ok(least) => least,
+                Err(stop) => return plan.stopped_outcome(stop, Vec::new()),
+            };
+            let z = match normal_quantile_upper(least, &n) {
+                Ok(z) => z,
+                Err(QuantileFailure::BeyondPrecision) => {
+                    return Err(StatisticalRefusal::ConfidenceBeyondPrecision);
                 }
-            })?;
+                Err(QuantileFailure::Fault(inner)) => {
+                    return Err(StatisticalRefusal::Internal(inner));
+                }
+                Err(QuantileFailure::Stopped(stop)) => {
+                    return plan.stopped_outcome(stop, Vec::new());
+                }
+            };
             Some(Regeneration {
                 z_upper: z,
                 min_cycles,
@@ -1676,8 +1897,11 @@ fn check_sampled_with_meter<S: BehaviourSampler>(
     let q = (request.claim.form() == ClaimForm::Quantile)
         .then(|| request.claim.bound().threshold.clone());
     for (index, subject) in (0_u32..).zip(request.tests) {
-        let mut tally = Tally::new();
-        let end = match &regenerative {
+        let mut tally = match Tally::new(&n) {
+            Ok(tally) => tally,
+            Err(stop) => return plan.stopped_outcome(stop, provenance),
+        };
+        let flow = match &regenerative {
             Some(regeneration) => plan.regenerative_test(
                 index,
                 subject,
@@ -1685,9 +1909,10 @@ fn check_sampled_with_meter<S: BehaviourSampler>(
                 regeneration,
                 &mut tally,
                 &mut witnesses,
-            )?,
-            None => plan.sampled_test(index, subject, sampler, &mut tally, &mut witnesses)?,
+            ),
+            None => plan.sampled_test(index, subject, sampler, &mut tally, &mut witnesses),
         };
+        let end = flow.or_else(Flow::into_end)?;
         let used = match regenerative {
             Some(_) => tally.behaviours.max(u64::from(tally.draws > 0)),
             None => tally.draws,
@@ -1709,41 +1934,70 @@ fn check_sampled_with_meter<S: BehaviourSampler>(
         samples = samples.saturating_add(tally.counted);
         draws = draws.saturating_add(tally.draws);
         match end {
-            TestEnd::Decided(decided) => {
-                results.push(test_result(index, subject, decided, &tally, q.as_ref()))
-            }
+            TestEnd::Decided(decided) => results.push(
+                n.reporting(|r| test_result(index, subject, decided, &tally, q.as_deref(), r))
+                    .map_err(setup_stop)?,
+            ),
             TestEnd::Undefined(decided) => {
-                results.push(test_result(index, subject, decided, &tally, q.as_ref()));
+                results.push(
+                    n.reporting(|r| test_result(index, subject, decided, &tally, q.as_deref(), r))
+                        .map_err(setup_stop)?,
+                );
                 break;
             }
             TestEnd::Stopped(stop) => {
                 return Ok(StatisticalOutcome::Stopped {
                     stop,
-                    partial: Box::new(plan.basis(samples, draws)),
-                    provenance: plan.provenance(provenance),
+                    partial: Box::new(
+                        plan.basis(samples, draws).map_err(Flow::into_refusal)?,
+                    ),
+                    provenance: plan.provenance(provenance).map_err(Flow::into_refusal)?,
                 });
             }
             TestEnd::Unsupported(cause) => {
                 return Ok(StatisticalOutcome::Unsupported {
                     cause,
-                    provenance: plan.provenance(provenance),
+                    provenance: plan.provenance(provenance).map_err(Flow::into_refusal)?,
                 });
             }
         }
     }
     let decision = claim_decision(&results);
-    let bound = request.claim.verdict_bound().clone();
-    let chosen = least_favourable(&results, request.claim.bound().comparison);
+    let (bound, chosen_values) = n
+        .reporting(|r| -> Result<_, Stop> {
+            let own = request.claim.verdict_bound();
+            let bound = VerdictBound {
+                form: own.form,
+                comparison: own.comparison,
+                threshold: r.copy(&own.threshold)?,
+                level: r.copy_option(own.level.as_ref())?,
+            };
+            let chosen = least_favourable(&results, request.claim.bound().comparison, r)?;
+            let values = match chosen {
+                Some(test) => (
+                    r.copy_option(test.estimate.as_ref())?,
+                    copy_interval(test.interval.as_ref(), r)?,
+                    test.quantile
+                        .as_ref()
+                        .map(|quantile| copy_measure(quantile, r))
+                        .transpose()?,
+                ),
+                None => (None, None, None),
+            };
+            Ok((bound, values))
+        })
+        .map_err(setup_stop)?;
+    let (estimate, interval, quantile) = chosen_values;
     let witnesses_found = witnesses.found();
     Ok(StatisticalOutcome::Completed(Box::new(
         StatisticalVerdict {
             decision,
             bound,
-            estimate: chosen.and_then(|test| test.estimate.clone()),
-            interval: chosen.and_then(|test| test.interval.clone()),
-            quantile: chosen.and_then(|test| test.quantile.clone()),
-            basis: plan.basis(samples, draws),
-            provenance: plan.provenance(provenance),
+            estimate,
+            interval,
+            quantile,
+            basis: plan.basis(samples, draws).map_err(Flow::into_refusal)?,
+            provenance: plan.provenance(provenance).map_err(Flow::into_refusal)?,
             tests: results,
             witnesses: witnesses.into_vec(),
             witnesses_found,
