@@ -34,7 +34,7 @@ use std::sync::Arc;
 
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
-use filament_exact::{CardinalityBound, CollectionKind, CollectionType, Meter, ValueType};
+use filament_exact::{CardinalityBound, CollectionKind, CollectionType, ValueType};
 use fsl_foundation::IntakeLimits;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::conformance::{resolve_redefinition_target, RedefinitionTargetOutcome};
@@ -419,6 +419,8 @@ pub fn population_document(shape: ModelShape, members: usize) -> PopulationDocum
 /// subtype closure and a declared maximum of `document`'s own size.
 pub fn admit_population(view: &EffectiveView, document: &PopulationDocument) -> AdmissionOutcome {
     let mut meter = AdmissionMeter::new(PopulationAdmissionLimits::default());
+    let bounds = crate::route::bounds(crate::check::SCALAR_UNLIMITED);
+    let storage = crate::route::builder();
     admit_binding(
         view,
         document,
@@ -426,6 +428,8 @@ pub fn admit_population(view: &EffectiveView, document: &PopulationDocument) -> 
         GeneralizationClosure::Closed,
         Some(u64::try_from(document.members.len()).unwrap_or(u64::MAX)),
         &mut meter,
+        &bounds,
+        &storage,
     )
 }
 
@@ -442,6 +446,8 @@ pub fn admit_unchanged_invocation(
     let effect = OperationEffect::default();
     let mut pre_meter = AdmissionMeter::new(PopulationAdmissionLimits::default());
     let mut post_meter = AdmissionMeter::new(PopulationAdmissionLimits::default());
+    let bounds = crate::route::bounds(crate::check::SCALAR_UNLIMITED);
+    let storage = crate::route::builder();
     admit_invocation(
         InvocationContext {
             view,
@@ -458,6 +464,8 @@ pub fn admit_unchanged_invocation(
         },
         &mut pre_meter,
         &mut post_meter,
+        &bounds,
+        &storage,
     )
 }
 
@@ -498,8 +506,9 @@ pub fn query_all_instances_of_root(
         ValueType::Reference(root),
         Some(CardinalityBound::new(0, maximum).expect("0 <= any maximum")),
     );
-    let mut meter = Meter::new(crate::check::SCALAR_UNLIMITED);
-    evaluate_all_instances(binding, &collection, &mut meter)
+    let bounds = crate::route::bounds(crate::check::SCALAR_UNLIMITED);
+    let storage = crate::route::builder();
+    evaluate_all_instances(binding, &collection, &bounds, &storage)
 }
 
 /// `resolve_redefinition_target` for the chain root's field: one model

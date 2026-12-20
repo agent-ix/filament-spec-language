@@ -7,7 +7,7 @@
 //! closure_certificate, zone_certificate and probability_certificate suites.
 
 use crate::world::{Model, Operation, World};
-use filament_exact::{Cancel, Integer, Rational, ScalarLimits};
+use filament_exact::{Cancel, Integer, Rational};
 use fsl_analyze::model_check::{check_model, ModelCheckRequest};
 use fsl_analyze::zone_check::{
     check_timed_model, ZoneCheckItem, ZoneCheckLimits, ZoneCheckOutcome, ZoneCheckRequest,
@@ -30,26 +30,9 @@ const INPUT_BYTES: usize = 64;
 const DOCUMENT_BYTES: u64 = 64 * 1024;
 const PACKAGE_BYTES: u64 = 1024 * 1024;
 
-fn scalar_limits() -> ScalarLimits {
-    ScalarLimits {
-        integer_bits: 256,
-        decimal_digits: 256,
-        scale_expansion: 256,
-        text_input_bytes: DOCUMENT_BYTES,
-        text_scalars: DOCUMENT_BYTES,
-        normalized_scalars: DOCUMENT_BYTES,
-        unit_edges: 256,
-        value_occurrences: 4096,
-        work_units: 1_000_000,
-        result_units: 256 * 1024,
-        projection_bytes: 256 * 1024,
-    }
-}
-
 fn simulation(world: &World) -> ModelSimulationRequest<'_> {
     let mut request = world.simulation();
     request.limits.expansion.max_candidates = 64;
-    request.limits.meter = scalar_limits();
     request.limits.emit = fsl_package::EmitLimits::new(PACKAGE_BYTES);
     request
 }
@@ -325,7 +308,7 @@ fn document_limits() -> ProbabilityDocumentLimits {
         states: 16,
         edges: 16,
         scalar_bits: 64,
-        accounting: scalar_limits(),
+        state_edge_visits: 1_000_000,
     }
 }
 

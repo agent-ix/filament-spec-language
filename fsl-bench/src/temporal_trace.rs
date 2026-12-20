@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 use fsl_eval::temporal::evidence::TraceBinding;
 
-use filament_exact::ScalarLimits;
+use filament_exact::ValueLimits;
 use fsl_foundation::progress::{ProgressAssertion, ProgressClosure, ProgressCompleteness};
 use fsl_package::ClockConfiguration;
 use fsl_replay::spine::{
@@ -82,7 +82,7 @@ fn timestamped(stamped: &[(u64, u8)], closed: bool) -> TraceInput {
     }
 }
 
-fn evaluate(name: &str, trace: TraceInput, work_units: u64) -> ClauseRunReport {
+fn evaluate(name: &str, trace: TraceInput, value_occurrences: u64) -> ClauseRunReport {
     let clocks = RequestClocks::new(BTreeMap::from([
         (
             "steps".to_owned(),
@@ -116,10 +116,11 @@ fn evaluate(name: &str, trace: TraceInput, work_units: u64) -> ClauseRunReport {
         },
         limits: Default::default(),
         observation_limits: Default::default(),
-        accounting: ScalarLimits {
-            work_units,
+        accounting: ValueLimits {
+            value_occurrences,
             ..crate::world::AMPLE
         },
+        cancel: filament_exact::Cancel::new(),
         clocks,
     })
     .expect("the fixed nonempty source forms a request");
@@ -147,7 +148,7 @@ fn evaluate(name: &str, trace: TraceInput, work_units: u64) -> ClauseRunReport {
 /// Generate at most sixteen positions from at most 34 bytes, mutating valid
 /// lasso and timestamped seeds. Covers empty loops, splits past the end,
 /// bounded-profile lasso refusals, finite traces, repeated and unordered stamps,
-/// open monitor scopes and exhausted evaluation budgets.
+/// open monitor scopes and reached value bounds.
 ///
 /// # Panics
 /// Panics if the real route returns internal failure, fails to reach temporal

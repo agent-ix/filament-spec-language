@@ -15,7 +15,7 @@ use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 
 use filament_checked::key::DeclarationKey;
-use filament_exact::ScalarLimits;
+use filament_exact::ValueLimits;
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{ExpansionLimits, ModelSimulationRequest, PopulationUniverse};
@@ -31,8 +31,8 @@ use serde_json::{json, Value as Json};
 pub const BOOLEAN: &str = "ix://filament/native/Boolean";
 
 /// The evaluation budget every axis runs under: ample, so a bench measures
-/// the engine and never a meter stop.
-pub const AMPLE: ScalarLimits = ScalarLimits {
+/// the engine and never a bound stop.
+pub const AMPLE: ValueLimits = ValueLimits {
     integer_bits: 1 << 20,
     decimal_digits: 1 << 20,
     scale_expansion: 1 << 20,
@@ -41,9 +41,6 @@ pub const AMPLE: ScalarLimits = ScalarLimits {
     normalized_scalars: 1 << 20,
     unit_edges: 1 << 20,
     value_occurrences: 1 << 20,
-    work_units: 1 << 30,
-    result_units: 1 << 30,
-    projection_bytes: 1 << 30,
 };
 
 /// The candidate ceiling of one expansion every axis runs under.
@@ -512,7 +509,6 @@ impl World {
                 expansion: ExpansionLimits {
                     max_candidates: MAX_CANDIDATES,
                 },
-                meter: AMPLE,
                 emit: fsl_package::EmitLimits::new(1 << 32),
             },
         }

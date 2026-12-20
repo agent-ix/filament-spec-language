@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 
-use filament_exact::{Cancel, ScalarLimits};
+use filament_exact::{Cancel, ValueLimits};
 use filament_semantic_value::supplied_stop::SuppliedLimits;
 use fsl_foundation::{Code, SourceIdentity};
 use fsl_package::{
@@ -23,7 +23,7 @@ use fsl_semantics::model::object_environment::ObjectEnvironment;
 #[path = "../../examples/config-version/spine_unit.rs"]
 mod config_version;
 
-const CALL_LIMITS: ScalarLimits = ScalarLimits {
+const CALL_LIMITS: ValueLimits = ValueLimits {
     integer_bits: 4096,
     decimal_digits: 4096,
     scale_expansion: 4096,
@@ -32,9 +32,6 @@ const CALL_LIMITS: ScalarLimits = ScalarLimits {
     normalized_scalars: 4096,
     unit_edges: 4096,
     value_occurrences: 4096,
-    work_units: 10_000,
-    result_units: 16_384,
-    projection_bytes: 16_384,
 };
 
 struct Seed {

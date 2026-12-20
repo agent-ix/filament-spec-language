@@ -24,7 +24,7 @@
 //! once each, with peak RSS.
 
 use criterion::{criterion_group, criterion_main, BatchSize, BenchmarkId, Criterion};
-use filament_semantic_value::declaration::DEFAULT_WORK_UNITS;
+use filament_semantic_value::declaration::DEFAULT_ANCESTOR_STEPS;
 use fsl_bench::check::{
     admit_object_types, call_chain, check, enum_binding, enum_members, independent, object_chain,
 };
@@ -109,7 +109,7 @@ fn object_chains(c: &mut Criterion) {
         group.bench_with_input(BenchmarkId::from_parameter(depth), &depth, |b, &depth| {
             b.iter_batched(
                 || object_chain(depth),
-                |types| admit_object_types(types, DEFAULT_WORK_UNITS),
+                |types| admit_object_types(types, DEFAULT_ANCESTOR_STEPS),
                 BatchSize::LargeInput,
             );
         });

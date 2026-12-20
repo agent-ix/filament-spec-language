@@ -112,8 +112,11 @@ pub fn packages_for_request(
 }
 
 // Fixed benchmark phase policy: strict admission measures completed reads.
-// I2 work is independent of the scalar evaluation work in world::AMPLE.
+// I2 work is independent of the value limits in world::AMPLE.
 const I2_WORK_UNITS: u64 = 1 << 30;
+
+/// The output owner's cumulative preparation work of one replay probe.
+pub const OUTPUT_WORK_UNITS: u64 = 1 << 30;
 
 /// Strict-read limits shared by the timed package/read axis and its probes:
 /// 2^30 I2 work units, with all byte, storage and structural bounds unchanged.
@@ -684,7 +687,7 @@ mod tests {
             let limits = fsl_replay::ReplayLimits::default().with_input_bytes(1 << 30);
             let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
                 fsl_foundation::budget::OutputAdmissionLimits {
-                    work_units: request.accounting_limits.work_units,
+                    work_units: crate::package::OUTPUT_WORK_UNITS,
                     output_bytes: u64::MAX,
                 },
             );
@@ -817,7 +820,7 @@ mod tests {
         assert!(request.observation.is_none());
         let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: request.accounting_limits.work_units,
+                work_units: crate::package::OUTPUT_WORK_UNITS,
                 output_bytes: u64::MAX,
             },
         );
@@ -855,7 +858,7 @@ mod tests {
         assert!(request.observation.is_none());
         let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: request.accounting_limits.work_units,
+                work_units: crate::package::OUTPUT_WORK_UNITS,
                 output_bytes: u64::MAX,
             },
         );
