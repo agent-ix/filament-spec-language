@@ -88,8 +88,7 @@ pub(super) fn deep_world(
     .expect("the kept operation clauses parse");
     let checking = CheckingLimits::default()
         .with_nodes(u64::MAX >> 8)
-        .with_input_bytes(u64::MAX)
-        .with_work_budget(u64::MAX >> 8);
+        .with_input_bytes(u64::MAX);
     let graph = PackageDeclarations::assemble(
         parsed.source().reference().clone(),
         "fixture".to_owned(),

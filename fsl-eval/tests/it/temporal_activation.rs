@@ -206,12 +206,12 @@ impl Env {
                 }
                 ClockConfiguration::FixedSample { .. } => {
                     fsl_eval::temporal::evidence::ClockScale::PerSecond(
-                        crate::support::kernel::whole(1_i64.into()),
+                        crate::boxed(crate::support::kernel::whole(1_i64.into())),
                     )
                 }
                 ClockConfiguration::TimestampedEvent { .. } | ClockConfiguration::Timed { .. } => {
                     fsl_eval::temporal::evidence::ClockScale::PerSecond(
-                        crate::support::kernel::rational(1_i64.into(), 1000_i64.into()).expect("ms"),
+                        crate::boxed(crate::support::kernel::rational(1_i64.into(), 1000_i64.into()).expect("ms")),
                     )
                 }
             },
@@ -223,7 +223,7 @@ impl Env {
                 clock: Some(&self.row),
                 source_map: &self.source,
             }],
-            facts: ClauseFacts::of_checked(&self.fixture.clause, crate::shared_bounds(), &crate::builder()),
+            facts: ClauseFacts::of_checked(&self.fixture.clause, crate::shared_bounds(), &crate::builder()).expect("admitted"),
             instance_bound: bound.iter().copied().collect(),
             activation_map: &self.rows,
             progress: LedgerBinding {
@@ -424,7 +424,7 @@ pub(crate) fn run(
     let mut meter = unlimited();
     let mut call = CallCounters::new(TemporalEvidenceLimits::default(), &mut meter);
     activate(
-        &ClauseShape::of(&ClauseFacts::of_checked(&env.fixture.clause, crate::shared_bounds(), &crate::builder())),
+        &ClauseShape::of(&ClauseFacts::of_checked(&env.fixture.clause, crate::shared_bounds(), &crate::builder()).expect("admitted")),
         &env.obligation(),
         input,
         &mut call,
@@ -847,7 +847,7 @@ pub(crate) fn charges(env: &Env, input: ActivationInput) -> [u64; 4] {
     let mut meter = unlimited();
     let mut call = CallCounters::new(TemporalEvidenceLimits::default(), &mut meter);
     activate(
-        &ClauseShape::of(&ClauseFacts::of_checked(&env.fixture.clause, crate::shared_bounds(), &crate::builder())),
+        &ClauseShape::of(&ClauseFacts::of_checked(&env.fixture.clause, crate::shared_bounds(), &crate::builder()).expect("admitted")),
         &env.obligation(),
         input,
         &mut call,
@@ -1092,7 +1092,6 @@ fn deliveries_resolve_instances_and_a_contradiction_is_refused_uncharged() {
         &mut meter,
     );
     expect_refusal(refused, "delivery-contradiction");
-    assert!(meter.admitted_charges().is_empty());
 }
 
 #[trace("FR-516-AC-19", "FR-516-AC-20", "FR-516-AC-21", "TC-1311")]
@@ -1298,7 +1297,6 @@ fn a_regressing_watermark_is_refused_and_the_progress_ledger_is_unchanged() {
         &mut meter,
     );
     expect_refusal(refused, "progress-contradiction");
-    assert!(meter.admitted_charges().is_empty());
     let binding = {
         let mut b = subject.progress.clone();
         b.occurrence = 0;

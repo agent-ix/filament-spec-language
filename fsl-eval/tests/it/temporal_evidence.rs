@@ -336,7 +336,6 @@ struct Request {
     retained: u64,
     ledger_entry: u64,
     ceilings: TemporalEvidenceLimits,
-    meter_ceiling: u64,
 }
 
 impl Request {
@@ -356,7 +355,6 @@ impl Request {
             retained: 1,
             ledger_entry: 1,
             ceilings: TemporalEvidenceLimits::default(),
-            meter_ceiling: 1_000_000,
         }
     }
 
@@ -409,7 +407,6 @@ impl Request {
                 MemberEncoder::new().u64(self.ledger_entry).finish(),
             )
             .ceilings(&self.ceilings)
-            .meter_ceiling(self.meter_ceiling)
     }
 }
 
@@ -504,7 +501,6 @@ fn each_member_of_the_identity_list_changes_the_identity_alone() {
         ("lower boundary".into(), changed(|r| r.lower_boundary = 1)),
         ("retained instance".into(), changed(|r| r.retained += 1)),
         ("progress ledger".into(), changed(|r| r.ledger_entry += 1)),
-        ("meter ceiling".into(), changed(|r| r.meter_ceiling -= 1)),
     ];
     for counter in EvidenceCounter::ALL {
         variants.push((

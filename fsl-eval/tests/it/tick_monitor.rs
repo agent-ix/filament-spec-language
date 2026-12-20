@@ -61,19 +61,18 @@ impl Plan {
         for operator in self.fixture.facts.operators() {
             if let Some(CheckedInterval::Timed(interval)) = &operator.interval {
                 let scale = ratio(1000, 1);
-                let lower = interval.lower().mul(&scale);
-                let upper = interval.upper().map(|upper| upper.mul(&scale));
+                let lower = crate::boxed(crate::num::mul(interval.lower(), &scale));
+                let upper = interval
+                    .upper()
+                    .map(|upper| crate::boxed(crate::num::mul(upper, &scale)));
                 if let (Some(rate), Some(upper)) = (&self.capacity_rate, &upper) {
                     // FR-251 "Buffers": the upper bound plus the tick cover.
-                    let window = upper
-                        .add(&ratio(1, 1))
-                        .add(&ratio(2, 1).mul(&self.uncertainty));
-                    let _ = &lower;
-                    let product = rate.mul(&window);
-                    let cap = product.numerator().as_big().clone();
-                    let den = product.denominator().as_big().clone();
-                    let ceil = (cap + &den - 1) / den;
-                    capacities.insert(operator.node.index(), u64::try_from(ceil).unwrap() + 1);
+                    let cover = crate::num::mul(&ratio(2, 1), &self.uncertainty);
+                    let window = crate::num::add(&crate::num::add(upper, &ratio(1, 1)), &cover);
+                    let product = crate::num::mul(rate, &window);
+                    let cap = product.numerator().to_u64().expect("a small capacity");
+                    let den = product.denominator().to_u64().expect("a small capacity");
+                    capacities.insert(operator.node.index(), cap.div_ceil(den) + 1);
                 }
                 bounds.insert(
                     operator.node.index(),
@@ -90,14 +89,14 @@ impl Plan {
             formula: self.evaluator_clause.formula(),
             activation: self.evaluator_clause.activation(),
             bounds,
-            uncertainty: self.uncertainty.clone(),
+            uncertainty: crate::boxed(crate::num::copy(&self.uncertainty)),
             width_bits: self.width_bits,
             max_reading_gap: self.max_gap,
             capacities,
             activation_capacity: 8,
             unprojectable: Default::default(),
             exact: false,
-        }, crate::shared_bounds(), &crate::builder())
+        }, crate::shared_bounds(), &crate::builder()).expect("admitted")
     }
 }
 

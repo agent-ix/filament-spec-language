@@ -47,7 +47,7 @@ fn agree(body: &str, levels: &[i64]) {
                 bounds.insert(
                     operator.node.index(),
                     TickBound {
-                        lower: int(i64::try_from(interval.lower()).expect("a small bound")),
+                        lower: crate::boxed(int(i64::try_from(interval.lower()).expect("a small bound"))),
                         lower_closed: true,
                         upper: None,
                         upper_closed: false,
@@ -63,14 +63,14 @@ fn agree(body: &str, levels: &[i64]) {
         formula,
         activation: evaluator_clause.activation(),
         bounds,
-        uncertainty: int(0),
+        uncertainty: crate::boxed(int(0)),
         width_bits: 20,
         max_reading_gap: 1,
         capacities,
         activation_capacity: 8,
         unprojectable: Default::default(),
         exact: true,
-    }, crate::shared_bounds(), &crate::builder());
+    }, crate::shared_bounds(), &crate::builder()).expect("admitted");
     let atoms: Vec<(usize, i64)> = source_formula
         .nodes()
         .iter()
@@ -184,14 +184,14 @@ fn monitor_and_batch(
         formula,
         activation: evaluator_clause.activation(),
         bounds: BTreeMap::new(),
-        uncertainty: int(0),
+        uncertainty: crate::boxed(int(0)),
         width_bits: 20,
         max_reading_gap: 1,
         capacities,
         activation_capacity: 8,
         unprojectable: Default::default(),
         exact: true,
-    }, crate::shared_bounds(), &crate::builder());
+    }, crate::shared_bounds(), &crate::builder()).expect("admitted");
     let atoms: Vec<(usize, &str)> = source_formula
         .nodes()
         .iter()

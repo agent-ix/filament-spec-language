@@ -173,7 +173,7 @@ fn clock_size_counts_direct_and_optional_slots_on_source_and_strict_package() {
                     vec![true; usize::try_from(count.to_u64().unwrap()).unwrap()]
                 };
                 assert_eq!(
-                    timed.live_clocks(state.discrete(), &crate::ctx()),
+                    timed.live_clocks(state.discrete(), &crate::ctx()).expect("admitted"),
                     u64::try_from(3 + bits.iter().filter(|&&present| present).count()).unwrap()
                 );
                 let read = exact_size_step(&timed, &state, bits.len(), ctx);
@@ -364,8 +364,8 @@ fn clock_size_round_trips_kind_and_record_shape_association() {
             .unwrap();
         assert_eq!(model_key(system, &restored, ctx), original);
         assert_eq!(
-            timed.live_clocks(&restored, &crate::ctx()),
-            timed.live_clocks(state.discrete(), &crate::ctx())
+            timed.live_clocks(&restored, &crate::ctx()).expect("admitted"),
+            timed.live_clocks(state.discrete(), &crate::ctx()).expect("admitted")
         );
         let steps = timed
             .guarded_steps_with_budget(&restored, IdentityLimits::default(), ctx)
@@ -678,12 +678,12 @@ fn clock_size_counts_only_actual_map_keys_on_source_and_strict_package() {
                 .restore_state_key(&key, IdentityLimits::default(), ctx)
                 .expect("the model's native Text keys and Clock shells restore");
             assert_eq!(model_key(system, &state, ctx), key);
-            assert_eq!(timed.live_clocks(&state, &crate::ctx()), names.len() as u64);
+            assert_eq!(timed.live_clocks(&state, &crate::ctx()).expect("admitted"), names.len() as u64);
             assert_eq!(
                 timed
                     .places()
                     .iter()
-                    .filter(|place| timed.live(place, &state, &crate::ctx()))
+                    .filter(|place| timed.live(place, &state, &crate::ctx()).expect("admitted"))
                     .count(),
                 names.len()
             );
@@ -788,7 +788,7 @@ fn clock_size_restores_actual_bytes_map_keys_on_source_and_strict_package() {
             .restore_state_key(&bytes, IdentityLimits::default(), ctx)
             .expect("the native Bytes map restores");
         let timed = checked_subject(system);
-        assert_eq!(timed.live_clocks(&restored, &crate::ctx()), 2);
+        assert_eq!(timed.live_clocks(&restored, &crate::ctx()).expect("admitted"), 2);
         assert_eq!(model_key(system, &restored, ctx), bytes);
         let steps = timed
             .guarded_steps_with_budget(&restored, IdentityLimits::default(), ctx)
@@ -937,11 +937,11 @@ fn clock_size_follows_a_real_source_filter_into_its_exact_post_guard() {
             })
             .into(),
     }];
-    assert_eq!(timed.live_clocks(state.discrete(), &crate::ctx()), 12);
+    assert_eq!(timed.live_clocks(state.discrete(), &crate::ctx()).expect("admitted"), 12);
     for candidate in &expansion.steps {
         assert_operation(candidate, "reply");
         assert_eq!(candidate.post().reached_by().unwrap().written, written);
-        assert_eq!(timed.live_clocks(candidate.post(), &crate::ctx()), 10);
+        assert_eq!(timed.live_clocks(candidate.post(), &crate::ctx()).expect("admitted"), 10);
     }
     let after = timed
         .guarded_expansion_with_budget(step.post(), IdentityLimits::default(), &mut ctx)

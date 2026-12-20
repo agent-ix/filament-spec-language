@@ -724,7 +724,7 @@ fn a_timed_lasso_stops_on_a_cancelled_handle() {
 fn a_timed_lasso_refuses_an_unrolling_that_overflows() {
     let tiny = crate::support::kernel::rational(
         Integer::one(),
-        Integer::from(10_u64).pow(&Integer::from(30_u64), crate::shared_bounds(), &crate::builder()),
+        Integer::from(10_u64).pow(&Integer::from(30_u64), crate::shared_bounds(), &crate::builder()).expect("admitted"),
     )
     .expect("a non-zero denominator");
     assert!(matches!(
@@ -1007,7 +1007,7 @@ fn claim_accepts(
     // Every constant, in quarters of a ms; clock values past the ceiling
     // are held one past it, which every guard reads alike.
     let in_quarters = |value: &Rational| -> u64 {
-        let four = value.mul(&quarters(16));
+        let four = crate::num::mul(value, &quarters(16));
         assert!(four.is_integer(), "a constant in quarters of a ms");
         four.numerator().to_u64().expect("a small constant")
     };

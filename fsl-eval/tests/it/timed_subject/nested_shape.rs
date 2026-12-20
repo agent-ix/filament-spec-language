@@ -430,7 +430,7 @@ fn nested_clock_domain_uses_actual_selectors_and_retains_inactive_seeds() {
         let held = system(&world);
         let timed = TimedSystem::with_max_clocks(&held, "M", NonZeroU64::MIN, &crate::ctx()).unwrap();
         let initial = timed.initial(&crate::ctx()).unwrap().remove(0);
-        assert_eq!(timed.live_clocks(initial.discrete(), &crate::ctx()), 1);
+        assert_eq!(timed.live_clocks(initial.discrete(), &crate::ctx()).expect("admitted"), 1);
         timed
             .steps(&initial, &mut crate::ctx())
             .unwrap()

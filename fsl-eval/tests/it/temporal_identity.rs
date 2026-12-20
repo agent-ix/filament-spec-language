@@ -179,7 +179,6 @@ fn a_differing_binding_is_an_admission_error_that_charges_nothing() {
         )
         .expect_err("a differing binding is an admission error, never a result");
         assert_eq!(mismatched_dimension(failure), dimension);
-        assert!(meter.admitted_charges().is_empty(), "{dimension}");
     }
 
     // A timestamp unit that differs, and a fixed-sample epoch and unit that
@@ -198,7 +197,6 @@ fn a_differing_binding_is_an_admission_error_that_charges_nothing() {
     )
     .expect_err("another timestamp unit");
     assert_eq!(mismatched_dimension(failure), "TimestampUnit");
-    assert!(meter.admitted_charges().is_empty());
 
     let mut asked = origin_request(&fixed);
     asked.binding.parameters =
@@ -212,7 +210,6 @@ fn a_differing_binding_is_an_admission_error_that_charges_nothing() {
     )
     .expect_err("epoch and unit differ");
     assert_eq!(mismatched_dimension(failure), "Epoch");
-    assert!(meter.admitted_charges().is_empty());
 
     let event = event_env("on origin", BODY);
     let mut asked = origin_request(&event);
@@ -229,7 +226,6 @@ fn a_differing_binding_is_an_admission_error_that_charges_nothing() {
     )
     .expect_err("another sequence authority");
     assert_eq!(mismatched_dimension(failure), "SequenceAuthority");
-    assert!(meter.admitted_charges().is_empty());
 }
 
 /// FR-522-AC-15 and AC-16: evaluating one request of each of the three

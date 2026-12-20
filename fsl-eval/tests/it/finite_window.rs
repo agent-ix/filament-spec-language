@@ -374,7 +374,7 @@ fn run_with(
         None => crate::ctx(),
     };
     let result = evaluate_finite_window(
-        &fsl_eval::temporal::evidence::ClauseFacts::of_checked(&fixture.clause, crate::shared_bounds(), &crate::builder()),
+        &fsl_eval::temporal::evidence::ClauseFacts::of_checked(&fixture.clause, crate::shared_bounds(), &crate::builder()).expect("admitted"),
         &trace,
         &mut letters,
         &mut ctx,
@@ -533,7 +533,7 @@ fn a_same_position_guard_refusal_wins_over_an_unreached_lower_class_undefined() 
         };
         let mut window_meter = crate::ctx();
         let window_result = evaluate_finite_window(
-            &fsl_eval::temporal::evidence::ClauseFacts::of_checked(&source.clause, crate::shared_bounds(), &crate::builder()),
+            &fsl_eval::temporal::evidence::ClauseFacts::of_checked(&source.clause, crate::shared_bounds(), &crate::builder()).expect("admitted"),
             &trace,
             &mut window_letters,
             &mut window_meter,
@@ -587,7 +587,7 @@ fn a_same_position_capture_refusal_wins_over_an_unreached_lower_class_undefined(
     };
     let mut window_meter = crate::ctx();
     let window_result = evaluate_finite_window(
-        &fsl_eval::temporal::evidence::ClauseFacts::of_checked(&source.clause, crate::shared_bounds(), &crate::builder()),
+        &fsl_eval::temporal::evidence::ClauseFacts::of_checked(&source.clause, crate::shared_bounds(), &crate::builder()).expect("admitted"),
         &trace,
         &mut window_letters,
         &mut window_meter,
@@ -1738,7 +1738,7 @@ fn a_clause_under_another_profile_is_refused() {
     let mut letters = Letters::new(&control, &request, &trace);
     let mut meter = crate::ctx();
     let refused = evaluate_finite_window(
-        &fsl_eval::temporal::evidence::ClauseFacts::of_checked(&control.clause, crate::shared_bounds(), &crate::builder()),
+        &fsl_eval::temporal::evidence::ClauseFacts::of_checked(&control.clause, crate::shared_bounds(), &crate::builder()).expect("admitted"),
         &trace,
         &mut letters,
         &mut meter,
@@ -2129,7 +2129,7 @@ fn carried_equals_batch(fixture: &Fixture, full: &Request, scope: ProgressClosur
     let whole = full.admit(fixture).expect("the trace admits");
     let mut letters = Letters::new(fixture, full, &whole);
     let mut state =
-        fsl_eval::temporal::WindowState::open(&facts, fixture.clause.name(), whole.clock().clone())
+        fsl_eval::temporal::WindowState::open(&facts.expect("admitted"), fixture.clause.name(), whole.clock().clone())
             .expect("the state opens");
     let positions = whole.positions();
     let mut held = 0;
@@ -2175,7 +2175,7 @@ fn carried_equals_batch(fixture: &Fixture, full: &Request, scope: ProgressClosur
         prefix.execution = progress.execution;
         let batch = run_with(fixture, &prefix, None).0;
         let mut meter = crate::ctx();
-        let carried = state.evaluate(&facts, &[], progress, progress, &mut letters, &mut meter);
+        let carried = state.evaluate(&facts.expect("admitted"), &[], progress, progress, &mut letters, &mut meter);
         match (&batch, &carried) {
             (Ok(batch), Ok(carried)) => assert_members(carried, batch, &mut oracle),
             (
@@ -2479,7 +2479,7 @@ fn a_carried_window_state_with_every_guard_false_reports_the_batch_result() {
         let whole = full.admit(&fixture).expect("the trace admits");
         let mut letters = Letters::new(&fixture, &full, &whole).guarded(false);
         let mut state = fsl_eval::temporal::WindowState::open(
-            &facts,
+            &facts.expect("admitted"),
             fixture.clause.name(),
             whole.clock().clone(),
         )
@@ -2513,7 +2513,7 @@ fn a_carried_window_state_with_every_guard_false_reports_the_batch_result() {
                 let whole = prefix.admit(&fixture).expect("the prefix admits");
                 let mut letters = Letters::new(&fixture, &prefix, &whole).guarded(false);
                 let mut meter = crate::ctx();
-                fsl_eval::temporal::evaluate_finite_window(&facts, &whole, &mut letters, &mut meter)
+                fsl_eval::temporal::evaluate_finite_window(&facts.expect("admitted"), &whole, &mut letters, &mut meter)
                     .expect("the batch run evaluates")
             };
             let silent: Vec<TimestampedObservation> = (!last)
@@ -2527,7 +2527,7 @@ fn a_carried_window_state_with_every_guard_false_reports_the_batch_result() {
             let mut meter = crate::ctx();
             let carried = state
                 .evaluate(
-                    &facts,
+                    &facts.expect("admitted"),
                     &silent,
                     progress,
                     progress,

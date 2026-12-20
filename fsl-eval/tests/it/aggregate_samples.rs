@@ -112,7 +112,7 @@ fn timestamped<R>(
 fn values(values: &[i64]) -> Vec<AggregateSample> {
     values
         .iter()
-        .map(|value| AggregateSample::Value(crate::support::kernel::whole(Integer::from(*value))))
+        .map(|value| AggregateSample::Value(crate::boxed(crate::support::kernel::whole(Integer::from(*value)))))
         .collect()
 }
 
@@ -254,7 +254,7 @@ fn a_sample_of_another_kind_is_not_taken_by_the_term() {
         let atom = AggregateAtom::of_checked(checked, ratio(1, 1), crate::shared_bounds(), &crate::builder()).expect("well formed");
         [
             AggregateSample::Counted,
-            AggregateSample::Value(ratio(1, 1)),
+            AggregateSample::Value(crate::boxed(ratio(1, 1))),
             AggregateSample::Holds(true),
             AggregateSample::Excluded,
         ]
@@ -439,7 +439,7 @@ fn an_unsupplied_position_and_a_sample_of_another_kind_are_faults() {
     ));
     assert_fault(attempt(
         "count over past[0,0] >= 0",
-        &[AggregateSample::Value(ratio(1, 1))],
+        &[AggregateSample::Value(crate::boxed(ratio(1, 1)))],
         1,
         0,
     ));

@@ -231,10 +231,10 @@ fn paid_urgency_reuses_complete_steps_and_preserves_rpc_waiting_urgency() {
     let mut behaviour = TimedBehaviour::new(timed
             .initial(&crate::ctx())
             .expect("the fixture initial domain constructs")
-            .remove(0), &crate::ctx());
-    let send = transition(&timed, &behaviour, "send");
+            .remove(0), &crate::ctx()).expect("admitted");
+    let send = transition(&timed, &behaviour.expect("admitted"), "send");
     behaviour
-        .advance(&timed, &exact(0, 1), &send)
+        .advance(&timed, &exact(0, 1), &send, &mut crate::ctx())
         .expect("send at zero");
     let waiting = behaviour.last().state();
     let steps = timed

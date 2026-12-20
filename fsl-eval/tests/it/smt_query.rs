@@ -307,7 +307,7 @@ fn rebuilt(
         clause.aggregates().clone(),
         property_form,
         clause.timed_form().is_some(),
-    )
+    ).expect("admitted")
 }
 
 impl SmtQuery {

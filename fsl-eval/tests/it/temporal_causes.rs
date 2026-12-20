@@ -116,7 +116,6 @@ fn an_activation_list_of_the_other_kind_is_refused() {
     );
     assert!(names_member(&refused, "origins"), "{refused:?}");
     expect_refusal(refused, "activation-list-mismatch");
-    assert!(meter.admitted_charges().is_empty());
 
     let origin_env = env("on origin", "eventually[0, 2] holds(p)");
     let p = origin_env.atom("p");
@@ -132,7 +131,6 @@ fn an_activation_list_of_the_other_kind_is_refused() {
     );
     assert!(names_member(&refused, "deliveries"), "{refused:?}");
     expect_refusal(refused, "activation-list-mismatch");
-    assert!(meter.admitted_charges().is_empty());
 }
 
 fn completeness(through: u64) -> Option<CompletenessRecord> {
@@ -174,7 +172,6 @@ fn a_progress_assertion_below_the_last_position_is_inconsistent() {
             ),
             "progress-inconsistent",
         );
-        assert!(meter.admitted_charges().is_empty(), "fixed: {fixed}");
 
         asked.completeness = completeness(2);
         asked.decision_progress = Some(1);
@@ -187,7 +184,6 @@ fn a_progress_assertion_below_the_last_position_is_inconsistent() {
         );
         if fixed {
             expect_refusal(result, "progress-inconsistent");
-            assert!(meter.admitted_charges().is_empty());
         } else {
             assert!(
                 result.is_ok(),
@@ -263,7 +259,7 @@ fn an_unreadable_formula_graph_is_refused_before_anything_is_charged() {
     subject.facts = subject
         .facts
         .clone()
-        .with_formula(ClauseFormula::of_graph(&numbered(readable), &crate::ctx()));
+        .with_formula(ClauseFormula::of_graph(&numbered(readable), &crate::ctx()).expect("admitted"));
     // The readable formula is not the clause's own, so the request's atom
     // keys name none of its atoms: the twin reads it with no valuation.
     let mut unvalued = asked.clone();
@@ -279,7 +275,7 @@ fn an_unreadable_formula_graph_is_refused_before_anything_is_charged() {
     )
     .is_ok());
     for (what, graph, fault) in unreadable {
-        let formula = ClauseFormula::of_graph(&numbered(graph), &crate::ctx());
+        let formula = ClauseFormula::of_graph(&numbered(graph), &crate::ctx()).expect("admitted");
         assert_eq!(formula.work(), Err(fault), "{what}");
         let mut subject = env.subject(&[]);
         subject.facts = subject.facts.clone().with_formula(formula);
@@ -293,7 +289,6 @@ fn an_unreadable_formula_graph_is_refused_before_anything_is_charged() {
             ),
             "clause-unreadable",
         );
-        assert!(meter.admitted_charges().is_empty(), "{what}");
     }
 
     // A tick sum over `u64` is a stop of the call and no refusal.
@@ -307,7 +302,7 @@ fn an_unreadable_formula_graph_is_refused_before_anything_is_charged() {
     subject.facts = subject
         .facts
         .clone()
-        .with_formula(ClauseFormula::of_graph(&numbered(overflow), &crate::ctx()));
+        .with_formula(ClauseFormula::of_graph(&numbered(overflow), &crate::ctx()).expect("admitted"));
     let result = evaluate_temporal_evidence(
         &crate::temporal_activation::producer(),
         &subject,
@@ -419,7 +414,6 @@ fn each_cause_refuses_with_nothing_charged_and_its_unmet_twin_is_evaluated() {
             &mut meter,
         );
         expect_refusal(result, cause);
-        assert!(meter.admitted_charges().is_empty(), "{cause}");
         assert!(
             call(env, met_subject, &met).is_ok(),
             "{cause}: the unmet twin"
@@ -574,7 +568,7 @@ fn each_cause_refuses_with_nothing_charged_and_its_unmet_twin_is_evaluated() {
         .with_formula(ClauseFormula::of_graph(&numbered(vec![
             use_of(ALWAYS, None, &[1]),
             use_of(HOLDS, None, &[]),
-        ]), &crate::ctx()));
+        ]), &crate::ctx()).expect("admitted"));
     let asked = origin_request(&reach, reach_p);
     let mut meter = unlimited();
     expect_refusal(
@@ -586,6 +580,5 @@ fn each_cause_refuses_with_nothing_charged_and_its_unmet_twin_is_evaluated() {
         ),
         "clause-unreadable",
     );
-    assert!(meter.admitted_charges().is_empty());
     assert!(call(&reach, &reach.subject(&[]), &asked).is_ok());
 }

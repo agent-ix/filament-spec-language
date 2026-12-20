@@ -424,10 +424,10 @@ fn rpc_delays_and_steps_read_exact_clock_values() {
         .expect("decided")
         .is_some());
 
-    let mut behaviour = TimedBehaviour::new(initial.clone(), &crate::ctx());
-    let send = transition(&timed, &behaviour, "send");
+    let mut behaviour = TimedBehaviour::new(initial.clone(), &crate::ctx()).expect("admitted");
+    let send = transition(&timed, &behaviour.expect("admitted"), "send");
     behaviour
-        .advance(&timed, &exact(0, 1), &send)
+        .advance(&timed, &exact(0, 1), &send, &mut crate::ctx())
         .expect("send at 0");
     let waiting = behaviour.last().state().clone();
     assert!(timed
@@ -438,7 +438,7 @@ fn rpc_delays_and_steps_read_exact_clock_values() {
         .delay(&waiting, &exact(3001, 1000), &mut crate::ctx())
         .expect("decided")
         .is_none());
-    let reply = transition(&timed, &behaviour, "reply");
+    let reply = transition(&timed, &behaviour.expect("admitted"), "reply");
     let enabled_after = |delay: Rational| {
         let delayed = timed
             .delay(&waiting, &delay, &mut crate::ctx())
@@ -454,7 +454,7 @@ fn rpc_delays_and_steps_read_exact_clock_values() {
     assert!(!enabled_after(exact(999, 1000)));
 
     behaviour
-        .advance(&timed, &exact(5, 2), &reply)
+        .advance(&timed, &exact(5, 2), &reply, &mut crate::ctx())
         .expect("reply after 5/2");
     let stamps: Vec<Rational> = behaviour
         .positions()
@@ -464,10 +464,10 @@ fn rpc_delays_and_steps_read_exact_clock_values() {
     assert_eq!(stamps, [exact(0, 1), exact(0, 1), exact(5, 2)]);
     assert_eq!(behaviour.last().state().clocks().values(), [exact(5, 2)]);
     // A delay past the server deadline before `reply` is refused.
-    let mut late = TimedBehaviour::new(initial.clone(), &crate::ctx());
-    late.advance(&timed, &exact(0, 1), &send).expect("send");
+    let mut late = TimedBehaviour::new(initial.clone(), &crate::ctx()).expect("admitted");
+    late.advance(&timed, &exact(0, 1), &send, &mut crate::ctx()).expect("send");
     assert!(matches!(
-        late.advance(&timed, &exact(7, 2), &reply),
+        late.advance(&timed, &exact(7, 2), &reply, &mut crate::ctx()),
         Err(MoveRefusal::Delay)
     ));
 }
@@ -535,10 +535,10 @@ fn stochastic_rpc_exposes_checked_delay_windows() {
         .initial(&crate::ctx())
         .expect("the fixture native initial domain constructs")
         .remove(0);
-    let mut behaviour = TimedBehaviour::new(initial, &crate::ctx());
-    let send = transition(&timed, &behaviour, "send");
+    let mut behaviour = TimedBehaviour::new(initial, &crate::ctx()).expect("admitted");
+    let send = transition(&timed, &behaviour.expect("admitted"), "send");
     behaviour
-        .advance(&timed, &exact(0, 1), &send)
+        .advance(&timed, &exact(0, 1), &send, &mut crate::ctx())
         .expect("send at time zero");
 
     let windows = timed
@@ -647,12 +647,12 @@ fn stochastic_rpc_exposes_checked_delay_windows() {
     let mut replied = TimedBehaviour::new(timed
             .initial(&crate::ctx())
             .expect("the fixture native initial domain constructs")
-            .remove(0), &crate::ctx());
-    let send = transition(&timed, &replied, "send");
-    replied.advance(&timed, &exact(0, 1), &send).expect("send");
-    let reply = transition(&timed, &replied, "reply");
+            .remove(0), &crate::ctx()).expect("admitted");
+    let send = transition(&timed, &replied.expect("admitted"), "send");
+    replied.advance(&timed, &exact(0, 1), &send, &mut crate::ctx()).expect("send");
+    let reply = transition(&timed, &replied.expect("admitted"), "reply");
     replied
-        .advance(&timed, &exact(1, 1), &reply)
+        .advance(&timed, &exact(1, 1), &reply, &mut crate::ctx())
         .expect("reply");
     let reset = timed
         .scheduled_windows(replied.last().state(), &mut crate::ctx())
@@ -755,10 +755,10 @@ fn timed_sampling_refuses_a_free_delay_race() {
         .initial(&crate::ctx())
         .expect("the fixture native initial domain constructs")
         .remove(0);
-    let mut behaviour = TimedBehaviour::new(initial, &crate::ctx());
-    let send = transition(&timed, &behaviour, "send");
+    let mut behaviour = TimedBehaviour::new(initial, &crate::ctx()).expect("admitted");
+    let send = transition(&timed, &behaviour.expect("admitted"), "send");
     behaviour
-        .advance(&timed, &exact(0, 1), &send)
+        .advance(&timed, &exact(0, 1), &send, &mut crate::ctx())
         .expect("send at time zero");
     let workload = world
         .package
@@ -787,13 +787,13 @@ fn timed_sampling_refuses_a_free_delay_race() {
                 .draws
                 .iter()
                 .any(|draw| {
-                    draw.transition.operation().contains("Call/reply") && draw.delay == exact(3, 1)
+                    draw.transition.operation().contains("Call/reply") && draw.delay == crate::boxed(exact(3, 1))
                 })
                 .then_some(choice)
         })
         .expect("a reply draw at 3 exposes the timeout scheduler choice");
     assert_eq!(scheduler_choice.draws.len(), 1);
-    assert_eq!(scheduler_choice.draws[0].delay, exact(3, 1));
+    assert_eq!(scheduler_choice.draws[0].delay, crate::boxed(exact(3, 1)));
     assert_eq!(scheduler_choice.free_delays.len(), 1);
     let timeout = &scheduler_choice.free_delays[0];
     assert!(timeout.transition.operation().contains("Call/timeout"));
@@ -842,11 +842,11 @@ fn a_timed_post_state_key_changes_with_its_clock_value_alone() {
     else {
         panic!("one initial state");
     };
-    let mut behaviour = TimedBehaviour::new(initial.clone(), &crate::ctx());
+    let mut behaviour = TimedBehaviour::new(initial.clone(), &crate::ctx()).expect("admitted");
     for (operation, delay) in [("send", 0), ("timeout", 3), ("reply", 0)] {
-        let step = transition(&timed, &behaviour, operation);
+        let step = transition(&timed, &behaviour.expect("admitted"), operation);
         behaviour
-            .advance(&timed, &exact(delay, 1), &step)
+            .advance(&timed, &exact(delay, 1), &step, &mut crate::ctx())
             .unwrap_or_else(|refusal| panic!("{operation} after {delay}: {refusal:?}"));
     }
     let posts: Vec<_> = behaviour.positions()[1..]
@@ -861,7 +861,7 @@ fn a_timed_post_state_key_changes_with_its_clock_value_alone() {
             state_key,
             "step {index}: an equal timed state has an equal state_key"
         );
-        let shifted = TimedState::new(post.discrete().clone(), post.clocks().delayed(&exact(1, 2), crate::shared_bounds(), &crate::builder()));
+        let shifted = TimedState::new(post.discrete().clone(), post.clocks().delayed(&exact(1, 2), crate::shared_bounds(), &crate::builder()).expect("admitted"));
         assert_ne!(
             timed.state_key(&shifted, &crate::ctx()).expect("a state_key"),
             state_key,
@@ -1558,7 +1558,7 @@ fn with_bare_system<R>(
 ) -> R {
     with_bare(world, |mut bare| {
         if call_model {
-            bare = bare.with_call_model(&world.packages, ModelNormalizationLimits::default(), crate::shared_bounds(), &crate::builder());
+            bare = bare.with_call_model(&world.packages, ModelNormalizationLimits::default(), crate::shared_bounds(), &crate::builder()).expect("admitted");
         }
         let input = fsl_eval::simulation::model::PackageModelInput::of_timed_trace(
             &bare,
@@ -1705,7 +1705,7 @@ fn assert_transported_clock_values(state: &fsl_semantics::model::state::ModelSta
             .iter()
             .find(|(key, _)| key.node == ident("Call/refs"))
             .map(|(_, value)| match value {
-                filament_exact::Value::Collection(collection) => {
+                crate::boxed(filament_exact::Value::Collection(collection)) => {
                     collection.elements().iter().map(text).collect::<Vec<_>>()
                 }
                 other => panic!("a sequence of clock references, got {other:?}"),
@@ -1822,10 +1822,10 @@ fn an_urgent_state_admits_no_positive_delay() {
         .initial(&crate::ctx())
         .expect("the fixture native initial domain constructs")
         .remove(0);
-    let mut behaviour = TimedBehaviour::new(initial, &crate::ctx());
-    let send = transition(&timed, &behaviour, "send");
+    let mut behaviour = TimedBehaviour::new(initial, &crate::ctx()).expect("admitted");
+    let send = transition(&timed, &behaviour.expect("admitted"), "send");
     behaviour
-        .advance(&timed, &exact(0, 1), &send)
+        .advance(&timed, &exact(0, 1), &send, &mut crate::ctx())
         .expect("send at 0");
     let waiting = behaviour.last().state().clone();
     assert!(timed.is_urgent(waiting.discrete(), &mut crate::ctx()).expect("decided"));
@@ -1846,17 +1846,17 @@ fn an_urgent_state_admits_no_positive_delay() {
     let mut behaviour = TimedBehaviour::new(timed
             .initial(&crate::ctx())
             .expect("the fixture native initial domain constructs")
-            .remove(0), &crate::ctx());
-    let send = transition(&timed, &behaviour, "send");
+            .remove(0), &crate::ctx()).expect("admitted");
+    let send = transition(&timed, &behaviour.expect("admitted"), "send");
     behaviour
-        .advance(&timed, &exact(0, 1), &send)
+        .advance(&timed, &exact(0, 1), &send, &mut crate::ctx())
         .expect("send");
     assert!(!timed
         .is_quiescent(behaviour.last().state().discrete(), &mut crate::ctx())
         .expect("decided"));
-    let reply = transition(&timed, &behaviour, "reply");
+    let reply = transition(&timed, &behaviour.expect("admitted"), "reply");
     behaviour
-        .advance(&timed, &exact(1, 1), &reply)
+        .advance(&timed, &exact(1, 1), &reply, &mut crate::ctx())
         .expect("reply");
     let replied = behaviour.last().state();
     assert!(timed.is_quiescent(replied.discrete(), &mut crate::ctx()).expect("decided"));
@@ -1964,28 +1964,28 @@ fn a_quiescent_end_reads_as_an_idle_tail() {
     let mut behaviour = TimedBehaviour::new(timed
             .initial(&crate::ctx())
             .expect("the fixture native initial domain constructs")
-            .remove(0), &crate::ctx());
-    let send = transition(&timed, &behaviour, "send");
+            .remove(0), &crate::ctx()).expect("admitted");
+    let send = transition(&timed, &behaviour.expect("admitted"), "send");
     behaviour
-        .advance(&timed, &exact(0, 1), &send)
+        .advance(&timed, &exact(0, 1), &send, &mut crate::ctx())
         .expect("send");
-    let reply = transition(&timed, &behaviour, "reply");
+    let reply = transition(&timed, &behaviour.expect("admitted"), "reply");
     behaviour
-        .advance(&timed, &exact(1, 1), &reply)
+        .advance(&timed, &exact(1, 1), &reply, &mut crate::ctx())
         .expect("reply");
 
     // The clause's own profile chooses the idle tail.
     let node = &world.package.checked().temporal_clauses()[0];
     let clause = node.clause();
     let BehaviourReading::Timed(trace) = behaviour
-        .clause_reading(&timed, node.clause().profile())
+        .clause_reading(&timed, node.clause().profile(), &mut crate::ctx())
         .expect("a timed lasso")
     else {
         panic!("the timed profile reads time stamps");
     };
     assert!(trace.is_lasso());
     let closed = behaviour
-        .timed_trace(&timed, false)
+        .timed_trace(&timed, false, &mut crate::ctx())
         .expect("a timed prefix");
     assert!(!closed.is_lasso());
     assert_eq!(closed.stamps().len(), 3);
@@ -1999,7 +1999,7 @@ fn a_quiescent_end_reads_as_an_idle_tail() {
         key: "c".to_owned(),
     };
     let at = |position: u64| {
-        let mut letters = BehaviourLetters::new(&letters, &instance, &behaviour);
+        let mut letters = BehaviourLetters::new(&letters, &instance, &behaviour.expect("admitted"));
         evaluate_timed_at(
             clause,
             &trace,
@@ -2044,15 +2044,15 @@ fn under_event_position_the_execution_closes_at_its_last_position() {
     let mut behaviour = TimedBehaviour::new(timed
             .initial(&crate::ctx())
             .expect("the fixture native initial domain constructs")
-            .remove(0), &crate::ctx());
+            .remove(0), &crate::ctx()).expect("admitted");
     for (operation, delay) in [("send", 0), ("reply", 1)] {
-        let step = transition(&timed, &behaviour, operation);
+        let step = transition(&timed, &behaviour.expect("admitted"), operation);
         behaviour
-            .advance(&timed, &exact(delay, 1), &step)
+            .advance(&timed, &exact(delay, 1), &step, &mut crate::ctx())
             .expect("the step is admitted");
     }
     let closed = behaviour
-        .timed_trace(&timed, false)
+        .timed_trace(&timed, false, &mut crate::ctx())
         .expect("a closed timed trace");
     assert!(!closed.is_lasso());
     assert_eq!(closed.stamps(), [exact(0, 1), exact(0, 1), exact(1, 1)]);
@@ -2067,7 +2067,7 @@ fn under_event_position_the_execution_closes_at_its_last_position() {
     let reading = |clause: usize| {
         let node = &world.package.checked().temporal_clauses()[clause];
         behaviour
-            .clause_reading(&timed, node.clause().profile())
+            .clause_reading(&timed, node.clause().profile(), &mut crate::ctx())
             .expect("a closed reading")
     };
     assert_eq!(
@@ -2079,6 +2079,7 @@ fn under_event_position_the_execution_closes_at_its_last_position() {
             .clause_reading(
                 &timed,
                 filament_checked::model::temporal::TemporalProfile::InfiniteTrace,
+                &mut crate::ctx(),
             )
             .expect("an idle tail"),
         BehaviourReading::Untimed(TemporalTrace::Lasso {
@@ -2090,7 +2091,7 @@ fn under_event_position_the_execution_closes_at_its_last_position() {
         let node = &world.package.checked().temporal_clauses()[clause];
         let evaluator_clause = node.clause();
         let letters = system.clause_letters(node, &crate::ctx()).expect("the clause has letters");
-        let mut letters = BehaviourLetters::new(&letters, &instance, &behaviour);
+        let mut letters = BehaviourLetters::new(&letters, &instance, &behaviour.expect("admitted"));
         let BehaviourReading::Untimed(trace) = reading(clause) else {
             panic!("an untimed reading");
         };
@@ -2131,15 +2132,15 @@ fn a_tick_source_stamps_positions_by_tick_count() {
     let mut behaviour = TimedBehaviour::new(timed
             .initial(&crate::ctx())
             .expect("the fixture native initial domain constructs")
-            .remove(0), &crate::ctx());
+            .remove(0), &crate::ctx()).expect("admitted");
     assert!(timed
         .delay(behaviour.last().state(), &exact(1, 1), &mut crate::ctx())
         .expect("decided")
         .is_none());
     for name in ["work", "tick", "work", "tick"] {
-        let step = transition(&timed, &behaviour, name);
+        let step = transition(&timed, &behaviour.expect("admitted"), name);
         behaviour
-            .advance(&timed, &exact(0, 1), &step)
+            .advance(&timed, &exact(0, 1), &step, &mut crate::ctx())
             .unwrap_or_else(|refusal| panic!("{name}: {refusal:?}"));
     }
     let stamps: Vec<Rational> = behaviour
@@ -2157,7 +2158,7 @@ fn a_tick_source_stamps_positions_by_tick_count() {
             exact(10, 1)
         ]
     );
-    let trace = behaviour.timed_trace(&timed, true).expect("a timed lasso");
+    let trace = behaviour.timed_trace(&timed, true, &mut crate::ctx()).expect("a timed lasso");
     assert!(trace.is_lasso());
     assert_eq!(timed.tick_period(), Some(&exact(5, 1)));
 }
@@ -2201,7 +2202,7 @@ fn every_object_holds_its_own_clock_of_every_clock_field() {
         .initial(&crate::ctx())
         .expect("the fixture native initial domain constructs")
         .remove(0);
-    assert_eq!(timed.live_clocks(initial.discrete(), &crate::ctx()), 64);
+    assert_eq!(timed.live_clocks(initial.discrete(), &crate::ctx()).expect("admitted"), 64);
     assert!(initial
         .clocks()
         .values()
@@ -2248,23 +2249,23 @@ fn a_claim_reads_alike_with_and_without_time_stamps() {
         let mut behaviour = TimedBehaviour::new(timed
                 .initial(&crate::ctx())
                 .expect("the fixture native initial domain constructs")
-                .remove(0), &crate::ctx());
-        let send = transition(&timed, &behaviour, "send");
+                .remove(0), &crate::ctx()).expect("admitted");
+        let send = transition(&timed, &behaviour.expect("admitted"), "send");
         behaviour
-            .advance(&timed, &exact(0, 1), &send)
+            .advance(&timed, &exact(0, 1), &send, &mut crate::ctx())
             .expect("send");
-        let reply = transition(&timed, &behaviour, "reply");
+        let reply = transition(&timed, &behaviour.expect("admitted"), "reply");
         behaviour
-            .advance(&timed, &exact(5, 2), &reply)
+            .advance(&timed, &exact(5, 2), &reply, &mut crate::ctx())
             .expect("reply");
         let node = &world.package.checked().temporal_clauses()[0];
         let evaluator_clause = node.clause();
         let letters = system.clause_letters(node, &crate::ctx()).expect("letters");
-        let stamped = behaviour.timed_trace(&timed, true).expect("a timed lasso");
+        let stamped = behaviour.timed_trace(&timed, true, &mut crate::ctx()).expect("a timed lasso");
         (0..3)
             .map(|position| {
                 let position = TemporalPosition::new(position);
-                let mut letters = BehaviourLetters::new(&letters, &instance, &behaviour);
+                let mut letters = BehaviourLetters::new(&letters, &instance, &behaviour.expect("admitted"));
                 let mut meter = crate::ctx();
                 if clock.contains("model-steps") {
                     let untimed = TemporalTrace::Lasso {
@@ -2319,7 +2320,7 @@ fn a_created_objects_clock_starts_at_its_write() {
         .initial(&crate::ctx())
         .expect("the fixture native initial domain constructs")
         .remove(0);
-    assert_eq!(timed.live_clocks(initial.discrete(), &crate::ctx()), 1);
+    assert_eq!(timed.live_clocks(initial.discrete(), &crate::ctx()).expect("admitted"), 1);
     let delayed = timed
         .delay(&initial, &exact(2, 1), &mut crate::ctx())
         .expect("decided")
@@ -2338,7 +2339,7 @@ fn a_created_objects_clock_starts_at_its_write() {
         .expect("spawn creates d");
     let d = fresh(&created).expect("d is new");
     assert_eq!(timed.places()[d].object().object().as_str(), "d");
-    assert_eq!(timed.live_clocks(created.discrete(), &crate::ctx()), 2);
+    assert_eq!(timed.live_clocks(created.discrete(), &crate::ctx()).expect("admitted"), 2);
     assert!(step.resets().contains(&(d, exact(0, 1))));
     let c = 1 - d;
     assert_eq!(created.clocks().get(d), Some(&exact(0, 1)));
@@ -2373,10 +2374,10 @@ fn a_strict_guard_time_locks_where_a_closed_one_does_not() {
     let mut behaviour = TimedBehaviour::new(timed
             .initial(&crate::ctx())
             .expect("the fixture native initial domain constructs")
-            .remove(0), &crate::ctx());
-    let send = transition(&timed, &behaviour, "send");
+            .remove(0), &crate::ctx()).expect("admitted");
+    let send = transition(&timed, &behaviour.expect("admitted"), "send");
     behaviour
-        .advance(&timed, &exact(0, 1), &send)
+        .advance(&timed, &exact(0, 1), &send, &mut crate::ctx())
         .expect("send");
     let locked = timed
         .delay(behaviour.last().state(), &exact(3, 1), &mut crate::ctx())
@@ -2403,10 +2404,10 @@ fn a_strict_guard_time_locks_where_a_closed_one_does_not() {
     let mut behaviour = TimedBehaviour::new(timed
             .initial(&crate::ctx())
             .expect("the fixture native initial domain constructs")
-            .remove(0), &crate::ctx());
-    let send = transition(&timed, &behaviour, "send");
+            .remove(0), &crate::ctx()).expect("admitted");
+    let send = transition(&timed, &behaviour.expect("admitted"), "send");
     behaviour
-        .advance(&timed, &exact(0, 1), &send)
+        .advance(&timed, &exact(0, 1), &send, &mut crate::ctx())
         .expect("send");
     let waiting = timed
         .delay(behaviour.last().state(), &exact(3, 1), &mut crate::ctx())
@@ -2414,9 +2415,9 @@ fn a_strict_guard_time_locks_where_a_closed_one_does_not() {
         .expect("admissible");
     assert_eq!(timed.time_lock(&waiting, 64, &mut crate::ctx()).expect("decided"), None);
     assert_eq!(timed.time_lock_attained(&waiting, &mut crate::ctx()).expect("decided"), None);
-    let reply = transition(&timed, &behaviour, "reply");
+    let reply = transition(&timed, &behaviour.expect("admitted"), "reply");
     behaviour
-        .advance(&timed, &exact(2, 1), &reply)
+        .advance(&timed, &exact(2, 1), &reply, &mut crate::ctx())
         .expect("reply");
     let replied = behaviour.last().state();
     assert_eq!(replied.clocks().values(), [exact(2, 1)]);
@@ -2484,18 +2485,18 @@ fn weak_fairness_reads_enabledness_at_every_instant_of_the_loop() {
         let mut behaviour = TimedBehaviour::new(timed
                 .initial(&crate::ctx())
                 .expect("the fixture native initial domain constructs")
-                .remove(0), &crate::ctx());
-        let idle = transition(&timed, &behaviour, "work");
+                .remove(0), &crate::ctx()).expect("admitted");
+        let idle = transition(&timed, &behaviour.expect("admitted"), "work");
         behaviour
-            .advance(&timed, &exact(2, 1), &idle)
+            .advance(&timed, &exact(2, 1), &idle, &mut crate::ctx())
             .expect("idle");
         behaviour
-            .advance(&timed, &exact(1, 1), &idle)
+            .advance(&timed, &exact(1, 1), &idle, &mut crate::ctx())
             .expect("idle");
         timed
             .weakly_fair(&behaviour, 1, &exact(0, 1), |step| {
                 step.operation().contains("Call/timeout")
-            })
+            }, &mut crate::ctx())
             .expect("decided")
     };
     assert!(!fair(">="));
@@ -2524,11 +2525,11 @@ fn an_idle_tail_is_unfair_to_a_constraint_its_delay_enables() {
         let behaviour = TimedBehaviour::new(timed
                 .initial(&crate::ctx())
                 .expect("the fixture native initial domain constructs")
-                .remove(0), &crate::ctx());
+                .remove(0), &crate::ctx()).expect("admitted");
         timed
             .weakly_fair(&behaviour, 0, &exact(2, 1), |step| {
                 step.operation().contains("Call/timeout")
-            })
+            }, &mut crate::ctx())
             .expect("decided")
     };
     assert!(!fair(">="));
@@ -2556,11 +2557,11 @@ fn a_huge_guard_constant_decides_fairness_as_a_small_one_does() {
         let behaviour = TimedBehaviour::new(timed
                 .initial(&crate::ctx())
                 .expect("the fixture native initial domain constructs")
-                .remove(0), &crate::ctx());
+                .remove(0), &crate::ctx()).expect("admitted");
         timed
             .weakly_fair(&behaviour, 0, &exact(2, 1), |step| {
                 step.operation().contains("Call/timeout")
-            })
+            }, &mut crate::ctx())
             .expect("decided")
     };
     let huge = format!("1{}", "0".repeat(40));
@@ -2679,7 +2680,7 @@ fn every_object_holds_its_own_clock_of_every_record_place() {
     );
     let shifted = TimedState::new(
         initial.discrete().clone(),
-        initial.clocks().delayed(&exact(1, 2), crate::shared_bounds(), &crate::builder()),
+        initial.clocks().delayed(&exact(1, 2), crate::shared_bounds(), &crate::builder()).expect("admitted"),
     );
     assert_ne!(timed.state_key(&shifted, &crate::ctx()).expect("a state_key"), state_key);
     // One value at `t.x` and the other at `t.y` are two states.
@@ -2699,7 +2700,7 @@ fn every_object_holds_its_own_clock_of_every_record_place() {
         timed
             .state_key(&TimedState::new(
                 initial.discrete().clone(),
-                ClockValuation::new(values, crate::shared_bounds(), &crate::builder()),
+                ClockValuation::new(values, crate::shared_bounds(), &crate::builder()).expect("admitted"),
             ), &crate::ctx())
             .expect("a state_key")
     };
@@ -2779,7 +2780,7 @@ fn a_record_holding_state_steps() {
             .values()
             .iter()
             .all(|value| value == &exact(2, 1)));
-        let (filament_exact::Value::Composite(before), filament_exact::Value::Composite(after)) =
+        let (crate::boxed(filament_exact::Value::Composite(before)), crate::boxed(filament_exact::Value::Composite(after))) =
             (t_of(&later), t_of(post))
         else {
             panic!("t is a record");
@@ -3114,7 +3115,7 @@ fn every_slot_of_a_record_sequence_holds_its_own_clocks() {
         timed
             .state_key(&TimedState::new(
                 initial.discrete().clone(),
-                ClockValuation::new(values, crate::shared_bounds(), &crate::builder()),
+                ClockValuation::new(values, crate::shared_bounds(), &crate::builder()).expect("admitted"),
             ), &crate::ctx())
             .expect("a state_key")
     };
@@ -3186,7 +3187,7 @@ fn an_unbounded_collection_is_bounded_by_max_clocks() {
         else {
             panic!("one initial state");
         };
-        assert_eq!(timed.live_clocks(initial.discrete(), &crate::ctx()), 3 + 2 * held as u64);
+        assert_eq!(timed.live_clocks(initial.discrete(), &crate::ctx()).expect("admitted"), 3 + 2 * held as u64);
         let steps = timed.steps(initial, &mut crate::ctx());
         if stops {
             assert!(matches!(
@@ -3431,7 +3432,7 @@ fn a_forall_reset_writes_the_selected_slots() {
             .iter()
             .zip(post.clocks().values())
             .filter(|(place, _)| {
-                timed.live(place, post.discrete(), &crate::ctx())
+                timed.live(place, post.discrete(), &crate::ctx()).expect("admitted")
                     && timed.model().clock(place.clock()).expect("a clock").name() == "ts.[slot].x"
             })
             .map(|(place, value)| (place.slots().to_vec(), value.clone()))
@@ -3531,7 +3532,7 @@ fn slot_clocks(timed: &TimedSystem<'_, '_>, state: &TimedState) -> Vec<(String, 
         .places()
         .iter()
         .zip(state.clocks().values())
-        .filter(|(place, _)| timed.live(place, state.discrete(), &crate::ctx()))
+        .filter(|(place, _)| timed.live(place, state.discrete(), &crate::ctx()).expect("admitted"))
         .filter_map(|(place, value)| {
             let name = timed.model().clock(place.clock())?.name();
             name.starts_with("ts.")
@@ -3906,7 +3907,7 @@ fn a_max_constraint_on_a_clock_alias_bounds_the_live_places() {
         .is_none());
     let past = TimedState::new(
         initial.discrete().clone(),
-        initial.clocks().delayed(&exact(4, 1), crate::shared_bounds(), &crate::builder()),
+        initial.clocks().delayed(&exact(4, 1), crate::shared_bounds(), &crate::builder()).expect("admitted"),
     );
     assert_eq!(
         timed.broken_invariant(&past, &mut crate::ctx()).expect("decided"),
@@ -4020,12 +4021,12 @@ fn an_unbounded_collection_of_records_places_every_live_clock() {
         else {
             panic!("one initial state");
         };
-        let live = timed.live_clocks(initial.discrete(), &crate::ctx());
+        let live = timed.live_clocks(initial.discrete(), &crate::ctx()).expect("admitted");
         assert_eq!(live, 3 + 2 * holders as u64);
         let placed = timed
             .places()
             .iter()
-            .filter(|place| timed.live(place, initial.discrete(), &crate::ctx()))
+            .filter(|place| timed.live(place, initial.discrete(), &crate::ctx()).expect("admitted"))
             .count() as u64;
         let stepped = timed.steps(initial, &mut crate::ctx());
         if steps {
@@ -4951,7 +4952,7 @@ fn a_candidate_slot_keeps_its_matched_clock_or_is_fresh() {
         };
         let later = TimedState::new(
             initial.discrete().clone(),
-            initial.clocks().delayed(&rational(5), crate::shared_bounds(), &crate::builder()),
+            initial.clocks().delayed(&rational(5), crate::shared_bounds(), &crate::builder()).expect("admitted"),
         );
         let key = DeclarationKey {
             package: PACKAGE.to_owned(),
@@ -4962,7 +4963,7 @@ fn a_candidate_slot_keeps_its_matched_clock_or_is_fresh() {
             if !step.operation().contains("Call/work\"") {
                 continue;
             }
-            let Some(filament_exact::Value::Collection(collection)) = next
+            let Some(crate::boxed(filament_exact::Value::Collection(collection))) = next
                 .discrete()
                 .state()
                 .populations
@@ -4976,7 +4977,7 @@ fn a_candidate_slot_keeps_its_matched_clock_or_is_fresh() {
                 .places()
                 .iter()
                 .zip(next.clocks().values())
-                .filter(|(place, _)| timed.live(place, next.discrete(), &crate::ctx()))
+                .filter(|(place, _)| timed.live(place, next.discrete(), &crate::ctx()).expect("admitted"))
                 .filter(|(place, _)| {
                     timed.model().clock(place.clock()).is_some_and(|clock| {
                         clock.name().starts_with("g.") && clock.name().ends_with(".x")
@@ -5093,7 +5094,7 @@ fn clocks_under(
         .zip(state.clocks().values())
         .filter(|(place, _)| {
             place.object().object().as_str() == object
-                && timed.live(place, state.discrete(), &crate::ctx())
+                && timed.live(place, state.discrete(), &crate::ctx()).expect("admitted")
                 && timed.model().clock(place.clock()).is_some_and(|clock| {
                     clock.name().starts_with(prefix) && clock.name().ends_with(".x")
                 })
@@ -5165,7 +5166,7 @@ fn set_and_bag_elements_keep_their_clocks_on_every_object() {
     };
     let later = TimedState::new(
         initial.discrete().clone(),
-        initial.clocks().delayed(&exact(5, 1), crate::shared_bounds(), &crate::builder()),
+        initial.clocks().delayed(&exact(5, 1), crate::shared_bounds(), &crate::builder()).expect("admitted"),
     );
     let mut seen = 0;
     for (step, next) in timed.steps(&later, &mut crate::ctx()).expect("the state expands") {
@@ -5210,7 +5211,7 @@ fn set_and_bag_elements_keep_their_clocks_on_every_object() {
     };
     let later = TimedState::new(
         initial.discrete().clone(),
-        initial.clocks().delayed(&exact(5, 1), crate::shared_bounds(), &crate::builder()),
+        initial.clocks().delayed(&exact(5, 1), crate::shared_bounds(), &crate::builder()).expect("admitted"),
     );
     let (_, twice) = timed
         .steps(&later, &mut crate::ctx())
@@ -5273,7 +5274,7 @@ fn matching_reads_every_collection_on_the_clock_path() {
     };
     let later = TimedState::new(
         initial.discrete().clone(),
-        initial.clocks().delayed(&exact(5, 1), crate::shared_bounds(), &crate::builder()),
+        initial.clocks().delayed(&exact(5, 1), crate::shared_bounds(), &crate::builder()).expect("admitted"),
     );
     let (_, grown) = timed
         .steps(&later, &mut crate::ctx())
@@ -5309,7 +5310,7 @@ fn matching_reads_every_collection_on_the_clock_path() {
     };
     let later = TimedState::new(
         initial.discrete().clone(),
-        initial.clocks().delayed(&exact(5, 1), crate::shared_bounds(), &crate::builder()),
+        initial.clocks().delayed(&exact(5, 1), crate::shared_bounds(), &crate::builder()).expect("admitted"),
     );
     let (_, moved) = timed
         .steps(&later, &mut crate::ctx())
@@ -5518,7 +5519,7 @@ fn a_granted_record_keeps_its_clocks_unless_reset() {
         };
         let later = TimedState::new(
             initial.discrete().clone(),
-            initial.clocks().delayed(&exact(5, 1), crate::shared_bounds(), &crate::builder()),
+            initial.clocks().delayed(&exact(5, 1), crate::shared_bounds(), &crate::builder()).expect("admitted"),
         );
         timed
             .steps(&later, &mut crate::ctx())
@@ -5530,7 +5531,7 @@ fn a_granted_record_keeps_its_clocks_unless_reset() {
                     .places()
                     .iter()
                     .zip(next.clocks().values())
-                    .filter(|(place, _)| timed.live(place, next.discrete(), &crate::ctx()))
+                    .filter(|(place, _)| timed.live(place, next.discrete(), &crate::ctx()).expect("admitted"))
                     .map(|(place, value)| {
                         (
                             timed
@@ -5762,7 +5763,7 @@ fn clock_state(
     };
     TimedState::new(
         held.pre_state(state, held.declared_anchor()),
-        ClockValuation::new(vec![exact(0, 1); timed.places().len()], crate::shared_bounds(), &crate::builder()),
+        ClockValuation::new(vec![exact(0, 1); timed.places().len()], crate::shared_bounds(), &crate::builder()).expect("admitted"),
     )
 }
 
@@ -5885,7 +5886,7 @@ fn a_model_union_clock_is_live_only_in_its_active_case() {
                 ("nested", nested),
             ],
         );
-        let idle = TimedState::new(idle.discrete().clone(), idle.clocks().delayed(&exact(5, 1), crate::shared_bounds(), &crate::builder()));
+        let idle = TimedState::new(idle.discrete().clone(), idle.clocks().delayed(&exact(5, 1), crate::shared_bounds(), &crate::builder()).expect("admitted"));
         let offered = |state: &TimedState| timed.steps(state, &mut crate::ctx()).expect("the state steps");
         assert!(
             offered(&idle)
@@ -5894,7 +5895,7 @@ fn a_model_union_clock_is_live_only_in_its_active_case() {
             "inactive cases cannot enable the guarded operation"
         );
         assert_eq!(
-            timed.live_clocks(idle.discrete(), &crate::ctx()),
+            timed.live_clocks(idle.discrete(), &crate::ctx()).expect("admitted"),
             if alias { 6 } else { 5 }
         );
         if alias {
@@ -5919,7 +5920,7 @@ fn a_model_union_clock_is_live_only_in_its_active_case() {
         };
         assert_eq!(arm.resets().len(), 3);
         assert_eq!(
-            timed.live_clocks(armed.discrete(), &crate::ctx()),
+            timed.live_clocks(armed.discrete(), &crate::ctx()).expect("admitted"),
             if alias { 9 } else { 8 }
         );
         for (index, place) in timed.places().iter().enumerate() {
@@ -5946,7 +5947,7 @@ fn a_model_union_clock_is_live_only_in_its_active_case() {
         );
         let due = TimedState::new(
             armed.discrete().clone(),
-            armed.clocks().delayed(&exact(1, 1), crate::shared_bounds(), &crate::builder()),
+            armed.clocks().delayed(&exact(1, 1), crate::shared_bounds(), &crate::builder()).expect("admitted"),
         );
         assert!(offered(&due)
             .iter()
@@ -5960,7 +5961,7 @@ fn a_model_union_clock_is_live_only_in_its_active_case() {
         };
         assert!(drop.resets().is_empty());
         assert_eq!(
-            timed.live_clocks(dropped.discrete(), &crate::ctx()),
+            timed.live_clocks(dropped.discrete(), &crate::ctx()).expect("admitted"),
             if alias { 6 } else { 5 }
         );
         assert!(offered(dropped)
@@ -6048,7 +6049,7 @@ fn a_model_tuple_clock_keeps_the_authored_data_position_at_run_time() {
             .model()
             .clock(place.clock())
             .is_some_and(|clock| clock.name() == "slot.0")
-            && timed.live(place, state.discrete(), &crate::ctx())
+            && timed.live(place, state.discrete(), &crate::ctx()).expect("admitted")
     }));
     let zero = world
         .package
@@ -6172,12 +6173,12 @@ fn a_model_tuple_clock_traverses_a_nonterminal_collection_and_counts_its_budget(
                 ("slot", slot.clone()),
             ],
         );
-        assert_eq!(timed.live_clocks(state.discrete(), &crate::ctx()), 8);
+        assert_eq!(timed.live_clocks(state.discrete(), &crate::ctx()).expect("admitted"), 8);
         assert_eq!(
             timed
                 .places()
                 .iter()
-                .filter(|place| timed.live(place, state.discrete(), &crate::ctx()))
+                .filter(|place| timed.live(place, state.discrete(), &crate::ctx()).expect("admitted"))
                 .count(),
             8
         );
@@ -6275,7 +6276,7 @@ fn a_collection_of_bare_clocks_ranges_over_its_counts() {
         .find(|state| count(state).contains("Integer(1)"))
         .expect("an initial state holding one clock");
     let five = crate::support::kernel::rational(Integer::from(5_i64), Integer::from(1_i64)).expect("5");
-    let later = TimedState::new(one.discrete().clone(), one.clocks().delayed(&five, crate::shared_bounds(), &crate::builder()));
+    let later = TimedState::new(one.discrete().clone(), one.clocks().delayed(&five, crate::shared_bounds(), &crate::builder()).expect("admitted"));
     let (_, two) = timed
         .steps(&later, &mut crate::ctx())
         .expect("the state expands")
@@ -6288,7 +6289,7 @@ fn a_collection_of_bare_clocks_ranges_over_its_counts() {
         .places()
         .iter()
         .zip(two.clocks().values())
-        .filter(|(place, _)| timed.live(place, two.discrete(), &crate::ctx()) && !place.slots().is_empty())
+        .filter(|(place, _)| timed.live(place, two.discrete(), &crate::ctx()).expect("admitted") && !place.slots().is_empty())
         .map(|(place, value)| (place.slots()[0], value.clone()))
         .collect();
     slots.sort();
@@ -6391,7 +6392,7 @@ fn a_clock_parameter_has_one_instance_per_place() {
         .expect("the fixture native initial domain constructs")
         .remove(0);
     let two = crate::support::kernel::rational(Integer::from(2_i64), Integer::from(1_i64)).expect("2");
-    let later = TimedState::new(initial.discrete().clone(), initial.clocks().delayed(&two, crate::shared_bounds(), &crate::builder()));
+    let later = TimedState::new(initial.discrete().clone(), initial.clocks().delayed(&two, crate::shared_bounds(), &crate::builder()).expect("admitted"));
     let steps = timed.steps(&later, &mut crate::ctx()).expect("the state expands");
     // Two receivers, each with one instance per object's `x`.
     assert_eq!(steps.len(), 4);
@@ -6437,14 +6438,14 @@ fn a_clock_parameter_has_one_instance_per_place() {
     let live = timed
         .places()
         .iter()
-        .filter(|place| timed.live(place, initial.discrete(), &crate::ctx()))
+        .filter(|place| timed.live(place, initial.discrete(), &crate::ctx()).expect("admitted"))
         .count();
     let steps = timed.steps(&initial, &mut crate::ctx()).expect("the state expands");
     // Each receiver, each live place: the guard `place >= 1` is no part at
     // 0 ms, and every one is at 1 ms.
     assert_eq!(steps.len(), 0);
     let one = crate::support::kernel::rational(Integer::from(1_i64), Integer::from(1_i64)).expect("1");
-    let later = TimedState::new(initial.discrete().clone(), initial.clocks().delayed(&one, crate::shared_bounds(), &crate::builder()));
+    let later = TimedState::new(initial.discrete().clone(), initial.clocks().delayed(&one, crate::shared_bounds(), &crate::builder()).expect("admitted"));
     assert_eq!(timed.steps(&later, &mut crate::ctx()).expect("expands").len(), 2 * live);
 }
 
@@ -6478,7 +6479,7 @@ fn two_calls_at_two(
         .expect("the fixture native initial domain constructs")
         .remove(0);
     let two = crate::support::kernel::rational(Integer::from(2_i64), Integer::from(1_i64)).expect("2");
-    let later = TimedState::new(initial.discrete().clone(), initial.clocks().delayed(&two, crate::shared_bounds(), &crate::builder()));
+    let later = TimedState::new(initial.discrete().clone(), initial.clocks().delayed(&two, crate::shared_bounds(), &crate::builder()).expect("admitted"));
     let steps = timed.steps(&later, &mut crate::ctx()).expect("the state expands");
     check(&timed, &steps);
 }
@@ -7092,7 +7093,7 @@ fn a_sequence_of_option_clocks_holds_one_bit_per_element() {
         expected.resize(live.len(), false);
         assert_eq!(live, expected, "{:?}", option_bits(state));
         for (at, place) in timed.places().iter().enumerate() {
-            if slot_of(place) && timed.live(place, state.discrete(), &crate::ctx()) {
+            if slot_of(place) && timed.live(place, state.discrete(), &crate::ctx()).expect("admitted") {
                 assert_eq!(state.clocks().get(at), Some(&exact(0, 1)));
             }
         }
@@ -7195,7 +7196,7 @@ fn a_reset_over_option_elements_makes_each_present() {
             let bits = option_bits(next);
             assert!(bits.iter().all(|bit| *bit), "{before:?} -> {bits:?}");
             for (place, value) in timed.places().iter().zip(next.clocks().values()) {
-                if !place.slots().is_empty() && timed.live(place, next.discrete(), &crate::ctx()) {
+                if !place.slots().is_empty() && timed.live(place, next.discrete(), &crate::ctx()).expect("admitted") {
                     assert!(value.numerator().is_zero(), "{before:?} -> {bits:?}");
                 }
             }
@@ -7284,7 +7285,7 @@ fn a_presence_selection_reset_leaves_an_absent_element_absent() {
             .iter()
             .zip(state.clocks().values())
             .filter(|(place, _)| {
-                timed.live(place, state.discrete(), &crate::ctx())
+                timed.live(place, state.discrete(), &crate::ctx()).expect("admitted")
                     && timed
                         .model()
                         .clock(place.clock())
@@ -7568,8 +7569,8 @@ fn an_option_clock_has_a_presence_bit() {
     assert!(key(present).contains(&format!(r#"{{"name":"v","value":{shell}}}"#)));
     assert_model_key_fields_are_unique(&key(absent));
     assert_model_key_fields_are_unique(&key(present));
-    assert_eq!(timed.live_clocks(absent.discrete(), &crate::ctx()), 1);
-    assert_eq!(timed.live_clocks(present.discrete(), &crate::ctx()), 2);
+    assert_eq!(timed.live_clocks(absent.discrete(), &crate::ctx()).expect("admitted"), 1);
+    assert_eq!(timed.live_clocks(present.discrete(), &crate::ctx()).expect("admitted"), 2);
     assert!(timed
         .invariants(absent.discrete(), &mut crate::ctx())
         .expect("decided")
@@ -7581,7 +7582,7 @@ fn an_option_clock_has_a_presence_bit() {
 
     let one = exact(1, 1);
     let at_one = |state: &TimedState| {
-        TimedState::new(state.discrete().clone(), state.clocks().delayed(&one, crate::shared_bounds(), &crate::builder()))
+        TimedState::new(state.discrete().clone(), state.clocks().delayed(&one, crate::shared_bounds(), &crate::builder()).expect("admitted"))
     };
     // From the absent state `work` is not enabled at any delay.
     assert!(timed.steps(&at_one(absent), &mut crate::ctx()).expect("decided").is_empty());
@@ -7729,7 +7730,7 @@ fn another_objects_presence_reads_its_bit() {
         bounded.sort();
         let mut expected: Vec<String> = (0..timed.places().len())
             .filter(|place| {
-                name(*place) == "v" && timed.live(&timed.places()[*place], state.discrete(), &crate::ctx())
+                name(*place) == "v" && timed.live(&timed.places()[*place], state.discrete(), &crate::ctx()).expect("admitted")
             })
             .map(|place| if key(place) == "c1" { "c2" } else { "c1" }.to_owned())
             .collect();
@@ -7969,7 +7970,7 @@ fn absent_drops_an_option_clock() {
         };
         assert!(step.resets().is_empty());
         assert!(!timed.live(&timed.places()[v], next.discrete(), &crate::ctx()));
-        assert_eq!(timed.live_clocks(next.discrete(), &crate::ctx()), 1);
+        assert_eq!(timed.live_clocks(next.discrete(), &crate::ctx()).expect("admitted"), 1);
         let key = String::from_utf8(
             held.state_key(
                 next.discrete(),
@@ -8076,7 +8077,7 @@ fn the_clock_presence_frame_vectors_step_as_published() {
             .unwrap_or_else(|| panic!("{id}: the pre-state"));
         let start = TimedState::new(
             start.discrete().clone(),
-            start.clocks().delayed(&exact(3, 1), crate::shared_bounds(), &crate::builder()),
+            start.clocks().delayed(&exact(3, 1), crate::shared_bounds(), &crate::builder()).expect("admitted"),
         );
         let mut observed: Vec<(bool, Option<Rational>)> = timed
             .steps(&start, &mut crate::ctx())
@@ -8452,7 +8453,7 @@ fn clock_reference_routes_range_over_the_declared_identities() {
         .map(
             |state| match state.populations[population]["c"].fields.get(&field) {
                 None => None,
-                Some(filament_exact::Value::Reference(reference)) => {
+                Some(crate::boxed(filament_exact::Value::Reference(reference))) => {
                     Some(reference.object().as_str().to_owned())
                 }
                 Some(other) => panic!("a reference or absence, got {other:?}"),

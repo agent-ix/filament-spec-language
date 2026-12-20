@@ -117,7 +117,7 @@ fn timed_clause(formula: CheckedFormula) -> CheckedTemporalClause {
         true,
         crate::shared_bounds(),
         &crate::builder(),
-    )
+    ).expect("admitted")
 }
 
 /// `TimedClaim::new` lowers a 100,000-deep boolean formula (its negation's

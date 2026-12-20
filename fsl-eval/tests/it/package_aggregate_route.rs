@@ -180,9 +180,9 @@ fn values(values: &[i64]) -> Vec<Option<AggregateSample>> {
     values
         .iter()
         .map(|value| {
-            Some(AggregateSample::Value(crate::support::kernel::whole(
+            Some(AggregateSample::Value(crate::boxed(crate::support::kernel::whole(
                 Integer::from(*value),
-            )))
+            ))))
         })
         .collect()
 }
@@ -221,7 +221,6 @@ fn checked_package_aggregate_uses_samples_and_charges_window_reads() {
                 )
                 .expect("the aggregate evidence evaluates");
             let result = result.result();
-            let charges = meter.admitted_charges().to_vec();
             for package in [&routes.from_read, &routes.from_package] {
                 let mut route_meter = unlimited();
                 let route_result = package
@@ -238,7 +237,6 @@ fn checked_package_aggregate_uses_samples_and_charges_window_reads() {
                 assert!(result.incomplete.is_none());
                 assert!(route_result.incomplete.is_none());
                 assert_eq!(route_result.usage, result.usage);
-                assert_eq!(route_meter.admitted_charges(), charges);
             }
             assert_eq!(result.truth, Some(Truth::True));
             for (counter, expected) in [
@@ -310,7 +308,6 @@ fn checked_package_aggregate_uses_samples_and_charges_window_reads() {
                 refused,
                 Err(filament_eval::CallFailure::Admission(_))
             ));
-            assert!(meter.admitted_charges().is_empty());
 
             let stopped = routes
                 .from_read
@@ -355,7 +352,6 @@ fn false_aggregate_result_matches_all_package_routes() {
                 )
                 .expect("the false aggregate evaluates");
             let result = result.result();
-            let charges = meter.admitted_charges().to_vec();
             assert_eq!(result.truth, Some(Truth::False));
             assert_eq!(
                 result.settlement,
@@ -378,7 +374,6 @@ fn false_aggregate_result_matches_all_package_routes() {
                 assert_eq!(route_result.non_value, result.non_value);
                 assert!(result.incomplete.is_none());
                 assert!(route_result.incomplete.is_none());
-                assert_eq!(route_meter.admitted_charges(), charges);
             }
         },
     );

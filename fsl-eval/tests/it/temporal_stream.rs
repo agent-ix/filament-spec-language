@@ -5,7 +5,6 @@
 //! dual, under the closed (event-position) and prefix (infinite-trace)
 //! readings, `on origin` and `on each`.
 
-use filament_exact::LimitKind;
 use fsl_eval::temporal::{
     evaluate, ClauseStream, TemporalOutcome, TemporalOutcomeView, TemporalPosition,
     TemporalRefusal, TemporalTrace,
@@ -215,7 +214,7 @@ fn each_position_charges_its_own_work() {
                 &mut step,
             )
             .expect("an unlimited meter");
-        charges.push(step.consumed(LimitKind::WorkUnits));
+        charges.push(step.stop_record(None).steps);
     }
     // The first position opens the activation; every later one does the
     // same work.

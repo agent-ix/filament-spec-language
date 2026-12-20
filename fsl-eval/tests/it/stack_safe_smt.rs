@@ -195,8 +195,7 @@ fn world(formula: &str) -> World {
     .expect("the operation clauses parse");
     let checking = CheckingLimits::default()
         .with_nodes(u64::try_from(64 * DEPTH).expect("fits"))
-        .with_input_bytes(u64::try_from(64 * unit.len()).expect("fits"))
-        .with_work_budget(u64::MAX >> 8);
+        .with_input_bytes(u64::try_from(64 * unit.len()).expect("fits"));
     let graph = PackageDeclarations::assemble(
         parsed.source().reference().clone(),
         "fixture".to_owned(),

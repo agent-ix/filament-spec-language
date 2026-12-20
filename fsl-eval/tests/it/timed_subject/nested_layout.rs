@@ -130,7 +130,7 @@ fn sparse_snapshot_guards_and_arguments_use_original_paths() {
     let held = system(&world);
     let timed = TimedSystem::with_max_clocks(&held, "M", NonZeroU64::MIN, &crate::ctx()).expect("subject");
     let initial = timed.initial(&crate::ctx()).expect("snapshot").remove(0);
-    assert_eq!(timed.live_clocks(initial.discrete(), &crate::ctx()), 1);
+    assert_eq!(timed.live_clocks(initial.discrete(), &crate::ctx()).expect("admitted"), 1);
     assert_eq!(timed.places().len(), 1);
     assert!(timed.carries_clocks());
     assert!(timed.clock_place_identity(0).is_none());
@@ -139,7 +139,7 @@ fn sparse_snapshot_guards_and_arguments_use_original_paths() {
     assert!(timed.steps(&initial, &mut crate::ctx()).expect("initial guard").is_empty());
     let aged = TimedState::new(
         initial.discrete().clone(),
-        ClockValuation::new(vec![exact(5, 1)], crate::shared_bounds(), &crate::builder()),
+        ClockValuation::new(vec![exact(5, 1)], crate::shared_bounds(), &crate::builder()).expect("admitted"),
     );
     let steps = timed.steps(&aged, &mut crate::ctx()).expect("aged guard");
     let [(step, next)] = steps.as_slice() else {
@@ -191,7 +191,7 @@ fn a_late_bag_clock_keeps_its_age_only_after_funded_matching() {
     let initial = timed.initial(&crate::ctx()).expect("snapshot").remove(0);
     let aged = TimedState::new(
         initial.discrete().clone(),
-        ClockValuation::new(vec![exact(7, 1)], crate::shared_bounds(), &crate::builder()),
+        ClockValuation::new(vec![exact(7, 1)], crate::shared_bounds(), &crate::builder()).expect("admitted"),
     );
     assert_eq!(
         slots(&names(&timed, &aged).remove(0).expect("clock")),
@@ -246,7 +246,7 @@ fn a_rank_shift_preserves_the_original_tuple_and_new_slots_start_at_zero() {
     let initial = timed.initial(&crate::ctx()).expect("snapshot").remove(0);
     let aged = TimedState::new(
         initial.discrete().clone(),
-        ClockValuation::new(vec![exact(3, 1), exact(7, 1)], crate::shared_bounds(), &crate::builder()),
+        ClockValuation::new(vec![exact(3, 1), exact(7, 1)], crate::shared_bounds(), &crate::builder()).expect("admitted"),
     );
     let steps = timed.steps(&aged, &mut crate::ctx()).expect("only second age passes");
     let [(step, _)] = steps.as_slice() else {
@@ -304,12 +304,12 @@ fn bounded_nested_reset_changes_only_the_enabled_clock_argument() {
     let initial = timed.initial(&crate::ctx()).expect("snapshot").remove(0);
     let aged = TimedState::new(
         initial.discrete().clone(),
-        ClockValuation::new(vec![exact(3, 1), exact(7, 1)], crate::shared_bounds(), &crate::builder()),
+        ClockValuation::new(vec![exact(3, 1), exact(7, 1)], crate::shared_bounds(), &crate::builder()).expect("admitted"),
     );
     let steps = timed.steps(&aged, &mut crate::ctx()).expect("bounded expansion");
     let (step, next) = steps
         .iter()
-        .find(|(_, next)| timed.live_clocks(next.discrete(), &crate::ctx()) == 2)
+        .find(|(_, next)| timed.live_clocks(next.discrete(), &crate::ctx()).expect("admitted") == 2)
         .expect("both clocks retained");
     assert_eq!(slots(&step.transition().arguments()[0]), ["1", "0"]);
     assert_eq!(next.clocks().values(), [exact(3, 1), exact(0, 1)]);

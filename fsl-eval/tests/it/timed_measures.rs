@@ -71,7 +71,7 @@ fn elapsed(trace: &TimedTrace, from: &[bool], until: &[bool], horizon: u64) -> M
 #[trace("FSpec-FR-407-AC-21")]
 #[test]
 fn a_time_window_fraction_divides_by_the_positions_of_the_window() {
-    let value = |n: u64, d: u64| Value(number(n).div(&number(d)).expect("a non-zero divisor"));
+    let value = |n: u64, d: u64| Value(crate::num::div(&number(n), &number(d)).expect("a non-zero divisor"));
     // Stamps 0, 1, 5, 6 with P at 1 and 5, over [0, 5]: 2 of 3, not 2 of 6.
     let trace = complete(&[0, 1, 5, 6], 9);
     assert_eq!(fraction(&trace, 0, &only(4, &[1, 2]), 5), value(2, 3));
@@ -133,7 +133,7 @@ fn a_lasso_extends_a_window_and_an_open_prefix_leaves_it_pending() {
     let looping = TimedTrace::lasso(stamps(&[0, 2]), 1, number(1), &crate::ctx()).expect("a lasso");
     assert_eq!(
         fraction(&looping, 0, &only(2, &[1]), 5),
-        Value(number(4).div(&number(5)).expect("a non-zero divisor"))
+        Value(crate::num::div(&number(4), &number(5)).expect("a non-zero divisor"))
     );
     let open = TimedTrace::new(stamps(&[0, 2]), &crate::ctx()).expect("a timed trace");
     assert_eq!(fraction(&open, 0, &only(2, &[1]), 5), Pending);
@@ -167,7 +167,7 @@ fn accumulate_sums_the_rewards_of_the_steps_between_the_two_positions() {
 #[trace("FSpec-FR-407-AC-20", "FSpec-FR-407-AC-22")]
 #[test]
 fn a_weighted_fraction_weighs_the_step_or_the_delay_that_leaves_a_position() {
-    let value = |n: u64, d: u64| Value(number(n).div(&number(d)).expect("a non-zero divisor"));
+    let value = |n: u64, d: u64| Value(crate::num::div(&number(n), &number(d)).expect("a non-zero divisor"));
     let weighted = |trace: &TimedTrace, holds: &[bool], weights: &[u64]| {
         timed_weighted_fraction(
             trace,
@@ -201,9 +201,7 @@ fn a_weighted_fraction_weighs_the_step_or_the_delay_that_leaves_a_position() {
 
 fn value(numerator: u64, denominator: u64) -> MeasureReading {
     Value(
-        number(numerator)
-            .div(&number(denominator))
-            .expect("a non-zero divisor"),
+        crate::num::div(&number(numerator), &number(denominator)).expect("a non-zero divisor"),
     )
 }
 

@@ -193,7 +193,7 @@ fn a_faulted_instance_is_retained_and_the_instances_counter_counts_creations_onl
         fsl_eval::temporal::evidence::CallCounters::new(TemporalEvidenceLimits::default(), &mut meter);
     let activation = fsl_eval::temporal::evidence::activate(
         &fsl_eval::temporal::evidence::ClauseShape::of(
-            &fsl_eval::temporal::evidence::ClauseFacts::of_checked(&env.fixture.clause, crate::shared_bounds(), &crate::builder()),
+            &fsl_eval::temporal::evidence::ClauseFacts::of_checked(&env.fixture.clause, crate::shared_bounds(), &crate::builder()).expect("admitted"),
         ),
         &env.obligation(),
         later,
@@ -254,7 +254,7 @@ fn one_evicted_visit_is_charged_per_hit() {
         one.evicted = evicted;
         fsl_eval::temporal::evidence::activate(
             &fsl_eval::temporal::evidence::ClauseShape::of(
-                &fsl_eval::temporal::evidence::ClauseFacts::of_checked(&env.fixture.clause, crate::shared_bounds(), &crate::builder()),
+                &fsl_eval::temporal::evidence::ClauseFacts::of_checked(&env.fixture.clause, crate::shared_bounds(), &crate::builder()).expect("admitted"),
             ),
             &env.obligation(),
             one,

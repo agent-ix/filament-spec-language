@@ -82,7 +82,7 @@ fn tick_spec(formula: &CheckedFormula, bounds: BTreeMap<usize, TickBound>) -> Ti
         formula,
         activation: Activation::Origin,
         bounds,
-        uncertainty: crate::support::kernel::whole(Integer::from(0_i64)),
+        uncertainty: crate::boxed(crate::support::kernel::whole(Integer::from(0_i64))),
         width_bits: 20,
         max_reading_gap: 100_000,
         capacities: BTreeMap::new(),
@@ -108,7 +108,7 @@ fn reading(reading: u64, atom: usize, value: bool) -> TickStep {
 fn tick_monitor_steps_a_deep_boolean_formula_on_a_small_stack() {
     on_small_stack(|| {
         let formula = formula(not_and_chain(DEPTH));
-        let mut monitor = TickMonitorReference::new(tick_spec(&formula, BTreeMap::new()), crate::shared_bounds(), &crate::builder());
+        let mut monitor = TickMonitorReference::new(tick_spec(&formula, BTreeMap::new()), crate::shared_bounds(), &crate::builder()).expect("admitted");
         let results = monitor
             .step(&reading(0, DEPTH, true))
             .expect("the atom has a value");
@@ -139,9 +139,9 @@ fn nested_eventually(depth: usize) -> (Vec<FormulaNode>, BTreeMap<usize, TickBou
         bounds.insert(
             index,
             TickBound {
-                lower: crate::support::kernel::whole(Integer::from(0_i64)),
+                lower: crate::boxed(crate::support::kernel::whole(Integer::from(0_i64))),
                 lower_closed: true,
-                upper: Some(crate::support::kernel::whole(Integer::from(1_i64))),
+                upper: Some(crate::boxed(crate::support::kernel::whole(Integer::from(1_i64)))),
                 upper_closed: true,
             },
         );
@@ -157,7 +157,7 @@ fn nested_eventually(depth: usize) -> (Vec<FormulaNode>, BTreeMap<usize, TickBou
 fn nested_outcomes(depth: usize) -> [Option<TickOutcome>; 4] {
     let (nodes, bounds) = nested_eventually(depth);
     let formula = formula(nodes);
-    let mut monitor = TickMonitorReference::new(tick_spec(&formula, bounds), crate::shared_bounds(), &crate::builder());
+    let mut monitor = TickMonitorReference::new(tick_spec(&formula, bounds), crate::shared_bounds(), &crate::builder()).expect("admitted");
     monitor
         .step(&reading(0, depth + 1, false))
         .expect("the atom has a value");
@@ -251,7 +251,7 @@ fn clause(formula: CheckedFormula) -> CheckedTemporalClause {
         false,
         crate::shared_bounds(),
         &crate::builder(),
-    )
+    ).expect("admitted")
 }
 
 /// `and` and `or` alternating `depth` levels deep, each also reading one of

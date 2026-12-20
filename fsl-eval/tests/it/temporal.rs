@@ -81,3 +81,77 @@ pub(crate) fn origin(role: &str, ordinal: u64) -> filament_exact::Origin {
     filament_exact::Origin::construct(role, ordinal, shared_bounds(), &builder())
         .expect("an admitted occurrence")
 }
+
+/// Exact rational arithmetic, copy and order under the route's bounds, for
+/// fixtures: kernel values have no `Clone`, `Ord` or operators.
+pub(crate) mod num {
+    use std::cmp::Ordering;
+
+    use filament_exact::{
+        evaluate_rational_arithmetic, Outcome, Rational, RationalArithmetic, SemanticStop, Stop,
+        Undefined,
+    };
+
+    fn completed(outcome: Outcome<Rational>) -> Result<Rational, Stop> {
+        match outcome {
+            Outcome::Completed(value) => Ok(value),
+            Outcome::Stopped(stop) => Err(stop),
+        }
+    }
+
+    fn arithmetic(operation: RationalArithmetic<'_>) -> Result<Rational, Stop> {
+        completed(evaluate_rational_arithmetic(
+            operation,
+            None,
+            super::shared_bounds(),
+            &super::builder(),
+        ))
+    }
+
+    /// `left * right`.
+    pub(crate) fn mul(left: &Rational, right: &Rational) -> Rational {
+        arithmetic(RationalArithmetic::Multiply(left, right)).expect("an admitted product")
+    }
+
+    /// `left + right`.
+    pub(crate) fn add(left: &Rational, right: &Rational) -> Rational {
+        arithmetic(RationalArithmetic::Add(left, right)).expect("an admitted sum")
+    }
+
+    /// `left - right`.
+    pub(crate) fn sub(left: &Rational, right: &Rational) -> Rational {
+        arithmetic(RationalArithmetic::Subtract(left, right)).expect("an admitted difference")
+    }
+
+    /// `left / right`, or `None` for a zero divisor.
+    pub(crate) fn div(left: &Rational, right: &Rational) -> Option<Rational> {
+        match arithmetic(RationalArithmetic::Divide(left, right)) {
+            Ok(value) => Some(value),
+            Err(Stop::Semantic(SemanticStop::Undefined(Undefined::DivisionByZero))) => None,
+            Err(stop) => panic!("an admitted quotient: {stop:?}"),
+        }
+    }
+
+    /// An admitted copy of `value`.
+    pub(crate) fn copy(value: &Rational) -> Rational {
+        value
+            .checked_copy(super::shared_bounds(), &super::builder())
+            .expect("an admitted copy")
+    }
+
+    /// The order of `left` and `right`.
+    pub(crate) fn order(left: &Rational, right: &Rational) -> Ordering {
+        fsl_eval_kernel::rational_compare(left, right, super::shared_bounds(), &super::builder())
+            .expect("an admitted order")
+    }
+
+    /// `numerator/denominator` spelling of `value`.
+    pub(crate) fn text(value: &Rational) -> String {
+        crate::support::kernel::rational_text(value)
+    }
+}
+
+/// `value` held under the route's builder storage.
+pub(crate) fn boxed<T>(value: T) -> filament_exact::StorageBox<T> {
+    filament_exact::StorageBox::admitted(value, shared_bounds(), &builder()).expect("admitted")
+}
