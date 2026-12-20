@@ -3303,7 +3303,6 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             memo.retain(
                 self.system,
                 key,
-                state.anchor(),
                 state,
                 &steps,
                 candidates.get(),
@@ -3406,9 +3405,8 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                     vector: &vector,
                     instance: &instance,
                 },
-                state,
+                TimedTransitionStates { state, post },
                 invocation,
-                post,
                 (&before, &after),
                 &scope,
                 ctx,
@@ -3426,14 +3424,14 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     fn guarded_step_for_candidate(
         &self,
         candidate: TimedCandidateInput<'_, '_>,
-        state: &ModelSimState,
+        states: TimedTransitionStates<'_, '_>,
         transition: &ModelTransition,
-        post: &ModelSimState,
         (before, after): (&Layout, &Layout),
         funded: &dyn KeyPolicy,
         ctx: &mut EvalContext<'_>,
     ) -> Result<Option<GuardedStep>, TimedStop> {
         let TimedCandidateInput { vector, instance } = candidate;
+        let TimedTransitionStates { state, post } = states;
         let policy = Some(funded);
         if !self.bits_follow(vector, instance, state, post, funded)? {
             return Ok(None);
@@ -3470,9 +3468,22 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                 let site = || TimedSite::Guard {
                     clause: guard.clause().to_owned(),
                 };
-                if self.guard_predicate(state, vector, part, None, &site, policy, ctx)? {
-                    let Some(base) =
-                        self.bound(state, &vector.receiver, part.clocks(), instance, before, ctx)?
+                if self.guard_predicate(
+                    GuardReadContext { state, vector },
+                    part,
+                    None,
+                    &site,
+                    policy,
+                    ctx,
+                )? {
+                    let Some(base) = self.bound(
+                        state,
+                        &vector.receiver,
+                        part.clocks(),
+                        instance,
+                        before,
+                        ctx,
+                    )?
                     else {
                         continue;
                     };
@@ -3481,8 +3492,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                         part.families(),
                         base,
                         before,
-                        &site,
-                        policy,
+                        (&site, policy),
                         ctx,
                     )?);
                 }
@@ -3497,8 +3507,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             self.matched(
                 &vector.receiver,
                 TimedTransitionStates { state, post },
-                &mut resets,
-                &mut carries,
+                (&mut resets, &mut carries),
                 (before, after),
                 funded,
                 ctx,
@@ -3565,8 +3574,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                         self.about_one(
                             post,
                             predicate,
-                            &vector.receiver,
-                            values,
+                            (&vector.receiver, values),
                             policy,
                             || TimedSite::Reset {
                                 clause: clause.to_owned(),
@@ -3664,9 +3672,8 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                             vector: &vector,
                             instance,
                         },
-                        state,
+                        TimedTransitionStates { state, post },
                         transition,
-                        post,
                         (&before, &after),
                         scope,
                         ctx,
@@ -4232,8 +4239,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         families: &[CheckedClockFamily],
         base: Vec<PlaceConstraint>,
         layout: &Layout,
-        site: &dyn Fn() -> TimedSite,
-        policy: Option<&dyn KeyPolicy>,
+        (site, policy): (&dyn Fn() -> TimedSite, Option<&dyn KeyPolicy>),
         ctx: &mut EvalContext<'_>,
     ) -> Result<Vec<Vec<PlaceConstraint>>, TimedStop> {
         let GuardReadContext { state, vector } = context;
@@ -4257,7 +4263,14 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                     )? {
                         continue;
                     }
-                    if self.guard_predicate(state, vector, part, Some(slot), site, policy, ctx)? {
+                    if self.guard_predicate(
+                        GuardReadContext { state, vector },
+                        part,
+                        Some(slot),
+                        site,
+                        policy,
+                        ctx,
+                    )? {
                         enabled.push(self.placed_at(
                             state,
                             receiver,
@@ -4344,14 +4357,14 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     #[implements("FR-231-AC-5")]
     fn guard_predicate(
         &self,
-        state: &ModelSimState,
-        vector: &super::frames::EnabledVector,
+        context: GuardReadContext<'_, '_>,
         part: &CheckedClockGuardPart,
         family: Option<u64>,
         site: &dyn Fn() -> TimedSite,
         policy: Option<&dyn KeyPolicy>,
         ctx: &mut EvalContext<'_>,
     ) -> Result<bool, TimedStop> {
+        let GuardReadContext { state, vector } = context;
         let Some(predicate) = part.data() else {
             return Ok(true);
         };
@@ -4397,8 +4410,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         self.about_one(
             state,
             predicate,
-            &vector.receiver,
-            values,
+            (&vector.receiver, values),
             policy,
             site,
             ctx,
@@ -4559,8 +4571,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         &self,
         state: &ModelSimState,
         predicate: &CheckedTimedPredicate,
-        object: &ObjectReference,
-        values: Vec<Value>,
+        (object, values): (&ObjectReference, Vec<Value>),
         policy: Option<&dyn KeyPolicy>,
         site: impl Fn() -> TimedSite,
         ctx: &mut EvalContext<'_>,

@@ -277,7 +277,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     let record = record.as_ref().ok_or_else(|| {
                         ProtocolRefusal::fault("an-activation-step-binds-its-record")
                     })?;
-                    self.activate(next, ordinal, index, template, record, findings, ctx)
+                    self.activate(next, ordinal, (index, template), record, findings, ctx)
                 }
                 RecordFold::Register(index, template) => {
                     if Self::closed(Self::instance(next, ordinal)?, template) {
@@ -286,7 +286,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     let forward = record
                         .as_ref()
                         .ok_or_else(|| ProtocolRefusal::fault("an-effect-binds-its-record"))?;
-                    self.register(next, ordinal, path, index, forward, findings, ctx)
+                    self.register(next, (ordinal, path), index, forward, findings, ctx)
                 }
             },
         )
@@ -298,8 +298,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     fn register(
         &self,
         next: &mut ProtocolState<M>,
-        ordinal: u64,
-        path: &ThreadPath,
+        (ordinal, path): (u64, &ThreadPath),
         index: usize,
         forward: &StorageBox<Value>,
         findings: &mut Vec<ModelFinding>,
@@ -366,8 +365,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         &self,
         next: &mut ProtocolState<M>,
         ordinal: u64,
-        index: usize,
-        template: &Template<'_>,
+        (index, template): (usize, &Template<'_>),
         trigger: &Value,
         findings: &mut Vec<ModelFinding>,
         ctx: &mut EvalContext<'_>,
@@ -530,7 +528,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             expired,
         ));
         if retry {
-            self.cend(state, ordinal, path, template, registration, gathered, ctx)?;
+            self.cend(state, ordinal, path, (template, registration), gathered, ctx)?;
         }
         if compensating.count >= template.attempts || Self::closed(instance, template) {
             return Ok(());
@@ -716,8 +714,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         state: &ProtocolState<M>,
         ordinal: u64,
         path: &ThreadPath,
-        template: &Template<'_>,
-        registration: &Registration,
+        (template, registration): (&Template<'_>, &Registration),
         gathered: &mut Gathered<M>,
         ctx: &mut EvalContext<'_>,
     ) -> Result<(), ExpansionStop> {

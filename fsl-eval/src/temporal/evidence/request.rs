@@ -322,7 +322,7 @@ pub enum Indeterminate {
 pub enum EvidenceIncomplete {
     /// A semantic family result was incomplete independently of the
     /// execution context.
-    Family(crate::semantic_incomplete::SemanticIncomplete),
+    Family(Box<crate::semantic_incomplete::SemanticIncomplete>),
     /// A counter reached its ceiling.
     Limit(LimitReached),
     /// The execution context stopped at a bound or an interruption.

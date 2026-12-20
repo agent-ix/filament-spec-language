@@ -613,7 +613,17 @@ impl<'a> ModelSystem<'a> {
         select: &dyn Fn(NodeKey) -> bool,
         ctx: &mut EvalContext<'_>,
     ) -> Result<OperationCases, ExpansionStop> {
-        self.operation_cases_of(state, declaring, name, receiver, None, select, ctx)
+        self.operation_cases_of(
+            state,
+            OperationRef {
+                declaring,
+                name,
+                receiver,
+            },
+            None,
+            select,
+            ctx,
+        )
     }
 
     /// FSpec FR-485 "Replay": [`Self::operation_cases`] of the one recorded
@@ -628,14 +638,12 @@ impl<'a> ModelSystem<'a> {
     pub fn operation_cases_bound(
         &self,
         state: &ModelSimState,
-        declaring: EffectiveId,
-        name: &str,
-        receiver: EffectiveId,
+        operation: OperationRef<'_>,
         bound: &BoundApplication,
         select: &dyn Fn(NodeKey) -> bool,
         ctx: &mut EvalContext<'_>,
     ) -> Result<OperationCases, ExpansionStop> {
-        self.operation_cases_of(state, declaring, name, receiver, Some(bound), select, ctx)
+        self.operation_cases_of(state, operation, Some(bound), select, ctx)
     }
 
     /// Check the effective precondition of a supplied, typed operation
@@ -742,18 +750,11 @@ impl<'a> ModelSystem<'a> {
     fn operation_cases_of(
         &self,
         state: &ModelSimState,
-        declaring: EffectiveId,
-        name: &str,
-        receiver: EffectiveId,
+        operation: OperationRef<'_>,
         bound: Option<&BoundApplication>,
         select: &dyn Fn(NodeKey) -> bool,
         ctx: &mut EvalContext<'_>,
     ) -> Result<OperationCases, ExpansionStop> {
-        let operation = OperationRef {
-            declaring,
-            name,
-            receiver,
-        };
         let walk = walk_of(self, state, None, ctx)?;
         let mut budget = self.budget();
         let mut contract = Vec::new();

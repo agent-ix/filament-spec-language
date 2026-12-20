@@ -681,7 +681,14 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 | StepKind::CEnd
                 | StepKind::CExpire
         ) {
-            return self.compensation_footprint(state, instance, path, thread, step, accesses, ctx);
+            return self.compensation_footprint(
+                state,
+                instance,
+                (path, thread),
+                step,
+                accesses,
+                ctx,
+            );
         }
         let (node, after) = self.stepped(thread, step)?;
         let own = control(path);
@@ -1067,8 +1074,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         &self,
         state: &ProtocolState<M>,
         instance: &Instance,
-        path: &ThreadPath,
-        thread: &Thread,
+        (path, thread): (&ThreadPath, &Thread),
         step: &ProtocolTransition,
         accesses: &super::access::StateWeakAccesses,
         ctx: &mut EvalContext<'_>,

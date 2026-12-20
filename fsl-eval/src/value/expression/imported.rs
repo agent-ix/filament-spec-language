@@ -108,6 +108,10 @@ impl OperationClause<'_> {
     }
 }
 
+/// The bound values, or the stop a bounded copy reported, and the reference
+/// origins of each binding.
+pub(super) type Bindings = (Result<Vec<Value>, Stop>, Vec<ReferenceOrigins>);
+
 /// Authored self, optional result and parameters in invocation slot order.
 /// The values are bounded copies under `ctx`; a copy that stops is returned
 /// as the bindings' stop, for the machine to report at its root.
@@ -117,7 +121,7 @@ pub(super) fn bind<O: Borrow<Observation>>(
     count: usize,
     has_result: bool,
     ctx: &EvalContext<'_>,
-) -> Result<(Result<Vec<Value>, Stop>, Vec<ReferenceOrigins>), InternalFault> {
+) -> Result<Bindings, InternalFault> {
     let result = match (has_result, &observations.result) {
         (false, _) => None,
         (true, Some(result)) => Some(result),

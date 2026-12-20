@@ -430,17 +430,18 @@ fn aggregate_atom(
         // Duration terms are carried in the package as quantities of the
         // clause clock's unit; their magnitudes are exact rationals.
         "duration" => PastWindow::Duration {
-            a: aggregate_rational(term, "lower", numbers)?,
-            b: aggregate_rational(term, "upper", numbers)?,
+            a: Box::new(aggregate_rational(term, "lower", numbers)?),
+            b: Box::new(aggregate_rational(term, "upper", numbers)?),
         },
         _ => return Err(aggregate_fault().into()),
     };
     let min_count = aggregate_count(term, "min_count", numbers)?;
-    let aggregate = match AggregateTerm::new(kind, window, min_count, numbers.bounds(), numbers.storage()) {
-        Ok(aggregate) => aggregate,
-        Err(TermError::Stopped(stop)) => return Err(stop.into()),
-        Err(TermError::Refused(_)) => return Err(aggregate_fault().into()),
-    };
+    let aggregate =
+        match AggregateTerm::new(kind, window, min_count, numbers.bounds(), numbers.storage()) {
+            Ok(aggregate) => aggregate,
+            Err(TermError::Stopped(stop)) => return Err(stop.into()),
+            Err(TermError::Refused(_)) => return Err(aggregate_fault().into()),
+        };
     let comparison = match aggregate_text(term, "comparison", numbers)? {
         "<" => ComparisonOperator::Less,
         "<=" => ComparisonOperator::LessOrEqual,

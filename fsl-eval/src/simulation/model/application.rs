@@ -32,13 +32,13 @@ use crate::simulation::expansion::ExpansionStop;
 /// The operation an attempt applies (FR-114): the type that declares it, its
 /// name, and the type of the attempt's receiver.
 #[derive(Clone, Debug)]
-pub(crate) struct OperationRef<'o> {
+pub struct OperationRef<'o> {
     /// The declaring type.
-    pub(crate) declaring: EffectiveId,
+    pub declaring: EffectiveId,
     /// The operation's name.
-    pub(crate) name: &'o str,
+    pub name: &'o str,
     /// The receiver type the attempt names.
-    pub(crate) receiver: EffectiveId,
+    pub receiver: EffectiveId,
 }
 
 pub(crate) struct DiagnosticOperationInputs<'borrow, 'operation, 'authority, 'package> {
@@ -1238,8 +1238,10 @@ impl<'a> ModelSystem<'a> {
         attempt: &str,
         observed: &Observed<'_>,
         operation: &OperationRef<'_>,
-        select: &dyn Fn(NodeKey) -> bool,
-        selected_transitions: Option<&BTreeSet<ModelTransition>>,
+        (select, selected_transitions): (
+            &dyn Fn(NodeKey) -> bool,
+            Option<&BTreeSet<ModelTransition>>,
+        ),
         budget: &mut CandidateCount,
         ctx: &mut EvalContext<'_>,
     ) -> Result<Arc<Applications>, ExpansionStop> {
@@ -1307,8 +1309,10 @@ impl<'a> ModelSystem<'a> {
         attempt: &str,
         observed: &Observed<'_>,
         operation: &OperationRef<'_>,
-        select: &dyn Fn(NodeKey) -> bool,
-        selected_transitions: Option<&BTreeSet<ModelTransition>>,
+        (select, selected_transitions): (
+            &dyn Fn(NodeKey) -> bool,
+            Option<&BTreeSet<ModelTransition>>,
+        ),
         budget: &mut CandidateCount,
         ctx: &mut EvalContext<'_>,
     ) -> Result<Vec<ModelTransition>, ExpansionStop> {
@@ -1512,8 +1516,7 @@ mod tests {
                 "a",
                 &observed,
                 &operation,
-                &select,
-                None,
+                (&select, None),
                 &mut CandidateCount::new(u64::MAX),
                 &mut ctx,
             )
@@ -1525,8 +1528,7 @@ mod tests {
                 "a",
                 &observed,
                 &operation,
-                &select,
-                Some(&selected),
+                (&select, Some(&selected)),
                 &mut exact,
                 &mut ctx,
             )
@@ -1538,8 +1540,7 @@ mod tests {
             "a",
             &observed,
             &operation,
-            &select,
-            Some(&selected),
+            (&select, Some(&selected)),
             &mut CandidateCount::new(charge - 1),
             &mut ctx,
         );

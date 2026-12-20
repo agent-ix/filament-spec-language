@@ -6,9 +6,7 @@ use super::super::{ModelKeyError, ModelKeyExpansionError};
 use super::{ModelSimState, ModelStateProvenance};
 use filament_checked::key::DeclarationKey;
 use filament_exact::{ObjectReference, Value};
-use fsl_semantics::model::state::{
-    ModelState, StateObject, StateObjects, StateStorageSink,
-};
+use fsl_semantics::model::state::{ModelState, StateObject, StateObjects, StateStorageSink};
 use ix_trace_rs::implements;
 use std::sync::Arc;
 

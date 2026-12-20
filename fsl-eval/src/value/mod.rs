@@ -17,8 +17,8 @@ mod expression;
 pub mod stop;
 
 use filament_exact::{
-    Bounds, Integer, IntegerInterval, MapValue, NumericMembershipFailure, PhysicalStop,
-    StorageBudget, Stop, Value,
+    Bounds, Integer, IntegerInterval, MapValue, NumericMembershipFailure, PhysicalStop, Stop,
+    StorageBudget, Value,
 };
 
 pub(crate) use expression::call_prepared_package_function;

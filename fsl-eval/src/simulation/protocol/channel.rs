@@ -28,7 +28,7 @@ use super::identity::{
 };
 use super::memory::MemoryModel;
 use super::program::{Channel, ChannelKey, Cursor, Message};
-use super::steps::{jcs_with_identity, Gathered, Reader};
+use super::steps::{jcs_with_identity, Gathered, Reader, ThreadStep};
 use super::{
     broken, program_stop, undetermined, Bound, Entry, FifoKey, Instance, ProtocolRefusal,
     ProtocolState, ProtocolSystem, QueueKey,
@@ -284,13 +284,16 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     pub(super) fn send(
         &self,
         state: &ProtocolState<M>,
-        ordinal: u64,
-        path: &ThreadPath,
-        node: ProtocolNodeId,
+        step: ThreadStep<'_>,
         after: Cursor,
         gathered: &mut Gathered<M>,
         ctx: &mut EvalContext<'_>,
     ) -> Result<(), ModelKeyExpansionError> {
+        let ThreadStep {
+            ordinal,
+            path,
+            node,
+        } = step;
         let message = self.message(node)?;
         let channel = self.channel_of(node)?;
         let text = self.program.text(node)?.to_owned();
@@ -387,8 +390,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     node,
                 },
                 message.record.constraint,
-                message.record.slot,
-                &payload,
+                (message.record.slot, &payload),
                 &state.model,
                 &mut gathered.findings,
                 ctx,
@@ -747,13 +749,16 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     pub(super) fn receive(
         &self,
         state: &ProtocolState<M>,
-        ordinal: u64,
-        path: &ThreadPath,
-        node: ProtocolNodeId,
+        step: ThreadStep<'_>,
         after: Cursor,
         gathered: &mut Gathered<M>,
         ctx: &mut EvalContext<'_>,
     ) -> Result<(), ModelKeyExpansionError> {
+        let ThreadStep {
+            ordinal,
+            path,
+            node,
+        } = step;
         let message = self.message(node)?;
         let channel = self.channel_of(node)?.name.clone();
         let text = self.program.text(node)?.to_owned();
@@ -768,8 +773,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     node,
                 },
                 message.record.constraint,
-                message.record.slot,
-                &entry.payload,
+                (message.record.slot, &entry.payload),
                 &state.model,
                 &mut gathered.findings,
                 ctx,
@@ -989,8 +993,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     node,
                 },
                 message.record.constraint,
-                message.record.slot,
-                &payload,
+                (message.record.slot, &payload),
                 &state.model,
                 &mut findings,
                 ctx,

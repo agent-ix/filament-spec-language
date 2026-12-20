@@ -3988,7 +3988,7 @@ impl Run<'_, '_, '_, '_> {
                 value,
                 origins,
                 occurrences,
-            })) => Ok((value, origins, occurrences)),
+            })) => Ok((*value, origins, occurrences)),
             Ok(None) => Err(stop(BROKEN)),
             Err(failure) => {
                 if let Some(stopped) = call_failure_stop(failure) {

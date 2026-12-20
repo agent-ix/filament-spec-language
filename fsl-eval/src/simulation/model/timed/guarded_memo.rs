@@ -75,12 +75,12 @@ impl GuardedMemo {
         &self,
         system: &ModelSystem<'_>,
         key: &StateKey,
-        anchor: Option<&SelectedAnchor>,
         state: &ModelSimState,
         steps: &GuardedSteps,
         candidates: u64,
         ctx: &crate::context::EvalContext<'_>,
     ) -> Result<(), filament_exact::Stop> {
+        let anchor = state.anchor();
         let base = {
             let entries = self.entries.lock().expect("task-source memo lock");
             if entries.get(key).is_some_and(|rows| {
