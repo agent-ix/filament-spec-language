@@ -4,7 +4,7 @@
 use filament_exact::{Bounds, Cancel, StorageBudget, StorageClass, ValueLimits};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_package_base::CheckedPackage;
-use fsl_package_read::reference_catalog::{ReferenceCatalog, ReferenceDeclaration};
+use fsl_package_read::reference_catalog::ReferenceCatalog;
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::intake::{admit_unit, SelectedModels};
 use ix_trace_rs::trace;
@@ -95,7 +95,7 @@ fn catalog_holds_its_storage_lease_until_it_drops() {
         .expect("the catalog admits under a generous budget");
     let retained = catalog.declarations().len();
     assert!(retained > 0, "the fixture retains at least one declaration");
-    let charged = u64::try_from(retained * std::mem::size_of::<ReferenceDeclaration<'_>>()).unwrap();
+    let charged = u64::try_from(std::mem::size_of_val(catalog.declarations())).unwrap();
     assert!(
         storage.live() >= charged,
         "the live catalog holds {} bytes in the budget, below the {charged} it retains",

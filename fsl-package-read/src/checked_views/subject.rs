@@ -296,12 +296,6 @@ impl<'p> TemporalSubjectView<'p> {
 
     /// The view with `profile` as its profile row, so a test can present a
     /// selection the reader would not admit.
-    #[cfg(all(test, not(feature = "test-support")))]
-    pub(crate) fn with_profile(mut self, profile: &'p CheckedSelection) -> Self {
-        self.profile = profile;
-        self
-    }
-
     #[cfg(feature = "test-support")]
     #[doc(hidden)]
     pub fn with_profile(mut self, profile: &'p CheckedSelection) -> Self {
@@ -642,7 +636,7 @@ pub(crate) fn formula_graph_with_predicates<'p>(
 /// [`temporal_subject`] with an explicit formula-visit budget, so a test can
 /// read the [`ViewRefusal::FormulaTooLarge`] path without a package of a
 /// million expansions.
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(feature = "test-support")]
 pub fn temporal_subject_within<'p>(
     package: &'p CheckedPackageV2,
     clause: &CheckedNodeId,

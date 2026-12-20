@@ -919,16 +919,6 @@ impl ReaderProtocolProjection {
 
     /// The location of each application position of the slot's walk, in
     /// walk order (FR-383).
-    #[cfg(all(test, not(feature = "test-support")))]
-    pub(crate) fn term_locations(&self) -> Vec<Option<&Location>> {
-        walk(&self.nodes, self.root)
-            .into_iter()
-            .filter_map(|index| self.nodes.get(index))
-            .filter(|node| node.term.is_some())
-            .map(|node| node.location.as_ref())
-            .collect()
-    }
-
     #[cfg(feature = "test-support")]
     #[doc(hidden)]
     pub fn term_locations(&self) -> Vec<Option<&Location>> {
@@ -996,14 +986,6 @@ impl ReaderProtocolSlots {
     }
 
     /// The slot projection under `origin`, whatever its root.
-    #[cfg(all(test, not(feature = "test-support")))]
-    pub(crate) fn slot_named(&self, origin: &str) -> Option<&ReaderSlot> {
-        self.slots
-            .iter()
-            .find(|((_, name), _)| name == origin)
-            .map(|(_, slot)| slot)
-    }
-
     #[cfg(feature = "test-support")]
     #[doc(hidden)]
     pub fn slot_named(&self, origin: &str) -> Option<&ReaderSlot> {

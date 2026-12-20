@@ -53,8 +53,6 @@ pub use clause_root::{
     ClauseRoot, ClauseRootUnresolved,
 };
 mod hybrid;
-#[cfg(all(test, not(feature = "test-support")))]
-pub(crate) use hybrid::value_type_of as hybrid_value_type_of;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use hybrid::value_type_of as hybrid_value_type_of;
