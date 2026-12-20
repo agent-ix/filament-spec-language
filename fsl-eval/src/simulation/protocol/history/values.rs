@@ -606,6 +606,12 @@ impl<'retained, 'owner> ConstructionAdmission<'retained, 'owner> {
 }
 
 impl crate::simulation::model::DiagnosticValueAdmission for ConstructionAdmission<'_, '_> {
+    fn bounds(&self) -> &filament_exact::Bounds {
+        self.owner.bounds()
+    }
+    fn storage(&self) -> &filament_exact::StorageBudget {
+        self.owner.workspace()
+    }
     fn retain_state_inputs(
         &mut self,
         original: &fsl_semantics::model::state::ModelState,

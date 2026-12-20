@@ -307,6 +307,10 @@ pub(crate) type DiagnosticClauseStorage<'s> = dyn Fn(
 /// chooser. These hooks retain original shared backing before a real clone;
 /// they grant no independent counters or caller-claimed paid status.
 pub(crate) trait DiagnosticValueAdmission {
+    /// The value limits and cancellation the construction runs under.
+    fn bounds(&self) -> &filament_exact::Bounds;
+    /// The storage owner the construction reserves from.
+    fn storage(&self) -> &filament_exact::StorageBudget;
     /// Register original shared state backing before the first native clone.
     /// Owned top metadata and actual outgoing handles belong to the copier.
     fn retain_state_inputs(
