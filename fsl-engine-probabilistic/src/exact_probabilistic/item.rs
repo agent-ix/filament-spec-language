@@ -620,6 +620,33 @@ pub(super) mod fixture {
     pub(in crate::exact_probabilistic) fn item() -> ItemExec<'static> {
         item_with(Cancel::new(), u64::MAX)
     }
+
+    /// A leaked item with the given cancel handle, visit bound and
+    /// integer-bit value limit. A view opened with `admission` borrows the
+    /// item for its own lifetime, so a test that opens one needs the item
+    /// `'static`.
+    pub(in crate::exact_probabilistic) fn shared_with(
+        cancel: Cancel,
+        max_state_edge_visits: u64,
+        integer_bits: u64,
+    ) -> &'static ItemExec<'static> {
+        let bounds: &'static Bounds = Box::leak(Box::new(Bounds::new(
+            ValueLimits {
+                integer_bits,
+                ..LIMITS
+            },
+            cancel,
+        )));
+        Box::leak(Box::new(ItemExec::new(
+            EvalContext::route_root(bounds, STORAGE, SETTINGS),
+            max_state_edge_visits,
+        )))
+    }
+
+    /// A leaked item no scenario exhausts, stopped only by `cancel`.
+    pub(in crate::exact_probabilistic) fn shared(cancel: Cancel) -> &'static ItemExec<'static> {
+        shared_with(cancel, u64::MAX, LIMITS.integer_bits)
+    }
 }
 
 #[cfg(test)]
