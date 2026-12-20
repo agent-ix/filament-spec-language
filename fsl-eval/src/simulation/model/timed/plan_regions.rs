@@ -126,7 +126,9 @@ where
     let mut cells = Vec::new();
     owner.reserve(&mut cells, 1)?;
     cells.push((zone, roots));
-    let zero = Rational::from_integer(Integer::zero());
+    let zero = crate::temporal::Numbers::of(ctx)
+        .zero()
+        .map_err(PolicyStateError::from)?;
     let mut previous = states.next().ok_or_else(malformed)?;
     for (index, ((call, receiver, arguments), post)) in invocations.zip(states).enumerate() {
         if cells.is_empty() {

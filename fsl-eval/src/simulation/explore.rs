@@ -141,14 +141,23 @@ pub trait TransitionSystem {
     /// A compact immutable payload for a retained model-check state, when the
     /// system can reconstruct it from typed packed data or canonical bytes.
     /// Opaque transition systems keep the engine's ordinary state representation.
-    fn packed_state(&self, _state: &Self::State) -> Option<PackedPayload> {
-        None
+    ///
+    /// # Errors
+    /// The stop of a packing computation bounded by `ctx`.
+    fn packed_state(
+        &self,
+        _state: &Self::State,
+        _ctx: &EvalContext<'_>,
+    ) -> Result<Option<PackedPayload>, ExpansionStop> {
+        Ok(None)
     }
 
-    /// Restore a state previously returned by [`Self::packed_state`].
+    /// Restore a state previously returned by [`Self::packed_state`], its
+    /// rebuilt values bounded by `ctx`.
     fn restore_packed_state(
         &self,
         _payload: &PackedPayload,
+        _ctx: &EvalContext<'_>,
     ) -> Option<Result<Self::State, ExpansionStop>> {
         None
     }
@@ -538,23 +547,31 @@ enum QueuedState<S> {
 
 impl<S> QueuedState<S> {
     #[implements("FR-101-AC-21")]
-    fn retain<System>(system: &System, state: S) -> Self
+    fn retain<System>(
+        system: &System,
+        state: S,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Self, ExpansionStop>
     where
         System: TransitionSystem<State = S>,
     {
-        system
-            .packed_state(&state)
-            .map(Self::Packed)
-            .unwrap_or_else(|| Self::Original(state))
+        Ok(match system.packed_state(&state, ctx)? {
+            Some(payload) => Self::Packed(payload),
+            None => Self::Original(state),
+        })
     }
 
     #[implements("FR-101-AC-21")]
-    fn restore<System>(self, system: &System) -> Result<S, ExpansionStop>
+    fn restore<System>(
+        self,
+        system: &System,
+        ctx: &EvalContext<'_>,
+    ) -> Result<S, ExpansionStop>
     where
         System: TransitionSystem<State = S>,
     {
         match self {
-            Self::Packed(payload) => system.restore_packed_state(&payload).unwrap_or_else(|| {
+            Self::Packed(payload) => system.restore_packed_state(&payload, ctx).unwrap_or_else(|| {
                 Err(ExpansionStop {
                     allocation_requested: None,
                     cause: CatalogCode::new("runtime_invariant", "established-invariant-broken"),
@@ -620,14 +637,36 @@ pub(crate) fn explore<S: TransitionSystem>(
     for item in &initial {
         visited.insert(item.key.clone());
     }
-    let mut queue: VecDeque<Queued<S::State>> = initial
-        .into_iter()
-        .map(|item| Queued {
-            state: QueuedState::retain(system, item.state),
-            key: item.key,
-            depth: 0,
-        })
-        .collect();
+    let discovered = initial.len();
+    let mut queue: VecDeque<Queued<S::State>> = VecDeque::new();
+    let mut pending = initial.into_iter();
+    while let Some(item) = pending.next() {
+        match QueuedState::retain(system, item.state, ctx) {
+            Ok(state) => queue.push_back(Queued {
+                state,
+                key: item.key,
+                depth: 0,
+            }),
+            Err(stop) => {
+                let mut frontier: Frontier =
+                    queue.iter().map(|queued| queued.key.clone()).collect();
+                frontier.push(item.key);
+                frontier.extend(pending.map(|rest| rest.key));
+                return Ok(Exploration {
+                    outcome: Outcome::Stopped {
+                        stats: Stats {
+                            states: discovered,
+                            transitions: 0,
+                            depth: 0,
+                        },
+                        frontier,
+                        cause: stop.cause,
+                    },
+                    findings,
+                });
+            }
+        }
+    }
     let mut states = queue.len();
     let mut transitions = 0usize;
     let mut depth_reached = 0usize;
@@ -666,7 +705,7 @@ pub(crate) fn explore<S: TransitionSystem>(
                 cause: CANCELLED_CAUSE,
             };
         }
-        let state = match state.restore(system) {
+        let state = match state.restore(system, ctx) {
             Ok(state) => state,
             Err(stop) => {
                 break Outcome::Stopped {
@@ -733,8 +772,24 @@ pub(crate) fn explore<S: TransitionSystem>(
             states += 1;
             let successor_depth = depth + 1;
             depth_reached = depth_reached.max(successor_depth);
+            let state = match QueuedState::retain(system, successor.state, ctx) {
+                Ok(state) => state,
+                Err(stop) => {
+                    let mut frontier = frontier_of(key.clone(), &queue);
+                    frontier.push(successor.key);
+                    break 'run Outcome::Stopped {
+                        stats: Stats {
+                            states,
+                            transitions,
+                            depth: depth_reached,
+                        },
+                        frontier,
+                        cause: stop.cause,
+                    };
+                }
+            };
             queue.push_back(Queued {
-                state: QueuedState::retain(system, successor.state),
+                state,
                 key: successor.key,
                 depth: successor_depth,
             });
@@ -870,13 +925,18 @@ mod packed_queue_tests {
             *state
         }
 
-        fn packed_state(&self, state: &Self::State) -> Option<PackedPayload> {
-            self.packed.then(|| PackedPayload::new(*state))
+        fn packed_state(
+            &self,
+            state: &Self::State,
+            _ctx: &EvalContext<'_>,
+        ) -> Result<Option<PackedPayload>, ExpansionStop> {
+            Ok(self.packed.then(|| PackedPayload::new(*state)))
         }
 
         fn restore_packed_state(
             &self,
             payload: &PackedPayload,
+            _ctx: &EvalContext<'_>,
         ) -> Option<Result<Self::State, ExpansionStop>> {
             let state = *payload.downcast_ref::<u64>()?;
             RESTORES.fetch_add(1, Ordering::Relaxed);

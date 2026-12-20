@@ -2357,11 +2357,13 @@ fn run_model_based_value_function(
                     })?,
             )
         } else {
-            Some(value_partition_native(partition, ctx).ok_or_else(|| {
-                ModelBasedTestError::ValueDomain {
-                    parameter: parameter.clone(),
-                }
-            })?)
+            Some(
+                value_partition_native(partition, ctx)
+                    .map_err(|stop| ModelBasedTestError::Expansion(ExpansionStop::from_stop(stop)))?
+                    .ok_or_else(|| ModelBasedTestError::ValueDomain {
+                        parameter: parameter.clone(),
+                    })?,
+            )
         };
         if let Some(value) = &partition_value {
             assignment[*parameter_index] = value.clone();
@@ -4116,24 +4118,42 @@ fn value_partition_refusal(
         .map(|value| Some(Value::Integer(value)))
 }
 
+/// The native value of an admitted partition; `Ok(None)` for a partition
+/// its type refuses (a refusal boundary).
+///
+/// # Errors
+/// The stop of building the value under `ctx`; a semantic refusal of the
+/// partition's own text is not a stop.
 fn value_partition_native(
     partition: &ModelBoundaryPartition,
     ctx: &EvalContext<'_>,
-) -> Option<Value> {
+) -> Result<Option<Value>, filament_exact::Stop> {
     if let Some(text) = &partition.text_value {
-        let text_type = filament_exact::TextType::new(
-            partition.domain.lower().to_u64()?,
-            partition.domain.upper().to_u64()?,
-            partition.text_profile?,
-        )
-        .ok()?;
-        let payload = filament_exact::TextPayload::from_utf8(text.as_bytes()).ok()?;
-        return match filament_exact::admit_text(&payload, &text_type, ctx.bounds(), ctx.builder()) {
-            Outcome::Completed(value) => Some(Value::Text(value)),
-            Outcome::Stopped(_) => None,
+        let (Some(lower), Some(upper), Some(profile)) = (
+            partition.domain.lower().to_u64(),
+            partition.domain.upper().to_u64(),
+            partition.text_profile,
+        ) else {
+            return Ok(None);
+        };
+        let Ok(text_type) = filament_exact::TextType::new(lower, upper, profile) else {
+            return Ok(None);
+        };
+        let Ok(payload) = filament_exact::TextPayload::from_utf8(text.as_bytes()) else {
+            return Ok(None);
+        };
+        let admitted =
+            filament_exact::admit_text(&payload, &text_type, ctx.bounds(), ctx.builder());
+        return match admitted {
+            Outcome::Completed(value) => Ok(Some(Value::Text(value))),
+            Outcome::Stopped(filament_exact::Stop::Semantic(_)) => Ok(None),
+            Outcome::Stopped(stop) => Err(stop),
         };
     }
-    Some(Value::Integer(partition.value.clone()))
+    partition
+        .value
+        .checked_copy(ctx.bounds(), ctx.builder())
+        .map(|value| Some(Value::Integer(value)))
 }
 
 

@@ -190,13 +190,7 @@ impl<'c> Numbers<'c> {
 
     /// The order of `left` and `right`.
     pub(crate) fn order(&self, left: &Rational, right: &Rational) -> Result<Ordering, Stop> {
-        if self.holds(OrderingOperator::Less, left, right)? {
-            Ok(Ordering::Less)
-        } else if self.holds(OrderingOperator::Greater, left, right)? {
-            Ok(Ordering::Greater)
-        } else {
-            Ok(Ordering::Equal)
-        }
+        fsl_eval_kernel::rational_compare(left, right, self.bounds, self.storage)
     }
 
     /// The least of `left` and `right`, the first when they are equal.
