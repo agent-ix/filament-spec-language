@@ -902,7 +902,7 @@ mod tests {
 
     /// Every item allowed to hand back an owned stage-output type, by
     /// (file, `Self` type, name), and why.
-    const STAGE_CONSTRUCTORS: [(&str, Option<&str>, &str); 37] = [
+    const STAGE_CONSTRUCTORS: [(&str, Option<&str>, &str); 38] = [
         // S3: the checker, every entry point of `S3_ENTRY_NAMES`.
         (
             S3_CONSTRUCTOR.file,
@@ -948,6 +948,14 @@ mod tests {
             S3_CONSTRUCTOR.file,
             Some("SourceCheckedGraph"),
             "try_map_unit_refusals",
+        ),
+        // The bounded copy of a graph the checker returned, in place of
+        // `Clone`: it copies that graph under the caller's bounds and storage
+        // and builds none from unchecked input.
+        (
+            S3_CONSTRUCTOR.file,
+            Some("SourceCheckedGraph"),
+            "checked_copy",
         ),
         // S3: the Assembly stage of `check_retaining_protocols`; it builds the
         // one graph that entry point returns and is `pub(in crate::check)`.
