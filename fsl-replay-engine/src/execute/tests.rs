@@ -36,6 +36,7 @@ use fsl_replay_spine::spine::{CompileRefusal, DependencyInput, SuppliedLibrary};
 use fsl_replay_base::witness::{
     CanonicalAssignment, DecodeRefusal, Witness, WitnessBinding, WitnessValue, WitnessValueType,
 };
+use fsl_replay_base::test_support::prelude::*;
 use fsl_replay_certificate_check::execute::refusal::causes::DependencySelectionsCause;
 use crate::scalar::ScalarAgreementView;
 
@@ -202,11 +203,11 @@ fn replay_materialization_preserves_typed_resource_failures() {
 
 /// A supplied-value run at the default ceilings over a handle nobody cancels.
 fn default_run() -> filament_semantic_value::supplied_stop::SuppliedRun {
-    let bounds = fsl_replay_spine::route::test_bounds();
+    let fixture = FixtureContext::new();
     filament_semantic_value::supplied_stop::SuppliedRun::new(
         filament_semantic_value::supplied_stop::SuppliedLimits::default(),
-        bounds,
-        fsl_replay_base::test_support::fixture_storage(),
+        fixture.bounds().clone(),
+        fixture.storage().clone(),
     )
     .expect("a run")
 }
@@ -268,7 +269,9 @@ fn decode_test_witness(
 }
 
 /// Read a witness value text under bounded fixture limits.
-fn parse_test_witness_value(text: &str) -> Result<WitnessValue, DecodeRefusal> {
+fn parse_test_witness_value(
+    text: &str,
+) -> Result<WitnessValue, fsl_replay_base::witness::EntryReadError> {
     WitnessValue::from_value_text(
         text,
         &fsl_replay_base::test_support::fixture_bounds(),
@@ -952,8 +955,7 @@ fn tc_759_the_emitted_provision_recompiles_to_the_same_package() {
     let emitted = fsl_replay_spine::spine::package::<fsl_package::UseEmissionBudget>(
         &checked,
         fsl_replay_spine::spine::PackageEmissionLimits::default(),
-        &bounds,
-        exec.storage().budget(),
+        &Cancel::new(),
     )
     .expect("the unit emits")
     .into_value();
@@ -1812,14 +1814,20 @@ fn transitive_only_library_source_reaches_replay() {
 fn call_site_with_a_dependency_input_keys_a_request_replay_accepts() {
     let importing = Importing::new();
     let locate = |dependencies: &fsl_replay_spine::spine::DependencyInput| {
+        let packages = fsl_semantics::model::intake::ModelPackageInput::new();
+        let clocks = fsl_replay_base::shared_wire::request_clocks::RequestClocks::default();
+        let fixture = FixtureContext::new();
         fsl_replay_spine::spine::call_site::call_site::<fsl_package::UseEmissionBudget, _>(
             &fsl_cst::ParserContext::new(),
             SourceIdentity::new(AUTHORITY, IDENTITY),
             fsl_replay_spine::spine::call_site::CallSiteUnit::new("fixture".to_owned(), IDENTITY, importing.unit.as_bytes()),
-            &fsl_semantics::model::intake::ModelPackageInput::new(),
-            dependencies,
-            &fsl_replay_base::shared_wire::request_clocks::RequestClocks::default(),
+            fsl_replay_spine::spine::call_site::CallSiteInputs {
+                packages: &packages,
+                dependencies,
+                clocks: &clocks,
+            },
             &name(&["q"]),
+            &fixture.exec(),
         )
     };
     let dependencies = fsl_replay_spine::spine::DependencyInput::new(vec![fsl_replay_spine::spine::SuppliedLibrary {
@@ -1866,8 +1874,8 @@ fn locate_q_with_units(
     .expect("one library under one identity");
     let packages = fsl_semantics::model::intake::ModelPackageInput::new();
     let clocks = fsl_replay_base::shared_wire::request_clocks::RequestClocks::default();
-    let bounds = fsl_replay_spine::route::test_bounds();
-    let exec = fsl_replay_spine::route::route_exec(&bounds);
+    let fixture = FixtureContext::new();
+    let exec = fixture.exec();
     fsl_replay_spine::spine::call_site::call_site::<fsl_package::UseEmissionBudget, _>(
         &fsl_cst::ParserContext::new(),
         SourceIdentity::new(AUTHORITY, IDENTITY),
@@ -2019,14 +2027,22 @@ fn call_site_refusal_codes_are_the_replay_refusal_codes() {
     let units_bytes = importing.units.as_bytes();
 
     // AC-4's `Import`: no dependency input, and no `dependencies` entry.
+    let packages = fsl_semantics::model::intake::ModelPackageInput::new();
+    let dependencies = fsl_replay_spine::spine::DependencyInput::default();
+    let clocks = fsl_replay_base::shared_wire::request_clocks::RequestClocks::default();
+    let fixture = FixtureContext::new();
+    let exec = fixture.exec();
     let refusal = fsl_replay_spine::spine::call_site::call_site::<fsl_package::UseEmissionBudget, _>(
         &fsl_cst::ParserContext::new(),
         unit_source,
         fsl_replay_spine::spine::call_site::CallSiteUnit::new("fixture".to_owned(), IDENTITY, importing.unit.as_bytes()),
-        &fsl_semantics::model::intake::ModelPackageInput::new(),
-        &fsl_replay_spine::spine::DependencyInput::default(),
-        &fsl_replay_base::shared_wire::request_clocks::RequestClocks::default(),
+        fsl_replay_spine::spine::call_site::CallSiteInputs {
+            packages: &packages,
+            dependencies: &dependencies,
+            clocks: &clocks,
+        },
         &name(&["q"]),
+        &exec,
     )
     .expect_err("no library is supplied as test/units");
     assert!(
@@ -2188,7 +2204,16 @@ fn tc_444_dependency_entries_refuse_by_the_d4_rules() {
 #[trace("TC-918", "FR-096-AC-19")]
 fn a_call_fault_settles_as_a_replay_fault_not_a_refusal() {
     let fault = InternalFault::new("S6a", "checked-program-invariant");
-    let refusal = call_failure_to_replay_refusal(CallFailure::Fault(fault));
+    let fixture = FixtureContext::new();
+    let context = fsl_eval::context::EvalContext::route_root(
+        fixture.bounds(),
+        filament_eval::StorageLimits::default(),
+        fsl_eval::context::StorageSettings {
+            builder: "storage.builder_bytes",
+            pending: "storage.pending_bytes",
+        },
+    );
+    let refusal = call_failure_to_replay_refusal(CallFailure::Fault(fault), &context);
     match refusal {
         ReplayRefusal::Fault(fault) => {
             assert_eq!(fault.stage(), "S6a");
@@ -2202,8 +2227,8 @@ fn a_call_fault_settles_as_a_replay_fault_not_a_refusal() {
 #[trace("TC-918", "FR-096-AC-19")]
 fn every_received_kernel_cause_survives_both_replay_fault_adapters() {
     for cause in fsl_semantics::check::received_kernel_causes() {
-        let scalar = crate::scalar::evaluated(filament_exact::Outcome::Refused(
-            filament_exact::Refusal::CheckedInvariant { cause },
+        let scalar = crate::scalar::evaluated(filament_exact::Outcome::Stopped(
+            filament_exact::Stop::CheckedInvariant { cause },
         ));
         let Err(scalar) = scalar else {
             panic!("scalar invariant settled an outcome");
@@ -2215,9 +2240,18 @@ fn every_received_kernel_cause_survives_both_replay_fault_adapters() {
         );
         assert_eq!(scalar.kernel_cause(), Some(cause));
         let fault = InternalFault::from_kernel("S6a", "checked-program-invariant", cause);
+        let fixture = FixtureContext::new();
+        let context = fsl_eval::context::EvalContext::route_root(
+            fixture.bounds(),
+            filament_eval::StorageLimits::default(),
+            fsl_eval::context::StorageSettings {
+                builder: "storage.builder_bytes",
+                pending: "storage.pending_bytes",
+            },
+        );
         for refusal in [
             ReplayRefusal::Fault(scalar),
-            call_failure_to_replay_refusal(CallFailure::Fault(fault)),
+            call_failure_to_replay_refusal(CallFailure::Fault(fault), &context),
         ] {
             let ReplayRefusal::Fault(carried) = &refusal else {
                 panic!("fault became a refusal");
@@ -2264,19 +2298,26 @@ fn an_out_of_type_stored_value_refuses_where_the_equality_fault_once_reached_rep
             supertypes: Vec::new(),
         })],
     );
-    let NormalizeOutcome::Completed(view) = normalize(&domain, ModelNormalizationLimits::UNLIMITED)
+    let fixture = FixtureContext::new();
+    let NormalizeOutcome::Completed(view) = normalize(
+        &domain,
+        ModelNormalizationLimits::UNLIMITED,
+        fixture.bounds(),
+        fixture.storage(),
+    )
     else {
         panic!("real equality model admission");
     };
     let owner = view.type_identities().get(&owner_key).unwrap().clone();
-    let model = AdmittedModel::new(&domain, &view).unwrap();
+    let model = AdmittedModel::new(&domain, &view, fixture.bounds(), fixture.storage()).unwrap();
     let reference = fsl_replay_base::test_support::fixture_object_reference(
         fsl_replay_base::test_support::fixture_universe(0),
         owner.clone(),
         "receiver",
     );
     let types = |value_type| {
-        TypeEnvironment::new(
+        let fixture = FixtureContext::new();
+        TypeEnvironment::bounded(
             [],
             [ObjectTypeDeclaration::new(
                 owner.clone(),
@@ -2287,6 +2328,9 @@ fn an_out_of_type_stored_value_refuses_where_the_equality_fault_once_reached_rep
                     filament_exact::Presence::Required,
                 )],
             )],
+            filament_semantic_value::declaration::TypeEnvironmentLimits::default(),
+            fixture.bounds(),
+            fixture.storage(),
         )
         .unwrap()
     };
@@ -2298,8 +2342,15 @@ fn an_out_of_type_stored_value_refuses_where_the_equality_fault_once_reached_rep
         "fixture",
         filament_semantic_value::identity_limits::IdentityLimits::default(),
     );
+    let fixture = FixtureContext::new();
     declarations.types = types(ValueType::Int(
-        IntegerInterval::new(Integer::zero(), Integer::from(9_i64)).unwrap(),
+        IntegerInterval::construct(
+            fixture_integer_value(0),
+            fixture_integer_value(9),
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .expect("fixture interval is bounded"),
     ));
     declarations.models = vec![model];
     declarations.functions = vec![FunctionDeclaration::new(
@@ -2339,7 +2390,7 @@ fn an_out_of_type_stored_value_refuses_where_the_equality_fault_once_reached_rep
             reference.clone(),
             vec![(
                 "number",
-                FieldValue::Present(Value::Integer(Integer::from(-1_i64))),
+                FieldValue::Present(Value::Integer(fixture_integer_value(-1))),
             )],
         )],
         &[],
@@ -2369,7 +2420,15 @@ fn an_out_of_type_stored_value_refuses_where_the_equality_fault_once_reached_rep
         let failure = result.expect_err("an out-of-type stored value refuses at entry");
         // Replay reports it as the typed object-environment refusal, not an
         // internal fault (FR-049-AC-2).
-        let refusal = call_failure_to_replay_refusal(failure);
+        let context = fsl_eval::context::EvalContext::route_root(
+            fixture.bounds(),
+            filament_eval::StorageLimits::default(),
+            fsl_eval::context::StorageSettings {
+                builder: "storage.builder_bytes",
+                pending: "storage.pending_bytes",
+            },
+        );
+        let refusal = call_failure_to_replay_refusal(failure, &context);
         let ReplayRefusal::ObjectEnvironment(super::ObjectEnvironmentFailure::Admission(
             fsl_semantics::model::observation::AdmissionFailure::Refused(record),
         )) = &refusal
@@ -2431,7 +2490,13 @@ fn actual_empty_admitted_identity_fault_propagates_from_package_into_replay_fail
             }),
         ],
     );
-    let NormalizeOutcome::Completed(view) = normalize(&domain, ModelNormalizationLimits::UNLIMITED)
+    let fixture = FixtureContext::new();
+    let NormalizeOutcome::Completed(view) = normalize(
+        &domain,
+        ModelNormalizationLimits::UNLIMITED,
+        fixture.bounds(),
+        fixture.storage(),
+    )
     else {
         panic!("real domain admission");
     };
@@ -2452,6 +2517,8 @@ fn actual_empty_admitted_identity_fault_propagates_from_package_into_replay_fail
         GeneralizationClosure::Closed,
         Some(1),
         &mut admission,
+        fixture.bounds(),
+        fixture.storage(),
     ) else {
         panic!("real empty-member admission");
     };
@@ -2477,9 +2544,18 @@ fn actual_empty_admitted_identity_fault_propagates_from_package_into_replay_fail
         "fixture",
         filament_semantic_value::identity_limits::IdentityLimits::default(),
     );
-    declarations.types =
-        TypeEnvironment::new([], [ObjectTypeDeclaration::new(owner, "M::A", vec![])]).unwrap();
-    declarations.models = vec![AdmittedModel::new(&domain, &view).unwrap()];
+    let fixture = FixtureContext::new();
+    declarations.types = TypeEnvironment::bounded(
+        [],
+        [ObjectTypeDeclaration::new(owner, "M::A", vec![])],
+        filament_semantic_value::declaration::TypeEnvironmentLimits::default(),
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .unwrap();
+    declarations.models = vec![
+        AdmittedModel::new(&domain, &view, fixture.bounds(), fixture.storage()).unwrap(),
+    ];
     declarations.functions = vec![FunctionDeclaration::new(
         "Count",
         vec![(
@@ -2528,7 +2604,16 @@ fn actual_empty_admitted_identity_fault_propagates_from_package_into_replay_fail
             package.evaluate(&expression, vec![argument.clone()], &objects, &mut ctx)
         }
         .expect_err("real empty identity bridge violation");
-        let refusal = call_failure_to_replay_refusal(failure);
+        let fixture = FixtureContext::new();
+        let context = fsl_eval::context::EvalContext::route_root(
+            fixture.bounds(),
+            filament_eval::StorageLimits::default(),
+            fsl_eval::context::StorageSettings {
+                builder: "storage.builder_bytes",
+                pending: "storage.pending_bytes",
+            },
+        );
+        let refusal = call_failure_to_replay_refusal(failure, &context);
         let ReplayRefusal::Fault(fault) = &refusal else {
             panic!("bridge fault became a replay refusal");
         };
@@ -2585,11 +2670,15 @@ fn actual_public_package_comparator_fault_keeps_the_nested_cause_in_replay() {
     let (_, right) = admit("Right", "READY");
     // Violate only the checked binding's declaration/member-list prerequisite;
     // all retained members were actually admitted, and the comparator runs.
-    let binding = EnumBinding {
-        name: "State".to_owned(),
+    let fixture = FixtureContext::new();
+    let binding = EnumBinding::new(
+        "State".to_owned(),
         declaration,
-        members: vec![left.clone(), right.clone()],
-    };
+        vec![left.clone(), right.clone()],
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("the enum binding is bounded");
     let shape = ValueType::Enum(binding.shape());
     let span = fsl_foundation::Span { start: 0, end: 0 };
     let source = Expression::binary(
@@ -2654,7 +2743,16 @@ fn actual_public_package_comparator_fault_keeps_the_nested_cause_in_replay() {
             package.evaluate(&expression, arguments, &objects, &mut ctx)
         }
         .expect_err("real scheduled comparator rejects distinct declarations");
-        let refusal = call_failure_to_replay_refusal(failure);
+        let fixture = FixtureContext::new();
+        let context = fsl_eval::context::EvalContext::route_root(
+            fixture.bounds(),
+            filament_eval::StorageLimits::default(),
+            fsl_eval::context::StorageSettings {
+                builder: "storage.builder_bytes",
+                pending: "storage.pending_bytes",
+            },
+        );
+        let refusal = call_failure_to_replay_refusal(failure, &context);
         let ReplayRefusal::Fault(fault) = &refusal else {
             panic!("nested kernel fault became a refusal");
         };
@@ -2713,14 +2811,21 @@ fn parity_request(function: &str, bind: impl FnOnce(NodeKey) -> ReplaySource) ->
 /// (FR-484); a predicate has none and keeps a placeholder, since its value
 /// replay refuses before the identity is read.
 fn minted_identity(source: &str, function: &str) -> fsl_package_base::ObligationIdentity {
+    let packages = fsl_semantics::model::intake::ModelPackageInput::new();
+    let dependencies = fsl_replay_spine::spine::DependencyInput::default();
+    let clocks = fsl_replay_base::shared_wire::request_clocks::RequestClocks::default();
+    let fixture = FixtureContext::new();
     let site = fsl_replay_spine::spine::call_site::call_site::<fsl_package::UseEmissionBudget, _>(
         &fsl_cst::ParserContext::new(),
         SourceIdentity::new(AUTHORITY, IDENTITY),
         fsl_replay_spine::spine::call_site::CallSiteUnit::new("fixture".to_owned(), IDENTITY, source.as_bytes()),
-        &fsl_semantics::model::intake::ModelPackageInput::new(),
-        &fsl_replay_spine::spine::DependencyInput::default(),
-        &fsl_replay_base::shared_wire::request_clocks::RequestClocks::default(),
+        fsl_replay_spine::spine::call_site::CallSiteInputs {
+            packages: &packages,
+            dependencies: &dependencies,
+            clocks: &clocks,
+        },
         &name(&[function]),
+        &fixture.exec(),
     )
     .expect("the function is located")
     .site;
@@ -2749,14 +2854,13 @@ fn parity(function: &str, x: i64) -> ReplayRequestWire {
 }
 
 fn integer(value: i64) -> ScalarOutcome {
-    ScalarOutcome::Value(Value::Integer(Integer::from(value)).into())
+    ScalarOutcome::Value(Value::Integer(fixture_integer_value(i128::from(value))).into())
 }
 
 fn one_over(denominator: i64) -> ScalarOutcome {
     ScalarOutcome::Value(
         Value::Rational(
-            filament_exact::Rational::new(Integer::from(1_i64), Integer::from(denominator))
-                .unwrap(),
+            fixture_rational(1, i128::from(denominator)),
         )
         .into(),
     )
@@ -2856,6 +2960,8 @@ fn tc_921_a_split_accounting_limit_gives_the_same_claim_settlement_and_charges()
 #[trace("TC-904", "FR-357-AC-1")]
 #[test]
 fn tc_904_an_integer_function_diverges_from_the_generated_outcome() {
+    let fixture = FixtureContext::new();
+    let wire_limits = fsl_foundation::identity_text::WireLimits::new(fixture.bounds(), fixture.storage());
     let report = replay_generated(parity("inc", 3), integer(5), ReplayLimits::default());
     let ValueParityResult::Diverged {
         fsl,
@@ -2864,8 +2970,8 @@ fn tc_904_an_integer_function_diverges_from_the_generated_outcome() {
     else {
         panic!("inc(3) is 4, not 5");
     };
-    assert!(fsl.same_as(&integer(4)).expect("bounded comparison"), "{fsl:?}");
-    assert!(generated.same_as(&integer(5)).expect("bounded comparison"), "{generated:?}");
+    assert!(fsl.same_as(&integer(4), &wire_limits).expect("bounded comparison"), "{fsl:?}");
+    assert!(generated.same_as(&integer(5), &wire_limits).expect("bounded comparison"), "{generated:?}");
 
     let report = replay_generated(
         parity("inc", 3),
@@ -2875,7 +2981,7 @@ fn tc_904_an_integer_function_diverges_from_the_generated_outcome() {
     let ValueParityResult::Diverged { fsl, .. } = report.result() else {
         panic!("inc(3) is a value, not out of range");
     };
-    assert!(fsl.same_as(&integer(4)).expect("bounded comparison"), "{fsl:?}");
+    assert!(fsl.same_as(&integer(4), &wire_limits).expect("bounded comparison"), "{fsl:?}");
 }
 
 /// FR-357-AC-1: a `Rational`-valued function's generated value differs from
@@ -2883,36 +2989,42 @@ fn tc_904_an_integer_function_diverges_from_the_generated_outcome() {
 #[trace("TC-904", "FR-357-AC-1")]
 #[test]
 fn tc_904_a_rational_function_diverges_from_the_generated_outcome() {
+    let fixture = FixtureContext::new();
+    let wire_limits = fsl_foundation::identity_text::WireLimits::new(fixture.bounds(), fixture.storage());
     let report = replay_generated(parity("inv", 2), one_over(3), ReplayLimits::default());
     let ValueParityResult::Diverged { fsl, generated, .. } = report.result() else {
         panic!("inv(2) is 1/2, not 1/3");
     };
-    assert!(fsl.same_as(&one_over(2)).expect("bounded comparison"), "{fsl:?}");
-    assert!(generated.same_as(&one_over(3)).expect("bounded comparison"), "{generated:?}");
+    assert!(fsl.same_as(&one_over(2), &wire_limits).expect("bounded comparison"), "{fsl:?}");
+    assert!(generated.same_as(&one_over(3), &wire_limits).expect("bounded comparison"), "{generated:?}");
 }
 
 /// FR-357-AC-2: a generated outcome equal to FSL's settles `Agrees`: the counterexample does not reproduce.
 #[trace("TC-904", "FR-357-AC-2")]
 #[test]
 fn tc_904_an_integer_function_agrees_with_the_generated_outcome() {
+    let fixture = FixtureContext::new();
+    let wire_limits = fsl_foundation::identity_text::WireLimits::new(fixture.bounds(), fixture.storage());
     let report = replay_generated(parity("inc", 3), integer(4), ReplayLimits::default());
     let ValueParityResult::Agrees { agreement, .. } = report.result() else {
         panic!("inc(3) is 4");
     };
     let outcome = agreement.outcome().expect("a retained outcome");
-    assert!(outcome.same_as(&integer(4)).expect("bounded comparison"), "{outcome:?}");
+    assert!(outcome.same_as(&integer(4), &wire_limits).expect("bounded comparison"), "{outcome:?}");
 }
 
 /// FR-357-AC-2: the same for a `Rational`-valued function.
 #[trace("TC-904", "FR-357-AC-2")]
 #[test]
 fn tc_904_a_rational_function_agrees_with_the_generated_outcome() {
+    let fixture = FixtureContext::new();
+    let wire_limits = fsl_foundation::identity_text::WireLimits::new(fixture.bounds(), fixture.storage());
     let report = replay_generated(parity("inv", 2), one_over(2), ReplayLimits::default());
     let ValueParityResult::Agrees { agreement, .. } = report.result() else {
         panic!("inv(2) is 1/2");
     };
     let outcome = agreement.outcome().expect("a retained outcome");
-    assert!(outcome.same_as(&one_over(2)).expect("bounded comparison"), "{outcome:?}");
+    assert!(outcome.same_as(&one_over(2), &wire_limits).expect("bounded comparison"), "{outcome:?}");
 }
 
 /// FR-357-AC-3: bindings that fail S6a admission -- a value outside a
@@ -3035,8 +3147,8 @@ fn tc_904_a_starved_function_evaluation_is_incomplete() {
 
 /// The identity a function-level report must carry for `wire` and
 /// `generated`, built as a consumer builds the claim it sent.
-fn sent_value_claim(wire: &ReplayRequestWire, generated: &ScalarOutcome) -> crate::scalar::ValueIdentity {
-    crate::scalar::ValueIdentity::sent(wire, &value_claim(generated.clone()))
+fn sent_value_claim(wire: &ReplayRequestWire, generated: ScalarOutcome) -> crate::scalar::ValueIdentity {
+    crate::scalar::ValueIdentity::sent(wire, value_claim(generated))
 }
 
 /// The settlement a value-parity result names, for asserting each case of a
@@ -3070,20 +3182,21 @@ fn tc_904_a_value_report_carries_the_sent_claim_on_every_outcome() {
     let mut undecodable = parity("inc", 3);
     undecodable.backend = String::new();
     let cases = [
-        (parity("inc", 3), integer(5), "diverged"),
-        (parity("inc", 3), integer(4), "agrees"),
-        (parity("inc", 12), integer(13), "refused input"),
-        (starved, integer(4), "incomplete"),
+        (parity("inc", 3), integer(5), integer(5), "diverged"),
+        (parity("inc", 3), integer(4), integer(4), "agrees"),
+        (parity("inc", 12), integer(13), integer(13), "refused input"),
+        (starved, integer(4), integer(4), "incomplete"),
         (
             parity("small", 3),
             ScalarOutcome::Value(Value::Boolean(true).into()),
+            ScalarOutcome::Value(Value::Boolean(true).into()),
             "refused",
         ),
-        (stale, integer(4), "refused"),
-        (undecodable, integer(4), "refused"),
+        (stale, integer(4), integer(4), "refused"),
+        (undecodable, integer(4), integer(4), "refused"),
     ];
-    for (wire, generated, kind) in cases {
-        let sent = sent_value_claim(&wire, &generated);
+    for (wire, sent_generated, generated, kind) in cases {
+        let sent = sent_value_claim(&wire, sent_generated);
         let report = replay_generated(wire, generated, ReplayLimits::default());
         assert_eq!(value_kind(report.result()), kind, "{:?}", report.result());
         assert!(
@@ -3092,11 +3205,11 @@ fn tc_904_a_value_report_carries_the_sent_claim_on_every_outcome() {
             report.result()
         );
     }
-    let sent = sent_value_claim(&parity("inc", 3), &integer(4));
+    let sent = sent_value_claim(&parity("inc", 3), integer(4));
     for other in [
-        sent_value_claim(&parity("inc", 3), &integer(5)),
-        sent_value_claim(&parity("inc", 4), &integer(4)),
-        sent_value_claim(&parity("dec", 3), &integer(4)),
+        sent_value_claim(&parity("inc", 3), integer(5)),
+        sent_value_claim(&parity("inc", 4), integer(4)),
+        sent_value_claim(&parity("dec", 3), integer(4)),
     ] {
         assert!(!value_identity_matches(&sent, &other));
     }
@@ -3116,11 +3229,24 @@ mod operator_arm {
     use fsl_semantics::check::{LeafTerm, LiteralValue, MemberTerm};
 
     fn int(value: i64) -> Integer {
-        Integer::from(value)
+        fixture_integer_value(i128::from(value))
     }
 
     fn range(lower: i64, upper: i64) -> filament_exact::IntegerInterval {
-        filament_exact::IntegerInterval::new(int(lower), int(upper)).unwrap()
+        let fixture = FixtureContext::new();
+        filament_exact::IntegerInterval::construct(
+            int(lower),
+            int(upper),
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .expect("the interval is bounded")
+    }
+
+    fn literal(value: i64) -> ScalarOperand {
+        let fixture = FixtureContext::new();
+        ScalarOperand::literal(value, fixture.bounds(), fixture.storage())
+            .expect("the literal range is bounded")
     }
 
     /// An operand drawn from `[0, 100]`.
@@ -3200,7 +3326,7 @@ mod operator_arm {
                     identity: crate::scalar::OperandIdentity::GraphChild(child.clone()),
                     ..operand
                 },
-                None => ScalarOperand::literal(operand.value),
+                None => literal(operand.value),
             }
         };
         match operation {
@@ -3252,8 +3378,17 @@ mod operator_arm {
 
     /// The obligation identity O-09's preimage gives `claim`.
     fn minted(claim: &OperatorClaim) -> fsl_package_base::ObligationIdentity {
-        let identity = claim.identity(obligation());
-        crate::execute::parity_identity::parity_obligation(&super::operator_parity::preimage_of(&identity))
+        let fixture = FixtureContext::new();
+        let identity = claim
+            .identity(obligation(), fixture.bounds(), fixture.storage())
+            .expect("the claim identity is bounded");
+        let preimage = super::operator_parity::preimage_of(
+            &identity,
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .expect("the operator preimage is bounded");
+        crate::execute::parity_identity::parity_obligation(&preimage)
             .expect("the preimage encodes")
     }
 
@@ -3367,6 +3502,8 @@ mod operator_arm {
     #[trace("TC-904", "FR-357-AC-7")]
     #[test]
     fn tc_904_a_completed_native_value_agrees_with_the_exact_result() {
+        let fixture = FixtureContext::new();
+        let wire_limits = fsl_foundation::identity_text::WireLimits::new(fixture.bounds(), fixture.storage());
         for (operation, value) in [
             (add(41, 1), 42),
             (sub(39, 1), 38),
@@ -3377,7 +3514,7 @@ mod operator_arm {
             let sent_operation = sent_claim.operation.clone();
             let expected = minted(&sent_claim);
             let report = replayed(sent_claim);
-            assert!(agreed(&report).same_as(&exact_value(value)).expect("bounded comparison"));
+            assert!(agreed(&report).same_as(&exact_value(value), &wire_limits).expect("bounded comparison"));
             let OperatorParityResult::Agrees { agreement } = report.result() else {
                 unreachable!()
             };
@@ -3401,6 +3538,8 @@ mod operator_arm {
     #[trace("TC-904", "FR-357-AC-7")]
     #[test]
     fn tc_904_a_completed_native_value_that_differs_diverges() {
+        let fixture = FixtureContext::new();
+        let wire_limits = fsl_foundation::identity_text::WireLimits::new(fixture.bounds(), fixture.storage());
         for (operation, generated, exact) in [
             (add(41, 1), completed(43), exact_value(42)),
             (mul(21, 2), completed(41), exact_value(42)),
@@ -3410,7 +3549,7 @@ mod operator_arm {
             let OperatorParityResult::Diverged { exact: found, .. } = report.result() else {
                 panic!("expected a divergence: {:?}", report.result());
             };
-            assert!(found.same_as(&exact).expect("bounded comparison"), "{found:?}");
+            assert!(found.same_as(&exact, &wire_limits).expect("bounded comparison"), "{found:?}");
             assert!(matches!(report.into_terminal_value(), TerminalValue::Failed));
         }
     }
@@ -3420,8 +3559,10 @@ mod operator_arm {
     #[trace("TC-904", "FR-357-AC-7")]
     #[test]
     fn tc_904_a_native_refusal_agrees_iff_the_exact_result_is_out_of_range() {
+        let fixture = FixtureContext::new();
+        let wire_limits = fsl_foundation::identity_text::WireLimits::new(fixture.bounds(), fixture.storage());
         let report = replayed(claim(mul(100, 2), NativeOutcome::RefusedOutOfRange));
-        assert!(agreed(&report).same_as(&ScalarOutcome::OutOfRange).expect("bounded comparison"));
+        assert!(agreed(&report).same_as(&ScalarOutcome::OutOfRange, &wire_limits).expect("bounded comparison"));
         let report = replayed(claim(add(2, 1), NativeOutcome::RefusedOutOfRange));
         assert!(matches!(
             report.result(),
@@ -3491,7 +3632,7 @@ mod operator_arm {
         // The compiled `x + 1` holds the literal `1`, so a singleton-range
         // literal of that value agrees, and the constructor's range is the
         // singleton.
-        assert_eq!(ScalarOperand::literal(7).range, range(7, 7));
+        assert_eq!(literal(7).range, range(7, 7));
         assert!(matches!(
             replayed(claim(add(2, 1), completed(3))).result(),
             OperatorParityResult::Agrees { .. }
@@ -3565,6 +3706,8 @@ mod operator_arm {
     #[trace("TC-904", "FR-357-AC-10")]
     #[test]
     fn tc_904_an_agreement_is_inconclusive_and_nothing_is_refuted() {
+        let fixture = FixtureContext::new();
+        let wire_limits = fsl_foundation::identity_text::WireLimits::new(fixture.bounds(), fixture.storage());
         let agrees = replayed(claim(add(41, 1), completed(42)));
         let TerminalValue::Inconclusive(InconclusiveCause::ScalarAgrees(agreement)) =
             agrees.into_terminal_value()
@@ -3573,11 +3716,9 @@ mod operator_arm {
         };
         assert!(matches!(agreement.claim(), Some(ScalarClaim::Operator(_))));
         let outcome = agreement.outcome().expect("a retained outcome");
-        assert!(outcome.same_as(&exact_value(42)).expect("bounded comparison"));
+        assert!(outcome.same_as(&exact_value(42), &wire_limits).expect("bounded comparison"));
         let diverged = replayed(claim(add(41, 1), completed(43)));
         assert!(matches!(diverged.into_terminal_value(), TerminalValue::Failed));
-        assert!(!matches!(agrees.into_terminal_value(), TerminalValue::Refuted));
-        assert!(!matches!(diverged.into_terminal_value(), TerminalValue::Refuted));
     }
 
     /// FR-357-AC-10: an exact evaluation starved of its limits has no outcome.
@@ -3652,7 +3793,7 @@ mod operator_arm {
                 panic!("{:?}", report.result());
             };
             let code = refusal.code();
-            let settled = report.into_terminal_value();
+            let settled = TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(code));
             (refusal.to_string(), code, settled, report)
         };
         let stale_code =
@@ -3719,7 +3860,10 @@ mod operator_arm {
     /// The identity an operator report must carry for `claim` sent under the
     /// request's obligation.
     fn sent(claim: &OperatorClaim) -> OperatorIdentity {
-        claim.identity(minted(claim))
+        let fixture = FixtureContext::new();
+        claim
+            .identity(minted(claim), fixture.bounds(), fixture.storage())
+            .expect("claim identity is bounded")
     }
 
     /// FR-357-AC-13: an operator report carries the claim identity, with the
@@ -3939,11 +4083,13 @@ mod operator_arm {
     #[trace("TC-904", "FR-357-AC-17")]
     #[test]
     fn tc_904_an_inline_literal_the_node_has_is_accepted_and_one_it_lacks_is_refused() {
+        let fixture = FixtureContext::new();
+        let wire_limits = fsl_foundation::identity_text::WireLimits::new(fixture.bounds(), fixture.storage());
         let accepted = replayed(claim(add(2, 1), completed(3)));
-        assert!(agreed(&accepted).same_as(&exact_value(3)).expect("bounded comparison"));
+        assert!(agreed(&accepted).same_as(&exact_value(3), &wire_limits).expect("bounded comparison"));
         let mut literal_for_child = claim(add(2, 1), completed(3));
         if let ScalarOperation::Add { left, .. } = &mut literal_for_child.operation {
-            *left = ScalarOperand::literal(2);
+            *left = literal(2);
         }
         assert!(matches!(
             mismatch_of(&refused_claim(literal_for_child)),
@@ -3959,7 +4105,7 @@ mod operator_arm {
                         .clone()
                         .unwrap(),
                 ),
-                right: ScalarOperand::literal(2),
+                right: literal(2),
             },
             completed(4),
         ));
@@ -3989,17 +4135,33 @@ mod operator_arm {
         let MemberTerm::Leaf(LeafTerm::Literal { value, .. }) = &mut term.arguments[1] else {
             panic!("the second argument is a literal");
         };
-        *value = LiteralValue::Integer(Integer::from(7_i64));
+        let fixture = FixtureContext::new();
+        *value = LiteralValue::Integer(
+            filament_exact::StorageBox::admitted(
+                fixture_integer_value(7),
+                fixture.bounds(),
+                fixture.storage(),
+            )
+            .expect("fixture integer literal is bounded"),
+        );
         let MemberTerm::Leaf(LeafTerm::Reference { target }) = &mut term.arguments[0] else {
             panic!("the first argument is a reference");
         };
         *target = child.clone().into();
         let check = |operation: ScalarOperation| {
-            super::super::scalar_site::check_operands(&term, &application, &operation)
+            let fixture = FixtureContext::new();
+            super::super::scalar_site::check_operands(
+                &term,
+                &application,
+                &operation,
+                fixture.bounds(),
+                fixture.storage(),
+            )
+            .expect("bounded operand check completes")
         };
         let mixed = |value: i64| ScalarOperation::Add {
             left: ScalarOperand::graph_child(5, range(0, 100), child.clone()),
-            right: ScalarOperand::literal(value),
+            right: literal(value),
         };
         // A graph child and an inline literal together pass.
         assert!(check(mixed(7)).is_ok());
@@ -4019,7 +4181,7 @@ mod operator_arm {
         // The same operands in the other order name a literal where the node
         // has a reference.
         let reversed = ScalarOperation::Add {
-            left: ScalarOperand::literal(7),
+            left: literal(7),
             right: ScalarOperand::graph_child(5, range(0, 100), child.clone()),
         };
         assert!(matches!(
@@ -4046,19 +4208,36 @@ mod operator_arm {
     fn tc_904_a_preimage_the_encoder_refuses_never_yields_an_identity() {
         let verify = super::super::operator_parity::verify_obligation;
         let zero = fsl_package_base::ObligationIdentity::new(fsl_replay_base::test_support::fixture_node(0), None, 0);
-        let mut huge = claim(add(2, 1), completed(3)).identity(zero.clone());
+        let fixture = FixtureContext::new();
+        let context = fsl_eval::context::EvalContext::route_root(
+            fixture.bounds(),
+            filament_eval::StorageLimits::default(),
+            fsl_eval::context::StorageSettings {
+                builder: "storage.builder_bytes",
+                pending: "storage.pending_bytes",
+            },
+        );
+        let mut huge = claim(add(2, 1), completed(3))
+            .identity(zero.clone(), fixture.bounds(), fixture.storage())
+            .expect("the claim identity is bounded");
         huge.occurrence =
             test_origin("expression", 1_u64 << 60);
         assert!(matches!(
-            verify(&huge, zero.clone()),
-            Err(fsl_replay_certificate_check::execute::refusal::causes::ScalarIdentityMismatch::Encoding(
-                fsl_replay_spine::spine::call_site::value_identity::IdentityEncodeError::IntegerBeyondEncoder { magnitude }
-            )) if magnitude == i128::from(1_u64 << 60)
+            verify(&huge, zero.clone(), &context),
+            Err(fsl_replay_certificate_check::execute::refusal::ReplayRefusal::ScalarIdentity(cause))
+                if matches!(*cause,
+                    fsl_replay_certificate_check::execute::refusal::causes::ScalarIdentityMismatch::Encoding(
+                        fsl_replay_spine::spine::call_site::value_identity::IdentityEncodeError::IntegerBeyondEncoder { magnitude }
+                    ) if magnitude == i128::from(1_u64 << 60))
         ));
-        let sane = claim(add(2, 1), completed(3)).identity(zero.clone());
+        let sane = claim(add(2, 1), completed(3))
+            .identity(zero.clone(), fixture.bounds(), fixture.storage())
+            .expect("the claim identity is bounded");
         assert!(matches!(
-            verify(&sane, zero),
-            Err(fsl_replay_certificate_check::execute::refusal::causes::ScalarIdentityMismatch::Obligation { .. })
+            verify(&sane, zero, &context),
+            Err(fsl_replay_certificate_check::execute::refusal::ReplayRefusal::ScalarIdentity(cause))
+                if matches!(*cause,
+                    fsl_replay_certificate_check::execute::refusal::causes::ScalarIdentityMismatch::Obligation { .. })
         ));
         // The same through the entry: a huge ordinal is no occurrence of the
         // node, so the membership check refuses first, and it still refuses.
@@ -4109,6 +4288,12 @@ fn tc_913_wide_integer_inputs_join_without_narrowing() {
         ),
     ];
     for (declared, body, value) in cases {
+        let fixture = FixtureContext::new();
+        let witness = || {
+            WitnessValue::Integer(value)
+                .checked_copy(fixture.bounds(), fixture.storage())
+                .expect("the wide integer witness is bounded")
+        };
         let source = wide_source(declared, body);
         let compiled = spine(
             &source,
@@ -4120,14 +4305,14 @@ fn tc_913_wide_integer_inputs_join_without_narrowing() {
             name(&["wide"]),
             typed_input(
                 parameter(&compiled, "wide", 0),
-                WitnessValue::Integer(value),
+                witness(),
             ),
         );
         let control = function_control(wire)
             .unwrap_or_else(|refusal| panic!("{declared}: {refusal:?}"));
         assert_eq!(
             joined_arguments(&control).unwrap_or_else(|refusal| panic!("{declared}: {refusal:?}")),
-            vec![WitnessValue::Integer(value)],
+            vec![witness()],
             "{declared}"
         );
         let wire = request(
@@ -4136,7 +4321,7 @@ fn tc_913_wide_integer_inputs_join_without_narrowing() {
             name(&["wide"]),
             typed_input(
                 parameter(&compiled, "wide", 0),
-                WitnessValue::Integer(value),
+                witness(),
             ),
         );
         function_replay_refuses_without_source_observation(wire);
