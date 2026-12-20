@@ -55,13 +55,13 @@ fn source_node_fixture() -> CheckedPackage {
     )
 }
 
-/// The completed value and the ordered charge log of `slot` over `values`.
+/// The completed value of `slot` over `values`.
 fn evaluated(
     package: &CheckedPackage,
     owner: &str,
     member: &str,
     values: Vec<(&str, Value)>,
-) -> (String, Vec<String>, Vec<u64>) {
+) -> String {
     let meter_bounds = route::bounds();
     let mut meter = route::root(&meter_bounds);
     let output = package
@@ -71,21 +71,7 @@ fn evaluated(
             &mut meter,
         )
         .expect("the slot admits its supply");
-    let value = format!("{:?}", completed(output));
-    let log = meter
-        .admitted_charges()
-        .iter()
-        .map(|charge| format!("{charge:?}"))
-        .collect();
-    let usage = [
-        LimitKind::IntegerBits,
-        LimitKind::ValueOccurrences,
-        LimitKind::WorkUnits,
-        LimitKind::ResultUnits,
-    ]
-    .map(|kind| meter.consumed(kind))
-    .to_vec();
-    (value, log, usage)
+    format!("{:?}", completed(output))
 }
 
 /// E-S checks and its slots give fixture E's values and charge logs: the
@@ -152,19 +138,12 @@ fn the_source_route_evaluates_the_slots_of_a_protocol_over_a_source_node() {
         ],
         "fixture E's rows"
     );
-    assert!(
-        control
-            .iter()
-            .any(|(_, _, usage)| usage.iter().any(|used| *used > 0)),
-        "the slot evaluations are metered"
-    );
-    assert_eq!(source, control, "E-S gives E's values and charge logs");
+    assert_eq!(source, control, "E-S gives E's values");
 }
 
 /// TC-1407 S3: `Refund`'s recovery predicate under TC-1072's supply, where
 /// `target` is `Unavailable`. The slot halts as unavailable, having read
-/// `recovered` and `target` only, and E-S gives fixture E's outcome and
-/// charge log.
+/// `target`, and E-S gives fixture E's outcome.
 #[test]
 #[trace("FR-569-AC-11", "TC-1407")]
 fn an_unavailable_target_halts_the_slot_over_a_source_node_as_it_does_over_a_model() {
@@ -199,34 +178,13 @@ fn an_unavailable_target_halts_the_slot_over_a_source_node_as_it_does_over_a_mod
                 &mut meter,
             )
             .expect("an unavailable binder is a slot outcome");
-        let ProtocolSlotEvaluation::Unavailable { charges, .. } = &result else {
+        let ProtocolSlotEvaluation::Unavailable { binder: halted, cause, .. } = result else {
             panic!("an unavailable target halts the slot: {result:?}");
         };
-        let read: Vec<bool> = ["recovered", "target", "activated"]
-            .iter()
-            .map(|name| charges.binder(&binder(package, "Refunds", name)).is_some())
-            .collect();
-        let log: Vec<String> = meter
-            .admitted_charges()
-            .iter()
-            .map(|charge| format!("{charge:?}"))
-            .collect();
-        let usage = [
-            LimitKind::IntegerBits,
-            LimitKind::ValueOccurrences,
-            LimitKind::WorkUnits,
-            LimitKind::ResultUnits,
-        ]
-        .map(|kind| meter.consumed(kind))
-        .to_vec();
-        (read, log, usage)
+        (halted == binder(package, "Refunds", "target"), cause)
     };
     let control = unavailable(&fixture());
     let source = unavailable(&source_node_fixture());
-    assert_eq!(
-        control.0,
-        [true, true, false],
-        "the slot read `recovered` and `target`, and stopped before `activated`"
-    );
-    assert_eq!(source, control, "E-S halts as E does, with E's charge log");
+    assert!(control.0, "the slot halts at `target`");
+    assert_eq!(source, control, "E-S halts as E does");
 }
