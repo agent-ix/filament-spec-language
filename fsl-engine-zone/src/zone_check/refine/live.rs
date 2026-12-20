@@ -159,7 +159,7 @@ struct Live {
 
 /// The dense divergence clock follows the concrete clocks, the currently
 /// allocated abstract candidate blocks, and the optional horizon clock.
-fn divergence_clock(run: &Run<'_, '_, '_>, position: &RefinementPosition) -> usize {
+fn divergence_clock(run: &Run<'_, '_, '_, '_>, position: &RefinementPosition) -> usize {
     run.dim_with_auxiliary_blocks(physical_clock_block_count(position))
 }
 
@@ -196,7 +196,7 @@ impl Product<'_, '_> {
     /// it is: its vertices, its arcs and its zones' bytes.
     pub(super) fn liveness(
         &mut self,
-        run: &mut Run<'_, '_, '_>,
+        run: &mut Run<'_, '_, '_, '_>,
     ) -> (Result<Lived, Halt>, ZoneStats) {
         let mut live = match self.live_product(run) {
             Ok(live) => live,
@@ -216,7 +216,7 @@ impl Product<'_, '_> {
     }
 
     /// The empty liveness product of `run`'s subject.
-    fn live_product(&self, run: &Run<'_, '_, '_>) -> Result<Live, Halt> {
+    fn live_product(&self, run: &Run<'_, '_, '_, '_>) -> Result<Live, Halt> {
         let concrete_fairness: Vec<_> = self
             .refinement
             .facts()
@@ -251,7 +251,7 @@ impl Product<'_, '_> {
     }
 
     /// The decision over `live`, built here.
-    fn decide_live(&mut self, run: &mut Run<'_, '_, '_>, live: &mut Live) -> Result<Lived, Halt> {
+    fn decide_live(&mut self, run: &mut Run<'_, '_, '_, '_>, live: &mut Live) -> Result<Lived, Halt> {
         if let Some(ends) = self.build(run, live)? {
             return Ok(Lived::Ends(ends));
         }
@@ -407,7 +407,7 @@ impl Product<'_, '_> {
     /// Explore the product breadth first, then the idle tails.
     fn build(
         &mut self,
-        run: &mut Run<'_, '_, '_>,
+        run: &mut Run<'_, '_, '_, '_>,
         live: &mut Live,
     ) -> Result<Option<Decided>, Halt> {
         let concrete = run.timed.system();
@@ -500,7 +500,7 @@ impl Product<'_, '_> {
     /// The vertices `at`'s edges create, in canonical order.
     fn expand_live(
         &mut self,
-        run: &mut Run<'_, '_, '_>,
+        run: &mut Run<'_, '_, '_, '_>,
         live: &mut Live,
         at: usize,
     ) -> Result<Result<Vec<usize>, Decided>, Halt> {
@@ -711,7 +711,7 @@ impl Product<'_, '_> {
     /// position `check_step` gives a stutter.
     fn stutter(
         &mut self,
-        run: &mut Run<'_, '_, '_>,
+        run: &mut Run<'_, '_, '_, '_>,
         live: &mut Live,
         at: usize,
     ) -> Result<Result<Vec<usize>, Decided>, Halt> {
@@ -783,7 +783,7 @@ impl Product<'_, '_> {
     /// it.
     fn delay_pieces(
         &mut self,
-        run: &Run<'_, '_, '_>,
+        run: &Run<'_, '_, '_, '_>,
         q: usize,
         zone: Dbm,
     ) -> Result<Vec<DelayPiece>, Halt> {
@@ -848,7 +848,7 @@ impl Product<'_, '_> {
     /// stutter) from `node` to `post`, once per position, state and step.
     fn moved(
         &mut self,
-        run: &mut Run<'_, '_, '_>,
+        run: &mut Run<'_, '_, '_, '_>,
         live: &mut Live,
         node: &Node,
         transition: Option<(usize, &ModelTransition)>,
@@ -889,7 +889,7 @@ impl Product<'_, '_> {
     /// mapped states (ADR-020 CO-2).
     fn abstract_enabled(
         &self,
-        run: &Run<'_, '_, '_>,
+        run: &Run<'_, '_, '_, '_>,
         q: usize,
     ) -> Result<Result<Vec<ModelTransition>, Decided>, Halt> {
         let mut here = Vec::new();
@@ -939,7 +939,7 @@ impl Product<'_, '_> {
     /// clocks, computed once (FR-899 "Timed subjects").
     fn abstract_view(
         &self,
-        run: &Run<'_, '_, '_>,
+        run: &Run<'_, '_, '_, '_>,
         live: &mut Live,
         q: usize,
     ) -> Result<AbstractView, Halt> {
@@ -955,7 +955,7 @@ impl Product<'_, '_> {
     /// position `q` with its enabling parts (FR-232) on the zone's clocks,
     /// and the guard constants of the `F_A` operations' steps as cell atoms.
     /// Empty with an untimed abstract side.
-    fn build_view(&self, run: &Run<'_, '_, '_>, q: usize) -> Result<AbstractView, Halt> {
+    fn build_view(&self, run: &Run<'_, '_, '_, '_>, q: usize) -> Result<AbstractView, Halt> {
         let mut view = AbstractView::default();
         let Some(timed) = run.auxiliary_timed else {
             return Ok(view);
@@ -1028,7 +1028,7 @@ impl Product<'_, '_> {
     /// cell of the position (so each is enabled at every instant of it or
     /// at none): the candidate's state key and the transition identity.
     fn enabled_at_zone(
-        run: &Run<'_, '_, '_>,
+        run: &Run<'_, '_, '_, '_>,
         view: &AbstractView,
         zone: &Dbm,
     ) -> Result<Vec<(usize, Vec<u8>, ModelTransition)>, Halt> {
@@ -1056,7 +1056,7 @@ impl Product<'_, '_> {
     /// successors. A stop or an undetermined successor ends the half.
     fn vertex_candidates(
         &self,
-        run: &mut Run<'_, '_, '_>,
+        run: &mut Run<'_, '_, '_, '_>,
         live: &Live,
         at: usize,
     ) -> Result<FairLasso, Halt> {
@@ -1135,7 +1135,7 @@ impl Product<'_, '_> {
 
     fn candidate_loop_has_fair_run(
         &self,
-        run: &mut Run<'_, '_, '_>,
+        run: &mut Run<'_, '_, '_, '_>,
         live: &Live,
         cycle: &[usize],
         scope: FairScope,
@@ -1340,7 +1340,7 @@ impl Product<'_, '_> {
     /// applies the same rule.
     fn first_unfair_constraint(
         &self,
-        run: &mut Run<'_, '_, '_>,
+        run: &mut Run<'_, '_, '_, '_>,
         live: &Live,
         cycle: &[usize],
     ) -> Result<Result<usize, Decided>, Halt> {
@@ -1377,7 +1377,7 @@ impl Product<'_, '_> {
     )]
     fn fair_model(
         &self,
-        run: &mut Run<'_, '_, '_>,
+        run: &mut Run<'_, '_, '_, '_>,
         live: &mut Live,
         class: &AbstractClass,
         enabled: &[Vec<ModelTransition>],
@@ -1509,7 +1509,7 @@ impl Product<'_, '_> {
     #[implements("FR-430-AC-5", "FR-899-AC-9")]
     fn lasso(
         &self,
-        run: &mut Run<'_, '_, '_>,
+        run: &mut Run<'_, '_, '_, '_>,
         live: &mut Live,
         _class: &AbstractClass,
         named: usize,
@@ -1671,7 +1671,7 @@ impl Product<'_, '_> {
 /// holds an aM-equivalent zone; the new vertex, or `None` with `arc`
 /// recorded to the equivalent one.
 fn add_node(
-    run: &mut Run<'_, '_, '_>,
+    run: &mut Run<'_, '_, '_, '_>,
     live: &mut Live,
     node: Node,
     arc: Option<Arc>,
@@ -1720,7 +1720,7 @@ fn add_node(
     Ok(Some(index))
 }
 
-fn bounds_for_zone(run: &Run<'_, '_, '_>, zone: &Dbm) -> Result<Vec<Option<BigInt>>, Halt> {
+fn bounds_for_zone(run: &Run<'_, '_, '_, '_>, zone: &Dbm) -> Result<Vec<Option<BigInt>>, Halt> {
     let dense = run.timed.tick_period().is_none();
     let model_dim = zone.dim().saturating_sub(usize::from(dense));
     let (lower, upper) = run.bounds_for(model_dim)?;
@@ -1735,7 +1735,7 @@ fn bounds_for_zone(run: &Run<'_, '_, '_>, zone: &Dbm) -> Result<Vec<Option<BigIn
     Ok(bounds)
 }
 
-fn add_arc(run: &mut Run<'_, '_, '_>, live: &mut Live, arc: Arc) -> Result<(), Halt> {
+fn add_arc(run: &mut Run<'_, '_, '_, '_>, live: &mut Live, arc: Arc) -> Result<(), Halt> {
     run.charge_edge()?;
     run.escape_edge();
     live.out[arc.from].push(live.arcs.len());
@@ -1759,7 +1759,7 @@ fn path_to(live: &Live, node: usize) -> Vec<usize> {
 /// starts at an initial vertex and ends at `end`; resets of `z` take no
 /// stage.
 fn stages_along(
-    run: &mut Run<'_, '_, '_>,
+    run: &mut Run<'_, '_, '_, '_>,
     live: &mut Live,
     path: &[usize],
     end: usize,
@@ -1834,7 +1834,7 @@ fn extra_atoms(live: &Live, q: usize) -> Vec<CellAtom> {
 }
 
 /// The stage of `arc`, a step or a delay into the next cell.
-fn stage(run: &mut Run<'_, '_, '_>, live: &mut Live, arc: usize) -> Result<Stage, Halt> {
+fn stage(run: &mut Run<'_, '_, '_, '_>, live: &mut Live, arc: usize) -> Result<Stage, Halt> {
     let arc = live.arcs[arc].clone();
     let source = live.nodes[arc.from].clone();
     let target = live.nodes[arc.to].clone();
@@ -1909,7 +1909,7 @@ fn stage(run: &mut Run<'_, '_, '_>, live: &mut Live, arc: usize) -> Result<Stage
 /// hold and each dying candidate's has failed, so the delay lands after the
 /// death instant and not before it (FR-900 "Delay").
 fn dying_piece(
-    run: &Run<'_, '_, '_>,
+    run: &Run<'_, '_, '_, '_>,
     cell: Option<Dbm>,
     cut: &[PlaceConstraint],
 ) -> Result<Option<Dbm>, Halt> {
@@ -1927,7 +1927,7 @@ fn dying_piece(
     Ok(Some(zone))
 }
 
-fn fairness(run: &Run<'_, '_, '_>, error: FairnessError) -> Halt {
+fn fairness(run: &Run<'_, '_, '_, '_>, error: FairnessError) -> Halt {
     match error {
         FairnessError::Cancelled => run.stop(crate::zone_check::search::ZoneStop::Cancelled),
         _ => ZoneCheckRefusal::Fault("fairness-graph").into(),

@@ -32,7 +32,7 @@ use super::liveness::{InstanceProof, Product, Via};
 use super::search::{Halt, Run};
 use super::ZoneCheckRefusal;
 
-impl Run<'_, '_, '_> {
+impl Run<'_, '_, '_, '_> {
     /// The certificate of a liveness `Holds` over `proofs`, each
     /// instance's product with no fair accepting cycle.
     pub(super) fn live_certificate(

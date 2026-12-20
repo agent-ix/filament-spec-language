@@ -23,9 +23,12 @@
 //! reads or intersects count against `max_symbolic_transitions` with the
 //! graph's edges.
 
+use std::cell::{RefCell, RefMut};
 use std::collections::{BTreeMap, VecDeque};
 
-use filament_exact::{Cancel, Integer, Rational};
+use crate::numbers::Numbers;
+use filament_exact::{Bounds, Cancel, Rational, Stop, StorageBudget};
+use fsl_eval::context::EvalContext;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::{
     GuardedStep, ModelSimState, PlaceConstraint, TimedStop, TimedSystem,
@@ -38,8 +41,8 @@ use num_integer::Integer as _;
 
 use super::concretise::{concretise_from, Concrete, NotConcretised, Stage, Target};
 use super::search::{
-    apply_step_clocks, constrain_at, intersect, preimage_step_clocks, scaled, subtract, zone_bytes,
-    Split, TimedStateGraph, ZoneCheckLimit, ZoneCheckLimits, ZoneCheckRefusal, ZoneStop,
+    apply_step_clocks, constrain_at, intersect, preimage_step_clocks, refusal_of, refusal_of_stop,
+    copy_constraints, scaled, subtract, zone_bytes, Split, TimedStateGraph, ZoneCheckLimit, ZoneCheckLimits, ZoneCheckRefusal, ZoneStop,
 };
 use super::state_graph::TimedStateGraphDecision;
 use super::Dbm;
@@ -81,11 +84,16 @@ struct Reached {
 }
 
 /// The timed states of one explored graph, under the run's budgets.
-pub(super) struct Zones<'r, 's, 'a> {
+pub(super) struct Zones<'r, 's, 'a, 'b> {
     timed: &'r TimedSystem<'s, 'a>,
     graph: &'r TimedStateGraph,
     limits: ZoneCheckLimits,
-    cancel: &'r Cancel,
+    /// The route context every subject read runs under, borrowed for one
+    /// read at a time.
+    ctx: RefCell<&'r mut EvalContext<'b>>,
+    bounds: &'b Bounds,
+    builder: StorageBudget,
+    cancel: &'b Cancel,
     dim: usize,
     states: Vec<State>,
     /// Each graph node's model state, by index into `states`.
@@ -98,19 +106,20 @@ pub(super) struct Zones<'r, 's, 'a> {
     computed: u64,
 }
 
-impl<'r, 's, 'a> Zones<'r, 's, 'a> {
+impl<'r, 's, 'a, 'b> Zones<'r, 's, 'a, 'b> {
     pub(super) fn new(
         timed: &'r TimedSystem<'s, 'a>,
         graph: &'r TimedStateGraph,
         limits: ZoneCheckLimits,
-        cancel: &'r Cancel,
+        ctx: &'r mut EvalContext<'b>,
     ) -> Result<Self, ZoneCheckRefusal> {
-        let key = |state: &ModelSimState| {
+        let key = |state: &ModelSimState, ctx: &EvalContext<'_>| {
             timed
                 .system()
                 .state_key(
                     state,
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    ctx,
                 )
                 .map(|(key, _)| key)
                 .map_err(|_| ZoneCheckRefusal::Fault("state-graph-state-key"))
@@ -120,16 +129,16 @@ impl<'r, 's, 'a> Zones<'r, 's, 'a> {
         let mut of_node = Vec::with_capacity(graph.nodes.len());
         for node in &graph.nodes {
             let next = states.len();
-            let index = *keys.entry(key(&node.state)?).or_insert(next);
+            let index = *keys.entry(key(&node.state, ctx)?).or_insert(next);
             if index == next {
                 states.push(State {
                     state: node.state.clone(),
                     invariants: timed
-                        .invariants(&node.state)
+                        .invariants(&node.state, ctx)
                         .map_err(|_| ZoneCheckRefusal::Fault("state-graph-invariants"))?,
                     elapses: timed.tick_period().is_none()
                         && !timed
-                            .is_urgent(&node.state)
+                            .is_urgent(&node.state, ctx)
                             .map_err(|_| ZoneCheckRefusal::Fault("state-graph-elapses"))?,
                     leaving: Vec::new(),
                     entering: Vec::new(),
@@ -142,7 +151,7 @@ impl<'r, 's, 'a> Zones<'r, 's, 'a> {
             // A guard that reads undefined leaves the state with no steps
             // here: the exploration recorded that reading in
             // `graph.undefined`, where it outranks a later verdict.
-            let steps = match timed.guarded_steps(&states[source].state) {
+            let steps = match timed.guarded_steps(&states[source].state, ctx) {
                 Ok(steps) => steps,
                 Err(TimedStop::Undecided(_)) if !graph.undefined.is_empty() => Vec::new(),
                 Err(_) => return Err(ZoneCheckRefusal::Fault("state-graph-guarded-steps")),
@@ -150,7 +159,7 @@ impl<'r, 's, 'a> Zones<'r, 's, 'a> {
             for step in steps {
                 // A post-state no node holds is entered from no reachable
                 // valuation.
-                let Some(&target) = keys.get(&key(step.post())?) else {
+                let Some(&target) = keys.get(&key(step.post(), ctx)?) else {
                     continue;
                 };
                 for part in 0..step.parts().len() {
@@ -169,7 +178,10 @@ impl<'r, 's, 'a> Zones<'r, 's, 'a> {
             timed,
             graph,
             limits,
-            cancel,
+            cancel: ctx.bounds().cancel(),
+            bounds: ctx.bounds(),
+            builder: ctx.builder().clone(),
+            ctx: RefCell::new(ctx),
             dim: timed.places().len() + 1,
             states,
             of_node,
@@ -218,7 +230,7 @@ impl<'r, 's, 'a> Zones<'r, 's, 'a> {
             }
             moves.reverse();
             let steps = self
-                .concretise(&moves, &self.zero_clocks(), &scale, &Target::Any)?
+                .concretise(&moves, &self.zero_clocks()?, &scale, &Target::Any)?
                 .ok_or(ZoneCheckRefusal::Fault("state-graph-witness"))?
                 .prefix;
             witness_paths.push(ModelPath { initial, steps });
@@ -433,15 +445,58 @@ impl<'r, 's, 'a> Zones<'r, 's, 'a> {
         states
     }
 
-    fn zero_clocks(&self) -> Vec<Rational> {
-        vec![Rational::from_integer(Integer::zero()); self.dim - 1]
+    fn zero_clocks(&self) -> Result<Vec<Rational>, ZoneCheckRefusal> {
+        let num = self.num();
+        (1..self.dim)
+            .map(|_| num.zero())
+            .collect::<Result<_, _>>()
+            .map_err(refusal_of_stop)
+    }
+
+    /// The route context, borrowed for one read of the subject.
+    pub(super) fn ctx(&self) -> RefMut<'_, EvalContext<'b>> {
+        RefMut::map(self.ctx.borrow_mut(), |ctx| &mut **ctx)
+    }
+
+    /// Exact arithmetic under the run's bounds and builder storage.
+    fn num(&self) -> Numbers<'_> {
+        Numbers::under(self.bounds, &self.builder)
+    }
+
+    /// Intersect `zone` with `constraints`, bounds in units of `1 / scale`.
+    fn constrain(
+        &self,
+        zone: &mut Dbm,
+        constraints: &[PlaceConstraint],
+        scale: &BigInt,
+    ) -> Result<(), ZoneCheckRefusal> {
+        constrain_at(&self.num(), zone, constraints, scale).map_err(refusal_of)
+    }
+
+    /// `zone` after the clock updates of `step`.
+    fn apply_clocks(
+        &self,
+        zone: &mut Dbm,
+        step: &GuardedStep,
+        scale: &BigInt,
+    ) -> Result<(), ZoneCheckRefusal> {
+        apply_step_clocks(&self.num(), zone, step, scale).map_err(refusal_of)
+    }
+
+    /// The predecessor of `zone` through the clock updates of `step`.
+    fn preimage_clocks(
+        &self,
+        zone: &Dbm,
+        step: &GuardedStep,
+        scale: &BigInt,
+    ) -> Result<Dbm, ZoneCheckRefusal> {
+        preimage_step_clocks(&self.num(), zone, step, scale).map_err(refusal_of)
     }
 
     /// Every valuation of `state` within its time invariants.
     fn within_invariants(&self, state: usize) -> Result<Dbm, ZoneCheckRefusal> {
         let mut zone = Dbm::universe(self.dim);
-        constrain_at(&mut zone, &self.states[state].invariants, &self.graph.scale)
-            .map_err(|_| ZoneCheckRefusal::Fault("dbm-shape"))?;
+        self.constrain(&mut zone, &self.states[state].invariants, &self.graph.scale)?;
         Ok(zone)
     }
 
@@ -555,18 +610,13 @@ impl<'r, 's, 'a> Zones<'r, 's, 'a> {
         let source = &self.states[moved.source];
         let scale = &self.graph.scale;
         let mut zone = landing.clone();
-        constrain_at(&mut zone, &self.states[moved.target].invariants, scale)
-            .map_err(|_| ZoneCheckRefusal::Fault("dbm-shape"))?;
-        let mut zone = preimage_step_clocks(&zone, &moved.step, scale)
-            .map_err(|_| ZoneCheckRefusal::Fault("dbm-shape"))?;
-        constrain_at(&mut zone, self.part(taken)?, scale)
-            .map_err(|_| ZoneCheckRefusal::Fault("dbm-shape"))?;
-        constrain_at(&mut zone, &source.invariants, scale)
-            .map_err(|_| ZoneCheckRefusal::Fault("dbm-shape"))?;
+        self.constrain(&mut zone, &self.states[moved.target].invariants, scale)?;
+        let mut zone = self.preimage_clocks(&zone, &moved.step, scale)?;
+        self.constrain(&mut zone, self.part(taken)?, scale)?;
+        self.constrain(&mut zone, &source.invariants, scale)?;
         if source.elapses && !zone.is_empty() {
             zone.down();
-            constrain_at(&mut zone, &source.invariants, scale)
-                .map_err(|_| ZoneCheckRefusal::Fault("dbm-shape"))?;
+            self.constrain(&mut zone, &source.invariants, scale)?;
         }
         Ok(zone)
     }
@@ -582,13 +632,10 @@ impl<'r, 's, 'a> Zones<'r, 's, 'a> {
         self.charge_step()?;
         let moved = &self.moves[taken];
         let mut next = zone.clone();
-        constrain_at(&mut next, self.part(taken)?, scale)
-            .map_err(|_| ZoneCheckRefusal::Fault("dbm-shape"))?;
+        self.constrain(&mut next, self.part(taken)?, scale)?;
         if !next.is_empty() {
-            apply_step_clocks(&mut next, &moved.step, scale)
-                .map_err(|_| ZoneCheckRefusal::Fault("dbm-shape"))?;
-            constrain_at(&mut next, &self.states[moved.target].invariants, scale)
-                .map_err(|_| ZoneCheckRefusal::Fault("dbm-shape"))?;
+            self.apply_clocks(&mut next, &moved.step, scale)?;
+            self.constrain(&mut next, &self.states[moved.target].invariants, scale)?;
         }
         Ok(next)
     }
@@ -596,12 +643,10 @@ impl<'r, 's, 'a> Zones<'r, 's, 'a> {
     /// `zone` closed under the delays `state` allows.
     fn settle(&self, state: usize, zone: &mut Dbm, scale: &BigInt) -> Result<(), ZoneCheckRefusal> {
         let state = &self.states[state];
-        constrain_at(zone, &state.invariants, scale)
-            .map_err(|_| ZoneCheckRefusal::Fault("dbm-shape"))?;
+        self.constrain(zone, &state.invariants, scale)?;
         if state.elapses && !zone.is_empty() {
             zone.up();
-            constrain_at(zone, &state.invariants, scale)
-                .map_err(|_| ZoneCheckRefusal::Fault("dbm-shape"))?;
+            self.constrain(zone, &state.invariants, scale)?;
         }
         Ok(())
     }
@@ -645,7 +690,11 @@ impl<'r, 's, 'a> Zones<'r, 's, 'a> {
                 }
                 self.settle(target, &mut next, &scale)?;
                 for (index, place) in self.timed.places().iter().enumerate() {
-                    if !self.timed.live(place, &self.states[target].state) {
+                    let live = self
+                        .timed
+                        .live(place, &self.states[target].state, &self.ctx())
+                        .map_err(|stop| ZoneCheckRefusal::from(stop))?;
+                    if !live {
                         next.free(index + 1)
                             .map_err(|_| ZoneCheckRefusal::Fault("dbm-shape"))?;
                     }
@@ -725,7 +774,7 @@ impl<'r, 's, 'a> Zones<'r, 's, 'a> {
             let source = self.of_node[parent];
             let steps = self
                 .timed
-                .guarded_steps(&self.states[source].state)
+                .guarded_steps(&self.states[source].state, &mut self.ctx())
                 .map_err(|_| ZoneCheckRefusal::Fault("state-graph-guarded-steps"))?;
             let step = steps
                 .get(step_index)
@@ -765,15 +814,16 @@ impl<'r, 's, 'a> Zones<'r, 's, 'a> {
         scale: &BigInt,
         target: &Target,
     ) -> Result<Option<Concrete>, ZoneCheckRefusal> {
-        let stages: Vec<_> = moves
+        let num = self.num();
+        let stages = moves
             .iter()
             .map(|&taken| {
                 let moved = &self.moves[taken];
                 let source = &self.states[moved.source];
-                Stage {
-                    invariants: source.invariants.clone(),
+                Ok(Stage {
+                    invariants: copy_constraints(&num, &source.invariants)?,
                     elapses: source.elapses,
-                    target: self.states[moved.target].invariants.clone(),
+                    target: copy_constraints(&num, &self.states[moved.target].invariants)?,
                     step: Some((moved.step.clone(), moved.part)),
                     position: Vec::new(),
                     position_resets: Vec::new(),
@@ -785,12 +835,14 @@ impl<'r, 's, 'a> Zones<'r, 's, 'a> {
                     piece: None,
                     silent: false,
                     fixed: None,
-                }
+                })
             })
-            .collect();
-        match concretise_from(self.timed, start, &stages, target, scale) {
+            .collect::<Result<Vec<_>, Stop>>()
+            .map_err(refusal_of_stop)?;
+        match concretise_from(self.timed, start, &stages, target, scale, &self.ctx()) {
             Ok(concrete) => Ok(Some(concrete)),
             Err(NotConcretised::Infeasible) => Ok(None),
+            Err(NotConcretised::Stopped(stop)) => Err(refusal_of_stop(stop)),
             Err(_) => Err(ZoneCheckRefusal::Fault("state-graph-path-concretisation")),
         }
     }
@@ -816,7 +868,7 @@ impl<'r, 's, 'a> Zones<'r, 's, 'a> {
         zones: &[Dbm],
     ) -> Result<Option<(ModelPath, Vec<Rational>)>, ZoneCheckRefusal> {
         let (initial, moves) = self.tree_path(node)?;
-        let start = self.zero_clocks();
+        let start = self.zero_clocks()?;
         for zone in zones {
             self.poll()?;
             let target = Target::Within(zone.clone());
@@ -850,12 +902,11 @@ impl<'r, 's, 'a> Zones<'r, 's, 'a> {
         if self.states[state].elapses {
             let mut before = both;
             before.down();
-            constrain_at(
+            self.constrain(
                 &mut before,
                 &self.states[state].invariants,
                 &self.graph.scale,
-            )
-            .map_err(|_| ZoneCheckRefusal::Fault("dbm-shape"))?;
+            )?;
             candidates.push(before);
         }
         let (stem, clocks) = self
@@ -881,16 +932,20 @@ impl<'r, 's, 'a> Zones<'r, 's, 'a> {
         mut word: usize,
     ) -> Result<Vec<ModelStep>, ZoneCheckRefusal> {
         // A scale at which the stem's end valuation is a point of integers.
+        let num = self.num();
         let mut factor = BigInt::from(1);
         for value in clocks {
-            let units = value.numerator().as_big() * &self.graph.scale;
-            let denominator = value.denominator().as_big();
-            factor = factor.lcm(&(denominator / denominator.gcd(&units)));
+            let units = num.to_big(value.numerator()).map_err(refusal_of_stop)? * &self.graph.scale;
+            let denominator = num.to_big(value.denominator()).map_err(refusal_of_stop)?;
+            factor = factor.lcm(&(&denominator / denominator.gcd(&units)));
         }
         let scale = &self.graph.scale * &factor;
         let mut zone = Dbm::zero(self.dim);
         for (place, value) in clocks.iter().enumerate() {
-            zone.reset(place + 1, &scaled(value, &scale))
+            zone.reset(
+                place + 1,
+                &scaled(&num, value, &scale).map_err(refusal_of_stop)?,
+            )
                 .map_err(|_| ZoneCheckRefusal::Fault("dbm-shape"))?;
         }
         self.settle(state, &mut zone, &scale)?;

@@ -329,7 +329,7 @@ fn check_refinement_with_time_source<'a, S>(
 /// counts are the liveness product's own.
 fn liveness(
     product: &mut Product<'_, '_>,
-    run: &mut Run<'_, '_, '_>,
+    run: &mut Run<'_, '_, '_, '_>,
 ) -> Result<TimedLivenessOutcome, TimedRefinementRefusal> {
     let (decided, stats) = product.liveness(run);
     Ok(match decided {
@@ -507,7 +507,7 @@ impl Product<'_, '_> {
             .collect()
     }
 
-    fn search<S>(&mut self, run: &mut Run<'_, '_, '_>) -> Result<Ended<S>, Halt> {
+    fn search<S>(&mut self, run: &mut Run<'_, '_, '_, '_>) -> Result<Ended<S>, Halt> {
         let concrete = run.timed.system();
         let initial = run
             .timed
@@ -683,7 +683,7 @@ impl Product<'_, '_> {
     #[allow(clippy::too_many_arguments)]
     fn store(
         &mut self,
-        run: &mut Run<'_, '_, '_>,
+        run: &mut Run<'_, '_, '_, '_>,
         state: ModelSimState,
         q: usize,
         zone: Dbm,
@@ -724,7 +724,7 @@ impl Product<'_, '_> {
     /// or the run ends.
     fn expand<S>(
         &mut self,
-        run: &mut Run<'_, '_, '_>,
+        run: &mut Run<'_, '_, '_, '_>,
         node: usize,
         queue: &mut VecDeque<usize>,
     ) -> Result<Option<TimedSafetyOutcome<S>>, Halt> {
@@ -965,7 +965,7 @@ impl Product<'_, '_> {
     /// together with those edges.
     fn auxiliary_invariants(
         &self,
-        run: &Run<'_, '_, '_>,
+        run: &Run<'_, '_, '_, '_>,
         q: usize,
         zone: &mut Dbm,
     ) -> Result<(), Halt> {
@@ -988,7 +988,7 @@ impl Product<'_, '_> {
 
     /// One candidate's invariants at its clock block index.
     fn candidate_invariants_at(
-        run: &Run<'_, '_, '_>,
+        run: &Run<'_, '_, '_, '_>,
         timed: &TimedSystem<'_, '_>,
         block: usize,
         candidate: &ModelState,
@@ -1008,7 +1008,7 @@ impl Product<'_, '_> {
     /// invariant is false: where no candidate run goes on.
     fn auxiliary_invariant_failure(
         &self,
-        run: &Run<'_, '_, '_>,
+        run: &Run<'_, '_, '_, '_>,
         q: usize,
         zone: &Dbm,
     ) -> Result<Option<Dbm>, Halt> {
@@ -1052,7 +1052,7 @@ impl Product<'_, '_> {
     /// auxiliary invariant failure path, as for one candidate.
     fn alive_at_zero(
         &mut self,
-        run: &Run<'_, '_, '_>,
+        run: &Run<'_, '_, '_, '_>,
         q: usize,
         zone: &mut Dbm,
     ) -> Result<usize, Halt> {
@@ -1104,7 +1104,7 @@ impl Product<'_, '_> {
 
     /// Stop the run when `count` pieces exceed the transitions its limit
     /// leaves.
-    fn bounded(run: &Run<'_, '_, '_>, count: usize) -> Result<(), Halt> {
+    fn bounded(run: &Run<'_, '_, '_, '_>, count: usize) -> Result<(), Halt> {
         if u64::try_from(count).unwrap_or(u64::MAX) > run.transitions_left() {
             return Err(run.stop(ZoneStop::LimitReached(
                 ZoneCheckLimit::MaxSymbolicTransitions(run.limits.max_symbolic_transitions),
@@ -1117,7 +1117,7 @@ impl Product<'_, '_> {
     /// hold and the disjoint convex branches where they fail, in the order
     /// of [`negation_branches`]. The checker splits the same way.
     fn split(
-        run: &Run<'_, '_, '_>,
+        run: &Run<'_, '_, '_, '_>,
         zone: &Dbm,
         constraints: &[PlaceConstraint],
     ) -> Result<(Dbm, Vec<Dbm>), Halt> {
@@ -1142,7 +1142,7 @@ impl Product<'_, '_> {
     /// are kept: the caller decides what they are. The checker splits the
     /// same way.
     fn pattern_pieces(
-        run: &Run<'_, '_, '_>,
+        run: &Run<'_, '_, '_, '_>,
         zone: Dbm,
         invariants: &[Vec<PlaceConstraint>],
     ) -> Result<Vec<PatternPiece>, Halt> {
@@ -1196,7 +1196,7 @@ impl Product<'_, '_> {
     /// [`Self::pattern_pieces`] of `zone` over `candidates`; a piece where
     /// none holds has an empty alive list.
     fn entry_pieces(
-        run: &Run<'_, '_, '_>,
+        run: &Run<'_, '_, '_, '_>,
         timed: &TimedSystem<'_, '_>,
         zone: Dbm,
         candidates: &[ModelState],
@@ -1214,7 +1214,7 @@ impl Product<'_, '_> {
     /// `Some(None)` when the row's operation has no guarded step.
     fn rows(
         &self,
-        run: &Run<'_, '_, '_>,
+        run: &Run<'_, '_, '_, '_>,
         timed: &TimedSystem<'_, '_>,
         source: usize,
         target: usize,
@@ -1324,7 +1324,7 @@ impl Product<'_, '_> {
     /// abstract clock guard's failures, with the operation they name.
     fn step_pieces(
         &mut self,
-        run: &Run<'_, '_, '_>,
+        run: &Run<'_, '_, '_, '_>,
         source: usize,
         target: usize,
         taken: &Taken,
@@ -1687,7 +1687,7 @@ impl Product<'_, '_> {
     /// the checker requires.
     fn deaths<S>(
         &mut self,
-        run: &mut Run<'_, '_, '_>,
+        run: &mut Run<'_, '_, '_, '_>,
         node: usize,
         queue: &mut VecDeque<usize>,
     ) -> Result<Option<TimedSafetyOutcome<S>>, Halt> {
@@ -1844,7 +1844,7 @@ impl Product<'_, '_> {
     /// positions as state keys, and each edge's `taken` in certificate order.
     fn certificate(
         &self,
-        run: &mut Run<'_, '_, '_>,
+        run: &mut Run<'_, '_, '_, '_>,
         initial: &[usize],
         root: usize,
         witness: &EscapeWitness,
@@ -1921,7 +1921,7 @@ impl Product<'_, '_> {
     fn judge<S>(
         &mut self,
         verdict: StepVerdict,
-        run: &Run<'_, '_, '_>,
+        run: &Run<'_, '_, '_, '_>,
     ) -> Result<Judgement<S>, Halt> {
         Ok(match verdict {
             StepVerdict::Passes { post, taken } => {
@@ -1981,7 +1981,7 @@ impl Product<'_, '_> {
     fn intern(
         &mut self,
         position: RefinementPosition,
-        run: &Run<'_, '_, '_>,
+        run: &Run<'_, '_, '_, '_>,
     ) -> Result<usize, Halt> {
         let concrete = run.timed.system();
         let encodes = |_| Halt::from(ZoneCheckRefusal::Fault("position-key"));
@@ -2019,7 +2019,7 @@ impl Product<'_, '_> {
     /// checked.
     fn counterexample(
         &self,
-        run: &mut Run<'_, '_, '_>,
+        run: &mut Run<'_, '_, '_, '_>,
         context: CounterexampleContext<'_>,
     ) -> Result<TemporalCounterexample, Halt> {
         let CounterexampleContext {

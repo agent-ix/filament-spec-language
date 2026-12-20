@@ -92,7 +92,7 @@ fn plus_stats(left: ZoneStats, right: ZoneStats) -> ZoneStats {
 use super::certificate::Proof;
 
 type ClockBounds = (Vec<Option<BigInt>>, Vec<Option<BigInt>>);
-use super::concretise::{concretise, Concrete, Target};
+use super::concretise::{concretise, Concrete, NotConcretised, Stage, Target};
 use super::divergence::Escape;
 use super::liveness::Liveness;
 use super::scale::scale_refs;
@@ -498,9 +498,13 @@ pub fn concretise_timed_state_graph_path(
         &stages,
         &super::concretise::Target::Within(target.zone.clone()),
         &graph.scale,
+        ctx,
     )
     .map(|concrete| concrete.prefix)
-    .map_err(|_| ZoneCheckRefusal::Fault("state-graph-path-concretisation"))
+    .map_err(|error| match error {
+        NotConcretised::Stopped(stop) => refusal_of_stop(stop),
+        _ => ZoneCheckRefusal::Fault("state-graph-path-concretisation"),
+    })
 }
 
 /// What makes a node bad.
@@ -527,6 +531,11 @@ pub(super) enum Badness {
     },
     /// The node holds deadlocked valuations at entry, within the zone.
     Deadlock(Dbm),
+}
+
+/// The refusal that carries a kernel stop.
+pub(super) fn refusal_of_stop(stop: Stop) -> ZoneCheckRefusal {
+    ExpansionStop::from(stop).into()
 }
 
 /// The refusal a halt of a run that has no outcome to carry is read as.
@@ -1244,8 +1253,8 @@ pub(super) struct Run<'r, 's, 'a, 'b> {
     /// The route context every subject read runs under. Reads are one at a
     /// time, so a read borrows it for the call and drops it before the next.
     ctx: RefCell<&'r mut EvalContext<'b>>,
-    bounds: &'b Bounds,
-    builder: StorageBudget,
+    pub(super) bounds: &'b Bounds,
+    pub(super) builder: StorageBudget,
     pub(super) cancel: &'b Cancel,
     /// The byte owner of every zone the run stores, bounded by `max_zone_bytes`.
     zone_storage: StorageBudget,
@@ -1633,6 +1642,36 @@ impl<'r, 's, 'a, 'b> Run<'r, 's, 'a, 'b> {
             .live(place, state, &self.ctx())
             .map_err(TimedStop::Expansion);
         self.timed(live)
+    }
+
+    /// The concretisation of `stages` into `target`, or `None` when the path has
+    /// none; a kernel stop is a halt, never an absent path.
+    pub(super) fn concretised(
+        &self,
+        stages: &[Stage],
+        target: &Target,
+    ) -> Result<Option<Concrete>, Halt> {
+        match concretise(
+            self.timed,
+            self.dim() - 1,
+            stages,
+            target,
+            &self.scale,
+            &self.ctx(),
+        ) {
+            Ok(concrete) => Ok(Some(concrete)),
+            Err(NotConcretised::Stopped(stop)) => self.kernel(Err(stop)),
+            Err(_) => Ok(None),
+        }
+    }
+
+    /// A copy of `constraints`.
+    pub(super) fn copy_constraints(
+        &self,
+        constraints: &[PlaceConstraint],
+    ) -> Result<Vec<PlaceConstraint>, Halt> {
+        let copied = copy_constraints(&self.num(), constraints);
+        self.kernel(copied)
     }
 
     /// Intersect `zone` with `constraints`.
@@ -3141,27 +3180,19 @@ impl<'r, 's, 'a, 'b> Run<'r, 's, 'a, 'b> {
                 targets
             }
         };
-        let within = targets.into_iter().find_map(|zone| {
-            concretise(
-                self.timed,
-                self.dim() - 1,
-                &stages,
-                &Target::Within(zone),
-                &self.scale,
-            )
-            .ok()
-        });
+        let mut within = None;
+        for zone in targets {
+            if let Some(concrete) = self.concretised(&stages, &Target::Within(zone))? {
+                within = Some(concrete);
+                break;
+            }
+        }
         let concrete = match within {
             Some(concrete) => concrete,
             None => {
-                let concrete = concretise(
-                    self.timed,
-                    self.dim() - 1,
-                    &stages,
-                    &Target::Any,
-                    &self.scale,
-                )
-                .map_err(|_| ZoneCheckRefusal::Fault("concretisation"))?;
+                let concrete = self
+                    .concretised(&stages, &Target::Any)?
+                    .ok_or(ZoneCheckRefusal::Fault("concretisation"))?;
                 if !self.point_diverges(&state, &concrete)? {
                     // FR-241 names no cause for a finite path with no
                     // divergent concretisation, only `LassoNotConcretized`
@@ -3371,8 +3402,19 @@ pub(super) fn constrain_at(
     Ok(())
 }
 
+/// A copy of every constraint of `constraints`.
+pub(super) fn copy_constraints(
+    num: &Numbers<'_>,
+    constraints: &[PlaceConstraint],
+) -> Result<Vec<PlaceConstraint>, Stop> {
+    constraints
+        .iter()
+        .map(|constraint| copy_constraint(num, constraint.place(), constraint))
+        .collect()
+}
+
 /// A copy of `constraint` over `place`.
-fn copy_constraint(
+pub(super) fn copy_constraint(
     num: &Numbers<'_>,
     place: usize,
     constraint: &PlaceConstraint,

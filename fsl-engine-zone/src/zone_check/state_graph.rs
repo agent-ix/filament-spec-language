@@ -213,7 +213,7 @@ pub fn decide_timed_state_graph_with_constraint(
 
 fn decide_unique_path(
     system: &ModelSystem<'_>,
-    zones: &mut Zones<'_, '_, '_>,
+    zones: &mut Zones<'_, '_, '_, '_>,
     graph: &TimedStateGraph,
     claim: &CheckedStateGraphClaim,
     over: Option<&ObjectReference>,

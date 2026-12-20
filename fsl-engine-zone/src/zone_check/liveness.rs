@@ -342,7 +342,7 @@ fn subject_view<'p>(
     }
 }
 
-impl Run<'_, '_, '_> {
+impl Run<'_, '_, '_, '_> {
     /// FR-240 over every instance of the claim, in order: the first
     /// instance's counterexample, `None` when no fair accepting cycle
     /// exists.

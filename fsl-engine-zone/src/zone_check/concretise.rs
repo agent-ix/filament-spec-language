@@ -11,7 +11,9 @@
 //! unit; a closed zone guarantees that every earlier choice extends.
 
 use filament_checked::model::task::ClockOp;
-use filament_exact::{Integer, Rational};
+use crate::numbers::Numbers;
+use filament_exact::{Rational, Stop};
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{
     ClockValuation, GuardedStep, PlaceConstraint, TimedState, TimedSystem,
 };
@@ -23,7 +25,6 @@ use super::search::scaled;
 use super::{Bound, Dbm, DbmError};
 
 /// One position of a symbolic path, with the members its delay obeys.
-#[derive(Clone)]
 pub(super) struct Stage {
     /// The time invariants applying before the position.
     pub invariants: Vec<PlaceConstraint>,
@@ -73,7 +74,7 @@ pub(super) struct Stage {
 }
 
 /// The clock-place operation of a mapped auxiliary timed step.
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 pub(super) struct ClockTransform {
     /// Carried target and source indices in the combined place vector.
     pub carries: Vec<(usize, usize)>,
@@ -116,6 +117,9 @@ pub(super) enum NotConcretised {
     /// A lasso's loop needed more constraints than the run's budget allows
     /// (FR-241's elimination, charged to `max_symbolic_transitions`).
     Exhausted,
+    /// The kernel stopped an exact operation: a bound, the storage budget
+    /// or a cancellation. No verdict follows from it.
+    Stopped(Stop),
 }
 
 impl From<DbmError> for NotConcretised {
@@ -124,13 +128,28 @@ impl From<DbmError> for NotConcretised {
     }
 }
 
+impl From<Stop> for NotConcretised {
+    fn from(stop: Stop) -> Self {
+        Self::Stopped(stop)
+    }
+}
+
 /// The last reset of each place: the step that reset it and the value.
 struct Resets(Vec<(usize, Rational)>);
 
 impl Resets {
+    /// A copy of the resets.
+    fn copied(&self, num: &Numbers<'_>) -> Result<Vec<(usize, Rational)>, Stop> {
+        self.0
+            .iter()
+            .map(|(since, value)| Ok((*since, num.copy(value)?)))
+            .collect()
+    }
+
     /// The bound on `T_at - T_r` that `place op bound` gives at step `at`.
     fn constrain(
         &self,
+        num: &Numbers<'_>,
         times: &mut Dbm,
         at: usize,
         constraint: &PlaceConstraint,
@@ -140,7 +159,7 @@ impl Resets {
             .0
             .get(constraint.place())
             .ok_or(NotConcretised::Infeasible)?;
-        let edge = scaled(constraint.bound(), scale) - scaled(value, scale);
+        let edge = scaled(num, constraint.bound(), scale)? - scaled(num, value, scale)?;
         apply(times, at, *since, constraint.op(), edge)
     }
 }
@@ -150,6 +169,7 @@ impl Resets {
     /// `at`, where clock `k >= 1` reads `T_at - T_r + c`.
     fn within(
         &self,
+        num: &Numbers<'_>,
         times: &mut Dbm,
         at: usize,
         zone: &Dbm,
@@ -170,7 +190,7 @@ impl Resets {
                         Ok((at, BigInt::from(0)))
                     } else {
                         let (since, value) = self.0.get(k - 1).ok_or(NotConcretised::Infeasible)?;
-                        Ok((*since, scaled(value, scale)))
+                        Ok((*since, scaled(num, value, scale)?))
                     }
                 };
                 let ((since_i, c_i), (since_j, c_j)) = (read(i)?, read(j)?);
@@ -219,9 +239,13 @@ pub(super) fn concretise(
     stages: &[Stage],
     target: &Target,
     scale: &BigInt,
+    ctx: &EvalContext<'_>,
 ) -> Result<Concrete, NotConcretised> {
-    let zero = Rational::from_integer(Integer::zero());
-    concretise_from(timed, &vec![zero; clocks], stages, target, scale)
+    let num = Numbers::under(ctx.bounds(), ctx.builder());
+    let start = (0..clocks)
+        .map(|_| num.zero())
+        .collect::<Result<Vec<_>, _>>()?;
+    concretise_from(timed, &start, stages, target, scale, ctx)
 }
 
 /// [`concretise`] from the clock values `start`, one per clock, each exact
@@ -232,10 +256,17 @@ pub(super) fn concretise_from(
     stages: &[Stage],
     target: &Target,
     scale: &BigInt,
+    ctx: &EvalContext<'_>,
 ) -> Result<Concrete, NotConcretised> {
+    let num = Numbers::under(ctx.bounds(), ctx.builder());
     let places = start.len();
-    let zero = Rational::from_integer(Integer::zero());
-    let mut resets = Resets(start.iter().map(|value| (0, value.clone())).collect());
+    let zero = num.zero()?;
+    let mut resets = Resets(
+        start
+            .iter()
+            .map(|value| Ok((0, num.copy(value)?)))
+            .collect::<Result<Vec<_>, Stop>>()?,
+    );
     let mut times = Dbm::universe(stages.len() + 1);
     for (index, stage) in stages.iter().enumerate() {
         let at = index + 1;
@@ -252,53 +283,57 @@ pub(super) fn concretise_from(
             None => &[],
         };
         for constraint in stage.invariants.iter().chain(part) {
-            resets.constrain(&mut times, at, constraint, scale)?;
+            resets.constrain(&num, &mut times, at, constraint, scale)?;
         }
         if let Some(before) = &stage.before {
-            resets.within(&mut times, at, before, scale)?;
+            resets.within(&num, &mut times, at, before, scale)?;
         }
         if let Some((step, _)) = &stage.step {
             for (place, amount) in &stage.auxiliary_advances {
                 if let Some(slot) = resets.0.get_mut(*place) {
-                    slot.1 = slot.1.add(amount);
+                    slot.1 = num.add(&slot.1, amount)?;
                 }
             }
-            let before = resets.0.clone();
+            let before = resets.copied(&num)?;
             for &(target, source) in step.carries() {
-                if let (Some(slot), Some(value)) = (resets.0.get_mut(target), before.get(source)) {
-                    *slot = value.clone();
+                if let (Some(slot), Some((since, value))) =
+                    (resets.0.get_mut(target), before.get(source))
+                {
+                    *slot = (*since, num.copy(value)?);
                 }
             }
             for (place, value) in step.resets() {
                 if let Some(slot) = resets.0.get_mut(*place) {
-                    *slot = (at, value.clone());
+                    *slot = (at, num.copy(value)?);
                 }
             }
         }
-        let before = resets.0.clone();
+        let before = resets.copied(&num)?;
         for &(target, source) in &stage.auxiliary_carries {
-            if let (Some(slot), Some(value)) = (resets.0.get_mut(target), before.get(source)) {
-                *slot = value.clone();
+            if let (Some(slot), Some((since, value))) =
+                (resets.0.get_mut(target), before.get(source))
+            {
+                *slot = (*since, num.copy(value)?);
             }
         }
         for (place, value) in &stage.auxiliary_resets {
             if let Some(slot) = resets.0.get_mut(*place) {
-                *slot = (at, value.clone());
+                *slot = (at, num.copy(value)?);
             }
         }
         if let Some(after) = &stage.after {
-            resets.within(&mut times, at, after, scale)?;
+            resets.within(&num, &mut times, at, after, scale)?;
         }
         for constraint in stage.target.iter().chain(&stage.position) {
-            resets.constrain(&mut times, at, constraint, scale)?;
+            resets.constrain(&num, &mut times, at, constraint, scale)?;
         }
         for &clock in &stage.position_resets {
             if let Some(slot) = resets.0.get_mut(clock) {
-                *slot = (at, zero.clone());
+                *slot = (at, num.copy(&zero)?);
             }
         }
         if let Some(piece) = &stage.piece {
-            resets.within(&mut times, at, piece, scale)?;
+            resets.within(&num, &mut times, at, piece, scale)?;
         }
         if let Some(delay) = &stage.fixed {
             times.constrain(at, at - 1, Bound::le(delay.clone()))?;
@@ -306,19 +341,19 @@ pub(super) fn concretise_from(
         }
     }
     if let Target::Within(zone) = target {
-        resets.within(&mut times, stages.len(), zone, scale)?;
+        resets.within(&num, &mut times, stages.len(), zone, scale)?;
     }
     if times.is_empty() {
         return Err(NotConcretised::Infeasible);
     }
     let mut unit = scale.clone();
-    let mut stamps = vec![zero.clone()];
+    let mut stamps = vec![num.copy(&zero)?];
     let mut prefix = Vec::with_capacity(stages.len());
-    let mut values = start.to_vec();
-    let mut reset_values = start.to_vec();
+    let mut values = num.copy_all(start)?;
+    let mut reset_values = num.copy_all(start)?;
     let mut last_reset = vec![0_usize; places];
     // The delays of the silent stages since the last step.
-    let mut waited = zero.clone();
+    let mut waited = num.copy(&zero)?;
     for (index, stage) in stages.iter().enumerate() {
         let at = index + 1;
         let delay = loop {
@@ -350,42 +385,41 @@ pub(super) fn concretise_from(
         if times.is_empty() {
             return Err(NotConcretised::Infeasible);
         }
-        let delay = Rational::new(Integer::from_big(delay), Integer::from_big(unit.clone()))
-            .map_err(|_| NotConcretised::Infeasible)?;
-        let stamp = stamps[index].add(&delay);
-        stamps.push(stamp.clone());
+        let delay = num.ratio(&num.from_big(&delay)?, &num.from_big(&unit)?)?;
+        let stamp = num.add(&stamps[index], &delay)?;
         for (place, value) in values.iter_mut().enumerate() {
             let since = last_reset[place];
-            *value = stamp.sub(&stamps[since]).add(&reset_values[place]);
+            *value = num.add(&num.sub(&stamp, &stamps[since])?, &reset_values[place])?;
         }
+        stamps.push(stamp);
         for &clock in &stage.position_resets {
             if let Some(slot) = values.get_mut(clock) {
-                *slot = zero.clone();
+                *slot = num.copy(&zero)?;
                 last_reset[clock] = at;
             }
         }
         let Some((step, _)) = &stage.step else {
             if stage.silent {
-                waited = waited.add(&delay);
+                waited = num.add(&waited, &delay)?;
             }
             continue;
         };
-        let delay = std::mem::replace(&mut waited, zero.clone()).add(&delay);
+        let delay = num.add(&std::mem::replace(&mut waited, num.copy(&zero)?), &delay)?;
         for (place, amount) in &stage.auxiliary_advances {
             if let Some(value) = values.get_mut(*place) {
-                *value = value.add(amount);
+                *value = num.add(value, amount)?;
             }
             if let Some(value) = reset_values.get_mut(*place) {
-                *value = value.add(amount);
+                *value = num.add(value, amount)?;
             }
         }
-        let before = values.clone();
+        let before = num.copy_all(&values)?;
         for &(target, source) in step.carries() {
             if let (Some(value), Some(source_value)) = (values.get_mut(target), before.get(source))
             {
-                value.clone_from(source_value);
+                *value = num.copy(source_value)?;
                 if let Some(slot) = reset_values.get_mut(target) {
-                    slot.clone_from(source_value);
+                    *slot = num.copy(source_value)?;
                 }
                 if let Some(slot) = last_reset.get_mut(target) {
                     *slot = at;
@@ -394,20 +428,20 @@ pub(super) fn concretise_from(
         }
         for (place, reset) in step.resets() {
             if let Some(slot) = values.get_mut(*place) {
-                slot.clone_from(reset);
+                *slot = num.copy(reset)?;
                 if let Some(reset_value) = reset_values.get_mut(*place) {
-                    reset_value.clone_from(reset);
+                    *reset_value = num.copy(reset)?;
                 }
                 last_reset[*place] = at;
             }
-            let before = values.clone();
+            let before = num.copy_all(&values)?;
             for &(target, source) in &stage.auxiliary_carries {
                 if let (Some(value), Some(source_value)) =
                     (values.get_mut(target), before.get(source))
                 {
-                    value.clone_from(source_value);
+                    *value = num.copy(source_value)?;
                     if let Some(slot) = reset_values.get_mut(target) {
-                        slot.clone_from(source_value);
+                        *slot = num.copy(source_value)?;
                     }
                     if let Some(slot) = last_reset.get_mut(target) {
                         *slot = at;
@@ -416,9 +450,9 @@ pub(super) fn concretise_from(
             }
             for (place, reset) in &stage.auxiliary_resets {
                 if let Some(slot) = values.get_mut(*place) {
-                    slot.clone_from(reset);
+                    *slot = num.copy(reset)?;
                     if let Some(reset_value) = reset_values.get_mut(*place) {
-                        reset_value.clone_from(reset);
+                        *reset_value = num.copy(reset)?;
                     }
                     if let Some(slot) = last_reset.get_mut(*place) {
                         *slot = at;
@@ -430,10 +464,10 @@ pub(super) fn concretise_from(
         let model_clocks = values.get(..timed.places().len()).unwrap_or(&values);
         let state = TimedState::new(
             step.post().clone(),
-            ClockValuation::new(model_clocks.to_vec()),
+            ClockValuation::new(num.copy_all(model_clocks)?, ctx.bounds(), ctx.builder())?,
         );
         let post_state = timed
-            .state_key(&state)
+            .state_key(&state, ctx)
             .map_err(|_| NotConcretised::Digest)?;
         prefix.push(ModelStep {
             transition: step.transition().clone(),
@@ -441,9 +475,13 @@ pub(super) fn concretise_from(
             delay: Some(delay),
         });
     }
+    let last_stamp = match stamps.pop() {
+        Some(stamp) => stamp,
+        None => zero,
+    };
     Ok(Concrete {
         prefix,
         last_clocks: values,
-        last_stamp: stamps.last().cloned().unwrap_or(zero),
+        last_stamp,
     })
 }

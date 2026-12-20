@@ -80,7 +80,7 @@ impl Product<'_, '_> {
     /// summary and the candidate check of a walk disagree.
     pub(super) fn refute_hidden_component(
         &self,
-        run: &mut Run<'_, '_, '_>,
+        run: &mut Run<'_, '_, '_, '_>,
         live: &mut Live,
         component: &ComponentView<'_>,
         classes: &[AbstractClass],
@@ -239,7 +239,7 @@ impl Product<'_, '_> {
     /// run satisfies `F_A` along, named by FR-899's rule, when it concretises.
     fn concretise_unfair_walk(
         &self,
-        run: &mut Run<'_, '_, '_>,
+        run: &mut Run<'_, '_, '_, '_>,
         live: &mut Live,
         classes: &[AbstractClass],
         entry: usize,
@@ -335,7 +335,7 @@ fn arc_relation(
 /// The least power of `relation` that is idempotent, charged and polled as
 /// the run requires.
 fn idempotent_power(
-    run: &mut Run<'_, '_, '_>,
+    run: &mut Run<'_, '_, '_, '_>,
     relation: &CandidateRelation,
 ) -> Result<CandidateRelation, Halt> {
     idempotent_power_by(relation, |amount| {
@@ -371,7 +371,7 @@ fn idempotent_power_by<E>(
 
 /// Charge `amount` compositions as symbolic transitions, which stops the
 /// run at `max_symbolic_transitions`.
-fn charge(run: &mut Run<'_, '_, '_>, amount: usize) -> Result<(), Halt> {
+fn charge(run: &mut Run<'_, '_, '_, '_>, amount: usize) -> Result<(), Halt> {
     for _ in 0..amount {
         run.charge_edge()?;
         run.escape_edge();

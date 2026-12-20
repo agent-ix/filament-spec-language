@@ -140,7 +140,7 @@ pub fn state_graph_certificate<S>(
     })
 }
 
-impl Run<'_, '_, '_> {
+impl Run<'_, '_, '_, '_> {
     /// The retained edges in certificate order, by index: by source in
     /// discovery order; from one source the search retains them in
     /// canonical step and part order.

@@ -87,7 +87,7 @@ pub(super) struct Escape {
     pub witness: Option<EscapeWitness>,
 }
 
-impl Run<'_, '_, '_> {
+impl Run<'_, '_, '_, '_> {
     /// FR-240's test from `(state, zone)`, bounds in units of `1 / factor`
     /// with `lower` and `upper` the places' `L` and `U` in those units.
     pub(super) fn escape(
@@ -146,7 +146,7 @@ impl Run<'_, '_, '_> {
             self.poll()?;
             let node_state = nodes[at].state.clone();
             let node_zone = nodes[at].zone.clone();
-            if dense && self.timed(self.timed.is_quiescent(&node_state))? {
+            if dense && self.timed(self.timed.is_quiescent(&node_state, &mut self.ctx()))? {
                 quiescent.push(at);
             }
             let mut targets = Vec::new();
