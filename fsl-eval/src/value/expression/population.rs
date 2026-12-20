@@ -226,7 +226,12 @@ mod tests {
         };
         let make_instant = || {
             ObjectEnvironment::new(
-                ObjectClosure::new(&TypeEnvironment::default(), [], &[]).unwrap(),
+                crate::value::expression::native_allocation_tests::fixture_closure(
+                    &TypeEnvironment::default(),
+                    [],
+                    &[],
+                )
+                .unwrap(),
             )
             .with_population_sizes(BTreeMap::from([
                 (PopulationKey::from_declaration(&orders), 2),

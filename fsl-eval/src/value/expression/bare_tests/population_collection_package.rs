@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-fn population_collection_package(library_name: &str) -> (
+fn population_collection_package(
+    library_name: &str,
+) -> (
     fsl_package::CheckedPackage,
     fsl_semantics::model::intake::ModelPackageInput,
 ) {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
+    let (bounds, storage) = crate::test_support::context();
     let model_bytes =
         include_bytes!("../../../../../examples/config-version/model.semantic-ir.json");
-    let models =
-        fsl_model_intake::package_input([model_bytes.as_slice()]).expect("model document reads");
+    let models = fsl_model_intake::package_input([model_bytes.as_slice()], &bounds, &storage)
+        .expect("model document reads");
     let source_text = "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
          model M = \"example/config-version\";\n\
@@ -28,6 +31,8 @@ fn population_collection_package(library_name: &str) -> (
         &unit.selections().models,
         &models,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        &bounds,
+        &storage,
     )
     .expect("the model selection admits");
     let declarations = PackageDeclarations::assemble(
@@ -36,6 +41,8 @@ fn population_collection_package(library_name: &str) -> (
         unit,
         selected_models,
         Vec::new(),
+        &bounds,
+        &storage,
     )
     .expect("the declarations assemble");
     let source = fsl_package::CheckedPackage::link(

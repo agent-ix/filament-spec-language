@@ -567,16 +567,13 @@ fn evaluate_package_step_predicate(
         .occurrence()
         .ok_or_else(|| fault("hyper-clause-has-an-assembled-occurrence"))?;
     let claim = OccurrenceKey::new(claim.node().clone(), claim.origin().clone());
-    let projection =
-        package
-            .project_hyper_match(&claim, condition, ctx.bounds(), ctx.builder())
-            .map_err(|failure| match failure {
-                fsl_package_read::BareClauseRefusal::Selection(failure) => {
-                    refusal(package, failure)
-                }
-                fsl_package_read::BareClauseRefusal::Pending { fact, .. } => unmet(package, fact),
-                fsl_package_read::BareClauseRefusal::Stopped(stop) => package_stop(stop),
-            })?;
+    let projection = package
+        .project_hyper_match(&claim, condition, ctx.bounds(), ctx.builder())
+        .map_err(|failure| match failure {
+            fsl_package_read::BareClauseRefusal::Selection(failure) => refusal(package, failure),
+            fsl_package_read::BareClauseRefusal::Pending { fact, .. } => unmet(package, fact),
+            fsl_package_read::BareClauseRefusal::Stopped(stop) => package_stop(stop),
+        })?;
     let world = package
         .world(ctx.bounds(), ctx.builder())
         .map_err(|failure| refusal(package, failure))?;
@@ -656,16 +653,13 @@ fn evaluate_hyper_holds_inner(
         .occurrence()
         .ok_or_else(|| fault("hyper-clause-has-an-assembled-occurrence"))?;
     let claim = OccurrenceKey::new(claim.node().clone(), claim.origin().clone());
-    let term =
-        package
-            .project_hyper_holds(&claim, atom.index(), ctx.bounds(), ctx.builder())
-            .map_err(|failure| match failure {
-                fsl_package_read::BareClauseRefusal::Selection(failure) => {
-                    refusal(package, failure)
-                }
-                fsl_package_read::BareClauseRefusal::Pending { fact, .. } => unmet(package, fact),
-                fsl_package_read::BareClauseRefusal::Stopped(stop) => package_stop(stop),
-            })?;
+    let term = package
+        .project_hyper_holds(&claim, atom.index(), ctx.bounds(), ctx.builder())
+        .map_err(|failure| match failure {
+            fsl_package_read::BareClauseRefusal::Selection(failure) => refusal(package, failure),
+            fsl_package_read::BareClauseRefusal::Pending { fact, .. } => unmet(package, fact),
+            fsl_package_read::BareClauseRefusal::Stopped(stop) => package_stop(stop),
+        })?;
     let world = package
         .world(ctx.bounds(), ctx.builder())
         .map_err(|failure| refusal(package, failure))?;
@@ -867,7 +861,7 @@ pub(crate) fn evaluate_generated_package_protocol_slot_native_frame(
         descriptor.index,
     );
     let selected = package
-        .select_protocol_slot(&descriptor)
+        .select_protocol_slot(&descriptor, ctx.bounds(), ctx.builder())
         .map_err(|failure| refusal(package, failure))?;
     evaluate_selected_protocol_slot_with_mode::<true>(
         package,
@@ -1939,13 +1933,9 @@ pub(crate) fn evaluate_bound_frame(
     if invocation.frame != *frame {
         return Err(InputRefusal::ObservationsMismatch.into());
     }
-    let (outcome, witness) = super::s6a::protocol_clause::frame_outcome(
-        invocation,
-        effect,
-        ctx.bounds(),
-        ctx.builder(),
-    )
-    .map_err(CallFailure::Fault)?;
+    let (outcome, witness) =
+        super::s6a::protocol_clause::frame_outcome(invocation, effect, ctx.bounds(), ctx.builder())
+            .map_err(CallFailure::Fault)?;
     let outcome = match outcome {
         filament_eval::EvalOutcome::Kernel(filament_exact::Outcome::Stopped(stop)) => {
             return Err(package_stop(stop));
@@ -2081,7 +2071,13 @@ fn run_state_clause(
         reference_origins,
         mut trail,
         receiver_path,
-    } = super::bind_clause(clause.observation(), &names, binds_result, observations, ctx)?;
+    } = super::bind_clause(
+        clause.observation(),
+        &names,
+        binds_result,
+        observations,
+        ctx,
+    )?;
     trail.consequents = limits.map(super::ConsequentObservation::new);
     let bounds = match population::projected(clause, observations).map_err(CallFailure::Fault)? {
         Preflight::Passed(bounds) => bounds,
@@ -2293,8 +2289,13 @@ pub(crate) fn post_targets(
     let binds_result = clause.observation() == Observation::Post
         && names.len() > 1
         && observations.result.is_some();
-    let binding =
-        super::bind_clause(clause.observation(), &names, binds_result, observations, ctx)?;
+    let binding = super::bind_clause(
+        clause.observation(),
+        &names,
+        binds_result,
+        observations,
+        ctx,
+    )?;
     let reads: BTreeMap<filament_semantic_value::location::ExpressionLocation, Observation> =
         clause
             .projection()
@@ -2434,7 +2435,9 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
             &mut filament_contract_model::NativeJoinBudget,
         )>,
     ) -> Result<Option<Evaluation>, super::TemporalUseFailure> {
-        let world = self.world(ctx.bounds(), ctx.builder()).map_err(|failure| refusal(self, failure))?;
+        let world = self
+            .world(ctx.bounds(), ctx.builder())
+            .map_err(|failure| refusal(self, failure))?;
         let term = match context {
             Some((claim, budget)) => {
                 if claim.node() != clause {
@@ -2512,7 +2515,9 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
             let body_location = selected
                 .body_location
                 .or_else(|| projection.location(selected.body));
-            let world = self.world(ctx.bounds(), ctx.builder()).map_err(|failure| refusal(self, failure))?;
+            let world = self
+                .world(ctx.bounds(), ctx.builder())
+                .map_err(|failure| refusal(self, failure))?;
             let mut run = SuppliedRun::new(
                 SuppliedLimits::default(),
                 ctx.bounds().clone(),
@@ -2577,7 +2582,9 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         run: &mut SuppliedRun,
     ) -> Result<Evaluation, CallFailure> {
         let projection = function_projection(self, function, ctx)?;
-        let world = self.world(ctx.bounds(), ctx.builder()).map_err(|failure| refusal(self, failure))?;
+        let world = self
+            .world(ctx.bounds(), ctx.builder())
+            .map_err(|failure| refusal(self, failure))?;
         prepared_function::call(&world, &projection, arguments, objects, ctx, run)
     }
 
@@ -2641,7 +2648,9 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         objects: &ObjectEnvironment,
         ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, CallFailure> {
-        let world = self.world(ctx.bounds(), ctx.builder()).map_err(|failure| refusal(self, failure))?;
+        let world = self
+            .world(ctx.bounds(), ctx.builder())
+            .map_err(|failure| refusal(self, failure))?;
         let term = self
             .project_holds(&atom.clause, atom.position, ctx.bounds(), ctx.builder())
             .map_err(|failure| refusal(self, failure))?;
@@ -2664,7 +2673,9 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         objects: &ObjectEnvironment,
         ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, CallFailure> {
-        let world = self.world(ctx.bounds(), ctx.builder()).map_err(|failure| refusal(self, failure))?;
+        let world = self
+            .world(ctx.bounds(), ctx.builder())
+            .map_err(|failure| refusal(self, failure))?;
         let term = self
             .project_capture(clause, index, ctx.bounds(), ctx.builder())
             .map_err(|failure| refusal(self, failure))?;
@@ -2690,7 +2701,9 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         reference_bindings: &crate::simulation::model::ReferenceBindings,
         ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, CallFailure> {
-        let world = self.world(ctx.bounds(), ctx.builder()).map_err(|failure| refusal(self, failure))?;
+        let world = self
+            .world(ctx.bounds(), ctx.builder())
+            .map_err(|failure| refusal(self, failure))?;
         let term = self
             .project_holds(&atom.clause, atom.position, ctx.bounds(), ctx.builder())
             .map_err(|failure| refusal(self, failure))?;
@@ -2715,7 +2728,9 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         ctx: &mut EvalContext<'_>,
     ) -> Result<ClauseEvaluation, CallFailure> {
         let super::HoldsBinders { over, captures } = binders;
-        let world = self.world(ctx.bounds(), ctx.builder()).map_err(|failure| refusal(self, failure))?;
+        let world = self
+            .world(ctx.bounds(), ctx.builder())
+            .map_err(|failure| refusal(self, failure))?;
         let term = self
             .project_holds(&atom.clause, atom.position, ctx.bounds(), ctx.builder())
             .map_err(|failure| refusal(self, failure))?;
@@ -2763,7 +2778,9 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         objects: &ObjectEnvironment,
         ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, CallFailure> {
-        let world = self.world(ctx.bounds(), ctx.builder()).map_err(|failure| refusal(self, failure))?;
+        let world = self
+            .world(ctx.bounds(), ctx.builder())
+            .map_err(|failure| refusal(self, failure))?;
         let term = self
             .project_guard(clause, ctx.bounds(), ctx.builder())
             .map_err(|failure| refusal(self, failure))?
@@ -2790,7 +2807,9 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         reference_bindings: &crate::simulation::model::ReferenceBindings,
         ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, CallFailure> {
-        let world = self.world(ctx.bounds(), ctx.builder()).map_err(|failure| refusal(self, failure))?;
+        let world = self
+            .world(ctx.bounds(), ctx.builder())
+            .map_err(|failure| refusal(self, failure))?;
         let term = self
             .project_guard(clause, ctx.bounds(), ctx.builder())
             .map_err(|failure| refusal(self, failure))?
@@ -2828,7 +2847,9 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
             ))
             .into());
         }
-        let world = self.world(ctx.bounds(), ctx.builder()).map_err(|failure| refusal(self, failure))?;
+        let world = self
+            .world(ctx.bounds(), ctx.builder())
+            .map_err(|failure| refusal(self, failure))?;
         let term = self
             .project_holds_for_use(claim, atom.position, native_budget)
             .map_err(|failure| match failure {
@@ -2869,7 +2890,9 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
             ))
             .into());
         }
-        let world = self.world(ctx.bounds(), ctx.builder()).map_err(|failure| refusal(self, failure))?;
+        let world = self
+            .world(ctx.bounds(), ctx.builder())
+            .map_err(|failure| refusal(self, failure))?;
         let term = self
             .project_capture_for_use(claim, index, native_budget)
             .map_err(|failure| match failure {
@@ -2912,7 +2935,9 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
             ))
             .into());
         }
-        let world = self.world(ctx.bounds(), ctx.builder()).map_err(|failure| refusal(self, failure))?;
+        let world = self
+            .world(ctx.bounds(), ctx.builder())
+            .map_err(|failure| refusal(self, failure))?;
         let term = self
             .project_holds_for_use(claim, atom.position, native_budget)
             .map_err(|failure| match failure {
@@ -2956,7 +2981,9 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
             .into());
         }
         let super::HoldsBinders { over, captures } = binders;
-        let world = self.world(ctx.bounds(), ctx.builder()).map_err(|failure| refusal(self, failure))?;
+        let world = self
+            .world(ctx.bounds(), ctx.builder())
+            .map_err(|failure| refusal(self, failure))?;
         let term = self
             .project_holds_for_use(claim, atom.position, native_budget)
             .map_err(|failure| match failure {
@@ -3022,7 +3049,9 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
             ))
             .into());
         }
-        let world = self.world(ctx.bounds(), ctx.builder()).map_err(|failure| refusal(self, failure))?;
+        let world = self
+            .world(ctx.bounds(), ctx.builder())
+            .map_err(|failure| refusal(self, failure))?;
         let term = self
             .project_guard_for_use(claim, native_budget)
             .map_err(|failure| match failure {
@@ -3067,7 +3096,9 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
             ))
             .into());
         }
-        let world = self.world(ctx.bounds(), ctx.builder()).map_err(|failure| refusal(self, failure))?;
+        let world = self
+            .world(ctx.bounds(), ctx.builder())
+            .map_err(|failure| refusal(self, failure))?;
         let term = self
             .project_guard_for_use(claim, native_budget)
             .map_err(|failure| match failure {
@@ -3129,7 +3160,9 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         if limits.is_none() {
             return evaluate_state_clause(self, clause, observations, ctx);
         }
-        let world = self.world(ctx.bounds(), ctx.builder()).map_err(|failure| refusal(self, failure))?;
+        let world = self
+            .world(ctx.bounds(), ctx.builder())
+            .map_err(|failure| refusal(self, failure))?;
         evaluate_state_clause_observed(self, clause, observations, world.types(), ctx, limits)
     }
 
@@ -3141,7 +3174,9 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         )],
         ctx: &mut EvalContext<'_>,
     ) -> Result<ClauseSetEvaluation, CallFailure> {
-        let world = self.world(ctx.bounds(), ctx.builder()).map_err(|failure| refusal(self, failure))?;
+        let world = self
+            .world(ctx.bounds(), ctx.builder())
+            .map_err(|failure| refusal(self, failure))?;
         super::clause_set::evaluate_clause_set(self, clauses, world.types(), ctx)
     }
 
@@ -3275,18 +3310,19 @@ pub(crate) fn evaluate_model_relation_tuple(
     use filament_checked::model::observation::Observation;
     use fsl_package_read::analysis_view::AnalysisView;
     let fault = || InternalFault::new("S6a", "relation-package-form-projects");
-    let declaration = package
-        .package()
-        .resolved_graph()
-        .nodes
-        .iter()
-        .find_map(|node| {
-            match package.node_key(&node.node_id, ctx.bounds(), ctx.builder()) {
-                Ok(Some(key)) if &key == relation.occurrence().node() => Some(Ok(node)),
-                Ok(_) => None,
-                Err(stop) => Some(Err(stop)),
-            }
-        });
+    let declaration =
+        package
+            .package()
+            .resolved_graph()
+            .nodes
+            .iter()
+            .find_map(
+                |node| match package.node_key(&node.node_id, ctx.bounds(), ctx.builder()) {
+                    Ok(Some(key)) if &key == relation.occurrence().node() => Some(Ok(node)),
+                    Ok(_) => None,
+                    Err(stop) => Some(Err(stop)),
+                },
+            );
     let declaration = match declaration {
         Some(Ok(node)) => node.node_id.clone(),
         Some(Err(stop)) => return super::RelationBindHalt::Stopped(stop).settle(),
@@ -3301,9 +3337,7 @@ pub(crate) fn evaluate_model_relation_tuple(
     };
     let form = match package.model_relation_form(&claim, ctx.bounds(), ctx.builder()) {
         Ok(form) => form,
-        Err(fsl_package_read::model_relation_form::ModelRelationFormRefusal::Stopped(
-            stop,
-        )) => {
+        Err(fsl_package_read::model_relation_form::ModelRelationFormRefusal::Stopped(stop)) => {
             return super::RelationBindHalt::Stopped(stop).settle();
         }
         Err(_) => return Err(fault()),
@@ -3431,6 +3465,7 @@ mod tests {
     }
 
     fn generated_owner_admission_and_native_frame(clock_field: bool) {
+        let (fixture_bounds, fixture_storage) = crate::test_support::context();
         let qsl3309_parser_context = fsl_cst::ParserContext::new();
         use super::super::protocol_slot::{ProtocolSuppliedValue, SuppliedValue};
         use fsl_semantics::model::accounting::ModelNormalizationLimits;
@@ -3453,7 +3488,12 @@ mod tests {
             fields.push(clock);
         }
         let document = serde_json::to_vec(&document).expect("JSON");
-        let models = fsl_model_intake::package_input([document.as_slice()]).expect("Model");
+        let models = fsl_model_intake::package_input(
+            [document.as_slice()],
+            &fixture_bounds,
+            &fixture_storage,
+        )
+        .expect("Model");
         let source = "language \"ix:native\" edition \"1-draft\";\n\
             profile v = \"filament.value.complete/v1\";\n\
             profile m = \"filament.model.complete/v1\";\n\
@@ -3491,6 +3531,8 @@ mod tests {
             &unit.selections().models,
             &models,
             ModelNormalizationLimits::default(),
+            &fixture_bounds,
+            &fixture_storage,
         )
         .expect("selection");
         let source = fsl_package_base::CheckedPackage::link(
@@ -3500,6 +3542,8 @@ mod tests {
                 unit,
                 admitted,
                 Vec::new(),
+                &fixture_bounds,
+                &fixture_storage,
             )
             .expect("assembly")
             .with_unwritten_timed_members()
@@ -3512,9 +3556,17 @@ mod tests {
         );
         let state = fsl_semantics::model::state::StateModel::new(
             source.model_inputs(),
-            source.checked().scope().types(),
+            crate::test_support::built(
+                source
+                    .checked()
+                    .scope()
+                    .types()
+                    .checked_copy(&fixture_bounds, &fixture_storage),
+            ),
             &models,
             ModelNormalizationLimits::default(),
+            &fixture_bounds,
+            &fixture_storage,
         )
         .expect("model");
         let owner = state
@@ -3524,6 +3576,8 @@ mod tests {
                     node: "ix://example/config-version/ConfigVersion".to_owned(),
                 },
                 "c1",
+                &fixture_bounds,
+                &fixture_storage,
             )
             .expect("actual declared owner identity");
         let keys = source.checked().protocol_node_keys("Owners").expect("keys");
@@ -3700,8 +3754,12 @@ mod tests {
             .into_iter()
             .find(|population| population.key.node == "ix://example/config-version/config_history")
             .expect("the explicitly selected fixture population");
-        let population = fsl_semantics::model::key::population_node_key(&population.key)
-            .expect("the original population declaration key");
+        let population = fsl_semantics::model::key::population_node_key(
+            &population.key,
+            &fixture_bounds,
+            &fixture_storage,
+        )
+        .expect("the original population declaration key");
         let snapshot_identity = fsl_semantics::model::observation::DocumentRef {
             authority: "test".to_owned(),
             identity: "generated-origins".to_owned(),
@@ -3781,16 +3839,24 @@ mod tests {
                 .expect(
                     "the seeded observation requires the actual selected declaration projection",
                 );
-            let observation = bare.admit_protocol_observation(
-                &filament_checked::model::domain_package::DomainPackageRef {
-                    identity: "example/config-version".to_owned(),
-                },
-                &models,
-                ModelNormalizationLimits::default(),
-                &snapshots,
-                &snapshot_identity,
-                fsl_semantics::model::observation::ObservationLimits::default(),
-            );
+            let observation = bare
+                .admit_protocol_observation(
+                    &filament_checked::model::domain_package::DomainPackageRef {
+                        identity: "example/config-version".to_owned(),
+                    },
+                    fsl_package_read::ModelDocuments {
+                        packages: &models,
+                        limits: ModelNormalizationLimits::default(),
+                    },
+                    fsl_package_read::SnapshotProvision {
+                        snapshots: &snapshots,
+                        selected: &snapshot_identity,
+                        limits: fsl_semantics::model::observation::ObservationLimits::default(),
+                    },
+                    &fixture_bounds,
+                    &fixture_storage,
+                )
+                .expect("the seeded observation admits under roomy bounds");
             assert!(
                 matches!(
                     observation,
@@ -3879,8 +3945,11 @@ mod tests {
                 capture.initializer(),
                 frame,
                 &ObjectEnvironment::default(),
-                SessionLimits::default(),
-                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                (
+                    &mut test_context(&bounds),
+                    SessionLimits::default(),
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                ),
                 &source_owner,
             )
             .expect("source native data");
@@ -3927,8 +3996,11 @@ mod tests {
                     capture.initializer(),
                     frame_for(capture.slot_names(), &origins, Some(&value)),
                     &ObjectEnvironment::default(),
-                    SessionLimits::default(),
-                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    (
+                        &mut test_context(&bounds),
+                        SessionLimits::default(),
+                        filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    ),
                     &fsl_foundation::budget::DiagnosticBudget::new(
                         RETAINED,
                         unlimited(),
@@ -3982,10 +4054,10 @@ mod tests {
                     Some(1),
                 );
                 let selected = bare
-                    .select_protocol_slot(&descriptor)
+                    .select_protocol_slot(&descriptor, &fixture_bounds, &fixture_storage)
                     .expect("admitted slot");
                 let projection = bare
-                    .project_protocol_slot(&selected)
+                    .project_protocol_slot(&selected, &fixture_bounds, &fixture_storage)
                     .expect("admitted nodes");
                 assert_eq!(
                     projection.occurrence(projection.root()),
@@ -3998,14 +4070,18 @@ mod tests {
         let session = SessionLimits {
             live_occurrences: 0,
             held: 0,
+            held_frames: 0,
         };
         let source_stop = super::super::evaluate_protocol_slot_diagnostic(
             &source,
             capture.initializer(),
             frame_for(capture.slot_names(), &ReferenceOrigins::default(), None),
             &ObjectEnvironment::default(),
-            session,
-            filament_semantic_value::identity_limits::IdentityLimits::default(),
+            (
+                &mut test_context(&bounds),
+                session,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            ),
             &fsl_foundation::budget::DiagnosticBudget::new(
                 RETAINED,
                 unlimited(),
@@ -4151,6 +4227,9 @@ mod tests {
         .expect("source package emits and is admitted");
         let mut wire = fsl_package_base::wire_id::resolved_package_value(
             original.emission().package().bytes(),
+            &limits.native_join_budget(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+            &filament_exact::Cancel::new(),
         )
         .expect("emitted package resolves to its node ids");
         let nodes = wire["semantic_graph"]["nodes"]
@@ -4177,10 +4256,12 @@ mod tests {
             .remove("operand_rows");
         fsl_package_base::wire_id::write_operand_rows(&mut wire);
         let nested_population_bytes = serde_json::to_vec(&wire).expect("mutated package encodes");
-        let emission = original
-            .emission()
-            .clone()
-            .with_package_bytes(nested_population_bytes);
+        let emission = std::sync::Arc::new(
+            original
+                .emission()
+                .clone()
+                .with_package_bytes(nested_population_bytes),
+        );
         let admitted = fsl_package::read_evaluation_emission(
             &source,
             &emission,
@@ -4249,10 +4330,12 @@ mod tests {
             emit_limits,
         )
         .expect("the source package emits and admits");
-        let emission = original
-            .emission()
-            .clone()
-            .with_package_bytes(package.to_vec());
+        let emission = std::sync::Arc::new(
+            original
+                .emission()
+                .clone()
+                .with_package_bytes(package.to_vec()),
+        );
         let admitted = fsl_package::read_evaluation_emission(
             &source,
             &emission,
@@ -4357,6 +4440,7 @@ mod prepared_native_frame_tests {
     const SESSION: SessionLimits = SessionLimits {
         live_occurrences: 4096,
         held: 0,
+        held_frames: 0,
     };
 
     // These native roots/metadata exist before diagnostic projection. Global
@@ -4388,21 +4472,28 @@ mod prepared_native_frame_tests {
     fn prepared_native_package_frame_moves_displaced_values_and_explicit_origins() {
         with_fixture(
             |_, bare, reference, binder, population, descriptor, observation| {
+                let (fixture_bounds, fixture_storage) = crate::test_support::context();
                 // Actual strict-reader preparation is fixture setup here. This
                 // control does not certify the production paid-preparation sibling.
                 let selected = bare
-                    .select_protocol_slot(&ProtocolSlotDescriptor::new(
-                        descriptor.node.clone(),
-                        descriptor.member.clone(),
-                        descriptor.index,
-                    ))
+                    .select_protocol_slot(
+                        &ProtocolSlotDescriptor::new(
+                            descriptor.node.clone(),
+                            descriptor.member.clone(),
+                            descriptor.index,
+                        ),
+                        &fixture_bounds,
+                        &fixture_storage,
+                    )
                     .expect("actual admitted selected slot");
                 let projection = bare
-                    .project_protocol_slot(&selected)
+                    .project_protocol_slot(&selected, &fixture_bounds, &fixture_storage)
                     .expect("actual reader projection");
-                let world = bare.world().expect("same Bare owner's original world");
-                let declarations =
-                    clock_declarations(bare).expect("actual package Clock authority");
+                let world = bare
+                    .world(&fixture_bounds, &fixture_storage)
+                    .expect("same Bare owner's original world");
+                let declarations = clock_declarations(bare, &fixture_bounds, &fixture_storage)
+                    .expect("actual package Clock authority");
                 let observation = observation.authority().expect("actual admitted snapshot");
                 let origins = ReferenceOrigins::from_occurrences(vec![ReferenceOccurrence {
                     path: Vec::new(),
@@ -4451,18 +4542,26 @@ mod prepared_native_frame_tests {
     #[test]
     fn prepared_native_package_frame_preserves_selected_set_bag_unavailability_lazily() {
         with_fixture(|_, bare, reference, binder, _, descriptor, observation| {
+            let (fixture_bounds, fixture_storage) = crate::test_support::context();
             let selected = bare
-                .select_protocol_slot(&ProtocolSlotDescriptor::new(
-                    descriptor.node.clone(),
-                    descriptor.member.clone(),
-                    descriptor.index,
-                ))
+                .select_protocol_slot(
+                    &ProtocolSlotDescriptor::new(
+                        descriptor.node.clone(),
+                        descriptor.member.clone(),
+                        descriptor.index,
+                    ),
+                    &fixture_bounds,
+                    &fixture_storage,
+                )
                 .expect("selected strict-package slot");
             let projection = bare
-                .project_protocol_slot(&selected)
+                .project_protocol_slot(&selected, &fixture_bounds, &fixture_storage)
                 .expect("reader projection");
-            let world = bare.world().expect("same owner's world");
-            let declarations = clock_declarations(bare).expect("actual Clock declaration context");
+            let world = bare
+                .world(&fixture_bounds, &fixture_storage)
+                .expect("same owner's world");
+            let declarations = clock_declarations(bare, &fixture_bounds, &fixture_storage)
+                .expect("actual Clock declaration context");
             let observation = observation.authority().expect("actual admitted snapshot");
             for collection in [CollectionKind::Set, CollectionKind::Bag] {
                 // Supplied original native metadata represents selecting a
@@ -4516,18 +4615,26 @@ mod prepared_native_frame_tests {
     #[test]
     fn prepared_native_package_frame_reports_original_marker_only_when_binder_is_read() {
         with_fixture(|_, bare, _, binder, _, descriptor, observation| {
+            let (fixture_bounds, fixture_storage) = crate::test_support::context();
             let selected = bare
-                .select_protocol_slot(&ProtocolSlotDescriptor::new(
-                    descriptor.node.clone(),
-                    descriptor.member.clone(),
-                    descriptor.index,
-                ))
+                .select_protocol_slot(
+                    &ProtocolSlotDescriptor::new(
+                        descriptor.node.clone(),
+                        descriptor.member.clone(),
+                        descriptor.index,
+                    ),
+                    &fixture_bounds,
+                    &fixture_storage,
+                )
                 .expect("actual selected slot");
             let projection = bare
-                .project_protocol_slot(&selected)
+                .project_protocol_slot(&selected, &fixture_bounds, &fixture_storage)
                 .expect("actual reader projection");
-            let world = bare.world().expect("actual world");
-            let declarations = clock_declarations(bare).expect("actual Clock declarations");
+            let world = bare
+                .world(&fixture_bounds, &fixture_storage)
+                .expect("actual world");
+            let declarations = clock_declarations(bare, &fixture_bounds, &fixture_storage)
+                .expect("actual Clock declarations");
             let cause = CatalogCode::new("unavailable_observation", "missing-required-artifact");
             let frame = displaced_frame(
                 None,
@@ -4578,18 +4685,26 @@ mod prepared_native_frame_tests {
 
         with_fixture(
             |_, bare, reference, binder, population, descriptor, observation| {
+                let (fixture_bounds, fixture_storage) = crate::test_support::context();
                 let selected = bare
-                    .select_protocol_slot(&ProtocolSlotDescriptor::new(
-                        descriptor.node.clone(),
-                        descriptor.member.clone(),
-                        descriptor.index,
-                    ))
+                    .select_protocol_slot(
+                        &ProtocolSlotDescriptor::new(
+                            descriptor.node.clone(),
+                            descriptor.member.clone(),
+                            descriptor.index,
+                        ),
+                        &fixture_bounds,
+                        &fixture_storage,
+                    )
                     .expect("actual selected slot");
                 let projection = bare
-                    .project_protocol_slot(&selected)
+                    .project_protocol_slot(&selected, &fixture_bounds, &fixture_storage)
                     .expect("actual reader projection");
-                let world = bare.world().expect("actual world");
-                let declarations = clock_declarations(bare).expect("actual Clock declarations");
+                let world = bare
+                    .world(&fixture_bounds, &fixture_storage)
+                    .expect("actual world");
+                let declarations = clock_declarations(bare, &fixture_bounds, &fixture_storage)
+                    .expect("actual Clock declarations");
                 let observation = observation.authority().expect("actual snapshot");
                 let run = |bound| {
                     let origins = ReferenceOrigins::from_occurrences(vec![ReferenceOccurrence {

@@ -30,7 +30,7 @@ mod tests {
     /// not a refused argument (exit 20) and not a fault.
     #[test]
     fn storage_failure_is_incomplete_not_a_refused_argument() {
-        use filament_exact::{Needed, PhysicalStop, StorageClass, Stop};
+        use filament_exact::{Needed, PhysicalStop, Stop, StorageClass};
         for stop in [
             Stop::Physical(PhysicalStop::WorkspaceLimit {
                 class: StorageClass::Builder,
@@ -354,11 +354,12 @@ mod tests {
                     "fixture".to_owned(),
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
                 );
-                declarations.types = filament_semantic_value::declaration::TypeEnvironment::new(
-                    [crate::test_ids::declared_type()],
-                    [],
-                )
-                .unwrap();
+                declarations.types =
+                    crate::value::expression::native_allocation_tests::type_environment(
+                        [crate::test_ids::declared_type()],
+                        [],
+                    )
+                    .unwrap();
                 declarations
             }
             .check(

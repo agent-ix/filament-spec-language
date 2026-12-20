@@ -257,15 +257,15 @@ mod family_contract_tests {
     use super::super::s6a::ReferenceEvaluation;
     use super::*;
     use crate::context::StorageSettings;
-    use filament_eval::StorageLimits;
     use crate::test_support::{context, value_limits};
     use filament_eval::EvalOutcome;
+    use filament_eval::StorageLimits;
     use filament_exact::{Bounds, Cancel, Outcome, SemanticStop, Stop};
     use filament_semantic_value::checking::CheckMode;
     use filament_semantic_value::checking::CheckingLimits;
     use fsl_forms::{Expression, FunctionDeclaration, TypeForm};
     use fsl_semantics::check::test_support::{
-        check_context, declaration_signature, declarations_for, limits, Signatures,
+        check_context, declaration_signature, declarations_for, limits, Signatures, TestExec,
     };
     use fsl_semantics::check::{
         declaration, empty_scope, fixture_source, root_location, PackageDeclarations,
@@ -314,14 +314,13 @@ mod family_contract_tests {
             CheckingLimits::default(),
             &location,
         );
-        let (bounds, storage) = context();
+        let mut exec = TestExec::roomy();
         let mut diagnostics = DiagnosticSink::default();
         let mut scopes = ScopeStack::default();
         let mut cx = check_context(
             &declarations,
             limits(),
-            &bounds,
-            &storage,
+            &mut exec,
             &mut diagnostics,
             &mut scopes,
         );
@@ -367,14 +366,13 @@ mod family_contract_tests {
             CheckingLimits::default(),
             &location,
         );
-        let (bounds, storage) = context();
+        let mut exec = TestExec::roomy();
         let mut diagnostics = DiagnosticSink::default();
         let mut scopes = ScopeStack::default();
         let mut cx = check_context(
             &declarations,
             limits(),
-            &bounds,
-            &storage,
+            &mut exec,
             &mut diagnostics,
             &mut scopes,
         );
@@ -470,7 +468,10 @@ mod family_contract_tests {
             Expression::binary(
                 fsl_forms::BinaryOperator::Divide,
                 Expression::name("p".to_owned()),
-                Expression::decimal(filament_exact::Integer::from(3_i64), 0),
+                Expression::decimal(
+                    fsl_forms::IntegerLiteral::parse("3").expect("an integer literal"),
+                    0,
+                ),
             ),
         )
     }

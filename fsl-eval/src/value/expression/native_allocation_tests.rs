@@ -59,6 +59,87 @@ pub(super) fn test_context(bounds: &Bounds) -> EvalContext<'_> {
     EvalContext::route_root(bounds, test_limits(), TEST_SETTINGS)
 }
 
+/// The closed type environment of `composites` and `object_types`, admitted
+/// under the fixture limits of the test support.
+pub(crate) fn type_environment(
+    composites: impl IntoIterator<Item = filament_semantic_value::declaration::CompositeDeclaration>,
+    object_types: impl IntoIterator<Item = filament_semantic_value::declaration::ObjectTypeDeclaration>,
+) -> filament_semantic_value::declaration::Admission<
+    filament_semantic_value::declaration::TypeEnvironment,
+> {
+    let (bounds, storage) = crate::test_support::context();
+    filament_semantic_value::declaration::TypeEnvironment::bounded(
+        composites,
+        object_types,
+        filament_semantic_value::declaration::TypeEnvironmentLimits::default(),
+        &bounds,
+        &storage,
+    )
+}
+
+/// The integer interval `[lower, upper]`, admitted under the fixture limits.
+pub(crate) fn fixture_interval(lower: i64, upper: i64) -> filament_exact::IntegerInterval {
+    let (bounds, storage) = crate::test_support::context();
+    filament_exact::IntegerInterval::construct(
+        filament_exact::Integer::from(lower),
+        filament_exact::Integer::from(upper),
+        &bounds,
+        &storage,
+    )
+    .expect("a fixture interval is ordered")
+}
+
+/// The identifier `text`, admitted under the fixture limits.
+pub(crate) fn fixture_identifier(text: &str) -> filament_exact::Identifier {
+    let (bounds, storage) = crate::test_support::context();
+    filament_exact::Identifier::construct(text.to_owned(), &bounds, &storage)
+        .expect("a fixture identifier is well formed")
+}
+
+/// The population identity of `node`, admitted under the fixture limits.
+pub(crate) fn fixture_population_id(node: filament_exact::NodeKey) -> filament_exact::PopulationId {
+    let (bounds, storage) = crate::test_support::context();
+    filament_exact::PopulationId::construct(node, &bounds, &storage)
+        .expect("a fixture population identity is admitted")
+}
+
+/// The collection value type over a bounded copy of `collection_type`.
+pub(crate) fn fixture_collection_type(
+    collection_type: &filament_exact::CollectionType,
+) -> filament_exact::ValueType {
+    let (bounds, storage) = crate::test_support::context();
+    crate::test_support::built(
+        collection_type
+            .checked_copy(&bounds, &storage)
+            .and_then(|copy| filament_exact::ValueType::collection(copy, &bounds, &storage)),
+    )
+}
+
+/// The object closure of `objects` over `types`, admitted under the fixture
+/// limits.
+pub(crate) fn fixture_closure<'n>(
+    types: &filament_semantic_value::declaration::TypeEnvironment,
+    objects: impl IntoIterator<
+        Item = (
+            filament_exact::ObjectReference,
+            Vec<(&'n str, filament_exact::FieldValue)>,
+        ),
+    >,
+    tolerated_dangling: &[filament_exact::ObjectReference],
+) -> Result<
+    filament_semantic_value::object_closure::ObjectClosure,
+    filament_semantic_value::object_closure::ObjectClosureError,
+> {
+    let (bounds, storage) = crate::test_support::context();
+    filament_semantic_value::object_closure::ObjectClosure::new(
+        types,
+        objects,
+        tolerated_dangling,
+        &bounds,
+        &storage,
+    )
+}
+
 /// An object identity, admitted under the fixture limits of the test support.
 pub(super) fn fixture_object_id(object: &str) -> filament_exact::ObjectId {
     let (bounds, storage) = crate::test_support::context();
@@ -129,7 +210,16 @@ pub(super) fn observations(
         kind: declaration.kind(),
         context: declaration.context().clone(),
         operation: None,
-        operations: package.checked().scope().operations().clone(),
+        operations: {
+            let (bounds, storage) = crate::test_support::context();
+            crate::test_support::built(
+                package
+                    .checked()
+                    .scope()
+                    .operations()
+                    .checked_copy(&bounds, &storage),
+            )
+        },
         named_populations: fsl_semantics::source::state_clause_named_reads(declaration),
     };
     observations_from(
@@ -150,6 +240,7 @@ pub(super) fn observations_from(
     packages: &ModelPackageInput,
     snapshots: &DocumentProvision,
 ) -> AdmittedObservations {
+    let (bounds, storage) = crate::test_support::context();
     let observations = admit_observations(
         models,
         types,
@@ -177,6 +268,8 @@ pub(super) fn observations_from(
             },
         },
         ObservationLimits::default(),
+        &bounds,
+        &storage,
     )
     .expect("the original complete observation admits");
     assert!(
@@ -226,9 +319,13 @@ fn assert_heap_comparison(package: &CheckedPackage, clause_name: &str, result: &
     if result.completed_boolean() != Some(true) {
         return;
     }
-    let expected = "340282366920938463463374607431768211457"
-        .parse::<filament_exact::Integer>()
-        .expect("the authored LargeDigits snapshot datum");
+    let (bounds, storage) = crate::test_support::context();
+    let expected = filament_exact::Integer::parse_canonical(
+        "340282366920938463463374607431768211457",
+        &bounds,
+        &storage,
+    )
+    .expect("the authored LargeDigits snapshot datum");
     let mut pending = vec![package
         .checked()
         .state_clause(clause_name)

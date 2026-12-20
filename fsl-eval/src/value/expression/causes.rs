@@ -679,19 +679,26 @@ mod tests {
             keys(&absent),
             [("binding", "pop-1".to_owned()), ("key", "c9".to_owned())]
         );
+        let (bounds, storage) = crate::test_support::context();
+        let identity = |key: &filament_exact::NodeKey| {
+            crate::test_support::built(key.to_identity_text(&bounds, &storage))
+                .as_str()
+                .to_owned()
+        };
+        let required = identity(&crate::test_ids::node_key([0x11]));
+        let supplied = identity(&crate::test_ids::node_key([0xAB]));
         let foreign = ModelQueryRefusal {
             cause: ModelRefusalCause::ForeignUniverse {
                 actual: crate::test_ids::node_key([0xAB]),
                 expected: crate::test_ids::universe_id([0x11]),
+                required: required.clone(),
+                supplied: supplied.clone(),
             },
             detail: String::new(),
         };
         assert_eq!(
             keys(&foreign),
-            [
-                ("required", crate::test_ids::node_key([0x11]).to_string()),
-                ("supplied", crate::test_ids::node_key([0xAB]).to_string())
-            ]
+            [("required", required), ("supplied", supplied)]
         );
         // A cause with no key-table row has no fields, not an empty map,
         // and builds no record.

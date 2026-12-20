@@ -11,7 +11,7 @@
 use std::cmp::Ordering;
 
 use super::*;
-use filament_exact::{compare_keys, Integer, ObjectId, UnionMember, UnionValue};
+use filament_exact::{compare_keys, Integer};
 use fsl_semantics::check::union_fixture as fixture;
 use ix_trace_rs::trace;
 
@@ -32,14 +32,18 @@ fn admit(
     argument: &Value,
     objects: &ObjectEnvironment,
 ) -> Result<(), CallFailure> {
-    let mut run = SuppliedRun::new(SuppliedLimits::default(), filament_exact::Cancel::new())
+    let (run_bounds, run_storage) = crate::test_support::context();
+    let mut run = SuppliedRun::new(SuppliedLimits::default(), run_bounds, run_storage)
         .expect("a run has a path arena");
+    let (bounds, storage) = crate::test_support::context();
     admit_arguments(
         &[("s".to_owned(), parameter)],
         std::slice::from_ref(argument),
         objects,
         &fixture::types(object_type()),
         &mut run,
+        &bounds,
+        &storage,
     )
 }
 
@@ -57,8 +61,8 @@ fn refused_as_wrong_kind(result: Result<(), CallFailure>, case: &str) {
 /// A member of `union`, keyed under `union`'s settled key, that its
 /// declaration does not list.
 fn undeclared_member(union: &str, name: &str, payload: Vec<Value>) -> Value {
-    UnionValue::from_admitted(
-        UnionMember::from_admitted(fixture::settled(union), name).expect("a member name"),
+    crate::test_support::union(
+        crate::test_support::union_member(fixture::settled(union), name),
         payload,
     )
 }
@@ -114,13 +118,15 @@ fn a_supplied_union_value_is_admitted_only_as_a_member_of_its_union() {
 fn a_dangling_reference_in_a_union_payload_is_refused_by_the_reference_walk() {
     let objects = ObjectEnvironment::default();
     let holder = fixture::union_type("Holder");
-    let reference = Value::Reference(filament_exact::ObjectReference::new(
-        crate::test_ids::universe_id([1]),
-        object_type(),
-        ObjectId::new("i1").expect("an object id"),
-    ));
+    let reference = Value::Reference(
+        crate::value::expression::native_allocation_tests::fixture_reference(
+            crate::test_ids::universe_id([1]),
+            object_type(),
+            "i1",
+        ),
+    );
     let dangling = fixture::value("Holder", "Some", vec![reference]);
-    match admit(holder.clone(), &dangling, &objects) {
+    match admit(crate::test_support::copy_type(&holder), &dangling, &objects) {
         Err(CallFailure::Input(InputRefusal::DanglingReference { parameter: 0 })) => {}
         other => panic!("a dangling reference at parameter 0, not {other:?}"),
     }
@@ -138,7 +144,15 @@ fn a_dangling_reference_in_a_union_payload_is_refused_by_the_reference_walk() {
 fn a_ten_thousand_level_supplied_tree_is_admitted() {
     let objects = ObjectEnvironment::default();
     let tree = fixture::tree(10_000);
-    assert_eq!(tree.occ().to_u64(), Some(29_999));
+    let (bounds, storage) = crate::test_support::context();
+    assert_eq!(
+        crate::test_support::built(tree.occ(&bounds, &storage)).to_u64(),
+        Some(29_999)
+    );
     assert!(admit(fixture::union_type("Tree"), &tree, &objects).is_ok());
-    assert_eq!(compare_keys(&tree, &tree.clone()), Some(Ordering::Equal));
+    let copy = crate::test_support::copy(&tree);
+    assert_eq!(
+        crate::test_support::built(compare_keys(&tree, &copy, &bounds, &storage)),
+        Some(Ordering::Equal)
+    );
 }

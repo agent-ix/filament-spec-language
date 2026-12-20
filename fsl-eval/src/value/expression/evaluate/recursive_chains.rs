@@ -157,23 +157,25 @@ mod tests {
                 .clone(),
             "x",
         );
-        let mut nodes = vec![NodeKind::Attribute {
+        let chain = |head| {
+            let mut nodes = vec![head];
+            nodes.extend((0..depth).map(NodeKind::Value));
+            nodes
+        };
+        let nodes = chain(NodeKind::Attribute {
             reference: 0,
             field,
             optional: true,
             derefed: false,
-        }];
-        nodes.extend((0..depth).map(NodeKind::Value));
-        let mut non_attribute = nodes.clone();
-        non_attribute[0] = NodeKind::Local(0);
-        let mut navigation = nodes.clone();
-        navigation[0] = NodeKind::Navigate {
+        });
+        let non_attribute = chain(NodeKind::Local(0));
+        let navigation = chain(NodeKind::Navigate {
             reference: 0,
             relationship: filament_checked::key::DeclarationKey::fixture("relationship"),
             role: "target".into(),
             near: filament_checked::node::EndSide::Source,
             unique: true,
-        };
+        });
         let value_type = ValueType::Boolean;
         let root = Chain {
             nodes: &nodes,
@@ -218,23 +220,24 @@ mod tests {
             identity: "chain".into(),
         };
         let mut trail = Trail::new(observation.clone(), None);
-        trail.read(
-            &location,
-            Some(RuntimeValuePath {
-                observation: observation.clone(),
-                subject: ValuePathSubject::Invocation {
-                    invocation:
-                        filament_semantic_value::value_path::InvocationIdentity::Observation(
-                            observation,
-                        ),
-                    binding: InvocationBinding::Receiver,
-                },
-                steps: Vec::new(),
-            }),
-            machine.ctx.bounds(),
-            machine.ctx.builder(),
-        )
-        .expect("the read path copy completes");
+        trail
+            .read(
+                &location,
+                Some(RuntimeValuePath {
+                    observation: observation.clone(),
+                    subject: ValuePathSubject::Invocation {
+                        invocation:
+                            filament_semantic_value::value_path::InvocationIdentity::Observation(
+                                observation,
+                            ),
+                        binding: InvocationBinding::Receiver,
+                    },
+                    steps: Vec::new(),
+                }),
+                machine.ctx.bounds(),
+                machine.ctx.builder(),
+            )
+            .expect("the read path copy completes");
         machine.trail = Some(trail);
         let located = machine
             .located(root)

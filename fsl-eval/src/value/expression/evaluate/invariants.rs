@@ -159,7 +159,7 @@ fn iteration<'a>(node: CheckedNode<'a>) -> Box<Iteration<CheckedNode<'a>>> {
             results: vec![],
             sources: vec![],
             accumulator: None,
-            count: Integer::zero(),
+            count: 0,
         },
         source_origins: ReferenceOrigins::default(),
         population_origin: None,
@@ -248,6 +248,7 @@ fn admitted_owner_fixture(
     use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
     use fsl_semantics::model::normalize::{normalize, NormalizeOutcome};
 
+    let (bounds, storage) = crate::test_support::context();
     let owner_key = DeclarationKey::fixture("model.A");
     let domain = DomainPackage::new(
         DomainPackageRef::fixture("bundle.qsl174-ac10-seam"),
@@ -258,7 +259,12 @@ fn admitted_owner_fixture(
             supertypes: Vec::new(),
         })],
     );
-    let view = match normalize(&domain, ModelNormalizationLimits::UNLIMITED) {
+    let view = match normalize(
+        &domain,
+        ModelNormalizationLimits::UNLIMITED,
+        &bounds,
+        &storage,
+    ) {
         NormalizeOutcome::Completed(view) => view,
         other => panic!("expected the Owner model fixture to normalize: {other:?}"),
     };
@@ -268,11 +274,16 @@ fn admitted_owner_fixture(
         .cloned()
         .expect("the Owner model identity is present");
     assert_eq!(owner, reference().object_type().clone());
-    let types = filament_semantic_value::declaration::TypeEnvironment::new([
-        filament_semantic_value::declaration::ObjectTypeDeclaration::new(owner, "Owner", fields),
-    ])
-    .unwrap();
-    let model = fsl_semantics::check::AdmittedModel::new(&domain, &view)
+    let types = crate::value::expression::native_allocation_tests::type_environment(
+        Vec::new(),
+        [
+            filament_semantic_value::declaration::ObjectTypeDeclaration::new(
+                owner, "Owner", fields,
+            ),
+        ],
+    )
+    .expect("the Owner type environment admits");
+    let model = fsl_semantics::check::AdmittedModel::new(&domain, &view, &bounds, &storage)
         .expect("the effective view belongs to the Owner fixture");
     (types, model)
 }
@@ -627,8 +638,12 @@ fn quantity_units() -> filament_semantic_value::quantity::UnitTable {
             .unwrap(),
         ),
     ]);
-    let graph = UnitGraph::from_checked_nodes(&dimensions, &units).unwrap();
-    filament_semantic_value::quantity::UnitTable::declared(&graph)
+    let (bounds, storage) = crate::test_support::context();
+    let graph = UnitGraph::from_checked_nodes(&dimensions, &units, &bounds, &storage)
+        .expect("the unit graph admits");
+    built(|bounds, storage| {
+        filament_semantic_value::quantity::UnitTable::declared(&graph, bounds, storage)
+    })
 }
 
 #[test]
@@ -903,7 +918,8 @@ fn query_stop_provenance_rejects_a_missing_selected_position_at_the_real_quantif
             "items".to_owned(),
         );
         let provenance = if missing_position {
-            provenance.select(&[]).unwrap()
+            built(|bounds, storage| provenance.select(&[], bounds, storage))
+                .expect("an empty selection has every position")
         } else {
             provenance
         };
@@ -1156,7 +1172,7 @@ fn a_declared_type() -> filament_semantic_value::declaration::TypeEnvironment {
         "Placeholder",
         CompositeShape::Record(vec![]),
     );
-    filament_semantic_value::declaration::TypeEnvironment::new([declaration], []).unwrap()
+    crate::value::expression::native_allocation_tests::type_environment([declaration], []).unwrap()
 }
 
 #[test]
@@ -1169,13 +1185,15 @@ fn field_slot_and_record_constructor_fail_at_the_actual_application_sites() {
         optional: false,
     });
     probe!("field-slot-unresolved", m, {
-        seed_value(
-            m,
-            filament_exact::from_admitted_slots(
+        seed_value(m, {
+            let (bounds, storage) = crate::test_support::context();
+            crate::test_support::completed(filament_exact::from_admitted_slots(
                 key.clone(),
                 vec![FieldValue::Present(Value::Boolean(true))].into_boxed_slice(),
-            ),
-        );
+                &bounds,
+                &storage,
+            ))
+        });
         m.apply(field.root())
     });
     let declaration = filament_semantic_value::declaration::CompositeDeclaration::new(
@@ -1196,7 +1214,8 @@ fn field_slot_and_record_constructor_fail_at_the_actual_application_sites() {
             filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
         declarations.types =
-            filament_semantic_value::declaration::TypeEnvironment::new([declaration], []).unwrap();
+            crate::value::expression::native_allocation_tests::type_environment([declaration], [])
+                .unwrap();
         declarations
     }
     .check(
@@ -1256,7 +1275,7 @@ fn the_reader_and_edge_reads_refuse_a_stored_value_of_another_type() {
     let reference_type = ValueType::Reference(reference().object_type().clone());
     let field = FieldRef::new(reference().object_type().clone(), "edge");
     let storage = object_package(ValueType::Boolean, filament_exact::Presence::Optional);
-    let closure = filament_semantic_value::object_closure::ObjectClosure::new(
+    let closure = crate::value::expression::native_allocation_tests::fixture_closure(
         storage.checked().scope().types(),
         [(
             reference(),
@@ -1273,6 +1292,12 @@ fn the_reader_and_edge_reads_refuse_a_stored_value_of_another_type() {
     let objects = ObjectEnvironment::new(closure);
     let bounds = fixture_bounds();
     let mut ctx = fixture_context(&bounds);
+    let attribute = body(|ids| NodeKind::Attribute {
+        reference: ids[0],
+        field: field.clone(),
+        optional: false,
+        derefed: false,
+    });
     let mut machine = graph_machine(graph, &objects, &mut ctx);
     let literal = body(|_| NodeKind::Literal(CheckedLiteral(Value::Boolean(true))));
     assert!(matches!(
@@ -1281,12 +1306,6 @@ fn the_reader_and_edge_reads_refuse_a_stored_value_of_another_type() {
     ));
     // The reader's attribute read is the machine's own `Attribute` arm
     // (FR-390-AC-16), here over the reference operand already evaluated.
-    let attribute = body(|ids| NodeKind::Attribute {
-        reference: ids[0],
-        field: field.clone(),
-        optional: false,
-        derefed: false,
-    });
     seed_value(&mut machine, Value::Reference(reference()));
     assert!(matches!(
         machine.apply(attribute.root()),
@@ -1358,7 +1377,7 @@ fn edge_traversal_shape_probes_reach_all_seven_detecting_sites() {
         // Each closure is genuinely admitted against its storage environment.
         // Only the checked machine's field declaration is deliberately mismatched.
         let storage = object_package(stored_type, filament_exact::Presence::Optional);
-        let closure = filament_semantic_value::object_closure::ObjectClosure::new(
+        let closure = crate::value::expression::native_allocation_tests::fixture_closure(
             storage.checked().scope().types(),
             [(reference(), vec![("edge", stored)])],
             &[],
@@ -1392,7 +1411,7 @@ fn edge_traversal_shape_probes_reach_all_seven_detecting_sites() {
             copy_type(&reference_type),
             filament_exact::Presence::Optional,
         );
-        let closure = filament_semantic_value::object_closure::ObjectClosure::new(
+        let closure = crate::value::expression::native_allocation_tests::fixture_closure(
             package.checked().scope().types(),
             [(reference(), vec![("edge", stored)])],
             &[],
@@ -1419,38 +1438,54 @@ fn ordering_lookup_and_profile_rejections_are_not_kernel_refusals() {
             .map(|_| ())
     });
     for distinct in [false, true] {
+        let (bounds, storage) = crate::test_support::context();
         let declaration = filament_semantic_value::enumeration::EnumDeclaration::new(
             crate::test_ids::node_key([0xfa]),
             distinct,
             vec!["A".to_owned()],
+            &bounds,
+            &storage,
         )
-        .unwrap();
+        .expect("the declaration bounds hold")
+        .expect("the declaration is well formed");
         let other = if distinct {
             filament_semantic_value::enumeration::EnumDeclaration::new(
                 crate::test_ids::node_key([0xfb]),
                 true,
                 vec!["A".to_owned()],
+                &bounds,
+                &storage,
             )
-            .unwrap()
+            .expect("the declaration bounds hold")
+            .expect("the declaration is well formed")
         } else {
             filament_semantic_value::enumeration::EnumDeclaration::new(
                 crate::test_ids::node_key([0xfa]),
                 false,
                 vec!["A".to_owned()],
+                &bounds,
+                &storage,
             )
-            .unwrap()
+            .expect("the declaration bounds hold")
+            .expect("the declaration is well formed")
         };
         let left = declaration
-            .member("A", crate::test_ids::node_key([0xfc]))
-            .unwrap();
+            .member("A", crate::test_ids::node_key([0xfc]), &bounds, &storage)
+            .expect("the member bounds hold")
+            .expect("the member is declared");
         let right = other
-            .member("A", crate::test_ids::node_key([0xfd]))
-            .unwrap();
+            .member("A", crate::test_ids::node_key([0xfd]), &bounds, &storage)
+            .expect("the member bounds hold")
+            .expect("the member is declared");
         let left_value = enum_value(left.variant(), 0);
         let right_value = enum_value(right.variant(), 0);
         let mut index = EnumMemberIndex::default();
-        index.record(left);
-        index.record(right);
+        index
+            .record(left, &bounds, &storage)
+            .expect("the left member records");
+        index
+            .record(right, &bounds, &storage)
+            .expect("the right member records");
         probe!("ordered-enumeration-comparison-rejected", m, {
             m.enum_members = &index;
             m.order(
@@ -1520,7 +1555,7 @@ fn real_required_reference_and_sequence_edges_have_the_valid_prefix() {
     ] {
         let package = object_package(copy_type(&value_type), filament_exact::Presence::Required);
         let graph = package.checked();
-        let closure = filament_semantic_value::object_closure::ObjectClosure::new(
+        let closure = crate::value::expression::native_allocation_tests::fixture_closure(
             graph.scope().types(),
             [(
                 receiver.clone(),
@@ -1532,11 +1567,6 @@ fn real_required_reference_and_sequence_edges_have_the_valid_prefix() {
         let objects = ObjectEnvironment::new(closure);
         let bounds = fixture_bounds();
         let mut ctx = fixture_context(&bounds);
-        let mut machine = graph_machine(graph, &objects, &mut ctx);
-        let targets = machine
-            .edge_targets(literal.root(), &receiver, &field)
-            .unwrap_or_else(|_| panic!("admitted required edge"));
-        assert_eq!(targets, vec![receiver.clone()]);
         let attribute = evaluator_body(
             vec![copy_type(&reference_type)],
             |ids| NodeKind::Attribute {
@@ -1547,6 +1577,11 @@ fn real_required_reference_and_sequence_edges_have_the_valid_prefix() {
             },
             value_type,
         );
+        let mut machine = graph_machine(graph, &objects, &mut ctx);
+        let targets = machine
+            .edge_targets(literal.root(), &receiver, &field)
+            .unwrap_or_else(|_| panic!("admitted required edge"));
+        assert_eq!(targets, vec![receiver.clone()]);
         seed_value(&mut machine, Value::Reference(receiver.clone()));
         machine
             .apply(attribute.root())
@@ -1633,7 +1668,7 @@ fn an_out_of_type_stored_value_is_refused_at_the_public_call_and_evaluate_entrie
     // checked Int[0,9] declaration. No fault/result/cause is injected.
     let storage = object_package(ValueType::Integer, filament_exact::Presence::Required);
     for stored in [-1_i64, 1_i64] {
-        let closure = filament_semantic_value::object_closure::ObjectClosure::new(
+        let closure = crate::value::expression::native_allocation_tests::fixture_closure(
             storage.checked().scope().types(),
             [(
                 reference(),
@@ -1651,7 +1686,7 @@ fn an_out_of_type_stored_value_is_refused_at_the_public_call_and_evaluate_entrie
             let mut ctx = fixture_context(&bounds);
             let input = if call {
                 package.call(
-                    &QualifiedName::unqualified("Compare").unwrap(),
+                    &QualifiedName::unqualified("Compare", ctx.bounds(), ctx.builder()).unwrap(),
                     vec![Value::Boolean(true)],
                     &objects,
                     &mut ctx,
@@ -1668,7 +1703,7 @@ fn an_out_of_type_stored_value_is_refused_at_the_public_call_and_evaluate_entrie
             let arguments = vec![Value::Reference(reference())];
             let result = if call {
                 package.call(
-                    &QualifiedName::unqualified("Compare").unwrap(),
+                    &QualifiedName::unqualified("Compare", ctx.bounds(), ctx.builder()).unwrap(),
                     arguments,
                     &objects,
                     &mut ctx,
@@ -1708,7 +1743,16 @@ fn native_integer_capacity_breach_becomes_a_typed_internal_fault() {
     let cause = filament_exact::CheckedInvariantCause::NativeIntegerCapacityBreach;
     assert!(fsl_semantics::check::received_kernel_causes().contains(&cause));
     let refusal = Refusal::CheckedInvariant { cause };
-    assert_eq!(kernel_refusal_record(&refusal, None), None);
+    let (spelling_bounds, spelling_storage) = crate::test_support::context();
+    assert_eq!(
+        kernel_refusal_record(
+            &refusal,
+            None,
+            &fsl_foundation::diagnostic::Spelling::new(&spelling_bounds, &spelling_storage),
+        )
+        .expect("a received cause spells under roomy bounds"),
+        None
+    );
     let (package, _) = super::tests::population_function_package();
     let objects = ObjectEnvironment::default();
     let bounds = fixture_bounds();
@@ -1734,7 +1778,16 @@ fn every_received_kernel_payload_survives_stop_and_public_fault_conversion() {
         let refusal = Refusal::CheckedInvariant { cause };
         assert_eq!(refusal.code(), None);
         assert_eq!(refusal.cause(), None);
-        assert_eq!(kernel_refusal_record(&refusal, None), None);
+        let (spelling_bounds, spelling_storage) = crate::test_support::context();
+        assert_eq!(
+            kernel_refusal_record(
+                &refusal,
+                None,
+                &fsl_foundation::diagnostic::Spelling::new(&spelling_bounds, &spelling_storage),
+            )
+            .expect("a received cause spells under roomy bounds"),
+            None
+        );
         for location in [None, Some(&location)] {
             let fault = machine
                 .stopped(refused(refusal.clone()), location)
@@ -1866,6 +1919,23 @@ fn admitted_stack_values_bound_locals_and_branch_keep_the_valid_prefix() {
     let objects = ObjectEnvironment::default();
     let bounds = fixture_bounds();
     let mut ctx = fixture_context(&bounds);
+    let local = body(|_| NodeKind::Local(0));
+    let branch_expression = fsl_forms::Expression::if_then_else(
+        fsl_forms::Expression::boolean(false),
+        fsl_forms::Expression::boolean(true),
+        fsl_forms::Expression::boolean(false),
+    );
+    let branch = package
+        .checker_record()
+        .check_expression(
+            vec![],
+            &branch_expression,
+            None,
+            CheckMode::Kernel,
+            filament_semantic_value::checking::CheckingLimits::default(),
+        )
+        .unwrap_or_else(|_| panic!("typed branch fixture"));
+    let literal = body(|_| NodeKind::Literal(CheckedLiteral(Value::Boolean(true))));
     let mut machine = graph_machine(graph, &objects, &mut ctx);
     seed_value(&mut machine, Value::Boolean(true));
     assert!(matches!(
@@ -1932,7 +2002,6 @@ fn admitted_stack_values_bound_locals_and_branch_keep_the_valid_prefix() {
         machine.slot(0).unwrap_or_else(|_| panic!("bound slot")),
         Some(Value::Boolean(true))
     ));
-    let local = body(|_| NodeKind::Local(0));
     machine
         .eval(local.root())
         .unwrap_or_else(|_| panic!("bound local"));
@@ -1940,21 +2009,6 @@ fn admitted_stack_values_bound_locals_and_branch_keep_the_valid_prefix() {
         machine.pop().unwrap_or_else(|_| panic!("local result")),
         Value::Boolean(true)
     ));
-    let branch_expression = fsl_forms::Expression::if_then_else(
-        fsl_forms::Expression::boolean(false),
-        fsl_forms::Expression::boolean(true),
-        fsl_forms::Expression::boolean(false),
-    );
-    let branch = package
-        .checker_record()
-        .check_expression(
-            vec![],
-            &branch_expression,
-            None,
-            CheckMode::Kernel,
-            filament_semantic_value::checking::CheckingLimits::default(),
-        )
-        .unwrap_or_else(|_| panic!("typed branch fixture"));
     seed_value(&mut machine, Value::Boolean(false));
     machine
         .step(Task::Branch(branch.term().body().root()))
@@ -1969,7 +2023,6 @@ fn admitted_stack_values_bound_locals_and_branch_keep_the_valid_prefix() {
         .unwrap_or_else(|_| panic!("existing return frame"));
     assert!(machine.frames.is_empty());
     assert!(machine.values.is_empty());
-    let literal = body(|_| NodeKind::Literal(CheckedLiteral(Value::Boolean(true))));
     let result = machine.drive(literal.root()).unwrap();
     assert!(matches!(
         result.outcome,
@@ -2224,13 +2277,17 @@ fn a_conforming_option_payload_projects_and_an_unrelated_one_is_rejected() {
         )
         .with_supertypes(supertypes)
     };
-    let types = TypeEnvironment::new([
-        record(money.clone(), "Money", vec![]),
-        record(taxed.clone(), "TaxedMoney", vec![money.clone()]),
-        record(fee.clone(), "Fee", vec![]),
-    ])
+    let types = crate::value::expression::native_allocation_tests::type_environment(
+        [
+            record(money.clone(), "Money", vec![]),
+            record(taxed.clone(), "TaxedMoney", vec![money.clone()]),
+            record(fee.clone(), "Fee", vec![]),
+        ],
+        [],
+    )
     .unwrap();
     let value = |key| {
+        let (bounds, storage) = crate::test_support::context();
         types
             .record(
                 key,
@@ -2238,6 +2295,8 @@ fn a_conforming_option_payload_projects_and_an_unrelated_one_is_rejected() {
                     "amount",
                     FieldValue::Present(Value::Integer(Integer::one())),
                 )],
+                &bounds,
+                &storage,
             )
             .unwrap()
     };

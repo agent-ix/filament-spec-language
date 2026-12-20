@@ -26,8 +26,8 @@ mod tests {
     use ix_trace_rs::trace;
 
     use crate::value::expression::native_allocation_tests::{
-        fixture_collection, fixture_copy, fixture_option, fixture_reference, test_bounds,
-        test_context,
+        fixture_collection, fixture_collection_type, fixture_copy, fixture_option,
+        fixture_reference, test_bounds, test_context,
     };
 
     #[trace("FR-107-AC-23")]
@@ -42,11 +42,12 @@ mod tests {
                     "fixture".to_owned(),
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
                 );
-                declarations.types = filament_semantic_value::declaration::TypeEnvironment::new(
-                    [crate::test_ids::declared_type()],
-                    [],
-                )
-                .unwrap();
+                declarations.types =
+                    crate::value::expression::native_allocation_tests::type_environment(
+                        [crate::test_ids::declared_type()],
+                        [],
+                    )
+                    .unwrap();
                 declarations
             }
             .check(
@@ -142,19 +143,20 @@ mod tests {
                 "fixture".to_owned(),
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
             );
-            declarations.types = TypeEnvironment::new(
-                [crate::test_ids::declared_type()],
-                [ObjectTypeDeclaration::new(
-                    context_type.clone(),
-                    "Context",
-                    vec![FieldDeclaration::new(
-                        "items",
-                        ValueType::collection(collection_type.clone()),
-                        filament_exact::Presence::Required,
+            declarations.types =
+                crate::value::expression::native_allocation_tests::type_environment(
+                    [crate::test_ids::declared_type()],
+                    [ObjectTypeDeclaration::new(
+                        context_type.clone(),
+                        "Context",
+                        vec![FieldDeclaration::new(
+                            "items",
+                            fixture_collection_type(&collection_type),
+                            filament_exact::Presence::Required,
+                        )],
                     )],
-                )],
-            )
-            .unwrap();
+                )
+                .unwrap();
             declarations
         }
         .check(
@@ -202,7 +204,7 @@ mod tests {
             fixture_collection(&collection_type, vec![Value::Integer(Integer::from(1_i64))]);
         let objects = |reference, items: Value| {
             ObjectEnvironment::new(
-                ObjectClosure::new(
+                crate::value::expression::native_allocation_tests::fixture_closure(
                     package.checked().scope().types(),
                     [(reference, vec![("items", FieldValue::Present(items))])],
                     &[],
@@ -366,7 +368,7 @@ mod tests {
             .get(&DeclarationKey::fixture("model.A"))
             .cloned()
             .expect("model.A has a type-level effective declaration");
-        let types = filament_semantic_value::declaration::TypeEnvironment::new(
+        let types = crate::value::expression::native_allocation_tests::type_environment(
             [],
             [
                 filament_semantic_value::declaration::ObjectTypeDeclaration::new(
@@ -433,7 +435,10 @@ mod tests {
     fn evaluate_bypassing_admission_with_an_unresolved_population_id_is_an_internal_fault() {
         let (package, identity) = population_function_package();
         let objects = ObjectEnvironment::default();
-        let unresolved_id = PopulationId::new(crate::test_ids::node_key([7]));
+        let unresolved_id =
+            crate::value::expression::native_allocation_tests::fixture_population_id(
+                crate::test_ids::node_key([7]),
+            );
         let mut env = crate::value::expression::family::EvaluationEnv::new(
             &package,
             &objects,
@@ -745,7 +750,7 @@ mod tests {
             .get(&DeclarationKey::fixture("model.A"))
             .cloned()
             .expect("model.A has a type-level effective declaration");
-        let types = filament_semantic_value::declaration::TypeEnvironment::new(
+        let types = crate::value::expression::native_allocation_tests::type_environment(
             [],
             [
                 filament_semantic_value::declaration::ObjectTypeDeclaration::new(
@@ -869,7 +874,7 @@ mod tests {
             .get(&DeclarationKey::fixture("model.A"))
             .cloned()
             .expect("model.A has a type-level effective declaration");
-        let types = filament_semantic_value::declaration::TypeEnvironment::new(
+        let types = crate::value::expression::native_allocation_tests::type_environment(
             [],
             [
                 filament_semantic_value::declaration::ObjectTypeDeclaration::new(
@@ -927,7 +932,7 @@ mod tests {
         )]);
         let reference = fixture_reference(crate::test_ids::universe_id([9]), a, "a1");
         let objects = ObjectEnvironment::new(
-            ObjectClosure::new(
+            crate::value::expression::native_allocation_tests::fixture_closure(
                 graph.scope().types(),
                 [(
                     reference.clone(),
@@ -994,7 +999,7 @@ mod tests {
             "Holder",
             CompositeShape::Record(vec![DeclaredField::new(
                 "items",
-                ValueType::collection(items_type.clone()),
+                fixture_collection_type(&items_type),
                 filament_exact::Presence::Required,
             )]),
         );
@@ -1004,7 +1009,9 @@ mod tests {
                 "fixture".to_owned(),
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
             );
-            declarations.types = TypeEnvironment::new([record], []).expect("one record admits");
+            declarations.types =
+                crate::value::expression::native_allocation_tests::type_environment([record], [])
+                    .expect("one record admits");
             declarations
         }
         .check(
@@ -1088,7 +1095,7 @@ mod tests {
             .expect("the complete fixture path comparison admits")
         );
 
-        let option = fixture_option(ValueType::collection(items_type), fixture_copy(&items));
+        let option = fixture_option(fixture_collection_type(&items_type), fixture_copy(&items));
         let Value::Option(maybe) = &option else {
             panic!("an optional value");
         };
@@ -1132,8 +1139,7 @@ mod tests {
     #[test]
     fn project_relaxes_only_a_witnessed_optional_slot() {
         let range = ValueType::Int(
-            IntegerInterval::new(Integer::from(0_i64), Integer::from(1000_i64))
-                .expect("a non-empty interval"),
+            crate::value::expression::native_allocation_tests::fixture_interval(0, 1000),
         );
         let optional = ValueType::option(range);
         let outside = FieldValue::Present(Value::Integer(Integer::from(-1_i64)));
@@ -1174,8 +1180,7 @@ mod tests {
         let (package, _identity) = population_function_package();
         let graph = package.checked();
         let range = ValueType::Int(
-            IntegerInterval::new(Integer::from(0_i64), Integer::from(1000_i64))
-                .expect("a non-empty interval"),
+            crate::value::expression::native_allocation_tests::fixture_interval(0, 1000),
         );
         let expression = package
             .checker_record()
@@ -1240,11 +1245,12 @@ mod tests {
                     "fixture".to_owned(),
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
                 );
-                declarations.types = filament_semantic_value::declaration::TypeEnvironment::new(
-                    [crate::test_ids::declared_type()],
-                    [],
-                )
-                .unwrap();
+                declarations.types =
+                    crate::value::expression::native_allocation_tests::type_environment(
+                        [crate::test_ids::declared_type()],
+                        [],
+                    )
+                    .unwrap();
                 declarations.ieee_profile = Some(
                     admit_ieee_profile(&[DefinitionRole::IeeeProfile.reference()], &[]).unwrap(),
                 );
@@ -1354,11 +1360,12 @@ mod tests {
                     "fixture".to_owned(),
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
                 );
-                declarations.types = filament_semantic_value::declaration::TypeEnvironment::new(
-                    [crate::test_ids::declared_type()],
-                    [],
-                )
-                .unwrap();
+                declarations.types =
+                    crate::value::expression::native_allocation_tests::type_environment(
+                        [crate::test_ids::declared_type()],
+                        [],
+                    )
+                    .unwrap();
                 declarations
             }
             .check(

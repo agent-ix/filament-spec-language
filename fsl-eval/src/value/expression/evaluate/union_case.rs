@@ -39,9 +39,13 @@ fn world() -> World {
             "fixture".to_owned(),
             filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
-        declarations.types = filament_semantic_value::declaration::TypeEnvironment::new(
+        let (bounds, storage) = crate::test_support::context();
+        declarations.types = filament_semantic_value::declaration::TypeEnvironment::bounded(
             [crate::test_ids::declared_type()],
             [],
+            filament_semantic_value::declaration::TypeEnvironmentLimits::default(),
+            &bounds,
+            &storage,
         )
         .unwrap();
         declarations
@@ -53,7 +57,12 @@ fn world() -> World {
     )
     .expect("the empty fixture package checks");
     World {
-        scope: scope_with(fixture::types(object_type()), Vec::new()).scope_view(),
+        scope: {
+            let (bounds, storage) = crate::test_support::context();
+            crate::test_support::built(
+                scope_with(fixture::types(object_type()), Vec::new()).scope_view(&bounds, &storage),
+            )
+        },
         graph: std::sync::Arc::clone(graph.checked()),
     }
 }
@@ -264,6 +273,12 @@ fn integer(value: &Value) -> Integer {
     number
         .checked_copy(&bounds, &storage)
         .expect("a fixture integer copies")
+}
+
+/// The canonical decimal spelling of `number`.
+fn integer_text(number: &Integer) -> String {
+    let (bounds, storage) = crate::test_support::context();
+    crate::test_support::built(number.to_decimal_text(&bounds, &storage)).to_string()
 }
 
 /// A union value's active member identifier and integer payload.
@@ -654,7 +669,7 @@ fn elements_of(world: &World, kind: CollectionKind, members: &[(&str, &[i64])]) 
         .iter()
         .map(|element| {
             let (member, payload) = describe(element);
-            let payload: Vec<String> = payload.iter().map(ToString::to_string).collect();
+            let payload: Vec<String> = payload.iter().map(integer_text).collect();
             format!("{member}({})", payload.join(", "))
         })
         .collect()

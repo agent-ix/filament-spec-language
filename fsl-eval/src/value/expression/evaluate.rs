@@ -145,11 +145,7 @@ fn standalone_refusal<T>(
             })),
             ValueType::Int(target),
         ) if narrowing => refused(Refusal::IntegerOutOfDomain {
-            target: StorageBox::admitted(
-                target.checked_copy(bounds, storage)?,
-                bounds,
-                storage,
-            )?,
+            target: StorageBox::admitted(target.checked_copy(bounds, storage)?, bounds, storage)?,
         }),
         (
             Stop::Semantic(SemanticStop::Refused(Refusal::CheckedInvariant {
@@ -157,11 +153,7 @@ fn standalone_refusal<T>(
             })),
             ValueType::Rational(target),
         ) if narrowing => refused(Refusal::RationalOutOfDomain {
-            target: StorageBox::admitted(
-                target.checked_copy(bounds, storage)?,
-                bounds,
-                storage,
-            )?,
+            target: StorageBox::admitted(target.checked_copy(bounds, storage)?, bounds, storage)?,
         }),
         (
             Stop::Semantic(SemanticStop::Refused(Refusal::CheckedInvariant {
@@ -169,11 +161,7 @@ fn standalone_refusal<T>(
             })),
             ValueType::Decimal(target),
         ) if narrowing => refused(Refusal::DecimalOutOfDomain {
-            target: StorageBox::admitted(
-                target.checked_copy(bounds, storage)?,
-                bounds,
-                storage,
-            )?,
+            target: StorageBox::admitted(target.checked_copy(bounds, storage)?, bounds, storage)?,
         }),
         _ => return Ok(None),
     }))
@@ -288,9 +276,9 @@ pub fn refusal_record(
         .and_then(resolve)
         .map(Locus::Region);
     match &evaluation.outcome {
-        FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(cause)) => {
-            Ok(fsl_foundation::diagnostic::refusal_record(cause.as_ref(), locus))
-        }
+        FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(cause)) => Ok(
+            fsl_foundation::diagnostic::refusal_record(cause.as_ref(), locus),
+        ),
         FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
             refusal,
         )))) => kernel_refusal_record(refusal, locus, spelling),
@@ -859,16 +847,11 @@ fn sum_zero(value_type: &ValueType, ctx: &EvalContext<'_>) -> Result<Value, Halt
 /// Whether `value` is a member of the total type `N` of a `sum<N>`: a carried
 /// quantity is a quantity of its unit inside its carrier (FR-142 "Carried
 /// quantity sum"), which the kernel's `admits` does not decide.
-fn sum_admits(
-    value_type: &ValueType,
-    value: &Value,
-    ctx: &EvalContext<'_>,
-) -> Result<bool, Stop> {
+fn sum_admits(value_type: &ValueType, value: &Value, ctx: &EvalContext<'_>) -> Result<bool, Stop> {
     match (value_type, value) {
-        (ValueType::CarriedQuantity(carried), Value::Quantity(quantity)) => {
-            Ok(quantity.unit() == carried.unit()
-                && carried_sum::carrier_admits(carried, quantity.magnitude(), ctx)?)
-        }
+        (ValueType::CarriedQuantity(carried), Value::Quantity(quantity)) => Ok(quantity.unit()
+            == carried.unit()
+            && carried_sum::carrier_admits(carried, quantity.magnitude(), ctx)?),
         _ => value_type.admits(value, ctx.bounds(), ctx.builder()),
     }
 }
@@ -1423,10 +1406,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
     /// The root arguments of a preparation that may have stopped. A stop is
     /// held and reported at the root before any step; its run binds no
     /// argument.
-    pub(crate) fn with_entry(
-        mut self,
-        arguments: Result<Vec<Value>, Stop>,
-    ) -> (Self, Vec<Value>) {
+    pub(crate) fn with_entry(mut self, arguments: Result<Vec<Value>, Stop>) -> (Self, Vec<Value>) {
         match arguments {
             Ok(arguments) => (self, arguments),
             Err(stop) => {
@@ -2811,7 +2791,10 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
             Err(Halt::Fault(fault)) => return Err(fault),
             Err(Halt::Stop(stop)) => {
                 let stopped = self.stopped(stop, quantifier.location())?;
-                return Ok(Separation::Stopped(SeparationStep::Domain, Box::new(stopped)));
+                return Ok(Separation::Stopped(
+                    SeparationStep::Domain,
+                    Box::new(stopped),
+                ));
             }
             Err(_) => {
                 return Err(InternalFault::new(
@@ -2843,22 +2826,32 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
         let Some(element) = found else {
             return Ok(Separation::Unmet(SeparationStep::Element));
         };
-        let matched = provenance
-            .path_matches(claim.index, claim.value_path, self.ctx.bounds(), self.ctx.builder())
-            .and_then(|matched| {
-                Ok(matched && key_order(self.ctx, element, claim.element)? == Some(Ordering::Equal))
-            })
-            .and_then(|matched| {
-                matched
-                    .then(|| element.checked_copy(self.ctx.bounds(), self.ctx.builder()))
-                    .transpose()
-            });
+        let matched =
+            provenance
+                .path_matches(
+                    claim.index,
+                    claim.value_path,
+                    self.ctx.bounds(),
+                    self.ctx.builder(),
+                )
+                .and_then(|matched| {
+                    Ok(matched
+                        && key_order(self.ctx, element, claim.element)? == Some(Ordering::Equal))
+                })
+                .and_then(|matched| {
+                    matched
+                        .then(|| element.checked_copy(self.ctx.bounds(), self.ctx.builder()))
+                        .transpose()
+                });
         let element = match matched {
             Ok(Some(element)) => element,
             Ok(None) => return Ok(Separation::Unmet(SeparationStep::Element)),
             Err(stop) => {
                 let stopped = self.stopped(stop, quantifier.location())?;
-                return Ok(Separation::Stopped(SeparationStep::Element, Box::new(stopped)));
+                return Ok(Separation::Stopped(
+                    SeparationStep::Element,
+                    Box::new(stopped),
+                ));
             }
         };
         *self.slot(*slot).map_err(|_| fault())? = Some(element);
@@ -3268,8 +3261,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
             ) => {
                 // FR-142: no unit edge, no rounding and no loss record; the
                 // bound is decided after every addition.
-                let quantity =
-                    carried_sum::add(carried, &total, &summand, self.ctx)?;
+                let quantity = carried_sum::add(carried, &total, &summand, self.ctx)?;
                 Ok(Value::Quantity(quantity))
             }
             _ => Err(invariant("sum-accumulator-value-invalid")),
@@ -3861,11 +3853,10 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                 if matches!(node.at(*operand).kind(), NodeKind::IntegerDivision { .. }) =>
             {
                 let division = node.at(*operand);
-                self.tasks
-                    .push(Task::ApplyDivisionInDomain(
-                        division,
-                        domain.checked_copy(self.ctx.bounds(), self.ctx.builder())?,
-                    ));
+                self.tasks.push(Task::ApplyDivisionInDomain(
+                    division,
+                    domain.checked_copy(self.ctx.bounds(), self.ctx.builder())?,
+                ));
                 for child in division.children().rev() {
                     self.push_task(Task::Eval(child))?;
                 }
@@ -3979,8 +3970,9 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                 self.tasks.push(Task::Eval(
                     self.plan_equality_literal(right)?.unwrap_or(right),
                 ));
-                self.tasks
-                    .push(Task::Eval(self.plan_equality_literal(left)?.unwrap_or(left)));
+                self.tasks.push(Task::Eval(
+                    self.plan_equality_literal(left)?.unwrap_or(left),
+                ));
                 return Ok(());
             }
             NodeKind::Collection { elements, .. } => {
@@ -4824,9 +4816,9 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                         self.ctx.builder(),
                     )?,
                     Value::Rational(value) => value,
-                    Value::Decimal(value) => {
-                        value.representation().to_rational(self.ctx.bounds(), self.ctx.builder())?
-                    }
+                    Value::Decimal(value) => value
+                        .representation()
+                        .to_rational(self.ctx.bounds(), self.ctx.builder())?,
                     Value::Boolean(_)
                     | Value::Float(_)
                     | Value::Quantity(_)
@@ -5028,10 +5020,11 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                 // this: any other operand outside its type still faults.
                 let outside_declared_range = |id, value: &Value| -> Result<bool, Stop> {
                     Ok(matches!(value, Value::Integer(_))
-                        && !node
-                            .at(id)
-                            .value_type()
-                            .admits(value, self.ctx.bounds(), self.ctx.builder())?
+                        && !node.at(id).value_type().admits(
+                            value,
+                            self.ctx.bounds(),
+                            self.ctx.builder(),
+                        )?
                         && self.reads_witnessed(node.at(id)))
                 };
                 let result = match (&left, &right) {
@@ -5775,7 +5768,10 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
             let (bounds, storage) = (self.ctx.bounds(), self.ctx.builder());
             let magnitude = match conversion.value() {
                 ConvertedValue::Exact(exact) => exact.checked_copy(bounds, storage)?,
-                ConvertedValue::Decimal(result) => result.value().representation().to_rational(bounds, storage)?,
+                ConvertedValue::Decimal(result) => result
+                    .value()
+                    .representation()
+                    .to_rational(bounds, storage)?,
                 ConvertedValue::Integer { value, .. } => {
                     Rational::from_parts(value, &Integer::one(), bounds, storage)?
                 }
@@ -5801,9 +5797,14 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
             self.ctx.builder(),
         );
         let (bounds, storage) = (self.ctx.bounds(), self.ctx.builder());
-        if let Some(replacement) =
-            standalone_refusal(&converted, source_type, target_type, &self.units, bounds, storage)?
-        {
+        if let Some(replacement) = standalone_refusal(
+            &converted,
+            source_type,
+            target_type,
+            &self.units,
+            bounds,
+            storage,
+        )? {
             return Err(replacement.into());
         }
         let converted = match converted? {
@@ -7650,7 +7651,11 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
         let Some(CompositeShape::Record(fields)) = self
             .world
             .types()
-            .composite(composite.declaration(), self.ctx.bounds(), self.ctx.builder())?
+            .composite(
+                composite.declaration(),
+                self.ctx.bounds(),
+                self.ctx.builder(),
+            )?
             .map(|declaration| declaration.shape())
         else {
             return Ok(());
@@ -7925,7 +7930,8 @@ mod clock_reference_tests {
     #[trace("FR-230-AC-71", "TC-3084")]
     #[test]
     fn a_clock_reference_has_no_size() {
-        assert!(size_of(clock_reference()).is_err());
+        let (bounds, storage) = crate::test_support::context();
+        assert!(size_of(clock_reference(), &bounds, &storage).is_err());
     }
 
     /// The authenticated Machine constructor mints the clock-place reference
@@ -7942,18 +7948,31 @@ mod clock_reference_tests {
         let checked = crate::test_native_clock::checked();
         let package = fsl_package_base::CheckedPackage::link(checked.graph);
         let snapshots = crate::test_native_clock::snapshots();
+        let bounds = Bounds::new(crate::test_support::value_limits(), Cancel::new());
+        let mut model_ctx = EvalContext::route_root(
+            &bounds,
+            StorageLimits {
+                pending_bytes: 1 << 24,
+                builder_bytes: 1 << 24,
+            },
+            StorageSettings {
+                builder: "storage.builder_bytes",
+                pending: "storage.pending_bytes",
+            },
+        );
         let system = crate::simulation::model::ModelSystem::new(
             crate::test_native_clock_model::request(&package, &checked.packages, &snapshots),
+            &mut model_ctx,
         )
         .expect("the actual complete snapshot admits");
         let initial = system
             .generated_initial()
-            .next()
+            .pull(&model_ctx)
             .transpose()
             .expect("the original initial domain constructs")
             .expect("one initial state");
         let observation = system
-            .observe(initial.state())
+            .observe(initial.state(), &model_ctx)
             .expect("the original observation");
         let objects = observation.environment();
         let population = crate::test_native_clock::node(crate::test_native_clock::CLOCKS, "calls");
@@ -7985,7 +8004,6 @@ mod clock_reference_tests {
             }
             nodes.extend(node.children());
         };
-        let bounds = Bounds::new(crate::test_support::value_limits(), Cancel::new());
         let mut ctx = EvalContext::route_root(
             &bounds,
             StorageLimits {
@@ -8011,7 +8029,7 @@ mod clock_reference_tests {
             Err(_) => panic!("the authenticated place yields a reference"),
         };
         let candidates = system
-            .clock_reference_identities()
+            .clock_reference_identities(&model_ctx)
             .expect("actual model domain");
         assert!(candidates
             .iter()

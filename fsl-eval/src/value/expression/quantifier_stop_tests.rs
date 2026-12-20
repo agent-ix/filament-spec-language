@@ -72,11 +72,18 @@ fn source_and_package_stops(clause: &str, body: &str) -> Vec<(String, String)> {
             &mut V2ReadLimits::fixture().native_join_budget(),
         )
         .expect("the package supplies its identities")
-        .with_call_model(&checked.packages, ModelNormalizationLimits::default());
+        .with_call_model(
+            &checked.packages,
+            ModelNormalizationLimits::default(),
+            source_context.bounds(),
+            source_context.builder(),
+        )
+        .expect("the call model prepares");
     let prepared = PackageModelInput::of_timed_trace(
         &bare,
         &checked.packages,
         ModelNormalizationLimits::default(),
+        &mut V2ReadLimits::fixture().native_join_budget(),
     )
     .expect("the package's model input prepares");
     let input = prepared.input();
@@ -95,14 +102,18 @@ fn source_and_package_stops(clause: &str, body: &str) -> Vec<(String, String)> {
         .find(|selection| selection.identity == selected_model)
         .expect("the owner is a retained selection");
     let clock_declarations = bare
-        .clock_declaration_table()
+        .clock_declaration_table(source_context.bounds(), source_context.builder())
         .expect("the package authenticates its Clock declarations");
     let facts = ClauseFacts {
         identity: declaration.identity.clone(),
         kind: StateClauseKind::Invariant,
         context: declaration.context.clone(),
         operation: None,
-        operations: input.operations.clone(),
+        operations: crate::test_support::built(
+            input
+                .operations
+                .checked_copy(source_context.bounds(), source_context.builder()),
+        ),
         named_populations: fsl_semantics::source::state_clause_named_reads(
             package
                 .checked()
