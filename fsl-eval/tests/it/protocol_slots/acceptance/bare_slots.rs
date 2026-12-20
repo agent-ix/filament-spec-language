@@ -61,12 +61,12 @@ fn in_bytes_environment(
     };
     let key = composite.declaration().clone();
     let Some(filament_semantic_value::declaration::CompositeShape::Record(fields)) =
-        source.composite(&key.clone()).map(|record| record.shape())
+        source.composite(&key.clone(), &route::bounds(), &route::builder(route::STORAGE_BYTES)).map(|record| record.shape())
     else {
         panic!("the fixture value is a record");
     };
     let Some(filament_semantic_value::declaration::CompositeShape::Record(byte_fields)) =
-        bytes.composite(&key).map(|record| record.shape())
+        bytes.composite(&key, &route::bounds(), &route::builder(route::STORAGE_BYTES)).map(|record| record.shape())
     else {
         panic!("the bytes environment holds the same record");
     };
@@ -603,7 +603,7 @@ fn original_model_field_keys_define_one_value_across_both_environments() {
     let key = composite.declaration();
     for types in [package.checked().scope().types(), world.types()] {
         let filament_semantic_value::declaration::CompositeShape::Record(fields) = types
-            .composite(&key.clone())
+            .composite(&key.clone(), &route::bounds(), &route::builder(route::STORAGE_BYTES))
             .expect("Receipt in both environments")
             .shape()
         else {
@@ -1878,8 +1878,8 @@ fn the_bare_observation_admission_equals_the_source_admission_on_e_p() {
                     .checked()
                     .scope()
                     .types()
-                    .conforms(&identity(name), &identity(sup)),
-                world.types().conforms(&identity(name), &identity(sup)),
+                    .conforms(&identity(name), &identity(sup), &route::bounds(), &route::builder(route::STORAGE_BYTES)),
+                world.types().conforms(&identity(name), &identity(sup), &route::bounds(), &route::builder(route::STORAGE_BYTES)),
                 "{name} conforms to {sup}"
             );
         }

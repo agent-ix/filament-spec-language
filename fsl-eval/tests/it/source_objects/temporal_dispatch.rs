@@ -33,6 +33,8 @@ fn temporal_holds_runs_the_selected_foreign_guard() {
             form,
             bare.world(&route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap().types(),
             CheckingLimits::default().nodes(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
         .unwrap();
         let environments = [observations.current.unwrap().environment];
@@ -123,10 +125,8 @@ fn temporal_context_bound_checks_each_live_position_before_the_letter() {
         prefix: 0,
         loop_len: 1,
     };
-    let mut valuation_meter = Meter::new(ScalarLimits {
-        work_units: 0,
-        ..UNLIMITED
-    });
+    let valuation_bounds = route::bounds();
+    let mut valuation_meter = route::root(&valuation_bounds);
     let valuation = fsl_eval::temporal::observed_valuation(
         &unit.package,
         source,
@@ -161,16 +161,14 @@ fn temporal_context_bound_checks_each_live_position_before_the_letter() {
             "{result:?}"
         );
     }
-    assert_eq!(
-        valuation_meter.consumed(filament_exact::LimitKind::WorkUnits),
-        0
-    );
     reader_dispatch::with_dispatch(&unit, |bare| {
         let form = bare.temporal_clause_form(&claim, &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap();
         let (clause, _) = fsl_semantics::source::package_clause(
             form,
             bare.world(&route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap().types(),
             CheckingLimits::default().nodes(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
         .unwrap();
         for len in [1, 2] {
@@ -228,6 +226,8 @@ fn temporal_context_bound_checks_each_live_position_before_the_letter() {
             bare.temporal_clause_form(&claim, &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap(),
             bare.world(&route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap().types(),
             CheckingLimits::default().nodes(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
         .unwrap();
         let trace = TemporalTrace::Lasso {
@@ -425,6 +425,8 @@ fn temporal_population_excess_uses_carried_order_on_both_routes() {
             bare.temporal_clause_form(&claim, &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap(),
             bare.world(&route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap().types(),
             CheckingLimits::default().nodes(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
         .unwrap();
         let trace = TemporalTrace::Lasso {

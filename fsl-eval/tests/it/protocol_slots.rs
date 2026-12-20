@@ -93,6 +93,8 @@ fn declarations(source: &str) -> PackageDeclarations {
         &unit.selections().models,
         &fsl_model_intake::package_input([MODEL], &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap(),
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("I1 admits the model");
     PackageDeclarations::assemble(
@@ -161,6 +163,8 @@ fn fr400_ac8_package(source: &str, mode: CheckMode) -> CheckedPackage {
         &unit.selections().models,
         &fsl_model_intake::package_input([FR400_AC8_MODEL], &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap(),
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("I1 admits the model");
     let acme_key = |node: &str| DeclarationKey {
@@ -228,6 +232,8 @@ fn fr400_ac8_package(source: &str, mode: CheckMode) -> CheckedPackage {
         "fixture".to_owned(),
         &mut NormalizationMeter::new(ModelNormalizationLimits::default()),
         IdentityLimits::default(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("the model operation links to a dispatch table");
     let offset = declarations.functions.len();

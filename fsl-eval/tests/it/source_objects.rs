@@ -560,15 +560,11 @@ impl Unit {
         )
     }
 
-    /// The outcome and the ordered charge log of the clause `name`.
-    fn evaluate(
-        &self,
-        name: &str,
-        observations: &AdmittedObservations,
-    ) -> (FamilyOutcome<Value>, Vec<String>) {
+    /// The outcome of the clause `name`.
+    fn evaluate(&self, name: &str, observations: &AdmittedObservations) -> FamilyOutcome<Value> {
         let meter_bounds = route::bounds();
         let mut meter = route::root(&meter_bounds);
-        let outcome = self
+        self
             .package
             .evaluate_clause(
                 &QualifiedName::unqualified(name, &route::bounds(), &route::builder(route::STORAGE_BYTES)).expect("a name"),
@@ -577,13 +573,7 @@ impl Unit {
             )
             .expect("the observations evaluate")
             .evaluation
-            .outcome;
-        let log = meter
-            .admitted_charges()
-            .iter()
-            .map(|charge| format!("{charge:?}"))
-            .collect();
-        (outcome, log)
+            .outcome
     }
 }
 

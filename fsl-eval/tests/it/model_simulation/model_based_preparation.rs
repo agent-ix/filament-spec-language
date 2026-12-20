@@ -151,14 +151,26 @@ fn with_input<T>(
 struct CountAdmission(Cell<u64>);
 
 impl RootAdmission for CountAdmission {
-    fn parameter(&self, ty: &filament_exact::ValueType, value: &Value) -> bool {
+    fn parameter(
+        &self,
+        ty: &filament_exact::ValueType,
+        value: &Value,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<bool, filament_exact::Stop> {
         self.0.set(self.0.get() + 1);
-        NativeAdmission.parameter(ty, value, &route::bounds(), &route::builder(route::STORAGE_BYTES))
+        NativeAdmission.parameter(ty, value, bounds, storage)
     }
 
-    fn value(&self, ty: &filament_exact::ValueType, value: &Value) -> bool {
+    fn value(
+        &self,
+        ty: &filament_exact::ValueType,
+        value: &Value,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<bool, filament_exact::Stop> {
         self.0.set(self.0.get() + 1);
-        NativeAdmission.value(ty, value, &route::bounds(), &route::builder(route::STORAGE_BYTES))
+        NativeAdmission.value(ty, value, bounds, storage)
     }
 }
 

@@ -396,7 +396,7 @@ fn field_of(package: &CheckedPackage, value: &Value, name: &str) -> Value {
     };
     let types = package.checked().scope().types();
     let declaration = types
-        .composite(&composite.declaration().clone())
+        .composite(&composite.declaration().clone(), &route::bounds(), &route::builder(route::STORAGE_BYTES))
         .expect("the record is declared");
     let filament_semantic_value::declaration::CompositeShape::Record(fields) = declaration.shape()
     else {
@@ -977,7 +977,7 @@ fn two_aliases_of_one_model_agree_on_keys_order_and_equality() {
                 panic!("a record");
             };
             let filament_semantic_value::declaration::CompositeShape::Record(fields) = types
-                .composite(&lines.declaration().clone())
+                .composite(&lines.declaration().clone(), &route::bounds(), &route::builder(route::STORAGE_BYTES))
                 .unwrap()
                 .shape()
             else {

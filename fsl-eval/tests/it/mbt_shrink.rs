@@ -62,6 +62,7 @@ fn a_seeded_counterexample_shrinks_to_the_shortest_failing_prefix() {
             &shrunk.trace,
             filament_semantic_value::identity_limits::IdentityLimits::default(),
             |actual, recorded| system.findings_equal(actual, recorded, &route::bounds(), &route::builder(route::STORAGE_BYTES)),
+            &mut route::root(&route::bounds()),
         )
         .is_ok());
         let shorter =

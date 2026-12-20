@@ -84,6 +84,7 @@ fn seeded_model_traces_emit_replayable_boundary_partitions_deterministically() {
             &generated.trace,
             filament_semantic_value::identity_limits::IdentityLimits::default(),
             |actual, recorded| system.findings_equal(actual, recorded, &route::bounds(), &route::builder(route::STORAGE_BYTES)),
+            &mut route::root(&route::bounds()),
         )
         .is_ok());
     }
@@ -114,7 +115,7 @@ fn seeded_model_traces_emit_replayable_boundary_partitions_deterministically() {
             vec![initial],
             universe(&["c1", "c2"]),
             1_000_000,
-        ))
+        ), &mut route::root(&route::bounds()))
         .err();
         assert_eq!(
             refusal_of(failure),

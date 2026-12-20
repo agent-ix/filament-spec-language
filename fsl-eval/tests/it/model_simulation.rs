@@ -1130,11 +1130,9 @@ fn the_initial_state_is_anchored_to_its_initialization() {
     let s0 = world.start("s0", &[Obj("c1", 0, 0, None)]);
     let system = self::system(&world, vec![s0], &["c1"]);
     let findings = system
-        .successors(
-            &system
+        .successors(&system
                 .try_initial(&mut route::root(&route::bounds()))
-                .expect("the fixture native initial domain constructs")[0],
-        )
+                .expect("the fixture native initial domain constructs")[0], &mut route::root(&route::bounds()))
         .expect("expands")
         .findings;
     let [ModelFinding::InvariantViolated {
@@ -1595,6 +1593,7 @@ fn a_sampled_trace_replays_and_two_equal_runs_agree() {
         &sampled.trace,
         filament_semantic_value::identity_limits::IdentityLimits::default(),
         |actual, recorded| system.findings_equal(actual, recorded, &route::bounds(), &route::builder(route::STORAGE_BYTES)),
+        &mut route::root(&route::bounds()),
     )
     .is_ok());
 
@@ -1606,6 +1605,7 @@ fn a_sampled_trace_replays_and_two_equal_runs_agree() {
             &missing,
             filament_semantic_value::identity_limits::IdentityLimits::default(),
             |actual, recorded| system.findings_equal(actual, recorded, &route::bounds(), &route::builder(route::STORAGE_BYTES)),
+            &mut route::root(&route::bounds()),
         ),
         Err(ReplayWithError::Replay(ReplayError::FindingMismatch {
             step: 2
@@ -1643,6 +1643,7 @@ fn a_sampled_trace_replays_and_two_equal_runs_agree() {
         &stopped.trace,
         filament_semantic_value::identity_limits::IdentityLimits::default(),
         |actual, recorded| funded.findings_equal(actual, recorded, &route::bounds(), &route::builder(route::STORAGE_BYTES)),
+        &mut route::root(&route::bounds()),
     );
     assert!(matches!(
         replayed,

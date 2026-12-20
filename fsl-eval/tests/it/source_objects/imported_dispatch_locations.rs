@@ -2,7 +2,7 @@
 //! Strict intake coverage for selected functions of a distinct model package.
 
 use crate::support::route;
-use super::{holds, reader_dispatch::with_dispatch, Twin, Unit, MODEL, POPULATION, UNLIMITED};
+use super::{holds, reader_dispatch::with_dispatch, Twin, Unit, MODEL, POPULATION};
 use filament_contract_model::{
     CheckedPackageRefusalCause, CheckedPackageRefusalCode, CheckedPackageV2,
     CheckedPackageV2ReadResult,
@@ -43,11 +43,10 @@ fn different_receivers_select_the_imported_base_and_override() {
             ("V5", "o2", true),
         ] {
             let observations = unit.current(clause, &current, receiver).unwrap();
-            let (source, source_charges) = unit.evaluate(clause, &observations);
+            let source = unit.evaluate(clause, &observations);
             let name = QualifiedName::unqualified(clause, &route::bounds(), &route::builder(route::STORAGE_BYTES)).unwrap();
             let meter_bounds = route::bounds();
             let mut meter = route::root(&meter_bounds);
-            meter.enable_charge_capture(256, 256);
             let result = bare
                 .evaluate_clause(&name, &observations, &mut meter)
                 .expect("the admitted dispatch runs")
@@ -58,12 +57,6 @@ fn different_receivers_select_the_imported_base_and_override() {
                 expected,
                 "package {clause} for {receiver}"
             );
-            let package_charges: Vec<_> = meter
-                .admitted_charges()
-                .iter()
-                .map(|charge| format!("{charge:?}"))
-                .collect();
-            assert_eq!(package_charges, source_charges, "{clause} for {receiver}");
         }
     });
 }

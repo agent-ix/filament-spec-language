@@ -31,13 +31,25 @@ fn source_model_input_refuses_foreign_authority_before_root_admission() {
     use fsl_eval::simulation::model::{ModelBasedTestInput, ModelCheckInput};
     struct CountAdmission(std::cell::Cell<u64>);
     impl RootAdmission for CountAdmission {
-        fn parameter(&self, value_type: &ValueType, value: &Value) -> bool {
+        fn parameter(
+        &self,
+        value_type: &ValueType,
+        value: &Value,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<bool, filament_exact::Stop> {
             self.0.set(self.0.get() + 1);
-            NativeAdmission.parameter(value_type, value, &route::bounds(), &route::builder(route::STORAGE_BYTES))
+            NativeAdmission.parameter(value_type, value, bounds, storage)
         }
-        fn value(&self, value_type: &ValueType, value: &Value) -> bool {
+        fn value(
+        &self,
+        value_type: &ValueType,
+        value: &Value,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<bool, filament_exact::Stop> {
             self.0.set(self.0.get() + 1);
-            NativeAdmission.value(value_type, value, &route::bounds(), &route::builder(route::STORAGE_BYTES))
+            NativeAdmission.value(value_type, value, bounds, storage)
         }
     }
     let make = || world_with_level_bound(
@@ -1545,13 +1557,25 @@ fn root_admission_disagreement_is_a_failed_result_record() {
     struct AdmitSeven;
 
     impl RootAdmission for AdmitSeven {
-        fn parameter(&self, value_type: &filament_exact::ValueType, value: &Value) -> bool {
-            matches!(value, Value::Integer(value) if value == &filament_exact::Integer::from(7_i64))
-                || value_type.admits(value, &route::bounds(), &route::builder(route::STORAGE_BYTES))
+        fn parameter(
+        &self,
+        value_type: &filament_exact::ValueType,
+        value: &Value,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<bool, filament_exact::Stop> {
+            Ok(matches!(value, Value::Integer(value) if value == &filament_exact::Integer::from(7_i64))
+                || value_type.admits(value, bounds, storage)?)
         }
 
-        fn value(&self, value_type: &filament_exact::ValueType, value: &Value) -> bool {
-            value_type.admits(value, &route::bounds(), &route::builder(route::STORAGE_BYTES))
+        fn value(
+        &self,
+        value_type: &filament_exact::ValueType,
+        value: &Value,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<bool, filament_exact::Stop> {
+            value_type.admits(value, bounds, storage)
         }
     }
 
@@ -2409,13 +2433,12 @@ fn counter_temporal_run(
         10_000,
         ExplorationLimits::default()
             .with_max_states(100)
-            .with_max_transitions(1_000),
-        &mut route::root(&route::bounds()),
-    )
-    .expect("the run settles")
-}
-
-/// FR-752-AC-18: the candidate bound stops the initial state's expansion, so
+            .with_max_transiti(request(
+        &world,
+        vec![initial],
+        universe(&["c1"]),
+        max_candidates,
+    ), &mut route::root(&route::bounds()))-AC-18: the candidate bound stops the initial state's expansion, so
 /// every trace is a zero-step prefix. A false-extension clause that holds of
 /// the counter is not read as if the trace ended there.
 #[trace("FR-752-AC-18")]
@@ -3180,10 +3203,12 @@ fn no_initial_states_enumerate_the_supplied_keys_and_finite_fields() {
         .map(|state| {
             let state = state.state();
             assert_eq!(state.populations.len(), 1);
-            assert_eq!(
-                state.populations[&counters()]
-                    .keys()
-                    .map(|key| key.as_ref())
+ (request(
+        &world,
+        Vec::new(),
+        universe(&["c1", "c2"]),
+        1_000_000,
+    ), &mut route::root(&route::bounds()))              .map(|key| key.as_ref())
                     .collect::<Vec<_>>(),
                 ["c1", "c2"]
             );
@@ -3215,11 +3240,12 @@ fn no_initial_states_enumerate_the_supplied_keys_and_finite_fields() {
             assert!(roots.next().unwrap().is_ok());
         }
         assert!(
-            matches!(roots.next(), Some(Err(fsl_eval::simulation::InitialStateRefusal::OverBudget(limit))) if limit == budget)
-        );
-        assert!(roots.next().is_none());
-        #[cfg(feature = "test-support")]
-        assert_eq!(
+            matches!(roots.next(), Some(Err(fsl_eval::simulation::InitialStateRefusal::OverBudget(l(request(
+            &world,
+            Vec::new(),
+            universe(&["c1", "c2"]),
+            1_000_000,
+        ), &mut route::root(&route::bounds()))     assert_eq!(
             limited.generated_initial_count(),
             budget as u64,
             "the crossing recipe must not construct a model state"
@@ -3239,10 +3265,12 @@ fn no_initial_states_enumerate_the_supplied_keys_and_finite_fields() {
         }],
     };
     let mut roots =
-        fsl_eval::simulation::SubjectSystem::initial_for_check_with_symmetry(&symmetric, 2, &group);
-    let mut canonical = std::collections::BTreeSet::new();
-    for _ in 0..3 {
-        let state = roots.next().unwrap().unwrap();
+        fsl_eval::simulation::SubjectSystem::initial_for_check_with_symmetry(&symmetric, 2(request(
+        &world,
+        Vec::new(),
+        universe(&["c1", "c2"]),
+        1_000_000,
+    ), &mut route::root(&route::bounds()))ate = roots.next().unwrap().unwrap();
         let (state, _) = symmetric.canonical(&state, &group, &mut route::root(&route::bounds())).unwrap().unwrap();
         canonical.insert(
             symmetric
@@ -3390,9 +3418,12 @@ fn no_initial_states_enumerate_the_supplied_keys_and_finite_fields() {
         .expect("the fixture native initial prefix constructs");
     assert_eq!(prefix.len(), 2);
     for (index, state) in prefix.iter().enumerate() {
-        let objects = &state.state().populations[&counters()];
-        assert_eq!(objects.len(), wide_keys.len());
-        for key in &wide_keys[..wide_keys.len() - 1] {
+        let objects = &state.state().populations[&counters()(request(
+        &world,
+        Vec::new(),
+        universe(&borrowed_keys),
+        1_000_000,
+    ), &mut route::root(&route::bounds()))1] {
             assert_eq!(int_field(state.state(), key, "value"), "0");
         }
         assert_eq!(
@@ -3544,11 +3575,12 @@ fn no_initial_operation_coverage_admits_roots_before_materialization() {
             ExplorationLimits {
                 max_states: budget,
                 ..ExplorationLimits::default()
-            },
-            &mut route::root(&route::bounds()),
-        )
-        .unwrap();
-        assert_eq!(result.result, ModelBasedTestEvidence::Tested);
+      (request(
+            &world,
+            Vec::new(),
+            universe(&["c1", "c2"]),
+            1_000_000,
+        ), &mut route::root(&route::bounds()))lBasedTestEvidence::Tested);
         let operations = result.operations.unwrap();
         assert_eq!(operations.len(), 1);
         match &operations[0].status {
@@ -3592,11 +3624,12 @@ fn no_initial_operation_coverage_admits_roots_before_materialization() {
         },
         &mut route::root(&route::bounds()),
     )
-    .unwrap();
-    assert_eq!(result.result, ModelBasedTestEvidence::Incomplete);
-    assert_eq!(
-        result.cause,
-        Some(ModelBasedTestCause::InitialStateLimit { value: 1 })
+    .unwrap();(request(
+        &failing,
+        Vec::new(),
+        universe(&["c1", "c2"]),
+        1_000_000,
+    ), &mut route::root(&route::bounds()))        Some(ModelBasedTestCause::InitialStateLimit { value: 1 })
     );
     assert!(result.counterexample.is_none());
     assert_eq!(
@@ -3747,10 +3780,12 @@ fn no_initial_native_invariant_guard_runs_after_the_refusal_prefix() {
         8,
         10_000,
         ExplorationLimits {
-            max_states: 4,
-            ..ExplorationLimits::default()
-        },
-        &mut route::root(&route::bounds()),
+            max_s(request(
+        &failing,
+        Vec::new(),
+        universe(&["c1", "c2"]),
+        1_000_000,
+    ), &mut route::root(&route::bounds())),
     )
     .unwrap();
     assert_eq!(discarded.result, ModelBasedTestEvidence::Inconclusive);
@@ -3829,9 +3864,12 @@ fn no_initial_native_invariant_undefined_retains_its_undetermined_outcome() {
         },
         &mut route::root(&route::bounds()),
     )
-    .unwrap_err();
-    assert!(
-        matches!(refusal, ModelBasedTestError::InvariantUndetermined { clause } if clause == "Uncertain"),
+    .unw(request(
+        &uncertain,
+        Vec::new(),
+        universe(&["c1", "c2"]),
+        1_000_000,
+    ), &mut route::root(&route::bounds()))lause == "Uncertain"),
         "an undefined predicate is not a false verdict or an anchor refusal"
     );
 }

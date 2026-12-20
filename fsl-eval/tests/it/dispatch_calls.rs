@@ -1279,6 +1279,8 @@ fn ab_bridge_declarations(
         "fixture".to_owned(),
         &mut meter,
         filament_semantic_value::identity_limits::IdentityLimits::default(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .unwrap_or_else(|refusal| {
         panic!("expected a linked, checked dispatch family, got {refusal:?}")
@@ -1921,6 +1923,8 @@ fn d06_bridge_ancestor_let_binder_colliding_with_descendant_parameter_does_not_c
         "fixture".to_owned(),
         &mut meter,
         filament_semantic_value::identity_limits::IdentityLimits::default(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .unwrap_or_else(|refusal| {
         panic!("expected a linked, checked dispatch family, got {refusal:?}")
@@ -2188,6 +2192,8 @@ fn bridge_links_a_real_family_and_evaluates_through_the_built_table() {
         "fixture".to_owned(),
         &mut meter,
         filament_semantic_value::identity_limits::IdentityLimits::default(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .unwrap_or_else(|refusal| {
         panic!("expected a linked, checked dispatch family, got {refusal:?}")
@@ -2284,9 +2290,11 @@ fn bridge_environment_admits_a_subtype_argument_at_a_supertype_parameter() {
         "fixture".to_owned(),
         &mut meter,
         filament_semantic_value::identity_limits::IdentityLimits::default(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .unwrap_or_else(|refusal| panic!("expected a linked dispatch family, got {refusal:?}"));
-    let conforms = declarations.types.conforms(&b_type.clone(), &a_type.clone());
+    let conforms = declarations.types.conforms(&b_type.clone(), &a_type.clone(), &route::bounds(), &route::builder(route::STORAGE_BYTES));
     let package = declarations
         .check(
             CheckMode::Linked,
@@ -2382,6 +2390,8 @@ fn bridge_links_an_object_type_specializing_a_process() {
         "fixture".to_owned(),
         &mut meter,
         filament_semantic_value::identity_limits::IdentityLimits::default(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .unwrap_or_else(|refusal| panic!("expected a linked dispatch family, got {refusal:?}"));
     declarations
@@ -2480,6 +2490,8 @@ fn d01_runtime_dispatches_d_and_c_receivers_and_stops_when_cancelled() {
         "fixture".to_owned(),
         &mut normalization_meter,
         filament_semantic_value::identity_limits::IdentityLimits::default(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .unwrap_or_else(|refusal| panic!("expected D01's linked dispatch family, got {refusal:?}"));
     let types = declarations_a.types.clone();
@@ -2745,6 +2757,8 @@ fn bridge_exposes_dispatch_through_an_inherited_static_type_that_never_redefines
         "fixture".to_owned(),
         &mut meter,
         filament_semantic_value::identity_limits::IdentityLimits::default(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .unwrap_or_else(|refusal| {
         panic!("expected a linked, checked dispatch family, got {refusal:?}")
@@ -2842,6 +2856,8 @@ fn not_a_query_refusal(domain_package: &DomainPackage) -> DispatchBridgeRefusal 
         "fixture".to_owned(),
         &mut meter,
         filament_semantic_value::identity_limits::IdentityLimits::default(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect_err("a non-query dispatch target must refuse, not link")
 }
@@ -3046,6 +3062,8 @@ fn checked_dispatch_operation_checks_root_key_first_not_record_order() {
         "fixture".to_owned(),
         &mut meter,
         filament_semantic_value::identity_limits::IdentityLimits::default(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect_err("neither candidate declares a result: the family must refuse, not link");
     match refusal {
