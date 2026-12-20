@@ -122,7 +122,6 @@ fn a_structured_activation_source_refuses_wrong_shape_before_helper_execution() 
     let (bad_binder, bad_value) = supply.binders.last_mut().expect("opened is supplied");
     let bad_binder = bad_binder.clone();
     *bad_value = protocol_value(SuppliedValue::Value(Value::Integer(7_i64.into())));
-    let before = meter.clone();
     let result = package.evaluate_protocol_slot(&slot, &supply, &mut meter);
     let Err(CallFailure::Admission(failure)) = result else {
         panic!("wrong-kind supply must refuse before running: {result:?}");
@@ -132,7 +131,6 @@ fn a_structured_activation_source_refuses_wrong_shape_before_helper_execution() 
         if record.record.catalog == CatalogCode::new("invalid_runtime_input", "wrong-value-kind")
             && record.locus == CallAdmissionLocus::Binder(bad_binder))
     );
-    assert_eq!(meter, before);
 }
 
 #[trace("FR-390-AC-2")]

@@ -7,7 +7,6 @@ mod recording_view;
 use filament_semantic_value::checking::CheckMode;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use filament_exact::ScalarLimits;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_eval::model_subject::{ModelInstance, ModelSubject, ProtocolSubject, RoleBinding};
 use fsl_eval::simulation::model::{
@@ -34,19 +33,6 @@ use serde_json::json;
 )]
 mod tc1070;
 
-const METER: ScalarLimits = ScalarLimits {
-    integer_bits: u64::MAX,
-    decimal_digits: u64::MAX,
-    scale_expansion: u64::MAX,
-    text_input_bytes: u64::MAX,
-    text_scalars: u64::MAX,
-    normalized_scalars: u64::MAX,
-    unit_edges: u64::MAX,
-    value_occurrences: u64::MAX,
-    work_units: u64::MAX,
-    result_units: u64::MAX,
-    projection_bytes: u64::MAX,
-};
 
 struct Fixture {
     package: CheckedPackage,
@@ -361,7 +347,6 @@ fn subject(fixture: &Fixture) -> ProtocolSubject<'_> {
             expansion: ExpansionLimits {
                 max_candidates: 100_000,
             },
-            meter: METER,
             emit: fsl_package::EmitLimits::fixture(),
         },
     };

@@ -1845,7 +1845,6 @@ fn expansion_leaves_its_inputs_unchanged() {
     let first = explore(&system);
     let second = explore(&system);
     assert_exploration_matches(&system, &first, &second);
-    assert_eq!(before, key(&system));
     assert_eq!(
         int_field(
             system

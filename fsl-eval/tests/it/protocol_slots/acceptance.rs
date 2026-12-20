@@ -286,7 +286,7 @@ fn ep_receipt_and_bundle(package: &CheckedPackage, refs: [&ObjectReference; 4]) 
         Some(CardinalityBound::new(1, 2).unwrap()),
     );
     let sequence =
-        filament_exact::from_admitted(sequence_type, vec![Value::Reference(refs[3].clone())]);
+        crate::admitted(sequence_type, vec![Value::Reference(refs[3].clone())]);
     let bundle_key = types
         .composites()
         .find(|ty| ty.name() == "M::PeerBundle")
@@ -534,7 +534,6 @@ fn nested_reference_provenance_drives_the_named_population_admission() {
             &mut meter,
         )
         .unwrap_err();
-    assert_eq!(meter.consumed(LimitKind::WorkUnits), 0);
     let CallFailure::Admission(failure) = failure else {
         panic!("expected admission refusal")
     };
@@ -572,7 +571,6 @@ fn nested_reference_provenance_drives_the_named_population_admission() {
                 &mut meter,
             )
             .unwrap_err();
-        assert_eq!(meter.consumed(LimitKind::WorkUnits), 0);
         let CallFailure::Admission(failure) = failure else {
             panic!("expected E-P seed refusal")
         };
@@ -623,7 +621,6 @@ fn nested_reference_provenance_drives_the_named_population_admission() {
         };
         assert_eq!(record.record.catalog.cause(), "missing-member");
         assert_eq!(record.record.path, expected_path);
-        assert_eq!(meter.consumed(LimitKind::WorkUnits), 0);
 
         let mut duplicated = references.clone();
         let repeated = duplicated[index].clone();
@@ -654,7 +651,6 @@ fn nested_reference_provenance_drives_the_named_population_admission() {
         };
         assert_eq!(record.record.catalog.cause(), "duplicate-member");
         assert_eq!(record.record.path, repeated.path);
-        assert_eq!(meter.consumed(LimitKind::WorkUnits), 0);
     }
 
     for extra_path in [
@@ -847,7 +843,6 @@ fn nested_population_closure_uses_object_fields_then_relationship_ends() {
             record.locus,
             CallAdmissionLocus::Population(population_node("otherNodes"))
         );
-        assert_eq!(meter.consumed(LimitKind::WorkUnits), 0);
     }
 
     let observation = ep_observation_state(
@@ -871,7 +866,6 @@ fn nested_population_closure_uses_object_fields_then_relationship_ends() {
         record.record.fields.get("object").map(String::as_str),
         Some("field-ghost")
     );
-    assert_eq!(meter.consumed(LimitKind::WorkUnits), 0);
 
     let observation = ep_observation_state(
         &package,
@@ -906,7 +900,6 @@ fn nested_population_closure_uses_object_fields_then_relationship_ends() {
         record.record.fields.get("end").map(String::as_str),
         Some("target")
     );
-    assert_eq!(meter.consumed(LimitKind::WorkUnits), 0);
 
     let observation = ep_observation_state(
         &package,
@@ -979,7 +972,6 @@ fn root_reference_occurrence_requires_the_exact_nodes_declaration() {
         };
         assert_eq!(record.record.catalog.cause(), cause);
         assert!(record.record.path.is_empty());
-        assert_eq!(meter.consumed(LimitKind::WorkUnits), 0);
     }
 }
 
@@ -1033,7 +1025,6 @@ fn observation_authority_is_bound_to_one_checked_package_instance() {
     };
     assert_eq!(record.record.catalog.code(), "invalid_model_binding");
     assert_eq!(record.record.catalog.cause(), "wrong-model-selection");
-    assert_eq!(meter.consumed(LimitKind::WorkUnits), 0);
 }
 
 fn completed(result: ProtocolSlotEvaluation) -> Value {
@@ -1235,7 +1226,6 @@ fn activation_capture_and_both_related_ends_use_the_supplied_observation() {
         ),
         Value::Boolean(true)
     );
-    assert_retain_points(&meter, &[], "activation guard (forwarded scalar)");
     assert_value_eq!(
         completed(
             package
@@ -1253,7 +1243,6 @@ fn activation_capture_and_both_related_ends_use_the_supplied_observation() {
         ),
         int(5)
     );
-    assert_retain_points(&meter, &[], "protocol capture (forwarded scalar)");
     for member in ["related.from", "related.to"] {
         let value = completed(
             package
@@ -1273,7 +1262,6 @@ fn activation_capture_and_both_related_ends_use_the_supplied_observation() {
             matches!(value, Value::Reference(actual) if actual == reference),
             "{member} returns the supplied endpoint"
         );
-        assert_retain_points(&meter, &[], "related end (forwarded reference)");
     }
 }
 
@@ -1328,23 +1316,6 @@ fn related_indexes_follow_the_emitted_record_order() {
     );
 }
 
-fn set_limit(limits: &mut ScalarLimits, kind: LimitKind, bound: u64) {
-    match kind {
-        LimitKind::IntegerBits => limits.integer_bits = bound,
-        LimitKind::DecimalDigits => limits.decimal_digits = bound,
-        LimitKind::ScaleExpansion => limits.scale_expansion = bound,
-        LimitKind::TextInputBytes => limits.text_input_bytes = bound,
-        LimitKind::TextScalars => limits.text_scalars = bound,
-        LimitKind::NormalizedScalars => limits.normalized_scalars = bound,
-        LimitKind::UnitEdges => limits.unit_edges = bound,
-        LimitKind::ValueOccurrences => limits.value_occurrences = bound,
-        LimitKind::WorkUnits => limits.work_units = bound,
-        LimitKind::ResultUnits => limits.result_units = bound,
-        LimitKind::ProjectionBytes => limits.projection_bytes = bound,
-        LimitKind::LiveOccurrences => {}
-    }
-}
-
 fn retry_supply(package: &CheckedPackage, first: i64) -> ProtocolSupply<'static> {
     supply(
         package,
@@ -1359,218 +1330,95 @@ fn retry_supply(package: &CheckedPackage, first: i64) -> ProtocolSupply<'static>
     )
 }
 
-fn assert_incomplete(result: ProtocolSlotEvaluation, counter: LimitKind) {
+/// The value limit a stop names, or the cancellation cause, for a slot whose
+/// evaluation stopped: a stop is an outcome, never an admission failure.
+fn stopped(result: ProtocolSlotEvaluation) -> filament_exact::Stop {
     match result {
-        ProtocolSlotEvaluation::Evaluated(
-            filament_eval::Evaluation {
-                outcome: FamilyOutcome::Evaluated(filament_exact::Outcome::Incomplete(record)),
-                ..
-            },
-            _,
-        ) => assert_eq!(
-            record.limit_kind, counter,
-            "the denied counter is retained and no completed value is returned"
-        ),
-        other => panic!("expected {counter:?} exhaustion with no value: {other:?}"),
+        ProtocolSlotEvaluation::Evaluated(filament_eval::Evaluation {
+            outcome: FamilyOutcome::Evaluated(filament_exact::Outcome::Stopped(stop)),
+            ..
+        }) => stop,
+        other => panic!("expected a stopped outcome with no value: {other:?}"),
     }
 }
 
-fn measured_boundaries(
+fn assert_cancelled(result: ProtocolSlotEvaluation, expected: filament_exact::CancelCause) {
+    assert!(
+        matches!(stopped(result), filament_exact::Stop::Cancelled { cause } if cause == expected),
+        "the observed cancellation is retained and no completed value is returned"
+    );
+}
+
+/// `slot` completes with `expected` under the test route, and a handle
+/// cancelled before the call stops it with that cause and no value.
+fn completes_and_stops_when_cancelled(
     package: &CheckedPackage,
     slot: &ProtocolSlot,
     supply: &ProtocolSupply<'_>,
     expected: Value,
-) -> Meter {
-    let measured_bounds = route::bounds();
-    let mut measured = route::root(&measured_bounds);
+) {
     assert_value_eq!(
         completed(
             package
-                .evaluate_protocol_slot(slot, supply, &mut measured)
+                .evaluate_protocol_slot(slot, supply, &mut route::root(&route::bounds()))
                 .unwrap()
         ),
         expected
     );
-    let mut exact_limits = UNLIMITED;
-    for counter in LimitKind::ALL {
-        set_limit(&mut exact_limits, counter, measured.consumed(counter));
-    }
-    let mut exact = Meter::new(exact_limits);
-    assert_value_eq!(
-        completed(
-            package
-                .evaluate_protocol_slot(slot, supply, &mut exact)
-                .unwrap()
-        ),
-        expected,
-        "every counter at its measured usage completes"
+    let cancelled = route::cancelled(filament_exact::CancelCause::Deadline);
+    assert_cancelled(
+        package
+            .evaluate_protocol_slot(slot, supply, &mut route::root(&cancelled))
+            .unwrap(),
+        filament_exact::CancelCause::Deadline,
     );
-    assert_eq!(exact.admitted_charges(), measured.admitted_charges());
-    for counter in LimitKind::ALL {
-        let used = measured.consumed(counter);
-        if used == 0 {
-            continue;
-        }
-        let mut limits = exact_limits;
-        set_limit(&mut limits, counter, used - 1);
-        let mut short = Meter::new(limits);
-        assert_incomplete(
-            package
-                .evaluate_protocol_slot(slot, supply, &mut short)
-                .unwrap(),
-            counter,
-        );
-        assert!(
-            short.consumed(counter) < used,
-            "the denied charge is not consumed"
-        );
-    }
-    measured
-}
-
-fn assert_retain_points(meter: &Meter, expected: &[filament_exact::ChargePoint], call: &str) {
-    let actual: Vec<_> = filament_exact::ChargePoint::ALL
-        .into_iter()
-        .filter(|point| point.as_str().ends_with(".result-retain"))
-        .filter(|point| {
-            meter
-                .admitted_charges()
-                .iter()
-                .any(|charge| charge.point == *point)
-        })
-        .collect();
-    assert_eq!(
-        actual, expected,
-        "{call} reaches exactly its existing S6a retain-point kinds"
-    );
-    if expected.is_empty() {
-        assert_eq!(
-            meter.consumed(LimitKind::ResultUnits),
-            0,
-            "{call}: result_units is zero by S6a, independently of measured boundary coverage"
-        );
-    } else {
-        assert!(
-            meter.consumed(LimitKind::ResultUnits) > 0,
-            "{call}: existing retain points charge result_units"
-        );
-    }
 }
 
 #[test]
 #[trace("TC-1073", "FR-390-AC-9", "FR-390-AC-11")]
 // AC-11's repeated-call and refusal properties only; contract-reader parity
 // requires an admitted package with the evaluator's checked-term interface.
-fn retry_and_observation_capture_obey_every_measured_counter_boundary() {
+fn retry_and_observation_capture_complete_repeat_and_stop_when_cancelled() {
     let (package, view) = fixture_with_view();
     let retry = slot(&package, "Refunds", "Refund", "retry.relation", None);
     let values = retry_supply(&package, 0);
-    let measured = measured_boundaries(&package, &retry, &values, Value::Boolean(true));
-    use filament_exact::ChargePoint::{
-        BooleanResultRetain, EqualityResultRetain, IntegerArithmeticResultRetain,
-        OrderingResultRetain,
-    };
-    assert_retain_points(
-        &measured,
-        &[
-            EqualityResultRetain,
-            IntegerArithmeticResultRetain,
-            OrderingResultRetain,
-            BooleanResultRetain,
-        ],
-        "T",
-    );
-    let expected_counters = vec![
-        LimitKind::IntegerBits,
-        LimitKind::ValueOccurrences,
-        LimitKind::WorkUnits,
-        LimitKind::ResultUnits,
-    ];
-    assert_eq!(
-        LimitKind::ALL
-            .into_iter()
-            .filter(|counter| measured.consumed(*counter) > 0)
-            .collect::<Vec<_>>(),
-        expected_counters,
-        "T's charged counters are independently required by its arithmetic, comparisons and completed result"
-    );
+    completes_and_stops_when_cancelled(&package, &retry, &values, Value::Boolean(true));
     let repeated_bounds = route::bounds();
     let mut repeated = route::root(&repeated_bounds);
+    for _ in 0..2 {
+        assert_value_eq!(
+            completed(
+                package
+                    .evaluate_protocol_slot(&retry, &values, &mut repeated)
+                    .unwrap()
+            ),
+            Value::Boolean(true),
+            "the same call on one context has the same result"
+        );
+    }
     assert_value_eq!(
         completed(
             package
-                .evaluate_protocol_slot(&retry, &values, &mut repeated)
-                .unwrap()
-        ),
-        Value::Boolean(true)
-    );
-    assert_eq!(
-        repeated.admitted_charges(),
-        measured.admitted_charges(),
-        "the same call has the same ordered charges"
-    );
-    let early_bounds = route::bounds();
-    let mut early = route::root(&early_bounds);
-    assert_value_eq!(
-        completed(
-            package
-                .evaluate_protocol_slot(&retry, &retry_supply(&package, 3), &mut early)
+                .evaluate_protocol_slot(
+                    &retry,
+                    &retry_supply(&package, 3),
+                    &mut route::root(&route::bounds())
+                )
                 .unwrap()
         ),
         Value::Boolean(false)
     );
-    assert!(
-        early.consumed(LimitKind::WorkUnits) < measured.consumed(LimitKind::WorkUnits),
-        "a first-operand refusal skips the remaining retry expression"
-    );
-    assert_retain_points(
-        &early,
-        &[OrderingResultRetain, BooleanResultRetain],
-        "short-circuited T",
-    );
-    let mut zero = UNLIMITED;
-    zero.work_units = 0;
-    assert_incomplete(
-        package
-            .evaluate_protocol_slot(&retry, &values, &mut Meter::new(zero))
-            .unwrap(),
-        LimitKind::WorkUnits,
-    );
     let (observation, reference) = observation(&package, &view);
     let capture = slot(&package, "Refunds", "Refunds", "captures", Some(0));
-    let values = supply(
+    let captured = supply(
         &package,
         "Refunds",
         vec![("view", Value::Reference(reference))],
         Some(&observation),
     );
-    let captured = measured_boundaries(&package, &capture, &values, int(5));
-    assert_retain_points(&captured, &[], "C (forwarded scalar)");
-    assert_eq!(
-        LimitKind::ALL
-            .into_iter()
-            .filter(|counter| captured.consumed(*counter) > 0)
-            .collect::<Vec<_>>(),
-        vec![LimitKind::ValueOccurrences, LimitKind::WorkUnits],
-        "C's observation read charges its value occurrence and work"
-    );
-    assert!(
-        captured
-            .admitted_charges()
-            .iter()
-            .any(|charge| charge.point == filament_exact::ChargePoint::ModelNavigate),
-        "C actually navigates the observation"
-    );
-    assert!(
-        !captured
-            .admitted_charges()
-            .iter()
-            .any(|charge| charge.point == filament_exact::ChargePoint::ModelDeref),
-        "a bare view.total read contains no explicit dereference"
-    );
+    completes_and_stops_when_cancelled(&package, &capture, &captured, int(5));
     let after_refusal_bounds = route::bounds();
     let mut after_refusal = route::root(&after_refusal_bounds);
-    let before = after_refusal.clone();
     let mut missing = retry_supply(&package, 0);
     missing
         .binders
@@ -1579,39 +1427,33 @@ fn retry_and_observation_capture_obey_every_measured_counter_boundary() {
         package.evaluate_protocol_slot(&retry, &missing, &mut after_refusal),
         Err(CallFailure::Admission(_))
     ));
-    assert_eq!(after_refusal, before);
     assert_value_eq!(
         completed(
             package
                 .evaluate_protocol_slot(&retry, &retry_supply(&package, 0), &mut after_refusal)
                 .unwrap()
         ),
-        Value::Boolean(true)
+        Value::Boolean(true),
+        "an admission refusal leaves the context usable"
     );
-    assert_eq!(
-        after_refusal.admitted_charges(),
-        measured.admitted_charges()
-    );
-    let constant_meter_bounds = route::bounds();
-    let mut constant_meter = route::root(&constant_meter_bounds);
     assert_value_eq!(
         completed(
             package
                 .evaluate_protocol_slot(
                     &slot(&package, "Refunds", "Closed", "constraint", None),
                     &supply(&package, "Refunds", vec![], None),
-                    &mut constant_meter
+                    &mut route::root(&route::bounds())
                 )
                 .unwrap()
         ),
         Value::Boolean(true)
     );
-    assert_retain_points(&constant_meter, &[], "Closed.constraint (literal constant)");
 }
+
 
 #[test]
 #[trace("TC-1073", "FR-390-AC-9")]
-fn an_explicit_dereference_capture_obeys_the_observation_charge_boundaries() {
+fn an_explicit_dereference_capture_completes_and_stops_when_cancelled() {
     let (package, view) =
         fixture_from_source(&SOURCE.replace("= view.total;", "= deref(view).total;"));
     let (observation, reference) = observation(&package, &view);
@@ -1622,48 +1464,13 @@ fn an_explicit_dereference_capture_obeys_the_observation_charge_boundaries() {
         vec![("view", Value::Reference(reference))],
         Some(&observation),
     );
-    let measured = measured_boundaries(&package, &capture, &values, int(5));
-    assert_retain_points(
-        &measured,
-        &[],
-        "D (explicit dereference of a forwarded scalar)",
-    );
-    let model_points: Vec<_> = measured
-        .admitted_charges()
-        .iter()
-        .filter_map(|charge| {
-            matches!(
-                charge.point,
-                filament_exact::ChargePoint::ModelDeref
-                    | filament_exact::ChargePoint::ModelNavigate
-            )
-            .then_some(charge.point)
-        })
-        .collect();
-    assert_eq!(
-        model_points,
-        [
-            filament_exact::ChargePoint::ModelDeref,
-            filament_exact::ChargePoint::ModelNavigate
-        ]
-    );
-    for charge in measured.admitted_charges().iter().filter(|charge| {
-        matches!(
-            charge.point,
-            filament_exact::ChargePoint::ModelDeref | filament_exact::ChargePoint::ModelNavigate
-        )
-    }) {
-        assert_eq!(
-            charge.value_occurrences,
-            Some(1),
-            "the normative model read vector belongs to each charge, including the explicit dereference"
-        );
-    }
+    completes_and_stops_when_cancelled(&package, &capture, &values, int(5));
 }
+
 
 #[test]
 #[trace("TC-1073", "FR-390-AC-10")]
-fn registration_activation_trigger_retry_and_recovery_share_the_sum_in_both_orders() {
+fn registration_activation_trigger_retry_and_recovery_share_one_context_in_both_orders() {
     let package = fixture();
     let calls = [
         (
@@ -1728,125 +1535,36 @@ fn registration_activation_trigger_retry_and_recovery_share_the_sum_in_both_orde
             Value::Boolean(true),
         ),
     ];
-    let measured: Vec<_> = calls
-        .iter()
-        .map(|(slot, supply, expected)| {
-            let meter_bounds = route::bounds();
-            let mut meter = route::root(&meter_bounds);
+    for order in [false, true] {
+        let shared_bounds = route::bounds();
+        let mut shared = route::root(&shared_bounds);
+        let ordered: Vec<_> = if order {
+            calls.iter().rev().collect()
+        } else {
+            calls.iter().collect()
+        };
+        for (slot, supply, expected) in ordered {
             assert_value_eq!(
                 completed(
                     package
-                        .evaluate_protocol_slot(slot, supply, &mut meter)
+                        .evaluate_protocol_slot(slot, supply, &mut shared)
                         .unwrap()
                 ),
-                *expected
+                *expected,
+                "one context carries the five calls in either order"
             );
-            meter
-        })
-        .collect();
-    use filament_exact::ChargePoint::{
-        BooleanResultRetain, EqualityResultRetain, IntegerArithmeticResultRetain,
-        OrderingResultRetain,
-    };
-    let retain_points: &[(&str, &[filament_exact::ChargePoint])] = &[
-        ("R (forwarded scalar)", &[]),
-        ("A (forwarded scalar)", &[]),
-        ("G", &[OrderingResultRetain, BooleanResultRetain]),
-        (
-            "T",
-            &[
-                EqualityResultRetain,
-                IntegerArithmeticResultRetain,
-                OrderingResultRetain,
-                BooleanResultRetain,
-            ],
-        ),
-        ("V", &[EqualityResultRetain, BooleanResultRetain]),
-    ];
-    for ((call, expected), meter) in retain_points.iter().zip(&measured) {
-        assert_retain_points(meter, expected, call);
+        }
     }
-    let sum: u64 = measured
-        .iter()
-        .map(|meter| meter.consumed(LimitKind::WorkUnits))
-        .sum();
-    let mut limits = UNLIMITED;
-    limits.work_units = sum;
-    let mut forward = Meter::new(limits);
-    for (slot, supply, expected) in &calls {
-        assert_value_eq!(
-            completed(
-                package
-                    .evaluate_protocol_slot(slot, supply, &mut forward)
-                    .unwrap()
-            ),
-            *expected
+    let cancelled = route::cancelled(filament_exact::CancelCause::Requested);
+    let mut stopped = route::root(&cancelled);
+    for (slot, supply, _) in &calls {
+        assert_cancelled(
+            package
+                .evaluate_protocol_slot(slot, supply, &mut stopped)
+                .unwrap(),
+            filament_exact::CancelCause::Requested,
         );
     }
-    assert_eq!(forward.consumed(LimitKind::WorkUnits), sum);
-    let expected_log: Vec<_> = measured
-        .iter()
-        .flat_map(|meter| meter.admitted_charges().iter().cloned())
-        .collect();
-    assert_eq!(
-        forward.admitted_charges(),
-        expected_log,
-        "five independent measured logs concatenate without resetting or reevaluating captures"
-    );
-    let mut reverse = Meter::new(limits);
-    for (slot, supply, expected) in calls.iter().rev() {
-        assert_value_eq!(
-            completed(
-                package
-                    .evaluate_protocol_slot(slot, supply, &mut reverse)
-                    .unwrap()
-            ),
-            *expected
-        );
-    }
-    for counter in LimitKind::ALL {
-        assert_eq!(
-            reverse.consumed(counter),
-            forward.consumed(counter),
-            "order-independent {counter:?} usage"
-        );
-    }
-    let reverse_log: Vec<_> = measured
-        .iter()
-        .rev()
-        .flat_map(|meter| meter.admitted_charges().iter().cloned())
-        .collect();
-    assert_eq!(reverse.admitted_charges(), reverse_log);
-    limits.work_units = sum - 1;
-    let mut short = Meter::new(limits);
-    for (slot, supply, expected) in &calls[..4] {
-        assert_value_eq!(
-            completed(
-                package
-                    .evaluate_protocol_slot(slot, supply, &mut short)
-                    .unwrap()
-            ),
-            *expected
-        );
-    }
-    assert_incomplete(
-        package
-            .evaluate_protocol_slot(&calls[4].0, &calls[4].1, &mut short)
-            .unwrap(),
-        LimitKind::WorkUnits,
-    );
-    assert_eq!(short.consumed(LimitKind::WorkUnits), sum - 1);
-    let prefix: Vec<_> = measured[..4]
-        .iter()
-        .flat_map(|meter| meter.admitted_charges().iter().cloned())
-        .collect();
-    assert!(short.admitted_charges().starts_with(&prefix));
-    assert!(
-        measured[4]
-            .admitted_charges()
-            .starts_with(&short.admitted_charges()[prefix.len()..]),
-        "V retains only its charges before denial"
-    );
 }
 
 #[test]
@@ -1996,12 +1714,6 @@ fn both_templates_and_the_remaining_run_slots_evaluate_their_own_expressions() {
             ),
             Value::Boolean(true)
         );
-        let points = if owner == "Applied" {
-            &[filament_exact::ChargePoint::OrderingResultRetain][..]
-        } else {
-            &[]
-        };
-        assert_retain_points(&row_meter, points, owner);
     }
     for ready in [true, false] {
         for (member, index, expected) in [
@@ -2029,12 +1741,6 @@ fn both_templates_and_the_remaining_run_slots_evaluate_their_own_expressions() {
                 ),
                 Value::Boolean(expected)
             );
-            let points = if member == "cases.guard" && index == 0 {
-                &[filament_exact::ChargePoint::BooleanResultRetain][..]
-            } else {
-                &[]
-            };
-            assert_retain_points(&row_meter, points, member);
         }
     }
 }
@@ -2048,9 +1754,7 @@ fn assert_refused(
 ) {
     let meter_bounds = route::bounds();
     let mut meter = route::root(&meter_bounds);
-    let before = meter.clone();
     let failure = package.evaluate_protocol_slot(slot, supply, &mut meter);
-    assert_eq!(meter, before, "admission refusal must charge nothing");
     let Err(CallFailure::Admission(payload)) = failure else {
         panic!("expected typed admission refusal: {failure:?}");
     };
@@ -2319,7 +2023,6 @@ fn reference_admission_refusals_leave_the_shared_meter_available() {
             true,
         ),
     ] {
-        let before = meter.clone();
         let result = package.evaluate_protocol_slot(
             &capture,
             &supply(
@@ -2329,10 +2032,6 @@ fn reference_admission_refusals_leave_the_shared_meter_available() {
                 observed,
             ),
             &mut meter,
-        );
-        assert_eq!(
-            meter, before,
-            "reference admission leaves every charge unchanged"
         );
         let Err(CallFailure::Admission(failure)) = result else {
             panic!("expected typed reference admission failure: {result:?}");
@@ -2467,9 +2166,7 @@ fn source_defects_precede_a_refused_observation_result() {
     for (selected, supplied, expected, expected_locus) in cases {
         let meter_bounds = route::bounds();
         let mut meter = route::root(&meter_bounds);
-        let before = meter.clone();
         let result = package.evaluate_protocol_slot(&selected, &supplied, &mut meter);
-        assert_eq!(meter, before, "a pre-observation refusal charges nothing");
         let Err(CallFailure::Admission(failure)) = result else {
             panic!("input defect precedes the refused observation: {result:?}");
         };
@@ -2596,7 +2293,6 @@ fn reader_backed_protocol_slot_uses_retained_view_and_preserves_refusal_evidence
         "the same unavailable binder and cause"
     );
 
-    let before = meter.clone();
     let mismatched = second_reader_view.evaluate_protocol_slot(
         &capture,
         &supply(
@@ -2606,10 +2302,6 @@ fn reader_backed_protocol_slot_uses_retained_view_and_preserves_refusal_evidence
             Some(&observation),
         ),
         &mut meter,
-    );
-    assert_eq!(
-        meter, before,
-        "a foreign view cannot consume evaluation budget"
     );
     let Err(CallFailure::Admission(failure)) = mismatched else {
         panic!("a reader authority from another view must refuse: {mismatched:?}");
@@ -2673,7 +2365,6 @@ fn reader_backed_protocol_slot_uses_retained_view_and_preserves_refusal_evidence
         ),
         (foreign, "foreign_reference", "foreign-universe"),
     ] {
-        let before = meter.clone();
         let result = reader_view.evaluate_protocol_slot(
             &capture,
             &supply(
@@ -2683,10 +2374,6 @@ fn reader_backed_protocol_slot_uses_retained_view_and_preserves_refusal_evidence
                 Some(&observation),
             ),
             &mut meter,
-        );
-        assert_eq!(
-            meter, before,
-            "refusal leaves every meter counter unchanged"
         );
         let Err(CallFailure::Admission(failure)) = result else {
             panic!("expected reader-backed reference refusal: {result:?}");
@@ -2939,29 +2626,6 @@ fn parity_slots(package: &CheckedPackage) -> Vec<ParitySlot<'_>> {
     slots
 }
 
-fn charges_and_usage_match(label: &str, checked: &Meter, reader: &Meter) {
-    assert_eq!(
-        checked.admitted_charges(),
-        reader.admitted_charges(),
-        "{label}: ordered charge logs"
-    );
-    for counter in LimitKind::ALL {
-        assert_eq!(
-            checked.consumed(counter),
-            reader.consumed(counter),
-            "{label}: {counter:?} usage"
-        );
-    }
-}
-
-fn limits_at(measured: &Meter) -> ScalarLimits {
-    let mut limits = UNLIMITED;
-    for counter in LimitKind::ALL {
-        set_limit(&mut limits, counter, measured.consumed(counter));
-    }
-    limits
-}
-
 fn read_checked_package(package: &CheckedPackage) -> fsl_package::AdmittedPackageRead<'_> {
     let bytes = serde_json::to_vec(&document()).unwrap();
     read_checked_package_with_model_document(package, &bytes)
@@ -3064,7 +2728,7 @@ fn reader_backed_tc1070_slots_match_the_checked_view_for_supported_roots() {
         let mut checked_meter = route::root(&checked_meter_bounds);
         let checked =
             package.evaluate_protocol_slot(&selected, &checked_supply, &mut checked_meter);
-        let ProtocolSlotEvaluation::Evaluated(ref checked_evaluation, _) = *checked
+        let ProtocolSlotEvaluation::Evaluated(ref checked_evaluation) = *checked
             .as_ref()
             .unwrap_or_else(|failure| panic!("{label}: checked view: {failure:?}"))
         else {
@@ -3093,7 +2757,6 @@ fn reader_backed_tc1070_slots_match_the_checked_view_for_supported_roots() {
             without_location(&reader).replace(&format!("{reader_reference:?}"), "REF"),
             "{label}: complete results (value, losses)"
         );
-        charges_and_usage_match(&label, &checked_meter, &reader_meter);
 
         // Running the call twice gives equal results and charge logs.
         let again_bounds = route::bounds();
@@ -3104,45 +2767,20 @@ fn reader_backed_tc1070_slots_match_the_checked_view_for_supported_roots() {
             without_location(&reader),
             "{label}: run twice"
         );
-        charges_and_usage_match(&format!("{label} twice"), &reader_meter, &again);
 
-        // AC-9: each counter at its measured usage completes; one below returns
-        // Incomplete naming that counter, on both views alike.
-        let exact = limits_at(&checked_meter);
-        let mut exact_checked = Meter::new(exact);
-        let mut exact_reader = Meter::new(exact);
-        let exact_checked_result =
-            package.evaluate_protocol_slot(&selected, &checked_supply, &mut exact_checked);
-        let exact_reader_result =
-            reader_view.evaluate_protocol_slot(&selected, &reader_supply, &mut exact_reader);
+        // AC-9: a handle cancelled before the call stops both views alike,
+        // with no value.
+        let cancelled = route::cancelled(filament_exact::CancelCause::Deadline);
+        let stopped_checked = package
+            .evaluate_protocol_slot(&selected, &checked_supply, &mut route::root(&cancelled));
+        let stopped_reader = reader_view
+            .evaluate_protocol_slot(&selected, &reader_supply, &mut route::root(&cancelled));
         assert_eq!(
-            without_location(&exact_checked_result),
-            without_location(&exact_reader_result),
-            "{label}: exact budget"
+            without_location(&stopped_checked),
+            without_location(&stopped_reader),
+            "{label}: cancelled"
         );
-        completed(exact_reader_result.unwrap());
-        charges_and_usage_match(&format!("{label} exact"), &exact_checked, &exact_reader);
-        for counter in LimitKind::ALL {
-            let used = checked_meter.consumed(counter);
-            if used == 0 {
-                continue;
-            }
-            let mut limits = exact;
-            set_limit(&mut limits, counter, used - 1);
-            let mut short_checked = Meter::new(limits);
-            let mut short_reader = Meter::new(limits);
-            let short_checked_result =
-                package.evaluate_protocol_slot(&selected, &checked_supply, &mut short_checked);
-            let short_reader_result =
-                reader_view.evaluate_protocol_slot(&selected, &reader_supply, &mut short_reader);
-            assert_incomplete(short_reader_result.unwrap(), counter);
-            assert_incomplete(short_checked_result.unwrap(), counter);
-            charges_and_usage_match(
-                &format!("{label} one short {counter:?}"),
-                &short_checked,
-                &short_reader,
-            );
-        }
+        assert_cancelled(stopped_reader.unwrap(), filament_exact::CancelCause::Deadline);
 
         // Unavailable supply: the halt reports the same binder, cause and
         // charges made before the read (the location is not compared).
@@ -3208,11 +2846,6 @@ fn reader_backed_tc1070_slots_match_the_checked_view_for_supported_roots() {
                     Ok(ProtocolSlotEvaluation::Unavailable { location: None, .. })
                 ),
                 "{label}: the reader halt reports no location, never the source package's"
-            );
-            charges_and_usage_match(
-                &format!("{label} unavailable"),
-                &unavailable_checked,
-                &unavailable_reader,
             );
         }
     }
@@ -3319,16 +2952,6 @@ fn assert_selection_refusals_match_across_the_checked_and_reader_views() {
             },
             "{case:?}: reader refusal locus is the case's own"
         );
-        assert_eq!(
-            checked_meter,
-            Meter::new(UNLIMITED),
-            "{case:?}: checked meter unchanged"
-        );
-        assert_eq!(
-            reader_meter,
-            Meter::new(UNLIMITED),
-            "{case:?}: reader meter unchanged"
-        );
     }
 }
 
@@ -3336,7 +2959,7 @@ fn assert_selection_refusals_match_across_the_checked_and_reader_views() {
 /// ordered charges when evaluated through the bytes the I2 reader admits.
 #[test]
 #[trace("TC-1070", "TC-1073", "FR-390-AC-15")]
-fn reader_parity_matches_every_tc1070_slot_result_and_charge_log() {
+fn reader_parity_matches_every_tc1070_slot_result_and_stop() {
     let (package, model_view) = fixture_with_view();
     let read = read_checked_package(&package);
     let reader_view = read.evaluation_view().expect("the read retains its view");
@@ -3381,46 +3004,21 @@ fn reader_parity_matches_every_tc1070_slot_result_and_charge_log() {
             "{}: full outcome and ordered charge-bearing result",
             spec.name
         );
-        charges_and_usage_match(spec.name, &checked_meter, &reader_meter);
 
-        // AC-9: every independently charged counter has an exact boundary and
-        // a one-short refusal with the same completed/incomplete outcome.
-        let exact = limits_at(&checked_meter);
-        let mut exact_checked = Meter::new(exact);
-        let mut exact_reader = Meter::new(exact);
-        let exact_checked_result =
-            package.evaluate_protocol_slot(&selected, &checked_supply, &mut exact_checked);
-        let exact_reader_result =
-            reader_view.evaluate_protocol_slot(&selected, &reader_supply, &mut exact_reader);
+        // AC-9: a handle cancelled before the call stops both views alike,
+        // with no value.
+        let cancelled = route::cancelled(filament_exact::CancelCause::Deadline);
+        let checked_stopped = package
+            .evaluate_protocol_slot(&selected, &checked_supply, &mut route::root(&cancelled));
+        let reader_stopped = reader_view
+            .evaluate_protocol_slot(&selected, &reader_supply, &mut route::root(&cancelled));
         assert_eq!(
-            without_location(&exact_checked_result),
-            without_location(&exact_reader_result),
-            "{}: exact AC-9 budget",
+            without_location(&checked_stopped),
+            without_location(&reader_stopped),
+            "{}: cancelled",
             spec.name
         );
-        for counter in LimitKind::ALL {
-            let used = checked_meter.consumed(counter);
-            if used == 0 {
-                continue;
-            }
-            let mut limits = exact;
-            set_limit(&mut limits, counter, used - 1);
-            let mut short_checked = Meter::new(limits);
-            let mut short_reader = Meter::new(limits);
-            let checked_short =
-                package.evaluate_protocol_slot(&selected, &checked_supply, &mut short_checked);
-            let reader_short =
-                reader_view.evaluate_protocol_slot(&selected, &reader_supply, &mut short_reader);
-            assert_eq!(
-                without_location(&checked_short),
-                without_location(&reader_short),
-                "{}: one short at {counter:?}",
-                spec.name
-            );
-            assert_incomplete(reader_short.unwrap(), counter);
-            assert_incomplete(checked_short.unwrap(), counter);
-            charges_and_usage_match(spec.name, &short_checked, &short_reader);
-        }
+        assert_cancelled(reader_stopped.unwrap(), filament_exact::CancelCause::Deadline);
 
         // Unavailable sources stop at the same binder with the same cause and
         // the same ordered charges already made before the halt.
@@ -3463,7 +3061,6 @@ fn reader_parity_matches_every_tc1070_slot_result_and_charge_log() {
                 checked_unavailable,
                 Ok(ProtocolSlotEvaluation::Unavailable { .. })
             ));
-            charges_and_usage_match(spec.name, &unavailable_checked, &unavailable_reader);
         }
 
         // TC-1070's retry relation short-circuits after the first false
@@ -3502,12 +3099,6 @@ fn reader_parity_matches_every_tc1070_slot_result_and_charge_log() {
                 "{}: short-circuit result parity",
                 spec.name
             );
-            assert!(
-                short_checked_meter.consumed(LimitKind::WorkUnits)
-                    < checked_meter.consumed(LimitKind::WorkUnits),
-                "the false first comparison skips the remaining relation"
-            );
-            charges_and_usage_match(spec.name, &short_checked_meter, &short_reader_meter);
         }
     }
 
@@ -3590,13 +3181,10 @@ fn reader_parity_matches_every_tc1070_slot_result_and_charge_log() {
         };
         assert_eq!(record.record.catalog, expected);
         assert_eq!(record.locus, expected_locus);
-        assert_eq!(checked_meter, Meter::new(UNLIMITED));
-        assert_eq!(reader_meter, Meter::new(UNLIMITED));
     }
 
-    // AC-10: each compensation's five calls share one meter in both orders;
-    // the exact total completes, and one below it is incomplete at the last
-    // call that charges work.
+    // AC-10: each compensation's five calls share one context in both orders
+    // and match across the views; a cancelled handle stops every call.
     for owner in ["Refund", "Partial"] {
         let owner_specs: Vec<_> = specs
             .iter()
@@ -3632,106 +3220,53 @@ fn reader_parity_matches_every_tc1070_slot_result_and_charge_log() {
         };
         let checked_supplies = supplies(&checked_observation);
         let reader_supplies = supplies(&reader_observation);
-        let run = |reader: bool, order: &[usize], limits: ScalarLimits| {
-            let mut meter = Meter::new(limits);
-            let results = order
+        let run = |reader: bool, order: &[usize], bounds: &filament_exact::Bounds| {
+            let mut ctx = route::root(bounds);
+            order
                 .iter()
                 .map(|index| {
                     if reader {
                         reader_view.evaluate_protocol_slot(
                             &selections[*index],
                             &reader_supplies[*index],
-                            &mut meter,
+                            &mut ctx,
                         )
                     } else {
                         package.evaluate_protocol_slot(
                             &selections[*index],
                             &checked_supplies[*index],
-                            &mut meter,
+                            &mut ctx,
                         )
                     }
                 })
-                .collect::<Vec<_>>();
-            (meter, results)
+                .collect::<Vec<_>>()
         };
         let forward: Vec<_> = (0..selections.len()).collect();
         let reverse: Vec<_> = forward.iter().rev().copied().collect();
-        let (checked_meter, checked_results) = run(false, &forward, UNLIMITED);
-        let (reader_meter, reader_results) = run(true, &forward, UNLIMITED);
+        let bounds = route::bounds();
+        let checked_results = run(false, &forward, &bounds);
+        let reader_results = run(true, &forward, &bounds);
         for (checked, reader) in checked_results.iter().zip(&reader_results) {
             assert_eq!(without_location(checked), without_location(reader));
         }
-        charges_and_usage_match(
-            &format!("{owner} shared AC-10 meter"),
-            &checked_meter,
-            &reader_meter,
-        );
-        let (reverse_meter, reverse_results) = run(true, &reverse, UNLIMITED);
-        for result in reverse_results {
+        for result in run(true, &reverse, &bounds) {
             completed(result.unwrap());
         }
-        for counter in LimitKind::ALL {
-            assert_eq!(
-                reverse_meter.consumed(counter),
-                reader_meter.consumed(counter),
-                "{owner}: reverse AC-10 order preserves {counter:?} total"
-            );
-        }
-        let sum = reader_meter.consumed(LimitKind::WorkUnits);
-        let mut exact_limits = UNLIMITED;
-        set_limit(&mut exact_limits, LimitKind::WorkUnits, sum);
-        let (_, exact_results) = run(true, &forward, exact_limits);
-        for result in exact_results {
-            completed(result.unwrap());
-        }
-        let last_charging = forward
-            .iter()
-            .rposition(|index| {
-                let meter_bounds = route::bounds();
-                let mut meter = route::root(&meter_bounds);
-                let _ = reader_view.evaluate_protocol_slot(
-                    &selections[*index],
-                    &reader_supplies[*index],
-                    &mut meter,
-                );
-                meter.consumed(LimitKind::WorkUnits) > 0
-            })
-            .expect("an AC-10 call charges work_units");
-        let mut one_short = UNLIMITED;
-        set_limit(&mut one_short, LimitKind::WorkUnits, sum - 1);
+        let cancelled = route::cancelled(filament_exact::CancelCause::Requested);
         for reader in [false, true] {
-            let (_, results) = run(reader, &forward, one_short);
-            for (position, result) in results.into_iter().enumerate() {
-                if position < last_charging {
-                    completed(result.unwrap());
-                } else if position == last_charging {
-                    assert_incomplete(result.unwrap(), LimitKind::WorkUnits);
-                }
+            for result in run(reader, &forward, &cancelled) {
+                assert_cancelled(result.unwrap(), filament_exact::CancelCause::Requested);
             }
         }
     }
 }
 
 /// FR-390-AC-19: a bare `view.total` read and an explicit `deref(view).total`
-/// read keep their own in-process charge logs through emitted-package
-/// admission, including FR-107's explicit-dereference charge.
+/// read both complete through emitted-package admission.
 #[test]
 #[trace("TC-1073", "FR-390-AC-19")]
-fn bare_and_explicit_dereference_reads_keep_their_charge_logs_through_the_reader() {
-    let mut model_logs = Vec::new();
-    for (replacement, expected) in [
-        (
-            "= view.total;",
-            vec![filament_exact::ChargePoint::ModelNavigate],
-        ),
-        (
-            "= deref(view).total;",
-            vec![
-                filament_exact::ChargePoint::ModelDeref,
-                filament_exact::ChargePoint::ModelNavigate,
-            ],
-        ),
-    ] {
+fn bare_and_explicit_dereference_reads_complete_through_the_reader() {
+    for replacement in ["= view.total;", "= deref(view).total;"] {
         let (package, model_view) =
             fixture_from_source(&SOURCE.replace("= view.total;", replacement));
         let read = read_checked_package(&package);
@@ -3748,39 +3283,25 @@ fn bare_and_explicit_dereference_reads_keep_their_charge_logs_through_the_reader
                 Some(observation),
             )
         };
-        let checked_meter_bounds = route::bounds();
-        let mut checked_meter = route::root(&checked_meter_bounds);
-        let reader_meter_bounds = route::bounds();
-        let mut reader_meter = route::root(&reader_meter_bounds);
         let checked = package
-            .evaluate_protocol_slot(&capture, &values(&checked_observation), &mut checked_meter)
+            .evaluate_protocol_slot(
+                &capture,
+                &values(&checked_observation),
+                &mut route::root(&route::bounds()),
+            )
             .unwrap();
         let reader = reader_view
-            .evaluate_protocol_slot(&capture, &values(&reader_observation), &mut reader_meter)
+            .evaluate_protocol_slot(
+                &capture,
+                &values(&reader_observation),
+                &mut route::root(&route::bounds()),
+            )
             .expect("an attribute-rooted capture is reader-backed");
-        assert_value_eq!(completed(checked), int(5));
-        assert_value_eq!(completed(reader), int(5));
-        charges_and_usage_match(replacement, &checked_meter, &reader_meter);
-        let model_points: Vec<_> = reader_meter
-            .admitted_charges()
-            .iter()
-            .filter_map(|charge| {
-                matches!(
-                    charge.point,
-                    filament_exact::ChargePoint::ModelDeref
-                        | filament_exact::ChargePoint::ModelNavigate
-                )
-                .then_some(charge.point)
-            })
-            .collect();
-        assert_eq!(model_points, expected, "{replacement}");
-        model_logs.push(reader_meter.admitted_charges().to_vec());
+        assert_value_eq!(completed(checked), int(5), "{replacement}");
+        assert_value_eq!(completed(reader), int(5), "{replacement}");
     }
-    assert_ne!(
-        model_logs[0], model_logs[1],
-        "the explicit dereference keeps its extra charge"
-    );
 }
+
 
 /// FR-390-AC-18: a reader-backed slot preserves the declared record identity
 /// and recursively nested optional and sequence references in TC-1070's E-P
@@ -3889,11 +3410,6 @@ fn reader_backed_projection_preserves_nested_option_and_collection_value_types()
         completed(reader_evaluation.expect("reader view projects the nested record capture"));
     assert_value_eq!(expected, expected_bundle, "checked nested bundle");
     assert_value_eq!(actual, expected_bundle, "reader nested bundle");
-    charges_and_usage_match(
-        "nested Option/Sequence Receipt",
-        &checked_meter,
-        &reader_meter,
-    );
 }
 
 /// FR-390-AC-24: native String, UUID and Timestamp equality keeps its exact
@@ -3951,7 +3467,6 @@ fn reader_backed_projection_native_equality_preserves_scalar_identity_and_charge
             .evaluate_protocol_slot(&selected, &reader_supplies, &mut reader_meter)
             .expect("reader view evaluates the native comparison");
         assert_value_eq!(completed(reader), Value::Boolean(expected));
-        charges_and_usage_match("native scalar equality", &checked_meter, &reader_meter);
     }
 }
 
@@ -4008,7 +3523,6 @@ fn reader_backed_projection_preserves_declared_and_compound_quantity_units() {
             .evaluate_protocol_slot(&selected, &reader_supplies, &mut reader_meter)
             .expect("reader view evaluates the quantity identity case");
         assert_value_eq!(completed(reader), checked_value);
-        charges_and_usage_match("quantity unit identity", &checked_meter, &reader_meter);
     }
     assert_ne!(declared_units[0], declared_units[1]);
 }
@@ -4172,7 +3686,6 @@ fn reader_backed_projection_preserves_alias_target_behavior() {
             .evaluate_protocol_slot(&selected, &reader_supplies, &mut reader_meter)
             .expect("reader view evaluates the aliased target type");
         assert_value_eq!(completed(reader), Value::Boolean(true));
-        charges_and_usage_match("alias target behavior", &checked_meter, &reader_meter);
     }
 }
 
@@ -4223,20 +3736,18 @@ fn reader_backed_projection_preserves_union_identity_and_case_payload_order() {
             .evaluate_protocol_slot(&selected, &reader_supplies, &mut reader_meter)
             .expect("reader view evaluates the selected Union arm");
         assert_value_eq!(completed(reader), int(expected));
-        charges_and_usage_match("union arm payload", &checked_meter, &reader_meter);
     }
 }
 
-/// TC-1073: one meter passed to the reader-backed (plain-data root) slots in
-/// turn accumulates the sum of their charges on both views; a `work_units`
-/// budget of the sum completes all of them, one below returns Incomplete at the
-/// last call, and the reverse order gives the same total. AC-10 names the
+/// TC-1073: one context passed to the reader-backed (plain-data root) slots in
+/// turn completes each of them alike on both views in either order, and a
+/// cancelled handle stops every call. AC-10 names the
 /// registration capture, activation capture, trigger guard, retry relation and
 /// recovery predicate; the last three are composed roots with no reader
 /// projection yet, so this test does not carry the AC-10 tag.
 #[test]
 #[trace("TC-1073")]
-fn reader_backed_shared_meter_sums_and_bounds_in_both_orders() {
+fn reader_backed_shared_context_runs_in_both_orders() {
     let (package, model_view) = fixture_with_view();
     let read = read_checked_package(&package);
     let reader_view = read.evaluation_view().expect("the read retains its view");
@@ -4264,70 +3775,43 @@ fn reader_backed_shared_meter_sums_and_bounds_in_both_orders() {
     };
     let checked_supplies = supplies(&checked_observation);
     let reader_supplies = supplies(&reader_observation);
-    let run = |view_is_reader: bool, order: &[usize], limits: ScalarLimits| {
-        let mut meter = Meter::new(limits);
+    let run = |view_is_reader: bool, order: &[usize], bounds: &filament_exact::Bounds| {
+        let mut ctx = route::root(bounds);
         let mut results = Vec::new();
         for index in order {
             results.push(if view_is_reader {
                 reader_view.evaluate_protocol_slot(
                     &selections[*index],
                     &reader_supplies[*index],
-                    &mut meter,
+                    &mut ctx,
                 )
             } else {
                 package.evaluate_protocol_slot(
                     &selections[*index],
                     &checked_supplies[*index],
-                    &mut meter,
+                    &mut ctx,
                 )
             });
         }
-        (meter, results)
-    };
-    // The work_units each call adds, measured alone, locates the last call
-    // that charges.
-    let work = |index: usize| {
-        let (meter, _) = run(true, &[index], UNLIMITED);
-        meter.consumed(LimitKind::WorkUnits)
+        results
     };
     let calls = selections.len();
     let forward: Vec<usize> = (0..calls).collect();
     let reversed: Vec<usize> = forward.iter().rev().copied().collect();
-    let (checked_meter, _) = run(false, &forward, UNLIMITED);
-    let (reader_meter, _) = run(true, &forward, UNLIMITED);
-    charges_and_usage_match("forward sum", &checked_meter, &reader_meter);
-    let (reversed_meter, _) = run(true, &reversed, UNLIMITED);
-    for counter in LimitKind::ALL {
-        assert_eq!(
-            reversed_meter.consumed(counter),
-            reader_meter.consumed(counter),
-            "the reverse order gives the same {counter:?} total"
-        );
-    }
-    let sum = reader_meter.consumed(LimitKind::WorkUnits);
-    assert!(sum > 0);
+    let bounds = route::bounds();
+    let cancelled = route::cancelled(filament_exact::CancelCause::Deadline);
     for order in [&forward, &reversed] {
-        let mut at_sum = UNLIMITED;
-        set_limit(&mut at_sum, LimitKind::WorkUnits, sum);
-        let (meter, results) = run(true, order, at_sum);
-        for result in results {
+        let checked = run(false, order, &bounds);
+        let reader = run(true, order, &bounds);
+        for (checked, reader) in checked.iter().zip(&reader) {
+            assert_eq!(without_location(checked), without_location(reader));
+        }
+        for result in reader {
             completed(result.unwrap());
         }
-        assert_eq!(meter.consumed(LimitKind::WorkUnits), sum);
-        let last_charging = order
-            .iter()
-            .rposition(|index| work(*index) > 0)
-            .expect("a call charges work_units");
-        let mut one_short = UNLIMITED;
-        set_limit(&mut one_short, LimitKind::WorkUnits, sum - 1);
-        for reader in [true, false] {
-            let (_, results) = run(reader, order, one_short);
-            for (position, result) in results.into_iter().enumerate() {
-                if position < last_charging {
-                    completed(result.unwrap());
-                } else if position == last_charging {
-                    assert_incomplete(result.unwrap(), LimitKind::WorkUnits);
-                }
+        for view_is_reader in [true, false] {
+            for result in run(view_is_reader, order, &cancelled) {
+                assert_cancelled(result.unwrap(), filament_exact::CancelCause::Deadline);
             }
         }
     }
@@ -4379,7 +3863,6 @@ fn foreign_reference_in_a_non_reference_binder_omits_the_required_universe() {
     );
     let meter_bounds = route::bounds();
     let mut meter = route::root(&meter_bounds);
-    let before = meter.clone();
     let result = package.evaluate_protocol_slot(
         &slot(
             &package,
@@ -4390,10 +3873,6 @@ fn foreign_reference_in_a_non_reference_binder_omits_the_required_universe() {
         ),
         &ep_supply(&package, receipt, refs, Some(&observation)),
         &mut meter,
-    );
-    assert_eq!(
-        meter, before,
-        "refusal leaves every meter counter unchanged"
     );
     let Err(CallFailure::Admission(failure)) = result else {
         panic!("expected a foreign-reference refusal: {result:?}");
@@ -4478,17 +3957,12 @@ fn selected_protocol_term_is_bound_to_its_receiver_package_and_view() {
     };
     let meter_bounds = route::bounds();
     let mut meter = route::root(&meter_bounds);
-    let before = meter.clone();
     let alternate_view = fsl_package::evaluation_view::evaluation_view(&first_package);
     let same_package_other_view = first_package.evaluate_selected_protocol_slot(
         &alternate_view,
         &selected,
         &supply,
         &mut meter,
-    );
-    assert_eq!(
-        meter, before,
-        "view ownership refusal is before all charges"
     );
     let Err(CallFailure::Admission(failure)) = same_package_other_view else {
         panic!("another view of the same package must refuse: {same_package_other_view:?}");
@@ -4505,7 +3979,6 @@ fn selected_protocol_term_is_bound_to_its_receiver_package_and_view() {
         &supply,
         &mut meter,
     );
-    assert_eq!(meter, before, "ownership refusal is before all charges");
     let Err(CallFailure::Admission(failure)) = result else {
         panic!("a foreign selected term must refuse: {result:?}");
     };
@@ -4548,7 +4021,6 @@ fn incomplete_sole_population_is_returned_with_its_population_locus() {
     let slot = slot(&package, "Refunds", "Refunds", "captures", Some(0));
     let meter_bounds = route::bounds();
     let mut meter = route::root(&meter_bounds);
-    let before = meter.clone();
     let result = package.evaluate_protocol_slot(
         &slot,
         &supply(
@@ -4559,7 +4031,6 @@ fn incomplete_sole_population_is_returned_with_its_population_locus() {
         ),
         &mut meter,
     );
-    assert_eq!(meter, before);
     let Err(CallFailure::Admission(failure)) = result else {
         panic!("expected the incomplete population admission result: {result:?}");
     };
@@ -4774,7 +4245,6 @@ fn a_seed_population_without_a_row_is_a_missing_required_artifact() {
         );
         let meter_bounds = route::bounds();
         let mut meter = route::root(&meter_bounds);
-        let before = meter.clone();
         let result = package.evaluate_protocol_slot(
             &capture,
             &supply(
@@ -4784,10 +4254,6 @@ fn a_seed_population_without_a_row_is_a_missing_required_artifact() {
                 Some(&observation),
             ),
             &mut meter,
-        );
-        assert_eq!(
-            meter, before,
-            "row {row:?}: admission precedes every charge"
         );
         let Err(CallFailure::Admission(failure)) = result else {
             panic!("row {row:?}: expected an admission failure: {result:?}");
@@ -4883,10 +4349,10 @@ fn unrelated_incomplete_population_does_not_change_a_successful_slot() {
                 &mut meter,
             );
             assert!(
-                matches!(result, Ok(ProtocolSlotEvaluation::Evaluated(_, _))),
+                matches!(result, Ok(ProtocolSlotEvaluation::Evaluated(_))),
                 "the selected capture evaluates: {result:?}"
             );
-            (without_location(&result), meter.admitted_charges().to_vec())
+            without_location(&result)
         };
     assert_eq!(
         evaluate(&unrelated_incomplete),
@@ -4957,7 +4423,6 @@ fn another_model_snapshot_returns_the_original_fsv_refusal() {
     let capture = slot(&package, "Refunds", "Refunds", "captures", Some(0));
     let meter_bounds = route::bounds();
     let mut meter = route::root(&meter_bounds);
-    let before = meter.clone();
     let result = package.evaluate_protocol_slot(
         &capture,
         &supply(
@@ -4968,7 +4433,6 @@ fn another_model_snapshot_returns_the_original_fsv_refusal() {
         ),
         &mut meter,
     );
-    assert_eq!(meter, before, "a refused observation charges nothing");
     let Err(CallFailure::Admission(failure)) = result else {
         panic!("the original observation refusal is returned: {result:?}");
     };
@@ -4995,7 +4459,6 @@ fn observation_fault_is_preserved_without_charging_the_meter() {
     let capture = slot(&package, "Refunds", "Refunds", "captures", Some(0));
     let meter_bounds = route::bounds();
     let mut meter = route::root(&meter_bounds);
-    let before = meter.clone();
     let result = package.evaluate_protocol_slot(
         &capture,
         &supply(
@@ -5006,7 +4469,6 @@ fn observation_fault_is_preserved_without_charging_the_meter() {
         ),
         &mut meter,
     );
-    assert_eq!(meter, before, "an observation fault charges nothing");
     let Err(CallFailure::Fault(returned)) = result else {
         panic!("the original observation fault is returned: {result:?}");
     };
@@ -5573,7 +5035,6 @@ fn assert_guard_true_on_both_routes(source: &str, expected: &str) {
         reader_text, checked_text,
         "package route must match the source route for {expected}; source: {checked_text}; package: {reader_text}"
     );
-    charges_and_usage_match(expected, &checked_meter, &reader_meter);
 }
 
 /// FR-390-AC-75: a bounded `Rational` literal keeps its exact

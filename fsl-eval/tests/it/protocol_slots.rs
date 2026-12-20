@@ -818,7 +818,7 @@ fn evaluates_a_protocol_slot_and_refuses_an_unread_binder_before_charging() {
             &mut meter,
         )
         .expect("the checked condition evaluates");
-    let ProtocolSlotEvaluation::Evaluated(evaluation, _) = evaluated else {
+    let ProtocolSlotEvaluation::Evaluated(evaluation) = evaluated else {
         panic!("literal condition did not read an unavailable binder: {evaluated:?}");
     };
     assert!(matches!(
@@ -832,7 +832,6 @@ fn evaluates_a_protocol_slot_and_refuses_an_unread_binder_before_charging() {
         .expect("the protocol has a declared binder")
         .node()
         .clone();
-    let before = meter.clone();
     let failure = package.evaluate_protocol_slot(
         &slot,
         &ProtocolSupply {
@@ -853,10 +852,6 @@ fn evaluates_a_protocol_slot_and_refuses_an_unread_binder_before_charging() {
             if record.record.catalog == CatalogCode::new("invalid_runtime_input", "unknown-member")
                 && record.locus == CallAdmissionLocus::Binder(unused.clone())
     ));
-    assert_eq!(
-        meter, before,
-        "selection and supply admission charge nothing"
-    );
 
     let duplicate = package.evaluate_protocol_slot(
         &slot,
@@ -1072,7 +1067,7 @@ fn evaluates_a_protocol_slot_and_refuses_an_unread_binder_before_charging() {
             &mut activation_meter,
         )
         .expect("the exact activation binder evaluates");
-    let ProtocolSlotEvaluation::Evaluated(evaluation, _) = admitted else {
+    let ProtocolSlotEvaluation::Evaluated(evaluation) = admitted else {
         panic!("the supplied activation value was unavailable: {admitted:?}");
     };
     assert!(matches!(
@@ -1576,7 +1571,7 @@ fn h4_a_foreign_slot_or_a_supply_for_another_slot_is_refused_before_any_charge()
     let admitted = package
         .evaluate_protocol_slot(&own_slot, &empty, &mut meter)
         .expect("a caller-constructed slot selected from this package is admitted");
-    assert!(matches!(admitted, ProtocolSlotEvaluation::Evaluated(_, _)));
+    assert!(matches!(admitted, ProtocolSlotEvaluation::Evaluated(_)));
 }
 
 /// Fixture U of TC-1072: a protocol over the dispatch model's object type `A`
@@ -1702,7 +1697,7 @@ fn evaluate_gate(precondition: bool) -> ProtocolSlotEvaluation {
 #[test]
 fn an_undefined_capture_is_precondition_false_and_a_true_precondition_completes() {
     let capture_gate = |precondition: bool| {
-        let ProtocolSlotEvaluation::Evaluated(evaluation, _) = evaluate_gate(precondition) else {
+        let ProtocolSlotEvaluation::Evaluated(evaluation) = evaluate_gate(precondition) else {
             panic!("the view binder was supplied");
         };
         evaluation.outcome

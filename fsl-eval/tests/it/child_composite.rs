@@ -508,7 +508,7 @@ fn a_child_is_read_through_a_record_field_an_option_and_a_sequence_element() {
         vec![("promised_by", 19)],
     );
     let plain = order_placed(&package, "OrderPlaced", 7, 8, vec![]);
-    let many = filament_exact::from_admitted(
+    let many = crate::admitted(
         filament_exact::CollectionType::new(
             filament_exact::CollectionKind::Sequence,
             filament_exact::ValueType::Composite(declaration(&package, "OrderPlaced")),

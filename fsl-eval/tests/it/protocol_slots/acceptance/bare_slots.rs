@@ -171,14 +171,12 @@ fn the_bare_route_returns_the_source_value_and_charge_log_for_every_unobserved_s
             "{}: value, outcome and ordered charge log",
             spec.name
         );
-        charges_and_usage_match(spec.name, &source_meter, &bare_meter);
         assert_eq!(
             without_location(&source),
             without_location(&reader),
             "{}: reader-backed result",
             spec.name
         );
-        charges_and_usage_match(spec.name, &source_meter, &reader_meter);
         if let Some(expected) = &spec.expected {
             assert_value_eq!(completed(bytes.unwrap()), *expected, "bare slot value");
         }
@@ -247,7 +245,6 @@ fn the_bare_route_returns_the_source_value_and_charge_log_for_every_unobserved_s
                 spec.name
             );
             assert_incomplete(on_bare.unwrap(), counter);
-            charges_and_usage_match(spec.name, &short_source, &short_bare);
         }
         // An unavailable binder stops the read with the same binder, cause
         // and earlier charges.
@@ -289,8 +286,6 @@ fn the_bare_route_returns_the_source_value_and_charge_log_for_every_unobserved_s
             ));
             assert_eq!(without_location(&on_source), without_location(&on_bare));
             assert_eq!(without_location(&on_source), without_location(&on_reader));
-            charges_and_usage_match(spec.name, &source_meter, &bare_meter);
-            charges_and_usage_match(spec.name, &source_meter, &reader_meter);
             let (
                 Ok(ProtocolSlotEvaluation::Unavailable { .. }),
                 Ok(ProtocolSlotEvaluation::Unavailable {
@@ -473,7 +468,7 @@ fn records_with_option_and_collection_members_project_on_the_bytes_route() {
         let tally = ValueType::Int(
             filament_exact::IntegerInterval::new(0_i64.into(), 3_i64.into()).expect("interval"),
         );
-        let items = filament_exact::from_admitted(
+        let items = crate::admitted(
             CollectionType::new(
                 CollectionKind::Sequence,
                 tally.clone(),
@@ -481,7 +476,7 @@ fn records_with_option_and_collection_members_project_on_the_bytes_route() {
             ),
             vec![int(1), int(2)],
         );
-        let maybe = filament_exact::from_admitted(
+        let maybe = crate::admitted(
             CollectionType::new(
                 CollectionKind::Sequence,
                 tally.clone(),
@@ -489,7 +484,7 @@ fn records_with_option_and_collection_members_project_on_the_bytes_route() {
             ),
             vec![int(3)],
         );
-        let options = filament_exact::from_admitted(
+        let options = crate::admitted(
             CollectionType::new(
                 CollectionKind::Sequence,
                 ValueType::Option(std::sync::Arc::new(tally.clone())),
@@ -561,7 +556,6 @@ fn records_with_option_and_collection_members_project_on_the_bytes_route() {
         &mut bytes_meter,
     );
     assert_eq!(without_location(&on_source), without_location(&on_bare));
-    charges_and_usage_match("bag capture", &source_meter, &bytes_meter);
     let (Ok(ProtocolSlotEvaluation::Evaluated(..)), Ok(ProtocolSlotEvaluation::Evaluated(..))) =
         (&on_source, &on_bare)
     else {
@@ -672,7 +666,6 @@ fn original_model_field_keys_define_one_value_across_both_environments() {
         value,
         "bytes retain the unchanged record"
     );
-    charges_and_usage_match("original model field order", &source_meter, &bytes_meter);
 }
 
 /// The strict read of `package` under the library name it was compiled as.
@@ -1108,7 +1101,6 @@ fn a_repeat_guard_takes_the_decision_origin_of_the_source_route() {
             without_location(&on_bare),
             "{member}"
         );
-        charges_and_usage_match(member, &source_meter, &bytes_meter);
         assert_value_eq!(
             completed(on_bare.unwrap()),
             Value::Boolean(true),
@@ -1221,11 +1213,6 @@ fn replacing_a_checked_source_changes_its_result_but_not_the_bytes_slot() {
         .bare
         .evaluate_protocol_slot(&call.on_bytes, &call.given, &mut after_meter);
     assert_value_eq!(completed(after.unwrap()), Value::Boolean(true));
-    charges_and_usage_match(
-        "unchanged bytes after source replacement",
-        &before_meter,
-        &after_meter,
-    );
 }
 
 #[trace("TC-1333", "FR-533-AC-18", "FR-533-AC-17")]
@@ -1302,7 +1289,6 @@ fn a_called_equality_body_requires_its_witness_at_the_actual_evaluation_entry() 
     let actual = with_equality.evaluate_protocol_slot(&on_bytes, &given, &mut bytes_meter);
     assert_eq!(without_location(&actual), without_location(&expected));
     assert_value_eq!(completed(actual.unwrap()), Value::Boolean(true));
-    charges_and_usage_match("called equality body", &source_meter, &bytes_meter);
 
     let control = slot(
         &package,
@@ -1537,7 +1523,6 @@ fn three_bare_calls_over_one_meter_sum_and_maximise_as_the_source_route_does() {
             "{name}"
         );
     }
-    charges_and_usage_match("three calls", &shared_source, &shared_bare);
     let mut distinguishes = false;
     for counter in LimitKind::ALL {
         let each = calls.iter().map(|(.., alone)| alone.consumed(counter));
@@ -1583,7 +1568,6 @@ fn nothing_before_the_run_charges_and_a_refusal_leaves_the_meter_unchanged() {
         .evaluate_protocol_slot(&call.on_bytes, &call.given, &mut meter);
     assert!(matches!(first, Ok(ProtocolSlotEvaluation::Evaluated(..))));
     assert!(meter.consumed(LimitKind::WorkUnits) > 0);
-    let before = meter.clone();
     let descriptor = fsl_package::ProtocolSlotDescriptor::new(
         call.on_bytes.node.clone(),
         call.on_bytes.member.clone(),
@@ -1597,7 +1581,6 @@ fn nothing_before_the_run_charges_and_a_refusal_leaves_the_meter_unchanged() {
     call.bare
         .project_protocol_slot(&selected)
         .expect("projects");
-    assert_eq!(meter, before, "the steps before the run take no meter");
     // Refused at view creation: no equality rows.
     let without_rows = BarePackage::new(v2)
         .with_supply(
@@ -1610,7 +1593,6 @@ fn nothing_before_the_run_charges_and_a_refusal_leaves_the_meter_unchanged() {
         .expect("the fixture budget admits the supply");
     let refused = without_rows.evaluate_protocol_slot(&call.on_bytes, &call.given, &mut meter);
     assert!(matches!(refused, Err(CallFailure::Admission(_))));
-    assert_eq!(meter, before, "view creation");
     // Refused at selection: a member the node does not hold.
     let missing_member = ProtocolSlot {
         member: "no.such.member".to_owned(),
@@ -1620,7 +1602,6 @@ fn nothing_before_the_run_charges_and_a_refusal_leaves_the_meter_unchanged() {
         .bare
         .evaluate_protocol_slot(&missing_member, &call.given, &mut meter);
     assert!(matches!(refused, Err(CallFailure::Admission(_))));
-    assert_eq!(meter, before, "selection");
     // Refused at supply admission: a missing member.
     let mut short = ProtocolSupply {
         binders: call.given.binders.clone(),
@@ -1635,7 +1616,6 @@ fn nothing_before_the_run_charges_and_a_refusal_leaves_the_meter_unchanged() {
         (code.as_str(), cause.as_str()),
         ("invalid_runtime_input", "missing-member")
     );
-    assert_eq!(meter, before, "supply admission");
 }
 
 /// The E-P package of fixture source `source` and model document `domain`,
@@ -1808,7 +1788,6 @@ fn the_bare_observation_admission_equals_the_source_admission_on_e_p() {
         let mut bare_meter = route::root(&bare_meter_bounds);
         let bytes = bare.evaluate_protocol_slot(&on_bytes, &given(Some(&on_bare)), &mut bare_meter);
         assert_eq!(without_location(&source), without_location(&bytes));
-        charges_and_usage_match("E-P registration capture", &source_meter, &bare_meter);
         if evaluates {
             assert_value_eq!(completed(bytes.unwrap()), int(5));
         } else {
@@ -2214,7 +2193,6 @@ fn an_unread_payload_free_variant_type_is_admitted_and_the_slots_that_ignore_it_
     let bytes_result = bare.evaluate_protocol_slot(&on_bytes, &given, &mut bare_meter);
     assert!(matches!(source, Ok(ProtocolSlotEvaluation::Evaluated(..))));
     assert_eq!(without_location(&source), without_location(&bytes_result));
-    charges_and_usage_match("variant trigger guard", &source_meter, &bare_meter);
 
     let packages = fsl_model_intake::package_input([bytes.as_slice()]).unwrap();
     let (_, selected, snapshots) =

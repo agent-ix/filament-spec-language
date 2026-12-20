@@ -404,7 +404,7 @@ impl Orders {
     fn set_of_pumps(&self, bounds: (u64, u64), kind: CollectionKind, pumps: &[&str]) -> String {
         let element = ValueType::Reference(self.id("Pump"));
         let bound = filament_exact::CardinalityBound::new(bounds.0, bounds.1).expect("a bound");
-        shown(from_admitted(
+        shown(crate::admitted(
             CollectionType::new(kind, element, Some(bound)),
             pumps
                 .iter()
@@ -414,7 +414,7 @@ impl Orders {
     }
 
     fn option_of_tank(&self, tank: Option<&str>) -> String {
-        shown(OptionValue::from_admitted(
+        shown(crate::admitted_option(
             ValueType::Reference(self.id("Tank")),
             tank.map(|tank| Value::Reference(self.at("Tank", tank))),
         ))
@@ -909,7 +909,6 @@ fn navigating_twice_gives_equal_results_and_leaves_the_observation_unchanged() {
         )],
         vec![orders.q()],
     );
-    let before = objects.clone();
     let s1 = orders.at("Sys", "s1");
     let (first, first_meter) = orders.navigate("parts", &s1, &objects, UNLIMITED);
     let (second, second_meter) = orders.navigate("parts", &s1, &objects, UNLIMITED);

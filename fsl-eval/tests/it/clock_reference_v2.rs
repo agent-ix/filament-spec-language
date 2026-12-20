@@ -634,7 +634,7 @@ fn capture(
         member: "captures".to_owned(),
         index: Some(index),
     };
-    let ProtocolSlotEvaluation::Evaluated(evaluation, _) = package
+    let ProtocolSlotEvaluation::Evaluated(evaluation) = package
         .evaluate_protocol_slot(&slot, &supply, &mut route::root(&route::bounds()))
         .expect("actual seeded protocol capture")
     else {
@@ -757,7 +757,7 @@ fn assert_supplied_clock_data(
     )
     .expect("canonical undeclared clock place");
     if complete {
-        let ProtocolSlotEvaluation::Evaluated(evaluation, _) = evaluator
+        let ProtocolSlotEvaluation::Evaluated(evaluation) = evaluator
             .evaluate_protocol_slot(slot, &supply(reference.clone()), &mut route::root(&route::bounds()))
             .expect("Clock DATA supply")
         else {
@@ -2011,9 +2011,9 @@ fn source_uses_place_text_clock_reference_equality() {
     // FR-829-AC-8: equality remains text-only when clock references are
     // nested inside options, sequences, and set keys.
     let option =
-        |value| filament_exact::OptionValue::from_admitted(ValueType::ClockReference, Some(value));
+        |value| crate::admitted_option(ValueType::ClockReference, Some(value));
     let sequence = |value| {
-        filament_exact::from_admitted(
+        crate::admitted(
             filament_exact::CollectionType::new(
                 filament_exact::CollectionKind::Sequence,
                 ValueType::ClockReference,

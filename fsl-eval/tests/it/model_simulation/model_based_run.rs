@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-752 model-based run record over a checked counter invariant.
 
+use crate::support::route;
 use super::*;
 #[path = "model_based_run/frame_authority.rs"]
 mod frame_authority;
@@ -1197,7 +1198,7 @@ fn value_shrinking_revisits_earlier_parameters_until_one_minimal() {
                 &fsl_foundation::QualifiedName::unqualified("Coupled").expect("function name"),
                 assignment,
                 &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
-                &mut filament_exact::Meter::new(UNLIMITED),
+                &mut route::root(&route::bounds()),
             )
             .expect("native replay");
         assert!(matches!(

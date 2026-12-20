@@ -46,3 +46,33 @@ mod source_operation_origins;
 mod stack_safe_domain;
 mod state_model_family;
 mod weighted_sampler;
+
+/// The collection of `elements` the test route admits.
+pub(crate) fn admitted(
+    collection_type: filament_exact::CollectionType,
+    elements: Vec<filament_exact::Value>,
+) -> filament_exact::Value {
+    filament_exact::form_collection(
+        &collection_type,
+        elements,
+        &support::route::bounds(),
+        &support::route::builder(support::route::STORAGE_BYTES),
+    )
+    .completed()
+    .expect("the fixture collection is admitted")
+}
+
+/// The option of `payload` the test route admits.
+pub(crate) fn admitted_option(
+    payload_type: filament_exact::ValueType,
+    payload: Option<filament_exact::Value>,
+) -> filament_exact::Value {
+    filament_exact::OptionValue::construct(
+        payload_type,
+        payload,
+        &support::route::bounds(),
+        &support::route::builder(support::route::STORAGE_BYTES),
+    )
+    .completed()
+    .expect("the fixture option is admitted")
+}

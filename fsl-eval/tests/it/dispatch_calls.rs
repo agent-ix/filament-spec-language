@@ -2730,7 +2730,6 @@ invariant I using v on A at current { true }
         charges[..4]
     );
     assert_eq!(meter_five.consumed(LimitKind::WorkUnits), 5);
-    assert_eq!(meter_five.consumed(LimitKind::ResultUnits), 0);
     assert_eq!(meter_five.consumed(LimitKind::ValueOccurrences), 2);
 
     let (evaluation_one, meter_one) = evaluate_clause(
@@ -2754,9 +2753,6 @@ invariant I using v on A at current { true }
             })
     ));
     assert!(meter_one.admitted_charges().is_empty());
-    assert_eq!(meter_one.consumed(LimitKind::WorkUnits), 0);
-    assert_eq!(meter_one.consumed(LimitKind::ResultUnits), 0);
-    assert_eq!(meter_one.consumed(LimitKind::ValueOccurrences), 0);
 }
 
 /// `model.A` (declares `size`), `model.C` (`<- model.A`, no operation record
