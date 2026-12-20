@@ -3454,17 +3454,27 @@ fn policy_bottom_components(
 }
 
 /// The strongly connected components of `adjacency` restricted to `members`,
-/// from the one shared SCC kernel. Members are numbered in ascending order, so
-/// roots are tried in the order a walk of `members` gives; components come in
-/// the kernel's order and list their members ascending. One item visit is charged
-/// for each edge leaving `members`, then `6V + 3E` times by the kernel over
-/// the `V` members and the `E` edges between them; the first refusal is
-/// returned.
-#[implements("FR-203-AC-41")]
+/// one item visit charged for each unit of the decomposition.
 fn restricted_scc(
     members: &std::collections::BTreeSet<usize>,
     adjacency: &[Vec<usize>],
     item: &ItemExec<'_>,
+) -> Result<Vec<Vec<usize>>, UnboundedError> {
+    restricted_scc_with_work(members, adjacency, &mut || charge_refinement_work(item))
+}
+
+/// The strongly connected components of `adjacency` restricted to `members`,
+/// from the one shared SCC kernel. Members are numbered in ascending order, so
+/// roots are tried in the order a walk of `members` gives; components come in
+/// the kernel's order and list their members ascending. `work` is charged once
+/// for each edge leaving `members`, then `6V + 3E` times by the kernel over
+/// the `V` members and the `E` edges between them; the first refusal is
+/// returned.
+#[implements("FR-203-AC-41")]
+fn restricted_scc_with_work(
+    members: &std::collections::BTreeSet<usize>,
+    adjacency: &[Vec<usize>],
+    work: &mut impl FnMut() -> Result<(), UnboundedError>,
 ) -> Result<Vec<Vec<usize>>, UnboundedError> {
     let global = members.iter().copied().collect::<Vec<_>>();
     // Every edge leaving `members` is one unit of work, as when the walk
@@ -3472,7 +3482,7 @@ fn restricted_scc(
     for state in &global {
         for target in &adjacency[*state] {
             if !members.contains(target) {
-                charge_refinement_work(item)?;
+                work()?;
             }
         }
     }
@@ -3492,7 +3502,7 @@ fn restricted_scc(
     let groups = fsl_engine_kernel::model_check::scc::try_component_groups(
         global.len(),
         |node, next| inner[node].get(next).copied(),
-        &mut || charge_refinement_work(item),
+        work,
     )?;
     Ok(groups
         .into_iter()

@@ -1,13 +1,78 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-use crate::exact_probabilistic::Q;
 use super::*;
-use crate::exact_probabilistic::ProbKey;
 use crate::exact_probabilistic::item::fixture::item;
+use crate::exact_probabilistic::ProbKey;
+use filament_exact::{Cancel, CancelCause};
 use ix_trace_rs::trace;
 
 fn ratio(numerator: i64, denominator: i64) -> Q {
-    Rational::new(Integer::from(numerator), Integer::from(denominator))
+    item()
+        .small(numerator, denominator)
         .expect("nonzero denominator")
+}
+
+fn one() -> Q {
+    item().one().expect("one")
+}
+
+fn zero() -> Q {
+    item().zero().expect("zero")
+}
+
+/// A reward list holding only `name` carrying `value`.
+fn rewards_of(name: &str, value: Value) -> crate::exact_probabilistic::Rewards {
+    item()
+        .boxed(vec![(
+            filament_exact::Identifier::new(name).expect("identifier"),
+            value,
+        )])
+        .expect("retain the rewards")
+}
+
+/// The reward list of one edge: `name` carrying `value`, after the rewards
+/// the edge already holds.
+fn push_reward(edge: &mut ProbEdge, name: &str, value: Value) {
+    let evaluator = item();
+    let mut rewards = Vec::new();
+    for (held_name, held) in edge.rewards.iter() {
+        rewards.push((
+            held_name.clone(),
+            evaluator
+                .kernel(held.checked_copy(evaluator.bounds(), evaluator.storage()))
+                .expect("copy a reward"),
+        ));
+    }
+    rewards.push((
+        filament_exact::Identifier::new(name).expect("identifier"),
+        value,
+    ));
+    edge.rewards = evaluator.boxed(rewards).expect("retain the rewards");
+}
+
+/// The exact rational a dyadic endpoint denotes. `Rational` has no order
+/// outside the kernel, so the helpers below compare through the item.
+fn rat(value: &super::super::Dyadic) -> Q {
+    value.rational(&item()).expect("a dyadic endpoint")
+}
+
+fn lt(left: &Q, right: &Q) -> bool {
+    item().lt(left, right).expect("compare")
+}
+
+fn le(left: &Q, right: &Q) -> bool {
+    item().le(left, right).expect("compare")
+}
+
+fn ge(left: &Q, right: &Q) -> bool {
+    item().ge(left, right).expect("compare")
+}
+
+fn gt(left: &Q, right: &Q) -> bool {
+    item().gt(left, right).expect("compare")
+}
+
+fn add(left: &Q, right: &Q) -> Q {
+    item().add(left, right).expect("sum")
 }
 
 fn graph(kind: ProductKind, edges: Vec<ProbEdge>) -> ProbProduct {
@@ -46,8 +111,8 @@ fn edge(from: usize, to: usize, probability: Q) -> ProbEdge {
         draw: None,
         to: ProbStateId(to),
         probability,
-        elapsed: Rational::from_integer(0_i64.into()),
-        rewards: Vec::new(),
+        elapsed: zero(),
+        rewards: item().boxed(Vec::new()).expect("no rewards"),
     }
 }
 
@@ -76,14 +141,12 @@ fn general_proven_zero_time_lock_is_absorbing_only_in_the_numerical_view() {
         .decided
         .push((ProbStateId(1), super::super::MonitorVerdict::Reject));
     for objective in [UnboundedObjective::Min, UnboundedObjective::Max] {
-        let cancel = Cancel::new();
         let result = decide_general_delay_long_run_mdp(
             &product,
             &[true, true],
             &[],
             objective,
             &ExactProbLimits::default(),
-            &cancel,
             &item(),
         )
         .expect("independently proven zero-time source lock is a terminal outcome");
@@ -97,7 +160,7 @@ fn general_proven_zero_time_lock_is_absorbing_only_in_the_numerical_view() {
         1,
         "the original complete source law is retained for independent reconstruction"
     );
-    assert_eq!(Graph::new(&product).unwrap().choices[1].len(), 1);
+    assert_eq!(Graph::new(&product, &item()).unwrap().choices[1].len(), 1);
 }
 
 #[trace("FR-196-AC-16")]
@@ -111,21 +174,19 @@ fn proper_terminal_optimum_excludes_a_forever_stay_policy() {
     high.choice = ProductAction::EnterIdleDelay;
     let product = graph(ProductKind::Mdp, vec![stay, low, high]);
     let terminal = vec![None, Some(ratio(1, 2)), Some(one())];
-    let minimum = decide_proper_terminal_expectation(
+    let minimum = decide_proper_terminal(
         &product,
         &terminal,
         UnboundedObjective::Min,
         &ExactProbLimits::default(),
-        &Cancel::new(),
         &item(),
     )
     .expect("the reset process has proper policies");
-    let maximum = decide_proper_terminal_expectation(
+    let maximum = decide_proper_terminal(
         &product,
         &terminal,
         UnboundedObjective::Max,
         &ExactProbLimits::default(),
-        &Cancel::new(),
         &item(),
     )
     .expect("the reset process has proper policies");
@@ -144,14 +205,12 @@ fn general_elapsed_nonobserving_parent_is_exit_only() {
         ProductKind::Mdp,
         vec![wait, choice_edge(0, 1, one(), 1), observed],
     );
-    let cancel = Cancel::new();
     let result = decide_general_delay_long_run_mdp(
         &product,
         &[true, false],
         &[vec![1]],
         UnboundedObjective::Max,
         &ExactProbLimits::default(),
-        &cancel,
         &item(),
     )
     .expect("the unobserving positive wait must eventually leave");
@@ -172,7 +231,6 @@ fn general_elapsed_covered_component_can_have_a_nonobserving_optimal_core() {
         ProductKind::Mdp,
         vec![wait, choice_edge(0, 1, one(), 1), return_after_false_unit],
     );
-    let cancel = Cancel::new();
     let result = decide_general_delay_long_run_mdp(
         &product,
         &[true, false],
@@ -184,7 +242,6 @@ fn general_elapsed_covered_component_can_have_a_nonobserving_optimal_core() {
             max_policy_iterations: 1,
             ..ExactProbLimits::default()
         },
-        &cancel,
         &item(),
     )
     .expect("the accepting cover, rather than its gain core, observes");
@@ -209,7 +266,6 @@ fn general_elapsed_parent_routes_to_the_extreme_accepting_child() {
             right,
         ],
     );
-    let cancel = Cancel::new();
     for (objective, expected, policy) in [
         (UnboundedObjective::Min, zero(), vec![Some(0), Some(0)]),
         (UnboundedObjective::Max, one(), vec![Some(1), Some(1)]),
@@ -220,7 +276,6 @@ fn general_elapsed_parent_routes_to_the_extreme_accepting_child() {
             &[vec![0], vec![1]],
             objective,
             &ExactProbLimits::default(),
-            &cancel,
             &item(),
         )
         .expect("disjoint source MEC routing retains both accepting children");
@@ -236,7 +291,6 @@ fn general_elapsed_no_covered_continuation_has_no_invented_value() {
     let mut wait = choice_edge(0, 0, one(), 0);
     wait.elapsed = one();
     let product = graph(ProductKind::Mdp, vec![wait]);
-    let cancel = Cancel::new();
     assert_eq!(
         decide_general_delay_long_run_mdp(
             &product,
@@ -244,7 +298,6 @@ fn general_elapsed_no_covered_continuation_has_no_invented_value() {
             &[],
             UnboundedObjective::Max,
             &ExactProbLimits::default(),
-            &cancel,
             &item(),
         ),
         Err(UnboundedError::InvalidState),
@@ -269,7 +322,6 @@ fn elapsed_long_run_requires_a_positive_tight_policy_at_a_later_bias() {
             leave_true,
         ],
     );
-    let cancel = Cancel::new();
     for (predicate, objective, expected, policy) in [
         (
             [false, true],
@@ -295,7 +347,6 @@ fn elapsed_long_run_requires_a_positive_tight_policy_at_a_later_bias() {
             &predicate,
             objective,
             &ExactProbLimits::default(),
-            &cancel,
             &item(),
         )
         .expect("a zero-time policy does not remove the positive-progress optimum");
@@ -313,14 +364,12 @@ fn elapsed_long_run_selects_progress_among_tight_zero_loops() {
         ProductKind::Mdp,
         vec![choice_edge(0, 0, one(), 0), progress],
     );
-    let cancel = Cancel::new();
     for objective in [UnboundedObjective::Min, UnboundedObjective::Max] {
         let result = decide_delay_long_run_mdp(
             &product,
             &[true],
             objective,
             &ExactProbLimits::default(),
-            &cancel,
             &item(),
         )
         .expect("the later tight action advances time");
@@ -345,7 +394,6 @@ fn elapsed_long_run_routes_zero_mecs_only_through_exits() {
         (ProbStateId(1), super::super::MonitorVerdict::Reject),
         (ProbStateId(2), super::super::MonitorVerdict::Accept),
     ];
-    let cancel = Cancel::new();
     for (objective, iterations) in [
         (UnboundedObjective::Min, 0),
         (UnboundedObjective::Min, 1_000),
@@ -360,7 +408,6 @@ fn elapsed_long_run_routes_zero_mecs_only_through_exits() {
             &[false, false, true],
             objective,
             &limits,
-            &cancel,
             &item(),
         )
         .expect("the stochastic exit is the only elapsed-admissible choice");
@@ -374,7 +421,6 @@ fn elapsed_long_run_routes_zero_mecs_only_through_exits() {
         None,
         UnboundedObjective::Min,
         &ExactProbLimits::default(),
-        &cancel,
         &item(),
     )
     .unwrap();
@@ -386,7 +432,6 @@ fn elapsed_long_run_routes_zero_mecs_only_through_exits() {
             &[true],
             UnboundedObjective::Min,
             &ExactProbLimits::default(),
-            &cancel,
             &item(),
         ),
         Err(UnboundedError::ZeroWeightComponent)
@@ -418,18 +463,17 @@ fn elapsed_long_run_uses_total_waits_and_not_the_expansion_stage_count() {
     );
     let labels = [true, true, true, false, false, false, true, true];
     let limits = ExactProbLimits::default();
-    let cancel = Cancel::new();
     let meter = item();
     for (objective, expected) in [
         (UnboundedObjective::Min, ratio(1, 2)),
         (UnboundedObjective::Max, ratio(3, 4)),
     ] {
         let result =
-            decide_delay_long_run_mdp(&product, &labels, objective, &limits, &cancel, &meter)
+            decide_delay_long_run_mdp(&product, &labels, objective, &limits, &meter)
                 .expect("each physical cycle has positive elapsed weight");
         assert_eq!(result.values[0], ExtRational::Finite(expected.clone()));
         assert_eq!(result.gain_bias[0].gain, expected);
-        let positions = decide_long_run_mdp(&product, &labels, None, objective, &limits, &cancel, &item())
+        let positions = decide_long_run_mdp(&product, &labels, None, objective, &limits, &item())
             .expect("the six recurrent observation/control stages balance equally");
         assert_eq!(positions.values[0], ExtRational::Finite(ratio(1, 2)));
     }
@@ -445,14 +489,12 @@ fn elapsed_long_run_averages_component_ratios_without_pooling_durations() {
         edges.push(timed);
     }
     let product = graph(ProductKind::Mdp, edges);
-    let cancel = Cancel::new();
     let meter = item();
     let result = decide_delay_long_run_mdp(
         &product,
         &[false, true, false, true, false],
         UnboundedObjective::Max,
         &ExactProbLimits::default(),
-        &cancel,
         &meter,
     )
     .expect("the initial draw chooses two positive-duration components");
@@ -474,14 +516,12 @@ fn elapsed_long_run_keeps_decided_terminal_payoffs_out_of_components() {
         (ProbStateId(1), super::super::MonitorVerdict::Reject),
         (ProbStateId(2), super::super::MonitorVerdict::Accept),
     ];
-    let cancel = Cancel::new();
     let meter = item();
     let result = decide_delay_long_run_mdp(
         &product,
         &[true, true, true],
         UnboundedObjective::Min,
         &ExactProbLimits::default(),
-        &cancel,
         &meter,
     )
     .expect("a lock and a terminal idle tail are fixed payoffs");
@@ -512,22 +552,19 @@ fn fraction_bias_checks_unselected_routes_with_equal_recurrent_ratios() {
         choice_edge(7, 8, one(), 8),
         choice_edge(8, 0, one(), 0),
     ];
-    let duration = filament_exact::Identifier::new("duration").expect("identifier");
     for edge in &mut edges {
         edge.elapsed = one();
-        edge.rewards
-            .push((duration.clone(), Value::Integer(Integer::one())));
+        push_reward(edge, "duration", Value::Integer(Integer::one()));
     }
     let product = graph(ProductKind::Mdp, edges);
     let labels = [true, false, true, false, false, false, false, false, false];
-    let cancel = Cancel::new();
     let limits = ExactProbLimits::default();
     for mode in 0..4 {
         let mut product = product.clone();
         if mode == 3 {
             for edge in &mut product.edges {
                 if edge.from.index() == 4 {
-                    edge.rewards[0].1 = Value::Integer(Integer::zero());
+                    edge.rewards = rewards_of("duration", Value::Integer(Integer::zero()));
                 }
             }
         }
@@ -538,7 +575,6 @@ fn fraction_bias_checks_unselected_routes_with_equal_recurrent_ratios() {
                 None,
                 UnboundedObjective::Max,
                 &limits,
-                &cancel,
                 &item(),
             ),
             1 | 3 => decide_long_run_mdp(
@@ -547,7 +583,6 @@ fn fraction_bias_checks_unselected_routes_with_equal_recurrent_ratios() {
                 Some("duration"),
                 UnboundedObjective::Max,
                 &limits,
-                &cancel,
                 &item(),
             ),
             _ => decide_delay_long_run_mdp(
@@ -555,7 +590,6 @@ fn fraction_bias_checks_unselected_routes_with_equal_recurrent_ratios() {
                 &labels,
                 UnboundedObjective::Max,
                 &limits,
-                &cancel,
                 &item(),
             ),
         }
@@ -576,7 +610,7 @@ fn fraction_bias_checks_unselected_routes_with_equal_recurrent_ratios() {
                 ratio(-1, 2)
             };
             assert!(
-                *bias[&edge.from.index()] >= centered.add(bias[&edge.to.index()]),
+                ge(&bias[&edge.from.index()], &add(&centered, bias[&edge.to.index()])),
                 "mode {mode}: unselected action {} -> {} violates the known-rho bound",
                 edge.from.index(),
                 edge.to.index()
@@ -596,8 +630,8 @@ fn fraction_bias_checks_unselected_routes_with_equal_recurrent_ratios() {
                 ratio(-1, 2)
             };
             assert_eq!(
-                *bias[&state.index()],
-                centered.add(bias[&edge.to.index()]),
+                bias[&state.index()].clone(),
+                add(&centered, bias[&edge.to.index()]),
                 "mode {mode}: selected action must attain the bias bound"
             );
         }
@@ -613,27 +647,17 @@ fn fair_end_component_refinement_stops_at_its_visit_bound() {
     use fsl_foundation::stop_record::StopCause;
 
     let product = graph(ProductKind::Mdp, vec![edge(0, 0, ratio(1, 1))]);
-    let graph = Graph::new(&product).expect("valid one-state graph");
-    let cancel = Cancel::new();
-    let none = crate::exact_probabilistic::item::fixture::item_with(cancel.clone(), 0);
+    let graph = Graph::new(&product, &item()).expect("valid one-state graph");
+    let none = crate::exact_probabilistic::item::fixture::item_with(Cancel::new(), 0);
 
     assert!(matches!(
-        maximal_end_components_from_with_meter(
-            &graph,
-            [0].into_iter().collect(),
-            &none,
-            &cancel,
-        ),
+        maximal_end_components_from(&graph, [0].into_iter().collect(), &none),
         Err(UnboundedError::Stopped(stop)) if stop.0.cause == StopCause::SearchLimit
     ));
     let ample = item();
-    assert!(maximal_end_components_from_with_meter(
-        &graph,
-        [0].into_iter().collect(),
-        &ample,
-        &cancel,
-    )
-    .is_ok());
+    assert!(
+        maximal_end_components_from(&graph, [0].into_iter().collect(), &ample).is_ok()
+    );
 }
 
 /// Trace: FR-1041-AC-6. A cancelled handle stops the walk; the stop is
@@ -644,7 +668,7 @@ fn fair_end_component_refinement_polls_cancellation_during_walk() {
     use fsl_foundation::stop_record::StopCause;
 
     let product = graph(ProductKind::Mdp, vec![edge(0, 0, ratio(1, 1))]);
-    let graph = Graph::new(&product).expect("valid one-state graph");
+    let graph = Graph::new(&product, &item()).expect("valid one-state graph");
     for (cause, expected) in [
         (CancelCause::Requested, StopCause::Cancelled),
         (CancelCause::Deadline, StopCause::Deadline),
@@ -653,14 +677,17 @@ fn fair_end_component_refinement_polls_cancellation_during_walk() {
         cancel.cancel(cause);
         let item = crate::exact_probabilistic::item::fixture::item_with(cancel.clone(), u64::MAX);
         assert!(matches!(
-            maximal_end_components_from_with_meter(
-                &graph,
-                [0].into_iter().collect(),
-                &item,
-                &cancel,
-            ),
+            maximal_end_components_from(&graph, [0].into_iter().collect(), &item),
             Err(UnboundedError::Stopped(stop)) if stop.0.cause == expected
         ));
+    }
+}
+
+/// A dense bound of `max_rational_bits` and no working-storage ceiling.
+fn dense_bits(max_rational_bits: u64) -> Dense {
+    Dense {
+        max_bytes: u64::MAX,
+        max_rational_bits,
     }
 }
 
@@ -668,13 +695,12 @@ fn fair_end_component_refinement_polls_cancellation_during_walk() {
 #[trace("FR-203-AC-29", "FR-204-AC-45")]
 #[test]
 fn accounted_dense_solve_returns_the_exact_solution() {
-    let cancel = Cancel::new();
     let matrix = vec![
         vec![ratio(2, 1), one(), ratio(5, 1)],
         vec![one(), ratio(3, 1), ratio(7, 1)],
     ];
     assert_eq!(
-        solve_linear_accounted(matrix, Dense::unlimited(&cancel), 128, &item()).unwrap(),
+        solve_linear(matrix, dense_bits(128), &item()).unwrap(),
         vec![ratio(8, 5), ratio(9, 5)]
     );
 }
@@ -696,7 +722,7 @@ fn accounted_dense_solve_stops_on_cancel_or_deadline() {
             vec![ratio(2, 1), one(), ratio(5, 1)],
             vec![one(), ratio(3, 1), ratio(7, 1)],
         ];
-        let result = solve_linear_accounted(matrix, Dense::unlimited(&Cancel::new()), 128, &item);
+        let result = solve_linear(matrix, dense_bits(128), &item);
         assert!(
             matches!(&result, Err(UnboundedError::Stopped(stop)) if stop.0.cause == expected),
             "{result:?}"
@@ -709,7 +735,6 @@ fn accounted_dense_solve_stops_on_cancel_or_deadline() {
 #[trace("FR-203-AC-29", "FR-204-AC-45")]
 #[test]
 fn accounted_dense_solve_bounds_intermediates_before_forming_them() {
-    let cancel = Cancel::new();
     let matrix = || {
         vec![
             vec![ratio(3, 1), ratio(2, 1), ratio(3, 1)],
@@ -718,11 +743,11 @@ fn accounted_dense_solve_bounds_intermediates_before_forming_them() {
     };
     let item = item();
     assert_eq!(
-        solve_linear_accounted(matrix(), Dense::unlimited(&cancel), 3, &item),
+        solve_linear(matrix(), dense_bits(3), &item),
         Err(UnboundedError::MaxRationalBits)
     );
     assert_eq!(
-        solve_linear_accounted(matrix(), Dense::unlimited(&cancel), 128, &item).unwrap(),
+        solve_linear(matrix(), dense_bits(128), &item).unwrap(),
         vec![one(), zero()]
     );
 }
@@ -734,13 +759,12 @@ fn accounted_dense_solve_bounds_intermediates_before_forming_them() {
 fn fraction_bias_stops_at_the_item_visit_bound() {
     use fsl_foundation::stop_record::StopCause;
 
-    let cancel = Cancel::new();
     let mut there = edge(0, 1, one());
     there.elapsed = ratio(2, 1);
     let mut back = edge(1, 0, one());
     back.elapsed = one();
     let product = graph(ProductKind::Mdp, vec![there, back]);
-    let graph = Graph::new(&product).unwrap();
+    let graph = Graph::new(&product, &item()).unwrap();
     let run = |item: &crate::exact_probabilistic::item::ItemExec<'_>| {
         fraction_bias(
             &graph,
@@ -750,7 +774,6 @@ fn fraction_bias_stops_at_the_item_visit_bound() {
             &ratio(2, 3),
             UnboundedObjective::Max,
             &ExactProbLimits::default(),
-            &cancel,
             item,
             0,
             FractionWeight::Elapsed,
@@ -772,67 +795,59 @@ fn fraction_bias_stops_at_the_item_visit_bound() {
 #[trace("TC-638", "FR-203-AC-28")]
 #[test]
 fn dense_system_is_refused_before_its_rows_are_allocated() {
-    let cancel = Cancel::new();
     let at = |max_bytes| Dense {
         max_bytes,
-        cancel: &cancel,
+        max_rational_bits: u64::MAX,
     };
+    let evaluator = item();
     let default_bound = ExactProbLimits::default().document.storage_bytes;
     assert!(matches!(
-        dense_system(1 << 40, at(default_bound)),
+        dense_system(1 << 40, at(default_bound), &evaluator),
         Err(UnboundedError::MaxWorkingBytes)
     ));
     assert!(matches!(
-        dense_system(usize::MAX, at(u64::MAX)),
+        dense_system(usize::MAX, at(u64::MAX), &evaluator),
         Err(UnboundedError::MaxWorkingBytes)
     ));
     let rows = 5_usize;
     let exact = u64::try_from(rows * (rows + 1) * DENSE_CELL_BYTES).expect("small matrix");
-    let Ok(matrix) = dense_system(rows, at(exact)) else {
+    let Ok(matrix) = dense_system(rows, at(exact), &evaluator) else {
         panic!("a matrix of exactly the bound fits");
     };
     assert_eq!(matrix.len(), rows);
     assert!(matrix.iter().all(|row| row.len() == rows + 1));
     assert!(matches!(
-        dense_system(rows, at(exact - 1)),
+        dense_system(rows, at(exact - 1), &evaluator),
         Err(UnboundedError::MaxWorkingBytes)
     ));
 }
 
 /// Trace: FR-203-AC-28. A handle cancelled while the elimination runs stops
-/// it at the next pivot-row poll: the handle trips after five polls, the four
-/// row conversions and the first pivot row, so a solver that stops polling
-/// once the elimination starts finishes instead, and the stop is recorded.
+/// it: the four-row system is built live, the handle is then cancelled, and
+/// the elimination stops with the recorded cancellation instead of finishing.
+// PORT-JUDGEMENT: the original tripped the handle from a poll observer
+// (`Cancel::observing`, five polls in) and asserted the poll count. That
+// constructor is `cfg(test)` and `pub(crate)` in filament-exact, so this
+// crate cannot observe polls. The handle is cancelled after the matrix is
+// built; the stop and `tripped()` assertions are kept, the poll count is not.
 #[trace("TC-638", "FR-203-AC-28")]
 #[test]
 fn a_cancelled_handle_stops_the_elimination() {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::{Arc, OnceLock};
-    let slot: Arc<OnceLock<Cancel>> = Arc::new(OnceLock::new());
-    let polls = Arc::new(AtomicUsize::new(0));
-    let cancel = {
-        let (slot, polls) = (Arc::downgrade(&slot), Arc::clone(&polls));
-        Cancel::observing(move || {
-            if polls.fetch_add(1, Ordering::SeqCst) + 1 == 5 {
-                if let Some(handle) = slot.upgrade().and_then(|slot| slot.get().cloned()) {
-                    handle.cancel(CancelCause::Requested);
-                }
-            }
-        })
-    };
-    slot.set(cancel.clone()).expect("the slot is set once");
-    let dense = Dense::unlimited(&cancel);
-    let mut matrix = dense_system(4, dense).expect("a four-row system fits");
+    let cancel = Cancel::new();
+    let item = crate::exact_probabilistic::item::fixture::item_with(cancel.clone(), u64::MAX);
+    let dense = Dense::unlimited();
+    let mut matrix = dense_system(4, dense, &item).expect("a four-row system fits");
     for (row_index, row) in matrix.iter_mut().enumerate() {
         row[row_index] = one();
         row[4] = one();
     }
+    cancel.cancel(CancelCause::Requested);
     assert!(matches!(
-        solve_linear(matrix, dense),
-        Err(UnboundedError::Cancelled(CancelCause::Requested))
+        solve_linear(matrix, dense, &item),
+        Err(UnboundedError::Stopped(stop))
+            if stop.0.cause == fsl_foundation::stop_record::StopCause::Cancelled
     ));
     assert_eq!(cancel.tripped(), Some(CancelCause::Requested));
-    assert_eq!(polls.load(Ordering::SeqCst), 5);
 }
 
 /// Trace: FR-203-AC-28. A solve whose policy evaluation needs a matrix
@@ -861,7 +876,7 @@ fn policy_evaluation_stops_at_the_working_storage_limit() {
             &target,
             UnboundedObjective::Max,
             &limits,
-            &Cancel::new()
+            &item(),
         ),
         Err(UnboundedError::MaxWorkingBytes)
     ));
@@ -870,7 +885,7 @@ fn policy_evaluation_stops_at_the_working_storage_limit() {
         &target,
         UnboundedObjective::Max,
         &ExactProbLimits::default(),
-        &Cancel::new(),
+        &item(),
     );
     assert!(decided.is_ok(), "{:?}", decided.err());
 }
@@ -889,38 +904,49 @@ fn every_dense_call_site_checks_the_ceiling() {
         ProductKind::Dtmc,
         vec![edge(0, 1, one()), edge(1, 1, one())],
     );
-    let graph = Graph::new(&product).expect("a two-state chain");
-    let cancel = Cancel::new();
+    let evaluator = item();
+    let graph = Graph::new(&product, &evaluator).expect("a two-state chain");
     let dense = Dense {
         max_bytes: 0,
-        cancel: &cancel,
+        max_rational_bits: u64::MAX,
     };
     let policy = vec![Some(0), Some(0)];
     let none = vec![None, None];
     let flags = [false, false];
     let zeros = vec![zero(), zero()];
     assert!(matches!(
-        evaluate_policy(&graph, &none, &policy, dense),
+        evaluate_policy(&graph, &none, &policy, dense, &evaluator),
         Err(UnboundedError::MaxWorkingBytes)
     ));
     assert!(matches!(
         evaluate_reward_policy(
-            &Graph::new(&sink_product).expect("a chain into a target"),
+            &Graph::new(&sink_product, &evaluator).expect("a chain into a target"),
             &[None, Some(zero())],
             &[false, true],
             &flags,
             "r",
             &policy,
-            dense
+            dense,
+            &evaluator
         ),
         Err(UnboundedError::MaxWorkingBytes)
     ));
     assert!(matches!(
-        stationary_distribution_with_policy(&graph, &[0, 1], &policy, dense),
+        stationary_distribution_with_policy(&graph, &[0, 1], &policy, dense, &evaluator),
         Err(UnboundedError::MaxWorkingBytes)
     ));
     assert!(matches!(
-        component_bias(&graph, &[0, 1], &zeros, &zeros, &zero(), &policy, 0, dense),
+        component_bias(
+            &graph,
+            &[0, 1],
+            &zeros,
+            &zeros,
+            &zero(),
+            &policy,
+            0,
+            dense,
+            &evaluator
+        ),
         Err(UnboundedError::MaxWorkingBytes)
     ));
 }
@@ -944,7 +970,7 @@ fn unbounded_reachability_solves_a_self_looping_markov_chain_exactly() {
         &[false, true, false],
         UnboundedObjective::Max,
         &ExactProbLimits::default(),
-        &Cancel::new(),
+        &item(),
     )
     .expect("a finite DTMC reachability problem");
     assert_eq!(result.values[0], ExtRational::Finite(ratio(1, 2)));
@@ -971,7 +997,7 @@ fn nominal_mdp_with_one_action_uses_exact_chain_boundaries_for_both_extrema() {
             &[false, true, false],
             objective,
             &ExactProbLimits::default(),
-            &Cancel::new(),
+            &item(),
         )
         .unwrap();
         assert_eq!(
@@ -1000,7 +1026,7 @@ fn until_stops_when_the_left_predicate_fails() {
         &[false, false, true],
         UnboundedObjective::Max,
         &ExactProbLimits::default(),
-        &Cancel::new(),
+        &item(),
     )
     .expect("until treats a failed left predicate as a terminal failure");
     assert_eq!(result.values[0], ExtRational::Finite(zero()));
@@ -1019,7 +1045,7 @@ fn until_reports_invalid_source_state_instead_of_panicking() {
             &[false],
             UnboundedObjective::Max,
             &ExactProbLimits::default(),
-            &Cancel::new()
+            &item(),
         ),
         Err(UnboundedError::InvalidState)
     );
@@ -1043,7 +1069,7 @@ fn always_is_the_complement_of_eventually_not() {
         &[true, false, true],
         UnboundedObjective::Min,
         &ExactProbLimits::default(),
-        &Cancel::new(),
+        &item(),
     )
     .expect("always complements eventual failure");
     assert_eq!(result.values[0], ExtRational::Finite(ratio(1, 2)));
@@ -1071,7 +1097,7 @@ fn interval_bounds_round_outward_and_separate_a_threshold() {
         UnboundedObjective::Max,
         &ratio(2, 5),
         &ExactProbLimits::default(),
-        &Cancel::new(),
+        &item(),
     )
     .expect("intervals separate the threshold");
     let UnboundedOutcome::Bounds {
@@ -1084,10 +1110,10 @@ fn interval_bounds_round_outward_and_separate_a_threshold() {
         panic!("the interval should decide: {result:?}");
     };
     assert_eq!(sweeps, 2);
-    assert!(lower[0].rational() > ratio(2, 5));
-    assert!(lower[0].rational() < ratio(1, 2));
-    assert!(upper[0].rational() > ratio(1, 2));
-    assert!(upper[0].rational() < ratio(3, 5));
+    assert!(gt(&rat(&lower[0]), &ratio(2, 5)));
+    assert!(lt(&rat(&lower[0]), &ratio(1, 2)));
+    assert!(gt(&rat(&upper[0]), &ratio(1, 2)));
+    assert!(lt(&rat(&upper[0]), &ratio(3, 5)));
 }
 
 /// FR-198-AC-5's rule on a component that also holds the target: `s` (state
@@ -1111,13 +1137,13 @@ fn interval_witness_leaves_an_end_component_beside_the_target() {
         UnboundedObjective::Max,
         &ratio(1, 2),
         &ExactProbLimits::default(),
-        &Cancel::new(),
+        &item(),
     )
     .expect("intervals separate the threshold");
     let UnboundedOutcome::Bounds { lower, policy, .. } = result else {
         panic!("the interval should decide: {result:?}");
     };
-    assert_eq!(lower[0].rational(), one());
+    assert_eq!(rat(&lower[0]), one());
     assert_eq!(policy[0], Some(1), "`wait` never reaches the target");
 }
 
@@ -1138,7 +1164,7 @@ fn scheduler_minimum_and_maximum_apply_qualitative_sets() {
         &[false, true],
         UnboundedObjective::Min,
         &ExactProbLimits::default(),
-        &Cancel::new(),
+        &item(),
     )
     .expect("wait is a zero-probability scheduler");
     let maximum = decide_reachability(
@@ -1146,7 +1172,7 @@ fn scheduler_minimum_and_maximum_apply_qualitative_sets() {
         &[false, true],
         UnboundedObjective::Max,
         &ExactProbLimits::default(),
-        &Cancel::new(),
+        &item(),
     )
     .expect("take reaches the target");
     assert_eq!(minimum.values[0], ExtRational::Finite(zero()));
@@ -1168,7 +1194,7 @@ fn scheduler_minimum_and_maximum_apply_qualitative_sets() {
         &[false, true, false],
         UnboundedObjective::Min,
         &ExactProbLimits::default(),
-        &Cancel::new(),
+        &item(),
     )
     .expect("the Link delivery probability is exact");
     assert_eq!(delivery.values[0], ExtRational::Finite(ratio(24, 25)));
@@ -1199,7 +1225,7 @@ fn equal_threshold_falls_back_to_policy_iteration_and_observes_its_budget() {
         UnboundedObjective::Max,
         &ratio(1, 2),
         &limits,
-        &Cancel::new(),
+        &item(),
     )
     .expect("budget is a typed solver result");
     assert_eq!(
@@ -1219,7 +1245,7 @@ fn equal_threshold_falls_back_to_policy_iteration_and_observes_its_budget() {
         UnboundedObjective::Max,
         &ratio(1, 2),
         &solved_limits,
-        &Cancel::new(),
+        &item(),
     )
     .expect("policy iteration decides at equality");
     let second = decide_reachability_threshold(
@@ -1228,7 +1254,7 @@ fn equal_threshold_falls_back_to_policy_iteration_and_observes_its_budget() {
         UnboundedObjective::Max,
         &ratio(1, 2),
         &solved_limits,
-        &Cancel::new(),
+        &item(),
     )
     .expect("the exact result is deterministic");
     assert_eq!(first, second);
@@ -1256,18 +1282,14 @@ fn shared_budget_enforces_policy_iteration_bound() {
         max_policy_iterations: 0,
         ..ExactProbLimits::default()
     };
-    let cancel = Cancel::new();
-    let budget = Budget::from_settings(&limits, crate::test_support::scalar_limits(), &cancel);
-
-    let error = decide_reachability_with_budget(
+    let error = decide_reachability(
         &product,
         &[false, true, false],
         UnboundedObjective::Max,
         &limits,
-        &cancel,
-        &budget,
+        &item(),
     )
-    .expect_err("the shared policy-iteration allowance is exhausted");
+    .expect_err("the policy-iteration allowance is exhausted");
     assert_eq!(error, UnboundedError::MaxPolicyIterations);
 }
 
@@ -1300,7 +1322,7 @@ fn a_value_whose_parts_fit_the_rational_budget_is_exact() {
             max_rational_bits: 2,
             ..ExactProbLimits::default()
         },
-        &Cancel::new(),
+        &item(),
     )
     .expect("policy iteration solves within the budget");
     let UnboundedOutcome::Exact(exact) = outcome else {
@@ -1328,7 +1350,7 @@ fn a_graph_only_solve_past_the_rational_budget_keeps_no_value() {
                 max_rational_bits,
                 ..ExactProbLimits::default()
             },
-            &Cancel::new(),
+            &item(),
         )
     };
     assert_eq!(solve(0), Err(UnboundedError::MaxRationalBits));
@@ -1358,7 +1380,7 @@ fn a_graph_only_expected_reward_past_the_rational_budget_keeps_no_value() {
                 max_rational_bits,
                 ..ExactProbLimits::default()
             },
-            &Cancel::new(),
+            &item(),
         )
     };
     assert_eq!(solve(0), Err(UnboundedError::MaxRationalBits));
@@ -1387,7 +1409,7 @@ fn a_solve_past_the_rational_budget_decides_from_interval_iteration_only() {
                 max_precision_bits,
                 ..ExactProbLimits::default()
             },
-            &Cancel::new(),
+            &item(),
         )
         .expect("a solve past the budget is not an error")
     };
@@ -1403,15 +1425,15 @@ fn a_solve_past_the_rational_budget_decides_from_interval_iteration_only() {
         panic!("precision 8 separates the threshold: {raised:?}");
     };
     assert_eq!((precision_bits, sweeps), (8, 103));
-    assert!(threshold < lower[0].rational());
-    assert!(lower[0].rational() <= ratio(1, 2));
-    assert!(ratio(1, 2) <= upper[0].rational());
-    assert!(lower[0].rational() < upper[0].rational());
+    assert!(lt(&threshold, &rat(&lower[0])));
+    assert!(le(&rat(&lower[0]), &ratio(1, 2)));
+    assert!(le(&ratio(1, 2), &rat(&upper[0])));
+    assert!(lt(&rat(&lower[0]), &rat(&upper[0])));
     let capped = decide(4);
     let UnboundedOutcome::PrecisionBudget { lower, upper } = capped else {
         panic!("precision 4 cannot separate the threshold: {capped:?}");
     };
-    assert!(lower[0].rational() <= threshold && threshold <= upper[0].rational());
+    assert!(le(&rat(&lower[0]), &threshold) && le(&threshold, &rat(&upper[0])));
 }
 
 /// The exhausted rational budget retains its final outward interval.
@@ -1439,14 +1461,14 @@ fn rational_budget_returns_the_final_sound_interval() {
         UnboundedObjective::Max,
         &ratio(1, 2),
         &limits,
-        &Cancel::new(),
+        &item(),
     )
     .expect("the rational ceiling returns sound bounds");
     let UnboundedOutcome::PrecisionBudget { lower, upper } = result else {
         panic!("the rational ceiling is explicit: {result:?}");
     };
-    assert!(lower[0].rational() <= ratio(1, 2));
-    assert!(upper[0].rational() >= ratio(1, 2));
+    assert!(le(&rat(&lower[0]), &ratio(1, 2)));
+    assert!(ge(&rat(&upper[0]), &ratio(1, 2)));
 }
 
 /// Trace: FR-198-AC-5.
@@ -1469,7 +1491,7 @@ fn max_reachability_expands_a_collapsed_mec_through_its_exit_action() {
         UnboundedObjective::Max,
         &ratio(1, 4),
         &ExactProbLimits::default(),
-        &Cancel::new(),
+        &item(),
     )
     .expect("MEC collapse decides the threshold");
     let UnboundedOutcome::Bounds {
@@ -1481,8 +1503,8 @@ fn max_reachability_expands_a_collapsed_mec_through_its_exit_action() {
     else {
         panic!("the one-sweep interval decides: {result:?}");
     };
-    assert_eq!(lower[0].rational(), ratio(1, 2));
-    assert_eq!(upper[0].rational(), ratio(1, 2));
+    assert_eq!(rat(&lower[0]), ratio(1, 2));
+    assert_eq!(rat(&upper[0]), ratio(1, 2));
     assert_eq!(policy[0], Some(1));
 }
 
@@ -1491,10 +1513,7 @@ fn max_reachability_expands_a_collapsed_mec_through_its_exit_action() {
 #[test]
 fn expected_reward_is_infinite_when_the_target_cannot_be_reached() {
     let mut loop_edge = edge(0, 0, one());
-    loop_edge.rewards.push((
-        filament_exact::Identifier::new("cost").expect("identifier"),
-        Value::Integer(Integer::one()),
-    ));
+    push_reward(&mut loop_edge, "cost", Value::Integer(Integer::one()));
     let product = graph(ProductKind::Dtmc, vec![loop_edge, edge(1, 1, one())]);
     for objective in [UnboundedObjective::Min, UnboundedObjective::Max] {
         let result = decide_expected_reward(
@@ -1503,7 +1522,7 @@ fn expected_reward_is_infinite_when_the_target_cannot_be_reached() {
             "cost",
             objective,
             &ExactProbLimits::default(),
-            &Cancel::new(),
+            &item(),
         )
         .expect("unbounded reward is decided by graph structure");
         assert_eq!(result.values[0], ExtRational::PlusInfinity);
@@ -1515,15 +1534,9 @@ fn expected_reward_is_infinite_when_the_target_cannot_be_reached() {
 #[test]
 fn expected_reward_is_solved_exactly_when_the_target_is_almost_sure() {
     let mut loop_edge = edge(0, 0, ratio(1, 2));
-    loop_edge.rewards.push((
-        filament_exact::Identifier::new("cost").expect("identifier"),
-        Value::Integer(Integer::one()),
-    ));
+    push_reward(&mut loop_edge, "cost", Value::Integer(Integer::one()));
     let mut target_edge = edge(0, 1, ratio(1, 2));
-    target_edge.rewards.push((
-        filament_exact::Identifier::new("cost").expect("identifier"),
-        Value::Integer(Integer::one()),
-    ));
+    push_reward(&mut target_edge, "cost", Value::Integer(Integer::one()));
     let product = graph(
         ProductKind::Dtmc,
         vec![loop_edge, target_edge, edge(1, 1, one())],
@@ -1534,7 +1547,7 @@ fn expected_reward_is_solved_exactly_when_the_target_is_almost_sure() {
         "cost",
         UnboundedObjective::Min,
         &ExactProbLimits::default(),
-        &Cancel::new(),
+        &item(),
     )
     .expect("the target is reached almost surely");
     assert_eq!(result.values[0], ExtRational::Finite(ratio(2, 1)));
@@ -1546,32 +1559,23 @@ fn expected_reward_is_solved_exactly_when_the_target_is_almost_sure() {
 fn shared_budget_enforces_expected_reward_iteration_bound() {
     let action_a = 7;
     let mut a_loop = choice_edge(0, 0, ratio(1, 11), action_a);
-    a_loop.rewards.push((
-        filament_exact::Identifier::new("cost").expect("identifier"),
-        Value::Integer(Integer::one()),
-    ));
+    push_reward(&mut a_loop, "cost", Value::Integer(Integer::one()));
     let mut a_goal = choice_edge(0, 1, ratio(10, 11), action_a);
-    a_goal.rewards.push((
-        filament_exact::Identifier::new("cost").expect("identifier"),
-        Value::Integer(Integer::one()),
-    ));
+    push_reward(&mut a_goal, "cost", Value::Integer(Integer::one()));
     let product = graph(ProductKind::Mdp, vec![a_loop, a_goal, edge(1, 1, one())]);
     let limits = ExactProbLimits {
         max_policy_iterations: 0,
         ..ExactProbLimits::default()
     };
-    let cancel = Cancel::new();
-    let budget = Budget::from_settings(&limits, crate::test_support::scalar_limits(), &cancel);
-    let error = decide_expected_reward_with_budget(
+    let error = decide_expected_reward(
         &product,
         &[false, true],
         "cost",
         UnboundedObjective::Min,
         &limits,
-        &cancel,
-        &budget,
+        &item(),
     )
-    .expect_err("the shared policy-iteration allowance is exhausted");
+    .expect_err("the policy-iteration allowance is exhausted");
     assert_eq!(error, UnboundedError::MaxPolicyIterations);
 }
 
@@ -1582,25 +1586,13 @@ fn expected_reward_minimum_and_maximum_choose_exact_policies() {
     let action_a = 7;
     let action_b = 8;
     let mut a_loop = choice_edge(0, 0, ratio(1, 11), action_a);
-    a_loop.rewards.push((
-        filament_exact::Identifier::new("cost").expect("identifier"),
-        Value::Integer(Integer::one()),
-    ));
+    push_reward(&mut a_loop, "cost", Value::Integer(Integer::one()));
     let mut a_goal = choice_edge(0, 1, ratio(10, 11), action_a);
-    a_goal.rewards.push((
-        filament_exact::Identifier::new("cost").expect("identifier"),
-        Value::Integer(Integer::one()),
-    ));
+    push_reward(&mut a_goal, "cost", Value::Integer(Integer::one()));
     let mut b_loop = choice_edge(0, 0, ratio(1, 6), action_b);
-    b_loop.rewards.push((
-        filament_exact::Identifier::new("cost").expect("identifier"),
-        Value::Integer(Integer::one()),
-    ));
+    push_reward(&mut b_loop, "cost", Value::Integer(Integer::one()));
     let mut b_goal = choice_edge(0, 1, ratio(5, 6), action_b);
-    b_goal.rewards.push((
-        filament_exact::Identifier::new("cost").expect("identifier"),
-        Value::Integer(Integer::one()),
-    ));
+    push_reward(&mut b_goal, "cost", Value::Integer(Integer::one()));
     let product = graph(
         ProductKind::Mdp,
         vec![a_loop, a_goal, b_loop, b_goal, edge(1, 1, one())],
@@ -1611,7 +1603,7 @@ fn expected_reward_minimum_and_maximum_choose_exact_policies() {
         "cost",
         UnboundedObjective::Min,
         &ExactProbLimits::default(),
-        &Cancel::new(),
+        &item(),
     )
     .expect("both actions reach the target almost surely");
     let maximum = decide_expected_reward(
@@ -1620,7 +1612,7 @@ fn expected_reward_minimum_and_maximum_choose_exact_policies() {
         "cost",
         UnboundedObjective::Max,
         &ExactProbLimits::default(),
-        &Cancel::new(),
+        &item(),
     )
     .expect("both actions reach the target almost surely");
     assert_eq!(minimum.values[0], ExtRational::Finite(ratio(11, 10)));
@@ -1634,25 +1626,13 @@ fn expected_reward_minimum_and_maximum_choose_exact_policies() {
 #[test]
 fn minimum_expected_reward_rejects_an_action_into_an_infinite_child() {
     let mut good = choice_edge(0, 1, one(), 1);
-    good.rewards.push((
-        filament_exact::Identifier::new("cost").expect("identifier"),
-        Value::Integer(Integer::from(10_i64)),
-    ));
+    push_reward(&mut good, "cost", Value::Integer(Integer::from(10_i64)));
     let mut bad_target = choice_edge(0, 1, ratio(1, 2), 2);
-    bad_target.rewards.push((
-        filament_exact::Identifier::new("cost").expect("identifier"),
-        Value::Integer(Integer::zero()),
-    ));
+    push_reward(&mut bad_target, "cost", Value::Integer(Integer::zero()));
     let mut bad_recurrent = choice_edge(0, 2, ratio(1, 2), 2);
-    bad_recurrent.rewards.push((
-        filament_exact::Identifier::new("cost").expect("identifier"),
-        Value::Integer(Integer::zero()),
-    ));
+    push_reward(&mut bad_recurrent, "cost", Value::Integer(Integer::zero()));
     let mut recurrent = choice_edge(2, 2, one(), 3);
-    recurrent.rewards.push((
-        filament_exact::Identifier::new("cost").expect("identifier"),
-        Value::Integer(Integer::one()),
-    ));
+    push_reward(&mut recurrent, "cost", Value::Integer(Integer::one()));
     let product = graph(
         ProductKind::Mdp,
         vec![
@@ -1669,7 +1649,7 @@ fn minimum_expected_reward_rejects_an_action_into_an_infinite_child() {
         "cost",
         UnboundedObjective::Min,
         &ExactProbLimits::default(),
-        &Cancel::new(),
+        &item(),
     )
     .expect("the good action is the finite minimum");
     assert_eq!(result.values[0], ExtRational::Finite(ratio(10, 1)));
@@ -1694,7 +1674,7 @@ fn workload_long_run_fraction_uses_an_exact_stationary_distribution() {
         &[true, false],
         None,
         &ExactProbLimits::default(),
-        &Cancel::new(),
+        &item(),
     )
     .expect("the finite DTMC has a BSCC");
     assert_eq!(result.components.len(), 1);
@@ -1719,7 +1699,7 @@ fn workload_long_run_fraction_uses_an_exact_stationary_distribution() {
         &[true, false],
         None,
         &ExactProbLimits::default(),
-        &Cancel::new(),
+        &item(),
     )
     .expect("the authored workload BSCC is irreducible");
     assert_eq!(authored_result.components[0].rho, ratio(1800, 1801));
@@ -1734,26 +1714,19 @@ fn workload_long_run_fraction_uses_an_exact_stationary_distribution() {
     assert_eq!(result.values[0], ExtRational::Finite(ratio(4, 5)));
     assert_eq!(result.values[1], ExtRational::Finite(ratio(4, 5)));
 
-    let duration = filament_exact::Identifier::new("duration").expect("identifier");
     let mut up_self = edge(0, 0, ratio(3, 4));
-    up_self
-        .rewards
-        .push((duration.clone(), Value::Integer(Integer::one())));
+    push_reward(&mut up_self, "duration", Value::Integer(Integer::one()));
     let mut up_down = edge(0, 1, ratio(1, 4));
-    up_down
-        .rewards
-        .push((duration.clone(), Value::Integer(Integer::one())));
+    push_reward(&mut up_down, "duration", Value::Integer(Integer::one()));
     let mut down_up = edge(1, 0, one());
-    down_up
-        .rewards
-        .push((duration.clone(), Value::Integer(Integer::from(3_i64))));
+    push_reward(&mut down_up, "duration", Value::Integer(Integer::from(3_i64)));
     let weighted = graph(ProductKind::Dtmc, vec![up_self, up_down, down_up]);
     let weighted_result = decide_long_run_workload(
         &weighted,
         &[true, false],
         Some("duration"),
         &ExactProbLimits::default(),
-        &Cancel::new(),
+        &item(),
     )
     .expect("duration gives each position its leaving-step weight");
     assert_eq!(weighted_result.components[0].rho, ratio(4, 7));
@@ -1765,18 +1738,15 @@ fn workload_long_run_fraction_uses_an_exact_stationary_distribution() {
 #[trace("TC-2177", "FR-199-AC-4")]
 #[test]
 fn a_zero_weight_component_takes_its_unweighted_fraction() {
-    let duration = filament_exact::Identifier::new("duration").expect("identifier");
     let mut zero_weight = edge(0, 0, one());
-    zero_weight
-        .rewards
-        .push((duration, Value::Integer(Integer::zero())));
+    push_reward(&mut zero_weight, "duration", Value::Integer(Integer::zero()));
     let zero_component = graph(ProductKind::Dtmc, vec![zero_weight]);
     let result = decide_long_run_workload(
         &zero_component,
         &[true],
         Some("duration"),
         &ExactProbLimits::default(),
-        &Cancel::new(),
+        &item(),
     )
     .expect("a zero-weight component has its unweighted fraction");
     assert_eq!(result.components[0].rho, ratio(1, 1));
@@ -1804,7 +1774,6 @@ fn mdp_long_run_optimizes_exact_fractions_per_mec() {
         None,
         UnboundedObjective::Min,
         &limits,
-        &Cancel::new(),
         &item(),
     )
     .expect("the MDP MEC has two exact policies");
@@ -1814,7 +1783,6 @@ fn mdp_long_run_optimizes_exact_fractions_per_mec() {
         None,
         UnboundedObjective::Max,
         &limits,
-        &Cancel::new(),
         &item(),
     )
     .expect("the MDP MEC has two exact policies");
@@ -1833,7 +1801,7 @@ fn mdp_long_run_optimizes_exact_fractions_per_mec() {
         ],
     );
     let expected =
-        decide_long_run_workload(&workload, &[true, false], None, &limits, &Cancel::new())
+        decide_long_run_workload(&workload, &[true, false], None, &limits, &item())
             .expect("the workload chooses the two repairs equally");
     assert_eq!(expected.components[0].rho, ratio(1400, 1401));
 }
@@ -1856,7 +1824,6 @@ fn mdp_long_run_uses_a_proper_sub_mec_reachable_from_the_maximal_mec() {
         None,
         UnboundedObjective::Max,
         &ExactProbLimits::default(),
-        &Cancel::new(),
         &item(),
     )
     .expect("the scheduler can reach and remain in the proper end component");
@@ -1895,7 +1862,6 @@ fn mdp_long_run_routes_the_whole_mec_to_the_optimal_of_multiple_bsccs() {
         None,
         UnboundedObjective::Min,
         &ExactProbLimits::default(),
-        &Cancel::new(),
         &item(),
     )
     .expect("the scheduler can route both states to B");
@@ -1905,7 +1871,6 @@ fn mdp_long_run_routes_the_whole_mec_to_the_optimal_of_multiple_bsccs() {
         None,
         UnboundedObjective::Max,
         &ExactProbLimits::default(),
-        &Cancel::new(),
         &item(),
     )
     .expect("the scheduler can route both states to A");
@@ -1962,7 +1927,6 @@ fn mdp_long_run_routes_probabilistic_transient_successors_to_a_sub_mec() {
         None,
         UnboundedObjective::Max,
         &ExactProbLimits::default(),
-        &Cancel::new(),
         &item(),
     )
     .expect("both probabilistic route branches reach the optimal sub-MEC");
@@ -1989,7 +1953,6 @@ fn mdp_long_run_routes_probabilistic_transient_successors_to_a_sub_mec() {
         None,
         UnboundedObjective::Min,
         &ExactProbLimits::default(),
-        &Cancel::new(),
         &item(),
     )
     .expect("the minimum can use a recurrent policy that includes the route");
@@ -2030,7 +1993,7 @@ fn long_run_components_keep_the_shared_kernel_order() {
         &[true, false, true, false],
         None,
         &ExactProbLimits::default(),
-        &Cancel::new(),
+        &item(),
     )
     .expect("two bottom components");
     assert_eq!(
@@ -2060,7 +2023,7 @@ fn long_run_refuses_rationals_above_the_bit_budget() {
         ..ExactProbLimits::default()
     };
     assert_eq!(
-        decide_long_run_workload(&product, &[true, false], None, &limits, &Cancel::new())
+        decide_long_run_workload(&product, &[true, false], None, &limits, &item())
             .map(|_| ()),
         Err(UnboundedError::MaxRationalBits)
     );
@@ -2075,7 +2038,7 @@ fn long_run_refuses_a_zero_working_storage_allowance() {
     let mut limits = ExactProbLimits::default();
     limits.document.storage_bytes = 0;
     assert_eq!(
-        decide_long_run_workload(&product, &[true], None, &limits, &Cancel::new()).map(|_| ()),
+        decide_long_run_workload(&product, &[true], None, &limits, &item()).map(|_| ()),
         Err(UnboundedError::MaxWorkingBytes)
     );
 }
@@ -2089,16 +2052,18 @@ fn long_run_cancellation_reports_the_first_cause() {
     let cancel = Cancel::new();
     cancel.cancel(CancelCause::Requested);
     cancel.cancel(CancelCause::Deadline);
-    assert_eq!(
-        decide_long_run_workload(
-            &product,
-            &[true],
-            None,
-            &ExactProbLimits::default(),
-            &cancel
-        )
-        .map(|_| ()),
-        Err(UnboundedError::Cancelled(CancelCause::Requested))
+    let item = crate::exact_probabilistic::item::fixture::item_with(cancel, u64::MAX);
+    let result = decide_long_run_workload(
+        &product,
+        &[true],
+        None,
+        &ExactProbLimits::default(),
+        &item,
+    );
+    assert!(
+        matches!(&result, Err(UnboundedError::Stopped(stop))
+            if stop.0.cause == fsl_foundation::stop_record::StopCause::Cancelled),
+        "the first cause is the one recorded: {result:?}"
     );
 }
 
@@ -2114,17 +2079,11 @@ fn weighted_actual_scheduler_routes_past_a_slack_zero_class_to_its_positive_atta
             choice_edge(1, 0, one(), 2),
         ];
         for (edge, weight) in edges.iter_mut().zip([1_i64, 1, 0, 2, 1]) {
-            edge.rewards = vec![(
-                filament_exact::Identifier::new("R").unwrap(),
-                Value::Integer(weight.into()),
-            )];
+            edge.rewards = rewards_of("R", Value::Integer(weight.into()));
         }
         if zero_tie {
             let mut edge = choice_edge(0, 0, one(), 2);
-            edge.rewards = vec![(
-                filament_exact::Identifier::new("R").unwrap(),
-                Value::Integer(0_i64.into()),
-            )];
+            edge.rewards = rewards_of("R", Value::Integer(0_i64.into()));
             edges.insert(2, edge);
         }
         let mut product = graph(ProductKind::Mdp, edges);
@@ -2135,14 +2094,13 @@ fn weighted_actual_scheduler_routes_past_a_slack_zero_class_to_its_positive_atta
             Some("R"),
             UnboundedObjective::Min,
             &ExactProbLimits::default(),
-            &Cancel::new(),
             &item(),
         )
         .unwrap();
         assert_eq!(result.values, vec![ExtRational::Finite(zero()); 2]);
         assert_eq!(result.component_policy.as_ref().unwrap()[1], Some(0),
         "the proof policy may retain the slack zero class; routing belongs to the actual scheduler");
-        let source = Graph::new(&product).unwrap();
+        let source = Graph::new(&product, &item()).unwrap();
         let policy = result.policy.as_ref().unwrap();
         let mut induced = product.clone();
         induced.kind = ProductKind::Dtmc;
@@ -2162,7 +2120,7 @@ fn weighted_actual_scheduler_routes_past_a_slack_zero_class_to_its_positive_atta
             &[false, true],
             Some("R"),
             &ExactProbLimits::default(),
-            &Cancel::new(),
+            &item(),
         )
         .unwrap();
         assert_eq!(

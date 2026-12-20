@@ -120,10 +120,16 @@ mod tests {
         decide_fair_reachability, ExtRational, ProbEdge, ProbKey, ProbStateId, ProductAction,
         ProductKind,
     };
+    use crate::exact_probabilistic::item::fixture::item;
+    use crate::exact_probabilistic::Q;
     use ix_trace_rs::trace;
 
     fn rational(numerator: i64, denominator: i64) -> Q {
-        Rational::new(Integer::from(numerator), Integer::from(denominator)).unwrap()
+        item().small(numerator, denominator).unwrap()
+    }
+
+    fn no_rewards() -> crate::exact_probabilistic::Rewards {
+        item().boxed(Vec::new()).unwrap()
     }
 
     #[test]
@@ -136,7 +142,7 @@ mod tests {
             to: ProbStateId(to),
             probability: rational(1, 2),
             elapsed: rational(0, 1),
-            rewards: Vec::new(),
+            rewards: no_rewards(),
         };
         let product = ProbProduct {
             states: (0..3)
@@ -162,7 +168,7 @@ mod tests {
                     to: ProbStateId(1),
                     probability: rational(1, 1),
                     elapsed: rational(0, 1),
-                    rewards: Vec::new(),
+                    rewards: no_rewards(),
                 },
                 ProbEdge {
                     from: ProbStateId(2),
@@ -172,7 +178,7 @@ mod tests {
                     to: ProbStateId(2),
                     probability: rational(1, 1),
                     elapsed: rational(0, 1),
-                    rewards: Vec::new(),
+                    rewards: no_rewards(),
                 },
             ],
             initial: vec![(0, None, ProbStateId(0))],
@@ -192,14 +198,16 @@ mod tests {
             &[false, true, false],
             &rational(2, 5),
             &limits,
-            &Cancel::new(),
+            &item(),
         )
         .unwrap() else {
             panic!("the fair value should be bounded by interval iteration");
         };
-        assert!(lower[0].rational() >= rational(2, 5));
-        assert!(lower[0].rational() <= rational(1, 2));
-        assert!(upper[0].rational() >= rational(1, 2));
+        let evaluator = item();
+        let at = |value: &Dyadic| value.rational(&evaluator).unwrap();
+        assert!(evaluator.ge(&at(&lower[0]), &rational(2, 5)).unwrap());
+        assert!(evaluator.le(&at(&lower[0]), &rational(1, 2)).unwrap());
+        assert!(evaluator.ge(&at(&upper[0]), &rational(1, 2)).unwrap());
     }
 
     /// FR-200 "Reach" with an infimum takes the fair end components of the
@@ -218,7 +226,7 @@ mod tests {
             to: ProbStateId(to),
             probability: rational(numerator, denominator),
             elapsed: rational(0, 1),
-            rewards: Vec::new(),
+            rewards: no_rewards(),
         };
         let product = ProbProduct {
             states: (0..4)
@@ -260,15 +268,21 @@ mod tests {
             &target,
             &rational(2, 5),
             &limits,
-            &Cancel::new(),
+            &item(),
         )
         .unwrap() else {
             panic!("the fair value should be bounded by interval iteration");
         };
+        let evaluator = item();
         let bounds = lower
             .iter()
             .zip(&upper)
-            .map(|(lower, upper)| (lower.rational(), upper.rational()))
+            .map(|(lower, upper)| {
+                (
+                    lower.rational(&evaluator).unwrap(),
+                    upper.rational(&evaluator).unwrap(),
+                )
+            })
             .collect::<Vec<_>>();
         assert_eq!(
             bounds,
@@ -284,7 +298,7 @@ mod tests {
             &target,
             UnboundedObjective::Min,
             &limits,
-            &Cancel::new(),
+            &item(),
         )
         .unwrap();
         assert_eq!(exact.values, expected.map(ExtRational::Finite));

@@ -293,11 +293,38 @@ fn dyadics(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::exact_probabilistic::item::fixture::item;
     use crate::exact_probabilistic::{ProbEdge, ProbKey, ProbStateId, ProductAction, ProductKind};
+    use filament_exact::{Integer, Value};
     use ix_trace_rs::trace;
 
     fn rational(numerator: i64, denominator: i64) -> Q {
-        Rational::new(Integer::from(numerator), Integer::from(denominator)).unwrap()
+        item().small(numerator, denominator).unwrap()
+    }
+
+    fn reward_list(
+        name: &filament_exact::Identifier,
+        amount: i64,
+    ) -> crate::exact_probabilistic::Rewards {
+        item()
+            .boxed(vec![(name.clone(), Value::Integer(Integer::from(amount)))])
+            .unwrap()
+    }
+
+    fn at(value: &Dyadic) -> Q {
+        value.rational(&item()).unwrap()
+    }
+
+    fn ge(left: &Q, right: &Q) -> bool {
+        item().ge(left, right).unwrap()
+    }
+
+    fn le(left: &Q, right: &Q) -> bool {
+        item().le(left, right).unwrap()
+    }
+
+    fn gt(left: &Q, right: &Q) -> bool {
+        item().gt(left, right).unwrap()
     }
 
     #[test]
@@ -311,7 +338,7 @@ mod tests {
             to: ProbStateId(to),
             probability,
             elapsed: rational(0, 1),
-            rewards: vec![(reward.clone(), Value::Integer(Integer::from(1_i64)))],
+            rewards: reward_list(&reward, 1),
         };
         let product = ProbProduct {
             states: (0..2)
@@ -351,15 +378,15 @@ mod tests {
             UnboundedObjective::Min,
             &rational(3, 2),
             &limits,
-            &Cancel::new(),
+            &item(),
         )
         .unwrap()
         else {
             panic!("the retry chain should separate the threshold by interval iteration");
         };
-        assert!(lower[0].rational() >= rational(3, 2));
-        assert!(lower[0].rational() <= rational(2, 1));
-        assert!(upper[0].rational() >= rational(2, 1));
+        assert!(ge(&at(&lower[0]), &rational(3, 2)));
+        assert!(le(&at(&lower[0]), &rational(2, 1)));
+        assert!(ge(&at(&upper[0]), &rational(2, 1)));
         assert!(precision_bits <= limits.max_precision_bits);
     }
 
@@ -391,7 +418,7 @@ mod tests {
             to: ids[1],
             probability: rational(probability.0, probability.1),
             elapsed: rational(0, 1),
-            rewards: vec![(reward.clone(), Value::Integer(Integer::from(amount)))],
+            rewards: reward_list(&reward, amount),
         };
         let product = ProbProduct {
             states,
@@ -423,15 +450,15 @@ mod tests {
             UnboundedObjective::Min,
             &rational(1, 1),
             &limits,
-            &Cancel::new(),
+            &item(),
         )
         .unwrap();
         let ExpectedRewardOutcome::Bounds { lower, upper, .. } = minimum else {
             panic!("the minimum must be separated above threshold 1");
         };
-        assert!(rational(1, 1) <= lower[0].rational());
-        assert!(lower[0].rational() <= rational(11, 10));
-        assert!(rational(11, 10) <= upper[0].rational());
+        assert!(le(&rational(1, 1), &at(&lower[0])));
+        assert!(le(&at(&lower[0]), &rational(11, 10)));
+        assert!(le(&rational(11, 10), &at(&upper[0])));
 
         let maximum = decide_expected_reward_threshold(
             &product,
@@ -440,14 +467,14 @@ mod tests {
             UnboundedObjective::Max,
             &rational(6, 5),
             &limits,
-            &Cancel::new(),
+            &item(),
         )
         .unwrap();
         let ExpectedRewardOutcome::PrecisionBudget { lower, upper } = maximum else {
             panic!("the maximum threshold is exact, so its interval cannot separate it");
         };
-        assert!(lower[0].rational() <= rational(6, 5));
-        assert!(rational(6, 5) <= upper[0].rational());
+        assert!(le(&at(&lower[0]), &rational(6, 5)));
+        assert!(le(&rational(6, 5), &at(&upper[0])));
     }
 
     /// Two retry loops into state 2, costing 2 expected from state 0 and 40
@@ -466,7 +493,7 @@ mod tests {
             to: ProbStateId(to),
             probability,
             elapsed: rational(0, 1),
-            rewards: vec![(reward.clone(), Value::Integer(Integer::from(cost)))],
+            rewards: reward_list(&reward, cost),
         };
         for order in [[0, 1], [1, 0]] {
             let product = ProbProduct {
@@ -512,21 +539,25 @@ mod tests {
                     UnboundedObjective::Min,
                     &threshold,
                     &limits,
-                    &Cancel::new(),
+                    &item(),
                 )
                 .unwrap()
             };
             let ExpectedRewardOutcome::Bounds { lower, upper, .. } = decide(rational(1, 1)) else {
                 panic!("both initial states clear 1: {order:?}");
             };
-            assert!(lower[0].rational() > rational(1, 1));
-            assert!(lower[1].rational() > rational(1, 1) && upper[1].rational() >= rational(40, 1));
+            assert!(gt(&at(&lower[0]), &rational(1, 1)));
+            assert!(
+                gt(&at(&lower[1]), &rational(1, 1)) && ge(&at(&upper[1]), &rational(40, 1))
+            );
             let ExpectedRewardOutcome::PrecisionBudget { lower, upper } = decide(rational(2, 1))
             else {
                 panic!("state 0 equals the threshold: {order:?}");
             };
-            assert!(lower[0].rational() <= rational(2, 1) && upper[0].rational() >= rational(2, 1));
-            assert!(lower[1].rational() > rational(2, 1) && upper[1].rational() >= rational(40, 1));
+            assert!(le(&at(&lower[0]), &rational(2, 1)) && ge(&at(&upper[0]), &rational(2, 1)));
+            assert!(
+                gt(&at(&lower[1]), &rational(2, 1)) && ge(&at(&upper[1]), &rational(40, 1))
+            );
         }
     }
 }

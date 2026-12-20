@@ -1,11 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 use super::*;
+use crate::exact_probabilistic::item::fixture::item;
 use crate::exact_probabilistic::ProbKey;
 use ix_trace_rs::trace;
 
-fn ratio(numerator: i64, denominator: i64) -> Rational {
-    Rational::new(Integer::from(numerator), Integer::from(denominator))
+fn ratio(numerator: i64, denominator: i64) -> Q {
+    item()
+        .small(numerator, denominator)
         .expect("nonzero denominator")
+}
+
+fn one() -> Q {
+    item().one().expect("one")
+}
+
+fn zero() -> Q {
+    item().zero().expect("zero")
 }
 
 fn key(id: u8) -> ProbKey {
@@ -29,10 +39,12 @@ fn step(from: usize, to: usize, action: u8, weight: i64) -> ProbEdge {
         to: ProbStateId(to),
         probability: one(),
         elapsed: zero(),
-        rewards: vec![(
-            filament_exact::Identifier::new("R").expect("identifier"),
-            Value::Integer(Integer::from(weight)),
-        )],
+        rewards: item()
+            .boxed(vec![(
+                filament_exact::Identifier::new("R").expect("identifier"),
+                Value::Integer(Integer::from(weight)),
+            )])
+            .expect("rewards"),
     }
 }
 
@@ -73,7 +85,6 @@ fn solve(
         Some("R"),
         objective,
         &ExactProbLimits::default(),
-        &Cancel::new(),
         &item(),
     )
     .expect("finite weighted component has exact pairs")
@@ -86,9 +97,10 @@ fn assert_primary(
     predicate: &[bool],
     objective: UnboundedObjective,
     result: &LongRunResult,
-    positive_ratio: Rational,
-    combined_ratio: Rational,
+    positive_ratio: Q,
+    combined_ratio: Q,
 ) {
+    let evaluator = item();
     let count = product.states.len();
     assert_eq!(result.components.len(), 1);
     assert_eq!(result.gain_bias.len(), 1);
@@ -107,24 +119,38 @@ fn assert_primary(
         .component_policy
         .as_ref()
         .expect("primary proof policy");
-    let graph = Graph::new(product).expect("normalized actions");
+    let graph = Graph::new(product, &evaluator).expect("normalized actions");
     let mut reachable = vec![vec![false; count]; count];
     for state in 0..count {
         reachable[state][state] = true;
         let selected = policy[state].expect("every parent state has a proof action");
-        let rate = (if predicate[state] { one() } else { zero() }).sub(&positive_ratio);
+        let rate = evaluator
+            .sub(
+                &(if predicate[state] { one() } else { zero() }),
+                &positive_ratio,
+            )
+            .expect("rate");
         for (action, choice) in graph.choices[state].iter().enumerate() {
             let mut right = zero();
             for edge in &choice.edges {
-                let reward = rate.mul(&reward_value(edge, "R").expect("integer weight"));
-                right = right.add(&edge.probability.mul(&reward.add(&bias[edge.to.index()].1)));
+                let weight = reward_value(edge, "R", &evaluator).expect("integer weight");
+                let reward = evaluator.mul(&rate, &weight).expect("reward");
+                let shifted = evaluator
+                    .add(&reward, &bias[edge.to.index()].1)
+                    .expect("shifted bias");
+                let term = evaluator.mul(&edge.probability, &shifted).expect("term");
+                right = evaluator.add(&right, &term).expect("right side");
                 if action == selected {
                     reachable[state][edge.to.index()] = true;
                 }
             }
             match objective {
-                UnboundedObjective::Min => assert!(bias[state].1 <= right),
-                UnboundedObjective::Max => assert!(bias[state].1 >= right),
+                UnboundedObjective::Min => {
+                    assert!(evaluator.le(&bias[state].1, &right).expect("compare"));
+                }
+                UnboundedObjective::Max => {
+                    assert!(evaluator.ge(&bias[state].1, &right).expect("compare"));
+                }
             }
             if action == selected {
                 assert_eq!(
@@ -149,7 +175,7 @@ fn assert_primary(
             && graph.choices[state][policy[state].expect("selected action")]
                 .edges
                 .iter()
-                .any(|edge| !reward_value(edge, "R").expect("weight").is_zero())
+                .any(|edge| !reward_value(edge, "R", &evaluator).expect("weight").is_zero())
     });
     assert!(
         positive_recurrent,
@@ -157,7 +183,7 @@ fn assert_primary(
     );
 }
 
-fn assert_zero(result: &LongRunResult, rho: Rational, states: &[usize], witness: &[usize]) {
+fn assert_zero(result: &LongRunResult, rho: Q, states: &[usize], witness: &[usize]) {
     assert_eq!(result.zero_weight.len(), 1);
     let pair = &result.zero_weight[0];
     assert_eq!(pair.component, result.components[0].states);

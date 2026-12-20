@@ -103,10 +103,12 @@ pub fn admits(roots: &[Root], item: &ItemExec<'_>) -> Result<bool, Fail> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::exact_probabilistic::item::fixture::{item, item_with};
+    use filament_exact::Cancel;
     use ix_trace_rs::trace;
 
     fn ratio(numerator: i64, denominator: i64) -> Q {
-        Rational::new(Integer::from(numerator), Integer::from(denominator)).expect("nonzero")
+        item().small(numerator, denominator).expect("nonzero")
     }
 
     fn goal() -> Root {
@@ -128,7 +130,7 @@ mod tests {
     }
 
     fn run(roots: &[Root]) -> bool {
-        admits::<()>(roots, |_, _| Ok(())).expect("no stop")
+        admits(roots, &item()).expect("no stop")
     }
 
     /// Retx: one root, success 9/10 to the goal, loss 1/10 back to the root.
@@ -207,25 +209,30 @@ mod tests {
     #[trace("FR-198-AC-15")]
     #[test]
     fn a_stopped_scan_keeps_its_own_cause() {
+        use fsl_foundation::stop_record::StopCause;
+
         let roots = [
             pretarget(vec![vec![(1, ratio(9, 10)), (0, ratio(1, 10))]]),
             goal(),
         ];
-        assert_eq!(
-            admits(&roots, |_, bytes| if bytes == 0 {
-                Err("work")
-            } else {
-                Ok(())
-            }),
-            Err("work")
-        );
-        assert_eq!(
-            admits(&roots, |_, bytes| if bytes > 0 {
-                Err("storage")
-            } else {
-                Ok(())
-            }),
-            Err("storage")
-        );
+        // A visit bound of zero stops the scan's first unit of work.
+        let no_work = item_with(Cancel::new(), 0);
+        assert!(matches!(
+            admits(&roots, &no_work),
+            Err(Fail::Stopped(record)) if record.cause == StopCause::SearchLimit
+        ));
+        // A zero storage allowance stops the scan's first reservation.
+        let mut limits = default_limits();
+        limits.document.storage_bytes = 0;
+        let bounds = crate::exact_probabilistic::ItemBounds::new(&limits, &Cancel::new());
+        let no_storage = bounds.exec();
+        assert!(matches!(
+            admits(&roots, &no_storage),
+            Err(Fail::Stopped(record)) if record.cause == StopCause::StorageLimit
+        ));
+    }
+
+    fn default_limits() -> fsl_replay_base::limits::model_check_limits::ExactProbLimits {
+        fsl_replay_base::limits::model_check_limits::ExactProbLimits::default()
     }
 }
