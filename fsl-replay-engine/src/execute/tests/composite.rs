@@ -541,7 +541,7 @@ impl DeepSum {
             package: fsl_replay_base::request::package::ReplayPackage::read(&self.package_bytes, 1 << 30)
                 .expect("actual emitted replay package"),
             replay_target: self.target.clone(),
-            source,
+            source: std::sync::Arc::new(source),
             invocation,
             observation,
             source_invocation,

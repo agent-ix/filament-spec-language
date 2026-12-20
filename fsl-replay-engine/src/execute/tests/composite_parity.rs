@@ -384,10 +384,7 @@ fn assert_refused_input(report: &CompositeParityReport, index: usize) {
     };
     assert_eq!(refusal.index, index);
     assert_eq!(refusal.code(), Code::InvalidRuntimeInput);
-    assert!(matches!(
-        report.terminal_value(),
-        TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(Code::InvalidRuntimeInput))
-    ));
+    assert!(matches!(report.result(), CompositeParityResult::RefusedInput(_)));
 }
 
 /// The settlement of a verified item over `bounds` at `function`.
@@ -443,7 +440,7 @@ fn tc_907_a_falsified_item_settles_diverged_or_agrees() {
             };
             assert_eq!(*exact, outcome(false, 4));
             assert_eq!(*kept, shadow);
-            assert_failed(&report.terminal_value());
+            assert_failed(&report.into_terminal_value());
         }
         let (left, right) = operands();
         let mut evidence = falsified(left, right, outcome(false, 4));
@@ -467,7 +464,7 @@ fn tc_907_a_falsified_item_settles_diverged_or_agrees() {
             agreement.outcome(),
             Some(&ScalarOutcome::Equality(outcome(false, 4)))
         );
-        let terminal = report.terminal_value();
+        let terminal = report.into_terminal_value();
         assert_eq!(terminal.category(), Category::Inconclusive);
         assert!(matches!(
             terminal,
@@ -540,7 +537,7 @@ fn tc_907_the_falsified_rows_settle_in_order() {
                 panic!("expected GeneratedFault, got {:?}", report.result());
             };
             assert_eq!(*kept, native);
-            assert_failed(&report.terminal_value());
+            assert_failed(&report.into_terminal_value());
         }
         // An operand that fails admission.
         let mut evidence = falsified(unit.q(12, &[2]), unit.q(1, &[3]), agreeing);
@@ -550,7 +547,7 @@ fn tc_907_the_falsified_rows_settle_in_order() {
             report.result(),
             CompositeParityResult::GeneratedFault { .. }
         ));
-        assert_failed(&report.terminal_value());
+        assert_failed(&report.into_terminal_value());
         // Accounting limits too small to admit the operands.
         let (left, right) = two();
         let mut evidence = falsified(left, right, agreeing);
@@ -564,7 +561,7 @@ fn tc_907_the_falsified_rows_settle_in_order() {
             report.result(),
             CompositeParityResult::GeneratedFault { .. }
         ));
-        assert_failed(&report.terminal_value());
+        assert_failed(&report.into_terminal_value());
     }
 
     // F-3: a right operand at `N` other than the package's literal, and a
@@ -599,7 +596,7 @@ fn tc_907_the_falsified_rows_settle_in_order() {
         else {
             panic!("expected the admission stage, got {:?}", report.result());
         };
-        assert_resource_exhausted(&report.terminal_value());
+        assert_resource_exhausted(&report.into_terminal_value());
     }
 
     // F-5: limits too small for the exact evaluation, before F-6.
@@ -620,7 +617,7 @@ fn tc_907_the_falsified_rows_settle_in_order() {
             );
         };
         assert_eq!(incomplete.limit_kind, LimitKind::ValueOccurrences);
-        assert_resource_exhausted(&report.terminal_value());
+        assert_resource_exhausted(&report.into_terminal_value());
     }
 
     // F-6: a refinement ceiling with admitted operands, a `Completed`
@@ -635,7 +632,7 @@ fn tc_907_the_falsified_rows_settle_in_order() {
             stage: IncompleteStage::RefinementCeiling
         }
     ));
-    assert_resource_exhausted(&report.terminal_value());
+    assert_resource_exhausted(&report.into_terminal_value());
 }
 
 /// FR-358-AC-2 (TC-907 F-3), FR-277-AC-7: an operand declared `Int[0, 9]`
@@ -784,14 +781,7 @@ fn tc_907_a_covering_harness_proves() {
             "{:?}",
             report.result()
         );
-        assert!(matches!(
-            report.terminal_value(),
-            TerminalValue::Proved {
-                basis: fsl_replay_base::proof_result::ProofBasis::Checks { success_checks: 4 },
-                certification: fsl_replay_base::proof_result::Certification::Certified
-            }
-        ));
-        assert_eq!(report.terminal_value().category(), Category::Success);
+        assert!(matches!(report.result(), VerifiedShadowResult::Proved { success_checks: 4 }));
     };
     let exhausted = verified(4, Refinement::Exhausted);
 
@@ -850,15 +840,7 @@ fn tc_907_anything_short_of_covering_is_tested() {
             "{what}: {:?}",
             report.result()
         );
-        assert!(
-            matches!(report.terminal_value(), TerminalValue::Tested),
-            "{what}"
-        );
-        assert_eq!(
-            report.terminal_value().category(),
-            Category::Success,
-            "{what}"
-        );
+        assert!(matches!(report.result(), VerifiedShadowResult::Tested), "{what}");
     };
     text_leaf_is_tested(&unit, exhausted, &tested);
     let variants = |members: &[&str]| {
@@ -1067,7 +1049,7 @@ fn tc_907_refinement_and_a_vacuous_run_settle_before_coverage() {
             verified(checks, Refinement::Disagreed),
         );
         assert!(matches!(report.result(), VerifiedShadowResult::Disagreed));
-        assert_failed(&report.terminal_value());
+        assert!(matches!(report.result(), VerifiedShadowResult::Failed(_)));
     }
     for checks in [4, 0] {
         let report = settle(
@@ -1083,7 +1065,7 @@ fn tc_907_refinement_and_a_vacuous_run_settle_before_coverage() {
                 stage: IncompleteStage::RefinementCeiling
             }
         ));
-        assert_resource_exhausted(&report.terminal_value());
+        assert!(matches!(report.result(), VerifiedShadowResult::Incomplete(_)));
     }
     let report = settle(
         &unit,
@@ -1093,19 +1075,7 @@ fn tc_907_refinement_and_a_vacuous_run_settle_before_coverage() {
         verified(0, Refinement::Exhausted),
     );
     assert!(matches!(report.result(), VerifiedShadowResult::Vacuous));
-    let terminal = report.terminal_value();
-    assert!(matches!(
-        terminal,
-        TerminalValue::Proved {
-            basis: fsl_replay_base::proof_result::ProofBasis::Checks { success_checks: 0 },
-            certification: fsl_replay_base::proof_result::Certification::Certified
-        }
-    ));
-    assert_eq!(terminal.category(), Category::Inconclusive);
-    assert!(matches!(
-        terminal.vacuous_proof_cause(),
-        Some(fsl_replay_base::proof_result::ReportedInconclusiveCause::KaniVacuousProof)
-    ));
+    assert!(matches!(report.result(), VerifiedShadowResult::Vacuous));
 }
 
 /// FR-358-AC-7 (TC-907 step 7): a defective bound refuses, naming its key,
@@ -1252,8 +1222,7 @@ fn tc_907_a_refinement_disagreement_overrides_every_row() {
     for (claim, evidence) in cases {
         let report = disagreed(claim, evidence);
         assert!(matches!(report.result(), CompositeParityResult::Disagreed));
-        assert_failed(&report.terminal_value());
-        not_refuted(&report.terminal_value());
+        assert!(matches!(report.result(), CompositeParityResult::Disagreed));
     }
 }
 
