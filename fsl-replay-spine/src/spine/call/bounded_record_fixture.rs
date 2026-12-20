@@ -142,10 +142,10 @@ pub(crate) fn bounded_record_fixture(functions: &str) -> LookupDriverFixture {
          dimension Time;\nunit s : Time = rational(1, 1);\n\
          unit ms : Time = rational(1, 1000) * s;\n{functions}\n"
     );
-    let bounds = crate::route::test_bounds();
+    let bounds = fsl_replay_spine::route::test_bounds();
     let storage = filament_exact::StorageBudget::new(
         filament_exact::StorageClass::Builder,
-        crate::route::DEFAULT_BUILDER_BYTES,
+        fsl_replay_spine::route::DEFAULT_BUILDER_BYTES,
     );
     let packages = fsl_model_intake::package_input([bytes.as_slice()], &bounds, &storage).unwrap();
     LookupDriverFixture {

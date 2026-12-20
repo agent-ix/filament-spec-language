@@ -83,10 +83,7 @@ pub(super) fn assert_replay_witness_fields(
         .zip(expected.function_parameter_paths())
     {
         assert!(
-            fsl_foundation::runtime_value_path::runtime_value_path_equal_with_funding(
-                actual, expected, owner
-            )
-            .expect("fixture parameter paths compare within the supplied owner")
+            fixture_path_equal(actual, expected, owner)
         );
     }
     assert!(records_equal(actual.record(), expected.record(), owner));
@@ -4063,7 +4060,7 @@ fn tc_744_every_deciding_element_kind_round_trips() {
     );
     use filament_exact::{
         CardinalityBound, CollectionKind, CollectionType, Decimal, FieldValue, IeeeValue,
-        IntegerInterval, ObjectId, ObjectReference, OptionValue, Quantity, Rational, UnitId,
+        IntegerInterval, ObjectId, ObjectReference, OptionValue, Quantity, UnitId,
         ValueType,
     };
     let unit = codec_unit();
@@ -4085,11 +4082,7 @@ fn tc_744_every_deciding_element_kind_round_trips() {
         .unwrap(),
     );
     let rational = |n: i64, d: i64| {
-        Rational::new(
-            filament_exact::Integer::from(n),
-            filament_exact::Integer::from(d),
-        )
-        .unwrap()
+        fixture_rational(n, d)
     };
     let sequence = CollectionType::new(
         CollectionKind::Sequence,
@@ -4346,11 +4339,7 @@ fn tc_744_a_declared_unit_quantity_round_trips() {
     );
     let unit = witness_unit();
     let (package, metre) = metre_package();
-    let magnitude = filament_exact::Rational::new(
-        filament_exact::Integer::from(5_i64),
-        filament_exact::Integer::from(2_i64),
-    )
-    .unwrap();
+    let magnitude = fixture_rational(5_i64, 2_i64);
     let cause = cause_deciding(
         &unit,
         Value::Quantity(filament_exact::Quantity::new(magnitude, metre)),
@@ -4757,12 +4746,7 @@ fn tc_1040_the_elements_of_a_built_list_are_read_at_their_index() {
         match (actual, expected) {
             (None, None) => {}
             (Some(actual), Some(expected)) => assert!(
-                fsl_foundation::runtime_value_path::runtime_value_path_equal_with_funding(
-                    actual,
-                    expected,
-                    &mut path_owner
-                )
-                .expect("fixture paths compare within their owner")
+                fixture_path_equal(actual, expected, &mut path_owner)
             ),
             (actual, expected) => panic!("path presence differs: {actual:?}, {expected:?}"),
         }
