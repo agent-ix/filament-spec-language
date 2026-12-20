@@ -6950,7 +6950,7 @@ pub(super) fn sample_model_with_omitted_clause(
 pub fn shrink_model_trace(
     system: &ModelSystem<'_>,
     trace: &ModelTrace,
-    fails: impl FnMut(&ModelTrace) -> bool,
+    fails: impl FnMut(&ModelTrace, &mut EvalContext<'_>) -> bool,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ModelTrace, ModelShrinkError> {
     shrink_model_trace_with_omitted_clause(system, trace, None, fails, ctx)
@@ -6961,7 +6961,7 @@ pub(super) fn shrink_model_trace_with_omitted_clause(
     system: &ModelSystem<'_>,
     trace: &ModelTrace,
     omitted_clause: Option<NodeKey>,
-    mut fails: impl FnMut(&ModelTrace) -> bool,
+    mut fails: impl FnMut(&ModelTrace, &mut EvalContext<'_>) -> bool,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ModelTrace, ModelShrinkError> {
     let view = trace_view(
@@ -6982,7 +6982,7 @@ pub(super) fn shrink_model_trace_with_omitted_clause(
             ModelShrinkError::FindingComparison(error)
         }
     })?;
-    if !fails(trace) {
+    if !fails(trace, &mut *ctx) {
         return Err(ModelShrinkError::NotCounterexample);
     }
 
@@ -7017,7 +7017,7 @@ pub(super) fn shrink_model_trace_with_omitted_clause(
             else {
                 continue;
             };
-            if fails(&candidate) {
+            if fails(&candidate, &mut *ctx) {
                 accepted = Some(candidate);
                 break;
             }
@@ -7083,7 +7083,7 @@ pub(super) fn shrink_model_trace_with_omitted_clause(
             else {
                 continue;
             };
-            if fails(&candidate) {
+            if fails(&candidate, &mut *ctx) {
                 accepted = Some(candidate);
                 break;
             }
