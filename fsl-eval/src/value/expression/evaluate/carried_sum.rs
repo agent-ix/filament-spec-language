@@ -10,29 +10,14 @@
 
 use super::{invariant, Halt};
 use crate::context::EvalContext;
+use crate::value::membership_stop;
 use crate::value::stop::{into_stop, undefined};
 use filament_exact::{
     evaluate_decimal, evaluate_quantity_arithmetic, CarriedQuantityType, Decimal, DecimalOperation,
-    DecimalResult, DecimalType, Integer, NumericMembershipFailure, Quantity, QuantityArithmetic,
-    QuantityCarrier, Rational, Refusal, SemanticStop, Stop, Undefined,
+    DecimalResult, DecimalType, Integer, Quantity, QuantityArithmetic, QuantityCarrier, Rational,
+    Refusal, SemanticStop, Stop, Undefined,
 };
-use filament_exact::{Bounds, LimitKind, Needed, StorageBudget};
-
-/// The stop a bounded membership test reports instead of an answer.
-fn membership_stop(failure: NumericMembershipFailure) -> Stop {
-    match failure {
-        NumericMembershipFailure::UnsupportedSize {
-            measured_bits,
-            limit_bits,
-            ..
-        } => Stop::ValueLimit {
-            limit: LimitKind::IntegerBits,
-            bound: limit_bits,
-            needed: Needed::Exact(measured_bits),
-        },
-        NumericMembershipFailure::Cancelled(cause) => Stop::Cancelled { cause },
-    }
-}
+use filament_exact::{Bounds, StorageBudget};
 
 /// `magnitude` placed on the grid of `target`: the exact quotient of its
 /// parts, rounded under the target's mode.

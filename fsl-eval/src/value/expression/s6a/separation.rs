@@ -43,7 +43,7 @@ pub(crate) fn runtime_value_paths_match(left: &RuntimeValuePath, right: &Runtime
                 (ValuePathStep::OptionValue, ValuePathStep::OptionValue) => true,
                 (ValuePathStep::Index(left), ValuePathStep::Index(right)) => left == right,
                 (ValuePathStep::MapKey(left), ValuePathStep::MapKey(right)) => {
-                    filament_exact::compare_keys(left, right) == Some(Ordering::Equal)
+                    filament_exact::compare_keys(left, right, ctx.bounds(), ctx.builder()) == Some(Ordering::Equal)
                 }
                 (ValuePathStep::Reference(left), ValuePathStep::Reference(right)) => left == right,
                 _ => false,

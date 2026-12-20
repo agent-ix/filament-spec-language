@@ -72,7 +72,7 @@ pub(crate) fn evaluate_model_capture(
     )>,
 ) -> Result<Evaluation, super::TemporalUseFailure> {
     let world = package
-        .world()
+        .world(ctx.bounds(), ctx.builder())
         .map_err(|failure| refusal(package, failure))?;
     let term = if let Some((claim, budget)) = consuming {
         if clause != claim.node() {
@@ -94,7 +94,7 @@ pub(crate) fn evaluate_model_capture(
             })?
     } else {
         package
-            .project_capture(clause, index)
+            .project_capture(clause, index, ctx.bounds(), ctx.builder())
             .map_err(|failure| refusal(package, failure))?
     };
     evaluate_model_term(
@@ -188,10 +188,10 @@ pub(crate) fn evaluate_model_holds_with_types(
     ctx: &mut EvalContext<'_>,
 ) -> Result<Evaluation, CallFailure> {
     let world = package
-        .world()
+        .world(ctx.bounds(), ctx.builder())
         .map_err(|failure| refusal(package, failure))?;
     let term = package
-        .project_holds(&atom.clause, atom.position)
+        .project_holds(&atom.clause, atom.position, ctx.bounds(), ctx.builder())
         .map_err(|failure| refusal(package, failure))?;
     evaluate_model_term_in_world(
         World::BytesWithTypes {
@@ -233,7 +233,7 @@ pub(crate) fn evaluate_model_holds_for_use_with_types(
         .into());
     }
     let world = package
-        .world()
+        .world(ctx.bounds(), ctx.builder())
         .map_err(|failure| refusal(package, failure))?;
     let term = package
         .project_holds_for_use(claim, atom.position, native_budget)
@@ -344,7 +344,7 @@ pub fn evaluate_bare_source_operation_clause(
         .map(|parameter| (parameter.name.clone(), parameter.value_type.clone()))
         .collect::<Vec<_>>();
     let world = package
-        .world_with_source_objects()
+        .world_with_source_objects(ctx.bounds(), ctx.builder())
         .map_err(|failure| BareSourceOperationEvaluationFailure::Call(refusal(package, failure)))?;
     super::admit_arguments_under(
         &parameters,
@@ -408,7 +408,7 @@ pub fn evaluate_bare_value_invariant_selection(
 ) -> Result<ValueInvariantEvaluation, BareValueInvariantFailure> {
     use fsl_package_read::BareTypeInvariantFailure as Read;
     let invariants = package
-        .type_invariants(budget, cancel)
+        .type_invariants(budget)
         .map_err(|failure| match failure {
             Read::Funding(failure) => BareValueInvariantFailure::Funding(failure),
             Read::Unavailable => BareValueInvariantFailure::TypeInvariantsUnavailable,
@@ -459,7 +459,7 @@ fn clock_declarations(
 {
     use fsl_semantics::model::observation::AdmissionFailure;
     package
-        .clock_declaration_table()
+        .clock_declaration_table(ctx.bounds(), ctx.builder())
         .map_err(|failure| match failure {
             AdmissionFailure::Fault(fault) => CallFailure::Fault(fault),
             AdmissionFailure::Refused(record) => CallFailure::Admission(Box::new(
@@ -554,7 +554,7 @@ fn evaluate_package_step_predicate(
     let claim = OccurrenceKey::new(claim.node().clone(), claim.origin().clone());
     let projection =
         package
-            .project_hyper_match(&claim, condition)
+            .project_hyper_match(&claim, condition, ctx.bounds(), ctx.builder())
             .map_err(|failure| match failure {
                 fsl_package_read::BareClauseRefusal::Selection(failure) => {
                     refusal(package, failure)
@@ -562,14 +562,14 @@ fn evaluate_package_step_predicate(
                 fsl_package_read::BareClauseRefusal::Pending { fact, .. } => unmet(package, fact),
             })?;
     let world = package
-        .world()
+        .world(ctx.bounds(), ctx.builder())
         .map_err(|failure| refusal(package, failure))?;
     let no_objects: Vec<(
         filament_exact::ObjectReference,
         Vec<(&str, filament_exact::FieldValue)>,
     )> = Vec::new();
     let objects = ObjectEnvironment::new(
-        filament_semantic_value::object_closure::ObjectClosure::new(world.types(), no_objects, &[])
+        filament_semantic_value::object_closure::ObjectClosure::new(world.types(), no_objects, &[], ctx.bounds(), ctx.builder())
             .map_err(|_| fault("empty-object-closure-admits"))?,
     );
     Machine::from_bare_package(&world, &objects, ctx)
@@ -631,7 +631,7 @@ fn evaluate_hyper_holds_inner(
     let claim = OccurrenceKey::new(claim.node().clone(), claim.origin().clone());
     let term =
         package
-            .project_hyper_holds(&claim, atom.index())
+            .project_hyper_holds(&claim, atom.index(), ctx.bounds(), ctx.builder())
             .map_err(|failure| match failure {
                 fsl_package_read::BareClauseRefusal::Selection(failure) => {
                     refusal(package, failure)
@@ -639,7 +639,7 @@ fn evaluate_hyper_holds_inner(
                 fsl_package_read::BareClauseRefusal::Pending { fact, .. } => unmet(package, fact),
             })?;
     let world = package
-        .world()
+        .world(ctx.bounds(), ctx.builder())
         .map_err(|failure| refusal(package, failure))?;
     let mut machine = Machine::from_bare_package(&world, first, ctx).with_components(
         super::evaluate::ComponentReads {
@@ -680,7 +680,7 @@ fn function_projection(
         .as_unqualified()
         .ok_or_else(|| InputRefusal::UnknownFunction(function.render_double_colon()))?;
     package
-        .project_function(name)
+        .project_function(name, ctx.bounds(), ctx.builder())
         .map_err(|failure| function_refusal(package, failure))?
         .ok_or_else(|| InputRefusal::UnknownFunction(function.render_double_colon()).into())
 }
@@ -799,7 +799,7 @@ pub(crate) fn evaluate_generated_package_protocol_slot(
         descriptor.index,
     );
     let selected = package
-        .select_protocol_slot(&descriptor)
+        .select_protocol_slot(&descriptor, ctx.bounds(), ctx.builder())
         .map_err(|failure| refusal(package, failure))?;
     evaluate_selected_protocol_slot_with(
         package,
@@ -1538,7 +1538,7 @@ fn evaluate_selected_protocol_slot_with_mode<const PRESERVE: bool>(
     ) -> Result<AdmittedSupply, CallFailure>,
 ) -> Result<ProtocolRun, CallFailure> {
     let projection = package
-        .project_protocol_slot(slot)
+        .project_protocol_slot(slot, ctx.bounds(), ctx.builder())
         .map_err(|failure| refusal(package, failure))?;
     evaluate_protocol_projection_with_mode::<PRESERVE>(
         package,
@@ -1561,7 +1561,7 @@ pub(crate) fn evaluate_generated_package_protocol_proof(
     ctx: &mut EvalContext<'_>,
 ) -> Result<ProtocolSlotEvaluation, CallFailure> {
     let projection = package
-        .project_protocol_proof(proof)
+        .project_protocol_proof(proof, ctx.bounds(), ctx.builder())
         .map_err(|failure| refusal(package, failure))?;
     evaluate_protocol_projection_with(
         package,
@@ -1616,7 +1616,7 @@ fn evaluate_protocol_projection_with_mode<const PRESERVE: bool>(
     ) -> Result<AdmittedSupply, CallFailure>,
 ) -> Result<ProtocolRun, CallFailure> {
     let world = package
-        .world()
+        .world(ctx.bounds(), ctx.builder())
         .map_err(|failure| refusal(package, failure))?;
     if binders
         .iter()
@@ -1821,7 +1821,7 @@ pub fn evaluate_frame(
         return Err(InputRefusal::ObservationsMismatch.into());
     }
     let bound = package
-        .frame_operation(frame)
+        .frame_operation(frame, ctx.bounds(), ctx.builder())
         .map_err(|failure| refusal(package, failure))?;
     let effect = operations
         .declared_effect(&bound.declaring, &bound.operation)
@@ -1873,7 +1873,7 @@ fn state_clause(
         .as_unqualified()
         .ok_or_else(|| InputRefusal::UnknownClause(name.render_double_colon()))?;
     package
-        .project_state_clause_with_types(&observations.clause, declared, types)
+        .project_state_clause_with_types(&observations.clause, declared, types, ctx.bounds(), ctx.builder())
         .map_err(|failure| match failure {
             BareSelectionFailure::Slot(
                 fsl_package_read::SlotSelectionFailure::MissingNode(_)
@@ -1897,7 +1897,7 @@ fn evaluate_state_clause(
     ctx: &mut EvalContext<'_>,
 ) -> Result<ClauseEvaluation, CallFailure> {
     let world = package
-        .world()
+        .world(ctx.bounds(), ctx.builder())
         .map_err(|failure| refusal(package, failure))?;
     evaluate_state_clause_with_types(package, name, observations, world.types(), ctx)
 }
@@ -1939,7 +1939,7 @@ fn run_state_clause(
 ) -> Result<ClauseEvaluation, CallFailure> {
     use filament_checked::model::observation::Observation;
     let world = package
-        .world()
+        .world(ctx.bounds(), ctx.builder())
         .map_err(|failure| refusal(package, failure))?;
     let names: Vec<String> = clause
         .parameters()
@@ -2035,7 +2035,7 @@ pub(crate) fn evaluate_state_graph_predicate(
 ) -> Result<Evaluation, InternalFault> {
     let fault = |cause: &'static str| InternalFault::new("FR-940", cause);
     let predicate = package
-        .project_state_graph_predicate(claim, role)
+        .project_state_graph_predicate(claim, role, ctx.bounds(), ctx.builder())
         .map_err(|_| fault("state-graph-predicate-projects"))?;
     evaluate_projected_state_predicate(package, types, &predicate, objects, over, further, ctx)
 }
@@ -2056,7 +2056,7 @@ pub(crate) fn evaluate_probability_predicate(
         ctx,
     } = input;
     let predicate = package
-        .project_probability_predicate_node(claim, predicate)
+        .project_probability_predicate_node(claim, predicate, ctx.bounds(), ctx.builder())
         .map_err(|_| InternalFault::new("FR-940", "probability-predicate-projects"))?;
     let over = over.map_or(StateGraphOver::None, StateGraphOver::Bound);
     evaluate_projected_state_predicate(package, types, &predicate, objects, over, further, ctx)
@@ -2073,7 +2073,7 @@ fn evaluate_projected_state_predicate(
 ) -> Result<Evaluation, InternalFault> {
     let fault = |cause: &'static str| InternalFault::new("FR-940", cause);
     let world = package
-        .world()
+        .world(ctx.bounds(), ctx.builder())
         .map_err(|_| fault("state-graph-predicate-world"))?;
     if predicate
         .parameters()
@@ -2145,7 +2145,7 @@ pub(crate) fn post_targets(
 ) -> Result<super::post_targets::PostTargets, CallFailure> {
     use filament_checked::model::observation::Observation;
     let world = package
-        .world()
+        .world(ctx.bounds(), ctx.builder())
         .map_err(|failure| refusal(package, failure))?;
     let clause = state_clause(package, name, observations, world.types())?;
     let names: Vec<String> = clause
@@ -2206,7 +2206,7 @@ impl ProjectedReward {
         package: &BarePackage<'_>,
         reward: &filament_checked::model::probabilistic::CheckedReadReward,
     ) -> Result<Self, BareSelectionFailure> {
-        let projection = package.project_clause_function(reward.function())?;
+        let projection = package.project_clause_function(reward.function(), ctx.bounds(), ctx.builder())?;
         let selected = projection.selected_function().ok_or_else(|| {
             fsl_package_read::SlotSelectionFailure::MalformedNode(reward.function().clone())
         })?;
@@ -2287,7 +2287,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
             &mut filament_contract_model::NativeJoinBudget,
         )>,
     ) -> Result<Option<Evaluation>, super::TemporalUseFailure> {
-        let world = self.world().map_err(|failure| refusal(self, failure))?;
+        let world = self.world(ctx.bounds(), ctx.builder()).map_err(|failure| refusal(self, failure))?;
         let term = match context {
             Some((claim, budget)) => {
                 if claim.node() != clause {
@@ -2308,7 +2308,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
                     })?
             }
             None => self
-                .project_aggregate_component(clause, slot)
+                .project_aggregate_component(clause, slot, ctx.bounds(), ctx.builder())
                 .map_err(|failure| refusal(self, failure))?,
         };
         let Some(term) = term else {
@@ -2369,7 +2369,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
             let body_location = selected
                 .body_location
                 .or_else(|| projection.location(selected.body));
-            let world = self.world().map_err(|failure| refusal(self, failure))?;
+            let world = self.world(ctx.bounds(), ctx.builder()).map_err(|failure| refusal(self, failure))?;
             let mut run = SuppliedRun::new(
                 SuppliedLimits::default(),
                 ctx.bounds().clone(),
@@ -2426,7 +2426,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         run: &mut SuppliedRun,
     ) -> Result<Evaluation, CallFailure> {
         let projection = function_projection(self, function)?;
-        let world = self.world().map_err(|failure| refusal(self, failure))?;
+        let world = self.world(ctx.bounds(), ctx.builder()).map_err(|failure| refusal(self, failure))?;
         prepared_function::call(&world, &projection, arguments, objects, ctx, run)
     }
 
@@ -2460,7 +2460,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         let descriptor =
             ProtocolSlotDescriptor::new(slot.node.clone(), slot.member.clone(), slot.index);
         let selected = self
-            .select_protocol_slot(&descriptor)
+            .select_protocol_slot(&descriptor, ctx.bounds(), ctx.builder())
             .map_err(|failure| refusal(self, failure))?;
         evaluate_selected_protocol_slot(self, &selected, supply, ctx)
     }
@@ -2490,9 +2490,9 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         objects: &ObjectEnvironment,
         ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, CallFailure> {
-        let world = self.world().map_err(|failure| refusal(self, failure))?;
+        let world = self.world(ctx.bounds(), ctx.builder()).map_err(|failure| refusal(self, failure))?;
         let term = self
-            .project_holds(&atom.clause, atom.position)
+            .project_holds(&atom.clause, atom.position, ctx.bounds(), ctx.builder())
             .map_err(|failure| refusal(self, failure))?;
         let arguments = clause_arguments(ctx, &term, &over, captures)?;
         Machine::from_bare_package(&world, objects, ctx)
@@ -2513,9 +2513,9 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         objects: &ObjectEnvironment,
         ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, CallFailure> {
-        let world = self.world().map_err(|failure| refusal(self, failure))?;
+        let world = self.world(ctx.bounds(), ctx.builder()).map_err(|failure| refusal(self, failure))?;
         let term = self
-            .project_capture(clause, index)
+            .project_capture(clause, index, ctx.bounds(), ctx.builder())
             .map_err(|failure| refusal(self, failure))?;
         let arguments = clause_arguments(ctx, &term, &over, captures)?;
         Machine::from_bare_package(&world, objects, ctx)
@@ -2539,9 +2539,9 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         reference_bindings: &crate::simulation::model::ReferenceBindings,
         ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, CallFailure> {
-        let world = self.world().map_err(|failure| refusal(self, failure))?;
+        let world = self.world(ctx.bounds(), ctx.builder()).map_err(|failure| refusal(self, failure))?;
         let term = self
-            .project_holds(&atom.clause, atom.position)
+            .project_holds(&atom.clause, atom.position, ctx.bounds(), ctx.builder())
             .map_err(|failure| refusal(self, failure))?;
         evaluate_model_term(
             &world,
@@ -2564,9 +2564,9 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         ctx: &mut EvalContext<'_>,
     ) -> Result<ClauseEvaluation, CallFailure> {
         let super::HoldsBinders { over, captures } = binders;
-        let world = self.world().map_err(|failure| refusal(self, failure))?;
+        let world = self.world(ctx.bounds(), ctx.builder()).map_err(|failure| refusal(self, failure))?;
         let term = self
-            .project_holds(&atom.clause, atom.position)
+            .project_holds(&atom.clause, atom.position, ctx.bounds(), ctx.builder())
             .map_err(|failure| refusal(self, failure))?;
         let arguments = clause_arguments(ctx, &term, &Value::Reference(over.clone()), captures)?;
         // `over` is the condition's receiver: a value read from it is rooted
@@ -2612,9 +2612,9 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         objects: &ObjectEnvironment,
         ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, CallFailure> {
-        let world = self.world().map_err(|failure| refusal(self, failure))?;
+        let world = self.world(ctx.bounds(), ctx.builder()).map_err(|failure| refusal(self, failure))?;
         let term = self
-            .project_guard(clause)
+            .project_guard(clause, ctx.bounds(), ctx.builder())
             .map_err(|failure| refusal(self, failure))?
             .ok_or_else(|| {
                 CallFailure::Fault(InternalFault::new("S6a", "guard-resolved-by-clause"))
@@ -2639,9 +2639,9 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         reference_bindings: &crate::simulation::model::ReferenceBindings,
         ctx: &mut EvalContext<'_>,
     ) -> Result<Evaluation, CallFailure> {
-        let world = self.world().map_err(|failure| refusal(self, failure))?;
+        let world = self.world(ctx.bounds(), ctx.builder()).map_err(|failure| refusal(self, failure))?;
         let term = self
-            .project_guard(clause)
+            .project_guard(clause, ctx.bounds(), ctx.builder())
             .map_err(|failure| refusal(self, failure))?
             .ok_or_else(|| {
                 CallFailure::Fault(InternalFault::new("S6a", "guard-resolved-by-clause"))
@@ -2677,7 +2677,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
             ))
             .into());
         }
-        let world = self.world().map_err(|failure| refusal(self, failure))?;
+        let world = self.world(ctx.bounds(), ctx.builder()).map_err(|failure| refusal(self, failure))?;
         let term = self
             .project_holds_for_use(claim, atom.position, native_budget)
             .map_err(|failure| match failure {
@@ -2718,7 +2718,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
             ))
             .into());
         }
-        let world = self.world().map_err(|failure| refusal(self, failure))?;
+        let world = self.world(ctx.bounds(), ctx.builder()).map_err(|failure| refusal(self, failure))?;
         let term = self
             .project_capture_for_use(claim, index, native_budget)
             .map_err(|failure| match failure {
@@ -2761,7 +2761,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
             ))
             .into());
         }
-        let world = self.world().map_err(|failure| refusal(self, failure))?;
+        let world = self.world(ctx.bounds(), ctx.builder()).map_err(|failure| refusal(self, failure))?;
         let term = self
             .project_holds_for_use(claim, atom.position, native_budget)
             .map_err(|failure| match failure {
@@ -2805,7 +2805,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
             .into());
         }
         let super::HoldsBinders { over, captures } = binders;
-        let world = self.world().map_err(|failure| refusal(self, failure))?;
+        let world = self.world(ctx.bounds(), ctx.builder()).map_err(|failure| refusal(self, failure))?;
         let term = self
             .project_holds_for_use(claim, atom.position, native_budget)
             .map_err(|failure| match failure {
@@ -2871,7 +2871,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
             ))
             .into());
         }
-        let world = self.world().map_err(|failure| refusal(self, failure))?;
+        let world = self.world(ctx.bounds(), ctx.builder()).map_err(|failure| refusal(self, failure))?;
         let term = self
             .project_guard_for_use(claim, native_budget)
             .map_err(|failure| match failure {
@@ -2916,7 +2916,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
             ))
             .into());
         }
-        let world = self.world().map_err(|failure| refusal(self, failure))?;
+        let world = self.world(ctx.bounds(), ctx.builder()).map_err(|failure| refusal(self, failure))?;
         let term = self
             .project_guard_for_use(claim, native_budget)
             .map_err(|failure| match failure {
@@ -2978,7 +2978,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         if limits.is_none() {
             return evaluate_state_clause(self, clause, observations, ctx);
         }
-        let world = self.world().map_err(|failure| refusal(self, failure))?;
+        let world = self.world(ctx.bounds(), ctx.builder()).map_err(|failure| refusal(self, failure))?;
         evaluate_state_clause_observed(self, clause, observations, world.types(), ctx, limits)
     }
 
@@ -2990,7 +2990,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         )],
         ctx: &mut EvalContext<'_>,
     ) -> Result<ClauseSetEvaluation, CallFailure> {
-        let world = self.world().map_err(|failure| refusal(self, failure))?;
+        let world = self.world(ctx.bounds(), ctx.builder()).map_err(|failure| refusal(self, failure))?;
         super::clause_set::evaluate_clause_set(self, clauses, world.types(), ctx)
     }
 
@@ -3076,7 +3076,7 @@ pub(crate) fn evaluate_terminal_predicate(
     ctx: &mut EvalContext<'_>,
 ) -> Result<Evaluation, InternalFault> {
     let world = package
-        .world()
+        .world(ctx.bounds(), ctx.builder())
         .map_err(|_| InternalFault::new("FR-940", "terminal-predicate-world"))?;
     let bindings = if predicate.reads_self() {
         vec![Value::Reference(self_object.ok_or_else(|| {
@@ -3108,7 +3108,7 @@ pub(crate) fn evaluate_model_relation_tuple(
         .resolved_graph()
         .nodes
         .iter()
-        .find(|node| package.node_key(&node.node_id).as_ref() == Some(relation.occurrence().node()))
+        .find(|node| package.node_key(&node.node_id, ctx.bounds(), ctx.builder()).as_ref() == Some(relation.occurrence().node()))
         .ok_or_else(fault)?
         .node_id
         .clone();
@@ -3119,8 +3119,8 @@ pub(crate) fn evaluate_model_relation_tuple(
             ordinal: relation.occurrence().origin().ordinal(),
         },
     };
-    let form = package.model_relation_form(&claim).map_err(|_| fault())?;
-    let body = package.project_model_relation(&form).map_err(|_| fault())?;
+    let form = package.model_relation_form(&claim, ctx.bounds(), ctx.builder()).map_err(|_| fault())?;
+    let body = package.project_model_relation(&form, ctx.bounds(), ctx.builder()).map_err(|_| fault())?;
     if body.executions() != relation.executions()
         || body.parameters() != relation.parameters()
         || tuple.pre.len() != relation.executions().len()
@@ -3135,7 +3135,7 @@ pub(crate) fn evaluate_model_relation_tuple(
         tuple.results,
     )?;
     let current = tuple.post.first().copied().ok_or_else(fault)?;
-    let world = package.world().map_err(|_| fault())?;
+    let world = package.world(ctx.bounds(), ctx.builder()).map_err(|_| fault())?;
     let observations = body
         .projection()
         .pre_read_locations()

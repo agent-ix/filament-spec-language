@@ -2,12 +2,13 @@
 //! FR-478's checked text-to-number conversion kernel.
 
 use crate::context::EvalContext;
+use crate::value::membership_stop;
 use crate::value::stop::{into_stop, refused, undefined};
 use filament_exact::{
     evaluate_decimal, evaluate_integer_arithmetic, evaluate_rational_arithmetic, exact_to_ieee,
     Decimal, DecimalOperation, DecimalType, FloatType, IeeeFlags, IeeeValue, IeeeWidth, Integer,
-    IntegerArithmetic, LimitKind, Needed, NumericMembershipFailure, Quantity, Rational,
-    RationalArithmetic, Refusal, Stop, Undefined, Value, ValueType,
+    IntegerArithmetic, LimitKind, Needed, Quantity, Rational, RationalArithmetic, Refusal, Stop,
+    Undefined, Value, ValueType,
 };
 use filament_semantic_value::declaration::TypeEnvironment;
 use filament_semantic_value::loss::ValueLoss;
@@ -19,22 +20,6 @@ type Converted = (Value, Option<ValueLoss>);
 /// The conversion of text that is not a number of the requested form.
 fn malformed_number() -> Stop {
     undefined(Undefined::MalformedNumber)
-}
-
-/// The stop a bounded membership test reports instead of an answer.
-fn membership_stop(failure: NumericMembershipFailure) -> Stop {
-    match failure {
-        NumericMembershipFailure::UnsupportedSize {
-            measured_bits,
-            limit_bits,
-            ..
-        } => Stop::ValueLimit {
-            limit: LimitKind::IntegerBits,
-            bound: limit_bits,
-            needed: Needed::Exact(measured_bits),
-        },
-        NumericMembershipFailure::Cancelled(cause) => Stop::Cancelled { cause },
-    }
 }
 
 /// Convert one admitted `Text` or `String` value to its checked numeric target.

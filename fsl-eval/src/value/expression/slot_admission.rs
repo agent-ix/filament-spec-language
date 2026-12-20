@@ -199,8 +199,8 @@ fn admits(
     widened: bool,
 ) -> Result<bool, EnvironmentFailure> {
     let carries = |actual: &ValueType, declared: &ValueType| {
-        types.same_type(actual, declared)
-            || (widened && types.same_type(actual, &widen_integer_ranges(declared)))
+        types.same_type(actual, declared, ctx.bounds())
+            || (widened && types.same_type(actual, &widen_integer_ranges(declared), ctx.bounds()))
     };
     let targets: Vec<Vec<PathStep>> = witnesses
         .iter()
@@ -321,7 +321,7 @@ fn admits(
                 // Membership checks the member and each payload position's
                 // declared type; a record in the payload is then admitted
                 // member by member like any other.
-                if !types.admits(declared, value)? {
+                if !types.admits(declared, value, ctx.bounds(), ctx.builder())? {
                     return Ok(false);
                 }
                 let Some((_, member)) =
@@ -334,7 +334,7 @@ fn admits(
                 }
             }
             _ => {
-                if !types.admits(declared, value)? {
+                if !types.admits(declared, value, ctx.bounds(), ctx.builder())? {
                     return Ok(false);
                 }
             }
@@ -366,10 +366,8 @@ fn widen_integer_ranges(value_type: &ValueType) -> ValueType {
     };
     while let Some(layer) = layers.pop() {
         widened = match layer {
-            Layer::Option => ValueType::option(widened),
-            Layer::Collection(collection) => ValueType::collection(
-                filament_exact::CollectionType::new(collection.kind(), widened, collection.bound()),
-            ),
+            Layer::Option => ValueType::option(widened, ctx.bounds(), ctx.builder()),
+            Layer::Collection(collection) => ValueType::collection(filament_exact::CollectionType::new(collection.kind(), widened, collection.bound()), ctx.bounds(), ctx.builder()),
             Layer::Map(map) => ValueType::Map(std::sync::Arc::new(
                 filament_exact::MapType::new(map.key().clone(), widened, map.bound())
                     .expect("a built map key is a leaf"),
