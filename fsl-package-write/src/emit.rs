@@ -4067,9 +4067,8 @@ fn project_clock_union_resets(
                 continue;
             };
             for reset in &clauses.resets {
-                fsl_semantics::check::SourceUseBudget::charge(
+                fsl_semantics::check::SourceUseBudget::visit(
                     budget,
-                    filament_contract_model::NativeJoinChargeKind::Work,
                     1,
                     fsl_semantics::check::SourceUseLocus::Root(reset_regions.len()),
                 )?;
@@ -4083,12 +4082,6 @@ fn project_clock_union_resets(
                 )?;
                 budget.text_copy(
                     source.identity(),
-                    fsl_semantics::check::SourceUseLocus::Root(reset_regions.len()),
-                )?;
-                fsl_semantics::check::SourceUseBudget::charge(
-                    budget,
-                    filament_contract_model::NativeJoinChargeKind::Storage,
-                    1,
                     fsl_semantics::check::SourceUseLocus::Root(reset_regions.len()),
                 )?;
                 reset_regions.insert((
@@ -4108,9 +4101,8 @@ fn project_clock_union_resets(
 
     let mut identity_index = None;
     for (index, node) in nodes.iter().enumerate() {
-        fsl_semantics::check::SourceUseBudget::charge(
+        fsl_semantics::check::SourceUseBudget::visit(
             budget,
-            filament_contract_model::NativeJoinChargeKind::Work,
             1,
             fsl_semantics::check::SourceUseLocus::CanonicalNode(index),
         )?;
@@ -4137,18 +4129,7 @@ fn project_clock_union_resets(
     let mut node_types = BTreeMap::new();
     for (index, node) in nodes.iter().enumerate() {
         let locus = fsl_semantics::check::SourceUseLocus::CanonicalNode(index);
-        fsl_semantics::check::SourceUseBudget::charge(
-            budget,
-            filament_contract_model::NativeJoinChargeKind::Work,
-            1,
-            locus,
-        )?;
-        fsl_semantics::check::SourceUseBudget::charge(
-            budget,
-            filament_contract_model::NativeJoinChargeKind::Storage,
-            1,
-            locus,
-        )?;
+        fsl_semantics::check::SourceUseBudget::visit(budget, 1, locus)?;
         if node.semantic_form.as_ref() == "variant_type" {
             budget.node_copy(&node.node_id, locus)?;
             variant_types.insert(node.node_id.clone());
@@ -4158,18 +4139,7 @@ fn project_clock_union_resets(
     let mut source_map_by_node: BTreeMap<CheckedNodeId, Vec<usize>> = BTreeMap::new();
     for (index, entry) in source_map.iter().enumerate() {
         let locus = fsl_semantics::check::SourceUseLocus::SourceMap(index);
-        fsl_semantics::check::SourceUseBudget::charge(
-            budget,
-            filament_contract_model::NativeJoinChargeKind::Work,
-            1,
-            locus,
-        )?;
-        fsl_semantics::check::SourceUseBudget::charge(
-            budget,
-            filament_contract_model::NativeJoinChargeKind::Storage,
-            1,
-            locus,
-        )?;
+        fsl_semantics::check::SourceUseBudget::visit(budget, 1, locus)?;
         budget.node_copy(&entry.node_id, locus)?;
         source_map_by_node
             .entry(entry.node_id.clone())
@@ -4202,12 +4172,7 @@ fn project_clock_union_resets(
     let mut reset_equalities = BTreeSet::new();
     for (index, node) in nodes.iter().enumerate() {
         let locus = fsl_semantics::check::SourceUseLocus::CanonicalNode(index);
-        fsl_semantics::check::SourceUseBudget::charge(
-            budget,
-            filament_contract_model::NativeJoinChargeKind::Work,
-            1,
-            locus,
-        )?;
+        fsl_semantics::check::SourceUseBudget::visit(budget, 1, locus)?;
         if !is_clock_union_reset(node) {
             continue;
         }
@@ -4217,16 +4182,14 @@ fn project_clock_union_resets(
         let mut has_regions = false;
         let mut all_regions_are_resets = true;
         for source_index in indices {
-            fsl_semantics::check::SourceUseBudget::charge(
+            fsl_semantics::check::SourceUseBudget::visit(
                 budget,
-                filament_contract_model::NativeJoinChargeKind::Work,
                 1,
                 fsl_semantics::check::SourceUseLocus::SourceMap(*source_index),
             )?;
             for region in &source_map[*source_index].regions {
-                fsl_semantics::check::SourceUseBudget::charge(
+                fsl_semantics::check::SourceUseBudget::visit(
                     budget,
-                    filament_contract_model::NativeJoinChargeKind::Work,
                     1,
                     fsl_semantics::check::SourceUseLocus::SourceMap(*source_index),
                 )?;
@@ -4244,12 +4207,6 @@ fn project_clock_union_resets(
             }
         }
         if has_regions && all_regions_are_resets {
-            fsl_semantics::check::SourceUseBudget::charge(
-                budget,
-                filament_contract_model::NativeJoinChargeKind::Storage,
-                1,
-                locus,
-            )?;
             budget.node_copy(&node.node_id, locus)?;
             reset_equalities.insert(node.node_id.clone());
         }
@@ -4258,15 +4215,8 @@ fn project_clock_union_resets(
     let identity_tag = identity.node_tag.clone();
     let identity_type = identity.semantic_type.clone();
     let identity_body = identity.body.clone();
-    fsl_semantics::check::SourceUseBudget::charge(
+    fsl_semantics::check::SourceUseBudget::visit(
         budget,
-        filament_contract_model::NativeJoinChargeKind::Work,
-        1,
-        fsl_semantics::check::SourceUseLocus::CanonicalNode(identity_index),
-    )?;
-    fsl_semantics::check::SourceUseBudget::charge(
-        budget,
-        filament_contract_model::NativeJoinChargeKind::Storage,
         1,
         fsl_semantics::check::SourceUseLocus::CanonicalNode(identity_index),
     )?;
@@ -4285,39 +4235,16 @@ fn project_clock_union_resets(
     let mut identity_dependencies = Vec::new();
     for dependency in &identity.dependencies {
         let locus = fsl_semantics::check::SourceUseLocus::CanonicalNode(identity_index);
-        fsl_semantics::check::SourceUseBudget::charge(
-            budget,
-            filament_contract_model::NativeJoinChargeKind::Work,
-            1,
-            locus,
-        )?;
-        fsl_semantics::check::SourceUseBudget::charge(
-            budget,
-            filament_contract_model::NativeJoinChargeKind::Storage,
-            1,
-            locus,
-        )?;
+        fsl_semantics::check::SourceUseBudget::visit(budget, 1, locus)?;
         budget.node_copy(dependency, locus)?;
         identity_dependencies.push(dependency.clone());
     }
     for (index, node) in nodes.iter_mut().enumerate() {
         let locus = fsl_semantics::check::SourceUseLocus::CanonicalNode(index);
-        fsl_semantics::check::SourceUseBudget::charge(
-            budget,
-            filament_contract_model::NativeJoinChargeKind::Work,
-            1,
-            locus,
-        )?;
+        fsl_semantics::check::SourceUseBudget::visit(budget, 1, locus)?;
         if reset_equalities.contains(&node.node_id) {
-            fsl_semantics::check::SourceUseBudget::charge(
+            fsl_semantics::check::SourceUseBudget::visit(
                 budget,
-                filament_contract_model::NativeJoinChargeKind::Work,
-                1_u128.saturating_add(identity_dependencies.len() as u128),
-                locus,
-            )?;
-            fsl_semantics::check::SourceUseBudget::charge(
-                budget,
-                filament_contract_model::NativeJoinChargeKind::Storage,
                 1_u128.saturating_add(identity_dependencies.len() as u128),
                 locus,
             )?;
@@ -4337,36 +4264,14 @@ fn project_clock_union_resets(
     let mut key_by_id = BTreeMap::new();
     for (index, candidate) in order.iter().enumerate() {
         let locus = fsl_semantics::check::SourceUseLocus::CanonicalNode(index);
-        fsl_semantics::check::SourceUseBudget::charge(
-            budget,
-            filament_contract_model::NativeJoinChargeKind::Work,
-            1,
-            locus,
-        )?;
-        fsl_semantics::check::SourceUseBudget::charge(
-            budget,
-            filament_contract_model::NativeJoinChargeKind::Storage,
-            1,
-            locus,
-        )?;
+        fsl_semantics::check::SourceUseBudget::visit(budget, 1, locus)?;
         budget.node_copy(&candidate.id, locus)?;
         key_by_id.insert(candidate.id.clone(), candidate.key.clone());
     }
     let mut equality_keys = BTreeSet::new();
     for (index, id) in reset_equalities.iter().enumerate() {
         let locus = fsl_semantics::check::SourceUseLocus::Root(index);
-        fsl_semantics::check::SourceUseBudget::charge(
-            budget,
-            filament_contract_model::NativeJoinChargeKind::Work,
-            1,
-            locus,
-        )?;
-        fsl_semantics::check::SourceUseBudget::charge(
-            budget,
-            filament_contract_model::NativeJoinChargeKind::Storage,
-            1,
-            locus,
-        )?;
+        fsl_semantics::check::SourceUseBudget::visit(budget, 1, locus)?;
         let key = key_by_id
             .get(id)
             .cloned()
@@ -4376,42 +4281,25 @@ fn project_clock_union_resets(
     let mut use_regions = Vec::new();
     for (index, entry) in source_map.iter().enumerate() {
         let locus = fsl_semantics::check::SourceUseLocus::SourceMap(index);
-        fsl_semantics::check::SourceUseBudget::charge(
-            budget,
-            filament_contract_model::NativeJoinChargeKind::Work,
-            1,
-            locus,
-        )?;
+        fsl_semantics::check::SourceUseBudget::visit(budget, 1, locus)?;
         if !reset_equalities.contains(&entry.node_id) {
             continue;
         }
         for region in &entry.regions {
-            fsl_semantics::check::SourceUseBudget::charge(
-                budget,
-                filament_contract_model::NativeJoinChargeKind::Work,
-                1,
-                locus,
-            )?;
+            fsl_semantics::check::SourceUseBudget::visit(budget, 1, locus)?;
             budget.text_copy(&region.source.authority, locus)?;
             budget.text_copy(&region.source.identity, locus)?;
             if reset_regions.contains(&(region.source.clone(), region.start, region.end)) {
                 budget.text_copy(region.source.authority.as_ref(), locus)?;
                 budget.text_copy(region.source.identity.as_ref(), locus)?;
-                fsl_semantics::check::SourceUseBudget::charge(
-                    budget,
-                    filament_contract_model::NativeJoinChargeKind::Storage,
-                    1,
-                    locus,
-                )?;
                 use_regions.push(region.clone());
             }
         }
     }
     let sort_work = (use_regions.len() as u128)
         .saturating_mul(usize::BITS.saturating_sub(use_regions.len().leading_zeros()) as u128);
-    fsl_semantics::check::SourceUseBudget::charge(
+    fsl_semantics::check::SourceUseBudget::visit(
         budget,
-        filament_contract_model::NativeJoinChargeKind::Work,
         sort_work,
         fsl_semantics::check::SourceUseLocus::Root(0),
     )?;
@@ -4424,18 +4312,7 @@ fn project_clock_union_resets(
     let mut merged_regions: Vec<CheckedSourceRegion> = Vec::new();
     for region in use_regions {
         let locus = fsl_semantics::check::SourceUseLocus::Root(merged_regions.len());
-        fsl_semantics::check::SourceUseBudget::charge(
-            budget,
-            filament_contract_model::NativeJoinChargeKind::Work,
-            1,
-            locus,
-        )?;
-        fsl_semantics::check::SourceUseBudget::charge(
-            budget,
-            filament_contract_model::NativeJoinChargeKind::Storage,
-            1,
-            locus,
-        )?;
+        fsl_semantics::check::SourceUseBudget::visit(budget, 1, locus)?;
         if let Some(previous) = merged_regions
             .last_mut()
             .filter(|previous| previous.source == region.source && region.start <= previous.end)
@@ -4562,11 +4439,7 @@ fn original_omitted_use_keys<'a>(
 ) -> Result<Vec<&'a NodeKey>, EmitRefusal> {
     use fsl_semantics::check::{SourceUseBudget, SourceUseLocus};
     let locus = SourceUseLocus::Root(0);
-    budget.charge(
-        filament_contract_model::NativeJoinChargeKind::Work,
-        1,
-        locus,
-    )?;
+    budget.visit(1, locus)?;
     let count = dropped.len();
     count
         .checked_mul(std::mem::size_of::<&NodeKey>())
@@ -4581,17 +4454,9 @@ fn original_omitted_use_keys<'a>(
         }
     })?;
     for (position, candidate) in candidates.values().enumerate() {
-        budget.charge(
-            filament_contract_model::NativeJoinChargeKind::Work,
-            1,
-            locus,
-        )?;
+        budget.visit(1, locus)?;
         if dropped.contains(&position) {
-            budget.charge(
-                filament_contract_model::NativeJoinChargeKind::Work,
-                1,
-                locus,
-            )?;
+            budget.visit(1, locus)?;
             keys.push(&candidate.key);
         }
     }
@@ -5257,11 +5122,7 @@ fn inspection_source_map(
         if let Some(retained) = use_source_keys.as_deref_mut() {
             let locus = fsl_semantics::check::SourceUseLocus::SourceMap(index);
             use fsl_semantics::check::SourceUseBudget;
-            use_budget.charge(
-                filament_contract_model::NativeJoinChargeKind::Work,
-                1,
-                locus,
-            )?;
+            use_budget.visit(1, locus)?;
             reserve_metadata_slot(retained, use_budget, locus)?;
             retained.push(node.clone());
         }
@@ -6650,11 +6511,7 @@ fn replace_term_data_node(
         for (index, row) in data.use_locations.iter().flatten().enumerate() {
             let locus = fsl_semantics::check::SourceUseLocus::OutputRow(index);
             for _ in changes {
-                budget.charge(
-                    filament_contract_model::NativeJoinChargeKind::Work,
-                    1,
-                    locus,
-                )?;
+                budget.visit(1, locus)?;
             }
             for id in [&row.application, &row.root.declaration] {
                 let mut current = id.clone();
