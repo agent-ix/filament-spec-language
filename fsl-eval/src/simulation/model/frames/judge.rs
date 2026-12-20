@@ -376,7 +376,7 @@ impl ModelSystem<'_> {
             radices.push(radix);
         }
         let mut arguments = Odometer::new(radices);
-        let selected = walk.model_selected(row, application, |_| true);
+        let selected = walk.model_selected(row, application, |_| true)?;
         let mut judged = Vec::new();
         let frames = super::ArgumentFrames::default();
         while let Some(digits) = arguments.next_digits() {

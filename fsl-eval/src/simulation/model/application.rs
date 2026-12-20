@@ -68,7 +68,6 @@ pub(crate) struct DiagnosticValueInputs<'borrow> {
 }
 
 /// The successors and contract findings of one attempt's applications.
-#[derive(Clone)]
 pub(crate) struct Applications {
     /// Every successor, receivers in ascending (population, key) order.
     pub(crate) successors: Vec<Applied>,
@@ -491,7 +490,7 @@ impl<'a> ModelSystem<'a> {
             let Some(application) = self.application_at(row, operation, &walk.ctx())? else {
                 continue;
             };
-            let clauses = walk.selected(row, application, select);
+            let clauses = walk.selected(row, application, select)?;
             frames::apply(
                 walk,
                 row,
@@ -719,7 +718,7 @@ impl<'a> ModelSystem<'a> {
             let Some(application) = self.application_at(row, operation, &walk.ctx())? else {
                 continue;
             };
-            let clauses = walk.selected(row, application, select);
+            let clauses = walk.selected(row, application, select)?;
             frames::apply(
                 walk,
                 row,
@@ -762,7 +761,7 @@ impl<'a> ModelSystem<'a> {
             let Some(application) = self.application_at(row, operation, &walk.ctx())? else {
                 continue;
             };
-            let clauses = walk.selected(row, application, select);
+            let clauses = walk.selected(row, application, select)?;
             frames::apply(
                 walk,
                 row,
@@ -803,7 +802,7 @@ impl<'a> ModelSystem<'a> {
             let Some(application) = self.application_at(&row, operation, &walk.ctx())? else {
                 continue;
             };
-            let clauses = walk.selected(&row, application, select);
+            let clauses = walk.selected(&row, application, select)?;
             return Ok(
                 match frames::first_precondition(&walk, &row, application, &clauses)? {
                     None => FirstApplication::None,
@@ -962,6 +961,7 @@ enum AppliedKind {
 fn restricted(
     all: &Applications,
     selected: &BTreeSet<ModelTransition>,
+    ctx: &EvalContext<'_>,
 ) -> Result<Applications, ExpansionStop> {
     let mut findings = Vec::new();
     for finding in &all.findings {
@@ -977,8 +977,8 @@ fn restricted(
             .successors
             .iter()
             .filter(|applied| selected.contains(&applied.transition))
-            .cloned()
-            .collect(),
+            .map(|applied| applied.checked_copy(ctx.bounds(), ctx.builder()))
+            .collect::<Result<_, _>>()?,
         findings,
     })
 }
@@ -1190,7 +1190,7 @@ impl<'a> ModelSystem<'a> {
                     .checked_sub(unselected)
                     .ok_or_else(|| stop(BROKEN))?;
                 budget.charge_many(usize::try_from(charged).unwrap_or(usize::MAX), ctx)?;
-                return Ok(Arc::new(restricted(&all, selected)?));
+                return Ok(Arc::new(restricted(&all, selected, ctx)?));
             }
         }
         let before = budget.used();

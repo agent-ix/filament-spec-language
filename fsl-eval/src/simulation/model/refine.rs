@@ -575,6 +575,14 @@ impl ModelSystem<'_> {
                     } => {
                         let mut generated = base.clone_without_effect();
                         for (factor, value) in factors.iter().zip(values) {
+                            let value = filament_exact::StorageBox::admitted(
+                                value,
+                                ctx.bounds(),
+                                ctx.builder(),
+                            )
+                            .map_err(|stopped| {
+                                InitialStateRefusal::Expansion(ExpansionStop::from(stopped))
+                            })?;
                             generated.write_field(
                                 &factor.population,
                                 &factor.object,

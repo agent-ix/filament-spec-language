@@ -1342,7 +1342,7 @@ pub(super) fn visit_operation(
                     .omitted_preconditions
                     .as_ref()
                     .is_some_and(|omitted| omitted.contains(&identity))
-            });
+            })?;
             let mut contract = Vec::new();
             let mut successors = Vec::new();
             apply_argument(

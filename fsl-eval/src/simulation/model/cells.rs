@@ -47,7 +47,6 @@ impl ModelSimState {
             .get(cell.key.as_str())?
             .fields
             .get(&cell.field)
-            .map(|value| &**value)
     }
 
     /// This state with `cell` holding `value`; an absent object is left

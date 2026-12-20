@@ -706,7 +706,7 @@ impl<'a> ModelSystem<'a> {
             let Some(application) = self.application_at(row, &operation, &walk.ctx())? else {
                 continue;
             };
-            let clauses = walk.model_selected(row, application, |_| true);
+            let clauses = walk.model_selected(row, application, |_| true)?;
             let ordinary = super::contracts::conjunction(&walk, &clauses.preconditions, |info| {
                 frames::pre_observations(&walk, info, row, arguments)
             })?;
@@ -766,7 +766,7 @@ impl<'a> ModelSystem<'a> {
             let Some(application) = self.application_at(row, &operation, &walk.ctx())? else {
                 continue;
             };
-            let clauses = walk.selected(row, application, select);
+            let clauses = walk.selected(row, application, select)?;
             let outputs = frames::Outputs {
                 recommendations: None,
                 contract: &mut contract,
@@ -889,7 +889,7 @@ impl<'a> ModelSystem<'a> {
                 continue;
             };
             if walk
-                .selected(row, application, |identity| identity == info.identity)
+                .selected(row, application, |identity| identity == info.identity)?
                 .preconditions
                 .is_empty()
             {
