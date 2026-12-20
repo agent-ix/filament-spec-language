@@ -14,23 +14,24 @@ use filament_exact::{Cancel, Value, ValueType};
 use filament_semantic_value::catalog::{CatalogCode, CatalogCoded, Category, InternalFault};
 use fsl_foundation::diagnostic::{Code, LimitExceeded, StageFailure, Staged};
 use fsl_foundation::source::Source;
+use fsl_foundation::stop_record::StopRecord;
 use fsl_foundation::{Setting, SourceIdentity};
 use fsl_package::{CheckedPackage, TemporalClockSelection};
 use fsl_replay::spine::{
-    authenticate_emission, authenticate_package_trace,
-    run_package_trace_subject, AuthenticationFailure, CarriedClauseLimits, ClauseDisposition,
-    ClauseRunStage, OverObject, PackageAuthentication,
-    PackageTraceSubjectRequest, PackagesStage, ProgressRefusal, RunRefusal, SpineLimits,
-    TemporalBounds, TemporalIndeterminateReason, TemporalTraceRefusal, TemporalUndefinedCause,
-    TemporalVerdict, TraceRefusal,
+    authenticate_emission, authenticate_package_trace, run_package_trace_subject,
+    AuthenticationFailure, CarriedClauseLimits, ClauseDisposition, ClauseRunStage, OverObject,
+    PackageAuthentication, PackageTraceSubjectRequest, PackagesStage, ProgressRefusal, RunRefusal,
+    SpineLimits, TemporalBounds, TemporalIndeterminateReason, TemporalTraceRefusal,
+    TemporalUndefinedCause, TemporalVerdict, TraceRefusal,
 };
-use fsl_replay_spine::spine::TraceInput;
-use fsl_replay_clause::spine::clause::PackageTemporalRequest;
-use fsl_replay_clause::spine::clause::run_package_temporal;
-use fsl_replay_clause::spine::clause::ClauseRunReport;
 use fsl_replay::{
     ClauseRunNotAnItem, Operation, OutcomeDiagnostic, OutcomeDocument, OutcomeItem, OutcomeStage,
 };
+use fsl_replay_base::shared_wire::diagnostic::stop_record_catalog;
+use fsl_replay_clause::spine::clause::run_package_temporal;
+use fsl_replay_clause::spine::clause::ClauseRunReport;
+use fsl_replay_clause::spine::clause::PackageTemporalRequest;
+use fsl_replay_spine::spine::TraceInput;
 
 use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{
@@ -134,9 +135,9 @@ pub enum MonitorVerdict {
     /// A clause with a fairness set, over a trace that carries no
     /// enabledness.
     MissingFairnessPremise,
-    /// The accounting budget ran out.
+    /// A bound the run reached or an interruption stopped it; never a truth value.
     Incomplete,
-    /// A semantic family reported an incomplete result independently of the meter.
+    /// A semantic family reported an incomplete result independently of a stop.
     FamilyIncomplete,
     /// A window aggregate outgrew `max_window_values`.
     WindowLimitReached,
@@ -166,8 +167,7 @@ pub struct MonitorRecord {
 }
 
 /// FR-643 "Usage": the work a stepping session charged one clause, each
-/// member one FR-109 `ClauseRunUsage` (admission work and evaluation meter
-/// charges).
+/// member one FR-109 `ClauseRunUsage` (admission work and trace positions).
 #[derive(Clone, Debug, Default)]
 pub struct MonitorUsage {
     /// The work the session charged the clause since it opened: the sum of
@@ -182,7 +182,7 @@ impl MonitorUsage {
     /// The usage after a counted call that charged `step`.
     pub(crate) fn charged(&self, step: fsl_replay::spine::ClauseRunUsage) -> Self {
         let total = &self.cumulative;
-        let mut cumulative = fsl_replay::spine::ClauseRunUsage {
+        let cumulative = fsl_replay::spine::ClauseRunUsage {
             admission_consumed: fsl_semantics::model::observation::AdmissionUsage {
                 document_bytes: total
                     .admission_consumed
@@ -197,24 +197,10 @@ impl MonitorUsage {
                     .values
                     .saturating_add(step.admission_consumed.values),
             },
-            evaluation_admissions: total
-                .evaluation_admissions
-                .saturating_add(step.evaluation_admissions),
             temporal_visits: total.temporal_visits.saturating_add(step.temporal_visits),
             trace_positions: total.trace_positions.saturating_add(step.trace_positions),
             ledger_positions: total.ledger_positions.saturating_add(step.ledger_positions),
-            evaluation_consumed: total.evaluation_consumed.clone(),
         };
-        for (kind, consumed) in &step.evaluation_consumed {
-            match cumulative
-                .evaluation_consumed
-                .iter_mut()
-                .find(|(held, _)| held == kind)
-            {
-                Some((_, sum)) => *sum = sum.saturating_add(*consumed),
-                None => cumulative.evaluation_consumed.push((*kind, *consumed)),
-            }
-        }
         Self { cumulative, step }
     }
 
@@ -417,6 +403,9 @@ pub enum MonitorRefusal {
     Contradiction(Box<ProgressRefusal>),
     /// A malformed timed trace, with its typed reason and original clause locus.
     Trace(Box<TraceRefusal>),
+    /// A bound or an interruption stopped the request; it establishes
+    /// nothing about the clauses and is never a verdict.
+    Stopped(Box<StopRecord>),
     /// FR-643 "Checkpoint": a state that does not fit its package and request,
     /// at stage `admit`.
     State {
@@ -525,6 +514,16 @@ impl MonitorRefusal {
                 refusal.record.catalog,
                 "the supplied progress contradicts the retained ledger".to_owned(),
             ),
+            Self::Stopped(stop) => {
+                let (code, cause) = stop_record_catalog(stop);
+                OutcomeDocument::new(Operation::Monitor, None, Category::Incomplete)
+                    .with_diagnostics(vec![OutcomeDiagnostic::new(
+                        Some(cause),
+                        code.as_str(),
+                        None,
+                        format!("the monitor request stopped: {}", stop.cause.as_str()),
+                    )])
+            }
             Self::State { failure } => admission_document(
                 failure,
                 "the checkpoint does not fit the package and request".to_owned(),

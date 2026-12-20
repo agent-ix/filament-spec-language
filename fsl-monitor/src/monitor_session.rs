@@ -16,11 +16,13 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use filament_checked::model::temporal::TemporalProfile;
-use filament_exact::{Cancel, Value, ValueType};
+use filament_exact::{
+    Cancel, CancelCause, LimitKind, Needed, PhysicalStop, Stop, Value, ValueType,
+};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::temporal::evidence::TraceBinding;
 use fsl_eval::temporal::ProgressLedger;
-use fsl_foundation::diagnostic::{Code, LimitExceeded, StageFailure};
+use fsl_foundation::diagnostic::{Code, EncodingRefusal, LimitExceeded, StageFailure};
 use fsl_foundation::node_wire::node_key_to_text;
 use fsl_foundation::progress::{
     ContradictedDimension, LedgerBinding, ProgressAssertion, ProgressClosure, ProgressCompleteness,
@@ -28,12 +30,16 @@ use fsl_foundation::progress::{
 };
 use fsl_foundation::serde_object::Object;
 use fsl_foundation::setting::Setting;
+use fsl_foundation::stop_record::{
+    limit_setting, NotAStop, StopCause, StopNeeded, StopRecord, StopUnit, DEADLINE_SETTING,
+    LIVE_FRAMES_SETTING,
+};
 use fsl_package::CheckedPackage;
 use fsl_package_base::number::ExactRational;
 use fsl_replay::spine::{
     assertion_json, assertion_of, authenticate_emission, authenticate_package_trace,
-    incomplete_json, incomplete_of, pending_report, AdmittedPosition, AdmittedValue,
-    ClauseDisposition, ClauseRefusal, ClauseTraceKind, PackageAuthentication, ProgressLimitReached,
+    pending_report, AdmittedPosition, AdmittedValue, ClauseDisposition, ClauseRefusal,
+    ClauseTraceKind, NativeConstructionFailure, PackageAuthentication, ProgressLimitReached,
     ProgressLowerBoundary, ProgressRefusal, SpineLimits, TemporalVerdict, TimestampedCover,
     TimestampedMissingValuation, TimestampedObservation, TimestampedOrderKey,
 };
@@ -43,7 +49,7 @@ use fsl_replay_spine::spine::{read_ledger, write_ledger, TimestampedWindow, Trac
 
 use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{
-    admit_record_sample, document_reference, AdmissionFailure,
+    admit_record_sample, document_reference, AdmissionFailure, RecordFailure,
 };
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
@@ -329,20 +335,103 @@ fn limit_report(setting: &'static str, value: u64) -> ClauseRunReport {
     }
 }
 
-/// The `limited` mark of a clause that exhausted a per-call meter limit
-/// (FR-643 "Usage"); its report names the limit itself.
-const METER_LIMIT: &str = "accounting";
+/// The `limited` mark of a clause whose call reached a bound or was
+/// interrupted (FR-643 "Usage"); its report carries the stop record itself.
+const STOP_LIMIT: &str = "stop";
 
-/// The `incomplete` report of a clause whose call exhausted the meter limit
-/// `incomplete` names.
-fn meter_limit_report(incomplete: filament_exact::Incomplete) -> ClauseRunReport {
-    let verdict = TemporalVerdict::Incomplete(incomplete);
+/// The `incomplete` report of a clause whose call stopped with `stop`.
+fn stop_report(stop: Box<StopRecord>) -> ClauseRunReport {
+    let verdict = TemporalVerdict::Incomplete(stop);
     ClauseRunReport {
         binding: None,
         basis: verdict.basis(),
         disposition: ClauseDisposition::Temporal(verdict),
         ..pending_report()
     }
+}
+
+/// The checkpoint form of a stop: its cause, setting, bound and needed
+/// amount. Location, call stack, position and the build-specific step count
+/// are diagnostics of the run that stopped and are not checkpointed.
+fn stop_json(stop: &StopRecord) -> Json {
+    let needed = stop.needed.map(|needed| match needed.amount {
+        Needed::Exact(amount) => {
+            json!({"kind": "exact", "amount": amount, "unit": needed.unit.as_str()})
+        }
+        Needed::AtLeast(amount) => {
+            json!({"kind": "at-least", "amount": amount, "unit": needed.unit.as_str()})
+        }
+        Needed::Unrepresentable => json!({"kind": "unrepresentable", "unit": needed.unit.as_str()}),
+    });
+    json!({
+        "cause": stop.cause.as_str(),
+        "setting": stop.setting,
+        "bound": stop.bound,
+        "needed": needed,
+    })
+}
+
+/// The settings a stop can name, as the static spelling the record holds.
+fn stop_setting(name: &str) -> Option<&'static str> {
+    if let Some(setting) = Setting::from_name(name) {
+        return Some(setting.name());
+    }
+    let candidates = LimitKind::ALL.into_iter().map(limit_setting).chain([
+        LIVE_FRAMES_SETTING,
+        DEADLINE_SETTING,
+        fsl_replay_spine::route::STORAGE_SETTINGS.builder,
+        fsl_replay_spine::route::STORAGE_SETTINGS.pending,
+    ]);
+    candidates.into_iter().find(|candidate| *candidate == name)
+}
+
+/// The stop [`stop_json`] wrote.
+fn stop_of(value: &Json) -> Option<Box<StopRecord>> {
+    const UNITS: [StopUnit; 9] = [
+        StopUnit::Bits,
+        StopUnit::Digits,
+        StopUnit::Places,
+        StopUnit::Bytes,
+        StopUnit::Scalars,
+        StopUnit::Edges,
+        StopUnit::Occurrences,
+        StopUnit::Frames,
+        StopUnit::Count,
+    ];
+    let cause = StopCause::from_code(value["cause"].as_str()?)?;
+    let setting = match &value["setting"] {
+        Json::Null => None,
+        name => Some(stop_setting(name.as_str()?)?),
+    };
+    let bound = match &value["bound"] {
+        Json::Null => None,
+        bound => Some(bound.as_u64()?),
+    };
+    let needed = match &value["needed"] {
+        Json::Null => None,
+        needed => {
+            let unit = UNITS
+                .into_iter()
+                .find(|unit| Some(unit.as_str()) == needed["unit"].as_str())?;
+            let amount = match needed["kind"].as_str()? {
+                "exact" => Needed::Exact(needed["amount"].as_u64()?),
+                "at-least" => Needed::AtLeast(needed["amount"].as_u64()?),
+                "unrepresentable" => Needed::Unrepresentable,
+                _ => return None,
+            };
+            Some(StopNeeded { amount, unit })
+        }
+    };
+    Some(Box::new(StopRecord {
+        cause,
+        setting,
+        bound,
+        needed,
+        location: None,
+        call_stack: Vec::new(),
+        position: None,
+        steps: None,
+    }))
 }
 
 /// The reading `report` is, as a settlement records it (FR-643 "MonitorSettlement"):
@@ -451,6 +540,28 @@ fn state_fault(what: &'static str) -> Failure {
     StageFailure::Fault(InternalFault::new("monitor", what))
 }
 
+/// The failure of a kernel `stop` of the route: a cancellation as itself, an
+/// allocator failure as the native allocation it is, and any other stop as
+/// its portable record. A semantic refusal is no stop and breaks the
+/// admission's own contract.
+fn stopped(exec: &fsl_foundation::exec::Exec<'_>, stop: Stop) -> Failure {
+    if let Stop::Cancelled { cause } = stop {
+        return StageFailure::Cancelled(cause);
+    }
+    match exec.stop_record(stop) {
+        Ok(record) => StageFailure::Refused(MonitorRefusal::Stopped(record)),
+        Err(NotAStop(Stop::Physical(PhysicalStop::Allocation { requested_bytes }))) => {
+            StageFailure::Refused(MonitorRefusal::NativeConstruction(
+                NativeConstructionFailure::Allocation {
+                    requested: requested_bytes,
+                    location: None,
+                },
+            ))
+        }
+        Err(_) => state_fault("a-stop-of-the-route-is-portable"),
+    }
+}
+
 /// A carried clause state's refusal as the session's failure.
 fn clause_failure(refusal: ClauseRefusal) -> Failure {
     match refusal {
@@ -477,6 +588,19 @@ fn clause_failure(refusal: ClauseRefusal) -> Failure {
             StageFailure::Refused(MonitorRefusal::NativeConstruction(outcome))
         }
         ClauseRefusal::Cancelled(cause) => StageFailure::Cancelled(cause),
+        ClauseRefusal::Stopped(stop) => StageFailure::Refused(MonitorRefusal::Stopped(stop)),
+        ClauseRefusal::Encoding(EncodingRefusal::Limit(limit)) => StageFailure::Limit(limit),
+        ClauseRefusal::Encoding(EncodingRefusal::Allocation { requested }) => {
+            StageFailure::Refused(MonitorRefusal::NativeConstruction(
+                NativeConstructionFailure::Allocation {
+                    requested,
+                    location: None,
+                },
+            ))
+        }
+        ClauseRefusal::Encoding(EncodingRefusal::NoEncoding(_)) => {
+            state_fault("a-letter-has-an-encoding")
+        }
         ClauseRefusal::Contradiction(refusal) => {
             StageFailure::Refused(MonitorRefusal::Contradiction(refusal))
         }
@@ -780,6 +904,7 @@ impl<'a> MonitorSession<'a> {
     fn admit_observation<'o>(
         &self,
         observation_in: &MonitorObservation<'o>,
+        cancel: &Cancel,
     ) -> Result<AdmittedPosition<'o>, Failure> {
         let kind = self.request.kind;
         for missing in observation_in.missing {
@@ -858,17 +983,25 @@ impl<'a> MonitorSession<'a> {
                         _ => None,
                     })
                     .ok_or_else(|| state_fault("sample-clause-has-a-record-subject"))?;
+                let bounds =
+                    fsl_replay_spine::route::route_bounds(self.limits.clause.accounting, cancel);
+                let exec = fsl_replay_spine::route::route_exec(&bounds);
                 let sample: Value = admit_record_sample(
                     self.package.checked().scope().types(),
                     &record,
                     text.as_bytes(),
+                    &bounds,
+                    exec.storage().budget(),
                 )
-                .map_err(|mut record| {
-                    record.fields.insert("position", self.seen.to_string());
-                    StageFailure::Refused(MonitorRefusal::Admission {
-                        position: usize::try_from(self.seen).unwrap_or(usize::MAX),
-                        failure: Box::new(AdmissionFailure::Refused(Box::new(record))),
-                    })
+                .map_err(|failure| match failure {
+                    RecordFailure::Record(mut record) => {
+                        record.fields.insert("position", self.seen.to_string());
+                        StageFailure::Refused(MonitorRefusal::Admission {
+                            position: usize::try_from(self.seen).unwrap_or(usize::MAX),
+                            failure: Box::new(AdmissionFailure::Refused(Box::new(record))),
+                        })
+                    }
+                    RecordFailure::Stopped(stop) => stopped(&exec, stop),
                 })?;
                 (reference, AdmittedValue::Sample(sample))
             }
@@ -920,7 +1053,7 @@ impl<'a> MonitorSession<'a> {
     ) -> Result<MonitorStep, Failure> {
         cancelled(cancel)?;
         let timed_stamp = self.timed_stamp(observation.stamp.as_ref())?;
-        let position = self.admit_observation(&observation)?;
+        let position = self.admit_observation(&observation, cancel)?;
         let stamp = position.stamp;
         let seen = self.seen.saturating_add(1);
         let previous = self.timed_newest;
@@ -1294,13 +1427,27 @@ impl<'a> MonitorSession<'a> {
                     }
                 }
                 Some((SettleTrigger::Decided, Some(reading)))
-            } else if let ClauseDisposition::Temporal(TemporalVerdict::Incomplete(_)) =
+            } else if let ClauseDisposition::Temporal(TemporalVerdict::Incomplete(stop)) =
                 &advanced.report.disposition
             {
-                // FR-643 "Usage": meter limits are charged per call, so a
-                // clause whose call exhausted one settles `incomplete` on
-                // that limit.
-                slot.limited = Some(METER_LIMIT);
+                // A deadline or cancel stop is an interruption: it settles
+                // nothing, and the call leaves the session unchanged.
+                match stop.cause {
+                    StopCause::Deadline => {
+                        return Err(StageFailure::Cancelled(CancelCause::Deadline))
+                    }
+                    StopCause::Cancelled => {
+                        return Err(StageFailure::Cancelled(CancelCause::Requested))
+                    }
+                    StopCause::ValueLimit
+                    | StopCause::StorageLimit
+                    | StopCause::SearchLimit
+                    | StopCause::LiveFrames
+                    | StopCause::InputLimit => {}
+                }
+                // FR-643 "Usage": a bound a call reached is deterministic,
+                // so the clause settles `incomplete` on that stop.
+                slot.limited = Some(STOP_LIMIT);
                 Some((SettleTrigger::Limit, None))
             } else {
                 // FR-643 "Retained state": a clause whose state would hold
@@ -1750,7 +1897,7 @@ impl<'a> MonitorSession<'a> {
                     "limited": slot.limited,
                     "incomplete": match &slot.record.report().disposition {
                         ClauseDisposition::Temporal(TemporalVerdict::Incomplete(incomplete))
-                            if slot.limited == Some(METER_LIMIT) => incomplete_json(incomplete),
+                            if slot.limited == Some(STOP_LIMIT) => stop_json(incomplete),
                         _ => Json::Null,
                     },
                     "announced": slot.announced,
@@ -1925,16 +2072,15 @@ impl<'a> MonitorSession<'a> {
                     )?;
                     slot.state = Some(state);
                 }
-                Some("limit") if saved["limited"].as_str() == Some(METER_LIMIT) => {
-                    let incomplete =
-                        incomplete_of(&saved["incomplete"]).ok_or_else(state_mismatch)?;
+                Some("limit") if saved["limited"].as_str() == Some(STOP_LIMIT) => {
+                    let incomplete = stop_of(&saved["incomplete"]).ok_or_else(state_mismatch)?;
                     slot.record = record_of(
                         package,
                         session.request.sources,
                         &clause.name,
-                        meter_limit_report(incomplete),
+                        stop_report(incomplete),
                     )?;
-                    slot.limited = Some(METER_LIMIT);
+                    slot.limited = Some(STOP_LIMIT);
                     slot.state = None;
                     slot.settlement = Some(MonitorSettlement {
                         step: step.ok_or_else(state_mismatch)?,
