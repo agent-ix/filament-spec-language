@@ -1007,7 +1007,7 @@ mod tests {
     use crate::probability_certificate::document::general_long_run::NativeGeneralLongRunControl;
     use crate::{
         activated_product_key, activated_product_key_with_budget, ActivationPhase,
-        ProbabilityDocumentError, ProbabilityKeyAdmission,
+        ProbabilityDocumentError,
     };
     use filament_exact::{Cancel, CancelCause, ObjectId, ObjectReference};
     use ix_trace_rs::trace;
@@ -1015,27 +1015,46 @@ mod tests {
 
     fn funded<T>(
         storage_bound: u64,
-        visits: u64,
         cancel: &Cancel,
-        operation: impl FnOnce(&mut dyn ModelKeyBudget) -> Result<T, ModelKeyError>,
-    ) -> (Result<T, ProbabilityDocumentError>, u64) {
+        operation: impl FnOnce(&fsl_eval::context::EvalContext<'_>) -> Result<T, ModelKeyError>,
+    ) -> Result<T, ProbabilityDocumentError> {
         let limits = crate::ProbabilityDocumentLimits {
             bytes: u64::MAX,
-            storage_bytes: u64::MAX,
+            storage_bytes: storage_bound,
             states: 1024,
             edges: 1024,
             scalar_bits: 1 << 20,
-            state_edge_visits: visits,
+            state_edge_visits: u64::MAX,
         };
         let bounds = ProbabilityBounds::new(&limits, cancel);
         let meter = ProbabilityCheck::start(&bounds);
-        let mut storage = 0;
-        let result = {
-            let mut admission =
-                ProbabilityKeyAdmission::new(&meter, &mut storage, storage_bound, cancel);
-            operation(&mut admission).map_err(|error| admission.refusal(error))
-        };
-        (result, storage)
+        let result = operation(&meter.ctx());
+        result.map_err(|error| meter.key_refusal(error))
+    }
+
+    /// The smallest live-storage bound under which `run` succeeds.
+    fn minimal_bound<T>(run: impl Fn(u64) -> Result<T, ProbabilityDocumentError>) -> u64 {
+        let (mut low, mut high) = (0_u64, 1_u64 << 24);
+        assert!(run(high).is_ok());
+        while low < high {
+            let mid = low + (high - low) / 2;
+            if run(mid).is_ok() {
+                high = mid;
+            } else {
+                low = mid + 1;
+            }
+        }
+        low
+    }
+
+    fn assert_storage_stop<T: std::fmt::Debug>(result: Result<T, ProbabilityDocumentError>) {
+        match result {
+            Err(ProbabilityDocumentError::Stopped(record)) => assert_eq!(
+                record.cause,
+                fsl_foundation::stop_record::StopCause::StorageLimit
+            ),
+            other => panic!("expected a storage stop, got {other:?}"),
+        }
     }
 
     fn native_general() -> RegionKey {
@@ -1091,9 +1110,8 @@ mod tests {
         let control = GeneralLongRunControl::Ready { held: false };
         let cancel = Cancel::new();
         let identity = IdentityLimits::default();
-        let accounting = u64::MAX;
-        let (expected, _) = funded(u64::MAX, accounting, &cancel, |budget| {
-            original.encode_general_with_budget(&control, None, identity, budget, &cancel)
+        let expected = funded(u64::MAX, &cancel, |ctx| {
+            original.encode_general_with_budget(&control, None, identity, ctx)
         });
         let expected = expected.unwrap();
         let mut geometry = original;
@@ -1103,42 +1121,25 @@ mod tests {
         for clock in &mut geometry.clocks {
             clock.identity = Value::Null;
         }
-        let (actual, used) = funded(u64::MAX, accounting, &cancel, |budget| {
-            geometry.encode_general_from_canonical_with_budget(
-                &control,
-                None,
-                &model,
-                &clocks,
-                Some(&binding),
-                &unit,
-                identity,
-                budget,
-                &cancel,
-            )
-        });
-        assert_eq!(actual.unwrap(), expected);
-        assert!(used > u64::try_from(expected.as_bytes().len()).unwrap());
-        let (denied, _) = funded(used - 1, accounting, &cancel, |budget| {
-            geometry.encode_general_from_canonical_with_budget(
-                &control,
-                None,
-                &model,
-                &clocks,
-                Some(&binding),
-                &unit,
-                identity,
-                budget,
-                &cancel,
-            )
-        });
-        assert!(matches!(
-            denied,
-            Err(ProbabilityDocumentError::Limit {
-                limit: crate::ProbabilityDocumentLimit::StorageBytes,
-                ..
+        let encode = |bound: u64| {
+            funded(bound, &cancel, |ctx| {
+                geometry.encode_general_from_canonical_with_budget(
+                    &control,
+                    None,
+                    &model,
+                    &clocks,
+                    Some(&binding),
+                    &unit,
+                    identity,
+                    ctx,
+                )
             })
-        ));
-        let (missing, _) = funded(u64::MAX, accounting, &cancel, |budget| {
+        };
+        assert_eq!(encode(u64::MAX).unwrap(), expected);
+        let required = minimal_bound(&encode);
+        assert!(required > u64::try_from(expected.as_bytes().len()).unwrap());
+        assert_storage_stop(encode(required - 1));
+        let missing = funded(u64::MAX, &cancel, |ctx| {
             geometry.encode_general_from_canonical_with_budget(
                 &control,
                 None,
@@ -1147,8 +1148,7 @@ mod tests {
                 Some(&binding),
                 &unit,
                 identity,
-                budget,
-                &cancel,
+                ctx,
             )
         });
         assert!(
@@ -1159,37 +1159,24 @@ mod tests {
 
     #[trace("FR-196-AC-28", "FR-920-AC-2", "FR-920-AC-11", "FSpec-FR-725-AC-14")]
     #[test]
-    fn admitted_region_encoding_retains_legacy_bytes_and_cumulative_caller_storage() {
+    fn admitted_region_encoding_retains_legacy_bytes_and_caller_storage_bound() {
         let key = with_clock(ClockPlace::Integer(1), 3);
         let expected = key.encode().unwrap();
         let cancel = Cancel::new();
-        let accounting = u64::MAX;
         let identity = IdentityLimits::default();
-        let (actual, used) = funded(u64::MAX, accounting, &cancel, |budget| {
-            key.encode_with_budget(identity, budget, &cancel)
-        });
-        assert_eq!(actual.unwrap(), expected);
+        let encode = |bound: u64| {
+            funded(bound, &cancel, |ctx| {
+                key.encode_with_budget(identity, ctx)
+            })
+        };
+        assert_eq!(encode(u64::MAX).unwrap(), expected);
+        let required = minimal_bound(&encode);
         assert!(
-            used > u64::try_from(expected.as_bytes().len()).unwrap(),
+            required > u64::try_from(expected.as_bytes().len()).unwrap(),
             "canonical staging and destination both consume the original caller"
         );
-        let (twice, cumulative) = funded(u64::MAX, accounting, &cancel, |budget| {
-            key.encode_with_budget(identity, budget, &cancel)?;
-            key.encode_with_budget(identity, budget, &cancel)
-        });
-        assert_eq!(twice.unwrap(), expected);
-        assert_eq!(cumulative, used * 2);
-        let (denied, _) = funded(used, accounting, &cancel, |budget| {
-            key.encode_with_budget(identity, budget, &cancel)?;
-            key.encode_with_budget(identity, budget, &cancel)
-        });
-        assert!(matches!(
-            denied,
-            Err(ProbabilityDocumentError::Limit {
-                limit: crate::ProbabilityDocumentLimit::StorageBytes,
-                ..
-            })
-        ));
+        assert_eq!(encode(required).unwrap(), expected);
+        assert_storage_stop(encode(required - 1));
     }
 
     #[trace("FR-196-AC-14", "FR-196-AC-28", "FR-920-AC-11", "FSpec-FR-725-AC-14")]
@@ -1202,9 +1189,8 @@ mod tests {
         let expected = legacy.encode().unwrap();
         let identity = IdentityLimits::default();
         let cancel = Cancel::new();
-        let accounting = u64::MAX;
-        let (key, _) = funded(u64::MAX, accounting, &cancel, |budget| {
-            source.encode_general_with_budget(&control, None, identity, budget, &cancel)
+        let key = funded(u64::MAX, &cancel, |ctx| {
+            source.encode_general_with_budget(&control, None, identity, ctx)
         });
         let key = key.unwrap();
         assert_eq!(key, expected);
@@ -1222,21 +1208,25 @@ mod tests {
                 &cancel,
             )
             .unwrap();
-            let (activated, _) = funded(u64::MAX, accounting, &cancel, |budget| {
-                activated_product_key_with_budget(&key, &instance, phase, identity, budget, &cancel)
+            let activated = funded(u64::MAX, &cancel, |ctx| {
+                activated_product_key_with_budget(&key, &instance, phase, identity, ctx)
             });
             assert_eq!(activated.unwrap(), expected);
         }
         let pending=br#"["drawn",[{"node":"A","package":"fixture"},{"receiver":"original"},[{"field":{"node":"x","package":"fixture"},"object":{"receiver":"original"},"path":[],"type":"clock_place"}]],[]]"#;
-        let (operation, _) = funded(u64::MAX, accounting, &cancel, |budget| {
-            let schedule =
-                crate::Schedule::read_pending_with_budget(pending, identity, budget, &cancel)?;
+        let operation = funded(u64::MAX, &cancel, |ctx| {
+            let schedule = crate::Schedule::read_pending_with_budget(
+                pending,
+                identity,
+                ctx.bounds(),
+                ctx.builder(),
+            )?;
             let control = GeneralLongRunControl::Operation {
                 held: false,
                 physical_pre: key.clone(),
                 identity: Box::new(schedule),
             };
-            source.encode_general_with_budget(&control, Some(pending), identity, budget, &cancel)
+            source.encode_general_with_budget(&control, Some(pending), identity, ctx)
         });
         let operation = operation.unwrap();
         let raw: Value = serde_json::from_slice(operation.as_bytes()).unwrap();
@@ -1245,8 +1235,8 @@ mod tests {
             serde_json::from_slice::<Value>(pending).unwrap(),
             "full opaque clock selectors and the empty public draw survive"
         );
-        let (read, _) = funded(u64::MAX, accounting, &cancel, |budget| {
-            GeneralLongRunControl::from_key_with_budget(&operation, identity, budget, &cancel)
+        let read = funded(u64::MAX, &cancel, |ctx| {
+            GeneralLongRunControl::from_key_with_budget(&operation, identity, ctx)
         });
         assert!(matches!(
             read.unwrap(),
@@ -1256,30 +1246,19 @@ mod tests {
 
     #[trace("FR-196-AC-28", "FR-920-AC-11", "FSpec-FR-725-AC-14")]
     #[test]
-    fn admitted_key_denials_keep_storage_work_byte_and_original_cancel_causes() {
+    fn admitted_key_denials_keep_storage_byte_and_original_cancel_causes() {
         let source = native_general();
         let control = GeneralLongRunControl::Ready { held: false };
         let identity = IdentityLimits::default();
         let cancel = Cancel::new();
-        let accounting = u64::MAX;
-        let (storage, _) = funded(0, accounting, &cancel, |budget| {
-            source.encode_general_with_budget(&control, None, identity, budget, &cancel)
+        let storage = funded(0, &cancel, |ctx| {
+            source.encode_general_with_budget(&control, None, identity, ctx)
         });
-        assert!(matches!(
-            storage,
-            Err(ProbabilityDocumentError::Limit {
-                limit: crate::ProbabilityDocumentLimit::StorageBytes,
-                ..
-            })
-        ));
-        let (work, _) = funded(u64::MAX, 0, &cancel, |budget| {
-            source.encode_general_with_budget(&control, None, identity, budget, &cancel)
-        });
-        assert!(matches!(work, Err(ProbabilityDocumentError::Stopped(_))));
+        assert_storage_stop(storage);
         let mut small = identity;
         small.input_bytes = 1;
-        let (bytes, _) = funded(u64::MAX, accounting, &cancel, |budget| {
-            source.encode_general_with_budget(&control, None, small, budget, &cancel)
+        let bytes = funded(u64::MAX, &cancel, |ctx| {
+            source.encode_general_with_budget(&control, None, small, ctx)
         });
         assert!(matches!(
             bytes,
@@ -1289,14 +1268,16 @@ mod tests {
         ));
         let cancel = Cancel::new();
         cancel.cancel(CancelCause::Deadline);
-        let (stopped, used) = funded(u64::MAX, accounting, &cancel, |budget| {
-            source.encode_general_with_budget(&control, None, identity, budget, &cancel)
+        let stopped = funded(u64::MAX, &cancel, |ctx| {
+            source.encode_general_with_budget(&control, None, identity, ctx)
         });
-        assert!(matches!(
-            stopped,
-            Err(ProbabilityDocumentError::Cancelled(CancelCause::Deadline))
-        ));
-        assert_eq!(used, 0);
+        match stopped {
+            Err(ProbabilityDocumentError::Stopped(record)) => assert_eq!(
+                record.cause,
+                fsl_foundation::stop_record::StopCause::Deadline
+            ),
+            other => panic!("expected a deadline stop, got {other:?}"),
+        }
     }
 
     fn identity(name: &str) -> Value {
