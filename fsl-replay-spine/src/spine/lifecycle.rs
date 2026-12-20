@@ -3615,7 +3615,7 @@ fn emit_unit<W: SourceWriter>(
     selections: &[fsl_package_base::TemporalClockSelection],
     cancel: &Cancel,
     limits: PackageEmissionLimits,
-) -> Result<Emission, Box<CompileRefusal>> {
+) -> Result<Arc<Emission>, Box<CompileRefusal>> {
     let emission = W::dependency(package, selections, limits.emit(), cancel)
         .map_err(emit_refusal)?;
     if !emission.omitted().is_empty() {

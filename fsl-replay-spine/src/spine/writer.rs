@@ -65,7 +65,7 @@ pub(super) mod private {
 ///         selections: &[TemporalClockSelection],
 ///         limits: EmitLimits,
 ///         cancel: &Cancel,
-///     ) -> Result<Emission, EmitRefusal> { unreachable!() }
+///     ) -> Result<std::sync::Arc<Emission>, EmitRefusal> { unreachable!() }
 ///
 ///     fn protocols<'a>(
 ///         &'a mut self,
@@ -129,7 +129,7 @@ pub trait SourceWriter: Sized + private::WriterBinding {
         selections: &[TemporalClockSelection],
         limits: EmitLimits,
         cancel: &Cancel,
-    ) -> Result<Emission, EmitRefusal>;
+    ) -> Result<std::sync::Arc<Emission>, EmitRefusal>;
 
     /// Emit protocol evidence under an independent caller allowance.
     fn protocols<'a>(
@@ -201,7 +201,7 @@ impl SourceWriter for fsl_package::UseEmissionBudget {
         selections: &[TemporalClockSelection],
         limits: EmitLimits,
         cancel: &Cancel,
-    ) -> Result<Emission, EmitRefusal> {
+    ) -> Result<std::sync::Arc<Emission>, EmitRefusal> {
         Self::dependency(package, selections, limits, cancel)
     }
 
