@@ -106,8 +106,7 @@ where
                     Self::collection_work(&mut self.admission, Some(remaining.len()))?;
                     let mut copied = Vec::new();
                     for schedule in remaining.iter().filter(|schedule| *schedule != skipped) {
-                        let schedule =
-                            Self::copy_schedule(schedule, &mut self.admission)?;
+                        let schedule = Self::copy_schedule(schedule, &mut self.admission)?;
                         Self::reserve_capacity(&mut self.admission, &mut copied, 1)?;
                         copied.push(schedule);
                     }
@@ -408,8 +407,7 @@ where
                     let mut retained = Vec::new();
                     for schedule in &tie {
                         self.poll()?;
-                        let schedule =
-                            Self::copy_schedule(schedule, &mut self.admission)?;
+                        let schedule = Self::copy_schedule(schedule, &mut self.admission)?;
                         Self::reserve_capacity(&mut self.admission, &mut retained, 1)?;
                         retained.push(schedule);
                     }
@@ -588,8 +586,7 @@ where
                         .iter()
                         .filter(|schedule| *schedule != &law.schedule)
                     {
-                        let copied =
-                            Self::copy_schedule(schedule, &mut self.admission)?;
+                        let copied = Self::copy_schedule(schedule, &mut self.admission)?;
                         Self::reserve_capacity(&mut self.admission, &mut next, 1)?;
                         next.push(copied);
                     }

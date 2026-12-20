@@ -3,11 +3,11 @@
 //! [`super::WindowShape::constants`] and [`super::WindowShape::source`]
 //! against the recursive bodies they replaced, and on a deep formula.
 
-use filament_checked::model::temporal::FormulaNode;
-use filament_checked::model::temporal::UnaryTemporal;
 use filament_checked::model::temporal::BinaryTemporal;
 use filament_checked::model::temporal::CheckedInterval;
+use filament_checked::model::temporal::FormulaNode;
 use filament_checked::model::temporal::FormulaNodeId;
+use filament_checked::model::temporal::UnaryTemporal;
 use filament_exact::{Cancel, Rational};
 use filament_semantic_value::bound::TimedInterval;
 
@@ -260,7 +260,7 @@ fn interval(rng: &mut Rng) -> Option<CheckedInterval> {
     match rng.below(8) {
         0 => None,
         1 => Some(CheckedInterval::Timed(
-            TimedInterval::unbounded(half(0), true).expect("a zero lower end"),
+            TimedInterval::unbounded(half(0), true, item().bounds()).expect("a zero lower end"),
         )),
         _ => {
             let lower = i64::try_from(rng.below(4)).expect("small");
@@ -271,6 +271,8 @@ fn interval(rng: &mut Rng) -> Option<CheckedInterval> {
                     rng.below(2) == 0,
                     half(upper),
                     rng.below(2) == 0,
+                    item().bounds(),
+                    item().storage(),
                 )
                 .expect("a nonempty interval"),
             ))
@@ -358,12 +360,15 @@ fn the_window_walks_match_the_recursive_bodies() {
         let mut expected_reads = Vec::new();
         let expected = shape_recursive(&nodes, &condition, &mut vec![root], &mut expected_reads);
         let mut reads = Vec::new();
-        let actual = window_shape(&nodes, condition, root, &mut reads, &copy).map_err(|failure| {
-            match failure {
-                ShapeFailure::Chain(chain) => chain,
-                ShapeFailure::Refused(_) => panic!("an interval end copies under the test bounds"),
-            }
-        });
+        let actual =
+            window_shape(&nodes, condition, root, &mut reads, &copy).map_err(
+                |failure| match failure {
+                    ShapeFailure::Chain(chain) => chain,
+                    ShapeFailure::Refused(_) => {
+                        panic!("an interval end copies under the test bounds")
+                    }
+                },
+            );
         assert_eq!(reads, expected_reads);
         let (shape, expected) = match (actual, expected) {
             (Ok(shape), Ok(expected)) => (shape, expected),
@@ -421,7 +426,15 @@ fn a_deep_window_formula_is_shaped_on_a_small_stack() {
         .spawn(|| {
             let window = || {
                 Some(CheckedInterval::Timed(
-                    TimedInterval::new(half(0), true, half(2), true).expect("[0, 1]"),
+                    TimedInterval::new(
+                        half(0),
+                        true,
+                        half(2),
+                        true,
+                        item().bounds(),
+                        item().storage(),
+                    )
+                    .expect("[0, 1]"),
                 ))
             };
             let mut nodes = vec![FormulaNode::Holds];
@@ -461,7 +474,9 @@ fn a_deep_window_formula_is_shaped_on_a_small_stack() {
             let shape = window_shape(&nodes, |_| Some(&predicate), root, &mut reads, &copy)
                 .unwrap_or_else(|failure| match failure {
                     ShapeFailure::Chain(chain) => panic!("refused at depth {}", chain.len()),
-                    ShapeFailure::Refused(_) => panic!("an interval end copies under the test bounds"),
+                    ShapeFailure::Refused(_) => {
+                        panic!("an interval end copies under the test bounds")
+                    }
                 });
             // One read per `holds` occurrence: the bottom atom and the one
             // operand of each binary level.

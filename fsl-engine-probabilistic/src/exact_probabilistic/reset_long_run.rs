@@ -5,7 +5,7 @@
 //! policy, or claimed component membership participates in source admission.
 //! The replay crate reconstructs the same relation independently.
 
-use crate::exact_probabilistic::{Fail, Q, Sid, Values};
+use crate::exact_probabilistic::{Fail, Sid, Values, Q};
 use filament_checked::model::timed::CheckedClockWritten;
 use filament_checked::model::timed::ClockPlaceStep;
 use ix_trace_rs::implements;
@@ -347,9 +347,12 @@ pub fn source<'i, N: ProbabilityOperations>(
             })?;
             return Err(ProductRefusal::PredicateShared(evaluation).into());
         }
-        let read = timed.actions_with_budget(&model, IdentityLimits::default(), &mut item.ctx_mut());
+        let read =
+            timed.actions_with_budget(&model, IdentityLimits::default(), &mut item.ctx_mut());
         let actions = match read {
-            Ok(actions) => actions.map_err(|error| ProductRefusal::UndecidedSuccessor(Box::new(error)))?,
+            Ok(actions) => {
+                actions.map_err(|error| ProductRefusal::UndecidedSuccessor(Box::new(error)))?
+            }
             Err(error) => {
                 let mut admission = operations.admission(budget.item);
                 return Err(BuildError::Document(admission.expansion_refusal(error)));
@@ -837,7 +840,8 @@ fn law_at<N: ProbabilityOperations>(
                 if !invariant_holds {
                     continue;
                 }
-                source.full_resets &= check_live_resets(timed, step, &source.retained_fields, item)?;
+                source.full_resets &=
+                    check_live_resets(timed, step, &source.retained_fields, item)?;
                 budget.step()?;
                 let target = intern(system, post.clone(), source, known, budget, operations)?;
                 budget.reserve(std::mem::size_of::<usize>())?;
@@ -902,7 +906,8 @@ fn scheduled_identities(
         budget.step()?;
         let mut drawn = false;
         for draw in &action.draws {
-            if data_prefix(step.transition(), &draw.transition) && item.gt(&draw.probability, &zero)?
+            if data_prefix(step.transition(), &draw.transition)
+                && item.gt(&draw.probability, &zero)?
             {
                 drawn = true;
                 break;
@@ -1043,7 +1048,6 @@ fn scale_and_caps(
         .collect::<BuildResult<Vec<_>>>()?;
     Ok((scale, caps))
 }
-
 
 /// Every normalized authored reset, including disabled nested Fresh writes.
 /// This is the static source owner; callers fund each visit and retained slot.

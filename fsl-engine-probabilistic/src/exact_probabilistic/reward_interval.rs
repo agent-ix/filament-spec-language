@@ -329,7 +329,7 @@ mod tests {
 
     #[test]
     fn retry_reward_bounds_enclose_two_and_separate_three_halves() {
-        let reward = filament_exact::Identifier::new("R").unwrap();
+        let reward = crate::exact_probabilistic::item::fixture::identifier(&item(), "R");
         let edge = |from, to, probability| ProbEdge {
             from: ProbStateId(from),
             choice: ProductAction::TerminalStutter,
@@ -409,7 +409,7 @@ mod tests {
             .collect();
         let ids = [ProbStateId(0), ProbStateId(1)];
         let action_states = states.clone();
-        let reward = filament_exact::Identifier::new("cost").unwrap();
+        let reward = crate::exact_probabilistic::item::fixture::identifier(&item(), "cost");
         let edge = |choice: usize, probability: (i64, i64), amount: i64| ProbEdge {
             from: ids[0],
             choice: ProductAction::PostState(Box::new(action_states[choice].clone())),
@@ -484,7 +484,7 @@ mod tests {
     #[trace("FR-203-AC-24", "FR-198-AC-10")]
     #[test]
     fn expected_reward_interval_stops_and_budgets_over_every_initial_state() {
-        let reward = filament_exact::Identifier::new("cost").unwrap();
+        let reward = crate::exact_probabilistic::item::fixture::identifier(&item(), "cost");
         let edge = |from, to, probability, cost: i64| ProbEdge {
             from: ProbStateId(from),
             choice: ProductAction::TerminalStutter,
@@ -531,7 +531,7 @@ mod tests {
                 max_iterations: 400,
                 ..ExactProbLimits::default()
             };
-            let decide = |threshold| {
+            let decide = |threshold: Q| {
                 decide_expected_reward_threshold(
                     &product,
                     &[false, false, true],
@@ -547,17 +547,13 @@ mod tests {
                 panic!("both initial states clear 1: {order:?}");
             };
             assert!(gt(&at(&lower[0]), &rational(1, 1)));
-            assert!(
-                gt(&at(&lower[1]), &rational(1, 1)) && ge(&at(&upper[1]), &rational(40, 1))
-            );
+            assert!(gt(&at(&lower[1]), &rational(1, 1)) && ge(&at(&upper[1]), &rational(40, 1)));
             let ExpectedRewardOutcome::PrecisionBudget { lower, upper } = decide(rational(2, 1))
             else {
                 panic!("state 0 equals the threshold: {order:?}");
             };
             assert!(le(&at(&lower[0]), &rational(2, 1)) && ge(&at(&upper[0]), &rational(2, 1)));
-            assert!(
-                gt(&at(&lower[1]), &rational(2, 1)) && ge(&at(&upper[1]), &rational(40, 1))
-            );
+            assert!(gt(&at(&lower[1]), &rational(2, 1)) && ge(&at(&upper[1]), &rational(40, 1)));
         }
     }
 }

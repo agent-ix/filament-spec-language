@@ -5,11 +5,13 @@ use super::*;
 use crate::exact_probabilistic::item::{fixture, ItemExec};
 #[cfg(feature = "test-support")]
 use crate::exact_probabilistic::private_scenarios::Scenario;
+#[cfg(feature = "test-support")]
 use crate::exact_probabilistic::ProbBuild;
-#[cfg(test)]
-use crate::{timed_hand_models, timed_world::World};
+#[cfg(feature = "test-support")]
 use filament_exact::{Cancel, CancelCause};
+#[cfg(feature = "test-support")]
 use fsl_eval::simulation::model::TimedSystem;
+#[cfg(feature = "test-support")]
 use fsl_foundation::stop_record::StopCause;
 use ix_trace_rs::trace;
 
@@ -35,16 +37,6 @@ fn ratio(item: &ItemExec<'_>, n: i64, d: i64) -> Q {
     item.small(n, d).expect("positive denominator")
 }
 
-#[cfg(test)]
-fn fixture(form: &str) -> World {
-    timed_hand_models::skew(&timed_hand_models::every(
-        "Probe",
-        &format!(
-            "quantile 0.5 of (elapsed from holds(c.inflight) until holds(c.late) within 4 ms) {form}"
-        ),
-    ))
-}
-
 #[cfg(feature = "test-support")]
 fn built<'i, 'model, S: Scenario<'model>>(
     scenario: &mut S,
@@ -54,8 +46,8 @@ fn built<'i, 'model, S: Scenario<'model>>(
     let (request, claim, _) = scenario.fixture(index);
     let system = crate::exact_probabilistic::admit_in_scope(request, item, item.cancel())
         .expect("the system admits");
-    let timed = TimedSystem::for_subject(&system, claim.subject(), &item.ctx())
-        .expect("named dense time");
+    let timed =
+        TimedSystem::for_subject(&system, claim.subject(), &item.ctx()).expect("named dense time");
     let mut limits = scenario.exact_limits();
     limits.model.limits.max_states = 16_384;
     limits.model.limits.max_transitions = 131_072;
@@ -80,7 +72,6 @@ fn built<'i, 'model, S: Scenario<'model>>(
 #[test]
 #[cfg(test)]
 fn signed_transient_pair_preserves_both_exact_values() {
-    let world = fixture("<= 1 ms");
     let item = fixture::item();
     let limits = ExactProbLimits::default();
     let mut budget = Budget {

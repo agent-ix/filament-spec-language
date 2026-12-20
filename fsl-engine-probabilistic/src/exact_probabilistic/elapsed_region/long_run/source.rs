@@ -87,8 +87,7 @@ fn admitted_urgent<'fund>(
     admission: &mut impl ProbabilityFunding<'fund>,
 ) -> Result<bool, Error> {
     let item = admission.item();
-    let result =
-        timed.is_urgent_with_budget(state, IdentityLimits::default(), &mut item.ctx_mut());
+    let result = timed.is_urgent_with_budget(state, IdentityLimits::default(), &mut item.ctx_mut());
     Ok(result.map_err(|error| Error::Document(admission.refusal(error)))??)
 }
 
@@ -130,8 +129,7 @@ fn capacity_request<'fund>(
     bytes: Option<usize>,
 ) -> Result<(), Capacity> {
     let bytes = bytes.ok_or(Capacity::Key(ModelKeyError::SizeOverflow))?;
-    let bytes =
-        u64::try_from(bytes).map_err(|_| Capacity::Key(ModelKeyError::SizeOverflow))?;
+    let bytes = u64::try_from(bytes).map_err(|_| Capacity::Key(ModelKeyError::SizeOverflow))?;
     admission.poll().map_err(|_| Capacity::Denied)?;
     admission
         .reserve_storage(bytes)
@@ -144,9 +142,7 @@ pub fn reserve_capacity<'fund, T>(
     values: &mut Vec<T>,
     additional: usize,
 ) -> Result<(), ProbabilityDocumentError> {
-    admission
-        .poll()
-        .map_err(|_| admission.denied())?;
+    admission.poll().map_err(|_| admission.denied())?;
     let mut reserve = |bytes| capacity_request(admission, bytes);
     let result = super::super::super::reserve_source_capacity_with(
         values,
@@ -165,9 +161,7 @@ pub fn collection_work<'fund>(
     units: Option<usize>,
 ) -> Result<(), ProbabilityDocumentError> {
     units.ok_or_else(|| admission.refusal(ModelKeyError::SizeOverflow))?;
-    admission
-        .poll()
-        .map_err(|_| admission.denied())
+    admission.poll().map_err(|_| admission.denied())
 }
 
 /// Original timed subject and its already-derived source grid.
@@ -316,9 +310,7 @@ impl Source {
         &self,
         item: &crate::exact_probabilistic::item::ItemExec<'_>,
     ) -> Result<Vec<Vec<usize>>, crate::exact_probabilistic::FairProductError> {
-        use crate::exact_probabilistic::fair::{
-            source_fair_components, SourceFairObligation,
-        };
+        use crate::exact_probabilistic::fair::{source_fair_components, SourceFairObligation};
         use crate::exact_probabilistic::unbounded::{charge_refinement_work, Graph};
         let graph = Graph::new(&self.product, item)?;
         let actual_observation = |edge: &ProbEdge| {
@@ -405,8 +397,7 @@ impl Source {
                 });
             }
         }
-        let components =
-            source_fair_components(&self.product, &obligations, item)?;
+        let components = source_fair_components(&self.product, &obligations, item)?;
         let mut accepting = Vec::new();
         for component in components {
             let members: BTreeSet<_> = component.iter().copied().collect();
@@ -574,11 +565,7 @@ where
 
     /// The owned `one`, `zero` and an empty reward row of a fresh edge.
     fn constants(&self) -> (Q, Q, Rewards) {
-        (
-            self.one.clone(),
-            self.zero.clone(),
-            self.no_rewards.clone(),
-        )
+        (self.one.clone(), self.zero.clone(), self.no_rewards.clone())
     }
 
     /// Whether the physical state breaks an invariant.
@@ -1140,7 +1127,10 @@ where
 
     /// The drawn values retained once, shared by every edge that carries them.
     #[implements("FR-196-AC-25", "FR-204-AC-45")]
-    fn copied_values_box(&mut self, values: &[Value]) -> Result<crate::exact_probabilistic::Values, Error> {
+    fn copied_values_box(
+        &mut self,
+        values: &[Value],
+    ) -> Result<crate::exact_probabilistic::Values, Error> {
         let copied = self.copied_values(values)?;
         Ok(self.item().boxed(copied)?)
     }
@@ -1881,11 +1871,7 @@ where
                     // reached Operation observes it before emitting an
                     // actual post edge.
                     let model = self.keyed(|ctx| {
-                        system.clone_state_with_budget(
-                            step.post(),
-                            IdentityLimits::default(),
-                            ctx,
-                        )
+                        system.clone_state_with_budget(step.post(), IdentityLimits::default(), ctx)
                     })?;
                     let position = Position {
                         model: Rc::new(model),
@@ -2034,21 +2020,13 @@ where
     ) -> Result<(), Error> {
         let system = self.system;
         let raw = self.keyed(|ctx| {
-            system.state_key_bytes_with_budget(
-                physical.discrete(),
-                IdentityLimits::default(),
-                ctx,
-            )
+            system.state_key_bytes_with_budget(physical.discrete(), IdentityLimits::default(), ctx)
         })?;
         let examples = if let Some(classes) = classes {
             let mut examples = Self::retained_buffer(&mut self.admission, classes.len())?;
             for step in classes {
                 let bytes = self.keyed(|ctx| {
-                    system.state_key_bytes_with_budget(
-                        step.post(),
-                        IdentityLimits::default(),
-                        ctx,
-                    )
+                    system.state_key_bytes_with_budget(step.post(), IdentityLimits::default(), ctx)
                 })?;
                 self.poll()?;
                 self.reserve(bytes.len().saturating_add(2 * std::mem::size_of::<usize>()))?;
@@ -2251,9 +2229,8 @@ where
                 .ok_or(ProbabilityDocumentError::MalformedMember("clocks"))? = value;
         }
         let system = self.system;
-        let model = self.keyed(|ctx| {
-            system.clone_state_with_budget(model, IdentityLimits::default(), ctx)
-        })?;
+        let model = self
+            .keyed(|ctx| system.clone_state_with_budget(model, IdentityLimits::default(), ctx))?;
         let valuation = item.kernel(ClockValuation::new(values, item.bounds(), item.storage()))?;
         Ok(TimedState::new(model, valuation))
     }
@@ -2397,7 +2374,9 @@ where
         let model = Rc::clone(&self.source.positions[ready].model);
         let original = self.representative_of(&model, &geometry)?;
         let item = self.item();
-        let locked = self.timed.time_lock_attained(&original, &mut item.ctx_mut());
+        let locked = self
+            .timed
+            .time_lock_attained(&original, &mut item.ctx_mut());
         if locked? != Some(true) {
             return Ok(false);
         }

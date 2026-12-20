@@ -168,7 +168,12 @@ fn current_ready_positive_exhaustion_and_native_disable_reenable_preserve_due_or
         builder
             .current_ready_probabilities(workload, &original, &due, &enabled)
             .unwrap_or_else(|_| panic!("positive B suppresses the zeros")),
-        vec![fraction(0, 1), fraction(0, 1), fraction(1, 1), fraction(0, 1)]
+        vec![
+            fraction(0, 1),
+            fraction(0, 1),
+            fraction(1, 1),
+            fraction(0, 1)
+        ]
     );
     let after_b = post(&enabled, &b);
     let local_b = builder

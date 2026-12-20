@@ -4,9 +4,9 @@
 use super::super::tests::{fraction, one, zero};
 use super::*;
 use crate::exact_probabilistic::item::fixture;
-use crate::exact_probabilistic::Q;
 use crate::exact_probabilistic::private_scenarios::Scenario;
 use crate::exact_probabilistic::route::ProbabilityOperations;
+use crate::exact_probabilistic::Q;
 use ix_trace_rs::trace;
 
 #[trace("FR-204-AC-20", "FR-921-AC-33", "FSpec-FR-725-AC-20")]
@@ -47,8 +47,7 @@ fn native_source_result<'model, S: Scenario<'model>>(
     let limits = scenario.exact_limits();
     let document = ProbabilityDocumentLimits::for_exact(&limits);
     let mut admission = scenario.operations().admission(item);
-    let grid =
-        super::super::super::grid::derive(&timed, claim, &limits, &mut admission).unwrap();
+    let grid = super::super::super::grid::derive(&timed, claim, &limits, &mut admission).unwrap();
     let instance = claim.over().map(|over| {
         system
             .claim_bindings(over.1, item.bounds(), item.storage())
@@ -339,8 +338,7 @@ fn check_original_shares<'model, S: Scenario<'model>>(
     let limits = scenario.exact_limits();
     let document = ProbabilityDocumentLimits::for_exact(&limits);
     let mut admission = scenario.operations().admission(item);
-    let grid =
-        super::super::super::grid::derive(&timed, claim, &limits, &mut admission).unwrap();
+    let grid = super::super::super::grid::derive(&timed, claim, &limits, &mut admission).unwrap();
     let source = every_free_native(
         Subject {
             timed: &timed,

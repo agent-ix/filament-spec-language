@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Nested guard constraints retain their recursive pre-order.
 
+use crate::exact_probabilistic::item::{fixture::item, ItemExec};
 use filament_checked::model::task::ClockOp;
 use filament_checked::model::timed::CheckedClockConstraint;
 use filament_checked::model::timed::CheckedClockGuardPart;
 use filament_checked::model::timed::ClockId;
-use crate::exact_probabilistic::item::{fixture::item, ItemExec};
 use ix_trace_rs::trace;
 
 fn part(

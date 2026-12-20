@@ -34,16 +34,16 @@ use filament_checked::model::task::Workload;
 use filament_checked::model::temporal::BinaryTemporal;
 use filament_checked::model::temporal::CheckedInterval;
 use filament_exact::{
-    Cancel, Identifier, Integer, IntegerArithmetic, ObjectReference,
-    Quantity, Rational, Value, ValueType,
+    Cancel, Identifier, Integer, IntegerArithmetic, ObjectReference, Quantity, Rational, Value,
+    ValueType,
 };
 use filament_semantic_value::catalog::InternalFault;
 use filament_walk::drop_children;
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::{
-    same_rewards, Action, ClockValuation, GuardedStep, ModelKeyError,
-    ModelSimState, ModelSystem, NotMarkov, PlaceConstraint, PredicateReading, ScheduledIdentity,
-    TimedState, TimedStop, TimedSystem, UndecidedSuccessor, LOCKED_RUN_TERMINAL,
+    same_rewards, Action, ClockValuation, GuardedStep, ModelKeyError, ModelSimState, ModelSystem,
+    NotMarkov, PlaceConstraint, PredicateReading, ScheduledIdentity, TimedState, TimedStop,
+    TimedSystem, UndecidedSuccessor, LOCKED_RUN_TERMINAL,
 };
 use fsl_eval::simulation::StateKey;
 use fsl_foundation::budget::{Budget, BudgetStop};
@@ -76,9 +76,7 @@ use super::route::{
     key_refusal, FundedProbability, KeyFailure, ProbabilityFunding, ProbabilityOperations,
 };
 use super::store::ProductStateStore;
-use super::unbounded::{
-    maximal_end_components_from, same_action, Choice, Graph, UnboundedError,
-};
+use super::unbounded::{maximal_end_components_from, same_action, Choice, Graph, UnboundedError};
 use super::window::{
     FractionPhase, FractionRead, FractionWeight, IntervalPhase, Reading, WindowControl,
     WindowMeasure, WindowPayoff, WindowState,
@@ -143,7 +141,6 @@ pub(super) fn build<'s, 'a, 'i, N: ProbabilityOperations>(
     }
     Ok(built)
 }
-
 /// The undefined read the lattice walk of an elapsed claim reaches, if any.
 /// The probe shares the item's visit count and the symbolic walk's
 /// working-bytes cap, and a stop it hits (cancellation or a limit) is the
@@ -172,7 +169,6 @@ fn lattice_undefined<'i, N: ProbabilityOperations>(
         _ => Ok(None),
     }
 }
-
 /// One `over` instance and its written reference.
 type InstanceBinding = (Option<ModelInstance>, Option<ObjectReference>);
 
@@ -185,7 +181,6 @@ pub(super) struct StartSeed {
     pub(super) binding: Option<(ModelInstance, ObjectReference)>,
     pub(super) activation_frontier: bool,
 }
-
 /// Build the digital product from caller-supplied timed roots. The on-each
 /// route uses this only after its activation-prefix graph has identified a
 /// first activating timed state; the ordinary origin route always calls
@@ -224,7 +219,6 @@ pub(super) fn build_with_starts<'s, 'a, 'i, N: ProbabilityOperations>(
     }
     builder.run()
 }
-
 /// What [`probe_window_keys`] read: the two production key paths on one
 /// window state whose residual is `depth` levels deep.
 #[cfg(feature = "test-support")]
@@ -557,11 +551,7 @@ fn configured_with_starts<'s, 'a, 'c, 'i, N: ProbabilityOperations>(
 }
 
 /// A free identity resolved immediately under the existing workload rule.
-fn resolve_choice(
-    representative: Option<&Sid>,
-    taken: &Enabled<'_>,
-    delay: u64,
-) -> ProductAction {
+fn resolve_choice(representative: Option<&Sid>, taken: &Enabled<'_>, delay: u64) -> ProductAction {
     ProductAction::WorkloadResolve {
         identity: representative.unwrap_or(&taken.identity).clone(),
         delay,
@@ -714,11 +704,7 @@ impl WindowShape {
     /// `scale` (FR-196 "Timed window monitor key": scaled units); `None`
     /// when an end is not a whole number of units.
     #[implements("FR-204-AC-21")]
-    fn source(
-        &self,
-        item: &ItemExec<'_>,
-        scale: u64,
-    ) -> Result<Option<residual::Source>, Fail> {
+    fn source(&self, item: &ItemExec<'_>, scale: u64) -> Result<Option<residual::Source>, Fail> {
         match fold(
             &mut ShapeSource {
                 item,
@@ -771,9 +757,7 @@ enum SourceOp {
 
 impl ShapeSource<'_, '_, '_> {
     fn window(&self, bounds: &Bounds) -> Result<residual::Window, SourceFault> {
-        let end = |value: &Q| {
-            units(self.item, value, self.scale)?.ok_or(SourceFault::Unscaled)
-        };
+        let end = |value: &Q| units(self.item, value, self.scale)?.ok_or(SourceFault::Unscaled);
         Ok(residual::Window {
             lower: end(&bounds.lower)?,
             lower_closed: bounds.lower_closed,
@@ -1427,7 +1411,8 @@ fn window_members(
                     "steps",
                     activated,
                     match amount {
-                        super::window::Amount::Exact(value) => json!(decimal(item, value.numerator())?),
+                        super::window::Amount::Exact(value) =>
+                            json!(decimal(item, value.numerator())?),
                         super::window::Amount::AboveBound => above(),
                     }
                 ]),
@@ -1491,10 +1476,7 @@ fn window_reward(
                     claim: claim.claim().occurrence().cloned(),
                     member: fsl_semantics::check::timed_form_member_path(claim.claim()),
                 })?;
-            json!([
-                "declared",
-                node_json(item, node)?
-            ])
+            json!(["declared", node_json(item, node)?])
         }
         _ => return Err(fault("a-reward-is-an-integer-or-a-quantity")),
     };
@@ -2060,9 +2042,7 @@ fn add_rewards(
         .map(|((name, first), (other, second))| {
             let sum = match (first, second) {
                 (Value::Integer(first), Value::Integer(second)) if name == other => {
-                    Value::Integer(
-                        item.integer_arithmetic(IntegerArithmetic::Add(first, second))?,
-                    )
+                    Value::Integer(item.integer_arithmetic(IntegerArithmetic::Add(first, second))?)
                 }
                 (Value::Quantity(first), Value::Quantity(second))
                     if name == other && first.unit() == second.unit() =>
@@ -2115,9 +2095,8 @@ fn region_preflight(
         .max()
         .unwrap_or(0);
     if let Form::Elapsed { window, .. } = form {
-        largest = largest.max(
-            units(item, window, base_scale)?.ok_or_else(|| fault("elapsed-window-scales"))?,
-        );
+        largest = largest
+            .max(units(item, window, base_scale)?.ok_or_else(|| fault("elapsed-window-scales"))?);
     }
     for (limit, value, bound) in [
         (
@@ -3309,11 +3288,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
             Some(admission) => {
                 let mut admission = admission.borrow_mut();
                 self.system
-                    .state_key_bytes_with_budget(
-                        model,
-                        IdentityLimits::default(),
-                        &self.item.ctx(),
-                    )
+                    .state_key_bytes_with_budget(model, IdentityLimits::default(), &self.item.ctx())
                     .map_err(|error| admission_error(admission.refusal(error)))
             }
             None => self
@@ -3835,10 +3810,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
     }
 
     #[implements("FR-196-AC-13", "FR-204-AC-45")]
-    fn copy_source_schedules(
-        &self,
-        identities: &[Sid],
-    ) -> Step<Vec<Sid>> {
+    fn copy_source_schedules(&self, identities: &[Sid]) -> Step<Vec<Sid>> {
         let mut copied = self.source_buffer(identities.len())?;
         for identity in identities {
             copied.push(identity.clone());
@@ -4209,7 +4181,8 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                     .poll()
                     .map_err(|_| admission_denied(&mut *admission))?;
             }
-            let units = units(self.item, value, self.scale)?.ok_or_else(|| fault("clock-on-grid"))?;
+            let units =
+                units(self.item, value, self.scale)?.ok_or_else(|| fault("clock-on-grid"))?;
             clocks.push(units.min(*cap));
         }
         Ok(clocks)
@@ -4441,30 +4414,32 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
         let steps = if self.caller_admission.is_some() {
             self.admitted_source_steps(model)?
         } else {
-            self.timed.guarded_steps(model, &mut self.item.ctx_mut()).map_err(|stop| match stop {
-                // An undefined or refused guard leaves the successor relation
-                // unknown (ADR-018 UE-6 / V-6).
-                TimedStop::Undefined(_) => {
-                    ProductRefusal::UndecidedSuccessor(Box::new(UndecidedSuccessor {
-                        state: StateKey::from_canonical_bytes(key.clone()),
-                        undefined: None,
-                    }))
-                    .into()
-                }
-                TimedStop::Undecided(reading)
-                    if matches!(
-                        reading.site,
-                        fsl_eval::simulation::model::TimedSite::Guard { .. }
-                    ) =>
-                {
-                    ProductRefusal::UndecidedSuccessor(Box::new(UndecidedSuccessor {
-                        state: StateKey::from_canonical_bytes(key.clone()),
-                        undefined: None,
-                    }))
-                    .into()
-                }
-                stop => timed_refusal(stop),
-            })?
+            self.timed
+                .guarded_steps(model, &mut self.item.ctx_mut())
+                .map_err(|stop| match stop {
+                    // An undefined or refused guard leaves the successor relation
+                    // unknown (ADR-018 UE-6 / V-6).
+                    TimedStop::Undefined(_) => {
+                        ProductRefusal::UndecidedSuccessor(Box::new(UndecidedSuccessor {
+                            state: StateKey::from_canonical_bytes(key.clone()),
+                            undefined: None,
+                        }))
+                        .into()
+                    }
+                    TimedStop::Undecided(reading)
+                        if matches!(
+                            reading.site,
+                            fsl_eval::simulation::model::TimedSite::Guard { .. }
+                        ) =>
+                    {
+                        ProductRefusal::UndecidedSuccessor(Box::new(UndecidedSuccessor {
+                            state: StateKey::from_canonical_bytes(key.clone()),
+                            undefined: None,
+                        }))
+                        .into()
+                    }
+                    stop => timed_refusal(stop),
+                })?
         };
         self.qualify_source_step_support(&steps, &actions)?;
         let invariants = self.invariants(model)?;
@@ -4927,17 +4902,13 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                 }
                 .map_err(|stop| Halt::Refusal(ProductRefusal::Expansion(stop)))?;
                 let readings = Rc::new(readings);
-                self.readings
-                    .insert((binding, model), Rc::clone(&readings));
+                self.readings.insert((binding, model), Rc::clone(&readings));
                 readings
             }
         };
         let mut truths = Vec::with_capacity(readings.len());
         for ((read, _), reading) in self.form.reads().iter().zip(readings.iter()) {
-            match self
-                .item
-                .kernel(reading.at(&valuation, &self.item.ctx()))?
-            {
+            match self.item.kernel(reading.at(&valuation, &self.item.ctx()))? {
                 PredicateReading::True => truths.push(true),
                 PredicateReading::False => truths.push(false),
                 PredicateReading::Undefined { cause, .. } => {
@@ -5215,12 +5186,9 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                 .zip(weights)
                 .skip(activation.saturating_add(1))
             {
-                window.measure.step(
-                    &mut state,
-                    weight,
-                    window.reading(truths),
-                    self.item,
-                    )?;
+                window
+                    .measure
+                    .step(&mut state, weight, window.reading(truths), self.item)?;
             }
             reached.deadline = Some(state.clock);
             let monitor = window_monitor(&state.control, window.remaining(state.clock));
@@ -5250,22 +5218,16 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                 return Err(fault("each-window-step-has-its-reward").into());
             }
             for (truths, weight) in steps.iter().zip(weights) {
-                window.measure.step(
-                    &mut state,
-                    weight,
-                    window.reading(truths),
-                    self.item,
-                    )?;
+                window
+                    .measure
+                    .step(&mut state, weight, window.reading(truths), self.item)?;
             }
         } else {
             let no_reward = self.item.zero()?;
             for truths in steps {
-                window.measure.step(
-                    &mut state,
-                    &no_reward,
-                    window.reading(truths),
-                    self.item,
-                )?;
+                window
+                    .measure
+                    .step(&mut state, &no_reward, window.reading(truths), self.item)?;
             }
         }
         if reached.tail == Tail::IdleDelayed && source.tail == Tail::Running {
@@ -5302,10 +5264,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                 Some(admission) => {
                     let mut admission = admission.borrow_mut();
                     self.timed
-                        .initial_with_budget(
-                            IdentityLimits::default(),
-                            &self.item.ctx(),
-                        )
+                        .initial_with_budget(IdentityLimits::default(), &self.item.ctx())
                         .map_err(|error| admission_error(admission.expansion_refusal(error)))?
                 }
                 None => self
@@ -7272,18 +7231,21 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
         planned: &mut Vec<Planned>,
     ) -> Step<()> {
         let choice = ProductAction::Identity(self.copy_schedule(&action.identity)?);
-        self.picked_edges_scaled(at, (state, action), self.item.one()?, rest, (&choice, true), planned)
+        self.picked_edges_scaled(
+            at,
+            (state, action),
+            self.item.one()?,
+            rest,
+            (&choice, true),
+            planned,
+        )
     }
 
     /// The identities of `rest` still enabled at `state`, in order: a tie
     /// decision state keeps only the tied identities not yet applied that
     /// remain enabled there, as the checker's own tie expansion does.
     #[implements("FR-204-AC-35")]
-    fn still_enabled(
-        &mut self,
-        state: &DState,
-        rest: &[Sid],
-    ) -> Step<Vec<Sid>> {
+    fn still_enabled(&mut self, state: &DState, rest: &[Sid]) -> Step<Vec<Sid>> {
         if rest.is_empty() {
             return self.source_buffer(0);
         }
@@ -8996,7 +8958,9 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                     None => builder.copy_values(&draw.random)?,
                 };
                 let rewards = match last {
-                    Some((_, _, _, rewards, _)) => add_rewards(builder.item, rewards, &draw.rewards)?,
+                    Some((_, _, _, rewards, _)) => {
+                        add_rewards(builder.item, rewards, &draw.rewards)?
+                    }
                     None => add_rewards(builder.item, &builder.zero_rewards()?, &draw.rewards)?,
                 };
                 let first = match last {
@@ -9313,11 +9277,13 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
             product: &product,
             choices,
         };
-        maximal_end_components_from(&graph, (0..count).collect(), self.item).map_err(|error| match error {
-            UnboundedError::Stopped(super::item::Stopped(record)) => {
-                ProductRefusal::Stopped(ProductStop::Record(record))
+        maximal_end_components_from(&graph, (0..count).collect(), self.item).map_err(|error| {
+            match error {
+                UnboundedError::Stopped(super::item::Stopped(record)) => {
+                    ProductRefusal::Stopped(ProductStop::Record(record))
+                }
+                _ => fault("zero-delay-components-are-computed"),
             }
-            _ => fault("zero-delay-components-are-computed"),
         })
     }
 
@@ -9457,10 +9423,9 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                 positions: window.horizon.positions(),
                 control,
             };
-            let Some(payoff) =
-                window
-                    .measure
-                    .payoff(&state, locked.contains(&index), self.item)?
+            let Some(payoff) = window
+                .measure
+                .payoff(&state, locked.contains(&index), self.item)?
             else {
                 continue;
             };
@@ -9769,7 +9734,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
 /// The cause a stop of a scenario carries, whichever form the view kept it
 /// in: a stop record, the cancellation cause the document vocabulary still
 /// names, or the working-bytes limit it still maps a storage refusal to.
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(feature = "test-support")]
 pub(super) fn stop_cause(stop: &ProductStop) -> Option<fsl_foundation::stop_record::StopCause> {
     use filament_exact::CancelCause;
     use fsl_foundation::stop_record::StopCause;
@@ -9825,6 +9790,12 @@ mod dynamic_chain_tests;
 #[cfg(feature = "test-support")]
 mod complete_policy_tests;
 
+impl From<Fail> for Halt {
+    fn from(fail: Fail) -> Self {
+        Self::Refusal(fail.into())
+    }
+}
+
 #[cfg(test)]
 mod state_store_tests {
     use super::{Node, ProductStateStore};
@@ -9838,11 +9809,5 @@ mod state_store_tests {
             ProductStateStore::reserved_bytes_per_state(&store),
             std::mem::size_of::<Node>()
         );
-    }
-}
-
-impl From<Fail> for Halt {
-    fn from(fail: Fail) -> Self {
-        Self::Refusal(fail.into())
     }
 }

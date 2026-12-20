@@ -360,9 +360,7 @@ fn source_intern_denies_node_capacity_before_mutating_the_index_or_queue<
     // bound. The storage is now the item's builder budget, so the test leases
     // every free byte before the intern.
     let exhausted = exhaust(item);
-    builder.caller_admission = Some(Rc::new(RefCell::new(
-        scenario.operations().admission(item),
-    )));
+    builder.caller_admission = Some(Rc::new(RefCell::new(scenario.operations().admission(item))));
     builder.working_bytes = None;
     assert!(matches!(
         builder.intern(target, None, None, 0),

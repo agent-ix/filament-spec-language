@@ -18,8 +18,8 @@ use super::unbounded::{
 use super::{
     ExactProbLimits, MonitorVerdict, ProbEdge, ProbProduct, ProbStateId, ProductAction, ProductKind,
 };
-use fsl_eval::probabilistic::MonitorState;
 use filament_checked::model::probabilistic::Bound;
+use fsl_eval::probabilistic::MonitorState;
 use ix_trace_rs::implements;
 
 /// The scheduler objective for a bounded claim over every scheduler.
@@ -402,9 +402,8 @@ fn collapse_zero_time_components(
                 )
     });
     if has_deadline {
-        found.extend(
-            maximal_end_components_from(&graph, all_states, item).map_err(policy_failure)?,
-        );
+        found
+            .extend(maximal_end_components_from(&graph, all_states, item).map_err(policy_failure)?);
     }
     // A zero-time end component is an end component of the full graph, and
     // maximal end components are disjoint, so every zero-time component nests
@@ -446,11 +445,12 @@ fn collapse_zero_time_components(
         // the zero-time end components collected. Every policy is then proper,
         // so its linear system is regular and `UnboundedError::Singular`
         // cannot arise.
-        let graph = Graph::with_terminals(product, terminal, item).map_err(|error| match error {
-            UnboundedError::InvalidState => FhError::InvalidState,
-            UnboundedError::MissingAction => FhError::MissingAction,
-            _ => FhError::InvalidProbability,
-        })?;
+        let graph =
+            Graph::with_terminals(product, terminal, item).map_err(|error| match error {
+                UnboundedError::InvalidState => FhError::InvalidState,
+                UnboundedError::MissingAction => FhError::MissingAction,
+                _ => FhError::InvalidProbability,
+            })?;
         let policy = graph
             .choices
             .iter()
@@ -644,8 +644,7 @@ pub fn build_reset_process(
         .filter(|state| !active_ids.contains(state))
         .collect::<BTreeSet<_>>();
     let graph = Graph::new(&product, item).map_err(policy_failure)?;
-    let components =
-        maximal_end_components_from(&graph, waiting, item).map_err(policy_failure)?;
+    let components = maximal_end_components_from(&graph, waiting, item).map_err(policy_failure)?;
     for component in components {
         for state in component {
             if reset_at.contains(&state) {
@@ -726,10 +725,8 @@ pub fn decide_reset_process(
         let payoff = match terminal.get(edge.to.index()).and_then(Option::as_ref) {
             Some(value) => {
                 let (factor, _) = item.floor_div_mod(&scale, value.denominator())?;
-                let scaled = item.integer_arithmetic(IntegerArithmetic::Multiply(
-                    value.numerator(),
-                    &factor,
-                ))?;
+                let scaled = item
+                    .integer_arithmetic(IntegerArithmetic::Multiply(value.numerator(), &factor))?;
                 if objective == UnboundedObjective::Max {
                     item.integer_arithmetic(IntegerArithmetic::Subtract(&scale, &scaled))?
                 } else {
@@ -1516,7 +1513,14 @@ pub fn decide_measure_exact(
         return Err(FhError::InvalidState);
     }
     let (order, _lease) = topological_order(product, item)?;
-    let exact = exact_pass(product, terminal, objective, &order, max_rational_bits, item)?;
+    let exact = exact_pass(
+        product,
+        terminal,
+        objective,
+        &order,
+        max_rational_bits,
+        item,
+    )?;
     Ok(FhResult::Exact {
         values: exact.values,
         policy: exact.policy,
@@ -1536,7 +1540,14 @@ fn induction(
     let (order, _lease) = topological_order(product, item)?;
     // An exact value over the rational size bound is not an error here: the
     // pass is redone in outward-rounded dyadic intervals.
-    match exact_pass(product, terminal, objective, &order, max_rational_bits, item) {
+    match exact_pass(
+        product,
+        terminal,
+        objective,
+        &order,
+        max_rational_bits,
+        item,
+    ) {
         Ok(exact) => {
             return Ok(FhResult::Exact {
                 values: exact.values,
@@ -2519,8 +2530,7 @@ mod tests {
     #[test]
     fn zero_delay_cycle_outside_an_end_component_is_decided_with_it() {
         let kit = Kit::new();
-        let (values, policy) =
-            settle_leaky_cycle_beside_an_end_component(&kit, FhObjective::Max);
+        let (values, policy) = settle_leaky_cycle_beside_an_end_component(&kit, FhObjective::Max);
         assert_eq!(
             values,
             [
@@ -2532,8 +2542,7 @@ mod tests {
             ]
         );
         assert_eq!(policy, [Some(1), Some(1), Some(0), None, None]);
-        let (values, policy) =
-            settle_leaky_cycle_beside_an_end_component(&kit, FhObjective::Min);
+        let (values, policy) = settle_leaky_cycle_beside_an_end_component(&kit, FhObjective::Min);
         assert_eq!(
             values,
             [

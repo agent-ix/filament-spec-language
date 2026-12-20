@@ -29,10 +29,7 @@ where
     >,
 {
     #[implements("FR-196-AC-31", "FR-204-AC-45")]
-    pub(super) fn arithmetic(
-        &mut self,
-        operation: RationalArithmetic<'_>,
-    ) -> Result<Q, Error> {
+    pub(super) fn arithmetic(&mut self, operation: RationalArithmetic<'_>) -> Result<Q, Error> {
         self.poll()?;
         let value = self.item().rational(operation)?;
         super::super::check_scalar(value.max_part_bits(), self.limits.scalar_bits)?;
@@ -53,9 +50,7 @@ where
         let physical = self.representative_of(&model, geometry)?;
         let item = self.item();
         let duration = item.ratio(&Integer::from(ticks), &Integer::from(self.scale))?;
-        let delayed = self
-            .timed
-            .delay(&physical, &duration, &mut item.ctx_mut());
+        let delayed = self.timed.delay(&physical, &duration, &mut item.ctx_mut());
         if delayed?.is_none() {
             return Ok(None);
         }

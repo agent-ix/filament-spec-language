@@ -17,17 +17,17 @@
 use std::cell::{Ref, RefCell, RefMut};
 use std::cmp::Ordering;
 
+use filament_eval::StorageLimits;
+use filament_exact::ValueLimits;
 use filament_exact::{
     divide, evaluate_integer_arithmetic, evaluate_rational_arithmetic, order_numbers, Bounds,
     Cancel, DivisionMember, DivisionProfile, Integer, IntegerArithmetic, IntegerDomain,
     OrderedOperands, OrderingOperator, Outcome, Rational, RationalArithmetic, Stop, StorageBox,
     StorageBudget,
 };
-use filament_eval::StorageLimits;
-use filament_exact::ValueLimits;
 use fsl_eval::context::{EvalContext, StorageSettings};
-use fsl_replay_base::limits::model_check_limits::ExactProbLimits;
 use fsl_foundation::stop_record::{NotAStop, StopRecord};
+use fsl_replay_base::limits::model_check_limits::ExactProbLimits;
 use ix_trace_rs::implements;
 
 /// The setting that raises the item-wide state and edge visit count.
@@ -643,6 +643,81 @@ pub(super) mod fixture {
         )))
     }
 
+    /// A lexical identifier admitted under `item`.
+    pub(in crate::exact_probabilistic) fn identifier(
+        item: &ItemExec<'_>,
+        text: &str,
+    ) -> filament_exact::Identifier {
+        item.kernel(filament_exact::Identifier::construct(
+            text.to_owned(),
+            item.bounds(),
+            item.storage(),
+        ))
+        .expect("a fixture identifier is lexical")
+    }
+
+    /// A structural fixture node identity named by `seed`.
+    pub(in crate::exact_probabilistic) fn node_key(
+        item: &ItemExec<'_>,
+        seed: &str,
+    ) -> filament_exact::NodeKey {
+        item.kernel(filament_exact::NodeKey::construct(
+            "fixture".to_owned(),
+            vec![filament_exact::PathSegment::Text(seed.to_owned())],
+            0,
+            item.bounds(),
+            item.storage(),
+        ))
+        .expect("a fixture node identity is well formed")
+    }
+
+    /// A structural fixture object reference: universe and effective type
+    /// named by `seed`, and the object identity `object`.
+    pub(in crate::exact_probabilistic) fn object_reference(
+        item: &ItemExec<'_>,
+        seed: &str,
+        object: &str,
+    ) -> filament_exact::ObjectReference {
+        let universe = item
+            .kernel(filament_exact::UniverseId::construct(
+                node_key(item, seed),
+                item.bounds(),
+                item.storage(),
+            ))
+            .expect("a fixture universe");
+        let original = item
+            .kernel(filament_exact::OriginalDeclarationKey::construct(
+                "fixture".to_owned(),
+                seed.to_owned(),
+                item.bounds(),
+                item.storage(),
+            ))
+            .expect("a fixture declaration");
+        let effective = item
+            .kernel(filament_exact::EffectiveId::construct(
+                None,
+                original,
+                item.bounds(),
+                item.storage(),
+            ))
+            .expect("a fixture effective type");
+        let object = item
+            .kernel(filament_exact::ObjectId::construct(
+                object.to_owned(),
+                item.bounds(),
+                item.storage(),
+            ))
+            .expect("a fixture object identity");
+        item.kernel(filament_exact::ObjectReference::construct(
+            universe,
+            effective,
+            object,
+            item.bounds(),
+            item.storage(),
+        ))
+        .expect("a fixture object reference")
+    }
+
     /// A leaked item no scenario exhausts, stopped only by `cancel`.
     pub(in crate::exact_probabilistic) fn shared(cancel: Cancel) -> &'static ItemExec<'static> {
         shared_with(cancel, u64::MAX, LIMITS.integer_bits)
@@ -664,7 +739,9 @@ mod tests {
         for _ in 0..3 {
             item.visit().expect("a visit within the bound");
         }
-        let record = item.visit().expect_err("the fourth visit exceeds the bound");
+        let record = item
+            .visit()
+            .expect_err("the fourth visit exceeds the bound");
         assert_eq!(record.cause, StopCause::SearchLimit);
         assert_eq!(record.setting, Some(MAX_STATE_EDGE_VISITS));
         assert_eq!(record.bound, Some(3));
@@ -692,7 +769,9 @@ mod tests {
         item.visit().expect("first phase");
         item.visit().expect("second phase");
         assert_eq!(
-            item.visit().expect_err("a later phase finds the count spent").cause,
+            item.visit()
+                .expect_err("a later phase finds the count spent")
+                .cause,
             StopCause::SearchLimit
         );
     }

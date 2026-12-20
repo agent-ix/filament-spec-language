@@ -32,20 +32,14 @@ impl Source {
             collection_work(admission, Some(states))?;
             bad.resize(states, false);
             for (at, position) in self.positions.iter().enumerate() {
-                admission
-                    .poll()
-                    .map_err(|_| admission.denied())?;
-                admission
-                    .poll()
-                    .map_err(|_| admission.denied())?;
+                admission.poll().map_err(|_| admission.denied())?;
+                admission.poll().map_err(|_| admission.denied())?;
                 if self.dead.contains(&ProbStateId(at)) {
                     bad[at] = true;
                     continue;
                 }
                 let invariants = admitted_invariants(timed, &position.model, admission)?;
-                admission
-                    .poll()
-                    .map_err(|_| admission.denied())?;
+                admission.poll().map_err(|_| admission.denied())?;
                 if !position.geometry.live.contains(&place)
                     || !invariants.iter().any(|bound| {
                         bound.place() == place
@@ -84,9 +78,7 @@ impl Source {
                     }
                 }
                 for step in &expansion.steps {
-                    admission
-                        .poll()
-                        .map_err(|_| admission.denied())?;
+                    admission.poll().map_err(|_| admission.denied())?;
                     if !step.task_releases().is_empty()
                         || !admitted_live(timed, &timed.places()[place], step.post(), admission)?
                         || step.resets().iter().any(|(to, _)| *to == place)
@@ -102,17 +94,13 @@ impl Source {
             }
             let bad = support_predecessors(&self.product, bad, |_| true, admission)?;
             for (at, bad) in bad.into_iter().enumerate() {
-                admission
-                    .poll()
-                    .map_err(|_| admission.denied())?;
+                admission.poll().map_err(|_| admission.denied())?;
                 proved[at] |= !bad;
             }
         }
         let mut changed = false;
         for (at, position) in self.positions.iter().enumerate() {
-            admission
-                .poll()
-                .map_err(|_| admission.denied())?;
+            admission.poll().map_err(|_| admission.denied())?;
             let state = ProbStateId(at);
             if !proved[at]
                 || !matches!(
@@ -128,9 +116,7 @@ impl Source {
             }
             reserve_capacity(admission, &mut self.physical_locks, 1)?;
             self.physical_locks.push(state);
-            admission
-                .poll()
-                .map_err(|_| admission.denied())?;
+            admission.poll().map_err(|_| admission.denied())?;
             if !self.product.decided.iter().any(|(old, _)| *old == state) {
                 reserve_capacity(admission, &mut self.product.decided, 1)?;
                 self.product
@@ -141,9 +127,7 @@ impl Source {
         }
         if changed {
             let decided = &self.product.decided;
-            admission
-                .poll()
-                .map_err(|_| admission.denied())?;
+            admission.poll().map_err(|_| admission.denied())?;
             self.dead
                 .retain(|state| !decided.iter().any(|(known, _)| known == state));
         }

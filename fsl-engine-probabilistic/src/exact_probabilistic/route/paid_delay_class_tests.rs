@@ -7,7 +7,7 @@ use crate::exact_probabilistic::item::ItemExec;
 use crate::exact_probabilistic::private_scenarios::Scenario;
 use crate::exact_probabilistic::ProductStop;
 use filament_eval::StorageLimits;
-use filament_exact::{Bounds, CancelCause};
+use filament_exact::{Bounds, Cancel, CancelCause};
 use fsl_eval::context::{EvalContext, StorageSettings};
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_foundation::stop_record::StopCause;
@@ -40,9 +40,9 @@ fn paid_delay_class_preserves_the_existing_owner<'model, S: Scenario<'model>>(sc
         (2, DelayClass::Given),
     ] {
         let (request, claim, _) = scenario.fixture(index);
-        let system = ModelSystem::new(request).expect("the system admits");
-        assert_eq!(delay_class(&system, claim), Some(expected));
         let item = shared(Cancel::new());
+        let system = ModelSystem::new(request, &mut item.ctx_mut()).expect("the system admits");
+        assert_eq!(delay_class(&system, claim), Some(expected));
         let mut admission = scenario.operations().admission(item);
         assert_eq!(
             delay_class_with_admission(&system, claim, &mut admission).unwrap(),
@@ -57,7 +57,6 @@ fn paid_delay_class_cannot_reset_spent_work_storage_or_cancellation<'model, S: S
 ) {
     for case in 0..3 {
         let (request, claim, _) = scenario.fixture(case);
-        let system = ModelSystem::new(request).expect("the system admits");
         let cancel = Cancel::new();
         match case {
             0 => cancel.cancel(CancelCause::Requested),
@@ -70,21 +69,17 @@ fn paid_delay_class_cannot_reset_spent_work_storage_or_cancellation<'model, S: S
         // node reservation of the classifier cannot fit.
         let builder_bytes = if case == 1 { 19 } else { 1 << 20 };
         let item = limited_item(cancel, builder_bytes);
+        let system = ModelSystem::new(request, &mut shared(Cancel::new()).ctx_mut())
+            .expect("the system admits");
         let mut admission = scenario.operations().admission(item);
         let result = delay_class_with_admission(&system, claim, &mut admission);
         match (case, result) {
-            (
-                0,
-                Err(super::super::ProductRefusal::Stopped(ProductStop::Record(record))),
-            ) if record.cause == StopCause::Cancelled => {}
-            (
-                1,
-                Err(super::super::ProductRefusal::Stopped(ProductStop::Record(record))),
-            ) if record.cause == StopCause::StorageLimit && record.bound == Some(19) => {}
-            (
-                2,
-                Err(super::super::ProductRefusal::Stopped(ProductStop::Record(record))),
-            ) if record.cause == StopCause::Deadline => {}
+            (0, Err(super::super::ProductRefusal::Stopped(ProductStop::Record(record))))
+                if record.cause == StopCause::Cancelled => {}
+            (1, Err(super::super::ProductRefusal::Stopped(ProductStop::Record(record))))
+                if record.cause == StopCause::StorageLimit && record.bound == Some(19) => {}
+            (2, Err(super::super::ProductRefusal::Stopped(ProductStop::Record(record))))
+                if record.cause == StopCause::Deadline => {}
             _ => panic!("the declaration classifier must retain the original interrupted phase"),
         }
         drop(admission);

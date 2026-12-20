@@ -226,11 +226,15 @@ impl<'p> Evaluation<'p> {
             parents,
             states,
         };
-        let keys = evaluation.extend(&product.states).ok_or(RowsError::Malformed)?;
+        let keys = evaluation
+            .extend(&product.states)
+            .ok_or(RowsError::Malformed)?;
         let labels = if product.labels.is_empty() {
             Vec::new()
         } else {
-            evaluation.extend(&product.labels).ok_or(RowsError::Malformed)?
+            evaluation
+                .extend(&product.labels)
+                .ok_or(RowsError::Malformed)?
         };
         evaluation.product = Cow::Owned(ProbProduct {
             states: keys,

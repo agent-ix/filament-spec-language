@@ -17,9 +17,7 @@ pub fn support_predecessors<'fund>(
     loop {
         let mut changed = false;
         for edge in &product.edges {
-            admission
-                .visit()
-                .map_err(|_| admission.denied())?;
+            admission.visit().map_err(|_| admission.denied())?;
             if is_positive(&edge.probability)
                 && keep(edge)
                 && reached[edge.to.index()]

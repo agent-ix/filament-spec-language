@@ -71,15 +71,14 @@ pub(super) fn build_configured<'i, N: ProbabilityOperations>(
         }
         filament_checked::model::probabilistic::ProbScheduler::Every => (ProductKind::Mdp, None),
     };
-    let (plan, reads) =
-        Plan::of(claim, limits.max_automaton_states, item).map_err(|fault| {
-            plan_refusal(
-                fault,
-                claim.claim().occurrence(),
-                fsl_semantics::check::timed_form_member_path(claim.claim()),
-                item,
-            )
-        })?;
+    let (plan, reads) = Plan::of(claim, limits.max_automaton_states, item).map_err(|fault| {
+        plan_refusal(
+            fault,
+            claim.claim().occurrence(),
+            fsl_semantics::check::timed_form_member_path(claim.claim()),
+            item,
+        )
+    })?;
     let bindings = match &claim.over() {
         None => vec![(None, None)],
         Some(over) => {
@@ -98,12 +97,7 @@ pub(super) fn build_configured<'i, N: ProbabilityOperations>(
                 .into_iter()
                 .map(|instance| {
                     let reference = system
-                        .written_reference(
-                            object.clone(),
-                            &instance,
-                            item.bounds(),
-                            item.storage(),
-                        )
+                        .written_reference(object.clone(), &instance, item.bounds(), item.storage())
                         .map_err(|stop| kernel_stop_refusal(item, stop))?
                         .map_err(ProductRefusal::Internal)?;
                     Ok((Some(instance), Some(reference)))

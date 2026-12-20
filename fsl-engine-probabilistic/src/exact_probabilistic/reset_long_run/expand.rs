@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The producer's three-stage causal expansion of actual reset positions.
 
-use crate::exact_probabilistic::{Q, Rewards, Sid, Values};
+use crate::exact_probabilistic::{Rewards, Sid, Values, Q};
 use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::model_subject::ModelInstance;
-use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 use fsl_replay_base::product_action::ProbabilityProductKey;
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 
 use super::{limit, Admission, BuildError, BuildResult, Draw, Interval, MacroChoice, Source};
 use crate::exact_probabilistic::{
@@ -218,7 +218,10 @@ pub fn expand<'i>(
                     ProductAction::PostState(Box::new(product.states[boundary.index()].clone()));
                 edge(
                     &mut product,
-                    EdgeEnds { from: root, to: boundary },
+                    EdgeEnds {
+                        from: root,
+                        to: boundary,
+                    },
                     select,
                     EdgeLabel {
                         probability: one.clone(),
@@ -249,7 +252,10 @@ pub fn expand<'i>(
                     )?;
                     edge(
                         &mut product,
-                        EdgeEnds { from: boundary, to: pending },
+                        EdgeEnds {
+                            from: boundary,
+                            to: pending,
+                        },
                         ProductAction::Identity(choice.identity.clone()),
                         EdgeLabel {
                             probability: draw.probability.clone(),
@@ -267,7 +273,10 @@ pub fn expand<'i>(
                         ));
                         edge(
                             &mut product,
-                            EdgeEnds { from: pending, to: post },
+                            EdgeEnds {
+                                from: pending,
+                                to: post,
+                            },
                             select,
                             EdgeLabel {
                                 probability: one.clone(),
@@ -302,7 +311,10 @@ pub fn expand<'i>(
             let select = ProductAction::PostState(Box::new(product.states[lock.index()].clone()));
             edge(
                 &mut product,
-                EdgeEnds { from: root, to: lock },
+                EdgeEnds {
+                    from: root,
+                    to: lock,
+                },
                 select,
                 EdgeLabel {
                     probability: one.clone(),

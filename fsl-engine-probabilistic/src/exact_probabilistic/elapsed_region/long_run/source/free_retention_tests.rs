@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 use super::*;
-use crate::exact_probabilistic::elapsed_region::scenario_support::{limited, stop_cause, storage_bound};
+use crate::exact_probabilistic::elapsed_region::scenario_support::{
+    limited, stop_cause, storage_bound,
+};
 use crate::exact_probabilistic::item::fixture;
 use crate::exact_probabilistic::private_scenarios::Scenario;
 use crate::exact_probabilistic::route::ProbabilityOperations;
@@ -49,13 +51,9 @@ fn exercise<'model, S: Scenario<'model>>(case: u8, scenario: &mut S) {
         .unwrap();
     let limits = ProbabilityDocumentLimits::for_exact(&scenario.exact_limits());
     let mut admission = scenario.operations().admission(item);
-    let grid = super::super::super::grid::derive(
-        &timed,
-        claim,
-        &scenario.exact_limits(),
-        &mut admission,
-    )
-    .unwrap();
+    let grid =
+        super::super::super::grid::derive(&timed, claim, &scenario.exact_limits(), &mut admission)
+            .unwrap();
     assert_eq!(grid.scale, 1, "the native fixture uses whole milliseconds");
     assert_eq!(timed.places().len(), 1);
     let activation = waiting.then_some(&reference);
@@ -325,6 +323,7 @@ fn exercise<'model, S: Scenario<'model>>(case: u8, scenario: &mut S) {
         .state_key(
             &builder.source.positions[root].model,
             IdentityLimits::default(),
+            &item.ctx(),
         )
         .unwrap()
         .0;
@@ -339,7 +338,7 @@ fn exercise<'model, S: Scenario<'model>>(case: u8, scenario: &mut S) {
                 ClockPlace::Saturated => true,
             };
             system
-                .state_key(&position.model, IdentityLimits::default())
+                .state_key(&position.model, IdentityLimits::default(), &item.ctx())
                 .unwrap()
                 .0
                 == original_model
