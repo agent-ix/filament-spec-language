@@ -24,7 +24,7 @@ use super::{fault, Explored, ModelCheckRefusal, ProductStateId, Run};
 impl<'a> Run<'_, 'a> {
     pub(super) fn certificates(
         &self,
-        explored: &[Explored<'_, '_, '_>],
+        explored: &[Explored<'_, '_>],
         ctx: &EvalContext<'_>,
     ) -> Result<
         Vec<fsl_replay_base::model_check::outcome::ProductClosureCertificate>,

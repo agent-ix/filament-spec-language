@@ -102,9 +102,9 @@ impl<'s, 'a> SubjectContext<'s, 'a> {
     ///
     /// [`RequestRefusal::NoRequirementRecord`] when the package has no record
     /// for the clause.
-    pub fn author_clause(
-        &self,
-        request: &mut ModelRequest<SubjectIdentity>,
+    pub fn author_clause<'identity>(
+        &'identity self,
+        request: &mut ModelRequest<'identity, SubjectIdentity>,
         clause: &CheckedTemporalClauseNode,
     ) -> Result<RequestIndex, RequestRefusal> {
         let occurrence = node_occurrence(clause);
@@ -145,9 +145,9 @@ impl<'s, 'a> SubjectContext<'s, 'a> {
     ///
     /// [`RequestRefusal::NoRefinementRecord`] when the package has no record
     /// for the refinement.
-    pub fn author_refinement(
-        &self,
-        request: &mut ModelRequest<SubjectIdentity>,
+    pub fn author_refinement<'identity>(
+        &'identity self,
+        request: &mut ModelRequest<'identity, SubjectIdentity>,
         refinement: &CheckedRefinement,
         abstract_library: fsl_semantics::library::LibraryName,
         abstract_initial: &[DocumentRef],

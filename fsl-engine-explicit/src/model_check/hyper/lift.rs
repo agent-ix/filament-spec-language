@@ -127,9 +127,7 @@ impl Run<'_, '_> {
             .map(|(component, held)| {
                 self.system_of(component)?
                     .permute(held, renaming, ctx.bounds(), ctx.builder())
-                    .map_err(|stop| {
-                        permute_refusal(stop, "a-key-renaming-permutes-a-stored-state")
-                    })
+                    .map_err(|stop| permute_refusal(stop, "a-key-renaming-permutes-a-stored-state"))
             })
             .collect::<Result<Vec<_>, _>>()?;
         Ok(HyperState::new(components, state.property))
@@ -200,13 +198,16 @@ impl Run<'_, '_> {
                     .ok_or_else(|| fault("a-concrete-step-is-enabled"))
             })
             .collect::<Result<Vec<_>, _>>()?;
-        self.state_keys(&HyperState::new(posts, fsl_eval::hyper::Property::Dead), ctx)
+        self.state_keys(
+            &HyperState::new(posts, fsl_eval::hyper::Property::Dead),
+            ctx,
+        )
     }
 
     /// `edges`, a path from `root`, as the concrete behaviour it stands for.
     pub(super) fn lift(
         &self,
-        run: &Explored<'_, '_, '_>,
+        run: &Explored<'_, '_>,
         root: ProductStateId,
         edges: &[&RetainedEdge<HyperTransition>],
         ctx: &EvalContext<'_>,

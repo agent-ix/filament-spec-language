@@ -50,9 +50,9 @@ use fsl_foundation::budget::OutputAdmission;
 use filament_checked::model::hyper::HyperForm;
 use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::{Cancel, Stop};
-use fsl_eval::context::EvalContext;
 use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::model_transition::ModelTransition;
+use fsl_eval::context::EvalContext;
 use fsl_eval::fairness::{
     analyze, check_loop, Analysis, EdgeLabel, FairnessError, Graph, Identity, LassoFairness,
     LoopStep, Vertex,
@@ -316,15 +316,15 @@ struct Walked {
 }
 
 /// How an instance's exploration ended.
-struct Product<'x, 'a, 'b> {
-    product: HyperProduct<'x, 'a, 'b>,
+struct Product<'x, 'a> {
+    product: HyperProduct<'x, 'a>,
     graph: HyperGraph,
     fingerprint_key_inputs: u64,
     /// Whether the search horizon cut the exploration short.
     horizon_cut: bool,
 }
 
-impl Product<'_, '_, '_> {
+impl Product<'_, '_> {
     fn state_at(
         &self,
         id: ProductStateId,
@@ -337,11 +337,11 @@ impl Product<'_, '_, '_> {
 }
 
 /// The exploration of one instance: its product, or why it has none.
-enum Explored<'x, 'a, 'b> {
+enum Explored<'x, 'a> {
     /// The run stopped before it had a graph.
     Halted(RunEnd),
     /// The retained product and how its exploration ended.
-    Product(Box<Product<'x, 'a, 'b>>, RunEnd),
+    Product(Box<Product<'x, 'a>>, RunEnd),
 }
 
 /// An initial state's part of the product: what is reachable from its product
@@ -357,9 +357,9 @@ struct Part {
 }
 
 /// One instance's decision under way.
-struct Decision<'d, 'r, 'x, 'a, 'b, 'capture> {
+struct Decision<'d, 'r, 'x, 'a, 'capture> {
     run: &'d Run<'r, 'a, 'capture>,
-    product: &'d Product<'x, 'a, 'b>,
+    product: &'d Product<'x, 'a>,
     end: &'d RunEnd,
     /// The product states the run did not fully expand, with the reason.
     open: BTreeMap<ProductStateId, OpenCause>,
@@ -419,8 +419,6 @@ impl<'a> Run<'_, 'a, '_> {
         let mut instances = Vec::with_capacity(bindings.len());
         for (binding, sampled) in bindings.iter().zip(sampled) {
             let mut mine = Totals::default();
-            // QSL-4942 context gap: the product lends `ctx` for its life, and
-            // every reading of the explored product needs it again.
             let explored = self.explore(binding, &mut totals, &mut mine, ctx)?;
             let outcome = match &explored {
                 Explored::Halted(end) => {
@@ -863,30 +861,30 @@ impl<'a> Run<'_, 'a, '_> {
     /// its counts to `shared` and to `mine`.
     #[implements("FR-126-AC-34")]
     #[implements("FR-181-AC-16")]
-    fn explore<'x, 'b>(
+    fn explore<'x>(
         &'x self,
         instance: &'x [ParameterBinding],
         shared: &mut Totals,
         mine: &mut Totals,
-        ctx: &'x mut EvalContext<'b>,
-    ) -> Result<Explored<'x, 'a, 'b>, ModelCheckRefusal> {
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Explored<'x, 'a>, ModelCheckRefusal> {
         let limits = &self.request.limits;
-        // QSL-4942 context gap: the product holds `ctx` for its whole life,
-        // while its retained exploration and halt reading need it again.
-        let built = HyperProduct::new(HyperInputs {
-            systems: vec![&self.system],
-            instance,
-            body: self.request.evaluator_clause.formula(),
-            profile: self.request.evaluator_clause.profile(),
-            sense: BodySense::Itself,
-            letters: self.request.letters,
-            matcher: None,
-            max_automaton_states: limits.max_automaton_states,
+        let built = HyperProduct::new(
+            HyperInputs {
+                systems: vec![&self.system],
+                instance,
+                body: self.request.evaluator_clause.formula(),
+                profile: self.request.evaluator_clause.profile(),
+                sense: BodySense::Itself,
+                letters: self.request.letters,
+                matcher: None,
+                max_automaton_states: limits.max_automaton_states,
+                copy_swap: None,
+                key_generators: Vec::new(),
+                constraint: None,
+            },
             ctx,
-            copy_swap: None,
-            key_generators: Vec::new(),
-            constraint: None,
-        });
+        );
         let mut product = match built {
             Ok(product) => product,
             Err(fsl_eval::automaton::AutomatonError::StateLimit { limit }) => {
@@ -900,7 +898,7 @@ impl<'a> Run<'_, 'a, '_> {
             }
             Err(other) => return Err(HyperRefusal::Automaton(other).into()),
         };
-        if product.start().is_err() {
+        if product.start(ctx).is_err() {
             return Ok(Explored::Halted(self.halt_end(&product, ctx)?));
         }
         let spent = limits.limits;
@@ -1024,7 +1022,7 @@ impl<'a> Run<'_, 'a, '_> {
     /// The end a product's recorded halt settles.
     fn halt_end(
         &self,
-        product: &HyperProduct<'_, '_, '_>,
+        product: &HyperProduct<'_, '_>,
         ctx: &EvalContext<'_>,
     ) -> Result<RunEnd, ModelCheckRefusal> {
         use fsl_eval::hyper::HyperProductHalt as ProductHalt;
@@ -1064,13 +1062,16 @@ impl<'a> Run<'_, 'a, '_> {
 
     /// The product states the run did not fully expand (ADR-022 GM-6).
     fn open_states(
-        product: &Product<'_, '_, '_>,
+        product: &Product<'_, '_>,
         ctx: &EvalContext<'_>,
     ) -> Result<BTreeMap<ProductStateId, OpenCause>, ModelCheckRefusal> {
         let mut open = BTreeMap::new();
         for (index, state) in product.graph.states().iter().enumerate() {
             let id = ProductStateId(index);
-            if matches!(product.state_at(id, ctx)?.property, Property::Undefined { .. }) {
+            if matches!(
+                product.state_at(id, ctx)?.property,
+                Property::Undefined { .. }
+            ) {
                 // The first position it reads is undefined: nothing follows.
                 continue;
             }
@@ -1112,7 +1113,7 @@ impl<'a> Run<'_, 'a, '_> {
     }
 }
 
-impl<'a> Decision<'_, '_, '_, 'a, '_, '_> {
+impl<'a> Decision<'_, '_, '_, 'a, '_> {
     /// Decide the instance (FR-181 Outcomes).
     #[implements("FR-181-AC-13")]
     fn decide(
@@ -1127,9 +1128,7 @@ impl<'a> Decision<'_, '_, '_, 'a, '_, '_> {
         let mut wanted: Vec<Option<LassoWitness>> = Vec::with_capacity(count);
         for initial in 0..count {
             wanted.push(match sampled.get(initial) {
-                Some(Some(witness)) => {
-                    Some(copy_witness(witness, ctx).map_err(stopped_refusal)?)
-                }
+                Some(Some(witness)) => Some(copy_witness(witness, ctx).map_err(stopped_refusal)?),
                 _ => None,
             });
         }
@@ -1854,7 +1853,9 @@ fn decide_closed(
             if stop.kernel_stop().is_some() {
                 ModelCheckRefusal::StateUnobservable(stop)
             } else {
-                not_simulated(fsl_eval::simulation::NotSimulated::native_construction(stop))
+                not_simulated(fsl_eval::simulation::NotSimulated::native_construction(
+                    stop,
+                ))
             }
         })?
         .len();
