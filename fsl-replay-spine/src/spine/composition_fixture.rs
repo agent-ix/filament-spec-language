@@ -93,10 +93,10 @@ pub fn compose_in_mode(
         function_modes,
     } = modes;
     let cancel = Cancel::new();
-    let bounds = crate::route::test_bounds();
+    let bounds = fsl_replay_spine::route::test_bounds();
     let storage = filament_exact::StorageBudget::new(
         filament_exact::StorageClass::Builder,
-        crate::route::DEFAULT_BUILDER_BYTES,
+        fsl_replay_spine::route::DEFAULT_BUILDER_BYTES,
     );
     let refusal = |failure| match refusal_or_fault(failure) {
         Ok(refusal) => refusal,
@@ -196,8 +196,8 @@ fn record_declarations(package: &pkg::CheckedPackage) {
     let graph = package.checker_record();
     for state in (0..).map_while(|index| graph.checked().functions().function_state(index)) {
         if let Some(callable) = graph.checked().functions().callable(state.name()) {
-            let bounds = crate::route::test_bounds();
-            let exec = crate::route::route_exec(&bounds);
+            let bounds = fsl_replay_spine::route::test_bounds();
+            let exec = fsl_replay_spine::route::route_exec(&bounds);
             let role = Role::construct(
                 "declaration".to_owned(),
                 exec.bounds(),
