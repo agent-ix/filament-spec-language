@@ -313,7 +313,7 @@ fn sample<S: TransitionSystem, E: SampleExpansionSource<S::TransitionId, S::Stat
             }
             Expanded::Stopped(stop) => {
                 if stop.allocation_requested.is_some() {
-                    return Err(NotSimulated::native_construction(*stop));
+                    return Err(NotSimulated::native_construction(stop.clone()));
                 }
                 let state_findings = system.findings_at_stop(&current, ctx);
                 if let Ok(state_findings) = fsl_foundation::NonEmptyVec::try_from_vec(state_findings)
@@ -328,7 +328,7 @@ fn sample<S: TransitionSystem, E: SampleExpansionSource<S::TransitionId, S::Stat
                     step: steps.len(),
                     state: &current,
                     key: &current_key,
-                    expansion: SampleExpansion::Stopped(*stop),
+                    expansion: SampleExpansion::Stopped(stop.clone()),
                     incoming: steps.last(),
                 };
                 if observer(&observation) == ObserverDecision::Stop {

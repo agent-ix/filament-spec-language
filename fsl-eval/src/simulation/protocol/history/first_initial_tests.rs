@@ -110,6 +110,7 @@ fn measured(model: ModelSystem<'_>, retained: u64, work: u64, cancelled: bool) -
                 cause: crate::simulation::model::EXHAUSTED,
                 limit: None,
                 allocation_requested: None,
+                kernel: None,
             })
         }
     };
@@ -361,6 +362,7 @@ fn original_first_state_cache_reuses_success_and_genuine_exhaustion_without_rege
                         cause: crate::simulation::model::EXHAUSTED,
                         limit: None,
                         allocation_requested: None,
+                        kernel: None,
                     })
                 }
             };
@@ -433,6 +435,7 @@ fn original_first_state_cache_never_publishes_preparation_denial_as_exhaustion()
                     cause: crate::simulation::model::EXHAUSTED,
                     limit: None,
                     allocation_requested: None,
+                    kernel: None,
                 })
             }
         };

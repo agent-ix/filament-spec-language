@@ -6431,6 +6431,7 @@ impl TransitionSystem for ModelSystem<'_> {
                 allocation_requested: None,
                 cause: BROKEN,
                 limit: None,
+                kernel: None,
             }),
         )
     }

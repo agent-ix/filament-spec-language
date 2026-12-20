@@ -121,6 +121,7 @@ fn exercise(
                     cause: crate::simulation::model::EXHAUSTED,
                     limit: None,
                     allocation_requested: None,
+                    kernel: None,
                 })
             }
         };
@@ -280,6 +281,7 @@ fn selection_run(
                 cause: crate::simulation::model::EXHAUSTED,
                 limit: None,
                 allocation_requested: None,
+                kernel: None,
             })
         }
     };
