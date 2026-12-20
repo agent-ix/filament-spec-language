@@ -908,6 +908,7 @@ impl CheckerRegion {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::probability_certificate::ProbabilityBounds;
     use ix_trace_rs::trace;
 
     #[test]

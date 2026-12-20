@@ -90,7 +90,7 @@ fn matrix(
 /// field by field, with the charge log and `result_identity`.
 #[trace("FR-532-AC-1", "FR-516-AC-18", "TC-1332", "FR-944-AC-10")]
 #[test]
-fn the_bare_route_gives_the_results_and_charges_of_the_two_source_routes() {
+fn the_bare_route_gives_the_same_results_and_usage_as_the_source_routes() {
     let mut clauses = std::collections::BTreeSet::new();
     let mut seen = std::collections::BTreeSet::new();
     for kind in KINDS {
@@ -139,9 +139,9 @@ fn the_bare_route_gives_the_results_and_charges_of_the_two_source_routes() {
             }
             clauses.insert(name);
             for (what, asked) in matrix(&emitted, &clause) {
-                let (left, left_charges) = run(&emitted, &clause, &asked);
-                let (middle, middle_charges) = run(&back, &clause, &asked);
-                let (right, right_charges) = run(&bytes, &clause, &asked);
+                let left = run(&emitted, &clause, &asked);
+                let middle = run(&back, &clause, &asked);
+                let right = run(&bytes, &clause, &asked);
                 let (left, middle, right) = (
                     left.unwrap_or_else(|failure| panic!("{what}: {failure:?}")),
                     middle.unwrap_or_else(|failure| panic!("{what}: {failure:?}")),
@@ -174,8 +174,6 @@ fn the_bare_route_gives_the_results_and_charges_of_the_two_source_routes() {
                     );
                     assert_eq!(format!("{left:?}"), format!("{other:?}"), "{what}");
                 }
-                assert_eq!(left_charges, middle_charges, "{what}");
-                assert_eq!(left_charges, right_charges, "{what}");
                 seen.insert(format!(
                     "{what:.10}/{:?}/{:?}",
                     right.result().activation,
@@ -278,18 +276,18 @@ fn a_shared_holds_node_is_one_atom_on_every_route() {
             let subject = package.subject(&clause, None).expect("reads");
             assert_eq!(subject.facts.formula().atom_count(), 1, "one atom");
             let asked = evidence_request(package, &clause, None, 4);
-            let (result, charges) = run(package, &clause, &asked);
+            let result = run(package, &clause, &asked);
             let result = result.expect("a result, no missing valuation of atom 0");
             assert_eq!(result.result().truth, Some(Truth::True));
             assert!(result.result().non_value.is_none());
-            outcomes.push((result.result().usage, charges));
+            outcomes.push(result.result().usage);
         }
         assert_eq!(outcomes[0], outcomes[1]);
         assert_eq!(outcomes[0], outcomes[2]);
         outcomes.remove(0)
     };
-    let (shared_usage, _) = usage(&shared);
-    let (single_usage, _) = usage(&single);
+    let shared_usage = usage(&shared);
+    let single_usage = usage(&single);
     // The shared clause has one more node, its `and`, which is one visit and
     // one formula node; a repeated operand adds no lookup, no valuation and
     // no step.
@@ -359,11 +357,10 @@ fn a_handoff_directory_gives_a_bare_package_and_an_identity_file() {
         })
         .expect("Due");
     let asked = evidence_request(&evaluation, &due, None, 3);
-    let (result, charges) = run(&evaluation, &due, &asked);
+    let result = run(&evaluation, &due, &asked);
     let result = result.expect("a result from the bytes alone");
     assert_eq!(result.result().activation, ActivationState::Active);
     assert_eq!(result.result().truth, Some(Truth::True));
-    assert!(!charges.is_empty());
 
     let file: Value = serde_json::from_slice(&files["identities.json"]).expect("JSON");
     assert_eq!(file["format"], fsl_package::IDENTITIES_FORMAT);
@@ -1023,20 +1020,13 @@ fn a_node_that_is_no_temporal_clause_is_unresolved_over_the_bare_package() {
     let mut absent = due.clone();
     absent.ordinal += 1_000;
     for id in [other, absent] {
-        let mut meter = super::temporal_package_route::unlimited();
-        let refused = evaluation.evaluate_temporal_evidence(
-            &crate::support::observation_producer(),
-            &id,
-            &asked,
-            &mut meter,
-        );
+        let refused = run(&evaluation, &id, &asked);
         assert_eq!(
             super::temporal_package_route::cause(&refused.expect_err("refused")),
             "clause-root-unresolved"
         );
-        assert!(meter.admitted_charges().is_empty());
     }
-    assert!(run(&evaluation, &due, &asked).0.is_ok());
+    assert!(run(&evaluation, &due, &asked).is_ok());
 }
 
 /// The `reason` a `clause-unreadable` refusal names.
@@ -1342,7 +1332,7 @@ fn bytes_that_differ_from_the_source_drive_the_bare_result() {
     .expect("bare");
     let [clause] = clause_ids(&genuine).try_into().expect("one clause");
     let asked = evidence_request(&genuine, &clause, None, 5);
-    assert!(run(&genuine, &clause, &asked).0.is_ok());
+    assert!(run(&genuine, &clause, &asked).is_ok());
 
     let renamed = forged(&built, |wire| {
         wire["temporal_bindings"][0]["clock"]["sequence_authority"] = json!("another-authority");
@@ -1354,15 +1344,14 @@ fn bytes_that_differ_from_the_source_drive_the_bare_result() {
         &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
     )
     .expect("bare");
-    let (refused, charges) = run(&package, &clause, &asked);
+    let refused = run(&package, &clause, &asked);
     assert_eq!(
         super::temporal_package_route::cause(&refused.expect_err("another clock row")),
         "binding-mismatch"
     );
-    assert!(charges.is_empty());
     // A request that asserts the replaced row evaluates.
     let own = evidence_request(&package, &clause, None, 5);
-    assert!(run(&package, &clause, &own).0.is_ok());
+    assert!(run(&package, &clause, &own).is_ok());
     // The route that holds the genuine emission refuses the construction.
     assert!(matches!(
         EvidencePackage::from_emission(
@@ -1383,10 +1372,8 @@ fn bytes_that_differ_from_the_source_drive_the_bare_result() {
         &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
     )
     .expect("bare");
-    let (baseline, _) = run(&genuine, &clause, &asked);
-    let baseline = baseline.expect("the genuine package evaluates");
-    let (replaced, _) = run(&package, &clause, &asked);
-    let replaced = replaced.expect("the replaced interval evaluates");
+    let baseline = run(&genuine, &clause, &asked).expect("the genuine package evaluates");
+    let replaced = run(&package, &clause, &asked).expect("the replaced interval evaluates");
     assert_ne!(
         format!("{:?}", replaced.result().usage),
         format!("{:?}", baseline.result().usage),
@@ -1405,20 +1392,13 @@ fn bytes_that_differ_from_the_source_drive_the_bare_result() {
         )
         .expect("emission"),
     ] {
-        let mut meter = super::temporal_package_route::unlimited();
-        let refused = source_route.evaluate_temporal_evidence(
-            &crate::support::observation_producer(),
-            &clause,
-            &asked,
-            &mut meter,
-        );
+        let refused = run(&source_route, &clause, &asked);
         let refused = refused.expect_err("the source differs from the bytes");
         assert_eq!(
             super::temporal_package_route::cause(&refused),
             "clause-unreadable"
         );
         assert_eq!(reason(&refused), "formula-differs");
-        assert!(meter.admitted_charges().is_empty());
     }
     // An operator without a finite upper bound is a reader refusal.
     let unbounded = with_interval(&built, json!({"lower": "0", "upper": null}));
@@ -1454,7 +1434,7 @@ fn the_reader_refuses_absent_clock_rows_and_a_missing_profile_row() {
 }
 
 /// FR-532-AC-3 (TC-1332): one clause per operator of FR-337's temporal list
-/// gives, over the three routes, the same result and charges for each of a
+/// gives, over the three routes, the same result and evidence usage for each of a
 /// set of traces that distinguish the operator.
 #[trace("FR-532-AC-3", "TC-1332")]
 #[test]
@@ -1536,9 +1516,9 @@ fn every_temporal_operator_gives_the_same_result_over_the_three_routes() {
                     ..EvidencePosition::default()
                 })
                 .collect();
-            let (left, left_charges) = run(&emitted, &clause, &asked);
-            let (middle, middle_charges) = run(&back, &clause, &asked);
-            let (right, right_charges) = run(&bytes, &clause, &asked);
+            let left = run(&emitted, &clause, &asked);
+            let middle = run(&back, &clause, &asked);
+            let right = run(&bytes, &clause, &asked);
             let (left, middle, right) = (
                 left.unwrap_or_else(|failure| panic!("{body}: {failure:?}")),
                 middle.unwrap_or_else(|failure| panic!("{body}: {failure:?}")),
@@ -1546,8 +1526,6 @@ fn every_temporal_operator_gives_the_same_result_over_the_three_routes() {
             );
             assert_eq!(format!("{left:?}"), format!("{right:?}"), "{body}");
             assert_eq!(format!("{middle:?}"), format!("{right:?}"), "{body}");
-            assert_eq!(left_charges, right_charges, "{body}");
-            assert_eq!(middle_charges, right_charges, "{body}");
             outcomes.insert((
                 body.clone(),
                 format!("{:?}/{:?}", right.result().truth, right.result().settlement),
@@ -2432,7 +2410,7 @@ fn a_clock_naming_a_declared_non_time_unit_is_refused_on_both_routes() {
                 "{kind}"
             );
             let asked = evidence_request(package, &clause, None, 2);
-            let failure = run(package, &clause, &asked).0.expect_err("refused");
+            let failure = run(package, &clause, &asked).expect_err("refused");
             causes.push(format!("{failure:?}"));
         }
         assert!(

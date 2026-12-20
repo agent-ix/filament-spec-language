@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 use super::*;
+use crate::probability_certificate::ProbabilityBounds;
 use crate::probability_certificate::document::general_long_run::NativeGeneralLongRunControl;
 use ix_trace_rs::trace;
 

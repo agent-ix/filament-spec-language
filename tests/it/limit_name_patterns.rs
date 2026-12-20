@@ -8,9 +8,10 @@ const FR_255: &str =
 #[trace("FR-255-AC-3", "FR-255-AC-8")]
 #[test]
 fn the_value_rows_match_every_typed_limit_and_default() {
-    use fsl_foundation::SettingLimits;
+    use fsl_replay_base::limits::ValueLimitsExt;
 
-    let expected: std::collections::BTreeMap<_, _> = fsl_replay::AccountingLimits::default()
+    let expected: std::collections::BTreeMap<_, _> =
+        fsl_replay_base::limits::default_value_limits()
         .bounds()
         .into_iter()
         .map(|(setting, bound)| (setting.name(), bound))

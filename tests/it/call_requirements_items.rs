@@ -13,7 +13,7 @@ use filament_exact::Cancel;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::supplied_stop::SuppliedLimits;
 use fsl_foundation::SourceIdentity;
-use fsl_replay::spine::{default_accounting, SpineLimits};
+use fsl_replay::spine::SpineLimits;
 use fsl_replay::{
     call_requirements_for, run_with_requirements, Call, CallArgument, DependencyInput, Integer,
     ObjectEnvironment, OccurrenceKey, Value,
@@ -42,7 +42,7 @@ fn members(function: &str) -> Vec<(OccurrenceKey, usize)> {
             parameter: "x".to_owned(),
             value: Value::Integer(Integer::from(3_i64)),
         }],
-        accounting: default_accounting(),
+        accounting: fsl_replay_base::limits::default_value_limits(),
         supplied: SuppliedLimits::default(),
         backend: filament_eval::ExecutionBackendChoice::Interpreter,
         live_occurrences: fsl_replay::spine::DEFAULT_LIVE_OCCURRENCES,
@@ -206,7 +206,7 @@ fn bare_call_requirements_match_the_compiled_unit_and_strictly_read_all_rows() {
         Call::new(
             function.to_owned(),
             Vec::new(),
-            default_accounting(),
+            fsl_replay_base::limits::default_value_limits(),
             SuppliedLimits::default(),
         )
     };
@@ -1133,14 +1133,15 @@ fn empty_collection_queries_return_their_defined_identity_on_the_spine() {
         ("queryCount", ExpectedValue::Integer(0)),
         ("querySum", ExpectedValue::Integer(0)),
     ] {
-        let mut meter = filament_exact::Meter::new(default_accounting());
-        let evaluation = fsl_eval::value::CheckedPackageEvaluation::call(
-            checked.package(),
-            &fsl_foundation::QualifiedName::unqualified(function).unwrap(),
-            vec![empty.clone()],
-            &ObjectEnvironment::default(),
-            &mut meter,
-        )
+        let evaluation = fsl_eval::simulation::test_route::with_ctx(|ctx| {
+            fsl_eval::value::CheckedPackageEvaluation::call(
+                checked.package(),
+                &fsl_foundation::QualifiedName::unqualified(function).unwrap(),
+                vec![empty.clone()],
+                &ObjectEnvironment::default(),
+                ctx,
+            )
+        })
         .unwrap_or_else(|refusal| panic!("{function} refuses: {refusal:?}"));
         let filament_eval::FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(actual)) =
             evaluation.outcome
@@ -1164,15 +1165,12 @@ fn empty_collection_queries_return_their_defined_identity_on_the_spine() {
     }
 }
 
-/// TC-1308 row 15: a nested filter that expands a predicate charges work and
-/// retained output on the checked package, and a fresh meter reproduces the
-/// completed immutable result.
-#[trace("TC-1308", "FR-046-AC-7", "FR-513-AC-6", "NFR-009-M-2", "NFR-009-M-3")]
+/// TC-1308 row 15: a nested filter expands a predicate and preserves output.
+#[trace("TC-1308", "FR-046-AC-7", "FR-513-AC-6")]
 #[test]
-fn nested_predicate_query_stops_at_work_and_result_boundaries_on_the_spine() {
+fn nested_predicate_query_preserves_nested_output_on_the_spine() {
     use filament_exact::{
-        CollectionKind, CollectionType, Integer, IntegerInterval, LimitKind, Meter, Value,
-        ValueType,
+        CollectionKind, CollectionType, Integer, IntegerInterval, Value, ValueType,
     };
     use fsl_eval::value::CheckedPackageEvaluation;
     use fsl_foundation::QualifiedName;
@@ -1245,80 +1243,36 @@ fn nested_predicate_query_stops_at_work_and_result_boundaries_on_the_spine() {
         ],
     );
     let original_input = format!("{input:?}");
-    let accounting = |work_units, result_units| filament_exact::ScalarLimits {
-        work_units,
-        result_units,
-        ..default_accounting()
-    };
-    let evaluate = |work_units, result_units| {
-        let mut meter = Meter::new(accounting(work_units, result_units));
-        let evaluation = checked
-            .package()
-            .call(
+    let evaluate = || {
+        fsl_eval::simulation::test_route::with_ctx(|ctx| {
+            checked.package().call(
                 &QualifiedName::unqualified("nested").unwrap(),
                 vec![input.clone()],
                 &ObjectEnvironment::default(),
-                &mut meter,
+                ctx,
             )
-            .expect("nested query evaluation has no call refusal");
-        (evaluation.outcome, meter)
+        })
+        .expect("nested query evaluation has no call refusal")
+        .outcome
     };
-    let (
-        filament_eval::FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(expected)),
-        measured,
-    ) = evaluate(u64::MAX, u64::MAX)
+    let filament_eval::FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(expected)) =
+        evaluate()
     else {
         panic!("unlimited nested query completes");
     };
-    let work = measured.consumed(LimitKind::WorkUnits);
-    let results = measured.consumed(LimitKind::ResultUnits);
-    assert!(
-        work > 0 && results > 0,
-        "measured work={work}, results={results}"
-    );
-
-    for bound in [work, work - 1, 0] {
-        let (outcome, _) = evaluate(bound, u64::MAX);
-        if bound == work {
-            assert!(matches!(
-                outcome,
-                filament_eval::FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(_))
-            ));
-        } else {
-            let filament_eval::FamilyOutcome::Evaluated(filament_exact::Outcome::Incomplete(
-                incomplete,
-            )) = outcome
-            else {
-                panic!("work bound {bound} should stop incompletely: {outcome:?}");
-            };
-            assert_eq!(incomplete.limit_kind, LimitKind::WorkUnits);
-        }
-    }
-    for bound in [results, results - 1, 0] {
-        let (outcome, _) = evaluate(u64::MAX, bound);
-        if bound == results {
-            assert!(matches!(
-                outcome,
-                filament_eval::FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(_))
-            ));
-        } else {
-            let filament_eval::FamilyOutcome::Evaluated(filament_exact::Outcome::Incomplete(
-                incomplete,
-            )) = outcome
-            else {
-                panic!("result bound {bound} should stop incompletely: {outcome:?}");
-            };
-            assert_eq!(incomplete.limit_kind, LimitKind::ResultUnits);
-        }
-    }
-    let (filament_eval::FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(retried)), _) =
-        evaluate(u64::MAX, u64::MAX)
+    let filament_eval::FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(retried)) =
+        evaluate()
     else {
-        panic!("fresh meter retry completes");
+        panic!("repeated bounded-context evaluation completes");
     };
     assert_eq!(format!("{retried:?}"), format!("{expected:?}"));
     assert_eq!(format!("{input:?}"), original_input);
 }
+
+#[test]
+#[ignore = "QSL-4939: paid-work and result-retention ledger boundary injection was removed from bounded execution"]
+// QSL-4939: this test's only removed assertions injected work/result denials.
+fn nested_predicate_query_paid_work_and_result_boundaries_are_removed() {}
 
 /// TC-1308 row 14: call admission rejects wrong element kinds before query
 /// execution, while maximum-length and nested sequences retain duplicates
@@ -1327,7 +1281,7 @@ fn nested_predicate_query_stops_at_work_and_result_boundaries_on_the_spine() {
 #[test]
 fn query_inputs_reject_before_evaluation_and_keep_nested_occurrence_order() {
     use filament_exact::{
-        CollectionKind, CollectionType, Integer, IntegerInterval, Meter, Value, ValueType,
+        CollectionKind, CollectionType, Integer, IntegerInterval, Value, ValueType,
     };
     use fsl_eval::value::CheckedPackageEvaluation;
     use fsl_foundation::QualifiedName;
@@ -1390,14 +1344,15 @@ fn query_inputs_reject_before_evaluation_and_keep_nested_occurrence_order() {
             .collect(),
     );
     let evaluate = |function: &str, value: Value| {
-        let mut meter = Meter::new(default_accounting());
-        CheckedPackageEvaluation::call(
-            checked.package(),
-            &QualifiedName::unqualified(function).unwrap(),
-            vec![value],
-            &ObjectEnvironment::default(),
-            &mut meter,
-        )
+        fsl_eval::simulation::test_route::with_ctx(|ctx| {
+            CheckedPackageEvaluation::call(
+                checked.package(),
+                &QualifiedName::unqualified(function).unwrap(),
+                vec![value],
+                &ObjectEnvironment::default(),
+                ctx,
+            )
+        })
     };
     let outcome = evaluate("preserve", input).expect("maximum length with duplicates admits");
     let filament_eval::FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(

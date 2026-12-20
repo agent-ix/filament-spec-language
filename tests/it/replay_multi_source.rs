@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use filament_exact::{Cancel, PathSegment, ScalarLimits};
+use filament_exact::{Cancel, PathSegment, ValueLimits};
 use filament_semantic_value::catalog::Category;
 use fsl_cst::SyntaxLimits as SourceLimits;
 use fsl_foundation::SourceIdentity;
@@ -22,7 +22,7 @@ use fsl_semantics::model::observation::{ClauseSelectionInput, DocumentRef, Selec
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
-const UNLIMITED: ScalarLimits = ScalarLimits {
+const UNLIMITED: ValueLimits = ValueLimits {
     integer_bits: u64::MAX,
     decimal_digits: u64::MAX,
     scale_expansion: u64::MAX,
@@ -31,9 +31,6 @@ const UNLIMITED: ScalarLimits = ScalarLimits {
     normalized_scalars: u64::MAX,
     unit_edges: u64::MAX,
     value_occurrences: u64::MAX,
-    work_units: u64::MAX,
-    result_units: u64::MAX,
-    projection_bytes: u64::MAX,
 };
 
 const FIRST: &str = "language \"ix:native\" edition \"1-draft\";\n\
@@ -194,7 +191,7 @@ fn request(source_order: Vec<&str>, documents: Vec<Vec<u8>>) -> ReplayRequestWir
         obligation_identity: site.obligation_identity().clone(),
         backend: "tc-1210".to_owned(),
         state_environment: StateEnvironment::default(),
-        accounting_limits: UNLIMITED,
+        value_limits: UNLIMITED,
         stage_limits: BTreeMap::new(),
         supplied_limits: None,
         object_environment: None,
@@ -530,7 +527,7 @@ fn d10_replay(reverse: bool) -> (fsl_replay::StateClauseReplayResult, Vec<u8>) {
         obligation_identity: envelope.obligation_identity(),
         backend: "tc-1210".to_owned(),
         state_environment: StateEnvironment::default(),
-        accounting_limits: UNLIMITED,
+        value_limits: UNLIMITED,
         stage_limits: BTreeMap::new(),
         supplied_limits: None,
         object_environment: None,
@@ -638,7 +635,7 @@ fn multi_source_dependency_request(
         obligation_identity: selection.site.obligation_identity().clone(),
         backend: "tc-1210".to_owned(),
         state_environment: StateEnvironment::default(),
-        accounting_limits: UNLIMITED,
+        value_limits: UNLIMITED,
         stage_limits: BTreeMap::new(),
         supplied_limits: None,
         object_environment: None,
@@ -770,7 +767,10 @@ fn replay_accepts_canonical_and_reversed_unit_sources() {
     for input in [canonical_input, reversed_input] {
         assert_eq!(input.category(), Category::Inconclusive);
         assert_eq!(input.value(), None);
-        assert_eq!(input.settlement(), fsl_replay::InputSettlement::Inconclusive);
+        assert_eq!(
+            input.settlement(),
+            fsl_replay::InputSettlement::Inconclusive
+        );
         assert!(matches!(
             input.disagreement(),
             Some(DisagreementCause::NoValue { proved, replayed })

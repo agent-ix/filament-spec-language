@@ -8,7 +8,6 @@ mod provision;
 
 use std::collections::BTreeMap;
 
-use filament_contract_model::{NativeJoinBudget, NativeJoinDeniedCharge};
 use filament_exact::{Cancel, CancelCause};
 use filament_semantic_value::catalog::CatalogCoded;
 use fsl_foundation::{
@@ -95,12 +94,12 @@ pub enum RecordingAttachmentError {
 pub struct AttachmentBudget<'a> {
     /// Maximum encoded graph bytes.
     pub max_input_bytes: u64,
-    /// Graph read, indexing and traversal work and storage.
-    pub graph: &'a mut NativeJoinBudget,
+    /// Bounded cancellation and value semantics for the graph walk.
+    pub bounds: &'a filament_exact::Bounds,
+    /// Live storage owned by the graph walk.
+    pub storage: &'a filament_exact::StorageBudget,
     /// Output preparation and retention.
     pub output: &'a mut OutputAdmission,
-    /// Cancellation authority.
-    pub cancel: &'a Cancel,
 }
 
 /// Attach the graph to the supplied original recording items.
@@ -268,11 +267,11 @@ pub enum EvidenceAttachmentError {
         /// Attachment document locus.
         locus: Locus,
     },
-    /// Original graph funding denied work or storage.
-    #[error("graph admission at {locus}: {denial:?}")]
-    GraphLimit {
-        /// First unpaid charge.
-        denial: NativeJoinDeniedCharge,
+    /// A graph value or live-storage bound stopped the attachment.
+    #[error("graph bounded execution at {locus}: {stop:?}")]
+    GraphStop {
+        /// The bound that stopped the walk.
+        stop: filament_exact::Stop,
         /// Attachment document locus.
         locus: Locus,
     },

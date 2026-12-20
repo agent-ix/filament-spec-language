@@ -451,9 +451,7 @@ impl Exp {
 
         struct MapReads<'e, 'm, 'c, F>(F, &'m HybridCheck<'c>, std::marker::PhantomData<&'e Exp>);
 
-        impl<'e, F: Fn(&Exp) -> Result<Option<Exp>, HybridReplayRefusal>> Fold
-            for MapReads<'e, '_, '_, F>
-        {
+        impl<'e, F: Fn(&Exp) -> Result<Option<Exp>, HybridReplayRefusal>> Fold for MapReads<'e, '_, '_, F> {
             type Node = &'e Exp;
             type Frame = &'e Exp;
             type Out = Exp;
@@ -569,20 +567,26 @@ mod map_reads_tests {
     use std::cell::RefCell;
 
     // The former recursive mapping body is an oracle only for shallow trees.
-    fn recursive_map(exp: &Exp, replace: &impl Fn(&Exp) -> Option<Exp>) -> Exp {
-        let map = |child: &Exp| Box::new(recursive_map(child, replace));
-        match exp {
+    fn recursive_map(
+        exp: &Exp,
+        replace: &impl Fn(&Exp) -> Result<Option<Exp>, HybridReplayRefusal>,
+        meter: &HybridCheck<'_>,
+    ) -> Result<Exp, HybridReplayRefusal> {
+        let map = |child: &Exp| recursive_map(child, replace, meter).map(Box::new);
+        Ok(match exp {
             Exp::Variable(_) | Exp::Activation(_) | Exp::Capture(_) => {
-                replace(exp).unwrap_or_else(|| exp.clone())
+                replace(exp)?.map_or_else(|| exp.copy(meter), Ok)?
             }
-            Exp::Parameter(_) | Exp::Number(_) | Exp::Boolean(_) => exp.clone(),
-            Exp::Negate(a) => Exp::Negate(map(a)),
-            Exp::Not(a) => Exp::Not(map(a)),
-            Exp::Arithmetic(op, a, b, locus) => Exp::Arithmetic(*op, map(a), map(b), locus.clone()),
-            Exp::Compare(op, a, b) => Exp::Compare(*op, map(a), map(b)),
-            Exp::Logic(op, a, b) => Exp::Logic(*op, map(a), map(b)),
+            Exp::Parameter(_) | Exp::Number(_) | Exp::Boolean(_) => exp.copy(meter)?,
+            Exp::Negate(a) => Exp::Negate(map(a)?),
+            Exp::Not(a) => Exp::Not(map(a)?),
+            Exp::Arithmetic(op, a, b, locus) => {
+                Exp::Arithmetic(*op, map(a)?, map(b)?, locus.clone())
+            }
+            Exp::Compare(op, a, b) => Exp::Compare(*op, map(a)?, map(b)?),
+            Exp::Logic(op, a, b) => Exp::Logic(*op, map(a)?, map(b)?),
             Exp::Conditional(a, b, c, locus) => {
-                Exp::Conditional(map(a), map(b), map(c), locus.clone())
+                Exp::Conditional(map(a)?, map(b)?, map(c)?, locus.clone())
             }
             Exp::Ranged {
                 value,
@@ -590,8 +594,8 @@ mod map_reads_tests {
                 role,
                 locus,
             } => Exp::Ranged {
-                value: map(value),
-                range: range.clone(),
+                value: map(value)?,
+                range: Box::new(range.copy(meter)?),
                 role: *role,
                 locus: locus.clone(),
             },
@@ -599,11 +603,14 @@ mod map_reads_tests {
                 arguments: call
                     .arguments
                     .iter()
-                    .map(|arg| recursive_map(arg, replace))
-                    .collect(),
-                ..call.clone()
+                    .map(|arg| recursive_map(arg, replace, meter))
+                    .collect::<Result<_, _>>()?,
+                function: call.function,
+                measured: call.measured.clone(),
+                result: call.result.copy(meter)?,
+                locus: call.locus.clone(),
             }),
-        }
+        })
     }
 
     fn call(arguments: Vec<Exp>) -> Exp {
@@ -611,10 +618,10 @@ mod map_reads_tests {
             function: CheckedFunctionRef::new(7),
             arguments,
             measured: vec![true, false],
-            result: ResultKind::Number(ValueRange {
+            result: ResultKind::Number(Box::new(ValueRange {
                 lower: Some(q(3)),
                 upper: None,
-            }),
+            })),
             locus: TermLocus {
                 term: vec![2, 1],
                 body: vec![(CheckedFunctionRef::new(4), 9)],
@@ -654,10 +661,10 @@ mod map_reads_tests {
             ),
             Exp::Ranged {
                 value: Box::new(Exp::Variable(5)),
-                range: ValueRange {
+                range: Box::new(ValueRange {
                     lower: None,
                     upper: Some(q(8)),
-                },
+                }),
                 role: RangeRole::Parameter {
                     function: CheckedFunctionRef::new(7),
                     parameter: 1,
@@ -676,9 +683,13 @@ mod map_reads_tests {
             }
         };
         let oracle_reads = RefCell::new(Vec::new());
-        let expected = recursive_map(&input, &|read| map(&oracle_reads, read));
+        let bounds = HybridReplayBounds::unlimited();
+        let meter = HybridCheck::replay(&bounds);
+        let expected = recursive_map(&input, &|read| Ok(map(&oracle_reads, read)), &meter).unwrap();
         let actual_reads = RefCell::new(Vec::new());
-        let actual = input.map_reads(&|read| map(&actual_reads, read));
+        let actual = input
+            .map_reads(&|read| Ok(map(&actual_reads, read)), &meter)
+            .unwrap();
         assert_eq!(format!("{actual:?}"), format!("{expected:?}"));
         assert_eq!(*actual_reads.borrow(), *oracle_reads.borrow());
         assert_eq!(
@@ -699,14 +710,21 @@ mod map_reads_tests {
             }
             let input = call(vec![argument]);
             let visits = RefCell::new(Vec::new());
-            let mapped = input.map_reads(&|read| {
-                if let Exp::Activation(i) = read {
-                    visits.borrow_mut().push(*i);
-                    Some(Exp::Variable(*i + 1))
-                } else {
-                    None
-                }
-            });
+            let bounds = HybridReplayBounds::unlimited();
+            let meter = HybridCheck::replay(&bounds);
+            let mapped = input
+                .map_reads(
+                    &|read| {
+                        Ok(if let Exp::Activation(i) = read {
+                            visits.borrow_mut().push(*i);
+                            Some(Exp::Variable(*i + 1))
+                        } else {
+                            None
+                        })
+                    },
+                    &meter,
+                )
+                .unwrap();
             let Exp::Recursive(mapped_call) = &mapped else {
                 panic!("the recursive call is retained")
             };
@@ -949,7 +967,9 @@ impl<'g> Expander<'g> {
                             Value::Boolean(value) => Exp::Boolean(*value),
                             Value::Integer(value) => Exp::Number(meter.integer(value)?),
                             Value::Rational(value) => Exp::Number(meter.copy(value)?),
-                            Value::Decimal(value) => Exp::Number(meter.decimal(value.normalized())?),
+                            Value::Decimal(value) => {
+                                Exp::Number(meter.decimal(value.normalized())?)
+                            }
                             _ => return Err(unsupported.into()),
                         }),
                         NodeKind::Local(slot) => {
@@ -1184,8 +1204,10 @@ impl<'g> Expander<'g> {
             .ok_or_else(|| unreachable.clone())?;
         let mut ranged = Vec::new();
         meter.growth(&mut ranged, arguments.len())?;
-        for (parameter, (argument, (_, ty))) in
-            arguments.into_iter().zip(signature.parameters()).enumerate()
+        for (parameter, (argument, (_, ty))) in arguments
+            .into_iter()
+            .zip(signature.parameters())
+            .enumerate()
         {
             ranged.push(match result_kind(ty, meter)? {
                 Some(ResultKind::Number(range)) if !range.is_unbounded() => Exp::Ranged {

@@ -9,7 +9,7 @@
 //! the producer. Nothing here calls into the producer's code.
 
 use crate::probability_certificate::{ChainRefusal, ProbabilityCheck, ProbabilityDocumentError};
-use filament_exact::Rational;
+    use filament_exact::{Integer, Rational};
 use ix_trace_rs::implements;
 
 /// One state of a stated chain.
@@ -127,8 +127,20 @@ mod tests {
     use super::*;
     use ix_trace_rs::trace;
 
+    fn integer(value: i64) -> Rational {
+        ratio(value, 1)
+    }
+
     fn ratio(numerator: i64, denominator: i64) -> Rational {
-        Rational::new(numerator.into(), denominator.into()).expect("nonzero denominator")
+        fsl_eval::simulation::test_route::with_ctx(|ctx| {
+            Rational::from_parts(
+                &Integer::from(numerator),
+                &Integer::from(denominator),
+                ctx.bounds(),
+                ctx.builder(),
+            )
+            .expect("fixture ratio fits")
+        })
     }
 
     fn state(delay: Rational, branches: Vec<(usize, Rational)>) -> ChainState {
@@ -147,8 +159,23 @@ mod tests {
         }
     }
 
-    fn unmetered(_: u64) -> Result<(), ChainRefusal> {
-        Ok(())
+    fn solve(
+        states: &[ChainState],
+        initial: usize,
+        charge: impl FnMut(u64) -> Result<(), ChainRefusal>,
+    ) -> Result<Rational, ProbabilityDocumentError> {
+        let limits = crate::ProbabilityDocumentLimits {
+            bytes: u64::MAX,
+            storage_bytes: u64::MAX,
+            states: usize::MAX,
+            edges: usize::MAX,
+            scalar_bits: u64::MAX,
+            state_edge_visits: u64::MAX,
+        };
+        let cancel = filament_exact::Cancel::new();
+        let bounds = crate::probability_certificate::ProbabilityBounds::new(&limits, &cancel);
+        let meter = crate::probability_certificate::ProbabilityCheck::start(&bounds);
+        expected_elapsed(states, initial, &meter, charge)
     }
 
     /// The retry loop of row H4 (design 5a): `S0 --49/25--> S1`, then half to
@@ -164,7 +191,7 @@ mod tests {
     #[trace("FR-922-AC-6")]
     #[test]
     fn the_retry_loop_chain_solves_to_98_over_25() {
-        let value = expected_elapsed(&retry_loop(ratio(49, 25)), 0, unmetered).expect("solves");
+        let value = solve(&retry_loop(ratio(49, 25)), 0, |_| Ok(())).expect("solves");
         assert_eq!(value, ratio(98, 25));
     }
 
@@ -185,7 +212,7 @@ mod tests {
             let cancel = filament_exact::Cancel::new();
             let bounds = crate::probability_certificate::ProbabilityBounds::new(&limits, &cancel);
             let meter = crate::probability_certificate::ProbabilityCheck::start(&bounds);
-            expected_elapsed(&retry_loop(ratio(49, 25)), 0, |units| {
+            expected_elapsed(&retry_loop(ratio(49, 25)), 0, &meter, |units| {
                 super::super::charge_work(&meter, &cancel, units)
             })
         };
@@ -205,7 +232,7 @@ mod tests {
             state(ratio(1, 4), vec![(2, integer(1))]),
             goal(),
         ];
-        assert_eq!(expected_elapsed(&path, 0, unmetered), Ok(ratio(7, 4)));
+        assert_eq!(solve(&path, 0, |_| Ok(())), Ok(ratio(7, 4)));
     }
 
     #[trace("FR-922-AC-7")]
@@ -213,8 +240,10 @@ mod tests {
     fn a_branch_probability_that_does_not_sum_to_one_is_refused() {
         let chain = vec![state(integer(1), vec![(1, ratio(1, 2))]), goal()];
         assert_eq!(
-            expected_elapsed(&chain, 0, unmetered),
-            Err(ChainRefusal::ProbabilitiesDoNotSumToOne)
+            solve(&chain, 0, |_| Ok(())),
+            Err(ProbabilityDocumentError::Chain(
+                ChainRefusal::ProbabilitiesDoNotSumToOne,
+            ))
         );
     }
 
@@ -223,8 +252,8 @@ mod tests {
     fn a_closed_class_that_never_reaches_the_goal_is_improper() {
         let chain = vec![state(integer(1), vec![(0, integer(1))]), goal()];
         assert_eq!(
-            expected_elapsed(&chain, 0, unmetered),
-            Err(ChainRefusal::Improper)
+            solve(&chain, 0, |_| Ok(())),
+            Err(ProbabilityDocumentError::Chain(ChainRefusal::Improper))
         );
     }
 
@@ -233,8 +262,8 @@ mod tests {
     fn a_branch_to_a_missing_state_is_refused() {
         let chain = vec![state(integer(1), vec![(5, integer(1))]), goal()];
         assert_eq!(
-            expected_elapsed(&chain, 0, unmetered),
-            Err(ChainRefusal::TargetOutOfRange)
+            solve(&chain, 0, |_| Ok(())),
+            Err(ProbabilityDocumentError::Chain(ChainRefusal::TargetOutOfRange))
         );
     }
 
@@ -251,8 +280,8 @@ mod tests {
             Ok(())
         };
         assert_eq!(
-            expected_elapsed(&retry_loop(ratio(49, 25)), 0, metered),
-            Err(ChainRefusal::LimitReached)
+            solve(&retry_loop(ratio(49, 25)), 0, metered),
+            Err(ProbabilityDocumentError::Chain(ChainRefusal::LimitReached))
         );
     }
 }

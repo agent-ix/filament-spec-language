@@ -6,17 +6,22 @@ use std::cell::RefCell;
 use filament_canonical::{
     Encode, Error, Limits, Reservation, ReservationDenied, ReservationRequest, Sink,
 };
-use filament_contract_model::{
-    NativeJoinChargeKind as Charge, NativeJoinLocus, NativeJoinLocusSource,
-};
+use filament_exact::{Needed, PhysicalStop, Stop, StorageLease};
 use fsl_foundation::diagnostic::{JsonPointer, Locus};
 use fsl_foundation::source::provenance::RawSourceRef;
 
 use super::{AttachmentBudget, EvidenceAttachmentError as Fault};
 
+#[derive(Clone, Copy)]
+pub(super) enum Charge {
+    Work,
+    Storage,
+}
+
 pub(super) struct Provision<'a> {
     identity: RefCell<Option<RawSourceRef>>,
     pub(super) budget: RefCell<AttachmentBudget<'a>>,
+    held: RefCell<Option<StorageLease>>,
     first: RefCell<Option<Fault>>,
 }
 
@@ -25,6 +30,7 @@ impl<'a> Provision<'a> {
         Self {
             identity: RefCell::new(Some(identity)),
             budget: RefCell::new(budget),
+            held: RefCell::new(None),
             first: RefCell::new(None),
         }
     }
@@ -76,31 +82,48 @@ impl<'a> Provision<'a> {
 
     pub(super) fn poll(&self) -> Result<(), Fault> {
         let budget = self.budget.borrow();
-        if budget.cancel.poll() {
-            return Err(Fault::Cancelled(
-                budget
-                    .cancel
-                    .cause()
-                    .unwrap_or(super::CancelCause::Requested),
-            ));
-        }
-        Ok(())
+        budget.bounds.poll().map_err(|stop| match stop {
+            Stop::Cancelled { cause } => Fault::Cancelled(cause),
+            stop => Fault::GraphStop {
+                stop,
+                locus: self.root(),
+            },
+        })
     }
 
     pub(super) fn charge(&self, kind: Charge, amount: u128) -> Result<(), Fault> {
         self.poll()?;
-        let locus = NativeJoinLocus {
-            source: NativeJoinLocusSource::AuthorityRow,
-            form: "evidence-attachment-graph",
-        };
-        self.budget
-            .borrow_mut()
-            .graph
-            .accounted_charge(kind, amount, locus)
-            .map_err(|denial| Fault::GraphLimit {
-                denial,
+        if let Charge::Storage = kind {
+            let bytes = u64::try_from(amount).map_err(|_| Fault::GraphStop {
+                stop: Stop::Physical(PhysicalStop::Capacity {
+                    requested: Needed::Unrepresentable,
+                }),
                 locus: self.root(),
-            })
+            })?;
+            let budget = self.budget.borrow();
+            let mut held = self.held.borrow_mut();
+            match held.as_mut() {
+                Some(lease) => {
+                    let total = lease.bytes().checked_add(bytes).ok_or_else(|| Fault::GraphStop {
+                        stop: Stop::Physical(PhysicalStop::Capacity {
+                            requested: Needed::from_size(u128::from(lease.bytes()) + u128::from(bytes)),
+                        }),
+                        locus: self.root(),
+                    })?;
+                    lease.resize(total).map_err(|stop| Fault::GraphStop {
+                        stop,
+                        locus: self.root(),
+                    })?;
+                }
+                None => {
+                    *held = Some(budget.storage.reserve(bytes).map_err(|stop| Fault::GraphStop {
+                        stop,
+                        locus: self.root(),
+                    })?);
+                }
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn allocation(&self) -> Fault {

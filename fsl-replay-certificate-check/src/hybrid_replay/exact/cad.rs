@@ -1266,7 +1266,7 @@ mod tests {
     fn cad_specialized_degree_and_nullified_fiber_are_decided_before_prs() {
         let time = ExactReal::Rational(n(0));
         let meter_bounds = crate::hybrid_replay::HybridReplayBounds::unlimited();
-        let meter = HybridCheck::replay(&meter_bounds);
+        let mut meter = HybridCheck::replay(&meter_bounds);
         let x = Polynomial::variable(1);
         let y = Polynomial::variable(2);
         let vanishing = square(&x, &mut meter).sub(&c(2), &mut meter).unwrap();
@@ -1342,7 +1342,7 @@ mod tests {
     #[test]
     fn cad_projection_carries_coefficients_and_lower_degree_discriminants() {
         let meter_bounds = crate::hybrid_replay::HybridReplayBounds::unlimited();
-        let meter = HybridCheck::replay(&meter_bounds);
+        let mut meter = HybridCheck::replay(&meter_bounds);
         let t = Polynomial::variable(0);
         let x = Polynomial::variable(1);
         let y = Polynomial::variable(2);

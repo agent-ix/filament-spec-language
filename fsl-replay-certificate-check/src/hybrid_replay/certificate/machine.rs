@@ -162,7 +162,10 @@ pub(super) fn hull_boxes(
 }
 
 /// A copy of a box under the check's bounds and storage.
-pub(super) fn copy_box(bx: &[Interval], meter: &HybridCheck<'_>) -> Result<Bx, HybridReplayRefusal> {
+pub(super) fn copy_box(
+    bx: &[Interval],
+    meter: &HybridCheck<'_>,
+) -> Result<Bx, HybridReplayRefusal> {
     let mut copied = Vec::new();
     meter.growth(&mut copied, bx.len())?;
     for interval in bx {
@@ -786,7 +789,13 @@ impl<'g, 'w> Machine<'g, 'w> {
                 continue;
             }
             let value = self.num(bound, bx)?;
-            let covered = match (upper, &bx[i].upper, &value.upper, &bx[i].lower, &value.lower) {
+            let covered = match (
+                upper,
+                &bx[i].upper,
+                &value.upper,
+                &bx[i].lower,
+                &value.lower,
+            ) {
                 (true, Some(face), Some(limit), _, _) => {
                     self.work.compare(face, limit)? != Ordering::Less
                 }

@@ -616,6 +616,7 @@ pub(super) fn dispatch(
 #[cfg(test)]
 pub(in crate::probability_certificate) mod tests {
     use super::*;
+    use crate::probability_certificate::ProbabilityBounds;
     use ix_trace_rs::trace;
 
     fn fraction(n: u64, d: u64) -> Rational {

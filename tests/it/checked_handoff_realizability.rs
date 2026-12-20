@@ -9,7 +9,7 @@ use std::path::Path;
 use filament_checked::key::DeclarationKey;
 use filament_exact::{
     Cancel, EffectiveId, NodeKey, ObjectId, ObjectReference, OriginalDeclarationKey, PathSegment,
-    ScalarLimits, UniverseId,
+    UniverseId,
 };
 use filament_semantic_value::memory::MemoryModelName;
 use fsl_analyze::analyze::{analyze_items, AnalyzeLimits, DeadlineSupply, Engines};
@@ -38,21 +38,6 @@ use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
 const PACKAGE: &str = "test/flow";
-
-/// An evaluation meter no fixture evaluation reaches.
-const METER: ScalarLimits = ScalarLimits {
-    integer_bits: 1 << 20,
-    decimal_digits: 1 << 20,
-    scale_expansion: 1 << 20,
-    text_input_bytes: 1 << 20,
-    text_scalars: 1 << 20,
-    normalized_scalars: 1 << 20,
-    unit_edges: 1 << 20,
-    value_occurrences: 1 << 20,
-    work_units: 1 << 30,
-    result_units: 1 << 30,
-    projection_bytes: 1 << 30,
-};
 
 fn ident(suffix: &str) -> String {
     format!("ix://{PACKAGE}/{suffix}")
@@ -281,7 +266,6 @@ fn request<'a>(
             expansion: ExpansionLimits {
                 max_candidates: 1_000_000,
             },
-            meter: METER,
             emit: handoff.emit_limits(),
         },
     )
@@ -401,7 +385,6 @@ fn refusal(
             normalization: ModelNormalizationLimits::default(),
             observation: ObservationLimits::default(),
             expansion: ExpansionLimits { max_candidates: 1 },
-            meter: METER,
             emit: handoff.emit_limits(),
         },
     )

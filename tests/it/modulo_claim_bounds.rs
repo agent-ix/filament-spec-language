@@ -7,7 +7,6 @@ use filament_exact::{Cancel, Integer, IntegerInterval, NodeKey, ValueType};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_foundation::{BackendId, SourceIdentity};
-use fsl_replay::spine::default_accounting;
 use fsl_replay::{
     run_with_replay_context, Call, CallArgument, CallerLimits, CanonicalAssignment,
     DependencyInput, DisagreementCause, EvaluatedValue, InconclusiveCause, InvocationDocumentRef,
@@ -395,7 +394,7 @@ fn modulo_claim_bound_context_and_replay_agree_for_each_consumer() {
                     value: Value::Integer(Integer::from(b)),
                 },
             ],
-            accounting: default_accounting(),
+            accounting: fsl_replay_base::limits::default_value_limits(),
             supplied: filament_semantic_value::supplied_stop::SuppliedLimits::default(),
             backend: filament_eval::ExecutionBackendChoice::Interpreter,
             live_occurrences: fsl_replay::spine::DEFAULT_LIVE_OCCURRENCES,

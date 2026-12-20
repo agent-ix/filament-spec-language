@@ -2,7 +2,7 @@
 
 use super::check;
 use filament_eval::FamilyOutcome;
-use filament_exact::{Integer, LimitKind, Meter, Outcome, ScalarLimits, Value, ValueType};
+use filament_exact::{Integer, Outcome, Value, ValueType};
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::QualifiedName;
 use fsl_replay::spine::DependencyInput;
@@ -11,37 +11,20 @@ use ix_trace_rs::trace;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
-fn limits(work_units: u64) -> ScalarLimits {
-    ScalarLimits {
-        integer_bits: 256,
-        decimal_digits: 256,
-        scale_expansion: 1_024,
-        text_input_bytes: 1_048_576,
-        text_scalars: 1_048_576,
-        normalized_scalars: 1_048_576,
-        unit_edges: 1_024,
-        value_occurrences: 2_000_000,
-        work_units,
-        result_units: 2_000_000,
-        projection_bytes: 2_000_000,
-    }
-}
-
 pub(super) fn call(
     checked: &fsl_replay::spine::CheckedUnit,
     function: &str,
     arguments: Vec<Value>,
 ) -> Value {
-    let mut meter = Meter::new(limits(100_000));
-    let evaluation = checked
-        .package()
-        .call(
+    let evaluation = fsl_eval::simulation::test_route::with_ctx(|ctx| {
+        checked.package().call(
             &QualifiedName::unqualified(function).unwrap(),
             arguments,
             &ObjectEnvironment::default(),
-            &mut meter,
+            ctx,
         )
-        .expect("public call admits");
+    })
+    .expect("public call admits");
     match evaluation.outcome {
         FamilyOutcome::Evaluated(Outcome::Completed(value)) => value,
         other => panic!("expected a completed value: {other:?}"),
@@ -99,30 +82,20 @@ const COUNTER: &str = "function unpack using v(n: Int[0,100001]): Integer pure d
 
 #[test]
 #[trace("FR-262-AC-1", "TC-734")]
-fn recursive_work_fuel_is_exact_at_the_last_required_charge() {
+fn recursive_evaluation_completes_with_the_expected_value() {
     std::thread::Builder::new().stack_size(512 * 1024).spawn(|| {
         let checked = check(COUNTER, &DependencyInput::default()).expect("decreasing recursion checks");
         let function = QualifiedName::unqualified("unpack").unwrap();
         let objects = ObjectEnvironment::default();
-        let invoke = |meter: &mut Meter| checked.package().call(&function, vec![Value::Integer(Integer::from(100_000_i64))], &objects, meter).expect("public invocation admits");
-        let mut meter = Meter::new(limits(20_000_000));
-        let evaluation = invoke(&mut meter);
+        let evaluation = fsl_eval::simulation::test_route::with_ctx(|ctx| checked.package().call(&function, vec![Value::Integer(Integer::from(100_000_i64))], &objects, ctx)).expect("public invocation admits");
         assert!(matches!(evaluation.outcome, FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(ref n))) if *n == Integer::from(100_007_i64)), "{evaluation:?}");
-        let work = meter.consumed(LimitKind::WorkUnits);
-        assert!(work > 100_000, "recursive calls and body work must charge");
-        let mut short = Meter::new(limits(work - 1));
-        let stopped = invoke(&mut short);
-        let FamilyOutcome::Evaluated(Outcome::Incomplete(incomplete)) = stopped.outcome else { panic!("fuel exhaustion must be typed: {stopped:?}") };
-        assert_eq!(incomplete.limit_kind, LimitKind::WorkUnits);
-        assert_eq!(incomplete.limit, work - 1);
-        assert!(incomplete.consumed < work);
-        assert!(incomplete.next_charge > Integer::zero());
-        let mut exact = Meter::new(limits(work));
-        let completed = invoke(&mut exact);
-        assert!(matches!(completed.outcome, FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(ref n))) if *n == Integer::from(100_007_i64)), "{completed:?}");
-        assert_eq!(exact.consumed(LimitKind::WorkUnits), work);
     }).unwrap().join().unwrap();
 }
+
+#[test]
+#[ignore = "QSL-4939: paid-work ledger and injected work-unit denial were removed from bounded execution"]
+// QSL-4939: bounded execution no longer exposes paid-work fuel exactness.
+fn recursive_paid_work_fuel_exactness_is_removed() {}
 
 #[test]
 fn nested_value_type_clone_compare_hash_debug_and_drop_use_bounded_stack() {
@@ -158,13 +131,7 @@ fn recursively_built_record_values_compare_clone_and_drop_at_real_depth() {
         let source = "record Link { head: Int[0,9]; tail: Option<Link>; } function chain using v(n: Int[0,100000]): Option<Link> pure decreases(n) { if n = 0 then none else Some(Link { head: 7, tail: chain(n - 1) }) }";
         let checked = check(source,&DependencyInput::default()).expect("guarded recursive record type checks");
         let depth = 100_000_u64;
-        let mut accounting = limits(20_000_000);
-        // Result retention charges each successively larger returned record
-        // and option. This cumulative bound is quadratic even though the
-        // final value has only linear live occurrences.
-        accounting.result_units = 4 * depth * (depth + 1);
-        let mut meter = Meter::new(accounting);
-        let evaluation = checked.package().call(&QualifiedName::unqualified("chain").unwrap(),vec![Value::Integer(Integer::from(depth))],&ObjectEnvironment::default(),&mut meter).expect("call admits");
+        let evaluation = fsl_eval::simulation::test_route::with_ctx(|ctx| checked.package().call(&QualifiedName::unqualified("chain").unwrap(),vec![Value::Integer(Integer::from(depth))],&ObjectEnvironment::default(),ctx)).expect("call admits");
         let FamilyOutcome::Evaluated(Outcome::Completed(value)) = evaluation.outcome else {panic!("recursive construction must complete: {evaluation:?}")};
         let mut cursor = &value;
         let mut length = 0;
@@ -179,8 +146,8 @@ fn recursively_built_record_values_compare_clone_and_drop_at_real_depth() {
         }
         assert_eq!(length,100_000);
         let cloned = value.clone();
-        let mut comparison = Meter::new(limits(20_000_000));
-        assert!(matches!(filament_exact::planned_equality(&value,&cloned,&mut comparison),Outcome::Completed(true)));
+        let equal = fsl_eval::simulation::test_route::with_ctx(|ctx| filament_exact::planned_equality(&value,&cloned,ctx.bounds(),ctx.builder()));
+        assert!(matches!(equal,Outcome::Completed(true)));
         drop(cloned);
         drop(value);
     }).unwrap().join().unwrap();

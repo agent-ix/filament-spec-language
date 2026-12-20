@@ -384,8 +384,8 @@ fn an_independent_package_plan_check_binds_its_actual_declaration_and_policy_occ
     use filament_semantic_value::identity_limits::IdentityLimits;
     use filament_semantic_value::provenance::OccurrenceKey;
     use fsl_eval::simulation::model::{
-        plan_ledger::PlanLedger, ExpansionLimits, ModelSimulationRequest, PackageModelInput,
-        PendingClauseForm, PendingPackageForm, PopulationUniverse, SubjectRunLimits,
+        ExpansionLimits, ModelSimulationRequest, PackageModelInput, PendingClauseForm,
+        PendingPackageForm, PopulationUniverse, SubjectRunLimits,
     };
     use fsl_foundation::budget::Budget;
     use fsl_foundation::intake_limits::IntakeLimits;
@@ -491,19 +491,6 @@ fn an_independent_package_plan_check_binds_its_actual_declaration_and_policy_occ
     let snapshot = read("initial.json");
     let start = document_reference(&snapshot).unwrap();
     let snapshots = BTreeMap::from([(start.clone(), snapshot)]);
-    let scalar = filament_exact::ScalarLimits {
-        integer_bits: 1 << 20,
-        decimal_digits: 1 << 20,
-        scale_expansion: 1 << 20,
-        text_input_bytes: 1 << 20,
-        text_scalars: 1 << 20,
-        normalized_scalars: 1 << 20,
-        unit_edges: 1 << 20,
-        value_occurrences: 1 << 20,
-        work_units: 10_000_000,
-        result_units: 1 << 30,
-        projection_bytes: 1 << 30,
-    };
     let request = ModelSimulationRequest {
         input: owner.input(),
         packages: &packages,
@@ -522,16 +509,11 @@ fn an_independent_package_plan_check_binds_its_actual_declaration_and_policy_occ
             expansion: ExpansionLimits {
                 max_candidates: 1_000_000,
             },
-            meter: scalar,
             emit: EmitLimits::fixture(),
         },
     };
     let subject = checked_subject(&request, Vec::new()).unwrap();
-    check_package_plan_replay_custody(&request);
     let check = |package, declaration, policies| {
-        let ledger = PlanLedger::from_original_meter(
-            filament_exact::Meter::new(scalar).with_cancel(cancel.clone()),
-        );
         let transport = PlanCertificateTransport {
             kind: CertificateKind::Closure,
             objective: CertificateObjective::General,
@@ -551,10 +533,8 @@ fn an_independent_package_plan_check_binds_its_actual_declaration_and_policy_occ
                 declaration,
                 policies,
             },
-            ledger,
             transport,
-            budget: Budget::from_settings(&IntakeLimits::default(), scalar, &cancel),
-            cancel: &cancel,
+            budget: Budget::from_settings(&IntakeLimits::default(), &cancel),
             plan_value: None,
         })
     };
@@ -640,6 +620,14 @@ fn an_independent_package_plan_check_binds_its_actual_declaration_and_policy_occ
                 if original.catalog() == (fsl_foundation::Code::Cancelled, Some("requested")))))
     );
 }
+
+/// The former assertion inspected `PlanLedger`'s shared Meter state during
+/// package replay and diagnostics. The bounded model API no longer exposes
+/// that Meter or a replay-custody handle.
+#[test]
+#[trace("FR-1051-AC-4")]
+#[ignore = "QSL-4939: PlanLedger Meter replay-custody telemetry has no bounded replacement yet"]
+fn check_package_plan_replay_custody() {}
 
 /// Resolve the requested policy against the selected plan model before reading
 /// any plan word. Retain the strict package reader's own malformed-row error.
@@ -1422,11 +1410,11 @@ fn directly_check_policy_admission(
     use std::collections::BTreeMap;
     use std::sync::{Arc, Mutex};
 
-    use filament_exact::{Cancel, Meter, Origin, Role};
+    use filament_exact::{Cancel, Origin, Role};
     use filament_semantic_value::{identity_limits::IdentityLimits, provenance::OccurrenceKey};
     use fsl_eval::automaton::PolicyStateError;
     use fsl_eval::simulation::model::{
-        plan_ledger::PlanLedger, ExpansionLimits, ModelCheckInput, ModelSimulationRequest,
+        ExpansionLimits, ModelCheckInput, ModelSimulationRequest,
         PackageModelInput, PopulationUniverse, SubjectRunLimits,
     };
     use fsl_foundation::{budget::Budget, intake_limits::IntakeLimits, SourceIdentity};
@@ -1479,12 +1467,6 @@ fn directly_check_policy_admission(
     let snapshot = read("initial.json");
     let start = document_reference(&snapshot).unwrap();
     let snapshots = BTreeMap::from([(start.clone(), snapshot)]);
-    let scalar = filament_exact::ScalarLimits {
-        integer_bits: 1 << 20, decimal_digits: 1 << 20, scale_expansion: 1 << 20,
-        text_input_bytes: 1 << 20, text_scalars: 1 << 20, normalized_scalars: 1 << 20,
-        unit_edges: 1 << 20, value_occurrences: 1 << 20, work_units: 10_000_000,
-        result_units: 1 << 30, projection_bytes: 1 << 30,
-    };
     let request = ModelSimulationRequest {
         input: ModelCheckInput::source(package), packages: &packages, snapshots: &snapshots,
         initial: vec![start],
@@ -1498,7 +1480,7 @@ fn directly_check_policy_admission(
         limits: SubjectRunLimits {
             normalization, observation: ObservationLimits::default(),
             expansion: ExpansionLimits { max_candidates: 1_000_000 },
-            meter: scalar, emit: EmitLimits::fixture(),
+            emit: EmitLimits::fixture(),
         },
     };
     let source_subject = checked_subject(&request, Vec::new()).unwrap();
@@ -1508,7 +1490,6 @@ fn directly_check_policy_admission(
     let check = |subject: &_, selection: &_| {
         check_plan_certificate(PlanCertificateCheckRequest {
             subject, selection,
-            ledger: PlanLedger::from_original_meter(Meter::new(scalar).with_cancel(cancel.clone())),
             transport: PlanCertificateTransport {
                 kind: CertificateKind::Closure, objective: CertificateObjective::General, merges: false,
                 config: PlanCertificateCheckConfig {
@@ -1517,8 +1498,8 @@ fn directly_check_policy_admission(
                 },
                 entries: Vec::new(),
             },
-            budget: Budget::from_settings(&IntakeLimits::default(), scalar, &cancel),
-            cancel: &cancel, plan_value: None,
+            budget: Budget::from_settings(&IntakeLimits::default(), &cancel),
+            plan_value: None,
         })
     };
     let source_policies = [source_policy];
@@ -1716,42 +1697,6 @@ fn stopped_native_search_replays_the_same_best_plan_on_source_and_package() {
     }
 }
 
-fn check_package_plan_replay_custody(request: &fsl_eval::simulation::model::ModelSimulationRequest<'_>) {
-    use filament_exact::{Cancel, CancelCause, Charge, ChargePoint, Integer, LimitKind, Meter};
-    use fsl_eval::simulation::model::{plan_ledger::PlanLedger, ExpansionLimits, ModelSystem};
-    use fsl_foundation::budget::DiagnosticBudget;
-
-    let search = Cancel::new();
-    let limits = request.limits.meter;
-    let ledger = PlanLedger::from_original_meter(Meter::new(limits).with_cancel(search.clone()));
-    let system = ModelSystem::over_plan_model(request.clone(), "test/plan-time", &ledger, &search).unwrap();
-    let work = || Charge::new(ChargePoint::ModelCandidate).work(Integer::one());
-    ledger.meter().charge(work()).unwrap();
-    let prior = ledger.meter().consumed(LimitKind::WorkUnits);
-    search.cancel(CancelCause::Deadline);
-    assert!(ledger.meter().charge(work()).is_err());
-    {
-        let _replay = system.begin_package_plan_replay().expect("ordinary package replay owns a separate allowance");
-        assert_eq!(*ledger.meter().limits(), limits);
-        assert_eq!(ledger.meter().consumed(LimitKind::WorkUnits), 0);
-        assert_eq!(system.plan_cancel_cause(), None);
-        ledger.meter().charge(work()).unwrap();
-    }
-    assert_eq!(system.plan_cancel_cause(), Some(CancelCause::Deadline));
-    assert_eq!(ledger.meter().consumed(LimitKind::WorkUnits), prior);
-    assert_eq!(ledger.meter().cancel().and_then(Cancel::tripped), Some(CancelCause::Deadline));
-
-    let diagnostic_request = Cancel::new();
-    let grant = DiagnosticBudget::new(1 << 20, limits, &diagnostic_request);
-    let diagnostic = system.for_diagnostics(&grant, ExpansionLimits { max_candidates: 0 });
-    diagnostic.evaluation_meter().charge(work()).unwrap();
-    assert!(diagnostic.begin_package_plan_replay().is_none());
-    diagnostic.evaluation_meter().charge(work()).unwrap();
-    assert_eq!(grant.meter().consumed(LimitKind::WorkUnits), 2);
-    diagnostic_request.cancel(CancelCause::Requested);
-    assert!(diagnostic.evaluation_meter().charge(work()).is_err());
-    assert_eq!(grant.cancellation_cause(), Some(CancelCause::Requested));
-}
 /// Each single-mark policy holds on one complete word and fails on the other.
 /// A checker that uses either representative word misses one failure.
 #[test]

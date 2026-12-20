@@ -10,7 +10,7 @@ use crate::config_version_fixture::{
 use crate::frame_fixture::object;
 use crate::temporal_fixture::document_ref_and_bytes;
 use fsl_replay_clause::spine::clause::{run_clause, ClauseRunReport};
-use fsl_replay_spine::spine::{default_accounting, ClauseRunRequest, ClauseRunSelection};
+use fsl_replay_spine::spine::{ClauseRunRequest, ClauseRunSelection};
 use fsl_semantics::model::observation::{ClauseSelection, DocumentRef};
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -173,13 +173,8 @@ pub(crate) fn selection(
 }
 
 /// The `witness` unit's `ClauseRunRequest` for `clause` over `snapshot`,
-/// self `self_key`, under `work_units`.
-pub(crate) fn clause_request(
-    clause: &str,
-    snapshot: Snapshot,
-    self_key: &str,
-    work_units: u64,
-) -> ClauseRunRequest {
+/// self `self_key`, under the published value bounds.
+pub(crate) fn clause_request(clause: &str, snapshot: Snapshot, self_key: &str) -> ClauseRunRequest {
     let (selection, snapshots) = selection(clause, snapshot, self_key);
     let document = config_version_domain_document();
     let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
@@ -190,13 +185,13 @@ pub(crate) fn clause_request(
         ClauseRunSelection::Clause(selection),
     );
     request.snapshots = snapshots;
-    request.accounting = default_accounting();
+    request.accounting = fsl_replay_base::limits::default_value_limits();
     request
 }
 
 /// `clause` run over `snapshot`, self `self_key`, through `run_clause`.
 pub(crate) fn run(clause: &str, snapshot: Snapshot, self_key: &str) -> ClauseRunReport {
-    run_clause(clause_request(clause, snapshot, self_key, 1_000_000))
+    run_clause(clause_request(clause, snapshot, self_key))
         .expect("a well-formed request always reports")
 }
 pub(crate) fn decisive_witness_wire() -> serde_json::Value {

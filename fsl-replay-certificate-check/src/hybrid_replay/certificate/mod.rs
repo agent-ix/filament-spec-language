@@ -123,6 +123,7 @@ impl ProofCoverage {
 mod coverage_tests {
     use super::{BoundDimension, HybridClock, HybridHorizon, ProofCoverage};
     use crate::hybrid_replay::q;
+    use crate::hybrid_replay::{HybridCheck, HybridReplayBounds};
     use ix_trace_rs::trace;
     use std::collections::BTreeSet;
 
@@ -130,6 +131,8 @@ mod coverage_tests {
     #[trace("FR-751-AC-10")]
     fn coverage_contract_requires_the_clock_dimension_and_exact_extent() {
         let exact = q;
+        let bounds = HybridReplayBounds::unlimited();
+        let meter = HybridCheck::replay(&bounds);
         let mut coverage = ProofCoverage {
             horizon: exact(2),
             jumps: 2,
@@ -137,27 +140,66 @@ mod coverage_tests {
         };
         for n in [1, 2, 3] {
             assert_eq!(
-                coverage.covers_horizon(HybridClock::ModelTime, &HybridHorizon::Seconds(exact(n))),
+                coverage
+                    .covers_horizon(
+                        HybridClock::ModelTime,
+                        &HybridHorizon::Seconds(exact(n)),
+                        &meter
+                    )
+                    .unwrap(),
                 n <= 2
             );
             assert_eq!(
-                coverage.covers_horizon(
-                    HybridClock::ModelSteps,
-                    &HybridHorizon::Positions(u64::try_from(n).unwrap()),
-                ),
+                coverage
+                    .covers_horizon(
+                        HybridClock::ModelSteps,
+                        &HybridHorizon::Positions(u64::try_from(n).unwrap()),
+                        &meter,
+                    )
+                    .unwrap(),
                 n <= 2
             );
         }
-        assert!(!coverage.covers_horizon(HybridClock::ModelTime, &HybridHorizon::Positions(1)));
-        assert!(
-            !coverage.covers_horizon(HybridClock::ModelSteps, &HybridHorizon::Seconds(exact(1)))
-        );
+        assert!(!coverage
+            .covers_horizon(HybridClock::ModelTime, &HybridHorizon::Positions(1), &meter)
+            .unwrap());
+        assert!(!coverage
+            .covers_horizon(
+                HybridClock::ModelSteps,
+                &HybridHorizon::Seconds(exact(1)),
+                &meter
+            )
+            .unwrap());
         coverage.exhaustive.clear();
-        assert!(!coverage.covers_horizon(HybridClock::ModelTime, &HybridHorizon::Seconds(exact(0))));
-        assert!(!coverage.covers_horizon(HybridClock::ModelSteps, &HybridHorizon::Positions(1)));
-        assert!(coverage.covers_horizon(HybridClock::ModelSteps, &HybridHorizon::Positions(0)));
+        assert!(!coverage
+            .covers_horizon(
+                HybridClock::ModelTime,
+                &HybridHorizon::Seconds(exact(0)),
+                &meter
+            )
+            .unwrap());
+        assert!(!coverage
+            .covers_horizon(
+                HybridClock::ModelSteps,
+                &HybridHorizon::Positions(1),
+                &meter
+            )
+            .unwrap());
+        assert!(coverage
+            .covers_horizon(
+                HybridClock::ModelSteps,
+                &HybridHorizon::Positions(0),
+                &meter
+            )
+            .unwrap());
         coverage.horizon = exact(-1);
-        assert!(!coverage.covers_horizon(HybridClock::ModelSteps, &HybridHorizon::Positions(0)));
+        assert!(!coverage
+            .covers_horizon(
+                HybridClock::ModelSteps,
+                &HybridHorizon::Positions(0),
+                &meter
+            )
+            .unwrap());
     }
 }
 

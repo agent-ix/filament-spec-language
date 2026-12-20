@@ -277,10 +277,10 @@ mod tests {
     use crate::probability_certificate::document::tests::limits;
     use ix_trace_rs::trace;
 
-    fn equal_weights(width: usize) -> Vec<Weighted> {
+    fn equal_weights(width: usize) -> Vec<ScheduledIdentity> {
         (0..width)
             .map(|index| {
-                let identity = ScheduledIdentity {
+                ScheduledIdentity {
                     operation: format!("op{index}"),
                     receiver: filament_exact::ObjectReference::new(
                         crate::fixture_universe(1),
@@ -288,8 +288,7 @@ mod tests {
                         filament_exact::ObjectId::new("n").expect("a key"),
                     ),
                     arguments: Vec::new(),
-                };
-                (identity, meter.integer(1)?)
+                }
             })
             .collect()
     }
@@ -305,6 +304,10 @@ mod tests {
             let own_bounds = ProbabilityBounds::new(&limits, &cancel);
             let own_check = ProbabilityCheck::start(&own_bounds);
             let meter = &own_check;
+            let tied: Vec<_> = tied
+                .iter()
+                .map(|identity| (identity, meter.integer(1).expect("one")))
+                .collect();
             let mut storage = 37;
             let mut work = window::Arithmetic {
                 meter,
@@ -378,6 +381,10 @@ mod tests {
             let own_bounds = ProbabilityBounds::new(&limits, &cancel);
             let own_check = ProbabilityCheck::start(&own_bounds);
             let meter = &own_check;
+            let tied: Vec<_> = tied
+                .iter()
+                .map(|identity| (identity, meter.integer(1).expect("one")))
+                .collect();
             charge_work(meter, &cancel, 1).expect("caller work prefix");
             let mut storage = 37;
             let mut out = Vec::new();

@@ -35,8 +35,8 @@ enum Expected {
 fn expected(case: Case) -> Expected {
     use Case::{
         AboveRange, Absent, Advanced, BelowRange, BoundaryMax, BoundaryZero, Changed, Cycle,
-        Dangling, Distinct, ForbiddenParent, Healthy, Incomplete, MissingModel,
-        SelfLoop, Unchanged, ValueLimit, Violating,
+        Dangling, Distinct, ForbiddenParent, Healthy, Incomplete, MissingModel, SelfLoop,
+        Unchanged, ValueLimit, Violating,
     };
     match case {
         Healthy | Absent | Unchanged | Advanced | BoundaryZero | BoundaryMax => Expected::Success,
@@ -857,8 +857,8 @@ fn clause_run_reader_keeps_parameter_beyond_128_levels() {
     assert_eq!(parameters.len(), 1);
 }
 
-/// FR-312-AC-6: the clause-run accounting object carries all eleven counters;
-/// the legacy direct `work_units` member is not accepted.
+/// FR-312-AC-6: the clause-run accounting object carries its eight value bounds;
+/// legacy paid-work members are not accepted.
 #[trace("TC-891", "FR-312-AC-6")]
 #[test]
 fn clause_run_accounting_object_sets_all_counters_and_rejects_legacy_member() {
@@ -877,7 +877,7 @@ fn clause_run_accounting_object_sets_all_counters_and_rejects_legacy_member() {
             .expect("omitted accounting uses the published defaults");
     assert_eq!(
         decoded_defaults.accounting,
-        fsl_replay::spine::default_accounting()
+        fsl_replay_base::limits::default_value_limits()
     );
 
     let mut request = current_clause_request();
@@ -890,9 +890,6 @@ fn clause_run_accounting_object_sets_all_counters_and_rejects_legacy_member() {
         "normalized_scalars":6,
         "unit_edges":7,
         "value_occurrences":8,
-        "work_units":9,
-        "result_units":10,
-        "projection_bytes":10
     });
     std::fs::write(
         path.join("request.json"),
@@ -900,10 +897,10 @@ fn clause_run_accounting_object_sets_all_counters_and_rejects_legacy_member() {
     )
     .unwrap();
     let decoded = fsl_command::command::read_clause_run_request(&path.join("request.json"))
-        .expect("the closed accounting counter object is accepted");
+        .expect("the closed value-bounds object is accepted");
     assert_eq!(
         decoded.accounting,
-        filament_exact::ScalarLimits {
+        filament_exact::ValueLimits {
             integer_bits: 1,
             decimal_digits: 2,
             scale_expansion: 3,
@@ -912,9 +909,6 @@ fn clause_run_accounting_object_sets_all_counters_and_rejects_legacy_member() {
             normalized_scalars: 6,
             unit_edges: 7,
             value_occurrences: 8,
-            work_units: 9,
-            result_units: 10,
-            projection_bytes: 10,
         }
     );
 

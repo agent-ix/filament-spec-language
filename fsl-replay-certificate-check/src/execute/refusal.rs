@@ -827,7 +827,7 @@ mod diagnostic_text_tests {
         assert_eq!(initial, "native Initial mapping stopped");
 
         let stop = ExpansionStop::allocation(42);
-        let expansion = ReplayRefusal::NativeExpansion(stop).to_string();
+        let expansion = ReplayRefusal::NativeExpansion(stop.clone()).to_string();
         assert!(
             expansion.starts_with("native replay expansion stopped: "),
             "{expansion}"

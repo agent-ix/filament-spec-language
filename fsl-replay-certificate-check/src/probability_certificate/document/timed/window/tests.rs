@@ -19,6 +19,38 @@ fn ab(a: bool, b: bool) -> Observed {
     Observed { a, b, p: false }
 }
 
+fn with_check<T>(body: impl FnOnce(&ProbabilityCheck<'_>) -> T) -> T {
+    let limits = crate::probability_certificate::document::tests::limits();
+    let cancel = Cancel::new();
+    let bounds = ProbabilityBounds::new(&limits, &cancel);
+    let check = ProbabilityCheck::start(&bounds);
+    body(&check)
+}
+
+fn int(value: i64) -> Rational {
+    with_check(|check| super::int(check, value).expect("fixture integer fits"))
+}
+
+fn start_window(query: &WindowQuery, observed: Observed) -> Window {
+    with_check(|check| query.initial(observed, check).expect("window starts"))
+}
+
+fn wait_window(query: &WindowQuery, window: &Window, units: u64) -> Window {
+    with_check(|check| query.advance(window, units, check).expect("window advances"))
+}
+
+fn fire_window(query: &WindowQuery, window: &Window, reward: i64, observed: Observed) -> Window {
+    with_check(|check| {
+        query
+            .fire(window, &super::int(check, reward).expect("fixture integer fits"), observed, check)
+            .expect("window fires")
+    })
+}
+
+fn tail_window(query: &WindowQuery, window: &Window) -> Window {
+    with_check(|check| query.tail(window, check).expect("window tails"))
+}
+
 #[derive(Clone, Copy)]
 enum Event {
     Wait(u64),
@@ -29,10 +61,10 @@ enum Event {
 fn run(query: &WindowQuery, first: Observed, events: &[Event]) -> Window {
     events
         .iter()
-        .fold(query.initial(first), |window, event| match *event {
-            Event::Wait(units) => query.advance(&window, units).unwrap(),
-            Event::Fire(reward, seen) => query.fire(&window, &int(reward), seen),
-            Event::Tail => query.tail(&window).unwrap(),
+        .fold(start_window(query, first), |window, event| match *event {
+            Event::Wait(units) => wait_window(query, &window, units),
+            Event::Fire(reward, seen) => fire_window(query, &window, reward, seen),
+            Event::Tail => tail_window(query, &window),
         })
 }
 
@@ -96,7 +128,7 @@ fn delay_fraction_holds_actual_reading_and_clips_private_waits() {
         }
     );
     // An operation at the right endpoint has zero duration and cannot reopen H.
-    assert_eq!(query.fire(&whole, &int(123), at(false)), whole);
+    assert_eq!(fire_window(&query, &whole, 123, at(false)), whole);
     with_arithmetic(|work| {
         assert_eq!(
             query.payoff_with(&whole, work).unwrap(),
@@ -139,20 +171,20 @@ fn delay_fraction_serializes_physical_sums_and_fills_quiescent_suffix() {
 #[trace("FR-921-AC-38", "FSpec-FR-407-AC-27", "FSpec-FR-407-AC-28")]
 fn delay_fraction_distinguishes_time_lock_from_quiescence_and_zero_window() {
     let query = delay_fraction(5, 1);
-    let open = query.advance(&query.initial(at(true)), 2).unwrap();
+    let open = wait_window(&query, &start_window(&query, at(true)), 2);
     with_arithmetic(|work| {
         assert_eq!(
             query.locked_with(&open, work).unwrap(),
             Payoff::Value(int(0))
         );
-        let tail = query.tail(&open).unwrap();
+        let tail = tail_window(&query, &open);
         assert_eq!(
             query.payoff_with(&tail, work).unwrap(),
             Some(Payoff::Value(int(1)))
         );
         let zero = delay_fraction(0, 1);
         assert_eq!(
-            zero.payoff_with(&zero.initial(at(true)), work).unwrap(),
+            zero.payoff_with(&start_window(&zero, at(true)), work).unwrap(),
             Some(Payoff::Undefined)
         );
     });
@@ -163,7 +195,7 @@ fn delay_fraction_distinguishes_time_lock_from_quiescence_and_zero_window() {
 fn delay_fraction_physical_scalars_use_original_storage_and_cancel() {
     let query = delay_fraction(5, 2);
     let keyed = Keyed {
-        window: query.advance(&query.initial(at(true)), 3).unwrap(),
+        window: wait_window(&query, &start_window(&query, at(true)), 3),
         pending: false,
         query: Rc::new(query),
         reward: None,
@@ -557,7 +589,7 @@ fn checker_reads_the_zeno_retry_as_a_time_lock() {
     let mut window = run(&query, read(0), &[Event::Wait(2), Event::Fire(1, read(1))]);
     let mut seen = Vec::new();
     for _ in 0..4 {
-        window = query.fire(&window, &int(0), read(1));
+        window = fire_window(&query, &window, 0, read(1));
         seen.push(window.clone());
     }
     assert_eq!(seen[2], seen[3]);
@@ -622,7 +654,7 @@ fn checker_collects_until_the_last_position_is_left() {
     );
     assert_eq!(open.w, 6);
     assert_eq!(query.payoff(&open), None);
-    let closed = query.fire(&open, &int(3), at(false));
+    let closed = fire_window(&query, &open, 3, at(false));
     assert!(matches!(closed.monitor, Monitor::Closed { .. }));
     assert_eq!(paid(&query, &closed), ratio(3, 4));
 }
@@ -683,10 +715,10 @@ fn checker_reads_each_locked_window_entry_as_stated_by_hand() {
         horizon: 5,
         kind: WindowKind::Steps(MeasureComparison::Ge, int(5)),
     };
-    let waiting = at_most.initial(ab(false, false));
+    let waiting = start_window(&at_most, ab(false, false));
     assert_eq!(at_most.locked(&waiting), Payoff::Value(int(0)));
     assert_eq!(at_least.locked(&waiting), Payoff::Value(int(0)));
-    let counting = at_most.initial(ab(true, false));
+    let counting = start_window(&at_most, ab(true, false));
     assert_eq!(at_most.locked(&counting), Payoff::Value(int(0)));
     assert_eq!(at_least.locked(&counting), Payoff::Value(int(1)));
     let weighted = fraction(5, true);
@@ -703,9 +735,9 @@ fn checker_reads_each_locked_window_entry_as_stated_by_hand() {
 #[trace("FR-204-AC-27")]
 fn checker_window_clock_caps_and_freezes() {
     let query = steps(3, 5);
-    let window = query.advance(&query.initial(ab(false, false)), 10).unwrap();
+    let window = wait_window(&query, &start_window(&query, ab(false, false)), 10);
     assert_eq!((window.w, &window.monitor), (4, &Monitor::Unactivated));
-    assert_eq!(query.advance(&window, 1).unwrap().w, 4);
+    assert_eq!(wait_window(&query, &window, 1).w, 4);
 }
 
 /// One fixture state: its key, terminal verdict and probabilistic choices.

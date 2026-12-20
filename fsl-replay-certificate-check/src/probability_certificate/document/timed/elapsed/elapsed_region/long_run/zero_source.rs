@@ -316,6 +316,7 @@ pub(super) fn derive(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::probability_certificate::ProbabilityBounds;
     use ix_trace_rs::trace;
 
     fn check_source(

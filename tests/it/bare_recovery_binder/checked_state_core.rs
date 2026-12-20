@@ -113,11 +113,12 @@ fn bytes_only_recovery_reports_the_unavailable_target_only_on_the_branch_that_re
             ],
             observation: None,
         };
-        let result = bare
-            .evaluate_protocol_slot(&slot, &given, &mut Meter::new(UNLIMITED))
-            .expect("unavailability is an evaluation outcome");
+        let result = fsl_eval::simulation::test_route::with_ctx(|ctx| {
+            bare.evaluate_protocol_slot(&slot, &given, ctx)
+        })
+        .expect("unavailability is an evaluation outcome");
         if activated {
-            let ProtocolSlotEvaluation::Evaluated(evaluation, _) = result else {
+            let ProtocolSlotEvaluation::Evaluated(evaluation) = result else {
                 panic!("the chosen branch never reads the unavailable target: {result:?}");
             };
             assert_eq!(completed_boolean(&evaluation.outcome), Some(true));

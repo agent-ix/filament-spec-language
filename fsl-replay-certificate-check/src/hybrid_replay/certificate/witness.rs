@@ -81,7 +81,10 @@ fn reading_end(m: &Meta) -> &Rational {
 
 /// The readings in timeline order: by dwell, then by the instant the
 /// reading ends at, a `box` reading before an a-priori one, then by step.
-fn reading_order(metas: &[Meta], meter: &HybridCheck<'_>) -> Result<Vec<usize>, HybridReplayRefusal> {
+fn reading_order(
+    metas: &[Meta],
+    meter: &HybridCheck<'_>,
+) -> Result<Vec<usize>, HybridReplayRefusal> {
     let before = |a: &Meta, b: &Meta| -> Result<bool, HybridReplayRefusal> {
         let order = a
             .dwell
@@ -284,7 +287,13 @@ pub(super) fn check(
                 .resets
                 .iter()
                 .any(|(variable, _, _)| *variable == i);
-            if !named && !within(std::slice::from_ref(&x[i]), std::slice::from_ref(slot), meter)? {
+            if !named
+                && !within(
+                    std::slice::from_ref(&x[i]),
+                    std::slice::from_ref(slot),
+                    meter,
+                )?
+            {
                 return reject(Rule::WitnessGuard, at);
             }
         }
@@ -383,7 +392,11 @@ pub(super) fn check(
         }
         (
             spans,
-            Some(meter.copy(&ws[last_dwell][last_step(last_dwell)].time.1)?.into()),
+            Some(
+                meter
+                    .copy(&ws[last_dwell][last_step(last_dwell)].time.1)?
+                    .into(),
+            ),
         )
     };
     let reading_time = |m: &Meta| -> Result<(Rational, Option<Rational>), HybridReplayRefusal> {
@@ -461,17 +474,16 @@ pub(super) fn check(
             _ => Ok(None),
         }
     };
-    let decisive_of = |meta: &Meta,
-                       kind: HybridCounterexampleKind|
-     -> Result<Decisive, HybridReplayRefusal> {
-        let (low, high) = pair(&meta.time, meter)?;
-        Ok(Decisive {
-            position: meta.dwell,
-            time: ExactInterval::new(low, high),
-            enclosure: exact(&meta.state, meter)?,
-            kind,
-        })
-    };
+    let decisive_of =
+        |meta: &Meta, kind: HybridCounterexampleKind| -> Result<Decisive, HybridReplayRefusal> {
+            let (low, high) = pair(&meta.time, meter)?;
+            Ok(Decisive {
+                position: meta.dwell,
+                time: ExactInterval::new(low, high),
+                enclosure: exact(&meta.state, meter)?,
+                kind,
+            })
+        };
     let undefined_kind = |meta: &Meta,
                           site: ExpressionSite,
                           undefined: &Undefined|
@@ -560,14 +572,13 @@ pub(super) fn check(
                     vals: activations[a].vals[i].clone(),
                 });
             }
-            let (timeline, signal) =
-                eval.formula_signal(
-                    &readings,
-                    &included,
-                    &spans,
-                    tail.as_ref().map(|t| t.copy(meter)).transpose()?,
-                    meter,
-                )?;
+            let (timeline, signal) = eval.formula_signal(
+                &readings,
+                &included,
+                &spans,
+                tail.as_ref().map(|t| t.copy(meter)).transpose()?,
+                meter,
+            )?;
             let value = match activation.at {
                 None => timeline.at_origin(&signal, meter)?,
                 Some(reading) => {

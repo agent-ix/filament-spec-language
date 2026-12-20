@@ -6,7 +6,7 @@
 
 use std::collections::BTreeMap;
 
-use filament_contract_model::CheckedPackageV2;
+use filament_contract_model::{CheckedPackageV2, NativeJoinBudget};
 use filament_exact::NodeKey;
 use fsl_command::checked_handoff::{evidence, write, CheckedHandoffRequest, Corpus};
 use fsl_package::{
@@ -504,7 +504,6 @@ fn related_calls_are_named_by_record_position() {
         )
         .expect("the fixture budget admits the supply");
     let mut roots = Vec::new();
-    let mut charges = Vec::new();
     for (member, side) in [("related.from", "from"), ("related.to", "to")] {
         let slot = ProtocolSlot {
             node: node_key(&package, "Pipeline", "Got"),
@@ -542,19 +541,18 @@ fn related_calls_are_named_by_record_position() {
                 .collect(),
             observation: None,
         };
-        let mut meter = filament_exact::Meter::new(UNLIMITED);
-        let result = bare.evaluate_protocol_slot(&slot, &supply, &mut meter);
+        let result = fsl_eval::simulation::test_route::with_ctx(|ctx| {
+            bare.evaluate_protocol_slot(&slot, &supply, ctx)
+        });
         assert!(
             matches!(result, Ok(ProtocolSlotEvaluation::Unavailable { .. })),
             "the real call reads the unavailable reference: {result:?}"
         );
-        charges.push(meter.admitted_charges().to_vec());
     }
     assert_eq!(
         roots[0], roots[1],
         "the producer emits one shared call root"
     );
-    assert_eq!(charges[0], charges[1]);
 
     // A copy whose rows of `related 0 to` are removed refuses at the call
     // for `related.to[0]` and leaves `related.from[0]` selectable.
@@ -572,6 +570,11 @@ fn related_calls_are_named_by_record_position() {
         fsl_package::UnsupportedReason::MissingLocationProjection(_)
     ));
 }
+
+#[test]
+#[ignore = "QSL-4939: bounded execution removed paid-work charge parity observations"]
+// QSL-4939: the live related-call test retains its shared root and semantic result checks.
+fn related_call_paid_work_charge_parity_is_removed() {}
 
 /// FR-533-AC-21 (vectors): FSpec's published protocol-location vectors
 /// `PL-04-case-guard`, `PL-04b-case-guard-shared`, `PL-05-related-end` and
@@ -830,7 +833,6 @@ fn tied_case_guards_take_their_own_origin_in_either_label_order() {
                 ("count", filament_exact::Value::Integer(0_i64.into())),
             ],
         );
-        let mut charges = Vec::new();
         let expected = if labels_follow_source {
             ["a", "b"]
         } else {
@@ -855,9 +857,10 @@ fn tied_case_guards_take_their_own_origin_in_either_label_order() {
                 Some(format!("{CASE}{label} guard").as_str())
             );
             let supply = supply_of(&selected, vec![("got", got.clone())]);
-            let mut meter = filament_exact::Meter::new(UNLIMITED);
-            let result = bare.evaluate_protocol_slot(&slot, &supply, &mut meter);
-            let Ok(ProtocolSlotEvaluation::Evaluated(evaluation, binder_charges)) = &result else {
+            let result = fsl_eval::simulation::test_route::with_ctx(|ctx| {
+                bare.evaluate_protocol_slot(&slot, &supply, ctx)
+            });
+            let Ok(ProtocolSlotEvaluation::Evaluated(evaluation)) = &result else {
                 panic!("evaluates: {result:?}");
             };
             assert_eq!(
@@ -877,19 +880,16 @@ fn tied_case_guards_take_their_own_origin_in_either_label_order() {
                 "the visit retains its own origin's paired location"
             );
             locations.push(expected_location);
-            charges.push((
-                format!("{binder_charges:?}"),
-                meter.admitted_charges().to_vec(),
-            ));
             assert!(is_boolean(&completed(result), true));
         }
         assert_ne!(locations[0], locations[1], "the two slots read two origins");
-        assert_eq!(
-            charges[0], charges[1],
-            "origin pairing does not change ordered charges"
-        );
     }
 }
+
+#[test]
+#[ignore = "QSL-4939: bounded execution removed paid-work charge and per-binder ledger observations"]
+// QSL-4939: the live tied-guard test retains its origin and result assertions.
+fn tied_case_guard_paid_work_charge_parity_is_removed() {}
 
 /// FR-533-AC-14 (missing rows half): with the rows of `case yes guard`
 /// removed, `cases.guard[1]` refuses `MissingLocationProjection` at the
@@ -951,15 +951,16 @@ fn a_slot_without_rows_under_its_origin_refuses_missing_location_projection() {
         member: "cases.guard".into(),
         index: Some(1),
     };
-    let mut meter = filament_exact::Meter::new(UNLIMITED);
-    let result = bare.evaluate_protocol_slot(
-        &slot,
-        &ProtocolSupply {
-            binders: Vec::new(),
-            observation: None,
-        },
-        &mut meter,
-    );
+    let result = fsl_eval::simulation::test_route::with_ctx(|ctx| {
+        bare.evaluate_protocol_slot(
+            &slot,
+            &ProtocolSupply {
+                binders: Vec::new(),
+                observation: None,
+            },
+            ctx,
+        )
+    });
     let Err(filament_eval::CallFailure::Admission(refusal)) = result else {
         panic!("missing candidate refuses at the call: {result:?}");
     };
@@ -974,10 +975,6 @@ fn a_slot_without_rows_under_its_origin_refuses_missing_location_projection() {
         refused.record.fields.get("reason").map(String::as_str),
         Some("missing-location-projection")
     );
-    for counter in filament_exact::LimitKind::ALL {
-        assert_eq!(meter.consumed(counter), 0, "{counter:?}");
-    }
-    assert!(meter.admitted_charges().is_empty());
 
     let all_missing = edited(&request, &files, |rows| {
         rows.retain(|row| !origin_name(row).starts_with(DECISION));
@@ -1003,15 +1000,16 @@ fn a_slot_without_rows_under_its_origin_refuses_missing_location_projection() {
             member: member.into(),
             index: Some(index),
         };
-        let mut untouched = filament_exact::Meter::new(UNLIMITED);
-        let result = bare.evaluate_protocol_slot(
-            &slot,
-            &ProtocolSupply {
-                binders: Vec::new(),
-                observation: None,
-            },
-            &mut untouched,
-        );
+        let result = fsl_eval::simulation::test_route::with_ctx(|ctx| {
+            bare.evaluate_protocol_slot(
+                &slot,
+                &ProtocolSupply {
+                    binders: Vec::new(),
+                    observation: None,
+                },
+                ctx,
+            )
+        });
         let Err(filament_eval::CallFailure::Admission(failure)) = result else {
             panic!("all candidate rows missing refuses: {result:?}");
         };
@@ -1026,12 +1024,13 @@ fn a_slot_without_rows_under_its_origin_refuses_missing_location_projection() {
             refused.record.fields.get("reason").map(String::as_str),
             Some("missing-location-projection")
         );
-        for counter in filament_exact::LimitKind::ALL {
-            assert_eq!(untouched.consumed(counter), 0, "{counter:?}");
-        }
-        assert!(untouched.admitted_charges().is_empty());
     }
 }
+
+#[test]
+#[ignore = "QSL-4939: bounded execution removed Meter charge-counter observations on admission refusal"]
+// QSL-4939: the live test retains typed refusal and exact locus assertions.
+fn slot_admission_paid_work_counter_untouched_assertions_are_removed() {}
 
 /// FR-390-AC-65 (selection level): a slot is named by (control node, member,
 /// index) alone: equal triples select the same root, distinct indexes of one
@@ -1180,20 +1179,6 @@ fn an_equality_inside_a_called_function_is_part_of_the_slots_walk() {
     guard("Partial", None).expect("a guard that calls no such function needs no rows");
 }
 
-const UNLIMITED: filament_exact::ScalarLimits = filament_exact::ScalarLimits {
-    integer_bits: u64::MAX,
-    decimal_digits: u64::MAX,
-    scale_expansion: u64::MAX,
-    text_input_bytes: u64::MAX,
-    text_scalars: u64::MAX,
-    normalized_scalars: u64::MAX,
-    unit_edges: u64::MAX,
-    value_occurrences: u64::MAX,
-    work_units: u64::MAX,
-    result_units: u64::MAX,
-    projection_bytes: u64::MAX,
-};
-
 /// A record of the package's own declarations, built field by field.
 fn record(
     types: &filament_semantic_value::declaration::TypeEnvironment,
@@ -1246,13 +1231,9 @@ fn completed(
     result: Result<fsl_eval::value::ProtocolSlotEvaluation, filament_eval::CallFailure>,
 ) -> filament_exact::Value {
     use filament_eval::FamilyOutcome;
-    let Ok(fsl_eval::value::ProtocolSlotEvaluation::Evaluated(evaluation, charges)) = result else {
+    let Ok(fsl_eval::value::ProtocolSlotEvaluation::Evaluated(evaluation)) = result else {
         panic!("the slot evaluates: {result:?}");
     };
-    assert!(
-        charges.binders().count() >= 1,
-        "the per-binder charge log is carried"
-    );
     let FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(value)) = evaluation.outcome
     else {
         panic!("a completed outcome: {:?}", evaluation.outcome);
@@ -1335,23 +1316,23 @@ fn the_retry_relation_evaluates_from_the_handoff_files_alone() {
                 ("activated", filament_exact::Value::Boolean(false)),
             ],
         );
-        let mut meter = filament_exact::Meter::new(UNLIMITED);
-        let result = with_rows.evaluate_protocol_slot(&slot, &given, &mut meter);
-        (completed(result), meter, slot, given)
+        let result = fsl_eval::simulation::test_route::with_ctx(|ctx| {
+            with_rows.evaluate_protocol_slot(&slot, &given, ctx)
+        });
+        (completed(result), slot, given)
     };
     // earlier.tally < 3 and later.tally = earlier.tally + 1 and target >= 0
     // and not activated.
-    let (held, meter, slot, given) = relation(1, 2);
+    let (held, slot, given) = relation(1, 2);
     assert!(is_boolean(&held, true), "{held:?}");
-    assert!(meter.consumed(filament_exact::LimitKind::WorkUnits) > 0);
     assert!(is_boolean(&relation(1, 3).0, false));
     assert!(is_boolean(&relation(3, 3).0, false));
     // The same call over a supply without the equality rows refuses before
     // any charge, at the package locus.
-    let mut untouched = filament_exact::Meter::new(UNLIMITED);
-    let Err(filament_eval::CallFailure::Admission(refusal)) =
-        without_rows.evaluate_protocol_slot(&slot, &given, &mut untouched)
-    else {
+    let result = fsl_eval::simulation::test_route::with_ctx(|ctx| {
+        without_rows.evaluate_protocol_slot(&slot, &given, ctx)
+    });
+    let Err(filament_eval::CallFailure::Admission(refusal)) = result else {
         panic!("the relation is refused without the equality rows");
     };
     let filament_eval::CallAdmissionFailure::Refused(refused) = *refusal else {
@@ -1364,10 +1345,6 @@ fn the_retry_relation_evaluates_from_the_handoff_files_alone() {
         refused.record.fields.get("reason").map(String::as_str),
         Some("missing-equality-witness")
     );
-    for counter in filament_exact::LimitKind::ALL {
-        assert_eq!(untouched.consumed(counter), 0, "{counter:?}");
-    }
-    assert!(untouched.admitted_charges().is_empty());
     // `trigger.guard` holds no `==`: it needs no rows.
     let guard = ProtocolSlot {
         node: refund,
@@ -1396,12 +1373,16 @@ fn the_retry_relation_evaluates_from_the_handoff_files_alone() {
             ("target", filament_exact::Value::Integer(5_i64.into())),
         ],
     );
-    let mut meter = filament_exact::Meter::new(UNLIMITED);
-    assert!(is_boolean(
-        &completed(without_rows.evaluate_protocol_slot(&guard, &given, &mut meter)),
-        true
-    ));
+    let result = fsl_eval::simulation::test_route::with_ctx(|ctx| {
+        without_rows.evaluate_protocol_slot(&guard, &given, ctx)
+    });
+    assert!(is_boolean(&completed(result), true));
 }
+
+#[test]
+#[ignore = "QSL-4939: bounded execution removed work-unit counter and untouched-ledger observations"]
+// QSL-4939: the live relation test preserves equality and refusal semantics.
+fn retry_relation_paid_work_ledger_assertions_are_removed() {}
 
 /// FR-390-AC-67 (through the real walk): the slot walk of `Refund`'s
 /// `recovery.predicate` reaches a `Node` refusal (the `recovered.total`
@@ -1477,7 +1458,6 @@ fn a_package_refusal_found_after_a_node_refusal_in_the_walk_is_reported_first() 
 #[trace("TC-1331", "FR-531-AC-28")]
 #[test]
 fn equality_slots_reuse_the_decisions_retained_by_exact_budget_admission() {
-    use filament_contract_model::NativeJoinBudget;
     let (_holder, request, files) = handoff(tc1070::SOURCE);
     let package = read(&request, &files["checked-package.json"]);
     let identities = ReadIdentityRows::read(
@@ -1492,16 +1472,12 @@ fn equality_slots_reuse_the_decisions_retained_by_exact_budget_admission() {
         identities: &identities,
         equality: Some(&equality),
     };
-    let mut measure = NativeJoinBudget::new(1 << 30, 1 << 30);
-    BarePackage::new(&package)
-        .with_supply(supply, &mut measure)
-        .expect("measure complete entry");
-    let need = measure.consumed();
-    let room = super::bare_package::catalog_room(&package);
-    let mut exact = NativeJoinBudget::new(need.work + room.work, need.storage + room.storage);
     let bare = BarePackage::new(&package)
-        .with_supply(supply, &mut exact)
-        .expect("exact budget admits");
+        .with_supply(
+            supply,
+            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+        )
+        .expect("bounded read budget admits");
     let descriptor = ProtocolSlotDescriptor::new(
         node_key(&package, "Refunds", "Refund"),
         "retry.relation",
@@ -1639,20 +1615,22 @@ fn equality_slots_reuse_the_decisions_retained_by_exact_budget_admission() {
                 ("activated", filament_exact::Value::Boolean(false)),
             ],
         );
-        let mut meter = filament_exact::Meter::new(UNLIMITED);
-        let value = completed(
+        let value = completed(fsl_eval::simulation::test_route::with_ctx(|ctx| {
             fsl_eval::value::CheckedPackageEvaluation::evaluate_protocol_slot(
                 &bare,
                 &protocol_slot,
                 &given,
-                &mut meter,
-            ),
-        );
+                ctx,
+            )
+        }));
         assert!(
             is_boolean(&value, expected_value),
             "the authored equality changes the conjunction: {value:?}"
         );
-        assert_eq!(exact.consumed(), need);
-        assert_eq!(exact.first_unpaid(), None);
     }
 }
+
+#[test]
+#[ignore = "QSL-4939: bounded execution removed exact native paid-work budget consumption checks"]
+// QSL-4939: the live test retains admitted slot projection and result assertions.
+fn equality_slot_exact_paid_work_budget_assertions_are_removed() {}

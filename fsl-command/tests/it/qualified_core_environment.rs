@@ -86,25 +86,28 @@ fn lifecycle_outcome() -> JsonValue {
 
     let mut run = SuppliedRun::new(SuppliedLimits::default(), cancel.clone())
         .expect("the supplied-value run starts");
-    let executed = execution::execute(
-        checked.package(),
-        &ExecuteRequest {
-            selection: ExecuteSelection::Function {
-                name: QualifiedName::unqualified("seven").expect("function name"),
-                arguments: Vec::new(),
-                environment: fsl_semantics::model::object_environment::ObjectEnvironment::default(),
+    let executed = fsl_eval::simulation::test_route::with_ctx(|ctx| {
+        execution::execute(
+            checked.package(),
+            &ExecuteRequest {
+                selection: ExecuteSelection::Function {
+                    name: QualifiedName::unqualified("seven").expect("function name"),
+                    arguments: Vec::new(),
+                    environment:
+                        fsl_semantics::model::object_environment::ObjectEnvironment::default(),
+                },
+                backend: filament_eval::ExecutionBackendChoice::Interpreter,
             },
-            backend: filament_eval::ExecutionBackendChoice::Interpreter,
-        },
-        &SuppliedBackends::default(),
-        &ExecuteLimits {
-            prepare: PrepareLimits::default(),
-            session: SessionLimits::default(),
-        },
-        &mut filament_exact::Meter::new(default_accounting()).with_cancel(cancel.clone()),
-        &mut run,
-        &cancel,
-    )
+            &SuppliedBackends::default(),
+            &ExecuteLimits {
+                prepare: PrepareLimits::default(),
+                session: SessionLimits::default(),
+            },
+            ctx,
+            &mut run,
+            &cancel,
+        )
+    })
     .map(|executed| executed.evaluation)
     .expect("seven executes");
     let seven = match executed.outcome {

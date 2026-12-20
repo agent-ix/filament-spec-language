@@ -149,7 +149,7 @@ fn request(package: &Value, program: &str) -> ReplayRequestWire {
         obligation_identity: located.site.obligation_identity().clone(),
         backend: "fr-640-ac-11".to_owned(),
         state_environment: StateEnvironment::default(),
-        accounting_limits: fsl_replay::AccountingLimits::default().0,
+        value_limits: fsl_replay_base::limits::default_value_limits(),
         stage_limits: BTreeMap::new(),
         supplied_limits: None,
         object_environment: None,

@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::fmt::Write;
 
-use filament_exact::{Integer, Meter, Outcome, Quantity, Rational, ScalarLimits, UnitDomain};
+use filament_exact::{Integer, Outcome, Quantity, Rational, UnitDomain};
 use filament_semantic_value::quantity::{
     convert_quantity, evaluate_quantity_unit, HandoffRefusal, QuantityOperation, QuantityTarget,
     QuantityUnit, UnitScope,
@@ -115,22 +115,6 @@ fn graph(compiled: &EmittedUnit<AdmittedContext>) -> UnitGraph {
     UnitGraph::from_checked_nodes(&dimensions, &units).expect("the producer's complete topology")
 }
 
-fn meter() -> Meter {
-    Meter::new(ScalarLimits {
-        integer_bits: 1024,
-        decimal_digits: 1024,
-        scale_expansion: 1024,
-        text_input_bytes: 1024,
-        text_scalars: 1024,
-        normalized_scalars: 1024,
-        unit_edges: 1024,
-        value_occurrences: 1024,
-        work_units: 100_000,
-        result_units: 100_000,
-        projection_bytes: 100_000,
-    })
-}
-
 fn one() -> Rational {
     Rational::new(Integer::one(), Integer::one()).expect("one is rational")
 }
@@ -146,12 +130,17 @@ fn admitted_declared_root_and_its_one_term_compound_keep_distinct_arms() {
         .unit_table()
         .resolve(&declared)
         .expect("declared identity resolves");
-    let (outcome, formed) = evaluate_quantity_unit(
-        QuantityOperation::Power(resolved, &Integer::one()),
-        &mut meter(),
-    )
-    .expect("power one preserves the admitted root");
-    let Outcome::Completed(compound) = outcome else {
+    let Outcome::Completed((compound, formed)) =
+        fsl_eval::simulation::test_route::with_ctx(|ctx| {
+            evaluate_quantity_unit(
+                QuantityOperation::Power(resolved, &Integer::one()),
+                filament_semantic_value::semantic_node::IDENTITY_LIMITS,
+                ctx.bounds(),
+                ctx.builder(),
+            )
+        })
+        .expect("power one preserves the admitted root")
+    else {
         panic!("power one completes")
     };
     assert_eq!(declared.unit().domain(), UnitDomain::Declared);
@@ -218,23 +207,19 @@ fn conversion_handoff(compiled: &EmittedUnit<AdmittedContext>, oversized: bool) 
         .expect("dimensionless source retained");
     let source = Quantity::new(one(), source_id);
     let mut scope = UnitScope::new(&table);
-    let mut meter = meter();
-    let Outcome::Completed(converted) = convert_quantity(
-        scope.resolve(&source).expect("the genuine source resolves"),
-        &target,
-        &QuantityTarget::Exact,
-        &mut meter,
-    )
+    let Outcome::Completed(converted) = fsl_eval::simulation::test_route::with_ctx(|ctx| {
+        convert_quantity(
+            scope.resolve(&source).expect("the genuine source resolves"),
+            &target,
+            &QuantityTarget::Exact,
+            ctx.bounds(),
+            ctx.builder(),
+        )
+    })
     .expect("normalized dimensions agree") else {
         panic!("the exact conversion completes before handoff")
     };
-    let before = meter.admission_count();
     let result = converted.identified_quantity();
-    assert_eq!(
-        meter.admission_count(),
-        before,
-        "handoff adds no accounting charge"
-    );
     if oversized {
         let Err(HandoffRefusal::Identity(IdentityRefusal::InputBytes { bound, required })) = result
         else {
@@ -261,6 +246,11 @@ fn conversion_handoff(compiled: &EmittedUnit<AdmittedContext>, oversized: bool) 
         );
     }
 }
+
+#[test]
+#[ignore = "QSL-4939: bounded conversion no longer exposes Meter admission counts"]
+// QSL-4939: root identity and conversion outcomes remain live in adjacent tests.
+fn quantity_handoff_paid_work_admission_count_is_removed() {}
 
 #[trace("TC-1092", "FR-398-AC-8")]
 #[test]

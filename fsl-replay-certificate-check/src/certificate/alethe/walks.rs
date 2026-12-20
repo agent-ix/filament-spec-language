@@ -8,14 +8,15 @@ use std::rc::Rc;
 use std::slice;
 
 use filament_exact::{Integer, IntegerArithmetic, Rational, RationalArithmetic, Stop};
+use fsl_eval::context::EvalContext;
 use ix_trace_rs::implements;
 
 use super::super::exact_ops::{self, Route};
 use super::fold::{run, Advance, Entered, Fold};
 use super::{
-    add_term, application_sort, atom, boolean_literal, negated, negated_integer, op, sorted_vars,
-    Check, Interrupt, Linear, Meter, Names, Op, Operator, Polynomial, Query, Sexpr, Sort, Term,
-    Unsorted,
+    add_term, application_sort, atom, boolean_literal, negated, negated_integer, op, poll,
+    sorted_vars, Check, Interrupt, Linear, Names, Op, Operator, Polynomial, Query, Sexpr, Sort,
+    Term, Unsorted,
 };
 
 /// The nodes directly below `term`, in order.
@@ -1014,7 +1015,7 @@ enum Combine {
 
 struct Normalizing<'a, 'm> {
     query: &'a Query,
-    admit: &'a mut Meter<'m>,
+    ctx: &'a EvalContext<'m>,
 }
 
 struct PolynomialFrame<'t> {
@@ -1028,11 +1029,11 @@ fn add_into(
     into: &mut Polynomial,
     from: Polynomial,
     factor: &Integer,
-    admit: &mut Meter<'_>,
+    ctx: &EvalContext<'_>,
 ) -> Result<(), Interrupt> {
     for (monomial, coefficient) in from {
-        admit.admit(1)?;
-        let route = admit.route();
+        poll(ctx)?;
+        let route = ctx;
         let coefficient =
             exact_ops::integer(IntegerArithmetic::Multiply(&coefficient, factor), route)?;
         add_term(into, monomial, coefficient, route)?;
@@ -1043,19 +1044,19 @@ fn add_into(
 fn multiply(
     result: &Polynomial,
     part: &Polynomial,
-    admit: &mut Meter<'_>,
+    ctx: &EvalContext<'_>,
 ) -> Result<Polynomial, Interrupt> {
     let mut product = Polynomial::new();
     for (left, a) in result {
         for (right, b) in part {
-            admit.admit(1)?;
-            let route = admit.route();
+            poll(ctx)?;
+            let route = ctx;
             let mut monomial = Vec::new();
             exact_ops::growth(&mut monomial, left.len() + right.len(), route)?;
             monomial.extend(left.iter().cloned());
             monomial.extend(right.iter().cloned());
             monomial.sort();
-            admit.admit(1)?;
+            poll(ctx)?;
             let coefficient = exact_ops::integer(IntegerArithmetic::Multiply(a, b), route)?;
             add_term(&mut product, monomial, coefficient, route)?;
         }
@@ -1069,14 +1070,14 @@ impl<'t> Fold<'t> for Normalizing<'_, '_> {
     type Out = Result<Option<Polynomial>, Interrupt>;
 
     fn enter(&mut self, term: &'t Term) -> Entered<PolynomialFrame<'t>, Self::Out> {
-        if let Err(interrupt) = self.admit.admit(1) {
+        if let Err(interrupt) = poll(self.ctx) {
             return Entered::Leaf(Err(interrupt));
         }
         match term {
             Term::Number { value, real: false } if value.is_integer() => {
                 let mut result = Polynomial::new();
                 if !value.numerator().is_zero() {
-                    match exact_ops::copy_integer(value.numerator(), self.admit.route()) {
+                    match exact_ops::copy_integer(value.numerator(), self.ctx) {
                         Ok(coefficient) => result.insert(Vec::new(), coefficient),
                         Err(stop) => return Entered::Leaf(Err(stop.into())),
                     };
@@ -1122,21 +1123,17 @@ impl<'t> Fold<'t> for Normalizing<'_, '_> {
                 other => return Advance::Return(other),
             };
             let combined = match (frame.combine, frame.index) {
-                (Combine::Add, _) => {
-                    add_into(&mut frame.result, part, &Integer::one(), &mut *self.admit)
-                }
+                (Combine::Add, _) => add_into(&mut frame.result, part, &Integer::one(), self.ctx),
                 (Combine::Sub, 1) => {
                     frame.result = part;
                     Ok(())
                 }
-                (Combine::Sub, _) => add_into(
-                    &mut frame.result,
-                    part,
-                    &Integer::from(-1_i64),
-                    &mut *self.admit,
-                ),
-                (Combine::Mul, _) => multiply(&frame.result, &part, &mut *self.admit)
-                    .map(|product| frame.result = product),
+                (Combine::Sub, _) => {
+                    add_into(&mut frame.result, part, &Integer::from(-1_i64), self.ctx)
+                }
+                (Combine::Mul, _) => {
+                    multiply(&frame.result, &part, self.ctx).map(|product| frame.result = product)
+                }
             };
             if let Err(interrupt) = combined {
                 return Advance::Return(Err(interrupt));
@@ -1148,7 +1145,7 @@ impl<'t> Fold<'t> for Normalizing<'_, '_> {
         }
         if frame.combine == Combine::Sub && frame.args.len() == 1 {
             for value in frame.result.values_mut() {
-                match negated_integer(value, self.admit.route()) {
+                match negated_integer(value, self.ctx) {
                     Ok(negative) => *value = negative,
                     Err(stop) => return Advance::Return(Err(stop.into())),
                 }
@@ -1164,9 +1161,9 @@ impl<'t> Fold<'t> for Normalizing<'_, '_> {
 pub(super) fn polynomial(
     term: &Term,
     query: &Query,
-    admit: &mut Meter<'_>,
+    ctx: &EvalContext<'_>,
 ) -> Result<Option<Polynomial>, Interrupt> {
-    run(&mut Normalizing { query, admit }, term)
+    run(&mut Normalizing { query, ctx }, term)
 }
 
 // ---------------------------------------------------------------------

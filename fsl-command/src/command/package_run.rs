@@ -912,7 +912,7 @@ fn execute_clause(
         }
     };
     let mut owner = output_owner(emit_output_bytes);
-    output::clause_report(report, &work.selection, &mut owner)
+    output::clause_report(report, &work.selection, &mut owner, work.accounting, cancel)
 }
 
 /// Run the state clause of a prepared `clause` request over the package's own
@@ -929,7 +929,7 @@ fn execute_state(
     let StateSelection::Clause(selection) = &work.selection else {
         let result = frame::execute(bare, inputs, &mut budget, &work, cancel)?;
         let mut owner = output_owner(emit_output_bytes);
-        return output::clause_report(result, &work.run_selection, &mut owner);
+        return output::clause_report(result, &work.run_selection, &mut owner, work.accounting, cancel);
     };
     let model = fsl_eval::simulation::model::PackageModelInput::of(
         bare,
@@ -966,7 +966,7 @@ fn execute_state(
         selection_not_read(&ctx, refusal)
     })?;
     let mut owner = output_owner(emit_output_bytes);
-    output::clause_report(*report, &work.run_selection, &mut owner)
+    output::clause_report(*report, &work.run_selection, &mut owner, work.accounting, cancel)
 }
 
 /// FR-1039, FR-267 "Run identity wire": the binding of a clause run of `name`
@@ -1837,7 +1837,13 @@ fn execute_inner(
                 fsl_replay::spine::package_function_claim_refusal(&bare, &work.call.function)
             {
                 let mut owner = output_owner(emit_output_bytes);
-                let mut result = output::clause_report(*report, &work.selection, &mut owner)?;
+                let mut result = output::clause_report(
+                    *report,
+                    &work.selection,
+                    &mut owner,
+                    work.call.accounting,
+                    execution_cancel,
+                )?;
                 result.sources = crate::Sources::from_sources(models.into_iter().chain(sources));
                 return Ok(result);
             }
@@ -1914,7 +1920,13 @@ fn execute_inner(
                         &reported.selection.clause_name(),
                     )?));
                     let mut owner = output_owner(emit_output_bytes);
-                    output::clause_report(*reported.report, &reported.selection, &mut owner)?
+                    output::clause_report(
+                        *reported.report,
+                        &reported.selection,
+                        &mut owner,
+                        accounting,
+                        execution_cancel,
+                    )?
                 }
             };
             result.sources = crate::Sources::from_sources(models.into_iter().chain(sources));
@@ -1944,7 +1956,13 @@ fn execute_inner(
                     bare.package(),
                 );
                 let mut owner = output_owner(emit_output_bytes);
-                let mut result = output::clause_report(*report, claim, &mut owner)?;
+                let mut result = output::clause_report(
+                    *report,
+                    claim,
+                    &mut owner,
+                    call.accounting,
+                    execution_cancel,
+                )?;
                 result.sources = crate::Sources::from_sources(models.into_iter().chain(sources));
                 return Ok(result);
             }
@@ -2085,7 +2103,13 @@ fn execute_inner(
             bare.package(),
         );
         let mut owner = output_owner(emit_output_bytes);
-        let mut result = output::clause_report(*report, &claim, &mut owner)?;
+        let mut result = output::clause_report(
+            *report,
+            &claim,
+            &mut owner,
+            call.accounting,
+            execution_cancel,
+        )?;
         result.sources = crate::Sources::from_sources(models.into_iter().chain(sources));
         return Ok(result);
     }

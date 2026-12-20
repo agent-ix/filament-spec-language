@@ -2,10 +2,9 @@
 //! Closed attachment graph admission, original joins and discharge.
 
 use filament_canonical::{Encode, Error, Node, NodeRef, Sink, Writer};
-use filament_contract_model::NativeJoinChargeKind as Charge;
 use ix_trace_rs::implements;
 
-use super::provision::Provision;
+use super::provision::{Charge, Provision};
 use super::{
     ArtifactMember, AttachmentBindingCause as Binding, AttachmentBudget,
     AttachmentShapeCause as Shape, ClaimAttachment, ClaimIdentity, DecisionIdentity,

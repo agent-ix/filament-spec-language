@@ -1125,6 +1125,7 @@ fn ratio(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::probability_certificate::{ProbabilityBounds, ProbabilityCheck};
     use ix_trace_rs::trace;
 
     #[trace("FR-204-AC-45")]

@@ -5069,7 +5069,7 @@ fn package_window_adapter_controls(
             }),
         }
     };
-    let accounting = fsl_replay::AccountingLimits::default().0;
+    let accounting = fsl_replay_base::limits::default_value_limits();
     let run = |sources: &[Source], ledger, capacity, accounting| {
         replay::run_package_sampled(&replay::PackageSampledRequest {
             package: &bare,
