@@ -376,7 +376,7 @@ pub(crate) fn navigations(graph: &SourceCheckedGraph) -> Vec<(ValueType, Declara
             NodeKind::Navigate {
                 relationship, role, ..
             } => Some((
-                node.value_type().clone(),
+                crate::type_copy(node.value_type()),
                 relationship.clone(),
                 role.clone(),
             )),
@@ -399,7 +399,15 @@ fn assert_navigates(
     let (value_type, relationship, role) = expected(&graph);
     assert_eq!(
         navigations(&graph),
-        vec![(value_type, relationship, role.to_owned()); occurrences],
+        (0..occurrences)
+            .map(|_| {
+                (
+                    crate::type_copy(&value_type),
+                    relationship.clone(),
+                    role.to_owned(),
+                )
+            })
+            .collect::<Vec<_>>(),
         "{body} on M::{owner}"
     );
 }

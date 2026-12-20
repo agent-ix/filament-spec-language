@@ -994,6 +994,7 @@ fn authored_refusals(document: &Value) -> Vec<fsl_semantics::model::normalize::M
     let (outcome, _) = crate::kernel::normalize_with_meter(&package, ModelNormalizationLimits::default());
     match outcome {
         NormalizeOutcome::Refused(refusals) => refusals.iter().cloned().collect(),
+        NormalizeOutcome::Stopped(stop) => panic!("the roomy test limits stop nothing: {stop:?}"),
         NormalizeOutcome::Completed(_) => panic!("invalid business form must refuse"),
         NormalizeOutcome::Incomplete(incomplete) => {
             panic!("unlimited business fixture is incomplete: {incomplete:?}")

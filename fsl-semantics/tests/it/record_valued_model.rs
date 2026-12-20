@@ -574,7 +574,7 @@ impl World {
                 reference,
                 &FieldRef::new(account, "address"),
             )
-            .cloned()
+            .map(copy_slot)
             .expect("the address slot")
     }
 
@@ -970,4 +970,14 @@ fn k2_string_and_uuid_members_map_to_distinct_value_leaves() {
         member_type(&declarations, "Order", "order_id"),
         ValueType::String
     );
+}
+
+fn copy_slot(slot: &FieldValue) -> FieldValue {
+    match slot {
+        FieldValue::Present(value) => FieldValue::Present(crate::kernel::built(
+            value.checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()),
+        )),
+        FieldValue::Absent => FieldValue::Absent,
+        FieldValue::Null => FieldValue::Null,
+    }
 }

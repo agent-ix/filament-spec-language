@@ -1342,7 +1342,8 @@ impl Admission {
         let (context, frame) = self
             .graph
             .operation_frame(&selection, &crate::kernel::bounds(), &crate::kernel::storage())
-            .expect("a clause names the operation, so the package holds its frame");
+            .expect("a clause names the operation, so the package holds its frame")
+            .expect("a frame");
         let facts = FrameFacts {
             context,
             frame: frame.frame(),
@@ -1804,6 +1805,7 @@ fn a_frame_a_package_declares_with_modifies_of_a_relationship_grants_its_links()
     let (_, frame) = admission
         .graph
         .operation_frame(&selection, &crate::kernel::bounds(), &crate::kernel::storage())
+        .expect("a frame")
         .expect("a frame");
     assert_eq!(
         frame.operation().declaration().effect().modifies,

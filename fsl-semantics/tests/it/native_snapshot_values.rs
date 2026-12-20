@@ -482,14 +482,13 @@ impl Replay {
                 reference,
                 &FieldRef::new(item, field),
             )
-            .cloned()
+            .map(copy_slot)
             .expect("the field slot")
     }
 
     /// The value `field` was admitted with.
     fn value(&self, environment: &ObjectEnvironment, field: &str) -> Datum {
-        let closure = environment.objects();
-        let FieldValue::Present(value) = self.slot(closure, field) else {
+        let FieldValue::Present(value) = self.slot(environment, field) else {
             panic!("{field} holds a value");
         };
         value
@@ -1377,7 +1376,7 @@ fn any_scalar_sequence_admits_as_a_string_unchanged() {
     )
     .expect("the escaped pair admits");
     assert!(is_string(
-        &replay.value(environment.objects(), "label"),
+        &replay.value(&environment, "label"),
         "\u{1f600}"
     ));
 
@@ -1918,7 +1917,7 @@ fn the_base_snapshot_admits_a_text() {
     )
     .unwrap_or_else(|failure| panic!("the respelled document admits: {failure:?}"));
     assert!(is_text(
-        &replay.value(environment.objects(), "title"),
+        &replay.value(&environment, "title"),
         "Ready"
     ));
 }
@@ -3920,5 +3919,15 @@ fn an_initial_state_field_beyond_its_unit_bound_refuses() {
             Some(value),
             "{name}"
         );
+    }
+}
+
+fn copy_slot(slot: &FieldValue) -> FieldValue {
+    match slot {
+        FieldValue::Present(value) => FieldValue::Present(crate::kernel::built(
+            value.checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()),
+        )),
+        FieldValue::Absent => FieldValue::Absent,
+        FieldValue::Null => FieldValue::Null,
     }
 }

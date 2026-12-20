@@ -5872,7 +5872,8 @@ fn tc465_check_frame(
         .expect("the operation resolves");
     let (context, operation_frame) = graph
         .operation_frame(&selection, &crate::kernel::bounds(), &crate::kernel::storage())
-        .expect("a clause names the operation, so the package holds its frame");
+        .expect("a clause names the operation, so the package holds its frame")
+        .expect("a frame");
     let facts = FrameFacts {
         context,
         frame: operation_frame.frame(),
