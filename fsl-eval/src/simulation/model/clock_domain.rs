@@ -103,7 +103,7 @@ impl From<ExpansionStop> for ClockChoiceFailure {
 
 /// The expansion stop of a construction that did not complete: a kernel stop
 /// keeps its cause, a refused allocation its measured size.
-fn construction_stop(error: ModelKeyExpansionError) -> ExpansionStop {
+pub(super) fn construction_stop(error: ModelKeyExpansionError) -> ExpansionStop {
     match error {
         ModelKeyExpansionError::Expansion(stop) => stop,
         ModelKeyExpansionError::Key(ModelKeyError::Stopped(stop)) => super::walk::stopped(stop),
