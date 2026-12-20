@@ -320,6 +320,94 @@ where
     }
 }
 
+impl FixtureCheckedCopy for crate::witness::WitnessValue {
+    fn fixture_copy(&self) -> Self {
+        let context = FixtureContext::new();
+        self.checked_copy(context.bounds(), context.storage())
+            .unwrap_or_else(|stop| {
+                panic!("fixture witness value {self:?} copies within limits: {stop:?}")
+            })
+    }
+}
+
+impl FixtureCheckedCopy for crate::result::SeparatingWitnessRecord {
+    fn fixture_copy(&self) -> Self {
+        use crate::result::DecidingElement;
+
+        let context = FixtureContext::new();
+        let copy_value = |value: &filament_exact::Value, name: &str| {
+            value
+                .checked_copy(context.bounds(), context.storage())
+                .unwrap_or_else(|stop| {
+                    panic!("fixture separating witness {name} copies within limits: {stop:?}")
+                })
+        };
+        let operands = match &self.operands {
+            Some([left, right]) => Some([
+                copy_value(left, "left operand"),
+                copy_value(right, "right operand"),
+            ]),
+            None => None,
+        };
+        let deciding_element = match &self.deciding_element {
+            DecidingElement::Value(value) => {
+                DecidingElement::Value(copy_value(value, "deciding element"))
+            }
+            DecidingElement::Protocol(text) => DecidingElement::Protocol(text.clone()),
+        };
+
+        Self {
+            quantifier: self.quantifier.clone(),
+            deciding_comparison: self.deciding_comparison.clone(),
+            operands,
+            decision_path: self.decision_path.clone(),
+            deciding_element,
+            index: self.index,
+            value_path: fixture_value_path_copy(
+                &self.value_path,
+                context.bounds(),
+                context.storage(),
+            ),
+            trace_position: self.trace_position.clone(),
+        }
+    }
+}
+
+#[track_caller]
+fn fixture_value_path_copy(
+    path: &RuntimeValuePath,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> RuntimeValuePath {
+    use filament_semantic_value::value_path::ValuePathStep;
+
+    let mut steps = Vec::new();
+    steps
+        .try_reserve_exact(path.steps.len())
+        .unwrap_or_else(|error| {
+            panic!("fixture separating witness value path steps reserve succeeds: {error}")
+        });
+    for step in &path.steps {
+        steps.push(match step {
+            ValuePathStep::Field(name) => ValuePathStep::Field(name.clone()),
+            ValuePathStep::OptionValue => ValuePathStep::OptionValue,
+            ValuePathStep::Member(name) => ValuePathStep::Member(name.clone()),
+            ValuePathStep::Index(index) => ValuePathStep::Index(*index),
+            ValuePathStep::MapKey(value) => {
+                ValuePathStep::MapKey(value.checked_copy(bounds, storage).unwrap_or_else(|stop| {
+                    panic!("fixture separating witness map key copies within limits: {stop:?}")
+                }))
+            }
+            ValuePathStep::Reference(reference) => ValuePathStep::Reference(reference.clone()),
+        });
+    }
+    RuntimeValuePath {
+        observation: path.observation.clone(),
+        subject: path.subject.clone(),
+        steps,
+    }
+}
+
 /// Add two rationals through the bounded kernel API.
 ///
 /// ```
@@ -406,6 +494,10 @@ mod fixture_helper_tests {
             fixture_integer_value(17).fixture_copy().fixture_to_string(),
             "17"
         );
+        assert!(matches!(
+            crate::witness::WitnessValue::Boolean(true).fixture_copy(),
+            crate::witness::WitnessValue::Boolean(true)
+        ));
     }
 }
 

@@ -15,7 +15,7 @@ use fsl_semantics::model::observation::{DocumentRef, FrameChange, FrameWitness};
 use serde_json::json;
 /// `text` as an identifier.
 pub(crate) fn identifier(text: &str) -> Identifier {
-    Identifier::new(text).expect("an identifier")
+    fsl_replay_base::test_support::fixture_identifier(text)
 }
 
 /// `Config::ConfigVersion::<name>`.
@@ -105,7 +105,10 @@ pub(crate) fn frame_input(
         request,
     };
     input.request.snapshots.insert(input.pre.clone(), pre_bytes);
-    input.request.snapshots.insert(input.post.clone(), post_bytes);
+    input
+        .request
+        .snapshots
+        .insert(input.post.clone(), post_bytes);
     input
         .request
         .invocations
