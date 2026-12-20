@@ -346,7 +346,7 @@ fn family_refusal_is_owned_without_projecting_its_cause() {
                 .clone();
             reference = Some(kernel::object_reference(
                 view.object_universe()
-                    .identity()
+                    .identity(&kernel::bounds(), &kernel::storage())
                     .expect("universe identity"),
                 object_type,
                 kernel::object_id("missing").expect("object id"),
