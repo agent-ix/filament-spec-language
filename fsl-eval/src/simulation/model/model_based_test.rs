@@ -1591,7 +1591,7 @@ fn run_model_based_test_with_system_and_admission(
         }
     }
     let reached = match &outcome {
-        Err(ModelBasedTestError::Expansion(stop)) => ReachedBound::of_expansion(system, stop),
+        Err(ModelBasedTestError::Expansion(stop)) => ReachedBound::of_expansion(ctx, system, stop),
         Err(ModelBasedTestError::Stopped(stop)) => ReachedBound::of_stop(ctx, stop),
         Err(ModelBasedTestError::TemporalLetters(crate::temporal::LetterStop::Incomplete(
             record,
@@ -1697,12 +1697,18 @@ impl ReachedBound {
 
     /// The bound a stopped expansion reached; `None` when it stopped for
     /// another reason.
-    fn of_expansion(system: &ModelSystem<'_>, stop: &ExpansionStop) -> Option<Self> {
+    fn of_expansion(
+        ctx: &EvalContext<'_>,
+        system: &ModelSystem<'_>,
+        stop: &ExpansionStop,
+    ) -> Option<Self> {
         match stop.limit.as_ref()? {
             ExpansionLimit::MaxCandidates => Some(Self::candidates(system)),
-            // The expansion stop keeps the limit, not the kernel stop whose
-            // setting and bound the portable record reads.
-            ExpansionLimit::ValueLimit(_) | ExpansionLimit::Storage(_) => None,
+            // The carried kernel stop has the setting and bound the portable
+            // record reads; a limit without one names no configured bound.
+            ExpansionLimit::ValueLimit(_) | ExpansionLimit::Storage(_) => {
+                Self::of_stop(ctx, stop.kernel_stop()?)
+            }
         }
     }
 }
@@ -4549,7 +4555,7 @@ fn shortest_partition_path(
                 successors
             }
             Ok(Expanded::Stopped(stop)) => {
-                let Some(reached) = ReachedBound::of_expansion(system, &stop) else {
+                let Some(reached) = ReachedBound::of_expansion(ctx, system, &stop) else {
                     return Err(ModelBasedTestError::Expansion(stop));
                 };
                 if matches!(stop.limit, Some(ExpansionLimit::MaxCandidates)) {

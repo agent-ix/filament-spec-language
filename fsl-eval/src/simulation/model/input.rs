@@ -698,20 +698,26 @@ impl<'a> ModelCheckInput<'a> {
             }
             let operation = package
                 .protocol_operation(&node.node_id, bounds, storage)
-                .map_err(|failure| match failure {
-                    fsl_package_read::BareSelectionFailure::Slot(
-                        fsl_package_read::SlotSelectionFailure::Fault(original),
-                    ) => AdmissionFailure::Fault(original),
-                    fsl_package_read::BareSelectionFailure::Slot(
-                        fsl_package_read::SlotSelectionFailure::Stopped(stop),
-                    ) => AdmissionFailure::Stopped(stop),
-                    fsl_package_read::BareSelectionFailure::Identity(_)
-                    | fsl_package_read::BareSelectionFailure::Equality(_)
-                    | fsl_package_read::BareSelectionFailure::NativeJoin(_)
-                    | fsl_package_read::BareSelectionFailure::Slot(_)
-                    | fsl_package_read::BareSelectionFailure::Unsupported(_)
-                    | fsl_package_read::BareSelectionFailure::FunctionParameterType { .. }
-                    | fsl_package_read::BareSelectionFailure::FunctionResultType { .. } => fault(),
+                .map_err(|failure| {
+                    if let Some(stop) = crate::value::selection_stop(&failure) {
+                        return AdmissionFailure::Stopped(stop);
+                    }
+                    match failure {
+                        fsl_package_read::BareSelectionFailure::Slot(
+                            fsl_package_read::SlotSelectionFailure::Fault(original),
+                        ) => AdmissionFailure::Fault(original),
+                        fsl_package_read::BareSelectionFailure::Identity(_)
+                        | fsl_package_read::BareSelectionFailure::Equality(_)
+                        | fsl_package_read::BareSelectionFailure::NativeJoin(_)
+                        | fsl_package_read::BareSelectionFailure::Slot(_)
+                        | fsl_package_read::BareSelectionFailure::Unsupported(_)
+                        | fsl_package_read::BareSelectionFailure::FunctionParameterType {
+                            ..
+                        }
+                        | fsl_package_read::BareSelectionFailure::FunctionResultType { .. } => {
+                            fault()
+                        }
+                    }
                 })?;
             if &operation.declaring == declaring {
                 let anchor = package.node_key(&node.node_id, bounds, storage)?.ok_or_else(fault)?;
@@ -4769,22 +4775,17 @@ fn selection_footprint(
     failure: fsl_package_read::BareSelectionFailure,
     what: &'static str,
 ) -> FootprintDerivationError {
-    match failure {
-        fsl_package_read::BareSelectionFailure::Slot(
-            fsl_package_read::SlotSelectionFailure::Stopped(stop),
-        ) => FootprintDerivationError::Stopped(stop),
-        _ => FootprintRefusal::Unresolved { what }.into(),
-    }
+    crate::value::selection_stop(&failure).map_or_else(
+        || FootprintRefusal::Unresolved { what }.into(),
+        FootprintDerivationError::Stopped,
+    )
 }
 
 /// A projection that read, `None` for one that refused; a stop is returned.
 fn selected<T>(read: Result<T, fsl_package_read::BareSelectionFailure>) -> Result<Option<T>, Stop> {
     match read {
         Ok(term) => Ok(Some(term)),
-        Err(fsl_package_read::BareSelectionFailure::Slot(
-            fsl_package_read::SlotSelectionFailure::Stopped(stop),
-        )) => Err(stop),
-        Err(_) => Ok(None),
+        Err(failure) => crate::value::selection_stop(&failure).map_or(Ok(None), Err),
     }
 }
 
@@ -4956,7 +4957,10 @@ impl ModelEvaluator for BarePackage<'_> {
         match self.state_graph_claim_form(claim, bounds, storage) {
             Ok(form) => Ok(Some(form)),
             Err(fsl_package_read::BareClauseRefusal::Stopped(stop)) => Err(stop),
-            Err(_) => Ok(None),
+            Err(fsl_package_read::BareClauseRefusal::Selection(failure)) => {
+                crate::value::selection_stop(&failure).map_or(Ok(None), Err)
+            }
+            Err(fsl_package_read::BareClauseRefusal::Pending { .. }) => Ok(None),
         }
     }
 
@@ -5375,20 +5379,18 @@ impl ModelEvaluator for BarePackage<'_> {
             .ok_or_else(|| fault("package-timed-predicate-is-present"))?;
         let projected = self
             .project_timed_predicate(expression, ctx.bounds(), ctx.builder())
-            .map_err(|refusal| match refusal {
-                fsl_package_read::BareSelectionFailure::Slot(
-                    fsl_package_read::SlotSelectionFailure::Stopped(stop),
-                ) => AdmissionFailure::Stopped(stop),
-                _ => fault("timed-predicate-projection-is-admitted"),
+            .map_err(|failure| {
+                crate::value::selection_stop(&failure).map_or_else(
+                    || fault("timed-predicate-projection-is-admitted"),
+                    AdmissionFailure::Stopped,
+                )
             })?;
-        let world = self
-            .world(ctx.bounds(), ctx.builder())
-            .map_err(|failure| match failure {
-                fsl_package_read::BareSelectionFailure::Slot(
-                    fsl_package_read::SlotSelectionFailure::Stopped(stop),
-                ) => AdmissionFailure::Stopped(stop),
-                _ => fault("timed-predicate-world-is-admitted"),
-            })?;
+        let world = self.world(ctx.bounds(), ctx.builder()).map_err(|failure| {
+            crate::value::selection_stop(&failure).map_or_else(
+                || fault("timed-predicate-world-is-admitted"),
+                AdmissionFailure::Stopped,
+            )
+        })?;
         if projected
             .projection()
             .has_unrepresented_types(types, ctx.bounds(), ctx.builder())?
@@ -6262,10 +6264,10 @@ fn selection_refusal(
     clause: &str,
     failure: fsl_package_read::BareSelectionFailure,
 ) -> FootprintDerivationError {
+    if let Some(stop) = crate::value::selection_stop(&failure) {
+        return FootprintDerivationError::Stopped(stop);
+    }
     match failure {
-        fsl_package_read::BareSelectionFailure::Slot(
-            fsl_package_read::SlotSelectionFailure::Stopped(stop),
-        ) => FootprintDerivationError::Stopped(stop),
         fsl_package_read::BareSelectionFailure::Unsupported(_) => {
             FootprintRefusal::UnsupportedForm {
                 clause: clause.to_owned(),
