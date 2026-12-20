@@ -282,8 +282,8 @@ mod tests {
         let id = ids.id(&key);
         let cancel = Cancel::new();
         let mut budget = UseEmissionBudget::new(super::super::EmitLimits::fixture(), &cancel);
-        let roots = OriginalRoots::build(1, |_| RootSeed { id: &id, key: &key }, &mut budget)
-            .unwrap();
+        let roots =
+            OriginalRoots::build(1, |_| RootSeed { id: &id, key: &key }, &mut budget).unwrap();
         assert_eq!(
             roots
                 .key(&id, &mut budget, SourceUseLocus::Root(0))

@@ -48,7 +48,9 @@ impl UseEmissionBudget {
         state: Arc<Mutex<fsl_package_base::UseEmissionBudgetState>>,
     ) -> Self {
         let (bounds, storage) = {
-            let held = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let held = state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             (held.ledger.bounds().clone(), held.ledger.storage().clone())
         };
         Self {
@@ -187,7 +189,10 @@ impl UseEmissionBudget {
         &mut self,
         read: impl FnOnce(&mut CheckedNativeTraversalBudget<'_>) -> R,
     ) -> R {
-        read(&mut CheckedNativeTraversalBudget::new(&self.bounds, &self.storage))
+        read(&mut CheckedNativeTraversalBudget::new(
+            &self.bounds,
+            &self.storage,
+        ))
     }
 
     /// Visit retained output rows before ordinal mutation.
