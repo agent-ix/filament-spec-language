@@ -116,7 +116,7 @@ impl LetterStop {
                     requested,
                 })
             }
-            super::visit::Kernel::Refused(_) => Self::Fault(InternalFault::new(
+            super::visit::Kernel::Refused => Self::Fault(InternalFault::new(
                 "temporal.letters",
                 "kernel-operation-refused-an-admitted-operand",
             )),

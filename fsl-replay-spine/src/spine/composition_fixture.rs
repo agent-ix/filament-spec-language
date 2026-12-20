@@ -182,10 +182,17 @@ fn record_declarations(package: &pkg::CheckedPackage) {
     let graph = package.checker_record();
     for state in (0..).map_while(|index| graph.checked().functions().function_state(index)) {
         if let Some(callable) = graph.checked().functions().callable(state.name()) {
-            let key = OccurrenceKey::new(
-                callable.identity().clone(),
-                Origin::new(Role::new("declaration"), 0),
-            );
+            let bounds = crate::route::test_bounds();
+            let exec = crate::route::route_exec(&bounds);
+            let role = Role::construct(
+                "declaration".to_owned(),
+                exec.bounds(),
+                exec.storage().budget(),
+            )
+            .expect("the declaration role is well formed");
+            let origin = Origin::construct(role, 0, exec.bounds(), exec.storage().budget())
+                .expect("the declaration origin is well formed");
+            let key = OccurrenceKey::new(callable.identity().clone(), origin);
             DECLARATIONS.with(|declarations| {
                 declarations
                     .borrow_mut()

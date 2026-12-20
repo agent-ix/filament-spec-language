@@ -16,7 +16,7 @@ impl RewardEvaluator for ZeroRewardEvaluator {
         _arguments: Vec<Value>,
         _bounds: &Bounds,
         _storage: &StorageBudget,
-    ) -> Result<Value, RewardEvaluationFailure> {
-        Ok(Value::Integer(Integer::from(0_i64)))
+    ) -> Result<Result<Value, RewardEvaluationFailure>, filament_exact::Stop> {
+        Ok(Ok(Value::Integer(Integer::from(0_i64))))
     }
 }

@@ -395,8 +395,30 @@ fn operation_text(system: &super::ModelSystem<'_>, name: &str) -> String {
         .unwrap_or_else(|| panic!("no operation {name}"))
 }
 
+/// Run `f` over arithmetic under a live context.
+fn numbers<T>(f: impl FnOnce(&crate::temporal::Numbers<'_>) -> T) -> T {
+    let ctx = live_context();
+    f(&crate::temporal::Numbers::of(&ctx))
+}
+
 fn ratio(numerator: i64, denominator: i64) -> Rational {
-    Rational::new(Integer::from(numerator), Integer::from(denominator)).expect("nonzero")
+    numbers(|numbers| numbers.ratio(&Integer::from(numerator), &Integer::from(denominator)))
+        .expect("nonzero")
+}
+
+/// A copy of `value` under a live context.
+fn copy(value: &Rational) -> Rational {
+    numbers(|numbers| numbers.copy(value)).expect("copy")
+}
+
+/// The sum of `values`.
+fn total<'v>(values: impl IntoIterator<Item = &'v Rational>) -> Rational {
+    numbers(|numbers| {
+        values
+            .into_iter()
+            .try_fold(numbers.zero()?, |total, value| numbers.add(&total, value))
+    })
+    .expect("sum")
 }
 
 fn int(value: i64) -> Value {
@@ -405,7 +427,10 @@ fn int(value: i64) -> Value {
 
 fn integer_of(value: &Value) -> i64 {
     match value {
-        Value::Integer(integer) => integer.to_string().parse().expect("small"),
+        Value::Integer(integer) => numbers(|numbers| numbers.decimal(integer))
+            .expect("decimal")
+            .parse()
+            .expect("small"),
         other => panic!("not an integer: {other:?}"),
     }
 }
@@ -430,11 +455,7 @@ fn steps(
 }
 
 fn sum(steps: &[WeightedStep]) -> Rational {
-    steps
-        .iter()
-        .fold(Rational::from_integer(Integer::zero()), |total, step| {
-            total.add(&step.probability)
-        })
+    total(steps.iter().map(|step| &step.probability))
 }
 
 /// The one reward value of a step.
@@ -540,7 +561,7 @@ fn link_steps_weigh_operations_then_draws() {
                 transition.operation() == operation_text(&system, operation).as_str()
                     && boolean_of(&field(&step.post, "delivered")) != lost
             })
-            .map(|step| step.probability.clone())
+            .map(|step| copy(&step.probability))
             .unwrap_or_else(|| panic!("{operation} lost = {lost}"))
     };
     assert_eq!(probability("send_a", false), ratio(9, 20));
@@ -569,12 +590,7 @@ fn link_steps_weigh_operations_then_draws() {
     for action in &actions {
         assert!(action.identity.arguments.is_empty());
         assert_eq!(action.draws.len(), 2);
-        let total = action
-            .draws
-            .iter()
-            .fold(Rational::from_integer(Integer::zero()), |total, draw| {
-                total.add(&draw.probability)
-            });
+        let total = total(action.draws.iter().map(|draw| &draw.probability));
         assert_eq!(total, ratio(1, 1));
         // Canonical order of the drawn vectors: `false` before `true`.
         let drawn: Vec<bool> = action
@@ -1764,10 +1780,13 @@ fn zero_weight_workloads_follow_enabled_operation_weights() {
                 panic!("an operation step");
             };
             assert_eq!(transition.operation(), send_a.as_str(), "only send_a");
-            step.probability.clone()
+            copy(&step.probability)
         })
         .collect();
-    probabilities.sort();
+    numbers(|numbers| {
+        fsl_eval_kernel::try_sort_by(&mut probabilities, |left, right| numbers.order(left, right))
+    })
+    .expect("ordered");
     assert_eq!(probabilities, [ratio(1, 10), ratio(9, 10)]);
 
     let world = World::new(&world::service(
@@ -1822,9 +1841,7 @@ fn zero_weight_workloads_follow_enabled_operation_weights() {
                 "reset is stepped when enabled alone"
             );
             assert_eq!(
-                reset_steps
-                    .iter()
-                    .fold(ratio(0, 1), |total, step| total.add(&step.probability)),
+                total(reset_steps.iter().map(|step| &step.probability)),
                 ratio(1, 1)
             );
         }
@@ -1848,7 +1865,7 @@ fn zero_weight_workloads_follow_enabled_operation_weights() {
         let view = |steps: &[WeightedStep]| -> Vec<(String, Rational)> {
             steps
                 .iter()
-                .map(|step| (format!("{:?}", step.post), step.probability.clone()))
+                .map(|step| (format!("{:?}", step.post), copy(&step.probability)))
                 .collect()
         };
         assert_eq!(view(&zero), view(&steady), "{state:?}");
@@ -2006,11 +2023,11 @@ fn service_emits_and_reads_back_its_boolean_random_parameter() {
             [
                 fsl_semantics::check::PackageSupport {
                     value: fsl_semantics::check::PackageLiteral::Boolean(true),
-                    weight: Rational::from_integer(Integer::from(98_i64)),
+                    weight: ratio(98, 1),
                 },
                 fsl_semantics::check::PackageSupport {
                     value: fsl_semantics::check::PackageLiteral::Boolean(false),
-                    weight: Rational::from_integer(Integer::from(2_i64)),
+                    weight: ratio(2, 1),
                 },
             ]
         );
@@ -2088,7 +2105,7 @@ fn the_package_route_rebuilds_the_probabilistic_model_of_the_emitted_package() {
                 operation.key().clone(),
                 operation.declaring(),
                 operation.name().to_owned(),
-                weight.clone(),
+                copy(weight),
             )
         })
         .collect();
@@ -2100,7 +2117,7 @@ fn the_package_route_rebuilds_the_probabilistic_model_of_the_emitted_package() {
                 operation.key().clone(),
                 operation.declaring(),
                 operation.name().to_owned(),
-                weight.clone(),
+                copy(weight),
             )
         })
         .collect();
@@ -2331,8 +2348,9 @@ fn a_reward_whose_function_is_missing_does_not_project() {
             package_reward.value_type.clone(),
             package_reward.value_type.clone(),
         );
+        let ctx = live_context();
         assert!(matches!(
-            crate::value::ProjectedReward::of(bare, &reward),
+            crate::value::ProjectedReward::of(bare, &reward, ctx.bounds(), ctx.builder()),
             Err(fsl_package::BareSelectionFailure::Slot(
                 fsl_package::SlotSelectionFailure::MissingNode(_)
             ))

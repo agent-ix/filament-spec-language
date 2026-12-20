@@ -49,13 +49,13 @@ fn assemble_document(document: &Value, alias: &str, declarations: &str) -> Packa
     .expect("S1 reads the source unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = build_unit(&parsed).expect("S2 builds the source unit");
-    let selected = admit_unit(
+    let selected = crate::kernel::admit_unit(
         &unit.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
     )
     .expect("I1 admits and normalizes the fixture package");
-    PackageDeclarations::assemble(
+    crate::kernel::assemble(
         parsed.source().reference().clone(),
         crate::TEST_PACKAGE_NAME.to_owned(),
         unit,
@@ -626,6 +626,8 @@ fn admit_order_usage(
         &snapshots,
         &selected,
         limits,
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     )
     .map(|(_, usage)| usage)
 }

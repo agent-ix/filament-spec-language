@@ -24,8 +24,10 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         requested: &str,
         mut begin: impl FnMut() -> Result<(), E>,
         mut matches: impl FnMut(&ProtocolTransition, &ProtocolState<M>) -> Result<bool, E>,
-        stopped: impl Fn(ExpansionStop, Option<filament_exact::CancelCause>) -> E,
-        denied: impl Fn(filament_exact::Stop) -> E,
+        (stopped, denied): (
+            impl Fn(ExpansionStop, Option<filament_exact::CancelCause>) -> E,
+            impl Fn(filament_exact::Stop) -> E,
+        ),
         ctx: &mut EvalContext<'_>,
     ) -> Result<Option<(&str, &str)>, E> {
         for (ordinal, instance) in &state.instances {
@@ -84,8 +86,10 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                                 node,
                             },
                             after,
-                            &accesses,
-                            &identities,
+                            super::Observing {
+                                accesses: &accesses,
+                                identities: &identities,
+                            },
                             gathered,
                             ctx,
                         )

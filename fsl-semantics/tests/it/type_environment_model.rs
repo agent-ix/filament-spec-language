@@ -15,22 +15,19 @@
 
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
-use filament_exact::{
-    FieldValue, Integer, IntegerInterval, ObjectId, ObjectReference, OriginalDeclarationKey,
-    Presence, UniverseId, Value, ValueType,
-};
+use filament_exact::{FieldValue, Integer, ObjectReference, Presence, Value, ValueType};
 use filament_semantic_value::absence::AbsenceMode;
 use filament_semantic_value::catalog::{CatalogCode, CatalogCoded};
 use filament_semantic_value::declaration::{
     Admission, Component, CompositeDeclaration, CompositeShape, ConstructionCause,
-    ConstructionRefusal, DeclarationCause, FieldDeclaration, FieldRef, ObjectTypeDeclaration,
-    TypeEnvironment, TypeEnvironmentLimits, DEFAULT_WORK_UNITS,
+    ConstructionError, ConstructionRefusal, DeclarationCause, FieldDeclaration, FieldRef,
+    ObjectTypeDeclaration, TypeEnvironment, TypeEnvironmentLimits,
 };
 use filament_semantic_value::object_closure::{
-    ObjectClosure, ObjectClosureCause, ObjectClosureRefusal,
+    ObjectClosure, ObjectClosureCause, ObjectClosureError, ObjectClosureRefusal,
 };
 use fsl_foundation::diagnostic::Code;
-use fsl_foundation::diagnostic::{LimitExceeded, LimitKind, Stopped};
+use fsl_foundation::diagnostic::{LimitExceeded, Stopped};
 use fsl_semantics::check::object_type_supertypes;
 use fsl_semantics::check::test_support::TestExec;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
@@ -40,9 +37,7 @@ use fsl_semantics::model::domain_package::{
 };
 use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
 use fsl_semantics::model::key::EffectiveId;
-use fsl_semantics::model::normalize::{
-    normalize, EffectiveView, ModelRefusalCause, NormalizeOutcome,
-};
+use fsl_semantics::model::normalize::{EffectiveView, ModelRefusalCause, NormalizeOutcome};
 use fsl_semantics::model::population::{
     admit_binding, lookup, AdmissionMeter, AdmissionOutcome, LookupKey, LookupOutcome,
     PopulationAdmissionLimits, PopulationBinding, PopulationDocument,
@@ -52,7 +47,7 @@ use ix_trace_rs::trace;
 
 /// A structural node key for a fixture, distinct per `tag`.
 fn fixture_key(tag: u8) -> filament_exact::NodeKey {
-    filament_exact::NodeKey::new(
+    crate::kernel::node_key(
         "fixture",
         vec![filament_exact::PathSegment::Text(format!("node{tag}"))],
         0,
@@ -100,7 +95,7 @@ fn view(domain_package: &DomainPackage, ancestor_steps: u64) -> EffectiveView {
         ancestor_steps,
         ..ModelNormalizationLimits::UNLIMITED
     };
-    match normalize(domain_package, limits) {
+    match crate::kernel::normalize(domain_package, limits) {
         NormalizeOutcome::Completed(view) => view,
         other => panic!("expected a completed effective view, got {other:?}"),
     }
@@ -124,10 +119,9 @@ fn environment_of(view: &EffectiveView, ancestor_steps: u64) -> Admission<TypeEn
             ObjectTypeDeclaration::new(key.clone(), format!("{key:?}"), vec![])
                 .with_supertypes(generals)
         }),
-        TypeEnvironmentLimits {
-            ancestor_steps,
-            ..TypeEnvironmentLimits::default()
-        },
+        TypeEnvironmentLimits { ancestor_steps },
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     )
 }
 
@@ -149,6 +143,8 @@ fn binding(view: &EffectiveView, ancestor_steps: u64) -> PopulationBinding {
         GeneralizationClosure::Closed,
         Some(3),
         &mut meter,
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     ) {
         AdmissionOutcome::Admitted(binding) => binding,
         other => panic!("expected an admitted binding, got {other:?}"),
@@ -218,7 +214,7 @@ fn divergence_unknown_supertype_refuses_at_check_and_at_evaluation() {
             population_record(&["model.B"]),
         ],
     );
-    match normalize(&domain_package, ModelNormalizationLimits::UNLIMITED) {
+    match crate::kernel::normalize(&domain_package, ModelNormalizationLimits::UNLIMITED) {
         NormalizeOutcome::Refused(refusals) => {
             let refusal = refusals.into_first();
             assert_eq!(refusal.code, Code::DanglingReference);
@@ -235,7 +231,7 @@ fn divergence_unknown_supertype_refuses_at_check_and_at_evaluation() {
 
     let b = effective("model.B");
     let missing = effective("model.Missing");
-    let refusal = TypeEnvironment::new(
+    let refusal = crate::kernel::type_environment(
         [],
         [ObjectTypeDeclaration::new(b, "M::B", vec![]).with_supertypes(vec![missing.clone()])],
     )
@@ -265,8 +261,8 @@ fn divergence_known_supertype_admits_at_check_and_at_evaluation() {
     let view = view(&domain_package, 10);
     let environment = environment_of(&view, 10).unwrap();
     let (a, b) = (type_id(&view, "model.A"), type_id(&view, "model.B"));
-    assert!(environment.conforms(b.clone(), a.clone()));
-    assert!(!environment.conforms(a.clone(), b.clone()));
+    assert!(conforms(&environment, &b.clone(), &a.clone()));
+    assert!(!conforms(&environment, &a.clone(), &b.clone()));
     let binding = binding(&view, 10);
     assert_eq!(
         evaluate_lookup(&binding, &view, "model.B", "model.A"),
@@ -291,7 +287,7 @@ fn divergence_generalization_cycle_refuses_at_check_and_at_evaluation() {
             population_record(&["model.M"]),
         ],
     );
-    match normalize(&domain_package, ModelNormalizationLimits::UNLIMITED) {
+    match crate::kernel::normalize(&domain_package, ModelNormalizationLimits::UNLIMITED) {
         NormalizeOutcome::Refused(refusals) => {
             assert!(
                 refusals.iter().all(|refusal| matches!(
@@ -305,7 +301,7 @@ fn divergence_generalization_cycle_refuses_at_check_and_at_evaluation() {
     }
 
     let (m, n) = (effective("model.M"), effective("model.N"));
-    let refusal = TypeEnvironment::new(
+    let refusal = crate::kernel::type_environment(
         [],
         [
             ObjectTypeDeclaration::new(m.clone(), "M::M", vec![]).with_supertypes(vec![n.clone()]),
@@ -357,12 +353,20 @@ fn divergence_chain_within_the_ceiling_agrees_at_check_and_at_evaluation() {
     let binding = binding(&view, CEILING);
     let top = format!("model.c.{DEPTH}");
 
-    assert!(environment.conforms(type_id(&view, "model.c.0"), type_id(&view, &top)));
+    assert!(conforms(
+        &environment,
+        &type_id(&view, "model.c.0"),
+        &type_id(&view, &top)
+    ));
     assert_eq!(
         evaluate_lookup(&binding, &view, "model.c.0", &top),
         LookupOutcome::Completed(None)
     );
-    assert!(!environment.conforms(type_id(&view, "model.c.0"), type_id(&view, "model.z")));
+    assert!(!conforms(
+        &environment,
+        &type_id(&view, "model.c.0"),
+        &type_id(&view, "model.z")
+    ));
     assert!(is_type_mismatch(&evaluate_lookup(
         &binding,
         &view,
@@ -493,7 +497,7 @@ fn check_and_evaluation_share_one_default_and_one_edge_count() {
 // ---- flattening and redefinition --------------------------------------------
 
 fn effective(label: &str) -> EffectiveId {
-    EffectiveId::new(None, OriginalDeclarationKey::new("fixture", label))
+    crate::kernel::effective_id(None, crate::kernel::original_key("fixture", label))
 }
 
 fn integer_field(name: &str) -> FieldDeclaration {
@@ -529,10 +533,10 @@ fn slots(environment: &TypeEnvironment, label: &str) -> Vec<(EffectiveId, String
 }
 
 fn reference(label: &str, object: &str) -> ObjectReference {
-    ObjectReference::new(
-        UniverseId::new(fixture_key(0x42)),
+    crate::kernel::object_reference(
+        crate::kernel::universe_id(fixture_key(0x42)),
         effective(label),
-        ObjectId::new(object).unwrap(),
+        crate::kernel::object_id(object).unwrap(),
     )
 }
 
@@ -542,7 +546,9 @@ fn int(value: i64) -> FieldValue {
 
 fn slot_integer(slot: Option<&FieldValue>) -> Integer {
     match slot {
-        Some(FieldValue::Present(Value::Integer(value))) => value.clone(),
+        Some(FieldValue::Present(Value::Integer(value))) => crate::kernel::built(
+            value.checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()),
+        ),
         other => panic!("a present integer slot, not {other:?}"),
     }
 }
@@ -553,7 +559,7 @@ fn slot_integer(slot: Option<&FieldValue>) -> Integer {
 #[trace("FSpec-TC-196", "FSpec-FR-151-AC-1")]
 #[test]
 fn an_inherited_field_is_flattened_into_the_subtype() {
-    let environment = TypeEnvironment::new(
+    let environment = crate::kernel::type_environment(
         [],
         [
             object("M::A", vec![integer_field("x")], &[]),
@@ -576,6 +582,8 @@ fn an_inherited_field_is_flattened_into_the_subtype() {
         &environment,
         [(b1.clone(), vec![("x", int(7)), ("y", int(8))])],
         &[],
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     )
     .unwrap();
     assert_eq!(
@@ -588,14 +596,21 @@ fn an_inherited_field_is_flattened_into_the_subtype() {
     );
     // The inherited field is a required slot of `B`'s storage.
     assert_eq!(
-        ObjectClosure::new(&environment, [(b1.clone(), vec![("y", int(8))])], &[]).unwrap_err(),
-        ObjectClosureRefusal {
-            object: Box::new(b1),
+        ObjectClosure::new(
+            &environment,
+            [(b1.clone(), vec![("y", int(8))])],
+            &[],
+            &crate::kernel::bounds(),
+            &crate::kernel::storage()
+        )
+        .unwrap_err(),
+        ObjectClosureError::Invalid(ObjectClosureRefusal {
+            object: b1,
             cause: ObjectClosureCause::Attribute(ConstructionRefusal {
                 component: Component::Field("x".to_owned()),
                 cause: ConstructionCause::MissingField,
             }),
-        }
+        })
     );
 }
 
@@ -604,7 +619,7 @@ fn an_inherited_field_is_flattened_into_the_subtype() {
 #[trace("FSpec-TC-196", "FSpec-FR-151-AC-1")]
 #[test]
 fn a_redefined_field_is_hidden_and_its_redefiner_takes_its_slot() {
-    let environment = TypeEnvironment::new(
+    let environment = crate::kernel::type_environment(
         [],
         [
             object("M::A", vec![integer_field("x")], &[]),
@@ -629,8 +644,14 @@ fn a_redefined_field_is_hidden_and_its_redefiner_takes_its_slot() {
     assert!(exposed.stands_for(&field_ref("M::B", "x")));
 
     let b1 = reference("M::B", "b1");
-    let objects =
-        ObjectClosure::new(&environment, [(b1.clone(), vec![("x", int(3))])], &[]).unwrap();
+    let objects = ObjectClosure::new(
+        &environment,
+        [(b1.clone(), vec![("x", int(3))])],
+        &[],
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
+    )
+    .unwrap();
     assert_eq!(
         slot_integer(objects.attribute(&environment, &b1, &field_ref("M::A", "x"))),
         Integer::from(3_i64)
@@ -643,7 +664,7 @@ fn a_redefined_field_is_hidden_and_its_redefiner_takes_its_slot() {
 #[trace("FSpec-TC-196", "FSpec-FR-151-AC-1")]
 #[test]
 fn the_most_derived_redefinition_wins() {
-    let environment = TypeEnvironment::new(
+    let environment = crate::kernel::type_environment(
         [],
         [
             object("M::A", vec![integer_field("x")], &[]),
@@ -678,7 +699,7 @@ fn the_most_derived_redefinition_wins() {
 #[trace("FSpec-TC-196", "FSpec-FR-151-AC-1")]
 #[test]
 fn a_diamond_shares_one_slot_and_orders_supertypes_by_declaration() {
-    let environment = TypeEnvironment::new(
+    let environment = crate::kernel::type_environment(
         [],
         [
             object("M::A", vec![integer_field("x")], &[]),
@@ -706,6 +727,8 @@ fn a_diamond_shares_one_slot_and_orders_supertypes_by_declaration() {
             vec![("x", int(5)), ("b", int(6)), ("c", int(7)), ("d", int(8))],
         )],
         &[],
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     )
     .unwrap();
     for path in ["M::B", "M::C"] {
@@ -719,7 +742,7 @@ fn a_diamond_shares_one_slot_and_orders_supertypes_by_declaration() {
     }
 
     // Reversing `D`'s supertypes reverses the inherited order.
-    let reversed = TypeEnvironment::new(
+    let reversed = crate::kernel::type_environment(
         [],
         [
             object("M::A", vec![integer_field("x")], &[]),
@@ -748,7 +771,7 @@ fn a_diamond_shares_one_slot_and_orders_supertypes_by_declaration() {
 #[test]
 fn conflicting_redefinitions_refuse_until_a_more_derived_one_resolves_them() {
     let diamond = |d_fields: Vec<FieldDeclaration>| {
-        TypeEnvironment::new(
+        crate::kernel::type_environment(
             [],
             [
                 object("M::A", vec![integer_field("x")], &[]),
@@ -797,7 +820,7 @@ fn conflicting_redefinitions_refuse_until_a_more_derived_one_resolves_them() {
 #[trace("FSpec-TC-196", "FSpec-FR-151-AC-1")]
 #[test]
 fn a_same_name_field_that_does_not_redefine_is_refused() {
-    let refusal = TypeEnvironment::new(
+    let refusal = crate::kernel::type_environment(
         [],
         [
             object("M::A", vec![integer_field("x")], &[]),
@@ -821,7 +844,7 @@ fn a_same_name_field_that_does_not_redefine_is_refused() {
 #[test]
 fn a_redefinition_of_a_field_not_inherited_is_refused() {
     let with_b_field = |target: FieldRef| {
-        TypeEnvironment::new(
+        crate::kernel::type_environment(
             [],
             [
                 object("M::A", vec![integer_field("x")], &[]),
@@ -843,7 +866,7 @@ fn a_redefinition_of_a_field_not_inherited_is_refused() {
         assert_eq!(refusal.cause, DeclarationCause::RedefinitionTarget(target));
     }
     // A type cannot redefine its own field.
-    let own = TypeEnvironment::new(
+    let own = crate::kernel::type_environment(
         [],
         [object(
             "M::A",
@@ -862,7 +885,7 @@ fn a_redefinition_of_a_field_not_inherited_is_refused() {
         DeclarationCause::RedefinitionTarget(field_ref("M::A", "x"))
     );
 
-    let record = TypeEnvironment::new(
+    let record = crate::kernel::type_environment(
         [CompositeDeclaration::new(
             fixture_key(0x11),
             "R",
@@ -887,7 +910,7 @@ fn a_redefinition_of_a_field_not_inherited_is_refused() {
 #[trace("FSpec-TC-196", "FSpec-FR-151-AC-1")]
 #[test]
 fn a_renamed_redefinition_replaces_the_inherited_name() {
-    let environment = TypeEnvironment::new(
+    let environment = crate::kernel::type_environment(
         [],
         [
             object("M::A", vec![integer_field("x")], &[]),
@@ -907,28 +930,43 @@ fn a_renamed_redefinition_replaces_the_inherited_name() {
     assert!(environment.attribute(effective("M::A"), "x").is_some());
 
     let b1 = reference("M::B", "b1");
-    let objects =
-        ObjectClosure::new(&environment, [(b1.clone(), vec![("y", int(5))])], &[]).unwrap();
+    let objects = ObjectClosure::new(
+        &environment,
+        [(b1.clone(), vec![("y", int(5))])],
+        &[],
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
+    )
+    .unwrap();
     assert_eq!(
         slot_integer(objects.attribute(&environment, &b1, &field_ref("M::A", "x"))),
         Integer::from(5_i64)
     );
     assert_eq!(
-        ObjectClosure::new(&environment, [(b1.clone(), vec![("x", int(5))])], &[]).unwrap_err(),
-        ObjectClosureRefusal {
-            object: Box::new(b1),
+        ObjectClosure::new(
+            &environment,
+            [(b1.clone(), vec![("x", int(5))])],
+            &[],
+            &crate::kernel::bounds(),
+            &crate::kernel::storage()
+        )
+        .unwrap_err(),
+        ObjectClosureError::Invalid(ObjectClosureRefusal {
+            object: b1,
             cause: ObjectClosureCause::Attribute(ConstructionRefusal {
                 component: Component::Field("x".to_owned()),
                 cause: ConstructionCause::UndeclaredField,
             }),
-        }
+        })
     );
 }
 
 fn int_field(name: &str, lower: i64, upper: i64) -> FieldDeclaration {
     FieldDeclaration::new(
         name,
-        ValueType::Int(IntegerInterval::new(Integer::from(lower), Integer::from(upper)).unwrap()),
+        ValueType::Int(
+            crate::kernel::interval(Integer::from(lower), Integer::from(upper)).unwrap(),
+        ),
         Presence::Required,
     )
 }
@@ -938,7 +976,7 @@ fn int_field(name: &str, lower: i64, upper: i64) -> FieldDeclaration {
 #[trace("FSpec-TC-196", "FSpec-FR-151-AC-2")]
 #[test]
 fn a_narrowing_redefinition_is_admitted() {
-    let environment = TypeEnvironment::new(
+    let environment = crate::kernel::type_environment(
         [],
         [
             object(
@@ -970,7 +1008,7 @@ fn a_narrowing_redefinition_is_admitted() {
 #[test]
 fn a_widening_redefinition_is_refused() {
     let widening = |b_field: FieldDeclaration| {
-        TypeEnvironment::new(
+        crate::kernel::type_environment(
             [],
             [
                 object("M::A", vec![int_field("x", 0, 9)], &[]),
@@ -991,16 +1029,17 @@ fn a_widening_redefinition_is_refused() {
         FieldDeclaration::new("x", ValueType::Boolean, Presence::Required),
         FieldDeclaration::new(
             "x",
-            int_field("x", 0, 9).value_type().clone(),
+            crate::type_copy(int_field("x", 0, 9).value_type()),
             Presence::Optional,
         ),
     ] {
-        let refusal = widening(b_field.clone());
-        assert_eq!(refusal.declaration, "M::B", "{b_field:?}");
+        let label = format!("{b_field:?}");
+        let refusal = widening(b_field);
+        assert_eq!(refusal.declaration, "M::B", "{label}");
         assert_eq!(
             refusal.cause,
             DeclarationCause::RedefinitionWidens(field_ref("M::A", "x")),
-            "{b_field:?}"
+            "{label}"
         );
         assert_eq!(refusal.code(), "ill_typed");
     }
@@ -1014,7 +1053,7 @@ fn a_widening_redefinition_is_refused() {
 #[trace("FSpec-TC-196", "FSpec-FR-151-AC-2")]
 #[test]
 fn the_most_derived_redefinition_must_narrow_every_field_it_hides() {
-    let refusal = TypeEnvironment::new(
+    let refusal = crate::kernel::type_environment(
         [],
         [
             object("M::A", vec![integer_field("x")], &[]),
@@ -1056,7 +1095,7 @@ fn reference_field(name: &str, target: &str) -> FieldDeclaration {
 #[test]
 fn a_reference_field_is_redefined_by_the_same_or_a_subtype_reference() {
     let redefined = |b_field: FieldDeclaration| {
-        TypeEnvironment::new(
+        crate::kernel::type_environment(
             [],
             [
                 object("M::A", vec![reference_field("o", "M::A")], &[]),
@@ -1099,14 +1138,16 @@ fn record_and_tuple_admit_a_subtype_reference_by_conformance() {
     let record_key = fixture_key(0x21);
     let tuple_key = fixture_key(0x22);
     let target = ValueType::Reference(effective("M::CV"));
-    let environment = TypeEnvironment::new(
+    let environment = crate::kernel::type_environment(
         [
             CompositeDeclaration::new(
                 record_key.clone(),
                 "R",
                 CompositeShape::Record(vec![FieldDeclaration::new(
                     "r",
-                    target.clone(),
+                    target
+                        .checked_copy(&crate::kernel::bounds(), &crate::kernel::storage())
+                        .expect("copied"),
                     Presence::Required,
                 )]),
             ),
@@ -1125,161 +1166,63 @@ fn record_and_tuple_admit_a_subtype_reference_by_conformance() {
     environment
         .record(
             record_key.clone(),
-            vec![("r", FieldValue::Present(sub.clone()))],
+            vec![(
+                "r",
+                FieldValue::Present(
+                    sub.checked_copy(&crate::kernel::bounds(), &crate::kernel::storage())
+                        .expect("copied"),
+                ),
+            )],
+            &crate::kernel::bounds(),
+            &crate::kernel::storage(),
         )
         .expect("a Sub reference fits a Reference<M::CV> field");
     environment
-        .tuple(tuple_key.clone(), vec![sub])
+        .tuple(
+            tuple_key.clone(),
+            vec![sub],
+            &crate::kernel::bounds(),
+            &crate::kernel::storage(),
+        )
         .expect("a Sub reference fits a Reference<M::CV> position");
     assert_eq!(
         environment
             .record(
                 record_key.clone(),
-                vec![("r", FieldValue::Present(other.clone()))]
+                vec![(
+                    "r",
+                    FieldValue::Present(
+                        other
+                            .checked_copy(&crate::kernel::bounds(), &crate::kernel::storage())
+                            .expect("copied")
+                    )
+                )],
+                &crate::kernel::bounds(),
+                &crate::kernel::storage(),
             )
             .unwrap_err(),
-        ConstructionRefusal {
+        ConstructionError::Refused(ConstructionRefusal {
             component: Component::Field("r".to_owned()),
             cause: ConstructionCause::TypeMismatch,
-        }
+        })
     );
     assert_eq!(
         environment
-            .tuple(tuple_key.clone(), vec![other])
+            .tuple(
+                tuple_key.clone(),
+                vec![other],
+                &crate::kernel::bounds(),
+                &crate::kernel::storage(),
+            )
             .unwrap_err(),
-        ConstructionRefusal {
+        ConstructionError::Refused(ConstructionRefusal {
             component: Component::Position(0),
             cause: ConstructionCause::TypeMismatch,
-        }
+        })
     );
 }
 
 // ---- admission work budget -------------------------------------------------
-
-/// A linear chain `M::T0 <- M::T1 <- ...` of `depth` types, each declaring
-/// one integer field of its own.
-fn chain(depth: usize) -> Vec<ObjectTypeDeclaration> {
-    (0..depth)
-        .map(|level| {
-            let label = format!("M::T{level}");
-            let supertypes = match level.checked_sub(1) {
-                Some(previous) => vec![effective(&format!("M::T{previous}"))],
-                None => vec![],
-            };
-            ObjectTypeDeclaration::new(
-                effective(&label),
-                label,
-                vec![integer_field(&format!("f{level}"))],
-            )
-            .with_supertypes(supertypes)
-        })
-        .collect()
-}
-
-/// The flattened slots of a `depth`-type chain: type `k` has `k + 1`.
-fn chain_slots(depth: u64) -> u64 {
-    depth * (depth + 1) / 2
-}
-
-/// The work-budget stage limit an admission stopped at (FR-082, ADR-014
-/// B-3): the refused charge's cumulative total passes the bound, and it
-/// carries no locus.
-fn work_limit(admission: Admission<TypeEnvironment>) -> LimitExceeded {
-    let Stopped::Limit(limit) = stage_failure(admission.unwrap_err())
-        .into_refused()
-        .expect_err("a work-budget stage limit, not a refusal")
-    else {
-        panic!("a stage limit, not a cancellation");
-    };
-    assert_eq!(limit.kind(), LimitKind::WorkBudget);
-    assert!(limit.actual() > u128::from(limit.configured_bound()));
-    assert_eq!(limit.locus(), None);
-    limit
-}
-
-fn work_units(work_units: u64) -> TypeEnvironmentLimits {
-    TypeEnvironmentLimits {
-        work_units,
-        ..TypeEnvironmentLimits::default()
-    }
-}
-
-/// A 5,000-type chain holds 12.5 million flattened slots. Admission charges
-/// its ancestor closure and flattening to the default `work_units` budget
-/// and stops at a work-budget stage limit naming it, instead of running
-/// unmetered; a 1,000-type chain fits and admits.
-#[trace("TC-220", "FR-082-AC-7")]
-#[test]
-fn a_deep_chain_refuses_the_admission_work_budget() {
-    let limit = work_limit(TypeEnvironment::new([], chain(5_000)));
-    assert_eq!(limit.configured_bound(), DEFAULT_WORK_UNITS);
-    assert_eq!(
-        limit.catalog_code(),
-        CatalogCode::new("stage_limit_exceeded", "work-budget-exceeded")
-    );
-
-    let environment = TypeEnvironment::new([], chain(1_000)).unwrap();
-    assert_eq!(
-        environment.attributes(effective("M::T999")).unwrap().len(),
-        1_000
-    );
-}
-
-/// Admission work grows with the flattened output, not faster: a linear
-/// chain of every depth admits within four units a flattened slot, and
-/// refuses when given fewer units than it has slots, so each slot is
-/// charged. The pre-budget algorithm's all-pairs scans cost a cube of the
-/// depth; so would any regression back to them.
-#[trace("TC-220", "FR-082-AC-7")]
-#[test]
-fn a_linear_chain_costs_admission_work_linear_in_its_flattened_slots() {
-    for depth in [50_u64, 100, 200, 400] {
-        let types = || chain(usize::try_from(depth).unwrap());
-        let slots = chain_slots(depth);
-        assert!(
-            TypeEnvironment::bounded([], types(), work_units(4 * slots)).is_ok(),
-            "depth {depth} admits within 4 units a slot"
-        );
-        let limit = work_limit(TypeEnvironment::bounded([], types(), work_units(slots)));
-        assert_eq!(limit.configured_bound(), slots, "depth {depth}");
-    }
-}
-
-/// `M::W` with `width` direct supertypes `M::R0..`, each a root declaring
-/// one field: `2 * width + 1` flattened slots in all.
-fn wide(width: usize) -> Vec<ObjectTypeDeclaration> {
-    let roots: Vec<String> = (0..width).map(|root| format!("M::R{root}")).collect();
-    let mut types: Vec<ObjectTypeDeclaration> = roots
-        .iter()
-        .enumerate()
-        .map(|(root, label)| object(label, vec![integer_field(&format!("r{root}"))], &[]))
-        .collect();
-    let supertypes: Vec<&str> = roots.iter().map(String::as_str).collect();
-    types.push(object("M::W", vec![integer_field("w")], &supertypes));
-    types
-}
-
-/// Wide multiple inheritance is charged what it costs: one type with 2,000
-/// direct supertypes gathers their ancestor sets and sorts them once, and
-/// admission stays within a fixed number of units a flattened slot (the
-/// sort's `log` factor included); a budget below the slot count refuses.
-#[trace("TC-220", "FR-082-AC-7")]
-#[test]
-fn wide_multiple_inheritance_costs_admission_work_bounded_in_its_slots() {
-    for width in [500_u64, 2_000] {
-        let types = || wide(usize::try_from(width).unwrap());
-        let slots = 2 * width + 1;
-        let environment = TypeEnvironment::bounded([], types(), work_units(24 * slots)).unwrap();
-        assert_eq!(
-            environment.attributes(effective("M::W")).unwrap().len(),
-            usize::try_from(width + 1).unwrap()
-        );
-        let limit = work_limit(TypeEnvironment::bounded([], types(), work_units(slots)));
-        assert_eq!(limit.configured_bound(), slots, "width {width}");
-    }
-}
-
-// ---- object_type_supertypes -------------------------------------------------
 
 /// The bridge re-keys every object type of a normalized view injectively.
 /// Two object-type records under one key never reach it: normalization
@@ -1310,7 +1253,7 @@ fn object_type_supertypes_rekeys_a_view_and_normalization_refuses_a_shared_key()
             object_type_record("model.A", &["model.A"]),
         ],
     );
-    match normalize(&shared, ModelNormalizationLimits::UNLIMITED) {
+    match crate::kernel::normalize(&shared, ModelNormalizationLimits::UNLIMITED) {
         NormalizeOutcome::Refused(refusals) => {
             assert!(
                 refusals.iter().any(|refusal| refusal.cause
@@ -1323,4 +1266,13 @@ fn object_type_supertypes_rekeys_a_view_and_normalization_refuses_a_shared_key()
         }
         other => panic!("expected normalization to refuse a shared key, got {other:?}"),
     }
+}
+
+fn conforms(environment: &TypeEnvironment, sub: &EffectiveId, sup: &EffectiveId) -> bool {
+    crate::kernel::built(environment.conforms(
+        sub,
+        sup,
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
+    ))
 }

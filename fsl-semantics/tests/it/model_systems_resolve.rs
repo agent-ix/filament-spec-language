@@ -24,7 +24,7 @@ use fsl_semantics::model::domain_package::{
 use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
 use fsl_semantics::model::key::EffectiveId;
 use fsl_semantics::model::normalize::{
-    normalize, EffectiveView, ModelRefusal, ModelRefusalCause, NormalizeOutcome,
+    EffectiveView, ModelRefusal, ModelRefusalCause, NormalizeOutcome,
 };
 use fsl_semantics::model::qualified::{
     resolve_systems, ModelAlias, ResolveFailure, ResolvedSystemsElement,
@@ -125,7 +125,7 @@ fn world_of(admitted_package: DomainPackage, viewed_package: &DomainPackage) -> 
     let admitted =
         AdmittedModelPackage::admit(admitted_package, &mut meter).expect("fixture Y is admitted");
     let NormalizeOutcome::Completed(view) =
-        normalize(viewed_package, ModelNormalizationLimits::UNLIMITED)
+        crate::kernel::normalize(viewed_package, ModelNormalizationLimits::UNLIMITED)
     else {
         panic!("fixture Y normalizes");
     };
@@ -630,7 +630,8 @@ fn a_view_holding_only_another_owners_entry_refuses() {
 }
 
 fn viewed_owner_ids(package: &DomainPackage) -> usize {
-    let NormalizeOutcome::Completed(view) = normalize(package, ModelNormalizationLimits::UNLIMITED)
+    let NormalizeOutcome::Completed(view) =
+        crate::kernel::normalize(package, ModelNormalizationLimits::UNLIMITED)
     else {
         panic!("normalizes");
     };

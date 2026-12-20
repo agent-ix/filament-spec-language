@@ -4,7 +4,7 @@
 pub(super) mod clause_set;
 
 use filament_exact::{NodeKey, ObjectReference, Value};
-use fsl_semantics::model::object_environment::{ReferenceOriginProjectionError, ReferenceOrigins};
+use fsl_semantics::model::object_environment::ReferenceOrigins;
 use fsl_semantics::model::observation::{
     AdmissionUsage, AdmittedObservations, AdmittedValueOrigins, Observation,
     OperationContractObservations, SelfKind,
@@ -330,7 +330,7 @@ fn binding_frame<'name>(
         for parameter in parameters {
             let mut admitted = None;
             for (name, value) in observations.parameters() {
-                text_comparison(values, parameter, name)?;
+                text_comparison(values)?;
                 if name == parameter {
                     admitted = Some(value);
                     break;
@@ -353,7 +353,7 @@ fn binding_frame<'name>(
             };
             let mut original = None;
             for (name, origins) in &observations.origins().parameters {
-                text_comparison(values, parameter, name)?;
+                text_comparison(values)?;
                 if name == parameter {
                     original = Some(origins);
                     break;
@@ -386,17 +386,7 @@ fn binding_frame<'name>(
     })
 }
 
-fn text_comparison(
-    values: &mut Values<'_>,
-    left: &str,
-    right: &str,
-) -> Result<(), ModelKeyExpansionError> {
-    let units = left
-        .len()
-        .checked_add(right.len())
-        .and_then(|units| units.checked_add(1))
-        .and_then(|units| u64::try_from(units).ok())
-        .ok_or(super::ModelKeyError::SizeOverflow)?;
+fn text_comparison(values: &mut Values<'_>) -> Result<(), ModelKeyExpansionError> {
     let work = values.poll();
     values.required(work)
 }
@@ -406,9 +396,19 @@ pub(super) fn copied_origins(
     original: &AdmittedValueOrigins,
 ) -> Result<AdmittedValueOrigins, ExpansionStop> {
     walk.prepare_native_values(&mut |values| {
-        original
-            .try_clone_with_budget(values.budget)
-            .map_err(|original| super::ModelKeyError::Origins(original).into())
+        // A copy shares the original origin backings; it owns only its
+        // handles and its parameter-name index, reserved before it grows.
+        let room = values.storage(std::mem::size_of::<AdmittedValueOrigins>());
+        values.required(room)?;
+        for name in original.parameters.keys() {
+            let entry = name
+                .len()
+                .checked_add(std::mem::size_of::<(String, ReferenceOrigins)>())
+                .ok_or(super::ModelKeyError::SizeOverflow)?;
+            let room = values.storage(entry);
+            values.required(room)?;
+        }
+        Ok(original.clone())
     })
 }
 
@@ -416,7 +416,8 @@ pub(super) fn clone_origins(
     values: &mut Values<'_>,
     original: &ReferenceOrigins,
 ) -> Result<ReferenceOrigins, ModelKeyExpansionError> {
-    original
-        .try_clone_with_budget(values.budget)
-        .map_err(|_| super::ModelKeyError::Origins(ReferenceOriginProjectionError::Denied).into())
+    // A copy shares the original origin backing; it owns only its handle.
+    let room = values.storage(std::mem::size_of::<ReferenceOrigins>());
+    values.required(room)?;
+    Ok(original.clone())
 }

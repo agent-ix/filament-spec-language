@@ -13,7 +13,7 @@ use ix_trace_rs::implements;
 use super::window_start::{AtOrigin, WindowStart};
 use super::{GuardedStep, TimedBehaviour, TimedState, TimedStop, TimedSystem};
 use crate::context::EvalContext;
-use crate::simulation::choice::{weighted_choice_counted, ChoicePoint};
+use crate::simulation::choice::{weighted_choice_counted, ChoicePoint, WeightsRefusal};
 use crate::simulation::model::TransitionId;
 use crate::simulation::sampled::{
     draw_timed_delay, take_enabled_step, TimedDelayDraw, TimedDelayRefusal,
@@ -155,7 +155,7 @@ pub struct TimedSample {
 }
 
 /// A timed sampling request refused before a sample can be completed.
-#[derive(Clone, Debug, thiserror::Error)]
+#[derive(Debug, thiserror::Error)]
 pub enum TimedSampleStop {
     /// A race could not be sampled.
     #[error(transparent)]
@@ -211,8 +211,7 @@ pub fn sample_timed(
     workload: &Workload,
     at: ChoicePoint,
     q: u32,
-    horizon: &Rational,
-    max_sample_steps: u64,
+    (horizon, max_sample_steps): (&Rational, u64),
     ctx: &mut EvalContext<'_>,
 ) -> Result<TimedSample, TimedSampleStop> {
     sample_timed_from(
@@ -342,12 +341,12 @@ pub fn sample_timed_from(
             let post_state = key_of(system, &race_step.state, ctx)?;
             let step = SampledStep {
                 transition: TransitionId::Operation(race_step.transition),
-                delay: Some(Numbers::of(ctx).copy(&race_step.delay)?),
+                delay: Some(race_step.delay.clone()),
                 post_state,
                 draws: race_step.draws,
-                random: Vec::new(),
-                probability: Numbers::of(ctx).copy(&race_step.probability)?,
-                rewards,
+                random: StorageBox::admitted(Vec::new(), ctx.bounds(), ctx.builder())?,
+                probability: race_step.probability.clone(),
+                rewards: StorageBox::admitted(rewards, ctx.bounds(), ctx.builder())?,
             };
             if passes {
                 break 'run SampleEnd::Crossing(Box::new(step));
@@ -406,7 +405,7 @@ pub(crate) fn quiescent_end(
     if let Some((locked, delay)) = time_locked(system, state, remaining.as_ref(), ctx)? {
         return Ok(SampleEnd::TimeLock {
             state: key_of(system, &locked, ctx)?,
-            stamp: Numbers::of(ctx).add(stamp, &delay)?,
+            stamp: boxed(Numbers::of(ctx).add(stamp, &delay)?, ctx)?,
         });
     }
     let tail = match window_end {
@@ -590,7 +589,7 @@ pub fn step_rewards(
     ctx: &mut EvalContext<'_>,
 ) -> Result<Vec<(Identifier, Value)>, TimedSampleStop> {
     let model = system.model_system();
-    if model.zero_rewards().is_empty() {
+    if !model.has_rewards() {
         return Ok(Vec::new());
     }
     let actions = model
@@ -601,8 +600,12 @@ pub fn step_rewards(
         .iter()
         .flat_map(|action| &action.draws)
         .find(|draw| draw.successors.iter().any(|(taken, _)| taken == transition))
-        .map(|draw| model.declared_rewards_of(transition.operation(), &draw.rewards))
-        .ok_or_else(|| TimedRaceStop::StateKey.into())
+        .ok_or_else(|| TimedSampleStop::from(TimedRaceStop::StateKey))
+        .and_then(|draw| {
+            model
+                .declared_rewards_of(transition.operation(), &draw.rewards, ctx)
+                .map_err(TimedSampleStop::from)
+        })
 }
 
 /// The enabled actions of a tick subject at `state`, restricted to the
@@ -656,7 +659,7 @@ fn tick_step(
     };
     let model = system.model_system();
     let key = key_of(system, state, ctx)?;
-    let taken = take_enabled_step(model, workload, &actions, &key, at)
+    let taken = take_enabled_step(model, workload, &actions, &key, at, ctx)
         .map_err(|stop| TimedSampleStop::Step(Box::new(stop)))?;
     let TransitionId::Operation(transition) = &taken.transition else {
         return Err(TimedRaceStop::StateKey.into());
@@ -672,7 +675,7 @@ fn tick_step(
     let post_state = key_of(system, &next, ctx)?;
     let sampled = SampledStep {
         transition: taken.transition,
-        delay: Some(Numbers::of(ctx).zero()?),
+        delay: Some(boxed(Numbers::of(ctx).zero()?, ctx)?),
         post_state,
         draws: taken.draws,
         random: taken.random,
@@ -740,8 +743,9 @@ pub fn sample_timed_race(
             });
         }
         let point = ChoicePoint { choice, ..at };
-        let drawn = match draw_timed_delay(distribution, &window.intervals, point, q) {
+        let drawn = match draw_timed_delay(distribution, &window.intervals, point, q, ctx) {
             Ok(drawn) => drawn,
+            Err(TimedDelayRefusal::Stopped(stop)) => return Err(stop.into()),
             Err(TimedDelayRefusal::NoMass) => continue,
             Err(TimedDelayRefusal::NoGridPoint) => return Err(TimedRaceStop::NoGridDelay),
             Err(TimedDelayRefusal::Internal(fault)) => return Err(TimedRaceStop::Internal(fault)),
@@ -765,8 +769,8 @@ pub fn sample_timed_race(
         } = drawn;
         let candidate = Candidate {
             step: window.transition,
-            delay: boxed(delay, ctx)?,
-            delay_probability: boxed(probability, ctx)?,
+            delay,
+            delay_probability: probability,
             choice: drew,
             ties: Vec::new(),
         };
@@ -815,7 +819,7 @@ pub fn sample_timed_race(
             choice: candidate.choice,
             value: DrawValue::Delay {
                 identity: candidate.step.transition().clone(),
-                delay: Numbers::of(ctx).copy(&candidate.delay)?,
+                delay: candidate.delay.clone(),
             },
         });
     }
@@ -852,7 +856,7 @@ pub fn sample_timed_race(
             operations.push((operation, vec![index]));
         }
         let point = ChoicePoint { choice, ..at };
-        let selected = choose(&weights, point)?;
+        let selected = choose(&weights, point, ctx)?;
         let (Some((_, identities)), Some(operation_weight)) =
             (operations.get(selected.index), weights.get(selected.index))
         else {
@@ -876,13 +880,13 @@ pub fn sample_timed_race(
                     .ok_or(TimedRaceStop::DrawRange)?,
                 ..at
             };
-            choose(&identity_weights, point)?.index
+            choose(&identity_weights, point, ctx)?.index
         };
         let index = *identities
             .get(identity_index)
             .ok_or(TimedRaceStop::DrawRange)?;
         let count = u64::try_from(identities.len()).map_err(|_| TimedRaceStop::DrawRange)?;
-        let count = Numbers::of(ctx).from_count(count)?;
+        let count = Numbers::of(ctx).count(count)?;
         tie_factors.push(quotient(&op_probability, &count, ctx)?);
         let identities = identities.len();
         let mut candidate = tied.remove(index);
@@ -971,16 +975,24 @@ struct Chosen {
     consumed: bool,
 }
 
-fn choose(weights: &[Rational], at: ChoicePoint) -> Result<Chosen, TimedRaceStop> {
+fn choose(
+    weights: &[Rational],
+    at: ChoicePoint,
+    ctx: &EvalContext<'_>,
+) -> Result<Chosen, TimedRaceStop> {
     if weights.len() == 1 {
         return Ok(Chosen {
             index: 0,
             consumed: false,
         });
     }
-    let (index, _) = weighted_choice_counted(at, weights);
+    let (index, _) = weighted_choice_counted(at, weights, ctx.bounds(), ctx.builder());
+    let index = index.map_err(|refusal| match refusal {
+        WeightsRefusal::Stopped(stop) => TimedRaceStop::from(stop),
+        _ => TimedRaceStop::DrawRange,
+    })?;
     Ok(Chosen {
-        index: index.map_err(|_| TimedRaceStop::DrawRange)?,
+        index,
         consumed: true,
     })
 }

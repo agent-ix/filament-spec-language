@@ -17,8 +17,8 @@ mod expression;
 pub mod stop;
 
 use filament_exact::{
-    Bounds, Integer, IntegerInterval, MapValue, NumericMembershipFailure, PhysicalStop, Rational,
-    RationalDomain, StorageBudget, Stop, Value,
+    Bounds, Integer, IntegerInterval, MapValue, NumericMembershipFailure, PhysicalStop, Stop,
+    StorageBudget, Value,
 };
 
 pub(crate) use expression::call_prepared_package_function;
@@ -32,7 +32,6 @@ pub(crate) use expression::evaluate_generated_package_protocol_slot;
 pub(crate) use expression::evaluate_owned_package_protocol_frame_diagnostic;
 pub(crate) use expression::evaluate_protocol_slot_diagnostic;
 pub(crate) use expression::evaluate_source_clause_with_observation;
-pub(crate) use expression::native_frame_key_work;
 pub(crate) use expression::native_frame_keys_equal;
 pub(crate) use expression::native_protocol_session_policy;
 pub(crate) use expression::package_node_reads_diagnostic;
@@ -170,21 +169,6 @@ pub(crate) fn interval_contains(
         .map_err(membership_stop)
 }
 
-/// Whether `domain` holds `value`, under the route's integer-size limit and
-/// cancellation.
-///
-/// # Errors
-/// The value-limit or cancellation stop of the bounded membership test.
-pub(crate) fn domain_contains(
-    domain: &RationalDomain,
-    value: &Rational,
-    bounds: &Bounds,
-) -> Result<bool, Stop> {
-    domain
-        .try_contains_bounded(value, bounds.limits().integer_bits, bounds.cancel())
-        .map_err(membership_stop)
-}
-
 /// The stop a bounded membership test reports instead of an answer.
 pub(crate) fn membership_stop(failure: NumericMembershipFailure) -> Stop {
     use filament_exact::{LimitKind, Needed};
@@ -253,7 +237,7 @@ pub(crate) use expression::{
     bare_post_targets, evaluate_bare_probability_predicate, evaluate_bare_state_graph_predicate,
     evaluate_bare_terminal_predicate, package_constraint_reads, package_guard_reads,
     package_node_reads, package_operation_footprint, package_slot_reads, package_term_reads,
-    source_post_targets, ProjectedClause, StateGraphOver,
+    selection_stop, source_post_targets, ProjectedClause, StateGraphOver,
 };
 pub(crate) use expression::{evaluate_guard_at_claim, evaluate_holds_at_claim};
 pub(crate) use expression::{

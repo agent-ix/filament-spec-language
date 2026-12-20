@@ -114,6 +114,16 @@ pub(crate) struct KeyBounds<'a> {
     storage: StorageBudget,
 }
 
+impl<'a> KeyBounds<'a> {
+    /// The caller's bounds and a handle on its builder storage.
+    pub(crate) fn new(bounds: &'a Bounds, storage: &StorageBudget) -> Self {
+        Self {
+            bounds,
+            storage: storage.clone(),
+        }
+    }
+}
+
 /// What a model identity construction runs under: a route's context, or the
 /// bounds already taken from one.
 pub(crate) trait KeyRoute<'a> {
@@ -170,19 +180,6 @@ impl OrdinaryBounds {
 
     pub(super) const fn storage(&self) -> &StorageBudget {
         &self.storage
-    }
-
-    /// The kernel bounds these are.
-    pub(super) fn kernel(&self) -> KeyBounds<'_> {
-        KeyBounds {
-            bounds: &self.bounds,
-            storage: self.storage.clone(),
-        }
-    }
-
-    /// An admission over these bounds.
-    pub(super) fn admission(&self) -> KeyAdmission<'_> {
-        KeyAdmission::new(&self.kernel())
     }
 }
 
@@ -377,11 +374,11 @@ pub(super) struct KeyScope<'a> {
 impl<'a> KeyScope<'a> {
     pub(super) fn new(
         identity: filament_semantic_value::identity_limits::IdentityLimits,
-        ctx: &EvalContext<'a>,
+        route: &impl KeyRoute<'a>,
     ) -> Self {
         Self {
             identity,
-            admission: KeyAdmission::new(ctx),
+            admission: KeyAdmission::new(route),
             refused: RefCell::new(None),
         }
     }
@@ -407,7 +404,10 @@ impl<'a> KeyScope<'a> {
             return Err(error);
         }
         self.admission.poll()?;
-        result.map_err(|_| ModelKeyError::Unsupported("model copy admission"))
+        result.map_err(|stop| match stop.into_kernel_stop() {
+            Ok(stop) => ModelKeyError::Stopped(stop),
+            Err(_) => ModelKeyError::Unsupported("model copy admission"),
+        })
     }
 
     pub(super) fn finish<T>(
@@ -692,7 +692,7 @@ impl<'a> OwnershipScope<'a> {
 
 pub(crate) use copy::{
     own_clause_outcome, own_declaration, own_effect, own_effective, own_model_state, own_reference,
-    own_semantic_incomplete, own_stop, own_transition, own_value,
+    own_semantic_incomplete, own_transition, own_value,
 };
 
 /// Routes for tests: roomy value limits and a chosen builder bound.

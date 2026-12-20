@@ -329,8 +329,8 @@ impl<'owner> LoadBufferingDiagnostics<'owner> {
         })?;
         let keys = source
             .checked()
-            .diagnostic_protocol_keys_with_work(system.protocol_name, &mut |units| {
-                source_work(self.owner, units)
+            .diagnostic_protocol_keys_with_work(system.protocol_name, &mut |_| {
+                source_work(self.owner)
             })
             .map_err(before)?
             .ok_or_else(|| {
@@ -394,7 +394,7 @@ impl<'owner> LoadBufferingDiagnostics<'owner> {
         field_setup_slot(self.owner, &mut states)
             .map_err(|original| before(native::Stop::Projection(original)))?;
         states.push(observed.state());
-        driver::work(self.owner, 1)
+        driver::work(self.owner)
             .map_err(|original| before(native::Stop::Projection(original)))?;
         let declaration = system
             .selected_diagnostic_over()
@@ -402,7 +402,7 @@ impl<'owner> LoadBufferingDiagnostics<'owner> {
             .map(|(declaration, _original_reference)| declaration);
         let borrowed_population = match (declaration, observed.origin_custody()) {
             (Some(declaration), Some((indices, _))) => indices
-                .population_node_with_work(declaration, &mut |units| source_work(self.owner, units))
+                .population_node_with_work(declaration, &mut |_| source_work(self.owner))
                 .map_err(before)?,
             _ => None,
         };
@@ -626,7 +626,7 @@ fn mint_source_population(
     use filament_exact::InvalidNodeKey;
     use fsl_foundation::diagnostic::EncodingRefusal;
 
-    source_work(owner, 1)?;
+    source_work(owner)?;
     let view =
         fsl_semantics::model::key::population_node_identity(declaration).map_err(|original| {
             match original {
@@ -660,7 +660,7 @@ fn remember(first: &RefCell<Option<driver::Stop>>, original: driver::Stop) {
     }
 }
 #[implements("FR-226-AC-13")]
-fn source_work(owner: &DiagnosticBudget, units: u64) -> Result<(), native::Stop> {
+fn source_work(owner: &DiagnosticBudget) -> Result<(), native::Stop> {
     owner
         .bounds()
         .poll()

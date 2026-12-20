@@ -239,7 +239,6 @@ pub(crate) fn check_with_checker(
         &dyn RewardEvaluator,
     ) -> Result<SourceCheckedGraph, Vec<SemanticCheckRefusal>>,
 ) -> Result<Checked, Vec<Refused>> {
-    let (bounds, storage) = crate::emit::tests::execution();
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let document = document(archive);
     let value: Json = serde_json::from_slice(&document).unwrap();
@@ -270,19 +269,19 @@ pub(crate) fn check_with_checker(
     .expect("S1 parses the unit");
     assert!(parsed.is_admissible(), "S1: {:?}", parsed.diagnostics());
     let built = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
-    let models = admit_unit(
+    let models = crate::kernel::admit_unit(
         &built.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
-     &bounds, &storage)
+    )
     .expect("the model selection admits");
-    let assembled = PackageDeclarations::assemble(
+    let assembled = crate::kernel::assemble(
         parsed.source().reference().clone(),
         crate::TEST_PACKAGE_NAME.to_owned(),
         built,
         models,
         vec![],
-     &bounds, &storage);
+    );
     let declarations = match assembled {
         Ok(declarations) => declarations,
         Err(refusal) => {

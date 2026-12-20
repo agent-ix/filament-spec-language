@@ -113,8 +113,6 @@ pub enum Rule {
     WitnessGuard,
     /// `validated-witness`: a decisive reading shows the violation.
     WitnessViolation,
-    /// The item's work limit stopped the check.
-    WorkLimit,
 }
 
 impl Rule {
@@ -137,7 +135,6 @@ impl Rule {
             Self::WitnessUnique => "witness-unique",
             Self::WitnessGuard => "witness-guard",
             Self::WitnessViolation => "witness-violation",
-            Self::WorkLimit => "work-limit",
         }
     }
 }
@@ -171,8 +168,7 @@ impl Rule {
             | Self::WitnessPicard
             | Self::WitnessUnique
             | Self::WitnessGuard
-            | Self::WitnessViolation
-            | Self::WorkLimit => false,
+            | Self::WitnessViolation => false,
         }
     }
 }

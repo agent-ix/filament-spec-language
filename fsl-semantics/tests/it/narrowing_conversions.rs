@@ -18,7 +18,7 @@ fn check(source: &str, mode: CheckMode) -> Result<SourceCheckedGraph, Vec<Semant
     )
     .unwrap();
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
-    PackageDeclarations::assemble(
+    crate::kernel::assemble(
         parsed.source().reference().clone(),
         crate::TEST_PACKAGE_NAME.to_owned(),
         fsl_forms::build_unit(&parsed).unwrap(),

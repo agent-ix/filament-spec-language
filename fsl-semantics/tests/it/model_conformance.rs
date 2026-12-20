@@ -23,8 +23,7 @@ use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
 use fsl_semantics::model::index::ModelIndex;
 use fsl_semantics::model::key::{EffectiveId, RULE_REDEFINE};
 use fsl_semantics::model::normalize::{
-    normalize, EffectiveParameterType, EffectiveView, ModelRefusalCause, NormalizeOutcome,
-    ViewEntry,
+    EffectiveParameterType, EffectiveView, ModelRefusalCause, NormalizeOutcome, ViewEntry,
 };
 use ix_trace_rs::trace;
 
@@ -260,7 +259,7 @@ fn operation_axes_charge_the_selected_type_facts_and_complete_effect_comparisons
             Some("model.A.op"),
         ));
         let package = DomainPackage::new(DomainPackageRef::fixture("bundle.h"), records);
-        let view = match normalize(&package, ModelNormalizationLimits::UNLIMITED) {
+        let view = match crate::kernel::normalize(&package, ModelNormalizationLimits::UNLIMITED) {
             NormalizeOutcome::Completed(view) => view,
             other => panic!("structural normalization must admit R{row}: {other:?}"),
         };
@@ -270,6 +269,8 @@ fn operation_axes_charge_the_selected_type_facts_and_complete_effect_comparisons
             &DeclarationKey::fixture("model.B.op"),
             &DeclarationKey::fixture("model.A.op"),
             &mut meter,
+            &crate::kernel::bounds(),
+            &crate::kernel::storage(),
         );
         let failures = match result {
             ConformanceCheckOutcome::Completed(ConformanceOutcome::Compatible) => 0,
@@ -320,14 +321,14 @@ fn ancestor_availability_is_per_walk_and_preserves_the_exact_denied_edge_record(
             records.push(object_type("model.D", vec![]));
         }
         let package = DomainPackage::new(DomainPackageRef::fixture("test/ancestor-axis"), records);
-        let view = match normalize(&package, ModelNormalizationLimits::UNLIMITED) {
+        let view = match crate::kernel::normalize(&package, ModelNormalizationLimits::UNLIMITED) {
             NormalizeOutcome::Completed(view) => view,
             other => panic!("structural fixture must normalize: {other:?}"),
         };
         let edges = if branching { 3 } else { 2 };
         let work = if branching { 3 } else { 2 };
         for limit in [0, edges - 1, edges] {
-            let normalized = normalize(
+            let normalized = crate::kernel::normalize(
                 &package,
                 ModelNormalizationLimits {
                     ancestor_steps: limit,
@@ -357,6 +358,8 @@ fn ancestor_availability_is_per_walk_and_preserves_the_exact_denied_edge_record(
                 &DeclarationKey::fixture("model.B.n"),
                 &DeclarationKey::fixture("model.A.n"),
                 &mut meter,
+                &crate::kernel::bounds(),
+                &crate::kernel::storage(),
             );
             if limit == edges {
                 assert_eq!(
@@ -419,6 +422,8 @@ fn an_unavailable_owning_axis_wins_before_an_unavailable_ancestor_edge() {
             &DeclarationKey::fixture("model.B.n"),
             &DeclarationKey::fixture("model.A.n"),
             &mut meter,
+            &crate::kernel::bounds(),
+            &crate::kernel::storage(),
         );
         let expected = if work_units == 0 {
             NormalizationIncomplete {
@@ -496,6 +501,8 @@ fn operation_parameter_presence_is_kept_under_redefinition() {
             &DeclarationKey::fixture("model.B.op"),
             &DeclarationKey::fixture("model.A.op"),
             &mut meter,
+            &crate::kernel::bounds(),
+            &crate::kernel::storage(),
         ),
         ConformanceCheckOutcome::Completed(ConformanceOutcome::Compatible)
     ));
@@ -513,6 +520,8 @@ fn operation_parameter_presence_is_kept_under_redefinition() {
             &DeclarationKey::fixture("model.B.op"),
             &DeclarationKey::fixture("model.A.op"),
             &mut meter,
+            &crate::kernel::bounds(),
+            &crate::kernel::storage(),
         )
     else {
         panic!("required parameter cannot redefine an optional parameter");
@@ -591,12 +600,15 @@ fn r01_a_compatible_field_redefinition_yields_one_effective_member_with_complete
         &redefining_key,
         &redefined_key,
         &mut meter,
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     ) {
         ConformanceCheckOutcome::Completed(ConformanceOutcome::Compatible) => {}
         other => panic!("expected Compatible ({{1,3}} conforms to {{0,5}}), got {other:?}"),
     }
 
-    let view = match normalize(&domain_package, ModelNormalizationLimits::UNLIMITED) {
+    let view = match crate::kernel::normalize(&domain_package, ModelNormalizationLimits::UNLIMITED)
+    {
         NormalizeOutcome::Completed(view) => view,
         other => panic!("expected a completed view, got {other:?}"),
     };
@@ -682,7 +694,7 @@ fn two_field_members_sharing_one_declaration_key_refuse_conflicting_binding() {
             field_member("model.B.y", "model.B", "model.A", mult(0, Some(3))),
         ],
     );
-    match normalize(&domain_package, ModelNormalizationLimits::UNLIMITED) {
+    match crate::kernel::normalize(&domain_package, ModelNormalizationLimits::UNLIMITED) {
         NormalizeOutcome::Refused(refusal) => {
             assert_eq!(
                 refusal.len(),
@@ -730,6 +742,8 @@ fn r02_a_compatible_operation_redefinition_admits_every_axis() {
         &redefining_key,
         &redefined_key,
         &mut meter,
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     ) {
         ConformanceCheckOutcome::Completed(ConformanceOutcome::Compatible) => {}
         other => panic!("expected Compatible, got {other:?}"),
@@ -757,6 +771,8 @@ fn r03_an_incompatible_operation_redefinition_reports_every_failing_axis() {
         &redefining_key,
         &redefined_key,
         &mut meter,
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     ) {
         ConformanceCheckOutcome::Completed(ConformanceOutcome::Refused(failures)) => {
             let causes: Vec<ModelRefusalCause> = failures.iter().map(|f| f.cause.clone()).collect();
@@ -824,6 +840,8 @@ fn r02_r03_r04_charge_the_spec_number_of_conformance_axes() {
             &DeclarationKey::fixture("model.B.op"),
             &DeclarationKey::fixture("model.A.op"),
             &mut meter,
+            &crate::kernel::bounds(),
+            &crate::kernel::storage(),
         );
         meter.admission_count()
     };
@@ -883,6 +901,8 @@ fn r04_an_arity_mismatch_refuses_without_checking_parameter_axes() {
         &redefining_key,
         &redefined_key,
         &mut meter,
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     ) {
         ConformanceCheckOutcome::Completed(ConformanceOutcome::Refused(failures)) => {
             assert_eq!(failures.len(), 1);
@@ -924,6 +944,8 @@ fn r05_field_multiplicity_narrowing_refuses_and_the_boundary_admits() {
         &redefining_key,
         &redefined_key,
         &mut meter,
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     ) {
         ConformanceCheckOutcome::Completed(ConformanceOutcome::Refused(failures)) => {
             assert_eq!(failures.len(), 1);
@@ -948,6 +970,8 @@ fn r05_field_multiplicity_narrowing_refuses_and_the_boundary_admits() {
         &redefining_key,
         &redefined_key,
         &mut meter,
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     ) {
         ConformanceCheckOutcome::Completed(ConformanceOutcome::Compatible) => {}
         other => panic!("expected Compatible, got {other:?}"),
@@ -987,6 +1011,8 @@ fn r06_subsetting_type_and_multiplicity_axes() {
         &subsetting_key,
         &subsetted_key,
         &mut meter,
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     ) {
         ConformanceCheckOutcome::Completed(ConformanceOutcome::Refused(failures)) => {
             assert_eq!(failures.len(), 1);
@@ -1009,6 +1035,8 @@ fn r06_subsetting_type_and_multiplicity_axes() {
         &subsetting_key,
         &subsetted_key,
         &mut meter,
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     ) {
         ConformanceCheckOutcome::Completed(ConformanceOutcome::Refused(failures)) => {
             assert_eq!(failures.len(), 1);
@@ -1031,6 +1059,8 @@ fn r06_subsetting_type_and_multiplicity_axes() {
         &subsetting_key,
         &subsetted_key,
         &mut meter,
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     ) {
         ConformanceCheckOutcome::Completed(ConformanceOutcome::Compatible) => {}
         other => panic!("expected Compatible, got {other:?}"),
@@ -1172,7 +1202,7 @@ fn a_wide_domain_and_a_literal_above_i64_max_are_decided_exactly() {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     use crate::model_operations::parse_and_build;
     use filament_semantic_value::checking::CheckingLimits;
-    use fsl_semantics::check::{CheckCause, PackageDeclarations, RefinementObligation};
+    use fsl_semantics::check::{CheckCause, RefinementObligation};
     use fsl_semantics::model::intake::SelectedModels;
 
     // The exact record fixture avoids a lossy JCS encoding above 2^53,
@@ -1240,6 +1270,8 @@ fn a_wide_domain_and_a_literal_above_i64_max_are_decided_exactly() {
             fsl_foundation::Span { start: 0, end: 1 },
             package,
             ModelNormalizationLimits::UNLIMITED,
+            &crate::kernel::bounds(),
+            &crate::kernel::storage(),
         )
         .expect("actual private normalization owner");
         let built = parse_and_build(&unit);
@@ -1251,7 +1283,7 @@ fn a_wide_domain_and_a_literal_above_i64_max_are_decided_exactly() {
             fsl_cst::SyntaxLimits::default(),
         )
         .expect("source admits");
-        let declarations = PackageDeclarations::assemble(
+        let declarations = crate::kernel::assemble(
             raw.source().reference().clone(),
             crate::TEST_PACKAGE_NAME.to_owned(),
             built,
@@ -1396,7 +1428,9 @@ fn r09_operation_redefinition_effect_axis_reaches_through_a_two_hop_field_redefi
             &ModelIndex::build(domain_package.clone()),
             &redefining_key,
             &redefined_key,
-            &mut meter
+            &mut meter,
+            &crate::kernel::bounds(),
+            &crate::kernel::storage(),
         ),
         ConformanceCheckOutcome::Completed(ConformanceOutcome::Compatible)
     );
@@ -1470,7 +1504,9 @@ fn r10_operation_redefinition_effect_axis_refuses_a_write_at_a_package_the_grant
             &ModelIndex::build(domain_package.clone()),
             &redefining_key,
             &redefined_key,
-            &mut meter
+            &mut meter,
+            &crate::kernel::bounds(),
+            &crate::kernel::storage(),
         ),
         ConformanceCheckOutcome::Completed(ConformanceOutcome::Refused(vec![AxisFailure {
             axis: "effect",
@@ -1542,7 +1578,9 @@ fn r11_operation_redefinition_effect_axis_refuses_a_chain_that_never_reaches_the
             &ModelIndex::build(domain_package.clone()),
             &redefining_key,
             &redefined_key,
-            &mut meter
+            &mut meter,
+            &crate::kernel::bounds(),
+            &crate::kernel::storage(),
         ),
         ConformanceCheckOutcome::Completed(ConformanceOutcome::Refused(vec![AxisFailure {
             axis: "effect",
@@ -1624,7 +1662,9 @@ fn r12_operation_redefinition_effect_axis_refuses_and_terminates_on_a_redefiniti
             &ModelIndex::build(domain_package.clone()),
             &redefining_key,
             &redefined_key,
-            &mut meter
+            &mut meter,
+            &crate::kernel::bounds(),
+            &crate::kernel::storage(),
         ),
         ConformanceCheckOutcome::Completed(ConformanceOutcome::Refused(vec![AxisFailure {
             axis: "effect",
@@ -1749,6 +1789,8 @@ fn check_chain(depth: u64, limits: ModelNormalizationLimits) -> ConformanceCheck
         &DeclarationKey::fixture("model.chain.redefining"),
         &DeclarationKey::fixture(format!("model.chain.{depth}.redefined")),
         &mut meter,
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     )
 }
 
@@ -1905,7 +1947,7 @@ fn c09_an_unavailable_axis_work_charge_wins_before_a_simultaneous_edge_denial() 
 fn a_type_with_more_than_128_ancestors_normalizes_and_conforms_at_default_limits() {
     const DEPTH: u64 = 130;
     let domain_package = ancestor_chain_package(DEPTH);
-    match normalize(&domain_package, ModelNormalizationLimits::UNLIMITED) {
+    match crate::kernel::normalize(&domain_package, ModelNormalizationLimits::UNLIMITED) {
         NormalizeOutcome::Completed(_) => {}
         other => panic!("expected a completed effective view, got {other:?}"),
     }
@@ -1928,10 +1970,10 @@ fn normalization_admits_an_ancestor_path_at_the_bound_and_refuses_one_longer() {
         ..ModelNormalizationLimits::UNLIMITED
     };
     assert!(matches!(
-        normalize(&ancestor_chain_package(BOUND), limits),
+        crate::kernel::normalize(&ancestor_chain_package(BOUND), limits),
         NormalizeOutcome::Completed(_)
     ));
-    match normalize(&ancestor_chain_package(BOUND + 1), limits) {
+    match crate::kernel::normalize(&ancestor_chain_package(BOUND + 1), limits) {
         NormalizeOutcome::Incomplete(incomplete) => {
             let cause = fsl_semantics::check::CheckCause::ModelIncomplete(incomplete);
             assert_eq!(

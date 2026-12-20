@@ -41,7 +41,7 @@ fn check(declarations: &str) -> Result<SourceCheckedGraph, Vec<SemanticCheckRefu
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = build_unit(&parsed).expect("S2 builds the unit");
-    PackageDeclarations::assemble(
+    crate::kernel::assemble(
         parsed.source().reference().clone(),
         crate::TEST_PACKAGE_NAME.to_owned(),
         unit,
@@ -1067,7 +1067,7 @@ fn duration_resolves_to_the_units_seconds_quantity_and_refuses_unfit_seconds() {
             .functions()
             .callable(name)
             .expect("a callable");
-        callable.parameters()[0].1.clone()
+        callable.parameters()[0].1.checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()).expect("copied")
     };
     assert_eq!(
         declared("d"),
@@ -1127,7 +1127,7 @@ fn refused_in_any_stage(declarations: &str) -> CatalogCode {
     )
     .expect("S1 reads the unit");
     let unit = build_unit(&parsed).expect("S2 builds the unit");
-    match PackageDeclarations::assemble(
+    match crate::kernel::assemble(
         parsed.source().reference().clone(),
         crate::TEST_PACKAGE_NAME.to_owned(),
         unit,
@@ -1226,7 +1226,7 @@ fn a_selected_packages_seconds_does_not_change_source_duration() {
             .expect("a callable")
             .parameters()[0]
             .1
-            .clone()
+            .checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()).expect("copied")
     };
     assert_eq!(parameter("d"), parameter("q"), "the unit's own Quantity<s>");
 }

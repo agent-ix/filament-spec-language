@@ -23,8 +23,8 @@ use filament_checked::model::state_clause::CheckedStateClause;
 use filament_checked::model::state_graph::StatePredicate;
 use filament_checked::node::{Connective, NodeKind};
 use filament_exact::{
-    FieldValue, IeeeValue, IeeeWidth, Integer, NodeKey, ObjectReference, OrderingOperator, Value,
-    ValueType,
+    Bounds, FieldValue, IeeeValue, IeeeWidth, Integer, NodeKey, ObjectReference, OrderingOperator,
+    Stop, StorageBudget, Value, ValueType,
 };
 use filament_semantic_value::declaration::EqualityOperator;
 use filament_semantic_value::location::OperationClauseKind;
@@ -41,6 +41,7 @@ pub(super) mod judge;
 #[cfg(test)]
 mod narrowing_tests;
 
+use super::clock_domain::construction_stop;
 use super::contracts::{conjunction, operation_conjunction, Conjunction};
 use super::domain::{Domain, Odometer};
 use super::encode::{self, value_enc, values_equal, Typing};
@@ -114,18 +115,19 @@ fn order_result_candidates(
     }
     let mut keyed: Vec<(Vec<u8>, Value)> = distinct.into_iter().collect();
     let mut incomparable = false;
-    keyed.sort_by(|(left_bytes, left), (right_bytes, right)| {
+    fsl_eval_kernel::try_sort_by(&mut keyed, |(left_bytes, left), (right_bytes, right)| {
         let value_order = match (left, right) {
             (Value::Float(left), Value::Float(right)) => {
                 Some(left.total_order_key().cmp(&right.total_order_key()))
             }
-            _ => filament_exact::compare_keys(left, right),
+            _ => filament_exact::compare_keys(left, right, ctx.bounds(), ctx.builder())?,
         };
         incomparable |= value_order.is_none();
-        value_order
+        Ok(value_order
             .unwrap_or(std::cmp::Ordering::Equal)
-            .then_with(|| left_bytes.cmp(right_bytes))
-    });
+            .then_with(|| left_bytes.cmp(right_bytes)))
+    })
+    .map_err(ExpansionStop::from_stop)?;
     if incomparable {
         return Err(stop(BROKEN));
     }
@@ -268,25 +270,34 @@ mod result_order_tests {
 mod charged_build_tests {
     use super::super::walk::CandidateCount;
     use super::charged_build;
+    use super::test_context;
     use ix_trace_rs::trace;
 
     /// An argument vector over the `max_candidates` bound is never built.
     #[trace("FR-226-AC-13")]
     #[test]
     fn a_vector_over_the_candidate_bound_is_not_built() {
+        let bounds = test_context::bounds();
+        let mut ctx = test_context::root(&bounds);
         let mut budget = CandidateCount::new(2);
         let mut built = 0_u32;
         for _ in 0..2 {
-            charged_build(&mut budget, || {
-                built += 1;
-                Ok(())
-            })
+            charged_build(
+                || budget.charge(&mut ctx),
+                || {
+                    built += 1;
+                    Ok(())
+                },
+            )
             .expect("within the bound");
         }
-        let refused = charged_build(&mut budget, || {
-            built += 1;
-            Ok(())
-        });
+        let refused = charged_build(
+            || budget.charge(&mut ctx),
+            || {
+                built += 1;
+                Ok(())
+            },
+        );
         assert!(refused.is_err());
         assert_eq!(built, 2);
         assert_eq!(budget.used(), 2);
@@ -334,22 +345,30 @@ mod charged_build_tests {
 pub(super) fn finite_result_constants<'a>(
     clauses: impl IntoIterator<Item = &'a CheckedOperationClause>,
     result_type: &ValueType,
-) -> Option<Vec<Value>> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<Vec<Value>>, Stop> {
     for clause in clauses {
         if clause.kind() != OperationClauseKind::Ensures || !clause.has_result() {
             continue;
         }
-        let result_slot = clause
+        let Some(result_slot) = clause
             .parameters()
             .iter()
-            .position(|(name, _)| name == "result")?;
+            .position(|(name, _)| name == "result")
+        else {
+            return Ok(None);
+        };
+        let Some(body) = StatePredicate::body(clause) else {
+            return Ok(None);
+        };
         if let Some(values) =
-            finite_result_conjunct(StatePredicate::body(clause)?, result_slot, result_type)
+            finite_result_conjunct(body, result_slot, result_type, bounds, storage)?
         {
-            return Some(values);
+            return Ok(Some(values));
         }
     }
-    None
+    Ok(None)
 }
 
 /// The authored predicate locus of the first checked `ensures` that reads
@@ -381,7 +400,9 @@ pub(super) fn result_contract_locus<'a>(
 pub(super) fn finite_state_result_constants<'a>(
     clauses: impl IntoIterator<Item = &'a CheckedStateClause>,
     result_type: &ValueType,
-) -> Option<Vec<Value>> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<Vec<Value>>, Stop> {
     for clause in clauses {
         if clause.kind() != filament_semantic_value::temporal::StateClauseKind::Postcondition
             || clause.operation().is_none()
@@ -389,16 +410,24 @@ pub(super) fn finite_state_result_constants<'a>(
         {
             continue;
         }
-        let result_slot = clause
+        let Some(result_slot) = clause
             .parameters()
             .iter()
-            .position(|(name, _)| name == "result")?;
-        if let Some(values) = finite_result_conjunct(clause.body().root(), result_slot, result_type)
-        {
-            return Some(values);
+            .position(|(name, _)| name == "result")
+        else {
+            return Ok(None);
+        };
+        if let Some(values) = finite_result_conjunct(
+            clause.body().root(),
+            result_slot,
+            result_type,
+            bounds,
+            storage,
+        )? {
+            return Ok(Some(values));
         }
     }
-    None
+    Ok(None)
 }
 
 /// The authored locus of an operation-bound source postcondition that reads
@@ -436,20 +465,31 @@ pub(super) fn finite_result_conjunct<'a, N: crate::value::plan_nodes::PlanNode<'
     root: N,
     result_slot: usize,
     result_type: &ValueType,
-) -> Option<Vec<Value>> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<Vec<Value>>, Stop> {
     let mut pending = vec![root];
     while let Some(node) = pending.pop() {
+        bounds.poll()?;
         if let NodeKind::Connective(Connective::And, _, left, right) = node.kind() {
             pending.push(node.at(*right));
             pending.push(node.at(*left));
             continue;
         }
-        if let Some(mut values) = result_constant_disjunction(node, result_slot) {
-            values.retain(|value| result_type.admits(value));
-            return Some(values);
+        if let Some(values) = result_constant_disjunction(node, result_slot, bounds, storage)? {
+            let mut admitted = Vec::new();
+            admitted
+                .try_reserve_exact(values.len())
+                .map_err(|_| allocation::<Value>(values.len()))?;
+            for value in values {
+                if result_type.admits(&value, bounds, storage)? {
+                    admitted.push(value);
+                }
+            }
+            return Ok(Some(admitted));
         }
     }
-    None
+    Ok(None)
 }
 
 /// A finite disjunction whose every leaf equates the result slot with a
@@ -457,39 +497,45 @@ pub(super) fn finite_result_conjunct<'a, N: crate::value::plan_nodes::PlanNode<'
 fn result_constant_disjunction<'a, N: crate::value::plan_nodes::PlanNode<'a>>(
     node: N,
     result_slot: usize,
-) -> Option<Vec<Value>> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<Vec<Value>>, Stop> {
     let mut pending = vec![node];
     let mut values = Vec::new();
     while let Some(node) = pending.pop() {
-        match node.kind() {
+        bounds.poll()?;
+        let constant = match node.kind() {
             NodeKind::Connective(Connective::Or, _, left, right) => {
                 pending.push(node.at(*right));
                 pending.push(node.at(*left));
+                continue;
             }
-            NodeKind::Equality(EqualityOperator::Equal, _, left, right) => {
-                let constant = if result_local(node.at(*left), result_slot) {
+            NodeKind::Equality(EqualityOperator::Equal, _, left, right)
+            | NodeKind::IeeeBitIdentical(left, right) => {
+                if result_local(node.at(*left), result_slot) {
                     node.at(*right)
                 } else if result_local(node.at(*right), result_slot) {
                     node.at(*left)
                 } else {
-                    return None;
-                };
-                values.push(typed_literal(constant)?);
+                    return Ok(None);
+                }
             }
-            NodeKind::IeeeBitIdentical(left, right) => {
-                let constant = if result_local(node.at(*left), result_slot) {
-                    node.at(*right)
-                } else if result_local(node.at(*right), result_slot) {
-                    node.at(*left)
-                } else {
-                    return None;
-                };
-                values.push(typed_literal(constant)?);
-            }
-            _ => return None,
-        }
+            _ => return Ok(None),
+        };
+        let Some(value) = typed_literal(constant, bounds, storage)? else {
+            return Ok(None);
+        };
+        values.try_reserve(1).map_err(|_| allocation::<Value>(1))?;
+        values.push(value);
     }
-    (!values.is_empty()).then_some(values)
+    Ok((!values.is_empty()).then_some(values))
+}
+
+/// The stop a refused native allocation of `count` values of `T` reports.
+fn allocation<T>(count: usize) -> Stop {
+    Stop::Physical(filament_exact::PhysicalStop::Allocation {
+        requested_bytes: count.saturating_mul(std::mem::size_of::<T>()),
+    })
 }
 
 fn result_local<'a, N: crate::value::plan_nodes::PlanNode<'a>>(
@@ -503,13 +549,24 @@ fn result_local<'a, N: crate::value::plan_nodes::PlanNode<'a>>(
     }
 }
 
-fn typed_literal<'a, N: crate::value::plan_nodes::PlanNode<'a>>(node: N) -> Option<Value> {
-    match node.kind() {
-        NodeKind::Literal(value) if node.value_type().admits(N::literal(value)) => {
-            Some(N::literal(value).clone())
+fn typed_literal<'a, N: crate::value::plan_nodes::PlanNode<'a>>(
+    node: N,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<Value>, Stop> {
+    let mut node = node;
+    loop {
+        match node.kind() {
+            NodeKind::Literal(value) => {
+                let literal = N::literal(value);
+                if !node.value_type().admits(literal, bounds, storage)? {
+                    return Ok(None);
+                }
+                return literal.checked_copy(bounds, storage).map(Some);
+            }
+            NodeKind::Coerce(inner, _) => node = node.at(*inner),
+            _ => return Ok(None),
         }
-        NodeKind::Coerce(inner, _) => typed_literal(node.at(*inner)),
-        _ => None,
     }
 }
 
@@ -620,7 +677,10 @@ fn argument_domains(
             ) {
                 Some(support) => match &populations {
                     Some(_) => walk.diagnostic_support_domain(support).map(Some),
-                    None => Ok(Some(Domain::Listed(support.values()))),
+                    None => support
+                        .values(&walk.ctx())
+                        .map(|values| Some(Domain::Listed(values)))
+                        .map_err(super::walk::stopped),
                 },
                 None => match &populations {
                     Some(populations) => {
@@ -644,11 +704,24 @@ fn argument_domains(
 /// The candidate-bound stop of [`CandidateCount::charge`], or what `build`
 /// returns.
 fn charged_build<T>(
-    budget: &mut CandidateCount,
+    charge: impl FnOnce() -> Result<(), ExpansionStop>,
     build: impl FnOnce() -> Result<T, ExpansionStop>,
 ) -> Result<T, ExpansionStop> {
-    budget.charge()?;
+    charge()?;
     build()
+}
+
+/// The radices of `domains`, counted under the walk's bounds.
+fn domain_radices(walk: &Walk<'_, '_, '_>, domains: &[Domain]) -> Result<Vec<u128>, ExpansionStop> {
+    let mut radices = Vec::new();
+    radices
+        .try_reserve_exact(domains.len())
+        .map_err(|_| room_stop::<u128>(domains.len()))?;
+    for domain in domains {
+        let radix = domain.len(&walk.ctx()).map_err(construction_stop)?;
+        radices.push(radix);
+    }
+    Ok(radices)
 }
 
 #[cfg(test)]
@@ -657,23 +730,93 @@ thread_local! {
     static VECTORS_BUILT: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
+/// `value` copied under the walk's bounds and builder storage.
+fn copied(walk: &Walk<'_, '_, '_>, value: &Value) -> Result<Value, ExpansionStop> {
+    let ctx = walk.ctx();
+    value
+        .checked_copy(ctx.bounds(), ctx.builder())
+        .map_err(ExpansionStop::from_stop)
+}
+
+/// `value` retained in a box whose bytes the walk's builder storage holds.
+fn boxed(
+    walk: &Walk<'_, '_, '_>,
+    value: Value,
+) -> Result<filament_exact::StorageBox<Value>, ExpansionStop> {
+    let ctx = walk.ctx();
+    filament_exact::StorageBox::admitted(value, ctx.bounds(), ctx.builder())
+        .map_err(ExpansionStop::from_stop)
+}
+
+/// `values` in order, copied under the walk's bounds.
+fn copied_values(walk: &Walk<'_, '_, '_>, values: &[Value]) -> Result<Vec<Value>, ExpansionStop> {
+    let mut copies = Vec::new();
+    copies
+        .try_reserve_exact(values.len())
+        .map_err(|_| room_stop::<Value>(values.len()))?;
+    for value in values {
+        copies.push(copied(walk, value)?);
+    }
+    Ok(copies)
+}
+
+/// The values of `args` in order, copied under the walk's bounds.
+fn argument_values(
+    walk: &Walk<'_, '_, '_>,
+    args: &[(String, Value)],
+) -> Result<Vec<Value>, ExpansionStop> {
+    let mut values = Vec::new();
+    values
+        .try_reserve_exact(args.len())
+        .map_err(|_| room_stop::<Value>(args.len()))?;
+    for (_, value) in args {
+        values.push(copied(walk, value)?);
+    }
+    Ok(values)
+}
+
+/// `args` by name in order, each value copied under the walk's bounds.
+fn copied_arguments(
+    walk: &Walk<'_, '_, '_>,
+    args: &[(String, Value)],
+) -> Result<Vec<(String, Value)>, ExpansionStop> {
+    let mut copies = Vec::new();
+    copies
+        .try_reserve_exact(args.len())
+        .map_err(|_| room_stop::<(String, Value)>(args.len()))?;
+    for (name, value) in args {
+        copies.push((name.clone(), copied(walk, value)?));
+    }
+    Ok(copies)
+}
+
+/// The expansion stop of a refused allocation of `count` values of `T`.
+fn room_stop<T>(count: usize) -> ExpansionStop {
+    ExpansionStop::allocation(count.saturating_mul(std::mem::size_of::<T>()))
+}
+
 /// The argument vector `digits` selects from `domains`, by parameter name.
 fn arguments_of(
+    walk: &Walk<'_, '_, '_>,
     application: &Application,
     domains: &[Domain],
     digits: &[u128],
 ) -> Result<Vec<(String, Value)>, ExpansionStop> {
     #[cfg(test)]
     VECTORS_BUILT.with(|built| built.set(built.get() + 1));
-    application
-        .declaration
-        .parameters()
-        .iter()
-        .zip(domains)
-        .zip(digits)
-        .map(|(((name, _), domain), index)| domain.nth(*index).map(|value| (name.clone(), value)))
-        .collect::<Option<Vec<_>>>()
-        .ok_or_else(|| stop(BROKEN))
+    let parameters = application.declaration.parameters();
+    let mut arguments = Vec::new();
+    arguments
+        .try_reserve_exact(parameters.len())
+        .map_err(|_| room_stop::<(String, Value)>(parameters.len()))?;
+    for (((name, _), domain), index) in parameters.iter().zip(domains).zip(digits) {
+        let value = domain
+            .nth(*index, &walk.ctx())
+            .map_err(construction_stop)?
+            .ok_or_else(|| stop(BROKEN))?;
+        arguments.push((name.clone(), value));
+    }
+    Ok(arguments)
 }
 
 /// Reserve `bytes` from the builder budget; the bytes stay reserved until the
@@ -748,10 +891,10 @@ pub(super) fn identities(
     out: &mut Vec<ModelTransition>,
 ) -> Result<(), ExpansionStop> {
     let domains = argument_domains(walk, application)?;
-    let mut arguments = Odometer::new(domains.iter().map(Domain::len).collect());
+    let mut arguments = Odometer::new(domain_radices(walk, &domains)?);
     while let Some(digits) = arguments.next_digits() {
-        budget.charge()?;
-        let args = arguments_of(application, &domains, &digits)?;
+        budget.charge(&mut walk.ctx())?;
+        let args = arguments_of(walk, application, &domains, &digits)?;
         out.push(transition_of(
             row,
             application,
@@ -788,7 +931,7 @@ pub(super) fn apply(
     let mut arguments = if walk.diagnostic_value_constructor.is_some() {
         walk.diagnostic_odometer(&domains)?
     } else {
-        Odometer::new(domains.iter().map(Domain::len).collect())
+        Odometer::new(domain_radices(walk, &domains)?)
     };
     loop {
         let digits = if walk.diagnostic_value_constructor.is_some() {
@@ -799,15 +942,18 @@ pub(super) fn apply(
         let Some(digits) = digits else {
             break;
         };
-        let (args, argument_origins) = charged_build(budget, || {
-            if walk.diagnostic_origin_constructor.is_some() {
-                let (args, origins) =
-                    diagnostic_arguments_of(walk, application, &domains, &digits)?;
-                Ok((args, Some(origins)))
-            } else {
-                Ok((arguments_of(application, &domains, &digits)?, None))
-            }
-        })?;
+        let (args, argument_origins) = charged_build(
+            || budget.charge(&mut walk.ctx()),
+            || {
+                if walk.diagnostic_origin_constructor.is_some() {
+                    let (args, origins) =
+                        diagnostic_arguments_of(walk, application, &domains, &digits)?;
+                    Ok((args, Some(origins)))
+                } else {
+                    Ok((arguments_of(walk, application, &domains, &digits)?, None))
+                }
+            },
+        )?;
         apply_argument(
             walk,
             ApplicationContext {
@@ -836,7 +982,7 @@ pub(super) fn apply(
 /// The receiver, operation and selected clauses shared by its argument vectors.
 struct ApplicationContext<'a, 'c> {
     row: &'a Row,
-    application: &'a Application,
+    application: &'a Application<'a>,
     clauses: &'a Selected<'c>,
     argument_origins: Option<&'a [ReferenceOrigins]>,
 }
@@ -901,6 +1047,7 @@ fn apply_argument(
             &row.reference,
             &args,
             transition.as_ref().ok_or_else(|| stop(BROKEN))?,
+            &walk.ctx(),
         )?),
         None => None,
     };
@@ -930,7 +1077,7 @@ fn apply_argument(
         })?
     } else {
         conjunction(walk, preconditions, |info| {
-            let mut observations = pre_observations(walk, info, row, &args);
+            let mut observations = pre_observations(walk, info, row, &args)?;
             if self_population.is_some() {
                 observations.self_population = self_population.clone();
                 observations.value_origins = clone_value_origins(walk, &value_origins)?;
@@ -1003,7 +1150,7 @@ fn apply_argument(
                     },
                     case: Some(Box::new(FindingCase {
                         receiver: row.reference.clone(),
-                        arguments: args.iter().map(|(_, value)| value.clone()).collect(),
+                        arguments: argument_values(walk, &args)?,
                         post: None,
                     })),
                 });
@@ -1085,6 +1232,38 @@ fn apply_argument(
     Ok(())
 }
 
+/// The map-key order of two results under the walk's bounds; results that
+/// do not compare are a broken invariant, a kernel stop stays a stop.
+fn map_key_order(
+    walk: &Walk<'_, '_, '_>,
+    left: &Value,
+    right: &Value,
+) -> Result<std::cmp::Ordering, ExpansionStop> {
+    let ctx = walk.ctx();
+    crate::value::compare_map_keys(left, right, ctx.bounds(), ctx.builder())
+        .map_err(ExpansionStop::from_stop)?
+        .ok_or_else(|| stop(BROKEN))
+}
+
+/// The canonical key bytes of a native outcome's post-state, encoded under
+/// the walk's route. A post-state of this system always encodes, so a
+/// refusal is a broken invariant; a kernel stop stays a stop.
+fn outcome_key(
+    walk: &Walk<'_, '_, '_>,
+    state: &super::ModelSimState,
+) -> Result<Vec<u8>, ExpansionStop> {
+    let ctx = walk.ctx();
+    match walk.system.state_key(
+        state,
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+        &ctx,
+    ) {
+        Ok((bytes, _)) => Ok(bytes),
+        Err(key::StateKeyError::Stopped(stopped)) => Err(stopped.into()),
+        Err(key::StateKeyError::Encoding(_)) => Err(stop(BROKEN)),
+    }
+}
+
 /// Declaration -> receiver -> typed argument order, reusing apply_argument.
 /// The supported scalar domains are indexed lazily rather than collected.
 #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2")]
@@ -1112,7 +1291,7 @@ pub(super) fn visit_operation(
     for at in 1..rows.len() {
         let mut next = at;
         while next > 0 {
-            budget.charge()?;
+            budget.charge(&mut walk.ctx())?;
             if !rows[next - 1]
                 .0
                 .reference
@@ -1145,12 +1324,16 @@ pub(super) fn visit_operation(
             return Err(stop(BROKEN).into());
         }
         let domains = argument_domains(walk, application)?;
-        let mut arguments = Odometer::new(domains.iter().map(Domain::len).collect());
+        let mut arguments = Odometer::new(domain_radices(walk, &domains)?);
         while let Some(digits) = arguments.next_digits() {
             // Replay selection still accounts for walking the finite
             // invocation identities that precede its selected one.
-            let args = charged_build(budget, || arguments_of(application, &domains, &digits))?;
-            let transition = plan_transition(walk.system, application, &row.reference, &args)?;
+            let args = charged_build(
+                || budget.charge(&mut walk.ctx()),
+                || arguments_of(walk, application, &domains, &digits),
+            )?;
+            let transition =
+                plan_transition(walk.system, application, &row.reference, &args, &walk.ctx())?;
             match walk.visit(super::NativeCandidateEvent::Begin(&transition))? {
                 super::NativeCandidateControl::Skip => continue,
                 super::NativeCandidateControl::Continue => {}
@@ -1163,7 +1346,7 @@ pub(super) fn visit_operation(
                     .omitted_preconditions
                     .as_ref()
                     .is_some_and(|omitted| omitted.contains(&identity))
-            });
+            })?;
             let mut contract = Vec::new();
             let mut successors = Vec::new();
             apply_argument(
@@ -1193,32 +1376,17 @@ pub(super) fn visit_operation(
             for at in 1..successors.len() {
                 let mut next = at;
                 while next > 0 {
-                    budget.charge()?;
+                    budget.charge(&mut walk.ctx())?;
                     let left = &successors[next - 1];
                     let right = &successors[next];
                     let result = match (&left.result, &right.result) {
                         (None, None) => std::cmp::Ordering::Equal,
-                        (Some(left), Some(right)) => crate::value::compare_map_keys(left, right)
-                            .ok_or_else(|| stop(BROKEN))?,
+                        (Some(left), Some(right)) => map_key_order(walk, left, right)?,
                         (None, Some(_)) | (Some(_), None) => return Err(stop(BROKEN).into()),
                     };
                     let order = if result.is_eq() {
-                        let left_key = walk
-                            .system
-                            .state_key(
-                                &left.state,
-                                filament_semantic_value::identity_limits::IdentityLimits::default(),
-                            )
-                            .map_err(|_| stop(BROKEN))?
-                            .0;
-                        let right_key = walk
-                            .system
-                            .state_key(
-                                &right.state,
-                                filament_semantic_value::identity_limits::IdentityLimits::default(),
-                            )
-                            .map_err(|_| stop(BROKEN))?
-                            .0;
+                        let left_key = outcome_key(walk, &left.state)?;
+                        let right_key = outcome_key(walk, &right.state)?;
                         left_key.cmp(&right_key)
                     } else {
                         result
@@ -1234,35 +1402,18 @@ pub(super) fn visit_operation(
             // not duplicate raw assignments that computed the same value.
             let mut at = 0;
             while at + 1 < successors.len() {
-                budget.charge()?;
+                budget.charge(&mut walk.ctx())?;
                 let left = &successors[at];
                 let right = &successors[at + 1];
                 let same_result = match (&left.result, &right.result) {
                     (None, None) => true,
-                    (Some(left), Some(right)) => crate::value::compare_map_keys(left, right)
-                        .ok_or_else(|| stop(BROKEN))?
-                        .is_eq(),
+                    (Some(left), Some(right)) => map_key_order(walk, left, right)?.is_eq(),
                     (None, Some(_)) | (Some(_), None) => return Err(stop(BROKEN).into()),
                 };
                 let same_state = same_result
-                    && walk
-                        .system
-                        .state_key(
-                            &left.state,
-                            filament_semantic_value::identity_limits::IdentityLimits::default(),
-                        )
-                        .map_err(|_| stop(BROKEN))?
-                        .0
-                        == walk
-                            .system
-                            .state_key(
-                                &right.state,
-                                filament_semantic_value::identity_limits::IdentityLimits::default(),
-                            )
-                            .map_err(|_| stop(BROKEN))?
-                            .0;
+                    && outcome_key(walk, &left.state)? == outcome_key(walk, &right.state)?;
                 if same_state {
-                    budget.charge_many(successors.len() - at - 1)?;
+                    budget.charge_many(successors.len() - at - 1, &mut walk.ctx())?;
                     successors.remove(at + 1);
                 } else {
                     at += 1;
@@ -1306,15 +1457,15 @@ pub(super) fn first_precondition(
     clauses: &Selected<'_>,
 ) -> Result<Option<(ModelTransition, Option<String>)>, ExpansionStop> {
     let domains = argument_domains(walk, application)?;
-    let mut arguments = Odometer::new(domains.iter().map(Domain::len).collect());
+    let mut arguments = Odometer::new(domain_radices(walk, &domains)?);
     let Some(digits) = arguments.next_digits() else {
         return Ok(None);
     };
-    let args = arguments_of(application, &domains, &digits)?;
+    let args = arguments_of(walk, application, &domains, &digits)?;
     let transition = transition_of(row, application, &args, walk.system.typing())?;
     for clause in &clauses.preconditions {
         let verdict = conjunction(walk, &[*clause], |info| {
-            Ok(pre_observations(walk, info, row, &args))
+            pre_observations(walk, info, row, &args)
         })?;
         let verdict = match verdict {
             Conjunction::DiagnosticUndecided(original) => {
@@ -1359,10 +1510,13 @@ pub(super) fn precondition_cases(
     budget: &mut CandidateCount,
 ) -> Result<Vec<PreconditionCase>, ExpansionStop> {
     let domains = argument_domains(walk, application)?;
-    let mut arguments = Odometer::new(domains.iter().map(Domain::len).collect());
+    let mut arguments = Odometer::new(domain_radices(walk, &domains)?);
     let mut cases = Vec::new();
     while let Some(digits) = arguments.next_digits() {
-        let args = charged_build(budget, || arguments_of(application, &domains, &digits))?;
+        let args = charged_build(
+            || budget.charge(&mut walk.ctx()),
+            || arguments_of(walk, application, &domains, &digits),
+        )?;
         cases.push(precondition_case(walk, row, application, clause, args)?);
     }
     Ok(cases)
@@ -1387,7 +1541,7 @@ pub(super) fn precondition_case_bound(
     let Some(args) = bound_arguments(walk, application, values)? else {
         return Ok(Vec::new());
     };
-    budget.charge()?;
+    budget.charge(&mut walk.ctx())?;
     Ok(vec![precondition_case(
         walk,
         row,
@@ -1408,7 +1562,7 @@ fn precondition_case(
 ) -> Result<PreconditionCase, ExpansionStop> {
     let transition = transition_of(row, application, &args, walk.system.typing())?;
     let verdict = conjunction(walk, &[clause], |info| {
-        Ok(pre_observations(walk, info, row, &args))
+        pre_observations(walk, info, row, &args)
     })?;
     let (satisfied, undecided) = match verdict {
         Conjunction::DiagnosticUndecided(original) => {
@@ -1448,16 +1602,20 @@ fn bound_arguments(
         return Ok(None);
     }
     let domains = argument_domains(walk, application)?;
-    Ok(parameters
-        .iter()
-        .zip(&domains)
-        .zip(values)
-        .map(|(((name, _), domain), value)| {
-            domain
-                .index_of(value)
-                .map(|_| (name.clone(), value.clone()))
-        })
-        .collect())
+    let mut arguments = Vec::new();
+    arguments
+        .try_reserve_exact(parameters.len())
+        .map_err(|_| room_stop::<(String, Value)>(parameters.len()))?;
+    for (((name, _), domain), value) in parameters.iter().zip(&domains).zip(values) {
+        let held = domain
+            .index_of(value, &walk.ctx())
+            .map_err(construction_stop)?;
+        if held.is_none() {
+            return Ok(None);
+        }
+        arguments.push((name.clone(), copied(walk, value)?));
+    }
+    Ok(Some(arguments))
 }
 
 /// [`apply`] at the one recorded argument vector `values` alone (FSpec
@@ -1482,7 +1640,7 @@ pub(super) fn apply_bound(
         return Ok(());
     };
     // The recorded vector is already in hand; it counts like any other.
-    budget.charge()?;
+    budget.charge(&mut walk.ctx())?;
     apply_argument(
         walk,
         ApplicationContext {
@@ -1620,8 +1778,8 @@ pub(super) fn pre_observations(
     clause: &ClauseInfo,
     row: &Row,
     args: &[(String, Value)],
-) -> AdmittedObservations {
-    AdmittedObservations {
+) -> Result<AdmittedObservations, ExpansionStop> {
+    Ok(AdmittedObservations {
         usage: AdmissionUsage::default(),
         clause: clause.identity.clone(),
         current: None,
@@ -1637,19 +1795,19 @@ pub(super) fn pre_observations(
         self_kind: SelfKind::Object,
         receiver_pre: None,
         receiver_post: None,
-        parameters: args.to_vec(),
+        parameters: copied_arguments(walk, args)?,
         value_origins: Default::default(),
         result: None,
         created: Vec::new(),
         deleted: Vec::new(),
-    }
+    })
 }
 
 /// One enabled application and what its candidates need.
 struct Run<'w, 's, 'a, 'b> {
     walk: &'w Walk<'s, 'a, 'b>,
     row: &'w Row,
-    application: &'w Application,
+    application: &'w Application<'w>,
     args: &'w [(String, Value)],
     argument_origins: Option<&'w [ReferenceOrigins]>,
     self_population: Option<NodeKey>,
@@ -1751,14 +1909,6 @@ impl Allowed {
     /// application is enumerated instead: two equations assign the field,
     /// or an `e` the field reads has no value (FR-120 "Value", FR-851
     /// "Narrowing").
-    fn of(
-        domain: &Domain,
-        targets: &FieldTargets,
-        ctx: &EvalContext<'_>,
-    ) -> Result<Option<Self>, ExpansionStop> {
-        Self::of_selected(domain, targets, &NarrowScope::Ctx(ctx))
-    }
-
     #[implements("FR-226-AC-13")]
     fn of_selected(
         domain: &Domain,
@@ -1788,7 +1938,7 @@ impl Allowed {
             }
         }
         let admits = |value: &Integer| -> Result<bool, ExpansionStop> {
-            for (operator, bound) in bounds {
+            for (operator, bound) in &bounds {
                 if !operator.holds(narrowing_integer_order(scope, value, bound)?) {
                     return Ok(false);
                 }
@@ -1812,27 +1962,19 @@ impl Allowed {
                     }
                     (Some(_), _) => {}
                     (None, Value::Integer(_)) if matches!(domain, Domain::SizeInteger { .. }) => {
-                        let index = match walk {
-                            Some(walk) => domain.diagnostic_index_of(equal, walk)?,
-                            None => domain.index_of(equal),
-                        };
+                        let index = scope
+                            .with(|ctx| domain.index_of(equal, ctx))
+                            .map_err(construction_stop)?;
                         if let Some(index) = index {
                             narrowing_room(scope, &mut positions, 1)?;
                             positions.push(index);
                         }
                     }
                     (None, _) => {
-                        let length = match walk {
-                            Some(walk) => walk.diagnostic_domain_len(domain)?,
-                            None => domain.len(),
-                        };
+                        let length = walk.diagnostic_domain_len(domain)?;
                         for index in 0..length {
-                            let candidate = match walk {
-                                Some(walk) => {
-                                    walk.chosen_origins(domain, index)?.map(|(value, _)| value)
-                                }
-                                None => domain.nth(index),
-                            };
+                            let candidate =
+                                walk.chosen_origins(domain, index)?.map(|(value, _)| value);
                             let Some(candidate) = candidate else { continue };
                             let accepted = match (equal, &candidate) {
                                 (Value::Float(target), Value::Float(value)) => {
@@ -1847,7 +1989,13 @@ impl Allowed {
                                 (Value::Float(_), _) => false,
                                 _ => scope
                                     .with(|ctx| {
-                                        encode::values_equal_selected(&candidate, equal, Some(ctx))
+                                        let funded =
+                                            encode::Funded::new(ctx, Some(identity_limits()));
+                                        encode::values_equal_selected(
+                                            &candidate,
+                                            equal,
+                                            Some(&funded),
+                                        )
                                     })
                                     .map_err(narrowing_key_stop)?,
                             };
@@ -1926,9 +2074,61 @@ fn narrowing_values<T>(
 }
 
 fn narrowing_expansion_stop(error: super::ModelKeyExpansionError) -> ExpansionStop {
+    super::clock_domain::construction_stop(error)
+}
+
+/// The expansion stop of an admission that did not complete: a kernel stop
+/// keeps its cause; a refusal of an admitted model's own object is a broken
+/// invariant.
+fn admission_stop(failure: fsl_semantics::model::observation::AdmissionFailure) -> ExpansionStop {
+    match failure {
+        fsl_semantics::model::observation::AdmissionFailure::Stopped(stopped) => {
+            ExpansionStop::from_stop(stopped)
+        }
+        _ => stop(BROKEN),
+    }
+}
+
+/// The stop a failed package evaluation carries: its cancellation, the
+/// kernel stop of its storage, or its refused allocation. `None` for a
+/// refusal or fault, which the caller decides itself.
+fn call_failure_stop(failure: filament_eval::CallFailure) -> Option<ExpansionStop> {
+    match failure {
+        filament_eval::CallFailure::Cancelled(_) => Some(crate::simulation::CANCELLED_STOP),
+        filament_eval::CallFailure::Storage { stop, .. } => Some(ExpansionStop::from_stop(stop)),
+        filament_eval::CallFailure::Body(body) => match *body {
+            filament_eval::BodyFailure::Allocation { requested_bytes } => {
+                Some(ExpansionStop::allocation(requested_bytes))
+            }
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// The expansion stop of an observation preparation that did not complete:
+/// a kernel stop keeps its cause, a refused allocation its measured size, and
+/// any refusal of the admitted model is a broken invariant.
+fn preparation_stop(
+    error: fsl_semantics::model::observation::ObservationPreparationError,
+) -> ExpansionStop {
+    use fsl_semantics::model::clock_reference::identity::IdentityError;
+    use fsl_semantics::model::object_environment::ReferenceOriginProjectionError;
+    use fsl_semantics::model::observation::{AdmissionFailure, ObservationPreparationError};
     match error {
-        super::ModelKeyExpansionError::Expansion(stop) => stop,
-        super::ModelKeyExpansionError::Key(error) => narrowing_key_stop(error),
+        ObservationPreparationError::Stopped(stopped)
+        | ObservationPreparationError::Native(AdmissionFailure::Stopped(stopped))
+        | ObservationPreparationError::ClockIdentity(IdentityError::Stopped(stopped)) => {
+            ExpansionStop::from_stop(stopped)
+        }
+        ObservationPreparationError::Origins(origins) => match origins {
+            ReferenceOriginProjectionError::Stopped(stopped) => ExpansionStop::from_stop(stopped),
+            ReferenceOriginProjectionError::Allocation { requested } => {
+                ExpansionStop::allocation(requested)
+            }
+            _ => stop(BROKEN),
+        },
+        _ => stop(BROKEN),
     }
 }
 
@@ -1990,27 +2190,18 @@ fn narrowing_room<T>(
 
 /// Where narrowing takes its limits from: the walk's own context, borrowed
 /// only for the duration of one step so that the walk's domain operations may
-/// borrow it between steps, or a context the caller already holds.
-enum NarrowScope<'a, 's, 'w, 'c> {
-    Walk(&'a Walk<'s, 'w, 'c>),
-    Ctx(&'a EvalContext<'c>),
-}
+/// borrow it between steps.
+struct NarrowScope<'a, 's, 'w, 'c>(&'a Walk<'s, 'w, 'c>);
 
-impl NarrowScope<'_, '_, '_, '_> {
-    /// The walk, when narrowing runs inside one.
-    fn walk(&self) -> Option<&Walk<'_, '_, '_>> {
-        match self {
-            Self::Walk(walk) => Some(walk),
-            Self::Ctx(_) => None,
-        }
+impl<'a, 's, 'w, 'c> NarrowScope<'a, 's, 'w, 'c> {
+    /// The walk narrowing runs inside.
+    fn walk(&self) -> &'a Walk<'s, 'w, 'c> {
+        self.0
     }
 
     /// Run `step` under the context.
     fn with<T>(&self, step: impl FnOnce(&EvalContext<'_>) -> T) -> T {
-        match self {
-            Self::Walk(walk) => step(&walk.ctx()),
-            Self::Ctx(ctx) => step(ctx),
-        }
+        step(&self.0.ctx())
     }
 }
 
@@ -2040,14 +2231,15 @@ struct Dimension<'f> {
 }
 
 impl Dimension<'_> {
-    fn radix(&self) -> u128 {
+    fn radix(&self, walk: &Walk<'_, '_, '_>) -> Result<u128, ExpansionStop> {
         match &self.allowed {
-            Allowed::All => self
+            Allowed::All => Ok(self
                 .domain
-                .len()
-                .saturating_add(u128::from(self.field.optional)),
-            Allowed::Range { len, .. } => *len,
-            Allowed::Listed(positions) => positions.len() as u128,
+                .len(&walk.ctx())
+                .map_err(construction_stop)?
+                .saturating_add(u128::from(self.field.optional))),
+            Allowed::Range { len, .. } => Ok(*len),
+            Allowed::Listed(positions) => Ok(positions.len() as u128),
         }
     }
 
@@ -2081,10 +2273,21 @@ impl Dimension<'_> {
         }
     }
 
-    fn value(&self, index: u128) -> Option<Option<Value>> {
-        match self.domain_index(index)? {
-            None => Some(None),
-            Some(index) => self.domain.nth(index).map(Some),
+    /// The value at `index` under the walk's bounds: `Some(None)` for an
+    /// absent `?` field, `None` past the end.
+    fn value(
+        &self,
+        index: u128,
+        walk: &Walk<'_, '_, '_>,
+    ) -> Result<Option<Option<Value>>, ExpansionStop> {
+        match self.domain_index(index) {
+            None => Ok(None),
+            Some(None) => Ok(Some(None)),
+            Some(Some(index)) => Ok(self
+                .domain
+                .nth(index, &walk.ctx())
+                .map_err(construction_stop)?
+                .map(Some)),
         }
     }
 }
@@ -2142,16 +2345,63 @@ impl Run<'_, '_, '_, '_> {
         )>,
         ExpansionStop,
     > {
+        let ctx = self.walk.ctx();
         self.walk
             .system
             .model
-            .field_origin_rows(
+            .field_origin_rows_with_budget(
                 indices,
                 fields
                     .iter()
                     .map(|field| (field.population, field.key, field.field, &field.origins)),
+                ctx.bounds(),
+                ctx.builder(),
             )
-            .map_err(|_| stop(BROKEN))
+            .map_err(preparation_stop)
+    }
+
+    /// FR-120 "Directly solved assignments": the domain of a field with no
+    /// enumerable one, from its targets: a decimal field's one solved value
+    /// when its type admits it and none otherwise, and a float field's
+    /// solved values; `None` when its targets give it none.
+    fn solved_domain(
+        &self,
+        field: &StateField,
+        narrowing: Option<&Narrowing>,
+    ) -> Result<Option<Domain>, ExpansionStop> {
+        let Some(targets) = narrowing.and_then(|narrowing| narrowing.get(&field.name)) else {
+            return Ok(None);
+        };
+        if targets.outside_domain && matches!(&*field.value_type, ValueType::Decimal(_)) {
+            return Ok(Some(Domain::Listed(Vec::new())));
+        }
+        match (&*field.value_type, targets.equations.as_slice()) {
+            (ValueType::Decimal(_), [Some(Value::Decimal(target))]) => {
+                let ctx = self.walk.ctx();
+                let (bounds, storage) = (ctx.bounds(), ctx.builder());
+                let solved = Value::Decimal(
+                    target
+                        .checked_copy(bounds, storage)
+                        .map_err(ExpansionStop::from_stop)?,
+                );
+                let mut values = Vec::new();
+                if field
+                    .value_type
+                    .admits(&solved, bounds, storage)
+                    .map_err(ExpansionStop::from_stop)?
+                {
+                    values
+                        .try_reserve_exact(1)
+                        .map_err(|_| room_stop::<Value>(1))?;
+                    values.push(solved);
+                }
+                Ok(Some(Domain::Listed(values)))
+            }
+            (ValueType::Float(float_type), [Some(Value::Float(target))]) => Ok((target.width()
+                == float_type.width())
+            .then(|| Domain::Listed(solved_float_values(*target)))),
+            _ => Ok(None),
+        }
     }
 
     fn effect(&self) -> &OperationEffect {
@@ -2162,26 +2412,37 @@ impl Run<'_, '_, '_, '_> {
     /// `deletes` entry, `deletes self` for the receiver, and `deletes p` for
     /// the argument bound to `p`.
     #[implements("FR-120-AC-3")]
-    fn deletable(&self) -> Vec<&Row> {
+    fn deletable(&self) -> Result<Vec<&Row>, ExpansionStop> {
         let system = self.walk.system;
         let effect = self.effect();
-        self.walk
-            .rows
-            .iter()
-            .filter(|candidate| {
-                let by_type = effect.deletes.iter().any(|grant| {
-                    system.model.type_identity(grant).is_some_and(|target| {
-                        system.types.conforms(candidate.type_id().clone(), target)
-                    })
-                });
-                let is_receiver = candidate.reference == self.row.reference;
-                let by_argument = self.args.iter().any(|(name, value)| {
-                    effect.deletes_arguments.contains(name)
-                        && matches!(value, Value::Reference(bound) if *bound == candidate.reference)
-                });
-                by_type || (effect.deletes_receiver && is_receiver) || by_argument
-            })
-            .collect()
+        let ctx = self.walk.ctx();
+        let mut deletable = Vec::new();
+        for candidate in &self.walk.rows {
+            let mut by_type = false;
+            for grant in &effect.deletes {
+                let Some(target) = system.model.type_identity(grant) else {
+                    continue;
+                };
+                if system
+                    .types
+                    .conforms(candidate.type_id(), &target, ctx.bounds(), ctx.builder())
+                    .map_err(ExpansionStop::from_stop)?
+                {
+                    by_type = true;
+                    break;
+                }
+            }
+            let is_receiver = candidate.reference == self.row.reference;
+            let by_argument = self.args.iter().any(|(name, value)| {
+                effect.deletes_arguments.contains(name)
+                    && matches!(value, Value::Reference(bound) if *bound == candidate.reference)
+            });
+            if by_type || (effect.deletes_receiver && is_receiver) || by_argument {
+                deletable.try_reserve(1).map_err(|_| room_stop::<&Row>(1))?;
+                deletable.push(candidate);
+            }
+        }
+        Ok(deletable)
     }
 
     /// The unused universe keys this application may create objects under,
@@ -2189,9 +2450,13 @@ impl Run<'_, '_, '_, '_> {
     /// that conforms to a `creates` entry and to a member type of the
     /// population (FR-120 "Post-states").
     #[implements("FR-120-AC-3")]
-    fn slots(&self) -> Vec<Slot> {
+    fn slots(&self) -> Result<Vec<Slot>, ExpansionStop> {
         let system = self.walk.system;
-        let creatable = system.creatable_types(self.effect());
+        let ctx = self.walk.ctx();
+        let (bounds, storage) = (ctx.bounds(), ctx.builder());
+        let creatable = system
+            .creatable_types(self.effect(), bounds, storage)
+            .map_err(ExpansionStop::from_stop)?;
         let mut slots = Vec::new();
         for (population, keys) in &system.universes {
             let members: Vec<_> = system
@@ -2201,20 +2466,26 @@ impl Run<'_, '_, '_, '_> {
                 .flat_map(|declared| declared.member_types.iter())
                 .filter_map(|member| system.model.type_identity(member))
                 .collect();
-            let types: Vec<DeclarationKey> = creatable
-                .iter()
-                .filter(|candidate| {
-                    system
-                        .model
-                        .type_identity(candidate)
-                        .is_some_and(|identity| {
-                            members.iter().any(|member| {
-                                system.types.conforms(identity.clone(), member.clone())
-                            })
-                        })
-                })
-                .cloned()
-                .collect();
+            let mut types: Vec<DeclarationKey> = Vec::new();
+            for candidate in &creatable {
+                let Some(identity) = system.model.type_identity(candidate) else {
+                    continue;
+                };
+                let mut conforms = false;
+                for member in &members {
+                    if system
+                        .types
+                        .conforms(&identity, member, bounds, storage)
+                        .map_err(ExpansionStop::from_stop)?
+                    {
+                        conforms = true;
+                        break;
+                    }
+                }
+                if conforms {
+                    types.push(candidate.clone());
+                }
+            }
             if types.is_empty() {
                 continue;
             }
@@ -2230,7 +2501,7 @@ impl Run<'_, '_, '_, '_> {
                 });
             }
         }
-        slots
+        Ok(slots)
     }
 
     /// FR-120 "Directly solved assignments" and FR-851 "Narrowing": what
@@ -2261,7 +2532,11 @@ impl Run<'_, '_, '_, '_> {
                 let domain = self
                     .walk
                     .value_domain(result_type, &self.walk.references())?;
-                match domain.and_then(|domain| domain.nth(0)) {
+                let first = match domain {
+                    Some(domain) => domain.nth(0, &self.walk.ctx()).map_err(construction_stop)?,
+                    None => None,
+                };
+                match first {
                     Some(value) => Some(value),
                     None => return Ok(None),
                 }
@@ -2286,9 +2561,12 @@ impl Run<'_, '_, '_, '_> {
                 self_kind: SelfKind::Object,
                 receiver_pre: None,
                 receiver_post: None,
-                parameters: self.args.to_vec(),
+                parameters: copied_arguments(self.walk, self.args)?,
                 value_origins: Default::default(),
-                result: result.clone(),
+                result: result
+                    .as_ref()
+                    .map(|value| copied(self.walk, value))
+                    .transpose()?,
                 created: Vec::new(),
                 deleted: Vec::new(),
             };
@@ -2297,15 +2575,21 @@ impl Run<'_, '_, '_, '_> {
                 &observations,
                 &mut self.walk.ctx(),
             );
-            let Ok(found) = found else {
+            let found = match found {
+                Ok(found) => found,
                 // A stop of the route is the route's, never a reason to
                 // enumerate instead.
-                self.walk
-                    .ctx()
-                    .bounds()
-                    .poll()
-                    .map_err(ExpansionStop::from_stop)?;
-                return Ok(None);
+                Err(failure) => {
+                    if let Some(stopped) = call_failure_stop(failure) {
+                        return Err(stopped);
+                    }
+                    self.walk
+                        .ctx()
+                        .bounds()
+                        .poll()
+                        .map_err(ExpansionStop::from_stop)?;
+                    return Ok(None);
+                }
             };
             if found.names_result {
                 return Ok(None);
@@ -2327,7 +2611,7 @@ impl Run<'_, '_, '_, '_> {
                                 .flat_map(|fields| fields.iter())
                                 .find(|candidate| candidate.name == field)
                                 .is_some_and(|candidate| {
-                                    matches!(&candidate.value_type, ValueType::Integer)
+                                    matches!(&*candidate.value_type, ValueType::Integer)
                                 })
                         {
                             let field_type = self
@@ -2338,19 +2622,20 @@ impl Run<'_, '_, '_, '_> {
                                 .flat_map(|fields| fields.iter())
                                 .find(|candidate| candidate.name == field)
                                 .map(|candidate| &candidate.value_type);
-                            if field_type
+                            let domain = field_type
                                 .map(|field_type| {
                                     self.walk.value_domain(field_type, &self.walk.references())
                                 })
                                 .transpose()?
-                                .flatten()
-                                .is_some_and(|domain| match value.as_ref() {
-                                    Some(value @ Value::Integer(_)) => {
-                                        domain.index_of(value).is_none()
-                                    }
-                                    _ => false,
-                                })
-                            {
+                                .flatten();
+                            let cut = match (domain, value.as_ref()) {
+                                (Some(domain), Some(value @ Value::Integer(_))) => domain
+                                    .index_of(value, &self.walk.ctx())
+                                    .map_err(construction_stop)?
+                                    .is_none(),
+                                _ => false,
+                            };
+                            if cut {
                                 self.walk.system.record_value_bound_cut(
                                     &self.application.text,
                                     &format!("{:?}", self.walk.state.state()),
@@ -2413,8 +2698,8 @@ impl Run<'_, '_, '_, '_> {
         successors: &mut Vec<Applied>,
         stop_after_first: bool,
     ) -> Result<(), ExpansionStop> {
-        let deletable = self.deletable();
-        let slots = self.slots();
+        let deletable = self.deletable()?;
+        let slots = self.slots()?;
         let writable = self.writable()?;
         let narrowing = self.narrowing()?;
         let result_independent = narrowing.is_some() && self.operation_postconditions.is_empty();
@@ -2488,10 +2773,13 @@ impl Run<'_, '_, '_, '_> {
                 .ok()
                 .and_then(|position| slot.types.get(position))
                 .ok_or_else(|| stop(BROKEN))?;
-            let reference = system
-                .model
-                .object_reference(type_key, &slot.key)
-                .map_err(|_| stop(BROKEN))?;
+            let reference = {
+                let ctx = self.walk.ctx();
+                system
+                    .model
+                    .object_reference(type_key, &slot.key, ctx.bounds(), ctx.builder())
+                    .map_err(admission_stop)?
+            };
             members.push(FrameMember {
                 population: &slot.population,
                 key: &slot.key,
@@ -2558,38 +2846,13 @@ impl Run<'_, '_, '_, '_> {
                     None => self
                         .walk
                         .field_domain(member.type_key, field, &post_references)?,
-                }
-                .or_else(|| {
-                    let targets = plan.narrowing?.get(&field.name)?;
-                    if targets.outside_domain && matches!(&field.value_type, ValueType::Decimal(_))
-                    {
-                        return Some(Domain::Listed(Vec::new()));
-                    }
-                    if let (ValueType::Decimal(decimal_type), [Some(Value::Decimal(target))]) =
-                        (&field.value_type, targets.equations.as_slice())
-                    {
-                        // FR-120 "Directly solved assignments": a decimal
-                        // field has no enumerable domain, so its one
-                        // candidate is the solved value when the type
-                        // admits it, and none otherwise.
-                        return Some(Domain::Listed(
-                            decimal_type
-                                .contains(target)
-                                .then(|| Value::Decimal(target.clone()))
-                                .into_iter()
-                                .collect(),
-                        ));
-                    }
-                    let [Some(Value::Float(target))] = targets.equations.as_slice() else {
-                        return None;
-                    };
-                    let ValueType::Float(float_type) = &field.value_type else {
-                        return None;
-                    };
-                    (target.width() == float_type.width())
-                        .then(|| Domain::Listed(solved_float_values(*target)))
-                })
-                .ok_or_else(|| stop(BROKEN))?;
+                };
+                let domain = match domain {
+                    Some(domain) => domain,
+                    None => self
+                        .solved_domain(field, plan.narrowing)?
+                        .ok_or_else(|| stop(BROKEN))?,
+                };
                 // `None` marks a field whose targets send the whole
                 // application back to enumeration.
                 let allowed = match plan
@@ -2601,7 +2864,7 @@ impl Run<'_, '_, '_, '_> {
                             && !field.optional
                             && member.reference.as_ref() == &self.row.reference =>
                     {
-                        Allowed::of_selected(&domain, targets, &NarrowScope::Walk(self.walk))?
+                        Allowed::of_selected(&domain, targets, &NarrowScope(self.walk))?
                     }
                     _ => Some(Allowed::All),
                 };
@@ -2641,7 +2904,14 @@ impl Run<'_, '_, '_, '_> {
                     dimensions[index].diagnostic_radix(self.walk)
                 })?
         } else {
-            Odometer::new(dimensions.iter().map(Dimension::radix).collect())
+            let mut radices = Vec::new();
+            radices
+                .try_reserve_exact(dimensions.len())
+                .map_err(|_| room_stop::<u128>(dimensions.len()))?;
+            for dimension in &dimensions {
+                radices.push(dimension.radix(self.walk)?);
+            }
+            Odometer::new(radices)
         };
         loop {
             let digits = if self.walk.diagnostic_value_constructor.is_some() {
@@ -2652,10 +2922,10 @@ impl Run<'_, '_, '_, '_> {
             let Some(digits) = digits else {
                 break;
             };
-            budget.charge()?;
+            budget.charge(&mut self.walk.ctx())?;
             let (candidate, mut field_origins) =
                 self.build(deleted, &members, plan.slots, created, &dimensions, &digits)?;
-            if !is_closed(&candidate, &post_references, system)? {
+            if !is_closed(&candidate, &post_references, system, &self.walk.ctx())? {
                 continue;
             }
             let Ok(delta) = self.decide_touched(&candidate, Some(&touched))? else {
@@ -2739,7 +3009,9 @@ impl Run<'_, '_, '_, '_> {
             let value = match &mut field_origins {
                 None => return Err(stop(BROKEN)),
                 Some(fields) if self.walk.diagnostic_origin_constructor.is_none() => {
-                    let value = dimension.value(*digit).ok_or_else(|| stop(BROKEN))?;
+                    let value = dimension
+                        .value(*digit, self.walk)?
+                        .ok_or_else(|| stop(BROKEN))?;
                     fields.push(ChosenFieldOrigins {
                         population: dimension.population,
                         key: dimension.key,
@@ -2776,6 +3048,7 @@ impl Run<'_, '_, '_, '_> {
                 .ok_or_else(|| stop(BROKEN))?;
             match value {
                 Some(value) => {
+                    let value = boxed(self.walk, value)?;
                     object.fields.insert(dimension.field.key.clone(), value);
                 }
                 None => {
@@ -2992,15 +3265,23 @@ impl Run<'_, '_, '_, '_> {
                 if field.optional && current.is_some() {
                     different = Some(None);
                 } else if let Some(domain) = domain {
-                    for index in 0..domain.len().min(8) {
-                        let value = domain.nth(index).ok_or_else(|| stop(BROKEN))?;
+                    let probes = domain
+                        .len(&self.walk.ctx())
+                        .map_err(construction_stop)?
+                        .min(8);
+                    for index in 0..probes {
+                        let value = domain
+                            .nth(index, &self.walk.ctx())
+                            .map_err(construction_stop)?
+                            .ok_or_else(|| stop(BROKEN))?;
                         if current.is_none_or(|held| !values_equal(held, &value)) {
                             different = Some(Some(value));
                             break;
                         }
                     }
                 } else {
-                    for value in float_probe_values(&field.value_type, current) {
+                    let held = current.map(|held| &**held);
+                    for value in float_probe_values(self.walk, &field.value_type, held)? {
                         if current.is_none_or(|held| !values_equal(held, &value)) {
                             different = Some(Some(value));
                             break;
@@ -3040,6 +3321,7 @@ impl Run<'_, '_, '_, '_> {
                     .ok_or_else(|| stop(BROKEN))?;
                 match different {
                     Some(value) => {
+                        let value = boxed(self.walk, value)?;
                         object.fields.insert(field.key.clone(), value);
                     }
                     None => {
@@ -3079,10 +3361,11 @@ impl Run<'_, '_, '_, '_> {
                 .and_then(|objects| objects.get(key))
                 .ok_or_else(|| stop(BROKEN))
                 .and_then(|object| {
+                    let ctx = self.walk.ctx();
                     system
                         .model
-                        .object_reference(&object.type_identity, key)
-                        .map_err(|_| stop(BROKEN))
+                        .object_reference(&object.type_identity, key, ctx.bounds(), ctx.builder())
+                        .map_err(admission_stop)
                 })
         };
         let mut created = delta
@@ -3169,7 +3452,9 @@ impl Run<'_, '_, '_, '_> {
                 .as_ref()
                 .filter(|(references, _)| references == post_references)
             {
-                return Ok(Some(OrderedResults::Ordinary(values.clone())));
+                return Ok(Some(OrderedResults::Ordinary(copied_values(
+                    self.walk, values,
+                )?)));
             }
         }
         let domain = match post_populations {
@@ -3187,11 +3472,20 @@ impl Run<'_, '_, '_, '_> {
             let declaring = &self.application.declaring;
             let name = &self.application.name;
             let values = match system.source_package() {
-                Some(package) => {
-                    system.finite_native_result_values(package, declaring, name, result_type)
-                }
+                Some(package) => system.finite_native_result_values(
+                    package,
+                    declaring,
+                    name,
+                    result_type,
+                    &self.walk.ctx(),
+                )?,
                 None if self.walk.candidate_visitor.is_some() => system
-                    .finite_package_result_values(declaring, name, result_type)
+                    .finite_package_result_values(
+                        declaring,
+                        name,
+                        result_type,
+                        &mut self.walk.ctx(),
+                    )
                     .map_err(|original| {
                         self.walk
                             .plan_candidate_failure
@@ -3204,8 +3498,8 @@ impl Run<'_, '_, '_, '_> {
             .ok_or_else(|| stop(BROKEN))?;
             let values =
                 order_result_candidates(values, self.walk.system.typing(), &self.walk.ctx())?;
-            *self.result_order_cache.borrow_mut() =
-                Some((post_references.to_vec(), values.clone()));
+            let cached = copied_values(self.walk, &values)?;
+            *self.result_order_cache.borrow_mut() = Some((post_references.to_vec(), cached));
             return Ok(Some(OrderedResults::Ordinary(values)));
         };
 
@@ -3218,15 +3512,26 @@ impl Run<'_, '_, '_, '_> {
             let order = self.walk.diagnostic_result_order(&domain, count)?;
             return Ok(Some(OrderedResults::Diagnostic(Box::new(domain), order)));
         }
-        if domain.len() > RESULT_ORDER_LIMIT {
+        let count = domain.len(&self.walk.ctx()).map_err(construction_stop)?;
+        if count > RESULT_ORDER_LIMIT {
             return Err(stop(EXHAUSTED));
         }
-        let candidates = (0..domain.len())
-            .map(|index| domain.nth(index).ok_or_else(|| stop(BROKEN)))
-            .collect::<Result<Vec<_>, _>>()?;
+        let mut candidates = Vec::new();
+        let room = usize::try_from(count).map_err(|_| stop(EXHAUSTED))?;
+        candidates
+            .try_reserve_exact(room)
+            .map_err(|_| room_stop::<Value>(room))?;
+        for index in 0..count {
+            let candidate = domain
+                .nth(index, &self.walk.ctx())
+                .map_err(construction_stop)?
+                .ok_or_else(|| stop(BROKEN))?;
+            candidates.push(candidate);
+        }
         let values =
             order_result_candidates(candidates, self.walk.system.typing(), &self.walk.ctx())?;
-        *self.result_order_cache.borrow_mut() = Some((post_references.to_vec(), values.clone()));
+        let cached = copied_values(self.walk, &values)?;
+        *self.result_order_cache.borrow_mut() = Some((post_references.to_vec(), cached));
         Ok(Some(OrderedResults::Ordinary(values)))
     }
 
@@ -3297,9 +3602,9 @@ impl Run<'_, '_, '_, '_> {
                     self_kind: SelfKind::Object,
                     receiver_pre: None,
                     receiver_post: None,
-                    parameters: self.args.to_vec(),
+                    parameters: copied_arguments(self.walk, self.args)?,
                     value_origins: clone_value_origins(self.walk, &value_origins)?,
-                    result: result.cloned(),
+                    result: result.map(|value| copied(self.walk, value)).transpose()?,
                     created: effect.created.clone(),
                     deleted: effect.deleted.clone(),
                 };
@@ -3346,9 +3651,9 @@ impl Run<'_, '_, '_, '_> {
                         .population_node(&PopulationKey::from_declaration(&self.row.population))
                         .cloned()
                 }),
-                parameters: self.args.to_vec(),
+                parameters: copied_arguments(self.walk, self.args)?,
                 value_origins,
-                result: result.cloned(),
+                result: result.map(|value| copied(self.walk, value)).transpose()?,
             },
             verdict,
         )
@@ -3400,7 +3705,8 @@ impl Run<'_, '_, '_, '_> {
                 let next_object = next
                     .object_mut(&self.row.population, &self.row.key)
                     .ok_or_else(|| stop(BROKEN))?;
-                next_object.fields.insert(field.key.clone(), value.clone());
+                let held = boxed(self.walk, copied(self.walk, &value)?)?;
+                next_object.fields.insert(field.key.clone(), held);
                 if self.decide(&next)?.is_err() {
                     continue;
                 }
@@ -3435,6 +3741,7 @@ impl Run<'_, '_, '_, '_> {
                         next_object,
                         &provenance,
                         self.walk.key_policy,
+                        &self.walk.ctx(),
                     )?;
                     Some(provenance)
                 } else {
@@ -3509,10 +3816,7 @@ impl Run<'_, '_, '_, '_> {
                         .system
                         .model
                         .observation_with_budget(candidate, identity, bounds, storage)?;
-                    let environment = &self.walk.observation.environment;
-                    environment.validate_origin_environment(bounds, storage)?;
-                    let indices =
-                        environment.reference_origin_indices_with_budget(bounds, storage)?;
+                    let indices = self.walk.observation.environment.reference_origin_indices();
                     let rows = self.walk.system.model.field_origin_rows_with_budget(
                         &indices,
                         fields.iter().map(|field| {
@@ -3521,20 +3825,13 @@ impl Run<'_, '_, '_, '_> {
                         bounds,
                         storage,
                     )?;
-                    let delta = observation
-                        .environment
-                        .construct_origin_delta(&indices, rows, bounds, storage)?;
+                    let delta = indices.with_delta_with_budget(rows, bounds, storage)?;
                     observation.environment = delta.install(observation.environment);
                     Ok::<_, fsl_semantics::model::observation::ObservationPreparationError>(
                         observation,
                     )
                 })();
-                prepared.map_err(|error| match error {
-                    fsl_semantics::model::observation::ObservationPreparationError::Stopped(
-                        stopped,
-                    ) => ExpansionStop::from_stop(stopped),
-                    _ => stop(BROKEN),
-                })?
+                prepared.map_err(preparation_stop)?
             };
             let mut observation = observation;
             if let Some(presence) = self.walk.post_presence {
@@ -3576,8 +3873,8 @@ impl Run<'_, '_, '_, '_> {
                     .get(&row.population)
                     .and_then(|objects| objects.get(row.key.as_str()))
                     .and_then(|object| object.fields.get(&field.key))
-                    .cloned()
-                    .map(FieldValue::Present)
+                    .map(|held| copied(self.walk, held).map(FieldValue::Present))
+                    .transpose()?
                     .unwrap_or(FieldValue::Absent);
                 overrides.push((change.object.clone(), change.field.clone(), slot));
             }
@@ -3591,24 +3888,22 @@ impl Run<'_, '_, '_, '_> {
                 }
                 observation
             } else {
-                self.walk
-                    .system
-                    .model
-                    .observation(candidate, state_document())
-                    .map_err(|_| stop(BROKEN))?
+                self.candidate_observation(candidate)?
             }
         } else {
-            self.walk
-                .system
-                .model
-                .observation(candidate, state_document())
-                .map_err(|_| stop(BROKEN))?
+            self.candidate_observation(candidate)?
         };
         if let Some(fields) = field_origins {
             if self.walk.diagnostic_origin_constructor.is_none() {
                 let indices = self.walk.observation.environment.reference_origin_indices();
                 let rows = self.ordinary_origin_rows(&indices, fields)?;
-                observation.environment = indices.with_delta(rows).install(observation.environment);
+                let delta = {
+                    let ctx = self.walk.ctx();
+                    indices
+                        .with_delta_with_budget(rows, ctx.bounds(), ctx.builder())
+                        .map_err(preparation_stop)?
+                };
+                observation.environment = delta.install(observation.environment);
             }
         }
         if let Some(presence) = self.walk.post_presence {
@@ -3616,6 +3911,16 @@ impl Run<'_, '_, '_, '_> {
             observation.environment.set_place_presence(presence);
         }
         Ok(observation)
+    }
+
+    /// The observation of `candidate` under the walk's bounds.
+    fn candidate_observation(&self, candidate: &ModelState) -> Result<Observation, ExpansionStop> {
+        let ctx = self.walk.ctx();
+        self.walk
+            .system
+            .model
+            .observation(candidate, state_document(), ctx.bounds(), ctx.builder())
+            .map_err(admission_stop)
     }
 
     /// The observations of the postcondition `info` with `candidate` as
@@ -3651,7 +3956,7 @@ impl Run<'_, '_, '_, '_> {
             self_kind: SelfKind::Object,
             receiver_pre: None,
             receiver_post: None,
-            parameters: self.args.to_vec(),
+            parameters: copied_arguments(self.walk, self.args)?,
             value_origins,
             result: None,
             created: effect.created,
@@ -3683,10 +3988,20 @@ impl Run<'_, '_, '_, '_> {
                 value,
                 origins,
                 occurrences,
-            })) => Ok((value, origins, occurrences)),
+            })) => Ok((*value, origins, occurrences)),
             Ok(None) => Err(stop(BROKEN)),
-            Ok(Some(WrittenCollection::ReadsPostState | WrittenCollection::Undecided(_)))
-            | Err(_) => {
+            Err(failure) => {
+                if let Some(stopped) = call_failure_stop(failure) {
+                    return Err(stopped);
+                }
+                self.walk
+                    .ctx()
+                    .bounds()
+                    .poll()
+                    .map_err(ExpansionStop::from_stop)?;
+                Err(stop(COLLECTION_WRITE))
+            }
+            Ok(Some(WrittenCollection::ReadsPostState | WrittenCollection::Undecided(_))) => {
                 // A cancellation is the route's stop, never a refused write.
                 self.walk
                     .ctx()
@@ -3736,16 +4051,12 @@ impl Run<'_, '_, '_, '_> {
         } else {
             None
         };
-        let count = plain
-            .as_ref()
-            .map(Domain::len)
-            .or_else(|| {
-                ordered.as_ref().map(|results| match results {
-                    OrderedResults::Ordinary(values) => values.len() as u128,
-                    OrderedResults::Diagnostic(_, order) => order.len() as u128,
-                })
-            })
-            .unwrap_or(1);
+        let count = match (&plain, &ordered) {
+            (Some(domain), _) => domain.len(&self.walk.ctx()).map_err(construction_stop)?,
+            (None, Some(OrderedResults::Ordinary(values))) => values.len() as u128,
+            (None, Some(OrderedResults::Diagnostic(_, order))) => order.len() as u128,
+            (None, None) => 1,
+        };
         let (ordinary_fields, field_origins) = if self.walk.diagnostic_origin_constructor.is_some()
         {
             (None, field_origins)
@@ -3760,13 +4071,18 @@ impl Run<'_, '_, '_, '_> {
         for pick in 0..count {
             let mut result_origins = None;
             let result = match (&plain, &ordered) {
-                (Some(domain), None) => Some(domain.nth(pick).ok_or_else(|| stop(BROKEN))?),
-                (None, Some(OrderedResults::Ordinary(values))) => Some(
-                    values
-                        .get(usize::try_from(pick).map_err(|_| stop(BROKEN))?)
-                        .cloned()
+                (Some(domain), None) => Some(
+                    domain
+                        .nth(pick, &self.walk.ctx())
+                        .map_err(construction_stop)?
                         .ok_or_else(|| stop(BROKEN))?,
                 ),
+                (None, Some(OrderedResults::Ordinary(values))) => {
+                    let held = values
+                        .get(usize::try_from(pick).map_err(|_| stop(BROKEN))?)
+                        .ok_or_else(|| stop(BROKEN))?;
+                    Some(copied(self.walk, held)?)
+                }
                 (None, Some(OrderedResults::Diagnostic(domain, order))) => {
                     let index = *order
                         .get(usize::try_from(pick).map_err(|_| stop(BROKEN))?)
@@ -3779,14 +4095,19 @@ impl Run<'_, '_, '_, '_> {
                         result_origins = Some(origins);
                         Some(value)
                     } else {
-                        Some(domain.nth(index).ok_or_else(|| stop(BROKEN))?)
+                        Some(
+                            domain
+                                .nth(index, &self.walk.ctx())
+                                .map_err(construction_stop)?
+                                .ok_or_else(|| stop(BROKEN))?,
+                        )
                     }
                 }
                 (None, None) => None,
                 (Some(_), Some(_)) => return Err(stop(BROKEN)),
             };
             if self.application.declaration.result().is_some() {
-                budget.charge()?;
+                budget.charge(&mut self.walk.ctx())?;
             }
             let cached = independent_verdict
                 .as_ref()
@@ -3831,11 +4152,17 @@ impl Run<'_, '_, '_, '_> {
                             let indices =
                                 self.walk.observation.environment.reference_origin_indices();
                             let rows = self.ordinary_origin_rows(&indices, fields)?;
+                            let delta = {
+                                let ctx = self.walk.ctx();
+                                indices
+                                    .with_delta_with_budget(rows, ctx.bounds(), ctx.builder())
+                                    .map_err(preparation_stop)?
+                            };
                             self.walk.state.reached_with_origins(
                                 candidate.clone(),
                                 handler_anchor(&self.application.text),
                                 effect.clone(),
-                                indices.with_delta(rows),
+                                delta,
                             )
                         } else {
                             self.walk.state.reached(
@@ -3845,7 +4172,7 @@ impl Run<'_, '_, '_, '_> {
                             )
                         },
                         receiver: self.row.reference.clone(),
-                        arguments: self.args.iter().map(|(_, value)| value.clone()).collect(),
+                        arguments: argument_values(self.walk, self.args)?,
                         result,
                     };
                     if self.walk.candidate_visitor.is_some() {
@@ -3927,12 +4254,14 @@ impl Run<'_, '_, '_, '_> {
                             },
                             case: Some(Box::new(FindingCase {
                                 receiver: self.row.reference.clone(),
-                                arguments: self
-                                    .args
-                                    .iter()
-                                    .map(|(_, value)| value.clone())
-                                    .collect(),
-                                post: Some((candidate.clone(), result.clone())),
+                                arguments: argument_values(self.walk, self.args)?,
+                                post: Some((
+                                    candidate.clone(),
+                                    result
+                                        .as_ref()
+                                        .map(|value| copied(self.walk, value))
+                                        .transpose()?,
+                                )),
                             })),
                         });
                     }
@@ -3971,24 +4300,38 @@ fn float_magnitude_mask(width: IeeeWidth) -> u64 {
 
 /// Probe values used only to ask the frame decision whether a float or decimal field can
 /// change. Candidate values still come from the postcondition's solved value.
-fn float_probe_values(value_type: &ValueType, current: Option<&Value>) -> Vec<Value> {
+fn float_probe_values(
+    walk: &Walk<'_, '_, '_>,
+    value_type: &ValueType,
+    current: Option<&Value>,
+) -> Result<Vec<Value>, ExpansionStop> {
     if let ValueType::Decimal(decimal_type) = value_type {
         // A decimal type has no enumerable domain; its two coefficient
         // bounds at the least scale are members that differ from each other.
-        let ends = [decimal_type.lower(), decimal_type.upper()];
-        return ends
-            .into_iter()
-            .map(|coefficient| {
-                Value::Decimal(filament_exact::Decimal::new(
-                    coefficient.clone(),
+        let mut probes = Vec::new();
+        probes
+            .try_reserve_exact(2)
+            .map_err(|_| room_stop::<Value>(2))?;
+        for coefficient in [decimal_type.lower(), decimal_type.upper()] {
+            let coefficient = narrowing_integer_copy(&NarrowScope(walk), coefficient)?;
+            let ctx = walk.ctx();
+            let value = Value::Decimal(
+                filament_exact::Decimal::from_coefficient(
+                    coefficient,
                     decimal_type.min_scale(),
-                ))
-            })
-            .filter(|value| current.is_none_or(|held| !values_equal(held, value)))
-            .collect();
+                    ctx.bounds(),
+                    ctx.builder(),
+                )
+                .map_err(ExpansionStop::from_stop)?,
+            );
+            if current.is_none_or(|held| !values_equal(held, &value)) {
+                probes.push(value);
+            }
+        }
+        return Ok(probes);
     }
     let ValueType::Float(float_type) = value_type else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
     let zero = match float_type.width() {
         IeeeWidth::Binary32 => IeeeValue::binary32(0),
@@ -3999,10 +4342,10 @@ fn float_probe_values(value_type: &ValueType, current: Option<&Value>) -> Vec<Va
         IeeeWidth::Binary64 => IeeeValue::binary64(0x3ff0_0000_0000_0000),
     };
     let values = [Value::Float(zero), Value::Float(one)];
-    values
+    Ok(values
         .into_iter()
         .filter(|value| current.is_none_or(|held| !values_equal(held, value)))
-        .collect()
+        .collect())
 }
 
 /// Bound the retained outcome collection before allocating another entry.
@@ -4012,7 +4355,7 @@ fn float_probe_values(value_type: &ValueType, current: Option<&Value>) -> Vec<Va
 /// the occurrences retained so far accumulate over the invocation. Duplicate raw
 /// outcomes count until deduplication, so sorting cannot hide retained memory.
 fn retain_outcome(walk: &Walk<'_, '_, '_>, next: &Applied) -> Result<(), ExpansionStop> {
-    let scope = NarrowScope::Walk(walk);
+    let scope = NarrowScope(walk);
     let add = |left: &Integer, right: &Integer| narrowing_integer_add(&scope, left, right);
     let occurrences_of = |value: &Value| -> Result<Integer, ExpansionStop> {
         let ctx = walk.ctx();
@@ -4068,13 +4411,13 @@ fn frame_objects(objects: &StateObjects, snapshot_shapes: bool) -> Vec<FrameObje
                     .fields
                     .iter()
                     .filter(|(field, _)| field.package != super::clock_size::SHAPE_CELL_PACKAGE)
-                    .map(|(field, value)| (field.clone(), value))
+                    .map(|(field, value)| (field.clone(), &**value))
                     .collect()
             } else {
                 object
                     .fields
                     .iter()
-                    .map(|(field, value)| (field.clone(), value))
+                    .map(|(field, value)| (field.clone(), &**value))
                     .collect()
             },
         })
@@ -4088,6 +4431,7 @@ fn is_closed(
     candidate: &ModelState,
     references: &[ObjectReference],
     system: &ModelSystem<'_>,
+    ctx: &EvalContext<'_>,
 ) -> Result<bool, ExpansionStop> {
     let mut named = Vec::new();
     for object in candidate
@@ -4096,7 +4440,7 @@ fn is_closed(
         .flat_map(|objects| objects.values())
     {
         for value in object.fields.values() {
-            collect_references(value, &mut named)?;
+            collect_references(value, &mut named, ctx.bounds(), ctx.builder())?;
         }
     }
     // Most candidates name no object: the set of present references is built
@@ -4113,12 +4457,25 @@ fn is_closed(
         }
         None => fsl_semantics::model::clock_reference::DeclaredClockPlaces::new(),
     };
-    Ok(named.into_iter().all(|reference| {
-        present.contains(reference)
-            || references
-                .iter()
-                .any(|owner| clocks.contains(reference, owner, system.types))
-    }))
+    for reference in named {
+        if present.contains(reference) {
+            continue;
+        }
+        let mut owned = false;
+        for owner in references {
+            if clocks
+                .contains(reference, owner, system.types, ctx.bounds(), ctx.builder())
+                .map_err(ExpansionStop::from_stop)?
+            {
+                owned = true;
+                break;
+            }
+        }
+        if !owned {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// Every object reference `value` holds, in pre-order.
@@ -4128,6 +4485,8 @@ fn is_closed(
 pub(super) fn collect_references<'v>(
     value: &'v Value,
     out: &mut Vec<&'v ObjectReference>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<(), ExpansionStop> {
     let mut pending = vec![value];
     while let Some(value) = pending.pop() {
@@ -4138,7 +4497,9 @@ pub(super) fn collect_references<'v>(
             Value::Option(option) => pending.extend(option.payload()),
             Value::Collection(collection) => pending.extend(collection.elements()),
             Value::Map(map) => {
-                let Some(entries) = crate::value::ordered_map_entries(map) else {
+                let Some(entries) = crate::value::ordered_map_entries(map, bounds, storage)
+                    .map_err(ExpansionStop::from_stop)?
+                else {
                     return Err(stop(BROKEN));
                 };
                 pending.extend(entries.into_iter().map(|(_, value)| value));
@@ -4207,8 +4568,10 @@ mod clock_reference_tests {
     #[test]
     fn a_clock_reference_collects_no_object_reference() {
         let value = clock_reference();
+        let bounds = super::test_context::bounds();
+        let ctx = super::test_context::root(&bounds);
         let mut out = Vec::new();
-        collect_references(&value, &mut out).expect("a leaf value");
+        collect_references(&value, &mut out, ctx.bounds(), ctx.builder()).expect("a leaf value");
         assert!(out.is_empty());
     }
 }
@@ -4369,7 +4732,11 @@ mod collect_references_tests {
                 }
             }
             Value::Map(map) => {
-                let Some(entries) = crate::value::ordered_map_entries(map) else {
+                let bounds = super::test_context::bounds();
+                let ctx = super::test_context::root(&bounds);
+                let entries = crate::value::ordered_map_entries(map, ctx.bounds(), ctx.builder())
+                    .map_err(ExpansionStop::from_stop)?;
+                let Some(entries) = entries else {
                     return Err(stop(BROKEN));
                 };
                 for (_, value) in entries {
@@ -4395,13 +4762,18 @@ mod collect_references_tests {
     #[test]
     fn collect_references_matches_the_recursive_body() {
         let mut rng = Rng(0x2545_F491_4F6C_DD1D);
+        let bounds = super::test_context::bounds();
+        let ctx = super::test_context::root(&bounds);
         let mut found = 0;
         for _ in 0..2000 {
             let depth = 1 + rng.below(8);
             let value = shapes::value(&mut rng, depth, &mut leaf);
             let (mut expected, mut actual) = (Vec::new(), Vec::new());
             let expected_result = recursive(&value, &mut expected);
-            assert_eq!(collect_references(&value, &mut actual), expected_result);
+            assert_eq!(
+                collect_references(&value, &mut actual, ctx.bounds(), ctx.builder()),
+                expected_result
+            );
             assert_eq!(actual, expected);
             found += actual.len();
         }
@@ -4414,13 +4786,16 @@ mod collect_references_tests {
     #[test]
     fn collect_references_takes_a_100000_deep_value_on_a_small_stack() {
         on_small_stack(|| {
+            let bounds = super::test_context::bounds();
+            let ctx = super::test_context::root(&bounds);
             let target = shapes::reference(b"u", "deep");
             for value in [
                 shapes::option_chain(100_000, Value::Reference(target.clone())),
                 shapes::sequence_chain(100_000, Value::Reference(target.clone())),
             ] {
                 let mut out = Vec::new();
-                collect_references(&value, &mut out).expect("no map to order");
+                collect_references(&value, &mut out, ctx.bounds(), ctx.builder())
+                    .expect("no map to order");
                 assert_eq!(out, [&target]);
             }
         });

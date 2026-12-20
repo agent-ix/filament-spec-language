@@ -53,7 +53,7 @@ impl<'a> TemporalTarget<'a> {
             for (position, node) in clause.formula().nodes().iter().enumerate() {
                 let reads = match node {
                     FormulaNode::Holds => bare
-                        .project_holds_for_use(&claim, position, &mut budget)
+                        .project_holds_for_use(claim, position, &mut budget)
                         .map_err(projection_failure)?
                         .binders()
                         .iter()
@@ -88,7 +88,7 @@ impl<'a> TemporalTarget<'a> {
                             },
                         ] {
                             if let Some(term) = bare
-                                .project_aggregate_component_for_use(&claim, &slot, &mut budget)
+                                .project_aggregate_component_for_use(claim, &slot, &mut budget)
                                 .map_err(projection_failure)?
                             {
                                 reads |= term
@@ -124,11 +124,12 @@ impl<'a> TemporalTarget<'a> {
     pub(super) fn letters<'s, 'm>(
         &'s self,
         system: &'s ModelSystem<'m>,
+        ctx: &EvalContext<'_>,
     ) -> Result<super::super::ClauseLetters<'s, 'm>, super::super::LettersRefusal> {
         match self {
-            Self::Source(node) => system.clause_letters(node),
+            Self::Source(node) => system.clause_letters(node, ctx),
             Self::Package { clause, claim, .. } => {
-                system.package_clause_letters_for_use(clause, claim)
+                system.package_clause_letters_for_use(clause, claim, ctx)
             }
         }
     }

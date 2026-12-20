@@ -122,7 +122,7 @@ impl TimedSystem<'_, '_> {
             .applications
             .values()
             .flatten()
-            .map(|application| (&application.key, &*application.declaration))
+            .map(|application| (&application.key, application.declaration))
     }
 
     /// Whether some clock coordinates must be resolved in a discrete state.
@@ -144,9 +144,10 @@ impl TimedSystem<'_, '_> {
         &self,
         holder: &ClockPlace,
         state: &ModelState,
-        policy: Option<&dyn KeyPolicy>,
+        funded: &dyn KeyPolicy,
         mut receive: impl FnMut(&[usize]) -> Result<bool, ExpansionStop>,
     ) -> Result<(), ExpansionStop> {
+        let policy = Some(funded);
         visit(policy)?;
         let Some(stored) = holder
             .stored_in_policy(state, policy)?
@@ -204,7 +205,7 @@ impl TimedSystem<'_, '_> {
             }
             match &path[depth] {
                 ClockPlaceStep::Field(name) => {
-                    if let Some(child) = typing.component(value, name) {
+                    if let Some(child) = component(&typing, value, name, funded)? {
                         stack.push((child, depth + 1, 0, prefix));
                     }
                 }
@@ -248,8 +249,9 @@ impl TimedSystem<'_, '_> {
     pub(super) fn layout(
         &self,
         state: &ModelSimState,
-        policy: Option<&dyn KeyPolicy>,
+        funded: &dyn KeyPolicy,
     ) -> Result<Layout, ExpansionStop> {
+        let policy = Some(funded);
         let mut layout = Layout::default();
         if !self.has_nested_banks() {
             return Ok(layout);
@@ -263,7 +265,7 @@ impl TimedSystem<'_, '_> {
                 continue;
             };
             let mut at = start;
-            self.nested_slots(holder, state.state(), policy, |tuple| {
+            self.nested_slots(holder, state.state(), funded, |tuple| {
                 if self.bank_start(at) != Some(start) {
                     return Err(stop(BROKEN));
                 }
@@ -290,12 +292,12 @@ impl TimedSystem<'_, '_> {
         ctx: &EvalContext<'_>,
     ) -> Result<Vec<bool>, TimedStop> {
         super::initial_nested::funded(ctx, |policy| {
-            if self.count_live(state, Some(policy), true)? > self.max_clocks.get() {
+            if self.count_live(state, policy, true)? > self.max_clocks.get() {
                 return Ok(Err(TimedStop::MaxClocks {
                     max_clocks: self.max_clocks.get(),
                 }));
             }
-            let layout = self.layout(state, Some(policy))?;
+            let layout = self.layout(state, policy)?;
             let mut mask = Vec::new();
             reserve(Some(policy), &mut mask, self.places.len())?;
             for place in &self.places {
@@ -303,7 +305,7 @@ impl TimedSystem<'_, '_> {
                 mask.push(if place.is_nested_bank() {
                     layout.slots(place).is_some()
                 } else {
-                    self.live_in_policy(place, state.state(), Some(policy))?
+                    self.live_in_policy(place, state.state(), policy)?
                 });
             }
             Ok(Ok(mask))
@@ -326,12 +328,11 @@ impl TimedSystem<'_, '_> {
         let layout = {
             let scope = KeyScope::new(identity, ctx);
             scope.finish_key(visit(Some(&scope)))?;
-            if scope.finish_key(self.count_live(state, Some(&scope), true))? > self.max_clocks.get()
-            {
+            if scope.finish_key(self.count_live(state, &scope, true))? > self.max_clocks.get() {
                 return Err(ModelKeyError::Unsupported("excess live clocks"));
             }
             scope.finish_key(reserve(Some(&scope), &mut names, self.places.len()))?;
-            scope.finish_key(self.layout(state, Some(&scope)))?
+            scope.finish_key(self.layout(state, &scope))?
         };
         for place in &self.places {
             let Some(slots) = layout.slots(place) else {

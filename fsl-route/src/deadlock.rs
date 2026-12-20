@@ -634,8 +634,8 @@ mod tests {
             "fixture".to_owned(),
             vec![PathSegment::Text(name.to_owned())],
             0,
-            bounds,
-            storage,
+            &bounds,
+            &storage,
         )
         .expect("fixture key")
     }

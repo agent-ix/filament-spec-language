@@ -305,8 +305,10 @@ fn clause_body<'p>(
 /// [`fsl_semantics::model::footprint::FootprintRefusal`] as the derivation
 /// refuses.
 pub(crate) fn package_operation_footprint(
-    types: &filament_semantic_value::declaration::TypeEnvironment,
-    model: &fsl_semantics::model::state::StateModel,
+    (types, model): (
+        &filament_semantic_value::declaration::TypeEnvironment,
+        &fsl_semantics::model::state::StateModel,
+    ),
     clauses: &[ProjectedClause],
     reference_literals: &std::collections::BTreeMap<
         (filament_exact::EffectiveId, Vec<u8>),
@@ -421,8 +423,7 @@ pub(crate) fn package_node_reads(
     types: &filament_semantic_value::declaration::TypeEnvironment,
     model: &fsl_semantics::model::state::StateModel,
     name: &str,
-    parameters: &[(String, ValueType)],
-    receivers: &[usize],
+    (parameters, receivers): (&[(String, ValueType)], &[usize]),
     bounds: &filament_exact::Bounds,
     storage: &filament_exact::StorageBudget,
 ) -> Result<BodyReads, fsl_semantics::model::footprint::FootprintDerivationError> {
@@ -442,8 +443,7 @@ pub(crate) fn package_node_reads_diagnostic(
     types: &filament_semantic_value::declaration::TypeEnvironment,
     model: &fsl_semantics::model::state::StateModel,
     name: &str,
-    parameters: &[(&str, &ValueType)],
-    receivers: &[usize],
+    (parameters, receivers): (&[(&str, &ValueType)], &[usize]),
     bounds: &filament_exact::Bounds,
     storage: &filament_exact::StorageBudget,
 ) -> Result<BodyReads, fsl_semantics::model::footprint::FootprintDerivationError> {
@@ -522,9 +522,7 @@ pub(crate) fn package_operation_footprint_diagnostic_selecting(
     fsl_semantics::model::footprint::FootprintDerivationError,
 > {
     use filament_checked::model::observation::Observation;
-    use fsl_semantics::model::footprint::{
-        ClauseBody, FootprintAdmission, FootprintDerivationError, FootprintRefusal,
-    };
+    use fsl_semantics::model::footprint::{ClauseBody, FootprintAdmission, FootprintRefusal};
     let admission = FootprintAdmission::new(bounds, storage);
     let mut texts = TextLease::new(storage);
     let mut retained = Vec::new();
@@ -644,7 +642,6 @@ pub(crate) fn package_operation_footprint_diagnostic_selecting(
         bounds,
         storage,
     )
-    .map_err(FootprintDerivationError::from)
 }
 
 /// One storage lease that grows with every text copy a derivation makes and

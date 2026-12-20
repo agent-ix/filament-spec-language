@@ -2347,7 +2347,6 @@ pub fn run_bare_value_invariants(
                 observations,
                 meter,
                 budget,
-                cancel,
                 output_owner,
             )
             .map_err(|failure| match failure {
@@ -3056,9 +3055,6 @@ fn observed_source_events(
     };
     let mut events = Vec::new();
     for event in native {
-        if let Err(failure) = observation.admit_output(0, 1) {
-            return refusal(failure);
-        }
         let implication = observed_region(graph, &event.implication, &mut observation);
         let consequent = observed_region(graph, &event.consequent, &mut observation);
         let (implication, consequent) = match (implication, consequent) {
@@ -3098,13 +3094,11 @@ fn observed_region(
     Option<fsl_foundation::source::provenance::SourceRegion>,
     fsl_eval::value::ConsequentObservationRefusal,
 > {
-    observation.admit_output(0, 1)?;
     let mut pending = Vec::new();
     observation.reserve_output(&mut pending)?;
     pending.push(graph);
     let mut selected = None;
     while let Some(owner) = pending.pop() {
-        observation.admit_output(0, 1)?;
         if owner.checked().package_name() == occurrence.node().package() {
             let mut failure = None;
             let region = owner.occurrence_region_ref_with(
@@ -3132,7 +3126,6 @@ fn observed_region(
             }
         }
         for imported in owner.imported_graphs() {
-            observation.admit_output(0, 1)?;
             observation.reserve_output(&mut pending)?;
             pending.push(imported);
         }
@@ -3148,12 +3141,9 @@ fn observed_span(
     location: &filament_semantic_value::location::ExpressionLocation,
     observation: &mut fsl_eval::value::ConsequentObservation,
 ) -> Result<Option<fsl_foundation::Span>, fsl_eval::value::ConsequentObservationRefusal> {
-    use fsl_eval::value::ConsequentObservationRefusal;
-    observation.admit_output(0, 1)?;
     let mut path = Vec::new();
     let mut ancestry = location.ancestry();
     for _ in 0..location.depth() {
-        observation.admit_output(0, 1)?;
         let Some((_, index)) = ancestry.next() else {
             return Ok(None);
         };
@@ -3161,11 +3151,6 @@ fn observed_span(
         path.push(index);
     }
     path.reverse();
-    let work = u64::try_from(path.len())
-        .ok()
-        .and_then(|length| length.checked_add(1))
-        .ok_or(ConsequentObservationRefusal::Limit)?;
-    observation.admit_output(0, work)?;
     Ok(spans.at(&path))
 }
 

@@ -35,7 +35,7 @@ use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
 use fsl_semantics::model::index::ModelIndex;
 use fsl_semantics::model::key::EffectiveId;
 use fsl_semantics::model::normalize::{
-    normalize, EffectiveView, ModelRefusal, ModelRefusalCause, NormalizeOutcome, OfferedSelection,
+    EffectiveView, ModelRefusal, ModelRefusalCause, NormalizeOutcome, OfferedSelection,
 };
 use fsl_semantics::model::population::{
     admit_binding, admit_invocation, admit_invocation_bound, all_instances, decide_frame, lookup,
@@ -258,7 +258,7 @@ fn fixture_other_universe() -> DomainPackage {
 }
 
 fn view_of(domain_package: &DomainPackage) -> EffectiveView {
-    match normalize(domain_package, ModelNormalizationLimits::UNLIMITED) {
+    match crate::kernel::normalize(domain_package, ModelNormalizationLimits::UNLIMITED) {
         NormalizeOutcome::Completed(view) => view,
         other => panic!("expected a completed effective view, got {other:?}"),
     }
@@ -390,7 +390,7 @@ fn finite_object_population_requires_explicit_closure() {
     let b = type_id(&view, "model.B");
     let universe = view
         .object_universe()
-        .identity()
+        .identity(&crate::kernel::bounds(), &crate::kernel::storage())
         .expect("the universe has a root type");
     let expected: BTreeSet<_> = [
         reference_key(&universe, &a, "a1"),
@@ -413,6 +413,8 @@ fn finite_object_population_requires_explicit_closure() {
         GeneralizationClosure::Closed,
         Some(3),
         &mut meter,
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     ) {
         AdmissionOutcome::UnknownClosure(refusal) => {
             assert_eq!(refusal.code, Code::IncompletePopulation);
@@ -453,7 +455,7 @@ fn l01_all_instances_selects_subtype_population_once() {
     let view = view_of(&domain_package);
     let universe = view_of(&domain_package)
         .object_universe()
-        .identity()
+        .identity(&crate::kernel::bounds(), &crate::kernel::storage())
         .expect("the universe has a root type");
     let a = type_id(&view, "model.A");
     let b = type_id(&view, "model.B");
@@ -466,6 +468,8 @@ fn l01_all_instances_selects_subtype_population_once() {
         GeneralizationClosure::Closed,
         Some(3),
         &mut admission,
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     ) {
         AdmissionOutcome::Admitted(binding) => binding,
         other => panic!("expected an admitted binding, got {other:?}"),
@@ -583,6 +587,8 @@ fn all_instances_requires_declared_subtype_closure() {
         GeneralizationClosure::Closed,
         Some(3),
         &mut admission,
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     ) {
         AdmissionOutcome::Admitted(binding) => binding,
         other => panic!("expected object-closed binding, got {other:?}"),
@@ -618,7 +624,12 @@ fn all_instances_requires_declared_subtype_closure() {
     };
     let reordered = PopulationDocument {
         model_identity: complete_document.model_identity.clone(),
-        members: complete_document.members.iter().rev().cloned().collect(),
+        members: complete_document
+            .members
+            .iter()
+            .rev()
+            .map(copy_member)
+            .collect(),
     };
     let complete_binding = |document: &PopulationDocument| match admit_binding(
         &view,
@@ -627,6 +638,8 @@ fn all_instances_requires_declared_subtype_closure() {
         GeneralizationClosure::Closed,
         Some(3),
         &mut AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED),
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     ) {
         AdmissionOutcome::Admitted(binding) => binding,
         other => panic!("expected subtype-closed binding, got {other:?}"),
@@ -684,6 +697,8 @@ fn all_instances_does_not_walk_unrelated_type_catalog() {
         GeneralizationClosure::Closed,
         Some(3),
         &mut AdmissionMeter::new(limits),
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     ) {
         AdmissionOutcome::Admitted(binding) => binding,
         other => panic!("expected an admitted reflexive population, got {other:?}"),
@@ -730,6 +745,8 @@ fn all_instances_for_declared_type_tree(
         GeneralizationClosure::Closed,
         Some(3),
         &mut admission,
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     ) {
         AdmissionOutcome::Admitted(binding) => binding,
         other => panic!("expected an admitted binding, got {other:?}"),
@@ -876,6 +893,8 @@ fn l02_unknown_closure_is_incomplete_not_refused() {
             GeneralizationClosure::Closed,
             Some(3),
             &mut admission,
+            &crate::kernel::bounds(),
+            &crate::kernel::storage(),
         ),
         AdmissionOutcome::UnknownClosure(ModelRefusal {
             code: Code::IncompletePopulation,
@@ -902,6 +921,8 @@ fn l02_unknown_closure_is_incomplete_not_refused() {
             GeneralizationClosure::Open,
             Some(3),
             &mut open_subtypes,
+            &crate::kernel::bounds(),
+            &crate::kernel::storage(),
         ),
         AdmissionOutcome::UnknownClosure(ModelRefusal {
             code: Code::IncompletePopulation,
@@ -926,6 +947,8 @@ fn admitted_binding(view: &EffectiveView, document: &PopulationDocument) -> Popu
         GeneralizationClosure::Closed,
         Some(3),
         &mut admission,
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     ) {
         AdmissionOutcome::Admitted(binding) => binding,
         other => panic!("expected an admitted binding, got {other:?}"),
@@ -955,7 +978,7 @@ fn l03_lookup_undefined_mode() {
     let view = view_of(&domain_package);
     let universe = view_of(&domain_package)
         .object_universe()
-        .identity()
+        .identity(&crate::kernel::bounds(), &crate::kernel::storage())
         .expect("the universe has a root type");
     let a = type_id(&view, "model.A");
     let b = type_id(&view, "model.B");
@@ -1007,7 +1030,7 @@ fn l03_lookup_empty_mode() {
     let view = view_of(&domain_package);
     let universe = view_of(&domain_package)
         .object_universe()
-        .identity()
+        .identity(&crate::kernel::bounds(), &crate::kernel::storage())
         .expect("the universe has a root type");
     let a = type_id(&view, "model.A");
     let b = type_id(&view, "model.B");
@@ -1057,7 +1080,7 @@ fn l03_lookup_refused_mode() {
     let view = view_of(&domain_package);
     let universe = view_of(&domain_package)
         .object_universe()
-        .identity()
+        .identity(&crate::kernel::bounds(), &crate::kernel::storage())
         .expect("the universe has a root type");
     let a = type_id(&view, "model.A");
     let binding = admitted_binding(&view, &p1("test/orders"));
@@ -1078,7 +1101,7 @@ fn l03_lookup_refused_mode() {
             assert_eq!(
                 refusal.cause,
                 ModelRefusalCause::AbsentKey {
-                    binding: binding.population_id().node().to_string(),
+                    binding: node_text(binding.population_id().node()),
                     key: b"c9".to_vec(),
                 }
             );
@@ -1100,7 +1123,7 @@ fn l03_lookup_present_member_found_through_the_raw_bytes_path() {
     let view = view_of(&domain_package);
     let universe = view_of(&domain_package)
         .object_universe()
-        .identity()
+        .identity(&crate::kernel::bounds(), &crate::kernel::storage())
         .expect("the universe has a root type");
     let a = type_id(&view, "model.A");
     let binding = admitted_binding(&view, &p1("test/orders"));
@@ -1142,7 +1165,7 @@ fn l03_lookup_type_mismatch_refuses() {
     let view = view_of(&domain_package);
     let universe = view_of(&domain_package)
         .object_universe()
-        .identity()
+        .identity(&crate::kernel::bounds(), &crate::kernel::storage())
         .expect("the universe has a root type");
     let a = type_id(&view, "model.A");
     let binding = admitted_binding(&view, &p1("test/orders"));
@@ -1179,7 +1202,7 @@ fn l04_lookup_foreign_universe_refuses() {
     let other = fixture_other_universe();
     let foreign_universe = view_of(&other)
         .object_universe()
-        .identity()
+        .identity(&crate::kernel::bounds(), &crate::kernel::storage())
         .expect("the universe has a root type");
     assert_ne!(&foreign_universe, binding.universe());
 
@@ -1206,6 +1229,8 @@ fn l04_lookup_foreign_universe_refuses() {
                 ModelRefusalCause::ForeignUniverse {
                     actual: foreign_universe.root_type().clone(),
                     expected: binding.universe().clone(),
+                    required: root_text(binding.universe()),
+                    supplied: root_text(&foreign_universe),
                 }
             );
         }
@@ -1243,6 +1268,8 @@ fn oqe_lookup_across_connected_components_refuses_as_foreign_universe() {
         GeneralizationClosure::Closed,
         Some(3),
         &mut ab_admission,
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     ) {
         AdmissionOutcome::Admitted(binding) => binding,
         other => panic!("expected an admitted {{A, B}} binding, got {other:?}"),
@@ -1256,6 +1283,8 @@ fn oqe_lookup_across_connected_components_refuses_as_foreign_universe() {
         GeneralizationClosure::Closed,
         Some(1),
         &mut e_admission,
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     ) {
         AdmissionOutcome::Admitted(binding) => binding,
         other => panic!("expected an admitted {{E}} binding, got {other:?}"),
@@ -1291,6 +1320,8 @@ fn oqe_lookup_across_connected_components_refuses_as_foreign_universe() {
                 ModelRefusalCause::ForeignUniverse {
                     actual: e_binding.universe().root_type().clone(),
                     expected: ab_binding.universe().clone(),
+                    required: root_text(ab_binding.universe()),
+                    supplied: root_text(e_binding.universe()),
                 }
             );
         }
@@ -1324,6 +1355,8 @@ fn l05_conflicting_identity_refuses_after_fourth_member_charge() {
         GeneralizationClosure::Closed,
         Some(3),
         &mut admission,
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     );
     match outcome {
         AdmissionOutcome::Refused(refusal) => {
@@ -1377,6 +1410,8 @@ fn l05_duplicate_collapses_and_recovers_l01() {
         GeneralizationClosure::Closed,
         Some(3),
         &mut admission,
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     ) {
         AdmissionOutcome::Admitted(binding) => binding,
         other => panic!("expected an admitted binding, got {other:?}"),
@@ -1421,6 +1456,8 @@ fn duplicate_records_use_member_capacity_before_a_foreign_tail_is_inspected() {
             GeneralizationClosure::Closed,
             Some(3),
             &mut meter,
+            &crate::kernel::bounds(),
+            &crate::kernel::storage(),
         );
         (outcome, meter)
     };
@@ -1440,7 +1477,7 @@ fn duplicate_records_use_member_capacity_before_a_foreign_tail_is_inspected() {
     assert_eq!(actual, BTreeSet::from(["a1", "a2", "b1"]));
 
     for foreign_tail in [false, true] {
-        let mut input = document.clone();
+        let mut input = copy_document(&document);
         if foreign_tail {
             input.members[3] = member("foreign", "model.Missing");
         }
@@ -1513,6 +1550,8 @@ fn subset_scans_charge_the_candidate_width_before_a_semantic_verdict() {
                 GeneralizationClosure::Closed,
                 Some(3),
                 &mut meter,
+                &crate::kernel::bounds(),
+                &crate::kernel::storage(),
             );
             if work_units == 11 {
                 let AdmissionOutcome::Incomplete(incomplete) = outcome else {
@@ -1582,6 +1621,8 @@ fn l05_foreign_type_refuses() {
         GeneralizationClosure::Closed,
         Some(3),
         &mut admission,
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     );
     match outcome {
         AdmissionOutcome::Refused(refusal) => {
@@ -1622,6 +1663,8 @@ fn l05b_member_type_not_covered_by_population_member_types_refuses() {
         GeneralizationClosure::Closed,
         Some(4),
         &mut admission,
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     );
     match outcome {
         AdmissionOutcome::Refused(refusal) => {
@@ -1665,6 +1708,8 @@ fn l05c_abstract_instance_refuses() {
         GeneralizationClosure::Closed,
         Some(3),
         &mut admission,
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     );
     match outcome {
         AdmissionOutcome::Refused(refusal) => {
@@ -1701,6 +1746,8 @@ fn l06_cardinality_bound_refuses() {
         GeneralizationClosure::Closed,
         Some(2),
         &mut admission,
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     ) {
         AdmissionOutcome::Admitted(binding) => binding,
         other => panic!("expected an admitted binding, got {other:?}"),
@@ -1782,6 +1829,8 @@ fn l05_foreign_model_selection_refuses_at_admission() {
         GeneralizationClosure::Closed,
         Some(3),
         &mut admission,
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     );
     match outcome {
         AdmissionOutcome::Refused(refusal) => {
@@ -1819,6 +1868,8 @@ fn admission_admits_when_the_population_key_resolves_in_the_domain_package() {
         GeneralizationClosure::Closed,
         Some(3),
         &mut admission,
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     );
     let AdmissionOutcome::Admitted(binding) = outcome else {
         panic!("expected Admitted, got {outcome:?}");
@@ -1858,6 +1909,8 @@ fn admission_reads_extent_from_the_resolved_record_never_a_caller_claim() {
             GeneralizationClosure::Closed,
             Some(3),
             &mut admission,
+            &crate::kernel::bounds(),
+            &crate::kernel::storage(),
         ),
         AdmissionOutcome::UnknownClosure(ModelRefusal {
             code: Code::IncompletePopulation,
@@ -1898,6 +1951,8 @@ fn admission_refuses_a_population_key_from_another_domain_package() {
             GeneralizationClosure::Closed,
             Some(3),
             &mut admission,
+            &crate::kernel::bounds(),
+            &crate::kernel::storage(),
         ),
         AdmissionOutcome::Refused(ModelRefusal {
             code: Code::ForeignReference,
@@ -1946,6 +2001,8 @@ fn l02_population_members_limit_denies_the_third_member_charge() {
         GeneralizationClosure::Closed,
         Some(3),
         &mut admission,
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     );
     match outcome {
         AdmissionOutcome::Incomplete(incomplete) => {
@@ -1984,6 +2041,8 @@ fn l02_population_members_limit_denies_the_third_member_charge() {
             GeneralizationClosure::Closed,
             Some(3),
             &mut AdmissionMeter::new(raised),
+            &crate::kernel::bounds(),
+            &crate::kernel::storage(),
         ),
         AdmissionOutcome::Admitted(_)
     ));
@@ -2020,6 +2079,8 @@ fn l02_work_units_limit_denies_the_third_member_charge() {
         GeneralizationClosure::Closed,
         Some(3),
         &mut admission,
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     );
     match outcome {
         AdmissionOutcome::Incomplete(incomplete) => {
@@ -2058,6 +2119,8 @@ fn l02_work_units_limit_denies_the_third_member_charge() {
             GeneralizationClosure::Closed,
             Some(3),
             &mut AdmissionMeter::new(raised),
+            &crate::kernel::bounds(),
+            &crate::kernel::storage(),
         ),
         AdmissionOutcome::Admitted(_)
     ));
@@ -2096,6 +2159,8 @@ fn l08_bound_reflects_declared_maximum_not_member_count_or_a_constant() {
         GeneralizationClosure::Closed,
         Some(5),
         &mut admission,
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     ) {
         AdmissionOutcome::Admitted(binding) => binding,
         other => panic!("expected an admitted binding, got {other:?}"),
@@ -2185,6 +2250,8 @@ fn r06_subsetting_violation_refuses_after_the_charged_subset_value() {
         GeneralizationClosure::Closed,
         Some(3),
         &mut admission,
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     );
     match outcome {
         AdmissionOutcome::Refused(refusal) => {
@@ -2263,6 +2330,8 @@ fn the_subsetting_check_is_denied_by_a_small_budget_and_refuses_under_a_sufficie
             GeneralizationClosure::Closed,
             Some(3),
             &mut admission,
+            &crate::kernel::bounds(),
+            &crate::kernel::storage(),
         );
         match (outcome, refused) {
             (AdmissionOutcome::Incomplete(_), false) => {}
@@ -2318,6 +2387,8 @@ fn the_subsetting_refusal_names_the_lowest_violating_member_in_any_listing_order
                 GeneralizationClosure::Closed,
                 Some(5),
                 &mut admission,
+                &crate::kernel::bounds(),
+                &crate::kernel::storage(),
             );
             let AdmissionOutcome::Refused(refusal) = outcome else {
                 panic!("expected a subsetting refusal, got {outcome:?}");
@@ -2359,6 +2430,8 @@ fn r06_subsetting_satisfied_admits_with_the_charged_subset_value() {
         GeneralizationClosure::Closed,
         Some(3),
         &mut admission,
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     );
     match outcome {
         AdmissionOutcome::Admitted(binding) => assert_eq!(binding.members().len(), 2),
@@ -2409,6 +2482,8 @@ fn r06_duplicate_field_values_refuse_rather_than_silently_keep_the_first() {
         GeneralizationClosure::Closed,
         Some(3),
         &mut admission,
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     );
     match outcome {
         AdmissionOutcome::Refused(refusal) => {
@@ -2500,7 +2575,7 @@ fn l07_invocation_admits_a_declared_delete_and_attaches_the_pre_anchor() {
     let view = view_of(&domain_package);
     let universe = view_of(&domain_package)
         .object_universe()
-        .identity()
+        .identity(&crate::kernel::bounds(), &crate::kernel::storage())
         .expect("the universe has a root type");
     let a = type_id(&view, "model.A");
     let effect = deletes_a_effect();
@@ -2519,6 +2594,8 @@ fn l07_invocation_admits_a_declared_delete_and_attaches_the_pre_anchor() {
         &declared,
         &mut pre_meter,
         &mut post_meter,
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     ) {
         AdmissionOutcome::Admitted(binding) => binding,
         other => panic!("expected an admitted invocation, got {other:?}"),
@@ -2563,6 +2640,8 @@ fn l07_invocation_refuses_a_delete_outside_the_declared_frame() {
         &declared,
         &mut pre_meter,
         &mut post_meter,
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     );
     match outcome {
         AdmissionOutcome::Refused(refusal) => {
@@ -2613,6 +2692,8 @@ fn invocation_refuses_a_create_outside_the_declared_frame() {
         &declared,
         &mut pre_meter,
         &mut post_meter,
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     );
     match outcome {
         AdmissionOutcome::Refused(refusal) => {
@@ -2671,6 +2752,8 @@ fn invocation_field_write_outside_the_declared_frame_refuses_and_inside_it_admit
         &undeclared_delta,
         &mut pre_meter,
         &mut post_meter,
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     );
     match outcome {
         AdmissionOutcome::Refused(refusal) => {
@@ -2708,6 +2791,8 @@ fn invocation_field_write_outside_the_declared_frame_refuses_and_inside_it_admit
         &declared,
         &mut pre_meter,
         &mut post_meter,
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     );
     match outcome {
         AdmissionOutcome::Admitted(_) => {}
@@ -2813,6 +2898,8 @@ fn enforce_frame_admits_an_unordered_field_reorder_without_a_write() {
         &declared,
         &mut pre_meter,
         &mut post_meter,
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     );
     match outcome {
         AdmissionOutcome::Admitted(_) => {}
@@ -2868,6 +2955,8 @@ fn enforce_frame_refuses_an_ordered_field_reorder_as_a_write() {
         &declared,
         &mut pre_meter,
         &mut post_meter,
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     );
     match outcome {
         AdmissionOutcome::Refused(refusal) => {
@@ -2974,6 +3063,8 @@ fn enforce_frame_admits_a_field_write_that_reaches_a_declared_grant_through_rede
         &declared,
         &mut pre_meter,
         &mut post_meter,
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     );
     match outcome {
         AdmissionOutcome::Admitted(_) => {}
@@ -3038,6 +3129,8 @@ fn enforce_frame_admits_a_field_write_that_reaches_a_declared_grant_through_a_re
         &declared,
         &mut pre_meter,
         &mut post_meter,
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     );
     match outcome {
         AdmissionOutcome::Admitted(_) => {}
@@ -3126,6 +3219,8 @@ fn enforce_frame_refuses_a_field_write_at_a_package_the_declared_grant_does_not_
         &declared,
         &mut pre_meter,
         &mut post_meter,
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     );
     assert_eq!(
         outcome,
@@ -3195,6 +3290,8 @@ fn enforce_frame_refuses_an_object_that_changes_type_between_pre_and_post() {
         &declared,
         &mut pre_meter,
         &mut post_meter,
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     );
     match outcome {
         AdmissionOutcome::Refused(refusal) => {
@@ -3260,6 +3357,8 @@ fn invocation_admits_a_subtype_created_and_deleted_under_a_supertype_grant() {
         &declared,
         &mut pre_meter,
         &mut post_meter,
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     );
     match outcome {
         AdmissionOutcome::Admitted(_) => {}
@@ -3320,6 +3419,8 @@ fn invocation_refuses_a_declared_delta_that_declares_the_same_identity_twice() {
         &declared,
         &mut pre_meter,
         &mut post_meter,
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     );
     match outcome {
         AdmissionOutcome::Refused(refusal) => {
@@ -3370,6 +3471,8 @@ fn invocation_refuses_a_declared_delta_that_disagrees_with_the_complete_populati
         &declared,
         &mut pre_meter,
         &mut post_meter,
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     );
     match outcome {
         AdmissionOutcome::Refused(refusal) => {
@@ -3433,6 +3536,8 @@ fn invocation_refuses_a_declared_delta_that_declares_the_same_identity_created_a
         &declared,
         &mut pre_meter,
         &mut post_meter,
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     );
     match outcome {
         AdmissionOutcome::Refused(refusal) => {
@@ -3481,6 +3586,8 @@ fn tc_291_population_id_is_deterministic_over_its_admission_preimage() {
             GeneralizationClosure::Closed,
             Some(3),
             &mut meter,
+            &crate::kernel::bounds(),
+            &crate::kernel::storage(),
         ) {
             AdmissionOutcome::Admitted(binding) => binding.population_id(),
             other => panic!("expected an admitted binding, got {other:?}"),
@@ -3512,6 +3619,8 @@ fn invalid_population_member_is_refused_before_identity_is_minted() {
         GeneralizationClosure::Closed,
         Some(3),
         &mut AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED),
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     );
     assert!(matches!(
         outcome,
@@ -3553,6 +3662,8 @@ fn binding_admission_walks_member_types_under_the_callers_ancestor_steps() {
                 ancestor_steps,
                 ..PopulationAdmissionLimits::UNLIMITED
             }),
+            &crate::kernel::bounds(),
+            &crate::kernel::storage(),
         )
     };
 
@@ -3626,6 +3737,8 @@ fn l12_admission_ancestor_edge_denial_is_the_exact_record_and_the_member_charge_
             GeneralizationClosure::Closed,
             Some(3),
             &mut AdmissionMeter::new(limits),
+            &crate::kernel::bounds(),
+            &crate::kernel::storage(),
         )
     };
 
@@ -3689,7 +3802,7 @@ fn admit_p1_under(
     domain_package: &DomainPackage,
     limits: ModelNormalizationLimits,
 ) -> Result<AdmissionOutcome, Box<NormalizeOutcome>> {
-    let view = match normalize(domain_package, limits) {
+    let view = match crate::kernel::normalize(domain_package, limits) {
         NormalizeOutcome::Completed(view) => view,
         other => return Err(Box::new(other)),
     };
@@ -3700,6 +3813,8 @@ fn admit_p1_under(
         GeneralizationClosure::Closed,
         Some(3),
         &mut AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED),
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     ))
 }
 
@@ -3849,7 +3964,7 @@ fn qsl204_admission_reads_the_domain_package_the_view_was_normalized_from() {
             binding.universe(),
             &view
                 .object_universe()
-                .identity()
+                .identity(&crate::kernel::bounds(), &crate::kernel::storage())
                 .expect("the universe has a root type")
         );
     }
@@ -3866,11 +3981,11 @@ fn qsl204_admission_reads_the_domain_package_the_view_was_normalized_from() {
     assert_ne!(
         view_of(&forward)
             .object_universe()
-            .identity()
+            .identity(&crate::kernel::bounds(), &crate::kernel::storage())
             .expect("the universe has a root type"),
         view_of(&reversed)
             .object_universe()
-            .identity()
+            .identity(&crate::kernel::bounds(), &crate::kernel::storage())
             .expect("the universe has a root type")
     );
 
@@ -3879,7 +3994,7 @@ fn qsl204_admission_reads_the_domain_package_the_view_was_normalized_from() {
     assert_eq!(cyclic.model_selection, forward.model_selection);
     assert!(
         matches!(
-            normalize(&cyclic, ModelNormalizationLimits::UNLIMITED),
+            crate::kernel::normalize(&cyclic, ModelNormalizationLimits::UNLIMITED),
             NormalizeOutcome::Refused(_)
         ),
         "a cyclic package yields no view to admit against"
@@ -3903,6 +4018,8 @@ fn an_unbounded_binding_selects_every_member_with_no_bound() {
         GeneralizationClosure::Closed,
         None,
         &mut admission,
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     ) {
         AdmissionOutcome::Admitted(binding) => binding,
         other => panic!("expected an admitted binding, got {other:?}"),
@@ -3962,6 +4079,8 @@ fn tc_410_each_connected_component_has_its_own_object_universe() {
             GeneralizationClosure::Closed,
             Some(1),
             &mut AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED),
+            &crate::kernel::bounds(),
+            &crate::kernel::storage(),
         ) {
             AdmissionOutcome::Admitted(binding) => binding,
             other => panic!("{population}: expected an admitted binding, got {other:?}"),
@@ -4068,6 +4187,8 @@ fn run_frame(
         &mut pre_meter,
         &mut post_meter,
         &mut frame_meter,
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     )
 }
 
@@ -4404,7 +4525,8 @@ fn a_frame_holding_both_scopes_adds_them_up() {
                 };
                 write(object, type_identity, field, value)
             })
-            .to_vec()
+            .into_iter()
+            .collect()
         };
         run_frame(
             &domain_package,
@@ -4505,7 +4627,8 @@ fn one_type_with_a_receiver_scoped_and_an_every_object_field_adds_them_up() {
                         ],
                     )
                 })
-                .to_vec()
+                .into_iter()
+                .collect()
         };
         run_frame(
             &domain_package,
@@ -4720,5 +4843,50 @@ fn decide_frame_scopes_a_modifies_entry_to_the_receiver() {
             panic!("`modifies value` grants the write for receiver {receiver}");
         };
         assert_eq!(empty(delta), (true, true), "receiver {receiver}");
+    }
+}
+
+fn node_text(key: &filament_exact::NodeKey) -> String {
+    crate::kernel::built(key.to_identity_text(&crate::kernel::bounds(), &crate::kernel::storage()))
+        .as_str()
+        .to_owned()
+}
+
+fn root_text(universe: &filament_exact::UniverseId) -> String {
+    node_text(universe.root_type())
+}
+
+fn copy_member(member: &PopulationMember) -> PopulationMember {
+    PopulationMember {
+        object: member.object.clone(),
+        type_identity: member.type_identity.clone(),
+        field_values: member
+            .field_values
+            .iter()
+            .map(
+                |values| fsl_semantics::model::population::MemberFieldValues {
+                    field: values.field.clone(),
+                    values: values
+                        .values
+                        .iter()
+                        .map(|value| {
+                            crate::kernel::built(
+                                value.checked_copy(
+                                    &crate::kernel::bounds(),
+                                    &crate::kernel::storage(),
+                                ),
+                            )
+                        })
+                        .collect(),
+                },
+            )
+            .collect(),
+    }
+}
+
+fn copy_document(document: &PopulationDocument) -> PopulationDocument {
+    PopulationDocument {
+        model_identity: document.model_identity.clone(),
+        members: document.members.iter().map(copy_member).collect(),
     }
 }

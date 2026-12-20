@@ -6,9 +6,8 @@
 use super::{ModelKeyError, ModelKeyExpansionError};
 use crate::context::EvalContext;
 use filament_exact::{
-    ClockPlaceReference, CollectionKind, CollectionType, EnumMember, FieldValue, Integer, MapType,
-    NodeKey, ObjectReference, OptionValue, Presence, TextType, UnionMember, UnionValue, Value,
-    ValueType,
+    ClockPlaceReference, CollectionKind, CollectionType, FieldValue, Integer, MapType, NodeKey,
+    ObjectReference, Presence, TextType, UnionMember, Value, ValueType,
 };
 use filament_semantic_value::admission::PathStep;
 use filament_semantic_value::declaration::{
@@ -25,6 +24,7 @@ use std::sync::Arc;
 
 #[path = "domain/arrangements.rs"]
 mod arrangements_impl;
+#[cfg(any(test, kani))]
 use arrangements_impl::arrangements;
 #[cfg(kani)]
 use arrangements_impl::arrangements_multiply_step;
@@ -164,11 +164,6 @@ impl<'a> ReferenceDomains<'a> {
         self.values.borrow_mut().conforms(types, sub, sup)
     }
 
-    #[implements("FR-226-AC-13")]
-    fn room<T>(&self, values: &mut Vec<T>, additional: usize) -> Option<()> {
-        self.values.borrow_mut().room(values, additional)
-    }
-
     /// The first stop the construction met, or the value when it met none.
     #[implements("FR-226-AC-13")]
     fn finish<T>(&self, value: Option<T>) -> Result<Option<T>, ModelKeyExpansionError> {
@@ -195,7 +190,7 @@ impl<'a> ReferenceDomains<'a> {
         for population in populations {
             self.node_copy_room(population)?;
             let ready = population.clone();
-            self.push(origins, ready)?;
+            self.push(&mut origins, ready)?;
         }
         let inner = self.boxed(inner)?;
         Some(Domain::Attributed {
@@ -480,8 +475,9 @@ pub(super) fn clock_reference_as_object(
     reference: &ClockPlaceReference,
     ctx: &EvalContext<'_>,
 ) -> Result<Option<ObjectReference>, ModelKeyExpansionError> {
+    let target = fsl_semantics::clock_reference_target(ctx.bounds(), ctx.builder())
+        .map_err(|stop| ModelKeyExpansionError::Key(super::ModelKeyError::Stopped(stop)))?;
     let mut admission = values::Values::new(ctx);
-    let target = fsl_semantics::clock_reference_target();
     let converted = admission.clock_as_object(reference, &target);
     match admission.stopped.take() {
         Some(error) => Err(error),
@@ -651,7 +647,9 @@ impl<'t> Fold for ClockReferencePaths<'t, '_, '_, '_> {
         let mut composite = false;
         let mut children = self.capacity(0).ok_or(NoDomain)?;
         match value_type {
-            ValueType::Option(payload) => self.push(&mut children, &**payload).ok_or(NoDomain)?,
+            ValueType::Option(payload) => self
+                .push(&mut children, payload.payload())
+                .ok_or(NoDomain)?,
             ValueType::Collection(collection) => self
                 .push(&mut children, collection.element())
                 .ok_or(NoDomain)?,
@@ -890,7 +888,7 @@ enum Built {
 /// What an open [`Want`] keeps until its children are built.
 enum Building<'t> {
     /// `Domain::Option`; its child is the payload's domain.
-    Option(std::borrow::Cow<'t, Arc<ValueType>>),
+    Option(&'t ValueType),
     /// A bounded collection's domain; its child is the element's domain.
     Collection(&'t CollectionType),
     /// `Domain::Space`; its child is the enum's or composite's space.
@@ -1000,9 +998,9 @@ impl<'a, 'r, 'v> Builder<'a, 'r, 'v> {
                 self.references
                     .storage(std::mem::size_of::<Arc<ValueType>>())
                     .ok_or(NoDomain)?;
-                let payload_type = std::borrow::Cow::Borrowed(payload);
+                let payload = payload.payload();
                 kids.try_push(Want::Domain(payload)).map_err(|_| NoDomain)?;
-                Ok(Entered::Open(Building::Option(payload_type)))
+                Ok(Entered::Open(Building::Option(payload)))
             }
             ValueType::Enum(_) | ValueType::Composite(_) => {
                 kids.try_push(Want::Space(value_type))
@@ -1238,6 +1236,8 @@ impl<'a, 'r, 'v> Builder<'a, 'r, 'v> {
                         for member in order {
                             let member_value = self
                                 .references
+                                .values
+                                .borrow_mut()
                                 .union_member_copy(member.member().ok_or(NoDomain)?)
                                 .ok_or(NoDomain)?;
                             self.references
@@ -1296,8 +1296,14 @@ impl<'a, 'r, 'v> Fold for Builder<'a, 'r, 'v> {
         Ok(match building {
             Building::Option(payload) => {
                 let inner = built_domain(&mut first(kids)?)?;
+                let payload_type = self
+                    .references
+                    .values
+                    .borrow_mut()
+                    .copied_type(payload)
+                    .ok_or(NoDomain)?;
                 Built::Domain(Domain::Option {
-                    payload_type: payload.into_owned(),
+                    payload_type: Arc::new(payload_type),
                     inner: self.boxed(inner).ok_or(NoDomain)?,
                 })
             }
@@ -1306,12 +1312,13 @@ impl<'a, 'r, 'v> Fold for Builder<'a, 'r, 'v> {
                     .boxed(built_domain(&mut first(kids)?)?)
                     .ok_or(NoDomain)?;
                 let bound = collection.bound().ok_or(NoDomain)?;
-                let collection = self
-                    .references
-                    .values
-                    .borrow_mut()
-                    .copied_collection(collection)
-                    .ok_or(NoDomain)?;
+                let collection = Box::new(
+                    self.references
+                        .values
+                        .borrow_mut()
+                        .copied_collection(collection)
+                        .ok_or(NoDomain)?,
+                );
                 let (min, max) = (bound.minimum(), bound.maximum());
                 Built::Domain(match collection.kind() {
                     CollectionKind::Sequence => Domain::Sequence {
@@ -1483,7 +1490,7 @@ impl Counted<'_> {
 
 impl Counter<'_, '_, '_, '_, '_, '_> {
     fn remember(&mut self, key: (bool, usize), count: u128) -> Result<u128, NoDomain> {
-        value_poll(&mut self.origins).ok_or(NoDomain)?;
+        value_poll(self.origins).ok_or(NoDomain)?;
         if let Some(held) = self.counts.get_mut(&key) {
             *held = count;
             return Ok(count);
@@ -1512,7 +1519,7 @@ impl<'d> Fold for Counter<'_, 'd, '_, '_, '_, '_> {
         counted: Counted<'d>,
         kids: &mut Kids<'_, '_, Counted<'d>>,
     ) -> Result<Entered<Self::Frame, u128>, NoDomain> {
-        value_poll(&mut self.origins).ok_or(NoDomain)?;
+        value_poll(self.origins).ok_or(NoDomain)?;
         let key = counted.key();
         if let Some(count) = self.counts.get(&key) {
             return Ok(Entered::Done(*count));
@@ -1573,7 +1580,7 @@ impl<'d> Fold for Counter<'_, 'd, '_, '_, '_, '_> {
                         Domain::Boolean => 2,
                         Domain::SizeInteger { bits } => (1_u128 << (u32::from(*bits) + 1)) - 1,
                         Domain::Int { len, .. } => *len,
-                        Domain::CarriedQuantity(domain) => domain.len(&mut self.origins)?,
+                        Domain::CarriedQuantity(domain) => domain.len(self.origins)?,
                         Domain::Reference(objects) => objects.len() as u128,
                         Domain::ClockReference(references) => references.len() as u128,
                         Domain::Listed(values) => values.len() as u128,
@@ -1611,27 +1618,27 @@ impl<'d> Fold for Counter<'_, 'd, '_, '_, '_, '_> {
                 }
                 Space::Union(members) => {
                     let mut lengths =
-                        value_capacity(&mut self.origins, members.len()).ok_or(NoDomain)?;
-                    value_poll(&mut self.origins).ok_or(NoDomain)?;
+                        value_capacity(self.origins, members.len()).ok_or(NoDomain)?;
+                    value_poll(self.origins).ok_or(NoDomain)?;
                     for (_, positions) in members {
-                        value_poll(&mut self.origins).ok_or(NoDomain)?;
+                        value_poll(self.origins).ok_or(NoDomain)?;
                         for space in positions {
-                            value_poll(&mut self.origins).ok_or(NoDomain)?;
+                            value_poll(self.origins).ok_or(NoDomain)?;
                             kids.try_push(Counted::Space(space)).map_err(|_| NoDomain)?;
                         }
-                        value_push(&mut self.origins, &mut lengths, positions.len())
+                        value_push(self.origins, &mut lengths, positions.len())
                             .ok_or(NoDomain)?;
                     }
                     Counting::Union(lengths)
                 }
                 Space::Composite { fields, .. } => {
                     let mut optional =
-                        value_capacity(&mut self.origins, fields.len()).ok_or(NoDomain)?;
-                    value_poll(&mut self.origins).ok_or(NoDomain)?;
+                        value_capacity(self.origins, fields.len()).ok_or(NoDomain)?;
+                    value_poll(self.origins).ok_or(NoDomain)?;
                     for (present, space) in fields {
-                        value_poll(&mut self.origins).ok_or(NoDomain)?;
+                        value_poll(self.origins).ok_or(NoDomain)?;
                         kids.try_push(Counted::Space(space)).map_err(|_| NoDomain)?;
-                        value_push(&mut self.origins, &mut optional, *present).ok_or(NoDomain)?;
+                        value_push(self.origins, &mut optional, *present).ok_or(NoDomain)?;
                     }
                     Counting::Composite(optional)
                 }
@@ -1642,7 +1649,7 @@ impl<'d> Fold for Counter<'_, 'd, '_, '_, '_, '_> {
 
     #[implements("FR-226-AC-13", "FR-226-AC-16")]
     fn exit(&mut self, (key, counting): Self::Frame, kids: &mut [u128]) -> Result<u128, NoDomain> {
-        value_poll(&mut self.origins).ok_or(NoDomain)?;
+        value_poll(self.origins).ok_or(NoDomain)?;
         let first = kids.first().copied().unwrap_or(0);
         let count = match counting {
             Counting::Same => first,
@@ -1650,9 +1657,9 @@ impl<'d> Fold for Counter<'_, 'd, '_, '_, '_, '_> {
             Counting::Sequence { min, max } => {
                 let mut total = 0u128;
                 for length in min..=max {
-                    value_poll(&mut self.origins).ok_or(NoDomain)?;
+                    value_poll(self.origins).ok_or(NoDomain)?;
                     total = total.saturating_add(
-                        power_selected(first, length, &mut self.origins).ok_or(NoDomain)?,
+                        power_selected(first, length, self.origins).ok_or(NoDomain)?,
                     );
                 }
                 total
@@ -1660,9 +1667,9 @@ impl<'d> Fold for Counter<'_, 'd, '_, '_, '_, '_> {
             Counting::Combinations { min, max, repeat } => {
                 let mut total = 0u128;
                 for count in min..=max {
-                    value_poll(&mut self.origins).ok_or(NoDomain)?;
+                    value_poll(self.origins).ok_or(NoDomain)?;
                     total = total.saturating_add(
-                        combinations_selected(first, u128::from(count), repeat, &mut self.origins)
+                        combinations_selected(first, u128::from(count), repeat, self.origins)
                             .ok_or(NoDomain)?,
                     );
                 }
@@ -1671,9 +1678,9 @@ impl<'d> Fold for Counter<'_, 'd, '_, '_, '_, '_> {
             Counting::Arrangements { min, max } => {
                 let mut total = 0u128;
                 for length in min..=max {
-                    value_poll(&mut self.origins).ok_or(NoDomain)?;
+                    value_poll(self.origins).ok_or(NoDomain)?;
                     total = total.saturating_add(
-                        arrangements_selected(first, u128::from(length), &mut self.origins)
+                        arrangements_selected(first, u128::from(length), self.origins)
                             .ok_or(NoDomain)?,
                     );
                 }
@@ -1683,10 +1690,10 @@ impl<'d> Fold for Counter<'_, 'd, '_, '_, '_, '_> {
                 let mut total = 0u128;
                 let mut kids = kids.iter();
                 for positions in members {
-                    value_poll(&mut self.origins).ok_or(NoDomain)?;
+                    value_poll(self.origins).ok_or(NoDomain)?;
                     let mut product = 1u128;
                     for count in kids.by_ref().take(positions) {
-                        value_poll(&mut self.origins).ok_or(NoDomain)?;
+                        value_poll(self.origins).ok_or(NoDomain)?;
                         product = product.saturating_mul(*count);
                     }
                     total = total.saturating_add(product);
@@ -1696,7 +1703,7 @@ impl<'d> Fold for Counter<'_, 'd, '_, '_, '_, '_> {
             Counting::Composite(optional) => {
                 let mut total = 1u128;
                 for (optional, count) in optional.iter().zip(kids.iter()) {
-                    value_poll(&mut self.origins).ok_or(NoDomain)?;
+                    value_poll(self.origins).ok_or(NoDomain)?;
                     total = total.saturating_mul(count.saturating_add(u128::from(*optional)));
                 }
                 total
@@ -1837,7 +1844,7 @@ impl<'d> Unranker<'_, 'd, '_, '_, '_, '_> {
                 RankStep::Index(index) => PathStep::Index(index),
                 RankStep::Option => PathStep::OptionValue,
             };
-            values.push(origins.path, step).ok_or(PastEnd)?;
+            values.push(&mut origins.path, step).ok_or(PastEnd)?;
             pushed += 1;
         }
         if path.option {
@@ -1845,7 +1852,7 @@ impl<'d> Unranker<'_, 'd, '_, '_, '_, '_> {
             origins
                 .values
                 .borrow_mut()
-                .push(origins.path, PathStep::OptionValue)
+                .push(&mut origins.path, PathStep::OptionValue)
                 .ok_or(PastEnd)?;
             pushed += 1;
         }
@@ -1866,7 +1873,7 @@ impl<'d> Unranker<'_, 'd, '_, '_, '_, '_> {
     ) -> Result<Entered<Ranking<'d>, Value>, PastEnd> {
         let leaf = |value: Option<Value>| value.map(Entered::Done).ok_or(PastEnd);
         let index_usize = || usize::try_from(index).map_err(|_| PastEnd);
-        value_poll(&mut self.origins).ok_or(PastEnd)?;
+        value_poll(self.origins).ok_or(PastEnd)?;
         match domain {
             Domain::Attributed { inner, populations } => {
                 self.origins
@@ -1892,11 +1899,11 @@ impl<'d> Unranker<'_, 'd, '_, '_, '_, '_> {
                 }
                 let offset = u64::try_from(index).map_err(|_| PastEnd)?;
                 leaf(Some(Value::Integer(
-                    value_integer_add(&mut self.origins, lower, &Integer::from(offset))
+                    value_integer_add(self.origins, lower, &Integer::from(offset))
                         .ok_or(PastEnd)?,
                 )))
             }
-            Domain::CarriedQuantity(domain) => leaf(domain.nth(index, &mut self.origins)),
+            Domain::CarriedQuantity(domain) => leaf(domain.nth(index, self.origins)),
             Domain::Option {
                 payload_type,
                 inner,
@@ -1926,7 +1933,7 @@ impl<'d> Unranker<'_, 'd, '_, '_, '_, '_> {
                 leaf(copied.map(Value::ClockReference))
             }
             Domain::Listed(values) => leaf(value_copy(
-                &mut self.origins,
+                self.origins,
                 values.get(index_usize()?).ok_or(PastEnd)?,
             )),
             Domain::Space(space) => {
@@ -1943,24 +1950,24 @@ impl<'d> Unranker<'_, 'd, '_, '_, '_, '_> {
                 let base = self.counted(Counted::Domain(element))?;
                 let mut remaining = index;
                 for length in *min..=*max {
-                    value_poll(&mut self.origins).ok_or(PastEnd)?;
-                    let count = power_selected(base, length, &mut self.origins).ok_or(PastEnd)?;
+                    value_poll(self.origins).ok_or(PastEnd)?;
+                    let count = power_selected(base, length, self.origins).ok_or(PastEnd)?;
                     if remaining < count {
                         let mut digits = value_capacity(
-                            &mut self.origins,
+                            self.origins,
                             usize::try_from(length).map_err(|_| PastEnd)?,
                         )
                         .ok_or(PastEnd)?;
                         for _ in 0..length {
-                            value_poll(&mut self.origins).ok_or(PastEnd)?;
-                            value_push(&mut self.origins, &mut digits, remaining % base)
+                            value_poll(self.origins).ok_or(PastEnd)?;
+                            value_push(self.origins, &mut digits, remaining % base)
                                 .ok_or(PastEnd)?;
                             remaining /= base;
                         }
-                        value_poll(&mut self.origins).ok_or(PastEnd)?;
+                        value_poll(self.origins).ok_or(PastEnd)?;
                         digits.reverse();
                         for (position, digit) in digits.into_iter().enumerate() {
-                            value_poll(&mut self.origins).ok_or(PastEnd)?;
+                            value_poll(self.origins).ok_or(PastEnd)?;
                             kids.try_push((
                                 Ranked::Domain(element, digit),
                                 RankPath::index(position),
@@ -1983,9 +1990,9 @@ impl<'d> Unranker<'_, 'd, '_, '_, '_, '_> {
                 let base = self.counted(Counted::Domain(element))?;
                 let mut remaining = index;
                 for count in *min..=*max {
-                    value_poll(&mut self.origins).ok_or(PastEnd)?;
+                    value_poll(self.origins).ok_or(PastEnd)?;
                     let count = u128::from(count);
-                    let total = combinations_selected(base, count, *repeat, &mut self.origins)
+                    let total = combinations_selected(base, count, *repeat, self.origins)
                         .ok_or(PastEnd)?;
                     if remaining >= total {
                         remaining -= total;
@@ -1995,17 +2002,17 @@ impl<'d> Unranker<'_, 'd, '_, '_, '_, '_> {
                     // takes the least index whose completions cover
                     // `remaining`.
                     let mut indices = value_capacity(
-                        &mut self.origins,
+                        self.origins,
                         usize::try_from(count).map_err(|_| PastEnd)?,
                     )
                     .ok_or(PastEnd)?;
                     let mut least = 0u128;
                     for position in 0..count {
-                        value_poll(&mut self.origins).ok_or(PastEnd)?;
+                        value_poll(self.origins).ok_or(PastEnd)?;
                         let left = count - position - 1;
                         let mut candidate = least;
                         loop {
-                            value_poll(&mut self.origins).ok_or(PastEnd)?;
+                            value_poll(self.origins).ok_or(PastEnd)?;
                             if candidate >= base {
                                 return Err(PastEnd);
                             }
@@ -2014,7 +2021,7 @@ impl<'d> Unranker<'_, 'd, '_, '_, '_, '_> {
                                 base - after,
                                 left,
                                 *repeat,
-                                &mut self.origins,
+                                self.origins,
                             )
                             .ok_or(PastEnd)?;
                             if remaining < completions {
@@ -2023,11 +2030,11 @@ impl<'d> Unranker<'_, 'd, '_, '_, '_, '_> {
                             remaining -= completions;
                             candidate += 1;
                         }
-                        value_push(&mut self.origins, &mut indices, candidate).ok_or(PastEnd)?;
+                        value_push(self.origins, &mut indices, candidate).ok_or(PastEnd)?;
                         least = if *repeat { candidate } else { candidate + 1 };
                     }
                     for (position, digit) in indices.into_iter().enumerate() {
-                        value_poll(&mut self.origins).ok_or(PastEnd)?;
+                        value_poll(self.origins).ok_or(PastEnd)?;
                         kids.try_push((Ranked::Domain(element, digit), RankPath::index(position)))
                             .map_err(|_| PastEnd)?;
                     }
@@ -2044,10 +2051,10 @@ impl<'d> Unranker<'_, 'd, '_, '_, '_, '_> {
                 let base = self.counted(Counted::Domain(element))?;
                 let mut remaining = index;
                 for length in *min..=*max {
-                    value_poll(&mut self.origins).ok_or(PastEnd)?;
+                    value_poll(self.origins).ok_or(PastEnd)?;
                     let length = u128::from(length);
                     let total =
-                        arrangements_selected(base, length, &mut self.origins).ok_or(PastEnd)?;
+                        arrangements_selected(base, length, self.origins).ok_or(PastEnd)?;
                     if remaining >= total {
                         remaining -= total;
                         continue;
@@ -2055,16 +2062,16 @@ impl<'d> Unranker<'_, 'd, '_, '_, '_, '_> {
                     // Each position takes the least unused element whose
                     // completions cover `remaining`.
                     let mut used: Vec<u128> = value_capacity(
-                        &mut self.origins,
+                        self.origins,
                         usize::try_from(length).map_err(|_| PastEnd)?,
                     )
                     .ok_or(PastEnd)?;
                     for position in 0..length {
-                        value_poll(&mut self.origins).ok_or(PastEnd)?;
+                        value_poll(self.origins).ok_or(PastEnd)?;
                         let block = arrangements_selected(
                             base - position - 1,
                             length - position - 1,
-                            &mut self.origins,
+                            self.origins,
                         )
                         .ok_or(PastEnd)?;
                         // The `rank`-th unused index, counting past the
@@ -2072,7 +2079,7 @@ impl<'d> Unranker<'_, 'd, '_, '_, '_, '_> {
                         let mut digit = remaining / block;
                         remaining %= block;
                         for taken in &used {
-                            value_poll(&mut self.origins).ok_or(PastEnd)?;
+                            value_poll(self.origins).ok_or(PastEnd)?;
                             if *taken <= digit {
                                 digit += 1;
                             }
@@ -2080,14 +2087,14 @@ impl<'d> Unranker<'_, 'd, '_, '_, '_, '_> {
                         {
                             let mut insertion = used.len();
                             while insertion != 0 {
-                                value_poll(&mut self.origins).ok_or(PastEnd)?;
+                                value_poll(self.origins).ok_or(PastEnd)?;
                                 if used[insertion - 1] <= digit {
                                     break;
                                 }
                                 insertion -= 1;
                             }
-                            value_poll(&mut self.origins).ok_or(PastEnd)?;
-                            value_room(&mut self.origins, &mut used, 1).ok_or(PastEnd)?;
+                            value_poll(self.origins).ok_or(PastEnd)?;
+                            value_room(self.origins, &mut used, 1).ok_or(PastEnd)?;
                             used.insert(insertion, digit);
                         }
                         kids.try_push((
@@ -2127,7 +2134,7 @@ impl<'d> Unranker<'_, 'd, '_, '_, '_, '_> {
         index: u128,
         kids: &mut Kids<'_, '_, (Ranked<'d>, RankPath<'d>)>,
     ) -> Result<Entered<Ranking<'d>, Value>, PastEnd> {
-        value_poll(&mut self.origins).ok_or(PastEnd)?;
+        value_poll(self.origins).ok_or(PastEnd)?;
         match space {
             Space::Plain(domain) => {
                 kids.try_push((Ranked::Domain(domain, index), RankPath::none()))
@@ -2135,7 +2142,7 @@ impl<'d> Unranker<'_, 'd, '_, '_, '_, '_> {
                 Ok(Entered::Open(Ranking::Same))
             }
             Space::Enum(values) => value_copy(
-                &mut self.origins,
+                self.origins,
                 values
                     .get(usize::try_from(index).map_err(|_| PastEnd)?)
                     .ok_or(PastEnd)?,
@@ -2145,17 +2152,17 @@ impl<'d> Unranker<'_, 'd, '_, '_, '_, '_> {
             Space::Union(members) => {
                 let mut remaining = index;
                 for (member, positions) in members {
-                    value_poll(&mut self.origins).ok_or(PastEnd)?;
+                    value_poll(self.origins).ok_or(PastEnd)?;
                     let mut counts =
-                        value_capacity(&mut self.origins, positions.len()).ok_or(PastEnd)?;
+                        value_capacity(self.origins, positions.len()).ok_or(PastEnd)?;
                     for space in positions {
-                        value_poll(&mut self.origins).ok_or(PastEnd)?;
+                        value_poll(self.origins).ok_or(PastEnd)?;
                         let count = self.counted(Counted::Space(space))?;
-                        value_push(&mut self.origins, &mut counts, count).ok_or(PastEnd)?;
+                        value_push(self.origins, &mut counts, count).ok_or(PastEnd)?;
                     }
                     let mut total = 1u128;
                     for count in &counts {
-                        value_poll(&mut self.origins).ok_or(PastEnd)?;
+                        value_poll(self.origins).ok_or(PastEnd)?;
                         total = total.saturating_mul(*count);
                     }
                     if remaining >= total {
@@ -2163,10 +2170,10 @@ impl<'d> Unranker<'_, 'd, '_, '_, '_, '_> {
                         continue;
                     }
                     let digits =
-                        product_digits_selected(remaining, counts.into_iter(), &mut self.origins)
+                        product_digits_selected(remaining, counts.into_iter(), self.origins)
                             .ok_or(PastEnd)?;
                     for (position, (space, digit)) in positions.iter().zip(digits).enumerate() {
-                        value_poll(&mut self.origins).ok_or(PastEnd)?;
+                        value_poll(self.origins).ok_or(PastEnd)?;
                         kids.try_push((Ranked::Space(space, digit), RankPath::index(position)))
                             .map_err(|_| PastEnd)?;
                     }
@@ -2187,11 +2194,11 @@ impl<'d> Unranker<'_, 'd, '_, '_, '_, '_> {
                 // Per slot: `None` unset, `Some(None)` absent,
                 // `Some(Some((space, index)))` present.
                 let mut slots: Vec<Option<Option<(&'d Space, u128)>>> =
-                    value_capacity(&mut self.origins, fields.len()).ok_or(PastEnd)?;
-                value_bulk_resize(&mut self.origins, &mut slots, fields.len(), || None)
+                    value_capacity(self.origins, fields.len()).ok_or(PastEnd)?;
+                value_bulk_resize(self.origins, &mut slots, fields.len(), || None)
                     .ok_or(PastEnd)?;
                 for slot in order.iter().rev() {
-                    value_poll(&mut self.origins).ok_or(PastEnd)?;
+                    value_poll(self.origins).ok_or(PastEnd)?;
                     let (optional, space) = fields.get(*slot).ok_or(PastEnd)?;
                     let radix = self
                         .counted(Counted::Space(space))?
@@ -2206,17 +2213,17 @@ impl<'d> Unranker<'_, 'd, '_, '_, '_, '_> {
                         });
                 }
                 let mut ready_slots =
-                    value_capacity(&mut self.origins, slots.len()).ok_or(PastEnd)?;
+                    value_capacity(self.origins, slots.len()).ok_or(PastEnd)?;
                 for slot in slots {
-                    value_poll(&mut self.origins).ok_or(PastEnd)?;
-                    value_push(&mut self.origins, &mut ready_slots, slot.ok_or(PastEnd)?)
+                    value_poll(self.origins).ok_or(PastEnd)?;
+                    value_push(self.origins, &mut ready_slots, slot.ok_or(PastEnd)?)
                         .ok_or(PastEnd)?;
                 }
                 let mut present =
-                    value_capacity(&mut self.origins, ready_slots.len()).ok_or(PastEnd)?;
+                    value_capacity(self.origins, ready_slots.len()).ok_or(PastEnd)?;
                 for (slot, selected) in ready_slots.into_iter().enumerate() {
-                    value_poll(&mut self.origins).ok_or(PastEnd)?;
-                    value_push(&mut self.origins, &mut present, selected.is_some())
+                    value_poll(self.origins).ok_or(PastEnd)?;
+                    value_push(self.origins, &mut present, selected.is_some())
                         .ok_or(PastEnd)?;
                     if let Some((space, index)) = selected {
                         let path = if self.origins.collect {
@@ -2298,10 +2305,10 @@ impl<'d> Fold for Unranker<'_, 'd, '_, '_, '_, '_> {
                 }
                 Ranking::Collection(collection) => {
                     let mut elements =
-                        value_capacity(&mut self.origins, child_count).ok_or(PastEnd)?;
+                        value_capacity(self.origins, child_count).ok_or(PastEnd)?;
                     for value in values {
-                        value_poll(&mut self.origins).ok_or(PastEnd)?;
-                        value_push(&mut self.origins, &mut elements, value).ok_or(PastEnd)?;
+                        value_poll(self.origins).ok_or(PastEnd)?;
+                        value_push(self.origins, &mut elements, value).ok_or(PastEnd)?;
                     }
                     self.origins
                         .values
@@ -2311,10 +2318,10 @@ impl<'d> Fold for Unranker<'_, 'd, '_, '_, '_, '_> {
                 }
                 Ranking::Union(member) => {
                     let mut payload =
-                        value_capacity(&mut self.origins, child_count).ok_or(PastEnd)?;
+                        value_capacity(self.origins, child_count).ok_or(PastEnd)?;
                     for value in values {
-                        value_poll(&mut self.origins).ok_or(PastEnd)?;
-                        value_push(&mut self.origins, &mut payload, value).ok_or(PastEnd)?;
+                        value_poll(self.origins).ok_or(PastEnd)?;
+                        value_push(self.origins, &mut payload, value).ok_or(PastEnd)?;
                     }
                     self.origins
                         .values
@@ -2327,15 +2334,15 @@ impl<'d> Fold for Unranker<'_, 'd, '_, '_, '_, '_> {
                     present,
                 } => {
                     let mut slots =
-                        value_capacity(&mut self.origins, present.len()).ok_or(PastEnd)?;
+                        value_capacity(self.origins, present.len()).ok_or(PastEnd)?;
                     for present in present {
-                        value_poll(&mut self.origins).ok_or(PastEnd)?;
+                        value_poll(self.origins).ok_or(PastEnd)?;
                         let ready = if present {
                             FieldValue::Present(values.next().ok_or(PastEnd)?)
                         } else {
                             FieldValue::Absent
                         };
-                        value_push(&mut self.origins, &mut slots, ready).ok_or(PastEnd)?;
+                        value_push(self.origins, &mut slots, ready).ok_or(PastEnd)?;
                     }
                     self.origins
                         .values
@@ -2468,8 +2475,9 @@ impl UnenumerablePaths<'_, '_> {
     fn record_path(&mut self) -> Result<(), ModelKeyExpansionError> {
         let copy = self.admission.capacity(self.path.len());
         let mut copy = self.require(copy)?;
-        for at in &self.path {
-            let pushed = self.admission.push(&mut copy, *at);
+        for index in 0..self.path.len() {
+            let at = self.path[index];
+            let pushed = self.admission.push(&mut copy, at);
             self.require(pushed)?;
         }
         let pushed = self.admission.push(&mut self.found, copy);
@@ -2588,10 +2596,12 @@ pub(super) fn composite_values<E: From<ModelKeyExpansionError>>(
     objects: &[ObjectReference],
     types: &TypeEnvironment,
     orders: &RecordOrders,
-    ctx: &EvalContext<'_>,
-    charge: impl FnMut() -> Result<(), E>,
+    ctx: &mut EvalContext<'_>,
+    mut charge: impl FnMut() -> Result<(), E>,
 ) -> Result<Option<Vec<Value>>, E> {
-    composite_values_with_clock_references(value_type, objects, &[], types, orders, ctx, charge)
+    composite_values_with_clock_references(value_type, objects, &[], types, orders, ctx, |_| {
+        charge()
+    })
 }
 
 pub(super) fn composite_values_with_clock_references<E: From<ModelKeyExpansionError>>(
@@ -2600,19 +2610,21 @@ pub(super) fn composite_values_with_clock_references<E: From<ModelKeyExpansionEr
     clock_references: &[ClockPlaceReference],
     types: &TypeEnvironment,
     orders: &RecordOrders,
-    ctx: &EvalContext<'_>,
-    mut charge: impl FnMut() -> Result<(), E>,
+    ctx: &mut EvalContext<'_>,
+    mut charge: impl FnMut(&mut EvalContext<'_>) -> Result<(), E>,
 ) -> Result<Option<Vec<Value>>, E> {
     let Some(space) =
         Space::of_with_clock_references(value_type, objects, clock_references, types, orders, ctx)?
     else {
         return Ok(None);
     };
-    let mut admission = values::Values::new(ctx);
     let mut values = Vec::new();
     let mut index = 0u128;
     while let Some(value) = space.nth(index, ctx)? {
-        charge()?;
+        // Each candidate is charged after it is built and before its slot is
+        // admitted; the charge needs the context mutably between reads.
+        charge(ctx)?;
+        let mut admission = values::Values::new(ctx);
         let pushed = admission.push(&mut values, value);
         admission.required(pushed)?;
         index = index.saturating_add(1);
@@ -2672,7 +2684,7 @@ pub(super) enum Domain {
     Reference(Vec<ObjectReference>),
     ClockReference(Vec<ClockPlaceReference>),
     Sequence {
-        collection: CollectionType,
+        collection: Box<CollectionType>,
         element: Box<Domain>,
         min: u64,
         max: u64,
@@ -2682,7 +2694,7 @@ pub(super) enum Domain {
     /// count's combinations of ascending element indices, the smallest
     /// element most significant.
     Combinations {
-        collection: CollectionType,
+        collection: Box<CollectionType>,
         element: Box<Domain>,
         min: u64,
         max: u64,
@@ -2692,7 +2704,7 @@ pub(super) enum Domain {
     /// length, then each length's sequences of distinct elements in
     /// lexicographic element order, the first element most significant.
     Arrangements {
-        collection: CollectionType,
+        collection: Box<CollectionType>,
         element: Box<Domain>,
         min: u64,
         max: u64,
@@ -2806,7 +2818,7 @@ impl Domain {
         let selected = (|| {
             let mut values = admission.capacity(support.items.len())?;
             for item in &support.items {
-                let ready = admission.copied_value(&item.value)?;
+                let ready = admission.copied_value(item.value)?;
                 admission.push(&mut values, ready)?;
             }
             Some(Self::Listed(values))
@@ -3029,7 +3041,11 @@ impl Domain {
                             admission.required(polled)?;
                             super::probabilistic::same_value(&candidate, value)
                         }
-                        _ => super::encode::values_equal_selected(&candidate, value, Some(ctx))?,
+                        _ => {
+                            let funded =
+                                super::encode::Funded::new(ctx, Some(super::identity_limits()));
+                            super::encode::values_equal_selected(&candidate, value, Some(&funded))?
+                        }
                     };
                     if equal {
                         return Ok(Some(index));
@@ -3424,10 +3440,13 @@ fn scalar_from_rank_or_scalar(scalar: u32) -> Option<char> {
 }
 
 fn is_normalized(profile: filament_exact::TextProfile, text: &str) -> bool {
-    let Some(form) = profile.normalization() else {
-        return true;
-    };
-    form.apply(text).eq(text.chars())
+    match profile.normalization() {
+        None => true,
+        Some(filament_exact::NormalizationForm::Nfc) => unicode_normalization::is_nfc(text),
+        Some(filament_exact::NormalizationForm::Nfd) => unicode_normalization::is_nfd(text),
+        Some(filament_exact::NormalizationForm::Nfkc) => unicode_normalization::is_nfkc(text),
+        Some(filament_exact::NormalizationForm::Nfkd) => unicode_normalization::is_nfkd(text),
+    }
 }
 
 type DecomposedCounts = Vec<Vec<Integer>>;
@@ -3508,7 +3527,9 @@ fn nfd_suffix_counts(
         };
     }
     value_poll(origins)?;
-    counts[0].fill(Integer::one());
+    for cell in &mut counts[0] {
+        *cell = Integer::one();
+    }
     for remaining in 1..=max {
         value_poll(origins)?;
         for previous in 0..=u8::MAX {
@@ -3769,7 +3790,9 @@ fn composed_suffix_counts(
     }
     for starter in &mut counts[0] {
         value_poll(origins)?;
-        starter.fill(Integer::one());
+        for cell in starter.iter_mut() {
+            *cell = Integer::one();
+        }
     }
     for remaining in 1..=max {
         value_poll(origins)?;

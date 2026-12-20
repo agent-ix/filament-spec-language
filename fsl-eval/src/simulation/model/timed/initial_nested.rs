@@ -5,7 +5,7 @@ use super::super::{key_budget, walk::exhausted, ModelKeyError, ModelKeyExpansion
 use super::*;
 use crate::context::EvalContext;
 use crate::simulation::ExpansionLimit;
-use filament_exact::{Outcome, Stop, ValueType};
+use filament_exact::{Outcome, ValueType};
 use fsl_foundation::diagnostic::EncodingRefusal;
 
 /// Run `run` under the key policy the context's bounds and builder budget
@@ -265,7 +265,7 @@ impl TimedSystem<'_, '_> {
                 visit(Some(policy))?;
                 let arity = clock.slots().count();
                 let mut tuples = Vec::new();
-                self.nested_slots(holder, state.state(), Some(policy), |slots| {
+                self.nested_slots(holder, state.state(), policy, |slots| {
                     if slots.len() != arity {
                         return Err(stop(BROKEN));
                     }
@@ -418,8 +418,8 @@ impl TimedSystem<'_, '_> {
                 layer(&holders, total, policy, &mut |digits| {
                     let initial =
                         materialize(state, &holders, digits, policy, ctx, self.places.len())?;
-                    let excess = self.count_live(initial.discrete(), Some(policy), true)?
-                        > self.max_clocks.get();
+                    let excess =
+                        self.count_live(initial.discrete(), policy, true)? > self.max_clocks.get();
                     Ok(emit(initial, excess))
                 })
             };
@@ -428,7 +428,8 @@ impl TimedSystem<'_, '_> {
             if self.system.initial_domain {
                 // The no-snapshot data product has no staged count or bit
                 // pulls. Its unbounded fields are refused by FR-120.
-                for state in super::super::initial_domain::states(self.system) {
+                let mut states = super::super::initial_domain::states(self.system);
+                while let Some(state) = states.next_with(ctx) {
                     if let Err(done) = visit_base(&state?)? {
                         return Ok(Err(done));
                     }

@@ -20,6 +20,7 @@ use std::collections::BTreeMap;
 use filament_exact::ValueType;
 use filament_semantic_value::identity_limits::IdentityLimits;
 
+use super::clock_domain::construction_stop;
 use super::domain::Odometer;
 use super::walk::{exhausted, stop};
 use super::{
@@ -32,8 +33,168 @@ use crate::simulation::key;
 use crate::simulation::subject::InitialStateRefusal;
 use crate::temporal::UndefinedCause;
 
-type InitialProjections<'s> =
-    Box<dyn Iterator<Item = Result<(Vec<u8>, InitialRecipe<'s>), InitialStateRefusal>> + 's>;
+/// The model's initial states, each built when pulled under the caller's
+/// context so the caller can expand between pulls.
+pub struct GeneratedInitial<'s, 'a> {
+    source: InitialSource<'s, 'a>,
+    #[cfg(feature = "test-support")]
+    generated_initial: &'s std::sync::atomic::AtomicU64,
+}
+
+enum InitialSource<'s, 'a> {
+    Domain(super::initial_domain::States<'s, 'a>),
+    Staged(Box<super::Generated<'s>>),
+}
+
+impl GeneratedInitial<'_, '_> {
+    /// The next initial state under the bounds of `ctx`; a stop ends them.
+    #[implements("FR-126-AC-26", "FR-120-AC-37", "FR-752-AC-12")]
+    pub fn pull(&mut self, ctx: &EvalContext<'_>) -> Option<Result<ModelSimState, ExpansionStop>> {
+        match &mut self.source {
+            InitialSource::Domain(states) => {
+                let state = states.next_with(ctx)?;
+                #[cfg(feature = "test-support")]
+                if state.is_ok() {
+                    let _ = self.generated_initial.try_update(
+                        std::sync::atomic::Ordering::Relaxed,
+                        std::sync::atomic::Ordering::Relaxed,
+                        |count| Some(count.saturating_add(1)),
+                    );
+                }
+                Some(state)
+            }
+            InitialSource::Staged(generated) => generated.next_with(ctx),
+        }
+    }
+}
+
+impl crate::simulation::explore::InitialStream<ModelSimState, ExpansionStop>
+    for GeneratedInitial<'_, '_>
+{
+    fn next_with(
+        &mut self,
+        ctx: &mut EvalContext<'_>,
+    ) -> Option<Result<ModelSimState, ExpansionStop>> {
+        self.pull(ctx)
+    }
+}
+
+/// The initial states admitted against a distinct-root budget, each recipe
+/// projected and built when pulled under the caller's context.
+pub struct AdmittedInitials<'s, 'a> {
+    system: &'s ModelSystem<'a>,
+    max_states: usize,
+    symmetry: Option<&'s crate::simulation::SymmetryGroup>,
+    identity: IdentityLimits,
+    roots: RootIndex<'s>,
+    initial: InitialProjections<'s, 'a>,
+    index: usize,
+    full_prefix: Option<usize>,
+    done: bool,
+}
+
+impl<'s, 'a> AdmittedInitials<'s, 'a> {
+    /// The next admitted state under the bounds of `ctx`; a refusal ends
+    /// them.
+    #[implements("FR-126-AC-26", "FR-126-AC-34", "FR-259-AC-6", "FR-259-AC-7")]
+    pub fn pull(
+        &mut self,
+        ctx: &EvalContext<'_>,
+    ) -> Option<Result<ModelSimState, InitialStateRefusal>> {
+        loop {
+            if self.done {
+                return None;
+            }
+            let projection = self.initial.pull(ctx)?;
+            let index = self.index;
+            self.index += 1;
+            let system = self.system;
+            let admitted = projection
+                .and_then(|(key, recipe)| system.admit_initial(self, index, key, recipe, ctx));
+            self.done = admitted.is_err();
+            if let Some(item) = admitted.transpose() {
+                return Some(item);
+            }
+        }
+    }
+}
+
+impl crate::simulation::explore::InitialStream<ModelSimState, InitialStateRefusal>
+    for AdmittedInitials<'_, '_>
+{
+    fn next_with(
+        &mut self,
+        ctx: &mut EvalContext<'_>,
+    ) -> Option<Result<ModelSimState, InitialStateRefusal>> {
+        self.pull(ctx)
+    }
+}
+
+struct Plan {
+    base_index: usize,
+    factors: std::rc::Rc<Vec<Factor>>,
+    strides: Vec<u128>,
+    combinations: u128,
+}
+
+enum ProjectionSource<'s, 'a> {
+    Domain(super::initial_domain::Recipes<'s, 'a>),
+    Staged {
+        base_index: usize,
+        current: Option<(Plan, u128)>,
+    },
+}
+
+/// Each initial recipe with its projected root key, pulled one at a time.
+struct InitialProjections<'s, 'a> {
+    system: &'s ModelSystem<'a>,
+    symmetry: Option<&'s crate::simulation::SymmetryGroup>,
+    identity: IdentityLimits,
+    source: ProjectionSource<'s, 'a>,
+    done: bool,
+}
+
+impl<'s> InitialProjections<'s, '_> {
+    #[implements("FR-126-AC-26", "FR-126-AC-34", "FR-259-AC-6", "FR-259-AC-7")]
+    fn pull(
+        &mut self,
+        ctx: &EvalContext<'_>,
+    ) -> Option<Result<(Vec<u8>, InitialRecipe<'s>), InitialStateRefusal>> {
+        if self.done {
+            return None;
+        }
+        let system = self.system;
+        let next = match &mut self.source {
+            ProjectionSource::Domain(recipes) => match recipes.next_with(ctx) {
+                None => Ok(None),
+                Some(recipe) => recipe
+                    .map_err(InitialStateRefusal::Expansion)
+                    .and_then(|recipe| {
+                        let overrides = recipe
+                            .overrides(ctx)
+                            .map_err(InitialStateRefusal::Expansion)?
+                            .ok_or_else(|| InitialStateRefusal::Expansion(stop(BROKEN)))?;
+                        let key = system.initial_projection_key(
+                            &recipe.base,
+                            &overrides,
+                            self.symmetry,
+                            self.identity,
+                            ctx,
+                        )?;
+                        Ok(Some((key, InitialRecipe::Domain(recipe))))
+                    }),
+            },
+            ProjectionSource::Staged {
+                base_index,
+                current,
+            } => system.staged_projection(base_index, current, self.symmetry, self.identity, ctx),
+        };
+        if !matches!(next, Ok(Some(_))) {
+            self.done = true;
+        }
+        next.transpose()
+    }
+}
 
 struct Factor {
     stage: usize,
@@ -84,7 +245,7 @@ impl StateObservation {
     }
 }
 
-impl ModelSystem<'_> {
+impl<'a> ModelSystem<'a> {
     /// Borrow an observation's admitted environment only when this runtime
     /// produced it. Each system constructs its own owner token; prepared model
     /// owners do not share it.
@@ -123,7 +284,10 @@ impl ModelSystem<'_> {
     /// moved into the separate diagnostic phase. No native state, observation
     /// or reference provenance is reconstructed by subsequent consumers.
     #[implements("FR-226-AC-13")]
-    pub(crate) fn precheck_observation(&self) -> Result<Option<&ModelSimState>, ExpansionStop> {
+    pub(crate) fn precheck_observation(
+        &self,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<&ModelSimState>, ExpansionStop> {
         if let Some(first) = self.precheck_observation.get() {
             return Ok(first.as_ref());
         }
@@ -134,7 +298,7 @@ impl ModelSystem<'_> {
         if let Some(first) = self.precheck_observation.get() {
             return Ok(first.as_ref());
         }
-        let first = self.generated_initial().next().transpose()?;
+        let first = self.generated_initial().pull(ctx).transpose()?;
         Ok(self.precheck_observation.get_or_init(|| first).as_ref())
     }
 
@@ -161,15 +325,38 @@ impl ModelSystem<'_> {
     pub(super) fn observation_of_state(
         &self,
         state: &ModelSimState,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<fsl_semantics::model::observation::Observation, AdmissionFailure> {
+        use fsl_semantics::model::observation::ObservationPreparationError;
         match state.origin_custody() {
-            Some((indices, writes)) => self.model.observation_with_origins(
-                state.state(),
-                state_document(),
-                indices,
-                writes.map(AsRef::as_ref),
-            ),
-            None => self.model.observation(state.state(), state_document()),
+            Some((indices, writes)) => self
+                .model
+                .observation_with_origins_with_budget(
+                    state.state(),
+                    state_document(),
+                    indices,
+                    writes.map(AsRef::as_ref),
+                    bounds,
+                    storage,
+                )
+                .map_err(|error| match error {
+                    ObservationPreparationError::Native(original) => original,
+                    ObservationPreparationError::Stopped(stop) => AdmissionFailure::Stopped(stop),
+                    // A state this system produced carries admitted clock
+                    // identities, origins and objects.
+                    ObservationPreparationError::ClockIdentity(_)
+                    | ObservationPreparationError::Origins(_)
+                    | ObservationPreparationError::ObjectClosure(_) => AdmissionFailure::Fault(
+                        filament_semantic_value::catalog::InternalFault::new(
+                            "state-observation",
+                            "a-produced-state-observes-its-admitted-custody",
+                        ),
+                    ),
+                }),
+            None => self
+                .model
+                .observation(state.state(), state_document(), bounds, storage),
         }
     }
 
@@ -178,18 +365,35 @@ impl ModelSystem<'_> {
     /// moves the original native result here; later consumers neither rebuild
     /// its model nor clone its environment. Failed synthesis stays typed.
     #[implements("FR-226-AC-13")]
+    ///
+    /// # Errors
+    /// The kernel stop of building the observation under the caller's
+    /// bounds; a stopped synthesis is not cached.
     pub(super) fn native_precheck_observation(
         &self,
         state: &ModelSimState,
-    ) -> Option<&Result<fsl_semantics::model::observation::Observation, AdmissionFailure>> {
-        let original = self.precheck_observation.get()?.as_ref()?;
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<
+        Option<&Result<fsl_semantics::model::observation::Observation, AdmissionFailure>>,
+        filament_exact::Stop,
+    > {
+        let Some(Some(original)) = self.precheck_observation.get() else {
+            return Ok(None);
+        };
         if !std::ptr::eq(original, state) {
-            return None;
+            return Ok(None);
         }
-        Some(
-            self.precheck_native_observation
-                .get_or_init(|| self.observation_of_state(original)),
-        )
+        if let Some(cached) = self.precheck_native_observation.get() {
+            return Ok(Some(cached));
+        }
+        let observed = match self.observation_of_state(original, bounds, storage) {
+            Err(AdmissionFailure::Stopped(stop)) => return Err(stop),
+            observed => observed,
+        };
+        Ok(Some(
+            self.precheck_native_observation.get_or_init(|| observed),
+        ))
     }
 
     /// Complete only the original retained first-state observation during
@@ -318,8 +522,9 @@ impl ModelSystem<'_> {
         }
     }
 
-    /// The initial states, in the order the system was given them.
-    pub fn initial_states(&self) -> Result<&[ModelSimState], ExpansionStop> {
+    /// The initial states, in the order the system was given them, built
+    /// under the bounds of `ctx` on the first call.
+    pub fn initial_states(&self, ctx: &EvalContext<'_>) -> Result<&[ModelSimState], ExpansionStop> {
         if let Some(initial) = self.initial_all.get() {
             return Ok(initial);
         }
@@ -327,7 +532,14 @@ impl ModelSystem<'_> {
         if let Some(initial) = self.initial_all.get() {
             return Ok(initial);
         }
-        let initial = self.generated_initial().collect::<Result<Vec<_>, _>>()?;
+        let mut initial = Vec::new();
+        let mut generated = self.generated_initial();
+        while let Some(state) = generated.pull(ctx).transpose()? {
+            super::timed::initial_nested::funded(ctx, |policy| {
+                super::key_budget::reserve(Some(policy), &mut initial, 1)
+            })?;
+            initial.push(state);
+        }
         let _ = self.initial_all.set(initial);
         self.initial_all
             .get()
@@ -337,42 +549,25 @@ impl ModelSystem<'_> {
 
     /// The initial states, generated one at a time from the documents' states
     /// and the clock-count and presence-bit ranges, in the order
-    /// [`Self::initial_states`] lists them. No state past the last one pulled is
-    /// cloned or built, so an exponential set is never held.
+    /// [`Self::initial_states`] lists them. Each pull builds one state under
+    /// the caller's context; no state past the last one pulled is built, so
+    /// an exponential set is never held.
     #[implements("FR-126-AC-26", "FR-120-AC-37", "FR-752-AC-12")]
-    pub fn generated_initial(
-        &self,
-    ) -> Box<dyn Iterator<Item = Result<ModelSimState, ExpansionStop>> + '_> {
-        if self.initial_domain {
-            let states = super::initial_domain::states(self);
+    pub fn generated_initial(&self) -> GeneratedInitial<'_, 'a> {
+        let source = if self.initial_domain {
+            InitialSource::Domain(super::initial_domain::states(self))
+        } else {
+            InitialSource::Staged(Box::new(super::generated(
+                &self.initial_base,
+                &self.initial_stages,
+                #[cfg(feature = "test-support")]
+                &self.generated_initial,
+            )))
+        };
+        GeneratedInitial {
+            source,
             #[cfg(feature = "test-support")]
-            return Box::new(states.inspect(|state| {
-                if state.is_err() {
-                    return;
-                }
-                let _ = self.generated_initial.try_update(
-                    std::sync::atomic::Ordering::Relaxed,
-                    std::sync::atomic::Ordering::Relaxed,
-                    |count| Some(count.saturating_add(1)),
-                );
-            }));
-            #[cfg(not(feature = "test-support"))]
-            return states;
-        }
-        #[cfg(feature = "test-support")]
-        {
-            Box::new(
-                super::generated(
-                    &self.initial_base,
-                    &self.initial_stages,
-                    &self.generated_initial,
-                )
-                .map(Ok),
-            )
-        }
-        #[cfg(not(feature = "test-support"))]
-        {
-            Box::new(super::generated(&self.initial_base, &self.initial_stages).map(Ok))
+            generated_initial: &self.generated_initial,
         }
     }
 
@@ -388,14 +583,15 @@ impl ModelSystem<'_> {
     pub(super) fn generated_initial_at(
         &self,
         index: usize,
+        ctx: &EvalContext<'_>,
     ) -> Result<Option<ModelSimState>, ExpansionStop> {
         let mut initial = self.generated_initial();
         for _ in 0..index {
-            if initial.next().transpose()?.is_none() {
+            if initial.pull(ctx).transpose()?.is_none() {
                 return Ok(None);
             }
         }
-        initial.next().transpose()
+        initial.pull(ctx).transpose()
     }
 
     /// Admit model initial-state recipes without materializing a generated
@@ -407,7 +603,7 @@ impl ModelSystem<'_> {
         &'s self,
         max_states: usize,
         symmetry: Option<&'s crate::simulation::SymmetryGroup>,
-    ) -> Box<dyn Iterator<Item = Result<ModelSimState, InitialStateRefusal>> + 's> {
+    ) -> AdmittedInitials<'s, 'a> {
         self.generated_initial_for_check_with_identity(max_states, symmetry, identity_limits())
     }
 
@@ -417,7 +613,7 @@ impl ModelSystem<'_> {
         max_states: usize,
         symmetry: Option<&'s crate::simulation::SymmetryGroup>,
         identity: IdentityLimits,
-    ) -> Box<dyn Iterator<Item = Result<ModelSimState, InitialStateRefusal>> + 's> {
+    ) -> AdmittedInitials<'s, 'a> {
         self.generated_initial_for_search(max_states, symmetry, identity, None)
     }
 
@@ -431,7 +627,7 @@ impl ModelSystem<'_> {
         symmetry: Option<&'s crate::simulation::SymmetryGroup>,
         identity: IdentityLimits,
         observed_distinct: Option<&'s std::cell::Cell<usize>>,
-    ) -> Box<dyn Iterator<Item = Result<ModelSimState, InitialStateRefusal>> + 's> {
+    ) -> AdmittedInitials<'s, 'a> {
         let roots = match observed_distinct {
             Some(count) => RootIndex::Search(count),
             None => RootIndex::Resident(std::collections::BTreeSet::new()),
@@ -443,10 +639,7 @@ impl ModelSystem<'_> {
     /// spill index and cannot open storage. Compare prior recipe projections
     /// without replaying their materialization or charging extra candidates.
     #[implements("FR-126-AC-26")]
-    pub fn initial_distinct_for_mapping(
-        &self,
-        max_states: usize,
-    ) -> Box<dyn Iterator<Item = Result<ModelSimState, InitialStateRefusal>> + '_> {
+    pub fn initial_distinct_for_mapping(&self, max_states: usize) -> AdmittedInitials<'_, 'a> {
         self.admitted_initials(max_states, None, identity_limits(), RootIndex::Mapping(0))
     }
 
@@ -456,109 +649,149 @@ impl ModelSystem<'_> {
         max_states: usize,
         symmetry: Option<&'s crate::simulation::SymmetryGroup>,
         identity: IdentityLimits,
-        mut roots: RootIndex<'s>,
-    ) -> Box<dyn Iterator<Item = Result<ModelSimState, InitialStateRefusal>> + 's> {
-        let mut full_prefix = None;
-        let mut done = false;
-        let mut initial = self.initial_projections(symmetry, identity).enumerate();
-        Box::new(std::iter::from_fn(move || loop {
-            if done {
-                return None;
-            }
-            let (index, projection) = initial.next()?;
-            let admitted = projection.and_then(|(key, recipe)| {
-                let full = match &roots {
-                    RootIndex::Resident(keys) => keys.len() >= max_states,
-                    RootIndex::Search(count) => count.get() >= max_states,
-                    RootIndex::Mapping(count) => *count >= max_states,
+        roots: RootIndex<'s>,
+    ) -> AdmittedInitials<'s, 'a> {
+        AdmittedInitials {
+            system: self,
+            max_states,
+            symmetry,
+            identity,
+            roots,
+            initial: self.initial_projections(symmetry, identity),
+            index: 0,
+            full_prefix: None,
+            done: false,
+        }
+    }
+
+    /// Admit the projection at `index` against the root budget and build its
+    /// state; `Ok(None)` for a mapping root already admitted.
+    #[implements("FR-126-AC-26", "FR-126-AC-34", "FR-259-AC-6", "FR-259-AC-7")]
+    fn admit_initial<'s>(
+        &'s self,
+        admitted: &mut AdmittedInitials<'s, 'a>,
+        index: usize,
+        key: Vec<u8>,
+        recipe: InitialRecipe<'s>,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<ModelSimState>, InitialStateRefusal> {
+        let max_states = admitted.max_states;
+        let full = match &admitted.roots {
+            RootIndex::Resident(keys) => keys.len() >= max_states,
+            RootIndex::Search(count) => count.get() >= max_states,
+            RootIndex::Mapping(count) => *count >= max_states,
+        };
+        let mut repeated = false;
+        if let RootIndex::Resident(keys) = &admitted.roots {
+            repeated = full && keys.contains(&key);
+        } else if full || matches!(admitted.roots, RootIndex::Mapping(_)) {
+            let prefix = if full {
+                *admitted.full_prefix.get_or_insert(index)
+            } else {
+                index
+            };
+            let mut previous = self.initial_projections(admitted.symmetry, admitted.identity);
+            for _ in 0..prefix {
+                let Some(projection) = previous.pull(ctx) else {
+                    break;
                 };
-                let mut repeated = false;
-                if let RootIndex::Resident(keys) = &roots {
-                    repeated = full && keys.contains(&key);
-                } else if full || matches!(roots, RootIndex::Mapping(_)) {
-                    let prefix = if full {
-                        *full_prefix.get_or_insert(index)
-                    } else {
-                        index
+                if projection?.0 == key {
+                    repeated = true;
+                    break;
+                }
+            }
+        }
+        if full && !repeated {
+            return Err(InitialStateRefusal::OverBudget(max_states));
+        }
+        let state = match recipe {
+            InitialRecipe::Domain(recipe) => recipe
+                .materialize(ctx)
+                .map_err(InitialStateRefusal::Expansion)?
+                .ok_or_else(|| InitialStateRefusal::Expansion(stop(BROKEN)))?,
+            InitialRecipe::Staged {
+                base,
+                factors,
+                values,
+            } => {
+                let mut generated = base.clone_without_effect();
+                for (factor, value) in factors.iter().zip(values) {
+                    let value =
+                        filament_exact::StorageBox::admitted(value, ctx.bounds(), ctx.builder())
+                            .map_err(|stop| {
+                                InitialStateRefusal::Expansion(super::walk::stopped(stop))
+                            })?;
+                    generated.write_field(
+                        &factor.population,
+                        &factor.object,
+                        &self.initial_stages[factor.stage].field,
+                        Some(value),
+                    );
+                }
+                if cfg!(debug_assertions) {
+                    // A debug-only self-check under the pulling route: its
+                    // stop is the route's stop, and any other failure leaves
+                    // no key to agree.
+                    let raw_key = |state: &ModelSimState| match super::encode::bounded::model_bytes(
+                        &self.model,
+                        state.state(),
+                        self.typing(),
+                        admitted.identity,
+                        ctx,
+                    ) {
+                        Ok(bytes) => Ok(Some(bytes)),
+                        Err(super::ModelKeyError::Stopped(stopped)) => {
+                            Err(InitialStateRefusal::Expansion(ExpansionStop::from(stopped)))
+                        }
+                        Err(_) => Ok(None),
                     };
-                    for previous in self.initial_projections(symmetry, identity).take(prefix) {
-                        if previous?.0 == key {
-                            repeated = true;
-                            break;
-                        }
-                    }
+                    let comparison = match admitted.symmetry.filter(|group| !group.is_trivial()) {
+                        Some(group) => match self.canonicalise_with_identity(
+                            &generated,
+                            group,
+                            admitted.identity,
+                            ctx.bounds(),
+                            ctx.builder(),
+                        ) {
+                            Ok((canonical, _)) => raw_key(&canonical)?,
+                            Err(super::ModelKeyExpansionError::Key(
+                                super::ModelKeyError::Stopped(stopped),
+                            )) => {
+                                return Err(InitialStateRefusal::Expansion(ExpansionStop::from(
+                                    stopped,
+                                )))
+                            }
+                            Err(super::ModelKeyExpansionError::Expansion(stopped)) => {
+                                return Err(InitialStateRefusal::Expansion(stopped))
+                            }
+                            Err(super::ModelKeyExpansionError::Key(_)) => None,
+                        },
+                        _ => raw_key(&generated)?,
+                    };
+                    debug_assert_eq!(
+                        comparison.as_ref(),
+                        Some(&key),
+                        "recipe projection key agrees"
+                    );
                 }
-                if full && !repeated {
-                    return Err(InitialStateRefusal::OverBudget(max_states));
-                }
-                let state = match recipe {
-                    InitialRecipe::Domain(recipe) => recipe
-                        .materialize()
-                        .ok_or_else(|| InitialStateRefusal::Expansion(stop(BROKEN)))?,
-                    InitialRecipe::Staged {
-                        base,
-                        factors,
-                        values,
-                    } => {
-                        let mut generated = base.clone_without_effect();
-                        for (factor, value) in factors.iter().zip(values) {
-                            generated.write_field(
-                                &factor.population,
-                                &factor.object,
-                                &self.initial_stages[factor.stage].field,
-                                Some(value),
-                            );
-                        }
-                        if cfg!(debug_assertions) {
-                            // A debug-only self-check outside any route: the
-                            // state it renames already exists, so its copies are
-                            // bounded by that state.
-                            let ordinary = super::key_budget::OrdinaryBounds::new();
-                            let comparison = match symmetry.filter(|group| !group.is_trivial()) {
-                                Some(group) => self
-                                    .canonicalise_with_identity(
-                                        &generated,
-                                        group,
-                                        identity,
-                                        ordinary.bounds(),
-                                        ordinary.storage(),
-                                    )
-                                    .ok()
-                                    .and_then(|(canonical, _)| {
-                                        self.state_key(&canonical, identity).ok()
-                                    }),
-                                _ => self.state_key(&generated, identity).ok(),
-                            };
-                            debug_assert_eq!(
-                                comparison.as_ref().map(|(bytes, _)| bytes),
-                                Some(&key),
-                                "recipe projection key agrees"
-                            );
-                        }
-                        generated
-                    }
-                };
-                #[cfg(feature = "test-support")]
-                let _ = self.generated_initial.try_update(
-                    std::sync::atomic::Ordering::Relaxed,
-                    std::sync::atomic::Ordering::Relaxed,
-                    |count| Some(count.saturating_add(1)),
-                );
-                match &mut roots {
-                    RootIndex::Resident(keys) => {
-                        keys.insert(key);
-                    }
-                    RootIndex::Mapping(_) if repeated => return Ok(None),
-                    RootIndex::Mapping(count) => *count += 1,
-                    RootIndex::Search(_) => {}
-                }
-                Ok(Some(state))
-            });
-            done = admitted.is_err();
-            if let Some(item) = admitted.transpose() {
-                return Some(item);
+                generated
             }
-        }))
+        };
+        #[cfg(feature = "test-support")]
+        let _ = self.generated_initial.try_update(
+            std::sync::atomic::Ordering::Relaxed,
+            std::sync::atomic::Ordering::Relaxed,
+            |count| Some(count.saturating_add(1)),
+        );
+        match &mut admitted.roots {
+            RootIndex::Resident(keys) => {
+                keys.insert(key);
+            }
+            RootIndex::Mapping(_) if repeated => return Ok(None),
+            RootIndex::Mapping(count) => *count += 1,
+            RootIndex::Search(_) => {}
+        }
+        Ok(Some(state))
     }
 
     #[implements("FR-126-AC-26", "FR-126-AC-34", "FR-259-AC-6", "FR-259-AC-7")]
@@ -566,156 +799,162 @@ impl ModelSystem<'_> {
         &'s self,
         symmetry: Option<&'s crate::simulation::SymmetryGroup>,
         identity: IdentityLimits,
-    ) -> InitialProjections<'s> {
-        if self.initial_domain {
-            return Box::new(super::initial_domain::recipes(self).map(move |recipe| {
-                let recipe = recipe.map_err(InitialStateRefusal::Expansion)?;
-                let key = recipe
-                    .overrides()
-                    .ok_or_else(|| InitialStateRefusal::Expansion(stop(BROKEN)))
-                    .and_then(|overrides| {
-                        self.initial_projection_key(&recipe.base, &overrides, symmetry, identity)
-                    })?;
-                Ok((key, InitialRecipe::Domain(recipe)))
-            }));
-        }
-        struct Plan {
-            base_index: usize,
-            factors: std::rc::Rc<Vec<Factor>>,
-            strides: Vec<u128>,
-            combinations: u128,
-        }
-
-        let prepare = |base_index: usize| -> Result<Option<Plan>, InitialStateRefusal> {
-            let base = &self.initial_base[base_index];
-            let mut factors = Vec::new();
-            let mut combinations = 1_u128;
-            for (stage_index, stage) in self.initial_stages.iter().enumerate() {
-                let holders: Vec<_> = base
-                    .state()
-                    .populations
-                    .iter()
-                    .flat_map(|(population, objects)| {
-                        objects
-                            .iter()
-                            .filter(|(_, object)| object.type_identity == stage.type_key)
-                            .map(move |(key, _)| (population.clone(), key.clone()))
-                    })
-                    .collect();
-                if holders.is_empty() {
-                    continue;
-                }
-                let cardinality = stage.values.len();
-                if cardinality == 0 {
-                    combinations = 0;
-                    continue;
-                }
-                for (population, object) in holders {
-                    factors.push(Factor {
-                        stage: stage_index,
-                        population,
-                        object: object.to_string(),
-                        cardinality,
-                    });
-                    combinations = combinations.saturating_mul(cardinality);
-                }
-            }
-            if combinations > 0 {
-                let mut strides = vec![1_u128; factors.len()];
-                for index in (0..factors.len().saturating_sub(1)).rev() {
-                    strides[index] =
-                        strides[index + 1].saturating_mul(factors[index + 1].cardinality);
-                }
-                Ok(Some(Plan {
-                    base_index,
-                    factors: std::rc::Rc::new(factors),
-                    strides,
-                    combinations,
-                }))
-            } else {
-                Ok(None)
+    ) -> InitialProjections<'s, 'a> {
+        let source = if self.initial_domain {
+            ProjectionSource::Domain(super::initial_domain::recipes(self))
+        } else {
+            ProjectionSource::Staged {
+                base_index: 0,
+                current: None,
             }
         };
-        let mut base_index = 0;
-        let mut current: Option<(Plan, u128)> = None;
-        let mut done = false;
-        Box::new(std::iter::from_fn(move || {
-            if done {
-                return None;
+        InitialProjections {
+            system: self,
+            symmetry,
+            identity,
+            source,
+            done: false,
+        }
+    }
+
+    /// The recipe plan of the base at `base_index`: one factor per holder of
+    /// each stage; `Ok(None)` when a stage has no value.
+    #[implements("FR-126-AC-26")]
+    fn staged_plan(
+        &self,
+        base_index: usize,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<Plan>, InitialStateRefusal> {
+        let expansion = |error| InitialStateRefusal::Expansion(construction_stop(error));
+        let base = &self.initial_base[base_index];
+        let mut factors = Vec::new();
+        let mut combinations = 1_u128;
+        for (stage_index, stage) in self.initial_stages.iter().enumerate() {
+            let holders: Vec<_> = base
+                .state()
+                .populations
+                .iter()
+                .flat_map(|(population, objects)| {
+                    objects
+                        .iter()
+                        .filter(|(_, object)| object.type_identity == stage.type_key)
+                        .map(move |(key, _)| (population.clone(), key.clone()))
+                })
+                .collect();
+            if holders.is_empty() {
+                continue;
             }
-            let exhausted = current
-                .as_ref()
-                .is_some_and(|(plan, next)| *next >= plan.combinations);
-            if current.is_none() || exhausted {
-                current = None;
-                loop {
-                    if base_index >= self.initial_base.len() {
-                        return None;
-                    }
-                    let plan_index = base_index;
-                    base_index += 1;
-                    match prepare(plan_index) {
-                        Ok(Some(plan)) => {
-                            current = Some((plan, 0));
-                            break;
-                        }
-                        Ok(None) => continue,
-                        Err(refusal) => {
-                            done = true;
-                            return Some(Err(refusal));
-                        }
-                    }
-                }
+            let cardinality = stage.values.len(ctx).map_err(expansion)?;
+            if cardinality == 0 {
+                combinations = 0;
+                continue;
             }
-            let (plan, index) = current.as_mut().expect("plan was initialized");
-            let mut values = Vec::with_capacity(plan.factors.len());
-            for (factor, stride) in plan.factors.iter().zip(&plan.strides) {
-                let digit = (*index / stride) % factor.cardinality;
-                let stage = &self.initial_stages[factor.stage];
-                let value = stage
-                    .values
-                    .nth(digit)
-                    .expect("recipe digit is within its initial stage");
-                values.push(value.clone());
+            for (population, object) in holders {
+                factors.push(Factor {
+                    stage: stage_index,
+                    population,
+                    object: object.to_string(),
+                    cardinality,
+                });
+                combinations = combinations.saturating_mul(cardinality);
             }
-            *index += 1;
-            let base = &self.initial_base[plan.base_index];
-            let mut overrides = encode::InitialOverrides::new();
-            for (factor, value) in plan.factors.iter().zip(&values) {
-                if base
-                    .state()
-                    .populations
-                    .get(&factor.population)
-                    .is_some_and(|objects| objects.contains_key(factor.object.as_str()))
-                {
-                    overrides
-                        .entry(factor.population.clone())
-                        .or_default()
-                        .entry(factor.object.clone())
-                        .or_default()
-                        .insert(
-                            self.initial_stages[factor.stage].field.clone(),
-                            value.clone(),
-                        );
-                }
-            }
-            let projected_key = self.initial_projection_key(base, &overrides, symmetry, identity);
-            let key = match projected_key {
-                Ok(key) => key,
-                Err(refusal) => {
-                    done = true;
-                    return Some(Err(refusal));
-                }
-            };
-            Some(Ok((
-                key,
-                InitialRecipe::Staged {
-                    base,
-                    factors: std::rc::Rc::clone(&plan.factors),
-                    values,
-                },
-            )))
+        }
+        if combinations == 0 {
+            return Ok(None);
+        }
+        let mut strides = vec![1_u128; factors.len()];
+        for index in (0..factors.len().saturating_sub(1)).rev() {
+            strides[index] = strides[index + 1].saturating_mul(factors[index + 1].cardinality);
+        }
+        Ok(Some(Plan {
+            base_index,
+            factors: std::rc::Rc::new(factors),
+            strides,
+            combinations,
         }))
+    }
+
+    /// The next staged projection, preparing the next base's plan when the
+    /// current one is exhausted.
+    #[implements("FR-126-AC-26", "FR-126-AC-34", "FR-259-AC-6", "FR-259-AC-7")]
+    fn staged_projection<'s>(
+        &'s self,
+        base_index: &mut usize,
+        current: &mut Option<(Plan, u128)>,
+        symmetry: Option<&crate::simulation::SymmetryGroup>,
+        identity: IdentityLimits,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<(Vec<u8>, InitialRecipe<'s>)>, InitialStateRefusal> {
+        let expansion = |error| InitialStateRefusal::Expansion(construction_stop(error));
+        let stopped = |stop| InitialStateRefusal::Expansion(super::walk::stopped(stop));
+        let exhausted = current
+            .as_ref()
+            .is_some_and(|(plan, next)| *next >= plan.combinations);
+        if current.is_none() || exhausted {
+            *current = None;
+            loop {
+                if *base_index >= self.initial_base.len() {
+                    return Ok(None);
+                }
+                let plan_index = *base_index;
+                *base_index += 1;
+                if let Some(plan) = self.staged_plan(plan_index, ctx)? {
+                    *current = Some((plan, 0));
+                    break;
+                }
+            }
+        }
+        let Some((plan, index)) = current.as_mut() else {
+            return Ok(None);
+        };
+        let mut values = Vec::new();
+        values.try_reserve_exact(plan.factors.len()).map_err(|_| {
+            InitialStateRefusal::Expansion(ExpansionStop::allocation(
+                plan.factors
+                    .len()
+                    .saturating_mul(std::mem::size_of::<Value>()),
+            ))
+        })?;
+        for (factor, stride) in plan.factors.iter().zip(&plan.strides) {
+            let digit = (*index / stride) % factor.cardinality;
+            let stage = &self.initial_stages[factor.stage];
+            let value = stage
+                .values
+                .nth(digit, ctx)
+                .map_err(expansion)?
+                .ok_or_else(|| InitialStateRefusal::Expansion(stop(BROKEN)))?;
+            values.push(value);
+        }
+        *index += 1;
+        let base = &self.initial_base[plan.base_index];
+        let mut overrides = encode::InitialOverrides::new();
+        for (factor, value) in plan.factors.iter().zip(&values) {
+            if base
+                .state()
+                .populations
+                .get(&factor.population)
+                .is_some_and(|objects| objects.contains_key(factor.object.as_str()))
+            {
+                let value = value
+                    .checked_copy(ctx.bounds(), ctx.builder())
+                    .map_err(stopped)?;
+                overrides
+                    .entry(factor.population.clone())
+                    .or_default()
+                    .entry(factor.object.clone())
+                    .or_default()
+                    .insert(self.initial_stages[factor.stage].field.clone(), value);
+            }
+        }
+        let key = self.initial_projection_key(base, &overrides, symmetry, identity, ctx)?;
+        Ok(Some((
+            key,
+            InitialRecipe::Staged {
+                base,
+                factors: std::rc::Rc::clone(&plan.factors),
+                values,
+            },
+        )))
     }
 
     #[implements("FR-126-AC-26", "FR-120-AC-37", "FR-259-AC-6", "FR-259-AC-7")]
@@ -725,8 +964,10 @@ impl ModelSystem<'_> {
         overrides: &encode::InitialOverrides,
         symmetry: Option<&crate::simulation::SymmetryGroup>,
         identity: IdentityLimits,
+        ctx: &EvalContext<'_>,
     ) -> Result<Vec<u8>, InitialStateRefusal> {
         let limits = identity;
+        let funded = encode::Funded::new(ctx, Some(identity));
         let permutation = if let Some(group) = symmetry.filter(|group| !group.is_trivial()) {
             let limits = filament_canonical::Limits::new(identity.input_bytes);
             let mut placeholders = Vec::new();
@@ -739,8 +980,13 @@ impl ModelSystem<'_> {
                         ));
                     }
                 };
+                let universes = self
+                    .universes_of(&class.population, ctx.bounds(), ctx.builder())
+                    .map_err(|stopped| {
+                        InitialStateRefusal::Expansion(ExpansionStop::from(stopped))
+                    })?;
                 placeholders.push((
-                    self.universes_of(&class.population),
+                    universes,
                     &class.population,
                     &class.keys,
                     encode::Enc::Object(vec![
@@ -768,25 +1014,21 @@ impl ModelSystem<'_> {
                         sorted.push((Vec::new(), key));
                         continue;
                     };
-                    let bytes = match filament_canonical::to_vec(
-                        &encode::initial_object_enc(
-                            &self.model,
-                            original,
-                            (&class.population, key),
-                            self.typing(),
-                            &placeholder,
-                            overrides,
-                            &Vec::new(),
-                        ),
-                        limits,
-                    ) {
-                        Ok(bytes) => bytes,
-                        Err(error) => {
-                            return Err(InitialStateRefusal::Encoding(
-                                fsl_foundation::diagnostic::EncodingRefusal::of(&error, identity),
-                            ));
-                        }
-                    };
+                    let bytes = encode::with_initial_object_enc(
+                        (&self.model, original),
+                        (&class.population, key),
+                        self.typing(),
+                        &placeholder,
+                        (overrides, &Vec::new()),
+                        &funded,
+                        |record| {
+                            filament_canonical::to_vec(record, limits).map_err(|error| {
+                                fsl_foundation::diagnostic::EncodingRefusal::of(&error, identity)
+                                    .into()
+                            })
+                        },
+                    )
+                    .map_err(initial_key_refusal)?;
                     sorted.push((bytes, key));
                 }
                 sorted.sort_by(|left, right| left.0.cmp(&right.0));
@@ -805,20 +1047,24 @@ impl ModelSystem<'_> {
         let renaming: encode::InitialRenaming = permutation
             .maps()
             .iter()
-            .map(|(population, mapping)| (self.universes_of(population), mapping.clone()))
-            .collect();
-        key::state_key(
-            &encode::initial_model_key(
-                &self.model,
-                base.state(),
-                self.typing(),
-                overrides,
-                &renaming,
-            ),
-            limits,
+            .map(|(population, mapping)| {
+                let universes = self
+                    .universes_of(population, ctx.bounds(), ctx.builder())
+                    .map_err(|stopped| {
+                        InitialStateRefusal::Expansion(ExpansionStop::from(stopped))
+                    })?;
+                Ok((universes, mapping.clone()))
+            })
+            .collect::<Result<_, InitialStateRefusal>>()?;
+        encode::with_initial_model_key(
+            &self.model,
+            base.state(),
+            self.typing(),
+            (overrides, &renaming),
+            &funded,
+            |tree| Ok(key::state_key(tree, limits)?.0),
         )
-        .map(|(bytes, _)| bytes)
-        .map_err(InitialStateRefusal::Encoding)
+        .map_err(initial_key_refusal)
     }
 
     /// Evaluate `row` over `observed`, with `bindings` for
@@ -872,9 +1118,13 @@ impl ModelSystem<'_> {
     /// # Errors
     ///
     /// `runtime_invariant`/`established-invariant-broken` when `state` is not
-    /// a state of this system.
-    pub fn observe(&self, state: &ModelState) -> Result<StateObservation, ExpansionStop> {
-        self.observe_with_history(state, BTreeMap::new())
+    /// a state of this system; a kernel stop of the observation under `ctx`.
+    pub fn observe(
+        &self,
+        state: &ModelState,
+        ctx: &EvalContext<'_>,
+    ) -> Result<StateObservation, ExpansionStop> {
+        self.observe_with_history(state, BTreeMap::new(), ctx)
     }
 
     /// [`Self::observe`], with the history values `history` a refinement
@@ -889,12 +1139,15 @@ impl ModelSystem<'_> {
         &self,
         state: &ModelState,
         history: BTreeMap<(ObjectReference, String), Value>,
+        ctx: &EvalContext<'_>,
     ) -> Result<StateObservation, ExpansionStop> {
-        let _key = self.state_key_of(state).map_err(|_| stop(BROKEN))?;
         let mut observation = self
             .model
-            .observation(state, state_document())
-            .map_err(|_| stop(BROKEN))?;
+            .observation(state, state_document(), ctx.bounds(), ctx.builder())
+            .map_err(|failure| match failure {
+                AdmissionFailure::Stopped(stopped) => ExpansionStop::from(stopped),
+                _ => stop(BROKEN),
+            })?;
         observation.environment = observation.environment.with_history(history);
         Ok(StateObservation(
             observation,
@@ -947,7 +1200,13 @@ impl ModelSystem<'_> {
     ) -> Result<RowReading, ExpansionStop> {
         let bindings = input_slots
             .iter()
-            .map(|&slot| bindings.get(slot).cloned().ok_or_else(|| stop(BROKEN)))
+            .map(|&slot| {
+                bindings
+                    .get(slot)
+                    .ok_or_else(|| stop(BROKEN))?
+                    .checked_copy(ctx.bounds(), ctx.builder())
+                    .map_err(ExpansionStop::from)
+            })
             .collect::<Result<Vec<_>, _>>()?;
         let evaluation = crate::value::evaluate_bare_history_update(
             world,
@@ -978,24 +1237,42 @@ impl ModelSystem<'_> {
 
     /// Whether the object type `concrete` is `ancestor` or a subtype of it;
     /// `false` when either is not a type of this system's model.
-    pub fn type_conforms(&self, concrete: &DeclarationKey, ancestor: &DeclarationKey) -> bool {
+    ///
+    /// # Errors
+    ///
+    /// The kernel stop of the comparison under `ctx`.
+    pub fn type_conforms(
+        &self,
+        concrete: &DeclarationKey,
+        ancestor: &DeclarationKey,
+        ctx: &EvalContext<'_>,
+    ) -> Result<bool, Stop> {
         match (
             self.model.type_identity(concrete),
             self.model.type_identity(ancestor),
         ) {
-            (Some(concrete), Some(ancestor)) => self.types.conforms(concrete, ancestor),
-            _ => false,
+            (Some(concrete), Some(ancestor)) => {
+                self.types
+                    .conforms(&concrete, &ancestor, ctx.bounds(), ctx.builder())
+            }
+            _ => Ok(false),
         }
     }
 
     /// The admitted record, tuple, or union shape for a composite declaration.
+    ///
+    /// # Errors
+    ///
+    /// The kernel stop of the lookup under `ctx`.
     pub fn composite_shape(
         &self,
         key: &filament_exact::NodeKey,
-    ) -> Option<&filament_semantic_value::declaration::CompositeShape> {
-        self.types
-            .composite(key.clone())
-            .map(|declaration| declaration.shape())
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<&filament_semantic_value::declaration::CompositeShape>, Stop> {
+        Ok(self
+            .types
+            .composite(key, ctx.bounds(), ctx.builder())?
+            .map(|declaration| declaration.shape()))
     }
 
     /// Every value of the finite domain of `value_type`, in FR-120's order,
@@ -1006,23 +1283,43 @@ impl ModelSystem<'_> {
     ///
     /// `MaxCandidates` when the domain is larger than this system's
     /// candidate bound, or `value_type` has no enumerable domain.
+    ///
+    /// A kernel stop while building a value under `ctx`.
     pub fn domain_values(
         &self,
         value_type: &ValueType,
         objects: &[ObjectReference],
+        ctx: &EvalContext<'_>,
     ) -> Result<Vec<Value>, ExpansionStop> {
-        Ok(self.bounded_domain(value_type, objects)?.iter().collect())
+        let domain = self.bounded_domain(value_type, objects, ctx)?;
+        // The candidate ceiling already bounds the cardinality.
+        let count = usize::try_from(domain.len()).map_err(|_| stop(BROKEN))?;
+        let mut values = Vec::new();
+        values.try_reserve_exact(count).map_err(|_| {
+            ExpansionStop::allocation(count.saturating_mul(std::mem::size_of::<Value>()))
+        })?;
+        for index in 0..domain.len() {
+            let value = domain
+                .nth(index, ctx)
+                .map_err(super::clock_domain::construction_stop)?
+                .ok_or_else(|| stop(BROKEN))?;
+            values.push(value);
+        }
+        Ok(values)
     }
 
     pub(in crate::simulation) fn bounded_domain(
         &self,
         value_type: &ValueType,
         objects: &[ObjectReference],
+        ctx: &EvalContext<'_>,
     ) -> Result<BoundedDomain, ExpansionStop> {
         let domain = self
-            .domain_with_clocks(value_type, objects)?
+            .domain_with_clocks(value_type, objects, ctx)?
             .ok_or_else(|| exhausted(ExpansionLimit::MaxCandidates))?;
-        let cardinality = domain.len();
+        let cardinality = domain
+            .len(ctx)
+            .map_err(super::clock_domain::construction_stop)?;
         if cardinality > u128::from(self.limits.max_candidates) {
             return Err(exhausted(ExpansionLimit::MaxCandidates));
         }
@@ -1037,15 +1334,15 @@ impl ModelSystem<'_> {
     ///
     /// # Errors
     ///
-    /// [`fsl_foundation::diagnostic::EncodingRefusal`] when the key has no RFC 8785
-    /// encoding.
+    /// [`crate::simulation::StateKeyError`] when the key has no RFC 8785
+    /// encoding, or the kernel stops its encoding under `ctx`.
     #[implements("FR-140-AC-1", "FR-101-AC-2")]
     pub fn state_key_of(
         &self,
         state: &ModelState,
-    ) -> Result<(Vec<u8>, crate::simulation::StateKey), fsl_foundation::diagnostic::EncodingRefusal>
-    {
-        self.encode_state_key(state, identity_limits())
+        ctx: &EvalContext<'_>,
+    ) -> Result<(Vec<u8>, crate::simulation::StateKey), crate::simulation::StateKeyError> {
+        self.encode_state_key(state, identity_limits(), ctx)
             .map(|key| (key.as_bytes().to_vec(), key))
     }
 
@@ -1058,8 +1355,10 @@ impl ModelSystem<'_> {
         &self,
         type_key: &DeclarationKey,
         object: &str,
+        ctx: &EvalContext<'_>,
     ) -> Result<ObjectReference, AdmissionFailure> {
-        self.model.object_reference(type_key, object)
+        self.model
+            .object_reference(type_key, object, ctx.bounds(), ctx.builder())
     }
 
     /// The fields of the object type `type_key`, in its effective attribute
@@ -1072,6 +1371,18 @@ impl ModelSystem<'_> {
     /// model declares it.
     pub fn type_key_of(&self, reference: &ObjectReference) -> Option<&DeclarationKey> {
         self.model.type_key(reference.object_type().clone())
+    }
+}
+
+/// An initial projection key's refusal under its route: a kernel stop stays
+/// a stop, an encoding refusal keeps its kind.
+fn initial_key_refusal(error: super::ModelKeyError) -> InitialStateRefusal {
+    match error {
+        super::ModelKeyError::Stopped(stopped) => {
+            InitialStateRefusal::Expansion(ExpansionStop::from_stop(stopped))
+        }
+        super::ModelKeyError::Encoding(refusal) => InitialStateRefusal::Encoding(refusal),
+        _ => InitialStateRefusal::Expansion(stop(BROKEN)),
     }
 }
 
@@ -1140,13 +1451,19 @@ impl<'a> ModelSystem<'a> {
                 fsl_semantics::model::observation::SelectedAnchor,
             ),
         >,
+        ctx: &EvalContext<'_>,
     ) -> Result<Self, AdmissionFailure> {
         self.initial_base = states
             .into_iter()
             .map(|(state, anchor)| ModelSimState::anchored(state, anchor))
             .collect();
-        let (admitted_types, split_identities) =
-            admitted_types(&self.model, &self.universes, &self.initial_base)?;
+        let (admitted_types, split_identities) = admitted_types(
+            &self.model,
+            &self.universes,
+            &self.initial_base,
+            ctx.bounds(),
+            ctx.builder(),
+        )?;
         self.admitted_types = admitted_types;
         self.split_identities = split_identities;
         if !self.split_identities.is_empty() {
@@ -1161,7 +1478,7 @@ impl<'a> ModelSystem<'a> {
     }
 }
 
-impl ModelSystem<'_> {
+impl<'a> ModelSystem<'a> {
     /// Every state that agrees with `visible` and gives each open `slot`
     /// (population, object key, field) a value of its field's type, and
     /// whose invariants and unit bounds all hold (FSL FR-630 "Request item":
@@ -1181,13 +1498,17 @@ impl ModelSystem<'_> {
         anchor: &fsl_semantics::model::observation::SelectedAnchor,
         slots: &[(DeclarationKey, String, DeclarationKey)],
         budget: &mut u128,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Vec<ModelState>, ExpansionStop> {
         let mut references = Vec::new();
         for objects in visible.populations.values() {
             for (key, object) in objects.iter() {
                 references.push(
-                    self.object_reference(&object.type_identity, key)
-                        .map_err(|_| stop(BROKEN))?,
+                    self.object_reference(&object.type_identity, key, ctx)
+                        .map_err(|failure| match failure {
+                            AdmissionFailure::Stopped(stopped) => ExpansionStop::from(stopped),
+                            _ => stop(BROKEN),
+                        })?,
                 );
             }
         }
@@ -1204,14 +1525,19 @@ impl ModelSystem<'_> {
                 .and_then(|fields| fields.iter().find(|declared| declared.key == *field))
                 .ok_or_else(|| stop(BROKEN))?;
             let domain = self
-                .domain_with_clocks(&declared.value_type, &references)?
+                .domain_with_clocks(&declared.value_type, &references, ctx)?
                 .ok_or_else(|| exhausted(ExpansionLimit::MaxCandidates))?;
             domains.push((domain, declared.optional));
         }
-        let radices: Vec<u128> = domains
+        let radices = domains
             .iter()
-            .map(|(domain, optional)| domain.len().saturating_add(u128::from(*optional)))
-            .collect();
+            .map(|(domain, optional)| {
+                domain
+                    .len(ctx)
+                    .map(|len| len.saturating_add(u128::from(*optional)))
+                    .map_err(super::clock_domain::construction_stop)
+            })
+            .collect::<Result<Vec<u128>, _>>()?;
         let total = radices
             .iter()
             .try_fold(1u128, |total, radix| total.checked_mul(*radix));
@@ -1241,11 +1567,16 @@ impl ModelSystem<'_> {
                 } else {
                     *digit
                 };
-                let value = domain.nth(index).ok_or_else(|| stop(BROKEN))?;
+                let value = domain
+                    .nth(index, ctx)
+                    .map_err(super::clock_domain::construction_stop)?
+                    .ok_or_else(|| stop(BROKEN))?;
+                let value =
+                    filament_exact::StorageBox::admitted(value, ctx.bounds(), ctx.builder())?;
                 object.fields.insert(field.clone(), value);
             }
             let candidate = ModelSimState::anchored(state, anchor.clone());
-            if self.invariant_findings_at(&candidate)?.is_empty() {
+            if self.invariant_findings_at(&candidate, ctx)?.is_empty() {
                 let mut state = candidate.into_state();
                 // Evaluation uses the native ClockReference value, while
                 // completed ModelState data exposes Reference<Clock> as the
@@ -1257,10 +1588,16 @@ impl ModelSystem<'_> {
                     else {
                         continue;
                     };
-                    if let Value::ClockReference(clock_reference) = value {
-                        let reference = super::domain::clock_reference_as_object(clock_reference)
-                            .ok_or_else(|| stop(BROKEN))?;
-                        *value = Value::Reference(reference);
+                    if let Value::ClockReference(clock_reference) = &**value {
+                        let reference =
+                            super::domain::clock_reference_as_object(clock_reference, ctx)
+                                .map_err(super::clock_domain::construction_stop)?
+                                .ok_or_else(|| stop(BROKEN))?;
+                        *value = filament_exact::StorageBox::admitted(
+                            Value::Reference(reference),
+                            ctx.bounds(),
+                            ctx.builder(),
+                        )?;
                     }
                 }
                 completed.push(state);

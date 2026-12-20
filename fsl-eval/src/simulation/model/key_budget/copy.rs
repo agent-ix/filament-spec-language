@@ -160,8 +160,8 @@ enum ShallowValue<'a> {
     Decimal(&'a filament_exact::Decimal),
     Quantity(&'a filament_exact::Quantity),
     Text(&'a filament_exact::Text),
-    String(&'a String),
-    Bytes(&'a Vec<u8>),
+    String(&'a str),
+    Bytes(&'a [u8]),
     Json(&'a filament_exact::JsonObject),
     Clock(&'a filament_exact::ClockPlaceReference),
     Enum(&'a filament_exact::EnumMember),
@@ -176,8 +176,8 @@ fn shallow_value(value: &Value) -> ShallowValue<'_> {
         Value::Decimal(value) => ShallowValue::Decimal(value),
         Value::Quantity(value) => ShallowValue::Quantity(value),
         Value::Text(value) => ShallowValue::Text(value),
-        Value::String(value) => ShallowValue::String(value),
-        Value::Bytes(value) => ShallowValue::Bytes(value),
+        Value::String(value) => ShallowValue::String(value.as_str()),
+        Value::Bytes(value) => ShallowValue::Bytes(value.as_slice()),
         Value::JsonObject(value) => ShallowValue::Json(value),
         Value::ClockReference(value) => ShallowValue::Clock(value),
         Value::Enum(value) => ShallowValue::Enum(value),
@@ -698,6 +698,7 @@ pub(crate) fn own_clause_outcome(
         }
         ClauseOutcome::KernelRefused(value) => own_refusal(value, scope),
         ClauseOutcome::FamilyIncomplete(value) => own_semantic_incomplete(value, scope),
+        ClauseOutcome::KernelStopped(value) => own_stop(value, scope),
         ClauseOutcome::KernelUndefined(_)
         | ClauseOutcome::FamilyUndefined(_)
         | ClauseOutcome::FamilyRefused(_)

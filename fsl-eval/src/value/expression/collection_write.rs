@@ -74,7 +74,7 @@ fn copy_clocks(
         .try_reserve_exact(clocks.len())
         .map_err(|_| super::s6a::separation::allocation_stop::<(ClockId, Rational)>(clocks.len()))?;
     for (clock, constant) in clocks {
-        copied.push((clock.clone(), constant.checked_copy(bounds, storage)?));
+        copied.push((*clock, constant.checked_copy(bounds, storage)?));
     }
     Ok(copied)
 }
@@ -89,7 +89,7 @@ pub enum WrittenCollection {
     /// and never by spelling.
     Computed {
         /// The written value.
-        value: Value,
+        value: Box<Value>,
         /// Original reference-choice metadata of the computed right side.
         origins: ReferenceOrigins,
         /// Each occurrence of the written expression, in FR-145's visiting
@@ -166,7 +166,7 @@ pub(super) fn evaluate(
         Err(Short::Stopped(stop)) => return Err(super::bare::package_stop(stop)),
     };
     Ok(Some(WrittenCollection::Computed {
-        value,
+        value: Box::new(value),
         origins,
         occurrences,
     }))

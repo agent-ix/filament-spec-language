@@ -272,7 +272,7 @@ impl<H: ClauseHost + ?Sized> ClauseSetPolicy for Ordinary<'_, '_, '_, H> {
         types: &filament_semantic_value::declaration::TypeEnvironment,
     ) -> Result<Self::Evaluation, CallFailure> {
         self.0
-            .clause(name, observations, types, &mut **self.2.borrow_mut())
+            .clause(name, observations, types, &mut self.2.borrow_mut())
     }
 }
 
@@ -320,7 +320,7 @@ impl<H: ClauseHost + ?Sized> ClauseSetPolicy for PlanClauses<'_, '_, '_, H> {
         types: &filament_semantic_value::declaration::TypeEnvironment,
     ) -> Result<Self::Evaluation, CallFailure> {
         self.package
-            .clause(name, observations, types, &mut **self.ctx.borrow_mut())
+            .clause(name, observations, types, &mut self.ctx.borrow_mut())
     }
 }
 

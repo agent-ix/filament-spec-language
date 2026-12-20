@@ -22,7 +22,7 @@ use filament_exact::{
     Bounds, EffectiveId, FieldValue, NodeKey, ObjectReference, OriginalDeclarationKey, Stop,
     StorageBudget, UniverseId, Value, ValueType,
 };
-use filament_semantic_value::declaration::{CompositeDeclaration, CompositeShape, TypeEnvironment};
+use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
 use fsl_foundation::node_wire::node_key_from_json;
 use serde_json::Value as Json;
 
@@ -42,6 +42,40 @@ pub(crate) use fsl_eval_kernel::{
 };
 
 mod projection;
+
+/// A raw model-state key error as the subject-level state-key error. A
+/// kernel stop stays a stop. Raw state projection builds no origins, model
+/// transitions or package evaluations, so those variants carry their own
+/// text as a refusal of the encoding rather than a stop.
+#[implements("FR-101-AC-2")]
+pub(crate) fn state_key_error(
+    error: super::key_budget::ModelKeyError,
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
+) -> crate::simulation::StateKeyError {
+    use super::key_budget::ModelKeyError;
+    use crate::simulation::StateKeyError;
+    use fsl_foundation::diagnostic::{EncodingRefusal, LimitExceeded};
+    match error {
+        ModelKeyError::Stopped(stop) => StateKeyError::Stopped(stop),
+        ModelKeyError::Encoding(refusal) => StateKeyError::Encoding(refusal),
+        ModelKeyError::Unsupported(reason) => {
+            StateKeyError::Encoding(EncodingRefusal::NoEncoding(reason.to_owned()))
+        }
+        ModelKeyError::SizeOverflow => {
+            StateKeyError::Encoding(EncodingRefusal::Limit(LimitExceeded::new(
+                fsl_foundation::setting::Setting::IdentityInputBytes,
+                identity.input_bytes,
+                u128::MAX,
+            )))
+        }
+        error @ (ModelKeyError::Fault(_)
+        | ModelKeyError::Origins(_)
+        | ModelKeyError::Transition(_)
+        | ModelKeyError::TransitionIdentity(_)) => {
+            StateKeyError::Encoding(EncodingRefusal::NoEncoding(error.to_string()))
+        }
+    }
+}
 
 /// The state key an engine encodes: FR-181's `simulation-state` envelope.
 pub struct ModelKey(
@@ -478,7 +512,9 @@ impl KeyNames {
         model: &StateModel,
         type_identity: &DeclarationKey,
         key: &str,
-    ) -> Option<KeyName> {
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Option<KeyName>, filament_exact::Stop> {
         if let Some(found) = self
             .references
             .read()
@@ -486,9 +522,15 @@ impl KeyNames {
             .get(type_identity)
             .and_then(|objects| objects.get(key))
         {
-            return Some(found.clone());
+            return Ok(Some(found.clone()));
         }
-        let reference = model.object_reference(type_identity, key).ok()?;
+        let reference = match model.object_reference(type_identity, key, bounds, storage) {
+            Ok(reference) => reference,
+            Err(fsl_semantics::model::observation::AdmissionFailure::Stopped(stop)) => {
+                return Err(stop)
+            }
+            Err(_) => return Ok(None),
+        };
         let named = keyed_name(reference_enc(&reference));
         self.references
             .write()
@@ -496,7 +538,7 @@ impl KeyNames {
             .entry(type_identity.clone())
             .or_default()
             .insert(key.to_owned(), named.clone());
-        Some(named)
+        Ok(Some(named))
     }
 
     /// The population `population`'s name as a map key.
@@ -534,13 +576,29 @@ impl<'t> Typing<'t> {
     }
 
     /// The declared positions of a tuple type, when `key` names one.
-    pub(crate) fn tuple_types(&self, key: &filament_exact::NodeKey) -> Option<&[ValueType]> {
-        let declaration = self.types?.composite(key.clone())?;
-        match declaration.shape() {
-            filament_semantic_value::declaration::CompositeShape::Tuple(types) => Some(types),
+    ///
+    /// # Errors
+    ///
+    /// The kernel stop of the declaration lookup under `bounds`.
+    pub(crate) fn tuple_types(
+        &self,
+        key: &filament_exact::NodeKey,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Option<&'t [ValueType]>, filament_exact::Stop> {
+        let Some(types) = self.types else {
+            return Ok(None);
+        };
+        let Some(declaration) = types.composite(key, bounds, storage)? else {
+            return Ok(None);
+        };
+        Ok(match declaration.shape() {
+            filament_semantic_value::declaration::CompositeShape::Tuple(types) => {
+                Some(types.as_slice())
+            }
             filament_semantic_value::declaration::CompositeShape::Record(_)
             | filament_semantic_value::declaration::CompositeShape::Union(_) => None,
-        }
+        })
     }
 
     /// The record, tuple and union types of `types` and the variant types
@@ -640,15 +698,37 @@ impl<'t> Typing<'t> {
     /// The present value of the record field or authored tuple position `name`.
     /// `value`; `None` when `value` is no record, the field is absent or
     /// its declaration is not in these types.
+    ///
+    /// # Errors
+    ///
+    /// The kernel stop of the declaration lookup under `bounds`.
     #[ix_trace_rs::string_edge]
-    pub(crate) fn component<'v>(&self, value: &'v Value, name: &str) -> Option<&'v Value> {
+    pub(crate) fn component<'v>(
+        &self,
+        value: &'v Value,
+        name: &str,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Option<&'v Value>, filament_exact::Stop> {
         let Value::Composite(composite) = value else {
-            return None;
+            return Ok(None);
         };
-        let shape = self
-            .types?
-            .composite(composite.declaration().clone())
-            .map(CompositeDeclaration::shape)?;
+        let Some(types) = self.types else {
+            return Ok(None);
+        };
+        let Some(declaration) = types.composite(composite.declaration(), bounds, storage)? else {
+            return Ok(None);
+        };
+        Ok(self.component_in(composite, declaration.shape(), name))
+    }
+
+    /// The present slot of `composite` that `name` names under `shape`.
+    fn component_in<'v>(
+        &self,
+        composite: &'v filament_exact::CompositeValue,
+        shape: &CompositeShape,
+        name: &str,
+    ) -> Option<&'v Value> {
         let position = match shape {
             CompositeShape::Record(fields) => {
                 fields.iter().position(|field| field.name() == name)?
@@ -1083,7 +1163,7 @@ impl<'a> RunValueContext<'a> {
 pub fn run_value_bytes<'k>(
     value: &Value,
     context: RunValueContext<'_>,
-    ctx: &impl KeyRoute<'k>,
+    ctx: &crate::context::EvalContext<'k>,
 ) -> Result<Vec<u8>, super::ModelKeyError> {
     let RunValueContext {
         types,
@@ -1156,24 +1236,30 @@ pub(super) fn object_enc(
     projection::object(model, object, typing, placeholder)
 }
 
+/// One object's initial `record` (FR-120), projected under the route
+/// `funded` and read by `inspect` while its tree is still owned there.
+///
+/// # Errors
+///
+/// The route's stop or refusal, or the one `inspect` returns.
 #[implements("FR-120-AC-37", "FR-126-AC-26")]
-pub(super) fn initial_object_enc(
-    model: &StateModel,
-    object: &fsl_semantics::model::state::StateObject,
+pub(super) fn with_initial_object_enc<T>(
+    source: (&StateModel, &fsl_semantics::model::state::StateObject),
     identity: (&DeclarationKey, &str),
     typing: Typing<'_>,
     placeholder: &Placeholder<'_>,
-    overrides: &InitialOverrides,
-    renaming: &InitialRenaming,
-) -> Enc {
-    projection::initial_object(
-        model,
-        object,
+    initial: (&InitialOverrides, &InitialRenaming),
+    funded: &Funded<'_>,
+    inspect: impl FnOnce(&Enc) -> Result<T, super::ModelKeyError>,
+) -> Result<T, super::ModelKeyError> {
+    projection::with_initial_object(
+        source,
         identity,
         typing,
         placeholder,
-        overrides,
-        renaming,
+        initial,
+        funded,
+        inspect,
     )
 }
 
@@ -1199,21 +1285,22 @@ pub(super) fn model_key_tree(model: &StateModel, state: &ModelState, typing: Typ
     projection::model_state(model, state, typing)
 }
 
+/// The initial state key tree of `state` (FR-120), projected under the route
+/// `funded` and read by `inspect` while it is still owned there.
+///
+/// # Errors
+///
+/// The route's stop or refusal, or the one `inspect` returns.
 #[implements("FR-120-AC-4")]
-pub(super) fn initial_model_key(
+pub(super) fn with_initial_model_key<T>(
     model: &StateModel,
     state: &ModelState,
     typing: Typing<'_>,
-    overrides: &InitialOverrides,
-    renaming: &InitialRenaming,
-) -> ModelKey {
-    ModelKey(
-        ModelKeyValue::Tree(projection::initial_model_state(
-            model, state, typing, overrides, renaming,
-        )),
-        #[cfg(feature = "engine-probe")]
-        None,
-    )
+    initial: (&InitialOverrides, &InitialRenaming),
+    funded: &Funded<'_>,
+    inspect: impl FnOnce(&Enc) -> Result<T, super::ModelKeyError>,
+) -> Result<T, super::ModelKeyError> {
+    projection::with_initial_model_state(model, state, typing, initial, funded, inspect)
 }
 
 #[cfg(test)]
@@ -2281,7 +2368,7 @@ enum OwnershipTask<'a> {
 #[implements("FR-895-AC-54", "FR-895-AC-55", "FR-895-AC-57", "FR-895-AC-58")]
 pub fn admit_json_payload_ownership<'k>(
     value: &Json,
-    ctx: &impl KeyRoute<'k>,
+    ctx: &crate::context::EvalContext<'k>,
 ) -> Result<(), super::ModelKeyError> {
     let scope = super::OwnershipScope::new(ctx);
     admit_owned_payload(OwnershipTask::Json(value), &scope)

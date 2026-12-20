@@ -64,10 +64,11 @@ use std::rc::Rc;
 use filament_canonical::{Encode, Error, Sink, Writer};
 use filament_eval::{FamilyOutcome, FamilyResult};
 use filament_exact::{
-    Integer, NodeKey, ObjectReference, Outcome, SemanticStop, Stop, StorageBox, Value, ValueType,
+    Bounds, Integer, NodeKey, ObjectReference, Outcome, SemanticStop, Stop, StorageBox,
+    StorageBudget, Value, ValueType,
 };
 use filament_semantic_value::bound::DomainKey;
-use filament_semantic_value::catalog::{CatalogCode, InternalFault};
+use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::memory::MemoryModelName;
 use fsl_foundation::bound::DomainKind;
 use fsl_foundation::diagnostic::Code;
@@ -75,7 +76,7 @@ use fsl_semantics::family::{ClaimExtent, ClassifyFailure};
 
 use crate::fairness::{Constraint, Identity};
 use crate::model_subject::{CapacityBinding, ModelInstance, ProtocolSubject};
-use crate::simulation::expansion::{Expansion, ExpansionLimit, ExpansionStop};
+use crate::simulation::expansion::{Expansion, ExpansionStop};
 use crate::simulation::explore::{InitialStream, TransitionSystem};
 use crate::simulation::footprint::Location;
 use crate::simulation::key;
@@ -83,8 +84,8 @@ use crate::simulation::model::encode::{
     self, map_enc, value_enc, Canonicalizer, Enc, EncOwnership,
 };
 use crate::simulation::model::{
-    verdict, BoundedDomain, ClauseEvaluationVerdict, ClauseOutcome, ModelEvaluator, ModelFinding,
-    ModelSimState, ModelSystem, Observed, TerminalClass, BROKEN,
+    verdict, BoundedDomain, ClauseEvaluationVerdict, ClauseOutcome, FootprintError, ModelEvaluator,
+    ModelFinding, ModelSimState, ModelSystem, Observed, TerminalClass, BROKEN,
 };
 use crate::simulation::model::{ModelKeyError, ModelKeyExpansionError};
 use crate::simulation::not_simulated::{check_requires_bound, NotSimulated, RequiresBound};
@@ -530,13 +531,6 @@ impl Bound {
         })
     }
 
-    /// The binding of the retained value `value`, shared, encoded as `enc`.
-    fn shared(value: &StorageBox<Value>, enc: Enc) -> Self {
-        Self {
-            value: Some(value.clone()),
-            enc,
-        }
-    }
 }
 
 /// A FIFO key's value: its encoding, ordered by its JCS bytes.
@@ -1386,7 +1380,7 @@ impl<M: MemoryModel> ProtocolState<M> {
         storage: &filament_exact::StorageBudget,
     ) -> Result<usize, Stop> {
         let mut bytes = std::mem::size_of::<Self>()
-            .saturating_add(memory_model.retained_component_bytes(&self.memory))
+            .saturating_add(memory_model.retained_component_bytes(&self.memory, bounds, storage)?)
             .saturating_add(tree_map_retained_bytes::<u64, Instance>(
                 self.instances.len(),
             ));
@@ -1538,10 +1532,12 @@ fn check_attempt_types(
     model: &ModelSystem<'_>,
     protocol: &CheckedProtocol,
     evaluator: &dyn ModelEvaluator,
+    ctx: &EvalContext<'_>,
 ) -> Result<(), NotSimulated> {
     let keys = evaluator.protocol_node_keys(protocol.name());
     check_attempt_domains(
         model,
+        ctx,
         protocol
             .obligations()
             .compensations()
@@ -1557,18 +1553,19 @@ fn check_attempt_types(
 #[implements("FR-1048-AC-3")]
 fn check_attempt_domains<'a>(
     model: &ModelSystem<'_>,
+    ctx: &EvalContext<'_>,
     attempts: impl IntoIterator<Item = (&'a NodeKey, &'a ValueType)>,
 ) -> Result<(), NotSimulated> {
     let mut domains = BTreeMap::new();
     for (node, value_type) in attempts {
         if model
-            .enumerates(value_type)
+            .enumerates(value_type, ctx)
             .map_err(NotSimulated::native_construction)?
         {
             continue;
         }
         for path in model
-            .unenumerable_paths(value_type)
+            .unenumerable_paths(value_type, ctx)
             .map_err(NotSimulated::native_construction)?
         {
             domains.insert(
@@ -1611,7 +1608,7 @@ pub fn check_protocol_bounds(
 ) -> Result<(), NotSimulated> {
     let domains = subject_domains(model, protocol, evaluator, ctx)?;
     check_protocol_root_bounds(model, &domains, capacities, position_limit, ctx)?;
-    check_attempt_types(model, protocol, evaluator)
+    check_attempt_types(model, protocol, evaluator, ctx)
         .map_err(|refusal| with_unbound_capacities(refusal, capacities))?;
     check_capacity_bounds(capacities)
 }
@@ -1683,11 +1680,12 @@ pub fn check_package_protocol_bounds(
     check_protocol_root_bounds(model, &domains, capacities, position_limit, ctx)?;
     check_attempt_domains(
         model,
+        ctx,
         program.templates.iter().filter_map(|template| {
             template
                 .identity
                 .as_ref()
-                .map(|key| (key, &template.attempt_type))
+                .map(|key| (key, &*template.attempt_type))
         }),
     )
     .map_err(|refusal| with_unbound_capacities(refusal, capacities))?;
@@ -1786,7 +1784,7 @@ pub fn explore_protocol<M: MemoryModel>(
     ctx: &mut EvalContext<'_>,
 ) -> Result<crate::simulation::explore::Exploration<ModelFinding>, NotSimulated> {
     if let Some(protocol) = system.protocol {
-        check_attempt_types(&system.model, protocol, system.evaluator)?;
+        check_attempt_types(&system.model, protocol, system.evaluator, ctx)?;
     }
     let domains = match system.protocol {
         None => system.model.rooted_domains(ctx)?,
@@ -1835,7 +1833,7 @@ pub(crate) fn over_value(
         return Err(refused());
     }
     model
-        .written_reference(object_type.clone(), over)
+        .written_reference(object_type.clone(), over, ctx.bounds(), ctx.builder())?
         .map(Value::Reference)
         .map_err(|_| refused())
 }
@@ -1860,7 +1858,7 @@ fn over_values(
         return over_value(model, protocol, over, ctx).map(BoundedDomain::single);
     }
     if !model
-        .enumerates(input.value_type())
+        .enumerates(input.value_type(), ctx)
         .map_err(ProtocolRefusal::InitialStop)?
     {
         return Err(ProtocolRefusal::Unsupported(
@@ -1868,7 +1866,7 @@ fn over_values(
         ));
     }
     model
-        .bounded_domain(input.value_type(), &[])
+        .bounded_domain(input.value_type(), &[], ctx)
         .map_err(ProtocolRefusal::InitialStop)
 }
 
@@ -1892,12 +1890,12 @@ fn package_over_values(
             return Err(refused());
         }
         let reference = model
-            .written_reference(object_type.clone(), over)
+            .written_reference(object_type.clone(), over, ctx.bounds(), ctx.builder())?
             .map_err(|_| ProtocolRefusal::fault("a-package-over-reference-resolves"))?;
         return Ok(BoundedDomain::single(Value::Reference(reference)));
     }
     if !model
-        .enumerates(&package.over_type)
+        .enumerates(&package.over_type, ctx)
         .map_err(ProtocolRefusal::InitialStop)?
     {
         return Err(ProtocolRefusal::Unsupported(
@@ -1905,7 +1903,7 @@ fn package_over_values(
         ));
     }
     model
-        .bounded_domain(&package.over_type, &[])
+        .bounded_domain(&package.over_type, &[], ctx)
         .map_err(ProtocolRefusal::InitialStop)
 }
 
@@ -1958,13 +1956,13 @@ pub fn classify_accesses(
         .governing(protocol)
         .map_err(ProtocolRefusal::Memory)?;
     let capacities = Capacities::admit(protocol, capacities).map_err(ProtocolRefusal::Capacity)?;
-    let program = Program::new(model, protocol, &capacities)?;
+    let program = Program::new(model, protocol, &capacities, ctx)?;
     let mut accesses = WeakAccesses::default();
     let over_values = over_values(model, protocol, over, ctx)?;
     if !governing.values().any(|model| model.is_weak()) {
         return Ok(accesses);
     }
-    let first_model = model.precheck_observation()?;
+    let first_model = model.precheck_observation(ctx)?;
     for index in 0..over_values.len() {
         let Some(over) = over_values.nth(index, ctx)? else {
             break;
@@ -1974,8 +1972,10 @@ pub fn classify_accesses(
             protocol,
             &program,
             &governing,
-            first_model,
-            &over,
+            access::Over {
+                initial: first_model,
+                value: &over,
+            },
             mode,
             ctx,
         )?);
@@ -2010,7 +2010,7 @@ pub fn load_buffering_shapes(
         return Ok(Vec::new());
     }
     let admitted = Capacities::admit(protocol, capacities).map_err(ProtocolRefusal::Capacity)?;
-    let program = Program::new(model, protocol, &admitted)?;
+    let program = Program::new(model, protocol, &admitted, ctx)?;
     let accesses = classify_accesses(
         model,
         protocol,
@@ -2042,19 +2042,28 @@ pub fn classify_package_accesses(
     let governing = program
         .governing_models()
         .map_err(ProtocolRefusal::Memory)?;
-    let runtime = Program::new_package(model, program, capacities)?;
+    let runtime = Program::new_package(model, program, capacities, ctx)?;
     if !governing.values().any(|resolved| resolved.is_weak()) {
         return Ok(WeakAccesses::default());
     }
     let values = package_over_values(model, program, over, ctx)?;
-    let first = model.precheck_observation()?;
+    let first = model.precheck_observation(ctx)?;
     let mut accesses = WeakAccesses::default();
     for index in 0..values.len() {
         let Some(value) = values.nth(index, ctx)? else {
             break;
         };
         accesses.extend(access::classify_package(
-            model, &runtime, program, &governing, first, &value, mode, ctx,
+            model,
+            &runtime,
+            program,
+            &governing,
+            access::Over {
+                initial: first,
+                value: &value,
+            },
+            mode,
+            ctx,
         )?);
     }
     Ok(accesses)
@@ -2080,7 +2089,7 @@ pub fn package_load_buffering_shapes(
     {
         return Ok(Vec::new());
     }
-    let runtime = Program::new_package(model, program, capacities)?;
+    let runtime = Program::new_package(model, program, capacities, ctx)?;
     let mut accesses = WeakAccesses::default();
     let classify = |over: &Value, ctx: &mut EvalContext<'_>| {
         access::classify_package(
@@ -2088,8 +2097,10 @@ pub fn package_load_buffering_shapes(
             &runtime,
             program,
             &governing,
-            model.precheck_observation()?,
-            over,
+            access::Over {
+                initial: model.precheck_observation(ctx)?,
+                value: over,
+            },
             ClassificationMode::Contracted,
             ctx,
         )
@@ -2100,7 +2111,7 @@ pub fn package_load_buffering_shapes(
         Some(over) => accesses.extend(classify(over, ctx)?),
         None => {
             let domain = model
-                .bounded_domain(&program.over_type, &[])
+                .bounded_domain(&program.over_type, &[], ctx)
                 .map_err(ProtocolRefusal::InitialStop)?;
             for index in 0..domain.len() {
                 let Some(over) = domain.nth(index, ctx)? else {
@@ -2251,36 +2262,40 @@ fn loop_variant_components<'v>(
     value: &'v Value,
     value_type: &'v ValueType,
     typing: &'v encode::Typing<'_>,
-) -> Option<Vec<(&'v Integer, &'v ValueType)>> {
-    match value_type {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<Vec<(&'v Integer, &'v ValueType)>>, Stop> {
+    Ok(match value_type {
         ValueType::Integer | ValueType::Int(_) => match value {
             Value::Integer(value) => Some(vec![(value, value_type)]),
             _ => None,
         },
         ValueType::Composite(key) => {
             let Value::Composite(value) = value else {
-                return None;
+                return Ok(None);
             };
-            let types = typing.tuple_types(key)?;
+            let Some(types) = typing.tuple_types(key, bounds, storage)? else {
+                return Ok(None);
+            };
             if value.slots().len() != types.len() {
-                return None;
+                return Ok(None);
             }
             let mut components = Vec::with_capacity(types.len());
             for (slot, value_type) in value.slots().iter().zip(types) {
                 let filament_exact::FieldValue::Present(value) = slot else {
-                    return None;
+                    return Ok(None);
                 };
                 let (Value::Integer(value), ValueType::Integer | ValueType::Int(_)) =
                     (value, value_type)
                 else {
-                    return None;
+                    return Ok(None);
                 };
                 components.push((value, value_type));
             }
             Some(components)
         }
         _ => None,
-    }
+    })
 }
 
 /// The lexicographic comparison of `left` and `right`, with `None` for a
@@ -2290,19 +2305,25 @@ fn compare_loop_variants(
     right: &Value,
     value_type: &ValueType,
     typing: encode::Typing<'_>,
-) -> Option<std::cmp::Ordering> {
-    let left = loop_variant_components(left, value_type, &typing)?;
-    let right = loop_variant_components(right, value_type, &typing)?;
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<std::cmp::Ordering>, Stop> {
+    let (Some(left), Some(right)) = (
+        loop_variant_components(left, value_type, &typing, bounds, storage)?,
+        loop_variant_components(right, value_type, &typing, bounds, storage)?,
+    ) else {
+        return Ok(None);
+    };
     if left.len() != right.len() {
-        return None;
+        return Ok(None);
     }
     for ((left, _), (right, _)) in left.iter().zip(right.iter()) {
         let ordering = left.cmp(right);
         if ordering != std::cmp::Ordering::Equal {
-            return Some(ordering);
+            return Ok(Some(ordering));
         }
     }
-    Some(std::cmp::Ordering::Equal)
+    Ok(Some(std::cmp::Ordering::Equal))
 }
 
 /// Whether each component of the first-decision variant meets its
@@ -2311,15 +2332,18 @@ fn loop_variant_floor_holds(
     value: &Value,
     value_type: &ValueType,
     typing: encode::Typing<'_>,
-) -> bool {
-    let Some(components) = loop_variant_components(value, value_type, &typing) else {
-        return false;
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<bool, Stop> {
+    let Some(components) = loop_variant_components(value, value_type, &typing, bounds, storage)?
+    else {
+        return Ok(false);
     };
-    components.iter().all(|(value, value_type)| {
+    Ok(components.iter().all(|(value, value_type)| {
         let type_proves_floor =
             matches!(value_type, ValueType::Int(interval) if !interval.lower().is_negative());
         type_proves_floor || !value.is_negative()
-    })
+    }))
 }
 
 /// The model locations of each application of an attempt, by attempt node
@@ -2612,7 +2636,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             }
             let capacities = Capacities::admit(protocol, &subject.capacities)
                 .map_err(ProtocolRefusal::Capacity)?;
-            let program = Program::new(model, protocol, &capacities)?;
+            let program = Program::new(model, protocol, &capacities, ctx)?;
             owned_execution = Some(preparation::Execution {
                 evaluator,
                 protocol: Some(protocol),
@@ -2634,7 +2658,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             let mut contracted = WeakAccesses::default();
             let mut weak = WeakAccesses::default();
             if governing.values().any(|model| model.is_weak()) {
-                let first_model = model.precheck_observation()?;
+                let first_model = model.precheck_observation(ctx)?;
                 for index in 0..over_values.len() {
                     let Some(over) = over_values.nth(index, ctx)? else {
                         break;
@@ -2644,8 +2668,10 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                         protocol,
                         program,
                         governing,
-                        first_model,
-                        &over,
+                        access::Over {
+                            initial: first_model,
+                            value: &over,
+                        },
                         ClassificationMode::Contracted,
                         ctx,
                     )?);
@@ -2654,8 +2680,10 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                         protocol,
                         program,
                         governing,
-                        first_model,
-                        &over,
+                        access::Over {
+                            initial: first_model,
+                            value: &over,
+                        },
                         access::ClassificationMode::Potential,
                         ctx,
                     )?);
@@ -2699,7 +2727,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                     ));
                 }
             }
-            let universes = Self::role_universes(model, program)?;
+            let universes = Self::role_universes(model, program, ctx)?;
             let prepared = owned_execution
                 .take()
                 .expect("construction moves its actual execution products once");
@@ -2840,8 +2868,9 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                 })?;
             let capacities =
                 Capacities::admit_input(input, &subject.protocol, &subject.capacities)?;
-            let package = PackageProtocolProgram::with_memory(input, *form, subject.memory.clone())
-                .map_err(PackageProgramRefusal::into_protocol)?;
+            let package =
+                PackageProtocolProgram::with_memory(input, *form, subject.memory.clone(), ctx)
+                    .map_err(PackageProgramRefusal::into_protocol)?;
             let mut roles = Vec::new();
             let mut whole_model_roles = Vec::new();
             for role in package.roles.iter().filter(|role| !role.replicated) {
@@ -2901,7 +2930,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             {
                 return Err(ProtocolRefusal::Unsupported(Unsupported::WeakMemory));
             }
-            let program = Program::new_package(model, &package, &capacities)?;
+            let program = Program::new_package(model, &package, &capacities, ctx)?;
             owned_execution = Some(preparation::Execution {
                 evaluator: input.evaluator,
                 protocol: None,
@@ -2927,7 +2956,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             let mut contracted = WeakAccesses::default();
             let mut weak = WeakAccesses::default();
             if governing.values().any(|resolved| resolved.is_weak()) {
-                let first_model = model.precheck_observation()?;
+                let first_model = model.precheck_observation(ctx)?;
                 for index in 0..over_values.len() {
                     let Some(over) = over_values.nth(index, ctx)? else {
                         break;
@@ -2937,8 +2966,10 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                         program,
                         package,
                         governing,
-                        first_model,
-                        &over,
+                        access::Over {
+                            initial: first_model,
+                            value: &over,
+                        },
                         ClassificationMode::Contracted,
                         ctx,
                     )?);
@@ -2947,8 +2978,10 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                         program,
                         package,
                         governing,
-                        first_model,
-                        &over,
+                        access::Over {
+                            initial: first_model,
+                            value: &over,
+                        },
                         access::ClassificationMode::Potential,
                         ctx,
                     )?);
@@ -2992,7 +3025,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                     ));
                 }
             }
-            let universes = Self::role_universes(model, program)?;
+            let universes = Self::role_universes(model, program, ctx)?;
             let prepared = owned_execution
                 .take()
                 .expect("construction moves its actual execution products once");
@@ -3110,8 +3143,13 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     fn role_universes(
         model: &ModelSystem<'_>,
         program: &Program<'_>,
+        ctx: &EvalContext<'_>,
     ) -> Result<Vec<Vec<ObjectReference>>, ProtocolRefusal> {
-        preparation::role_universes_using(model, program, &preparation::LegacyRoleUniverses)
+        let provision = preparation::LegacyRoleUniverses {
+            bounds: ctx.bounds(),
+            storage: ctx.builder(),
+        };
+        preparation::role_universes_using(model, program, &provision)
     }
 
     /// Pull roots only through the requested ordinal. Every earlier root
@@ -3165,11 +3203,6 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         over: &StorageBox<Value>,
         ctx: &mut EvalContext<'_>,
     ) -> Result<ProtocolState<M>, ProtocolRefusal> {
-        #[cfg(feature = "test-support")]
-        {
-            use super::model::finite_replay_probe::{visit, ReplayWorkEvent};
-            visit(&self.model, ReplayWorkEvent::Initial);
-        }
         #[cfg(feature = "test-support")]
         let _ = self.constructed_initial.try_update(
             std::sync::atomic::Ordering::Relaxed,
@@ -3333,7 +3366,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             .values()
             .filter(|control| matches(&control.path));
         match (controls.next(), controls.next()) {
-            (Some(control), None) => control.binder_type.iter().collect(),
+            (Some(control), None) => control.binder_type.as_deref().into_iter().collect(),
             (None, None)
                 if program
                     .form
@@ -3624,6 +3657,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     pub fn enabled_accesses_at(
         &self,
         state: &ProtocolState<M>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<EnabledObservations, ExpansionStop> {
         let accesses = self.state_accesses(state, &mut self.model.budget(), ctx)?;
         let observations = accesses
@@ -3881,8 +3915,8 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             .filter_map(|(binder, value)| binder.as_ref().map(|binder| (binder, value)));
         let binders = self.package_binders_for_reads(frame, &observation, &required, ctx)?;
         let supply = package
-            .supply(binders, Some(&observation))
-            .map_err(|_| broken())?;
+            .supply(binders, Some(&observation), ctx)
+            .map_err(program_stop)?;
         let evaluated = self
             .evaluator
             .evaluate_package_protocol_proof(proof, &supply, &mut *ctx)
@@ -3921,8 +3955,8 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                     ctx,
                 )?;
                 let supply = package
-                    .supply_for_slot(slot, values, Some(&observation))
-                    .map_err(|_| broken())?;
+                    .supply_for_slot(slot, values, Some(&observation), ctx)
+                    .map_err(program_stop)?;
                 match package
                     .evaluate_slot(slot, &supply, &mut *ctx)
                     .map_err(|_| broken())?
@@ -3999,8 +4033,8 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         let observation = self.package_observation(state, ctx)?;
         let binders = self.package_binder_values(frame, &observation, slot, ctx)?;
         let supply = package
-            .supply_for_slot(slot, binders, Some(&observation))
-            .map_err(|_| broken())?;
+            .supply_for_slot(slot, binders, Some(&observation), ctx)
+            .map_err(program_stop)?;
         let result = package
             .evaluate_slot(slot, &supply, &mut *ctx)
             .map_err(|_| broken())?;
@@ -4073,8 +4107,8 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         let observation = self.package_observation(state, ctx)?;
         let binders = self.package_binder_values(frame, &observation, slot, ctx)?;
         let supply = package
-            .supply_for_slot(slot, binders, Some(&observation))
-            .map_err(|_| broken())?;
+            .supply_for_slot(slot, binders, Some(&observation), ctx)
+            .map_err(program_stop)?;
         let result = package
             .evaluate_slot(slot, &supply, &mut *ctx)
             .map_err(|_| broken())?;
@@ -4099,8 +4133,8 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         let observation = self.package_observation(state, ctx)?;
         let binders = self.package_binder_values(frame, &observation, slot, ctx)?;
         let supply = package
-            .supply_for_slot(slot, binders, Some(&observation))
-            .map_err(|_| broken())?;
+            .supply_for_slot(slot, binders, Some(&observation), ctx)
+            .map_err(program_stop)?;
         let result = package
             .evaluate_finish(&supply, &mut *ctx)
             .map_err(|_| broken())?;
@@ -4202,8 +4236,8 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     > {
         let package = self.package_program.as_ref().ok_or_else(broken)?;
         let required = package
-            .slot_binders(slot)
-            .map_err(|_| broken())?
+            .slot_binders(slot, ctx)
+            .map_err(program_stop)?
             .into_iter()
             .collect();
         self.package_binders_for_reads(binders, observation, &required, ctx)
@@ -4339,8 +4373,8 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                         let observation = self.package_observation(&observed, ctx)?;
                         let binders = self.package_binder_values(frame, &observation, slot, ctx)?;
                         let supply = package
-                            .supply_for_slot(slot, binders, Some(&observation))
-                            .map_err(|_| broken())?;
+                            .supply_for_slot(slot, binders, Some(&observation), ctx)
+                            .map_err(program_stop)?;
                         let result = self
                             .evaluator
                             .evaluate_package_protocol_slot(slot, &supply, &mut *ctx)
@@ -4492,6 +4526,62 @@ fn broken() -> ExpansionStop {
     }
 }
 
+/// The refusal of reading the footprint of the package node `node` of
+/// `package`: a stop the read carries stays a stop.
+pub(super) fn node_read_refusal(
+    package: &str,
+    node: String,
+    error: crate::simulation::model::ProtocolNodeReadError,
+) -> ProtocolRefusal {
+    use crate::simulation::model::ProtocolNodeReadError;
+    use fsl_semantics::model::footprint::FootprintDerivationError;
+    match error {
+        ProtocolNodeReadError::Selection(failure) => {
+            match package_program::selection_stop(&failure) {
+                Some(stop) => stop.into(),
+                None => ProtocolRefusal::PackageNodeFootprint {
+                    package: package.to_owned(),
+                    node,
+                    failure,
+                },
+            }
+        }
+        ProtocolNodeReadError::Footprint(FootprintDerivationError::Stopped(stop)) => stop.into(),
+        ProtocolNodeReadError::Footprint(FootprintDerivationError::Refused(refusal)) => {
+            ProtocolRefusal::NodeFootprint { node, refusal }
+        }
+    }
+}
+
+/// The refusal of a model footprint derived for the node `node`: a stop stays
+/// a stop, a form with no footprint rule is that node's refusal, and a
+/// transition or constraint the model does not know breaks `invariant`.
+pub(super) fn footprint_refusal(
+    error: FootprintError,
+    node: &str,
+    invariant: &'static str,
+) -> ProtocolRefusal {
+    match error {
+        FootprintError::Stopped(stop) => stop.into(),
+        FootprintError::Refused(refusal) => ProtocolRefusal::NodeFootprint {
+            node: node.to_owned(),
+            refusal,
+        },
+        FootprintError::UnknownTransition | FootprintError::UnknownConstraint => {
+            ProtocolRefusal::fault(invariant)
+        }
+    }
+}
+
+/// A package program refusal met while stepping an admitted program: the
+/// caller's stop stays the stop; any other refusal is a broken invariant.
+pub(super) fn program_stop(refusal: PackageProgramRefusal) -> ExpansionStop {
+    match refusal {
+        PackageProgramRefusal::Stopped(stop) => ExpansionStop::from_stop(stop),
+        _ => broken(),
+    }
+}
+
 /// The stop a refusal of the checked protocol is during an expansion: an
 /// established invariant broke.
 impl From<ProtocolRefusal> for ExpansionStop {
@@ -4514,8 +4604,8 @@ impl<'a, M: MemoryModel> TransitionSystem for ProtocolSystem<'a, M> {
     fn initial_iter(
         &self,
     ) -> impl crate::simulation::explore::InitialStream<Self::State, Self::InitialError> + '_ {
-        crate::simulation::explore::Staged {
-            source: self.model_roots(),
+        RootStream {
+            roots: self.model_roots(),
             build: move |root: Result<_, ExpansionStop>, ctx: &mut EvalContext<'_>| {
                 let (model, index): (Rc<ModelSimState>, u128) = root?;
                 let over = self.over_at(index, ctx)?;
@@ -4540,17 +4630,18 @@ impl<'a, M: MemoryModel> TransitionSystem for ProtocolSystem<'a, M> {
         &self,
         state: &Self::State,
         identity: IdentityLimits,
-    ) -> Result<crate::simulation::StateKey, EncodingRefusal> {
+        ctx: &EvalContext<'_>,
+    ) -> Result<crate::simulation::StateKey, key::StateKeyError> {
         if self.message_reads.is_none() {
-            return self.encoded_state_key(state, identity);
+            return self.encoded_state_key(state, identity, ctx);
         }
-        crate::simulation::key::canonical_state_key(
+        Ok(crate::simulation::key::canonical_state_key(
             &ProtocolKey {
                 members: self.key_members(state, true),
                 memory: state.memory.clone(),
             },
             identity,
-        )
+        )?)
     }
 
     fn successors(
@@ -4574,9 +4665,10 @@ impl<'a, M: MemoryModel> TransitionSystem for ProtocolSystem<'a, M> {
     fn footprint(
         &self,
         transition: &Self::TransitionId,
+        ctx: &EvalContext<'_>,
     ) -> Option<Result<crate::simulation::footprint::Footprint, ExpansionStop>> {
         Some(
-            self.por_footprint(transition)
+            self.por_footprint(transition, ctx)
                 .map_err(|original| match original {
                     ProtocolFootprintError::Expansion(stop) => stop,
                     ProtocolFootprintError::Model(_)
@@ -4636,10 +4728,11 @@ impl<M: MemoryModel> SubjectSystem for ProtocolSystem<'_, M> {
         &mut EvalContext<'_>,
     ) -> Option<Result<Self::State, InitialStateRefusal>>
            + 'a {
-        let mut roots = self.initial_candidates();
+        let mut roots = self.model_roots();
         move |admitted: &[(usize, P)], ctx: &mut EvalContext<'_>| {
-            roots.next().map(|root| {
-                let (model, index) = root?;
+            let root = roots.pull(ctx)?;
+            Some((|| {
+                let (model, index) = root.map_err(InitialStateRefusal::Expansion)?;
                 let over = self
                     .over_at(index, ctx)
                     .map_err(InitialStateRefusal::Construction)?;
@@ -4657,7 +4750,7 @@ impl<M: MemoryModel> SubjectSystem for ProtocolSystem<'_, M> {
                 }
                 self.initial_state(&model, &over, ctx)
                     .map_err(InitialStateRefusal::Construction)
-            })
+            })())
         }
     }
 
@@ -4671,7 +4764,8 @@ impl<M: MemoryModel> SubjectSystem for ProtocolSystem<'_, M> {
     fn state_key(
         &self,
         state: &Self::State,
-    ) -> Result<(Vec<u8>, crate::simulation::StateKey), EncodingRefusal> {
+        _ctx: &EvalContext<'_>,
+    ) -> Result<(Vec<u8>, crate::simulation::StateKey), key::StateKeyError> {
         let bytes = self.key_bytes(state)?;
         Ok((
             bytes.clone(),
@@ -4682,9 +4776,11 @@ impl<M: MemoryModel> SubjectSystem for ProtocolSystem<'_, M> {
     fn canonical_state_key(
         &self,
         state: &Self::State,
-    ) -> Result<crate::simulation::StateKey, EncodingRefusal> {
-        self.key_bytes(state)
-            .map(crate::simulation::StateKey::from_canonical_bytes)
+        _ctx: &EvalContext<'_>,
+    ) -> Result<crate::simulation::StateKey, key::StateKeyError> {
+        Ok(self
+            .key_bytes(state)
+            .map(crate::simulation::StateKey::from_canonical_bytes)?)
     }
 
     /// The position reached by a protocol transition, resolved against this
@@ -4705,14 +4801,15 @@ impl<M: MemoryModel> SubjectSystem for ProtocolSystem<'_, M> {
     fn loop_state_key(
         &self,
         state: &Self::State,
-    ) -> Result<crate::simulation::StateKey, EncodingRefusal> {
+        _ctx: &EvalContext<'_>,
+    ) -> Result<crate::simulation::StateKey, key::StateKeyError> {
         // Checked temporal atoms currently have no message- or delivery-index
         // read form; keep the explicit seams for future checked-item reads.
-        self.cycle_key_with_reads(
+        Ok(self.cycle_key_with_reads(
             state,
             self.message_reads.as_ref().unwrap_or(&BTreeSet::new()),
             self.delivery_reads.as_ref().unwrap_or(&BTreeSet::new()),
-        )
+        )?)
     }
 
     fn concrete_cycle_step(
@@ -4729,12 +4826,12 @@ impl<M: MemoryModel> SubjectSystem for ProtocolSystem<'_, M> {
         &self,
         state: &Self::State,
         identity: IdentityLimits,
-    ) -> Result<crate::simulation::StateKey, EncodingRefusal> {
+        ctx: &EvalContext<'_>,
+    ) -> Result<crate::simulation::StateKey, key::StateKeyError> {
         match (&self.message_reads, &self.delivery_reads) {
-            (Some(messages), Some(deliveries)) => {
-                self.cycle_key_with_reads_and_identity(state, messages, deliveries, identity)
-            }
-            _ => self.encoded_state_key(state, identity),
+            (Some(messages), Some(deliveries)) => Ok(self
+                .cycle_key_with_reads_and_identity(state, messages, deliveries, identity)?),
+            _ => self.encoded_state_key(state, identity, ctx),
         }
     }
 
@@ -4885,7 +4982,7 @@ fn admit_initial_root<T: Clone>(
     Ok(state)
 }
 
-impl<M: MemoryModel> ProtocolSystem<'_, M> {
+impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     #[implements("FR-259-AC-6", "FR-259-AC-7", "FR-126-AC-26")]
     fn initial_for_check_using_identity(
         &self,
@@ -4894,10 +4991,11 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     ) -> impl crate::simulation::explore::InitialStream<ProtocolState<M>, InitialStateRefusal> + '_
     {
         let mut admitted = BTreeMap::new();
-        crate::simulation::explore::Staged {
-            source: self.initial_candidates(),
-            build: move |root: Result<_, InitialStateRefusal>, ctx: &mut EvalContext<'_>| {
-                let (model, index): (Rc<ModelSimState>, u128) = root?;
+        RootStream {
+            roots: self.model_roots(),
+            build: move |root: Result<_, ExpansionStop>, ctx: &mut EvalContext<'_>| {
+                let (model, index): (Rc<ModelSimState>, u128) =
+                    root.map_err(InitialStateRefusal::Expansion)?;
                 let over = self
                     .over_at(index, ctx)
                     .map_err(InitialStateRefusal::Construction)?;
@@ -4909,32 +5007,16 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         }
     }
 
-    #[implements("FR-126-AC-26")]
-    fn initial_candidates(
-        &self,
-    ) -> impl Iterator<Item = Result<(Rc<ModelSimState>, u128), InitialStateRefusal>> + '_ {
-        self.model_roots()
-            .map(|root| root.map_err(InitialStateRefusal::Expansion))
-    }
-
     /// Each generated model state paired with each `over` value, in order;
-    /// a stopped model generation is its own item.
-    fn model_roots(
-        &self,
-    ) -> impl Iterator<Item = Result<(Rc<ModelSimState>, u128), ExpansionStop>> + '_ {
-        self.model.generated_initial().flat_map(|model| {
-            let roots: Box<dyn Iterator<Item = Result<_, ExpansionStop>> + '_> = match model {
-                Ok(model) => {
-                    let model = Rc::new(model);
-                    Box::new(
-                        (0..self.over_values.len())
-                            .map(move |index| Ok((Rc::clone(&model), index))),
-                    )
-                }
-                Err(stop) => Box::new(std::iter::once(Err(stop))),
-            };
-            roots
-        })
+    /// a stopped model generation is its own item. Each model state is
+    /// built when pulled, under the caller's context.
+    fn model_roots(&self) -> ModelRoots<'_, 'a> {
+        ModelRoots {
+            initial: self.model.generated_initial(),
+            current: None,
+            index: 0,
+            over: self.over_values.len(),
+        }
     }
 
     /// Both the semantic model and over input are part of the final root.
@@ -5965,6 +6047,9 @@ impl PackageProgramRefusal {
                 node,
                 failure,
             },
+            PackageProgramRefusal::Stopped(stop) => {
+                ProtocolRefusal::InitialStop(ExpansionStop::from_stop(stop))
+            }
             _ => ProtocolRefusal::fault("a-selected-package-protocol-builds"),
         }
     }
@@ -6243,3 +6328,57 @@ impl<M: MemoryModel + 'static> ProtocolSystem<'_, M> {
 }
 
 include!("protocol_tests.rs");
+
+/// Each generated model state paired with each `over` value, in order.
+struct ModelRoots<'s, 'a> {
+    initial: crate::simulation::model::GeneratedInitial<'s, 'a>,
+    current: Option<Rc<ModelSimState>>,
+    index: u128,
+    over: u128,
+}
+
+impl ModelRoots<'_, '_> {
+    /// The next root under the bounds of `ctx`.
+    #[implements("FR-126-AC-26")]
+    fn pull(
+        &mut self,
+        ctx: &EvalContext<'_>,
+    ) -> Option<Result<(Rc<ModelSimState>, u128), ExpansionStop>> {
+        loop {
+            if let Some(model) = &self.current {
+                if self.index < self.over {
+                    let index = self.index;
+                    self.index += 1;
+                    return Some(Ok((Rc::clone(model), index)));
+                }
+                self.current = None;
+            }
+            match self.initial.pull(ctx)? {
+                Ok(model) => {
+                    self.current = Some(Rc::new(model));
+                    self.index = 0;
+                }
+                Err(stop) => return Some(Err(stop)),
+            }
+        }
+    }
+}
+
+/// An initial stream that builds each state from the next model root.
+struct RootStream<'s, 'a, F> {
+    roots: ModelRoots<'s, 'a>,
+    build: F,
+}
+
+impl<S, E, F> crate::simulation::explore::InitialStream<S, E> for RootStream<'_, '_, F>
+where
+    F: FnMut(
+        Result<(Rc<ModelSimState>, u128), ExpansionStop>,
+        &mut EvalContext<'_>,
+    ) -> Result<S, E>,
+{
+    fn next_with(&mut self, ctx: &mut EvalContext<'_>) -> Option<Result<S, E>> {
+        let root = self.roots.pull(ctx)?;
+        Some((self.build)(root, ctx))
+    }
+}

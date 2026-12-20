@@ -24,9 +24,7 @@ use fsl_semantics::model::domain_package::{
 use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
 use fsl_semantics::model::index::ModelIndex;
 use fsl_semantics::model::key::{RULE_INHERIT, RULE_QUALIFY};
-use fsl_semantics::model::normalize::{
-    normalize, ModelRefusal, ModelRefusalCause, NormalizeOutcome,
-};
+use fsl_semantics::model::normalize::{ModelRefusal, ModelRefusalCause, NormalizeOutcome};
 use fsl_semantics::model::systems::{
     check_allocation, check_connection, classify, resolve_kind, AllocationCheckOutcome,
     ConditionFailure, ConnectionCheckOutcome, ConnectionOutcome, Kind,
@@ -446,7 +444,7 @@ fn y01_every_kind_resolves_to_its_exact_producer_key() {
 #[test]
 fn y01_roleless_systems_connection_survives_model_normalization() {
     let domain_package = fixture_y(|_| {});
-    match normalize(&domain_package, ModelNormalizationLimits::UNLIMITED) {
+    match crate::kernel::normalize(&domain_package, ModelNormalizationLimits::UNLIMITED) {
         NormalizeOutcome::Completed(_) => {}
         other => panic!("the role-less systems connection must survive normalization: {other:?}"),
     }
@@ -457,10 +455,11 @@ fn y01_roleless_systems_connection_survives_model_normalization() {
 #[trace("FSpec-TC-197", "FSpec-FR-150-AC-1")]
 #[test]
 fn systems_members_have_effective_owner_entries() {
-    let view = match normalize(&fixture_y(|_| {}), ModelNormalizationLimits::UNLIMITED) {
-        NormalizeOutcome::Completed(view) => view,
-        other => panic!("systems fixture must normalize: {other:?}"),
-    };
+    let view =
+        match crate::kernel::normalize(&fixture_y(|_| {}), ModelNormalizationLimits::UNLIMITED) {
+            NormalizeOutcome::Completed(view) => view,
+            other => panic!("systems fixture must normalize: {other:?}"),
+        };
     let cases = [
         ("model.Sys", "model.Sys.pump", 1),
         ("model.Sys", "model.Sys.pump.out", 1),
@@ -505,10 +504,11 @@ fn systems_members_have_effective_owner_entries() {
 #[trace("TC-213", "FSpec-TC-197", "FSpec-FR-150-AC-1")]
 #[test]
 fn systems_members_inherit_with_ordered_duplicate_end_facts() {
-    let view = match normalize(&fixture_y(|_| {}), ModelNormalizationLimits::UNLIMITED) {
-        NormalizeOutcome::Completed(view) => view,
-        other => panic!("systems subtype fixture must normalize: {other:?}"),
-    };
+    let view =
+        match crate::kernel::normalize(&fixture_y(|_| {}), ModelNormalizationLimits::UNLIMITED) {
+            NormalizeOutcome::Completed(view) => view,
+            other => panic!("systems subtype fixture must normalize: {other:?}"),
+        };
     let owner = view.type_identities()[&DeclarationKey::fixture("model.SysSub")].clone();
     for (member, expected_rules, expected_inputs) in [
         (
@@ -616,7 +616,7 @@ fn systems_members_inherit_with_ordered_duplicate_end_facts() {
     // the first inherited systems member fact, so this boundary cannot pass
     // if the ancestor members are dropped before phase 3.
     limits.derivation_facts = 21;
-    match normalize(&systems_only_repeated_fixture(), limits) {
+    match crate::kernel::normalize(&systems_only_repeated_fixture(), limits) {
         NormalizeOutcome::Incomplete(incomplete) => {
             assert_eq!(
                 incomplete.charge_point,
@@ -1230,7 +1230,7 @@ fn two_components_sharing_one_declaration_key_refuse_conflicting_binding() {
             }),
         ],
     );
-    match normalize(&domain_package, ModelNormalizationLimits::UNLIMITED) {
+    match crate::kernel::normalize(&domain_package, ModelNormalizationLimits::UNLIMITED) {
         NormalizeOutcome::Refused(refusal) => {
             assert_eq!(
                 refusal.len(),

@@ -111,7 +111,7 @@ pub use weighted_plan_regions::{
 };
 pub(super) mod local_admission;
 use super::key_budget::{reserve, KeyPolicy};
-use local_admission::{map_entry, text_copy, visit};
+use local_admission::{component, map_entry, text_copy, visit};
 mod over_time;
 pub use over_time::{DelayInterval, ScheduledWindow, TimeLock, TimedTerminalClass};
 pub(super) mod admission;
@@ -1351,18 +1351,28 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     /// each object the state holds and each clock field of its type, one
     /// clock outside collections, and below a collection one for each
     /// element it holds, whether or not the element has a listed place.
+    ///
+    /// # Errors
+    ///
+    /// The route's stop while reading the clock-holding components under
+    /// `ctx`.
     #[implements("FR-230-AC-78", "FSpec-FR-415-AC-13")]
-    pub fn live_clocks(&self, state: &ModelSimState) -> u64 {
-        self.count_live(state, None, false).unwrap_or(u64::MAX)
+    pub fn live_clocks(
+        &self,
+        state: &ModelSimState,
+        ctx: &EvalContext<'_>,
+    ) -> Result<u64, ExpansionStop> {
+        initial_nested::funded(ctx, |policy| self.count_live(state, policy, false))
     }
 
     #[implements("FR-230-AC-78", "FSpec-FR-415-AC-13", "FR-204-AC-45", "FR-1012-AC-19")]
     fn count_live(
         &self,
         state: &ModelSimState,
-        policy: Option<&dyn KeyPolicy>,
+        funded: &dyn KeyPolicy,
         stop_at_excess: bool,
     ) -> Result<u64, ExpansionStop> {
+        let policy = Some(funded);
         visit(policy)?;
         if self.free_delay {
             return Ok(0);
@@ -1375,7 +1385,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             }
             visit(policy)?;
             if holder.is_nested_bank() {
-                self.nested_slots(holder, state.state(), policy, |tuple| {
+                self.nested_slots(holder, state.state(), funded, |_| {
                     visit(policy)?;
                     live = live.saturating_add(1);
                     Ok(!stop_at_excess || live <= self.max_clocks.get())
@@ -1463,7 +1473,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                         && !matches!(value, filament_exact::Value::Boolean(true)) => {}
                     None => live = live.saturating_add(1),
                     Some((ClockPlaceStep::Field(name), rest)) => {
-                        if let Some(next) = typing.component(value, name) {
+                        if let Some(next) = component(&typing, value, name, funded)? {
                             reserve(policy, &mut pending, 1)?;
                             pending.push((next, rest));
                         }
@@ -1507,7 +1517,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     fn within_max_clocks(
         &self,
         state: &ModelSimState,
-        policy: Option<&dyn KeyPolicy>,
+        policy: &dyn KeyPolicy,
     ) -> Result<Layout, TimedStop> {
         let live = self.count_live(state, policy, true)?;
         if live > self.max_clocks.get() {
@@ -1518,7 +1528,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         let layout = self.layout(state, policy)?;
         let mut placed = 0_u64;
         for place in &self.places {
-            visit(policy)?;
+            visit(Some(policy))?;
             let present = if place.is_nested_bank() {
                 layout.slots(place).is_some()
             } else {
@@ -1658,7 +1668,8 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         instance: &[(usize, usize)],
         pre: &ModelSimState,
         post: &ModelSimState,
-    ) -> bool {
+        policy: &dyn KeyPolicy,
+    ) -> Result<bool, ExpansionStop> {
         let clauses: Vec<_> = self
             .model()
             .resets()
@@ -1704,10 +1715,11 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         // A postcondition's presence requirements on the receiver's
         // post-state (`present(self.v)`, `not present(self.v)`).
         let required = clauses.iter().flat_map(|resets| resets.requires()).copied();
-        if !self.presences_hold(post, &vector.receiver, required) {
-            return false;
+        if !self.presences_hold_in(post, &vector.receiver, required, policy)? {
+            return Ok(false);
         }
-        self.places.iter().enumerate().all(|(index, place)| {
+        for (index, place) in self.places.iter().enumerate() {
+            visit(Some(policy))?;
             // An `Option<Clock>` place, or a union case's clock outside
             // collections: guarded by its presence.
             // An element of a `Sequence<Option<Clock>>` follows once the
@@ -1725,15 +1737,21 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                                 .any(|step| matches!(step, ClockPlaceStep::Union(_)))
                     });
             if !guarded {
-                return true;
+                continue;
             }
             if place.stored(pre).is_none() || place.stored(post).is_none() {
-                return true;
+                continue;
             }
-            let (before, after) = (self.live(place, pre), self.live(place, post));
+            let (before, after) = (
+                self.live_in_policy(place, pre.state(), policy)?,
+                self.live_in_policy(place, post.state(), policy)?,
+            );
             let receiver = place.holds(&vector.receiver);
             if receiver && dropped.contains(&place.clock) {
-                return !after;
+                if after {
+                    return Ok(false);
+                }
+                continue;
             }
             let written = (receiver && set.contains(&place.clock)) || bound.contains(&index);
             // FSpec FR-415-AC-21: a place becomes present only by a write
@@ -1744,12 +1762,16 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                 .model()
                 .clock(place.clock)
                 .is_some_and(|field| !field.presence_bit());
-            if union {
+            let follows = if union {
                 !after || written || before
             } else {
                 after == (written || before)
+            };
+            if !follows {
+                return Ok(false);
             }
-        })
+        }
+        Ok(true)
     }
 
     /// Derive ordinary clock presence using the original caller's local
@@ -1840,7 +1862,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             map_entry::<(ObjectReference, String, Option<String>), bool>(policy, places.len())?;
             places.insert(
                 (place.object.clone(), name, case),
-                self.live_in_policy(place, state, policy)?,
+                self.live_in_policy(place, state, scope)?,
             );
         }
         if let Some(observations) = self
@@ -1866,69 +1888,66 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         pre: &ModelSimState,
         post: &ModelSimState,
         writes: &[usize],
-    ) -> bool {
+        policy: &dyn KeyPolicy,
+    ) -> Result<bool, ExpansionStop> {
         let bits = |state: &ModelSimState, place: &ClockPlace, field: &DeclarationKey| {
             match &**place.stored(state)?.fields.get(field)? {
                 filament_exact::Value::Collection(bits) => Some(bits.elements().len()),
                 _ => None,
             }
         };
-        self.places.iter().enumerate().all(|(at, place)| {
+        for (at, place) in self.places.iter().enumerate() {
+            visit(Some(policy))?;
             let Some(field) = self
                 .model()
                 .clock(place.clock)
                 .filter(|field| field.presence_bit())
             else {
-                return true;
+                continue;
             };
             let [slot] = place.slots[..] else {
-                return true;
+                continue;
             };
             let held = |state: &ModelSimState| {
                 bits(state, place, field.field()).is_some_and(|len| slot < len)
             };
             if !held(post) {
-                return true;
+                continue;
             }
-            let after = self.live(place, post);
-            if writes.contains(&at) {
+            let after = self.live_in_policy(place, post.state(), policy)?;
+            let follows = if writes.contains(&at) {
                 after
             } else if held(pre) {
-                after == self.live(place, pre)
+                after == self.live_in_policy(place, pre.state(), policy)?
             } else {
                 !after
+            };
+            if !follows {
+                return Ok(false);
             }
-        })
+        }
+        Ok(true)
     }
 
     /// Whether each `Option<Clock>` place of `object` in `presences` is
     /// present at `state` exactly when its entry says so (FR-230 "Presence
     /// bit").
-    fn presences_hold(
-        &self,
-        state: &ModelSimState,
-        object: &ObjectReference,
-        presences: impl IntoIterator<Item = (ClockId, bool)>,
-    ) -> bool {
-        self.presences_hold_in(state, object, presences, None)
-            .expect("unqualified presence checks have no admission refusal")
-    }
-
     #[implements("FR-204-AC-45")]
     fn presences_hold_in(
         &self,
         state: &ModelSimState,
         object: &ObjectReference,
         presences: impl IntoIterator<Item = (ClockId, bool)>,
-        policy: Option<&dyn KeyPolicy>,
+        funded: &dyn KeyPolicy,
     ) -> Result<bool, ExpansionStop> {
+        let policy = Some(funded);
         for (clock, present) in presences {
             visit(policy)?;
             let live = match self
                 .place_in(object, clock, policy)?
                 .and_then(|at| self.places.get(at))
             {
-                Some(place) => self.live_in_policy(place, state.state(), policy)?,
+                Some(place) => self.live_in_policy(place, state.state(), funded)?,
                 None => false,
             };
             if live != present {
@@ -1945,17 +1964,25 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         state: &ModelSimState,
         object: &ObjectReference,
         presences: &[(ClockId, ClockElementBinding, bool)],
-    ) -> bool {
-        presences.iter().all(|(clock, binding, present)| {
+        policy: &dyn KeyPolicy,
+    ) -> Result<bool, ExpansionStop> {
+        for (clock, binding, present) in presences {
+            visit(Some(policy))?;
             let ClockSlotRef::Held(slot) = binding.slot() else {
-                return false;
+                return Ok(false);
             };
-            let live = self
+            let live = match self
                 .place_at(object, *clock, &[slot])
                 .and_then(|place| self.places.get(place))
-                .is_some_and(|place| self.live(place, state));
-            live == *present
-        })
+            {
+                Some(place) => self.live_in_policy(place, state.state(), policy)?,
+                None => false,
+            };
+            if live != *present {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     /// The place of `clock` on `object`, `None` for a clock in a collection,
@@ -2005,8 +2032,19 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     /// Whether `place` has a value at `state`: `state` holds its object
     /// and every collection on its path holds its slot (FR-230 "Clock
     /// collections": a slot is live exactly while the collection holds it).
-    pub fn live(&self, place: &ClockPlace, state: &ModelSimState) -> bool {
-        self.live_in(place, state.state())
+    ///
+    /// # Errors
+    ///
+    /// The route's stop while reading the path's components under `ctx`.
+    pub fn live(
+        &self,
+        place: &ClockPlace,
+        state: &ModelSimState,
+        ctx: &EvalContext<'_>,
+    ) -> Result<bool, ExpansionStop> {
+        initial_nested::funded(ctx, |policy| {
+            self.live_in_policy(place, state.state(), policy)
+        })
     }
 
     /// Read the existing live-place relation under the caller's original
@@ -2024,13 +2062,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         ctx: &EvalContext<'_>,
     ) -> Result<bool, super::ModelKeyError> {
         let scope = super::key_budget::KeyScope::new(identity, ctx);
-        scope.finish_key(self.live_in_policy(place, state.state(), Some(&scope)))
-    }
-
-    /// [`Self::live`] in the model state `state`.
-    fn live_in(&self, place: &ClockPlace, state: &ModelState) -> bool {
-        self.live_in_policy(place, state, None)
-            .expect("unqualified live-place read has no admission refusal")
+        scope.finish_key(self.live_in_policy(place, state.state(), &scope))
     }
 
     #[implements("FR-204-AC-45", "FR-230-AC-78")]
@@ -2038,13 +2070,14 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         &self,
         place: &ClockPlace,
         state: &ModelState,
-        policy: Option<&dyn KeyPolicy>,
+        funded: &dyn KeyPolicy,
     ) -> Result<bool, ExpansionStop> {
+        let policy = Some(funded);
         visit(policy)?;
         if let Some((_, rank)) = place.bank {
             let mut remaining = rank;
             let mut found = false;
-            self.nested_slots(place, state, policy, |_| {
+            self.nested_slots(place, state, funded, |_| {
                 found = remaining == 0;
                 remaining = remaining.saturating_sub(1);
                 Ok(!found)
@@ -2132,7 +2165,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         for step in steps {
             visit(policy)?;
             let next = match step {
-                ClockPlaceStep::Field(name) => typing.component(value, name),
+                ClockPlaceStep::Field(name) => component(&typing, value, name, funded)?,
                 // FR-230: a union case's place is live while the value is
                 // that case.
                 ClockPlaceStep::Union(case) => is_case(value, case).then_some(value),
@@ -2143,10 +2176,8 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                     // A collection of bare clocks: its count member
                     // (FR-120-AC-26) holds the slots below it.
                     (filament_exact::Value::Integer(count), Some(slot)) => {
-                        let slot = u64::try_from(*slot).map_err(|_| match policy {
-                            Some(policy) => policy.fail(super::ModelKeyError::SizeOverflow),
-                            None => stop(BROKEN),
-                        })?;
+                        let slot = u64::try_from(*slot)
+                            .map_err(|_| funded.fail(super::ModelKeyError::SizeOverflow))?;
                         let slot = Integer::from(slot);
                         return Ok(slot < *count);
                     }
@@ -2193,7 +2224,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         if !self.free_delay && !self.system.nested_counts.is_empty() {
             return self.collect_nested(policy, ctx);
         }
-        let initial = self.system.initial_states()?;
+        let initial = self.system.initial_states(ctx)?;
         let mut result = Vec::new();
         let stopped = ExpansionStop::from_stop;
         if self.free_delay {
@@ -2218,11 +2249,13 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         })
         .map_err(stopped)?;
         let mut discrete: Vec<(u64, ModelSimState)> = Vec::new();
+        let mut fallback = None;
+        let funded = policy_or(policy, &mut fallback, ctx);
         for state in initial {
             if let Some(policy) = policy {
                 policy.poll()?;
             }
-            let states = self.unbounded_counts_in_scope(state, policy)?;
+            let states = self.unbounded_counts_in_scope(state, funded)?;
             super::key_budget::reserve(policy, &mut discrete, states.len())?;
             discrete.extend(states);
         }
@@ -2250,8 +2283,9 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     fn unbounded_counts_in_scope(
         &self,
         state: &ModelSimState,
-        policy: Option<&dyn super::key_budget::KeyPolicy>,
+        funded: &dyn KeyPolicy,
     ) -> Result<Vec<(u64, ModelSimState)>, ExpansionStop> {
+        let policy = Some(funded);
         let mut holders = Vec::<(&DeclarationKey, &str, &DeclarationKey, u64)>::new();
         if !self.free_delay {
             for (type_key, field, min, max) in &self.system.clock_counts {
@@ -2269,13 +2303,6 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                     }
                     for (key, object) in objects.iter() {
                         if let Some(policy) = policy {
-                            let bytes = type_key
-                                .package
-                                .len()
-                                .saturating_add(type_key.node.len())
-                                .saturating_add(object.type_identity.package.len())
-                                .saturating_add(object.type_identity.node.len())
-                                .saturating_add(1);
                             policy.poll()?;
                         }
                         if object.type_identity != *type_key {
@@ -2318,7 +2345,14 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                         population,
                         key,
                         field,
-                        Some(filament_exact::Value::Integer(count)),
+                        Some(
+                            StorageBox::admitted(
+                                filament_exact::Value::Integer(count),
+                                funded.bounds(),
+                                funded.storage(),
+                            )
+                            .map_err(|stop| funded.fail(super::ModelKeyError::Stopped(stop)))?,
+                        ),
                     );
                 }
                 super::key_budget::reserve(policy, &mut level, 1)?;
@@ -2330,7 +2364,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             if let Some(policy) = policy {
                 policy.poll()?;
             }
-            if self.live_clocks(first) > self.max_clocks.get() {
+            if self.count_live(first, funded, false)? > self.max_clocks.get() {
                 // The legacy result contains only the first one-past-bound state.
                 let first = level
                     .into_iter()
@@ -2528,6 +2562,8 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         if self.free_delay {
             return Ok(Vec::new());
         }
+        let mut fallback = None;
+        let funded = policy_or(policy, &mut fallback, ctx);
         let mut bounds = Vec::new();
         for invariant in self.model.into_iter().flat_map(|model| model.invariants()) {
             visit(policy)?;
@@ -2545,7 +2581,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             )?;
             for object in holding {
                 visit(policy)?;
-                self.over(&object, invariant.bounds(), state, policy, |bound| {
+                self.over(&object, invariant.bounds(), state, funded, |bound| {
                     reserve(policy, &mut bounds, 1)?;
                     bounds.push(bound);
                     Ok(true)
@@ -2571,6 +2607,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         if self.free_delay {
             return Ok(None);
         }
+        let funded = super::key_budget::KeyScope::new(Default::default(), ctx);
         for invariant in self.model.into_iter().flat_map(|model| model.invariants()) {
             let holding = self.applying(
                 &state.discrete,
@@ -2589,7 +2626,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                     &object,
                     invariant.bounds(),
                     &state.discrete,
-                    None,
+                    &funded,
                     |bound| {
                         bound
                             .holds(&state.clocks, ctx.bounds(), ctx.builder())
@@ -2643,6 +2680,8 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         ctx: &mut EvalContext<'_>,
     ) -> Result<Holding, TimedStop> {
         let mut holding = Vec::new();
+        let mut fallback = None;
+        let funded = policy_or(policy, &mut fallback, ctx);
         let mut at_state = false;
         for alternative in alternatives {
             visit(policy)?;
@@ -2669,7 +2708,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                         state,
                         &object,
                         alternative.presences().iter().copied(),
-                        policy,
+                        funded,
                     )?
                 {
                     reserve(policy, &mut holding, 1)?;
@@ -2711,10 +2750,11 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         object: &ObjectReference,
         constraints: &[CheckedClockConstraint],
         state: &ModelSimState,
-        policy: Option<&dyn KeyPolicy>,
+        funded: &dyn KeyPolicy,
         mut receive: impl FnMut(PlaceConstraint) -> Result<bool, ExpansionStop>,
     ) -> Result<bool, ExpansionStop> {
-        let layout = self.layout(state, policy)?;
+        let policy = Some(funded);
+        let layout = self.layout(state, funded)?;
         for constraint in constraints {
             visit(policy)?;
             let mut every_slot = !constraint.slots().is_empty();
@@ -2747,7 +2787,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                         tuple.is_empty()
                     }
                     && (held.is_nested_bank()
-                        || self.live_in_policy(held, state.state(), policy)?)
+                        || self.live_in_policy(held, state.state(), funded)?)
                 {
                     let bound = super::key_budget::copy_rational(constraint.bound(), policy)?;
                     if !receive(PlaceConstraint::new(place, constraint.op(), bound))? {
@@ -2886,7 +2926,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             None => {
                 expansion = match policy {
                     Some(policy) => {
-                        self.within_max_clocks(state, Some(policy))?;
+                        self.within_max_clocks(state, policy)?;
                         self.compute_guarded_expansion(state, None, Some(policy), ctx)?
                     }
                     None => self.guarded_expansion(state, ctx)?,
@@ -2970,12 +3010,14 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         state: &ModelSimState,
         ctx: &mut EvalContext<'_>,
     ) -> Result<Vec<GuardedStep>, TimedStop> {
-        self.decided_guarded_steps(self.guarded_expansion(state, ctx)?)
+        let expansion = self.guarded_expansion(state, ctx)?;
+        self.decided_guarded_steps(expansion, ctx)
     }
 
     fn decided_guarded_steps(
         &self,
         expansion: GuardedSteps,
+        ctx: &EvalContext<'_>,
     ) -> Result<Vec<GuardedStep>, TimedStop> {
         let GuardedSteps {
             steps,
@@ -2983,7 +3025,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             refused,
         } = expansion;
         match undefined {
-            Some(finding) => Err(self.undefined_stop(finding)),
+            Some(finding) => Err(self.undefined_stop(finding, ctx)),
             None => match refused {
                 Some(finding) => Err(self.refused_stop(finding)),
                 None => Ok(steps),
@@ -3005,7 +3047,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     ) -> Result<Result<Vec<GuardedStep>, TimedStop>, super::ModelKeyError> {
         Ok(self
             .guarded_expansion_with_budget(state, identity, ctx)?
-            .and_then(|steps| self.decided_guarded_steps(steps)))
+            .and_then(|steps| self.decided_guarded_steps(steps, ctx)))
     }
 
     /// Complete guarded expansion with original caller admission, retaining
@@ -3022,7 +3064,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     ) -> Result<Result<GuardedSteps, TimedStop>, super::ModelKeyError> {
         let scope = super::key_budget::KeyScope::new(identity, ctx);
         let expansion = self
-            .within_max_clocks(state, Some(&scope))
+            .within_max_clocks(state, &scope)
             .and_then(|_| self.compute_guarded_expansion(state, None, Some(&scope), ctx));
         scope.settle()?;
         Ok(expansion)
@@ -3095,17 +3137,23 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     /// every route reads); any other undefined finding is
     /// [`TimedStop::Undefined`].
     #[must_use]
-    pub fn undefined_stop(&self, finding: super::ModelFinding) -> TimedStop {
+    pub fn undefined_stop(&self, finding: super::ModelFinding, ctx: &EvalContext<'_>) -> TimedStop {
         match finding.undefined_contract() {
-            Some(contract) => TimedStop::Undecided(Box::new(UndecidedReading {
-                site: TimedSite::Guard {
-                    clause: contract.clause.clone(),
-                },
-                object: None,
-                cause: Some(contract.cause),
-                transition: contract.guard_of,
-                location: self.system.state_clause_locus(&contract.clause),
-            })),
+            Some(contract) => {
+                let location = match self.system.state_clause_locus(&contract.clause, ctx) {
+                    Ok(location) => location,
+                    Err(stop) => return stop.into(),
+                };
+                TimedStop::Undecided(Box::new(UndecidedReading {
+                    site: TimedSite::Guard {
+                        clause: contract.clause.clone(),
+                    },
+                    object: None,
+                    cause: Some(contract.cause),
+                    transition: contract.guard_of,
+                    location,
+                }))
+            }
             None => TimedStop::Undefined(Box::new(finding)),
         }
     }
@@ -3231,12 +3279,15 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         state: &ModelSimState,
         ctx: &mut EvalContext<'_>,
     ) -> Result<GuardedSteps, TimedStop> {
-        self.within_max_clocks(state, None)?;
+        self.within_max_clocks(
+            state,
+            &super::key_budget::KeyScope::new(Default::default(), ctx),
+        )?;
         let Some(memo) = self.task_guarded.as_ref() else {
             return self.compute_guarded_expansion(state, None, None, ctx);
         };
         self.poll_source_cancel(ctx)?;
-        let Some((key, _)) = self.system.optional_source_key(state) else {
+        let Some((key, _)) = self.system.optional_source_key(state, ctx)? else {
             return self.compute_guarded_expansion(state, None, None, ctx);
         };
         if let Some(found) = memo.find(key, state.anchor(), state) {
@@ -3252,11 +3303,11 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             memo.retain(
                 self.system,
                 key,
-                state.anchor(),
                 state,
                 &steps,
                 candidates.get(),
-            );
+                ctx,
+            )?;
         }
         Ok(steps)
     }
@@ -3293,12 +3344,17 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     /// The actual candidate count attached to a retained source expansion.
     #[cfg(feature = "test-support")]
     #[implements("FR-226-AC-9")]
-    pub fn task_source_cached_candidates(&self, state: &ModelSimState) -> Option<u64> {
-        let key = self.system.canonical_state_key_ref(state).ok()?;
-        self.task_guarded
-            .as_ref()?
-            .find(key, state.anchor(), state)
-            .map(|entry| entry.candidates)
+    pub fn task_source_cached_candidates(
+        &self,
+        state: &ModelSimState,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<u64>, crate::simulation::StateKeyError> {
+        let key = self.system.canonical_state_key_ref(state, ctx)?;
+        Ok(self
+            .task_guarded
+            .as_ref()
+            .and_then(|memo| memo.find(key, state.anchor(), state))
+            .map(|entry| entry.candidates))
     }
 
     /// Rebuild one admitted native invocation's guard and reset metadata.
@@ -3339,20 +3395,20 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                 .collect::<Result<_, Stop>>()?,
             successors: 0..1,
         };
-        let before = self.within_max_clocks(state, None)?;
-        let after = self.within_max_clocks(post, None)?;
+        let scope = super::key_budget::KeyScope::new(Default::default(), ctx);
+        let before = self.within_max_clocks(state, &scope)?;
+        let after = self.within_max_clocks(post, &scope)?;
         let mut steps = Vec::new();
-        for instance in self.instances(&vector, state, &before) {
+        for instance in self.instances(&vector, state, &before, &scope)? {
             if let Some(step) = self.guarded_step_for_candidate(
                 TimedCandidateInput {
                     vector: &vector,
                     instance: &instance,
                 },
-                state,
+                TimedTransitionStates { state, post },
                 invocation,
-                post,
                 (&before, &after),
-                None,
+                &scope,
                 ctx,
             )? {
                 steps.push(step);
@@ -3368,15 +3424,16 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     fn guarded_step_for_candidate(
         &self,
         candidate: TimedCandidateInput<'_, '_>,
-        state: &ModelSimState,
+        states: TimedTransitionStates<'_, '_>,
         transition: &ModelTransition,
-        post: &ModelSimState,
         (before, after): (&Layout, &Layout),
-        policy: Option<&dyn KeyPolicy>,
+        funded: &dyn KeyPolicy,
         ctx: &mut EvalContext<'_>,
     ) -> Result<Option<GuardedStep>, TimedStop> {
         let TimedCandidateInput { vector, instance } = candidate;
-        if !self.bits_follow(vector, instance, state, post) {
+        let TimedTransitionStates { state, post } = states;
+        let policy = Some(funded);
+        if !self.bits_follow(vector, instance, state, post, funded)? {
             return Ok(None);
         }
         let transition = self
@@ -3395,21 +3452,38 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             guards.push(guard.clause().to_owned());
             let mut clause_parts = Vec::new();
             for part in guard.parts() {
-                if !self.presences_hold(state, &vector.receiver, part.presences().iter().copied())
-                    || !self.element_presences_hold(
-                        state,
-                        &vector.receiver,
-                        part.element_presences(),
-                    )
-                {
+                if !self.presences_hold_in(
+                    state,
+                    &vector.receiver,
+                    part.presences().iter().copied(),
+                    funded,
+                )? || !self.element_presences_hold(
+                    state,
+                    &vector.receiver,
+                    part.element_presences(),
+                    funded,
+                )? {
                     continue;
                 }
                 let site = || TimedSite::Guard {
                     clause: guard.clause().to_owned(),
                 };
-                if self.guard_predicate(state, vector, part, None, &site, policy, ctx)? {
-                    let Some(base) =
-                        self.bound(state, &vector.receiver, part.clocks(), instance, before, ctx)?
+                if self.guard_predicate(
+                    GuardReadContext { state, vector },
+                    part,
+                    None,
+                    &site,
+                    policy,
+                    ctx,
+                )? {
+                    let Some(base) = self.bound(
+                        state,
+                        &vector.receiver,
+                        part.clocks(),
+                        instance,
+                        before,
+                        ctx,
+                    )?
                     else {
                         continue;
                     };
@@ -3418,8 +3492,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                         part.families(),
                         base,
                         before,
-                        &site,
-                        policy,
+                        (&site, policy),
                         ctx,
                     )?);
                 }
@@ -3434,10 +3507,9 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             self.matched(
                 &vector.receiver,
                 TimedTransitionStates { state, post },
-                &mut resets,
-                &mut carries,
+                (&mut resets, &mut carries),
                 (before, after),
-                policy,
+                funded,
                 ctx,
             )?;
             resets.len()
@@ -3487,7 +3559,9 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                     && !self
                         .places
                         .get(place)
-                        .is_some_and(|held| self.live(held, post))
+                        .map(|held| self.live_in_policy(held, post.state(), funded))
+                        .transpose()?
+                        .unwrap_or(false)
                 {
                     continue;
                 }
@@ -3500,8 +3574,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                         self.about_one(
                             post,
                             predicate,
-                            &vector.receiver,
-                            values,
+                            (&vector.receiver, values),
                             policy,
                             || TimedSite::Reset {
                                 clause: clause.to_owned(),
@@ -3521,15 +3594,15 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             .chain(&resets[unwritten..])
             .map(|(place, _)| *place)
             .collect();
-        if !self.slot_bits_follow(state, post, &writes) {
+        if !self.slot_bits_follow(state, post, &writes, funded)? {
             return Ok(None);
         }
         for (place, clock) in self.places.iter().enumerate() {
             if clock.is_nested_bank() {
                 continue; // Every destination was matched or written by its full tuple.
             }
-            if !self.live(clock, state)
-                && self.live(clock, post)
+            if !self.live_in_policy(clock, state.state(), funded)?
+                && self.live_in_policy(clock, post.state(), funded)?
                 && resets.iter().all(|(reset, _)| *reset != place)
                 && carries.iter().all(|(carried, _)| *carried != place)
             {
@@ -3583,27 +3656,26 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         let undefined = first_undefined(&expansion.findings);
         let refused = first_refused(&expansion.findings);
         let mut steps = Vec::new();
-        let before = self.layout(state, key_policy)?;
+        let before = self.layout(state, scope)?;
         for vector in enabled {
             // Each binding of the operation's `Clock` parameters to places
             // (FR-230 "Operation parameters"): one instance per binding.
-            let instances = self.instances(&vector, state, &before);
+            let instances = self.instances(&vector, state, &before, scope)?;
             for position in vector.successors.clone() {
                 let Some((transition, post)) = expansion.successors.get(position) else {
                     continue;
                 };
-                let after = self.within_max_clocks(post, key_policy)?;
+                let after = self.within_max_clocks(post, scope)?;
                 for instance in &instances {
                     if let Some(step) = self.guarded_step_for_candidate(
                         TimedCandidateInput {
                             vector: &vector,
                             instance,
                         },
-                        state,
+                        TimedTransitionStates { state, post },
                         transition,
-                        post,
                         (&before, &after),
-                        key_policy,
+                        scope,
                         ctx,
                     )? {
                         steps.push(step);
@@ -3671,6 +3743,8 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             key_policy,
             ctx,
         )?;
+        let mut fallback = None;
+        let scope = policy_or(key_policy, &mut fallback, ctx);
         let undefined = first_undefined(&expansion.findings);
         let refused = first_refused(&expansion.findings);
         let unguarded = StorageBox::admitted(vec![Vec::new()], ctx.bounds(), ctx.builder())?;
@@ -3682,7 +3756,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                     continue;
                 };
                 let layout = Layout::default();
-                for instance in self.instances(&vector, state, &layout) {
+                for instance in self.instances(&vector, state, &layout, scope)? {
                     let Some(transition) = self.instance_transition(transition, &instance, &layout)
                     else {
                         return Err(TimedStop::Expansion(stop(BROKEN)));
@@ -3733,7 +3807,8 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         vector: &super::frames::EnabledVector,
         state: &ModelSimState,
         layout: &Layout,
-    ) -> Vec<Vec<(usize, usize)>> {
+        policy: &dyn KeyPolicy,
+    ) -> Result<Vec<Vec<(usize, usize)>>, ExpansionStop> {
         let Some(declaration) = self
             .system
             .operations
@@ -3741,7 +3816,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             .iter()
             .find(|declared| declared.name() == vector.name)
         else {
-            return vec![Vec::new()];
+            return Ok(vec![Vec::new()]);
         };
         let mut instances: Vec<Vec<(usize, usize)>> = vec![Vec::new()];
         for (position, _) in declaration.clock_parameters() {
@@ -3766,34 +3841,38 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                         && *listed.operation().declaring() == vector.declaring
                         && listed.operation().declaration().name() == vector.name
                 });
-            let places: Vec<usize> = self
-                .places
-                .iter()
-                .enumerate()
-                .filter(|(_, place)| {
-                    let live = if place.is_nested_bank() {
-                        layout.slots(place).is_some()
-                    } else {
-                        self.live(place, state)
-                    };
-                    range.is_none_or(|range| {
-                        range.range().contains(&place.clock)
-                            && (!range.receiver_only().contains(&place.clock)
-                                || place.holds(&vector.receiver))
-                    }) && (live
-                        || (reset
-                            && !place.is_nested_bank()
-                            && place.stored(state).is_some_and(|stored| {
-                                self.owner_type_matches(&place.object, stored)
-                            })
-                            && place.slots.is_empty()
-                            && self
-                                .model
-                                .and_then(|model| model.clock(place.clock))
-                                .is_some_and(|field| field.presence_bit())))
-                })
-                .map(|(index, _)| index)
-                .collect();
+            let mut places: Vec<usize> = Vec::new();
+            for (index, place) in self.places.iter().enumerate() {
+                visit(Some(policy))?;
+                let in_range = range.is_none_or(|range| {
+                    range.range().contains(&place.clock)
+                        && (!range.receiver_only().contains(&place.clock)
+                            || place.holds(&vector.receiver))
+                });
+                if !in_range {
+                    continue;
+                }
+                let live = if place.is_nested_bank() {
+                    layout.slots(place).is_some()
+                } else {
+                    self.live_in_policy(place, state.state(), policy)?
+                };
+                let bound = live
+                    || (reset
+                        && !place.is_nested_bank()
+                        && place
+                            .stored(state)
+                            .is_some_and(|stored| self.owner_type_matches(&place.object, stored))
+                        && place.slots.is_empty()
+                        && self
+                            .model
+                            .and_then(|model| model.clock(place.clock))
+                            .is_some_and(|field| field.presence_bit()));
+                if bound {
+                    reserve(Some(policy), &mut places, 1)?;
+                    places.push(index);
+                }
+            }
             instances = instances
                 .into_iter()
                 .flat_map(|bound| {
@@ -3805,7 +3884,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                 })
                 .collect();
         }
-        instances
+        Ok(instances)
     }
 
     /// `transition` with each `Clock` parameter's argument the place
@@ -4028,20 +4107,21 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                 .partition(|constraint| constraint.parameter().is_some());
         let mut placed = self.placed(state, receiver, own, layout, ctx)?;
         for constraint in parameters {
-            let place = instance
+            let bound = instance
                 .iter()
                 .find(|(position, _)| Some(*position) == constraint.parameter())
-                .map(|(_, place)| *place)
-                .filter(|place| {
-                    self.places.get(*place).is_some_and(|held| {
-                        held.clock == constraint.clock()
-                            && if held.is_nested_bank() {
-                                layout.slots(held).is_some()
-                            } else {
-                                self.live(held, state)
-                            }
-                    })
-                });
+                .map(|(_, place)| *place);
+            let place = match bound.and_then(|place| Some((place, self.places.get(place)?))) {
+                Some((place, held)) if held.clock == constraint.clock() => {
+                    let live = if held.is_nested_bank() {
+                        layout.slots(held).is_some()
+                    } else {
+                        self.live(held, state, ctx)?
+                    };
+                    live.then_some(place)
+                }
+                _ => None,
+            };
             // A guard reading the parameter where the instance binds it to an
             // absent place has no part.
             let Some(place) = place else {
@@ -4159,13 +4239,14 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         families: &[CheckedClockFamily],
         base: Vec<PlaceConstraint>,
         layout: &Layout,
-        site: &dyn Fn() -> TimedSite,
-        policy: Option<&dyn KeyPolicy>,
+        (site, policy): (&dyn Fn() -> TimedSite, Option<&dyn KeyPolicy>),
         ctx: &mut EvalContext<'_>,
     ) -> Result<Vec<Vec<PlaceConstraint>>, TimedStop> {
         let GuardReadContext { state, vector } = context;
         let receiver = &vector.receiver;
         let mut alternatives = vec![base];
+        let mut fallback = None;
+        let funded = policy_or(policy, &mut fallback, ctx);
         let mut budget = super::walk::CandidateCount::new(self.system.limits.max_candidates);
         for family in families {
             let held = self.held(state, receiver, family.path(), ctx)?;
@@ -4174,10 +4255,22 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                 let slot = u64::try_from(slot).map_err(|_| stop(BROKEN))?;
                 let mut enabled = Vec::new();
                 for part in family.parts() {
-                    if !self.presences_hold(state, receiver, part.presences().iter().copied()) {
+                    if !self.presences_hold_in(
+                        state,
+                        receiver,
+                        part.presences().iter().copied(),
+                        funded,
+                    )? {
                         continue;
                     }
-                    if self.guard_predicate(state, vector, part, Some(slot), site, policy, ctx)? {
+                    if self.guard_predicate(
+                        GuardReadContext { state, vector },
+                        part,
+                        Some(slot),
+                        site,
+                        policy,
+                        ctx,
+                    )? {
                         enabled.push(self.placed_at(
                             state,
                             receiver,
@@ -4264,14 +4357,14 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     #[implements("FR-231-AC-5")]
     fn guard_predicate(
         &self,
-        state: &ModelSimState,
-        vector: &super::frames::EnabledVector,
+        context: GuardReadContext<'_, '_>,
         part: &CheckedClockGuardPart,
         family: Option<u64>,
         site: &dyn Fn() -> TimedSite,
         policy: Option<&dyn KeyPolicy>,
         ctx: &mut EvalContext<'_>,
     ) -> Result<bool, TimedStop> {
+        let GuardReadContext { state, vector } = context;
         let Some(predicate) = part.data() else {
             return Ok(true);
         };
@@ -4317,8 +4410,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         self.about_one(
             state,
             predicate,
-            &vector.receiver,
-            values,
+            (&vector.receiver, values),
             policy,
             site,
             ctx,
@@ -4359,7 +4451,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         let Some(stored) = self.stored(state, object, ctx)? else {
             return Ok(None);
         };
-        Ok(self.collection_in(stored, first, &path[1..]))
+        self.collection_in(stored, first, &path[1..], ctx)
     }
 
     /// The collection `stored` holds at its field `first` and the record
@@ -4369,18 +4461,29 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         stored: &'t fsl_semantics::model::state::StateObject,
         first: &str,
         below: &[String],
-    ) -> Option<&'t filament_exact::CollectionValue> {
-        let fields = self.system.fields.get(&stored.type_identity)?;
-        let field = fields.iter().find(|field| field.name == first)?;
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<&'t filament_exact::CollectionValue>, Stop> {
+        let Some(fields) = self.system.fields.get(&stored.type_identity) else {
+            return Ok(None);
+        };
+        let Some(field) = fields.iter().find(|field| field.name == first) else {
+            return Ok(None);
+        };
         let typing = self.system.typing();
-        let mut value: &Value = stored.fields.get(&field.key)?;
+        let Some(mut value) = stored.fields.get(&field.key).map(|value| &**value) else {
+            return Ok(None);
+        };
         for name in below {
-            value = typing.component(value, name)?;
+            ctx.bounds().poll()?;
+            let Some(next) = typing.component(value, name, ctx.bounds(), ctx.builder())? else {
+                return Ok(None);
+            };
+            value = next;
         }
-        match value {
+        Ok(match value {
             filament_exact::Value::Collection(collection) => Some(collection),
             _ => None,
-        }
+        })
     }
 
     fn owner_type_matches(
@@ -4468,8 +4571,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         &self,
         state: &ModelSimState,
         predicate: &CheckedTimedPredicate,
-        object: &ObjectReference,
-        values: Vec<Value>,
+        (object, values): (&ObjectReference, Vec<Value>),
         policy: Option<&dyn KeyPolicy>,
         site: impl Fn() -> TimedSite,
         ctx: &mut EvalContext<'_>,
@@ -4573,7 +4675,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         if refused.is_some() {
             return Ok((Ok(None), refused));
         }
-        let guarded = match self.decided_guarded_steps(expansion) {
+        let guarded = match self.decided_guarded_steps(expansion, ctx) {
             Ok(steps) => steps,
             Err(stop) => return Ok((Err(stop), refused)),
         };
@@ -4668,16 +4770,17 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         &self,
         state: &TimedState,
         layout: &Layout,
+        live: &[bool],
         ctx: &EvalContext<'_>,
     ) -> Result<super::encode::Enc, Stop> {
         let clocks = self
             .places
             .iter()
+            .zip(live)
             .zip(state.clocks.values())
-            .filter_map(|(place, value)| {
+            .filter_map(|((place, live), value)| {
                 let slots = layout.slots(place)?;
-                (place.is_nested_bank() || self.live(place, &state.discrete))
-                    .then_some((place, slots, value))
+                live.then_some((place, slots, value))
             })
             .map(|(place, slots, value)| {
                 let value = value.checked_copy(ctx.bounds(), ctx.builder())?;
@@ -4741,13 +4844,31 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         state: &TimedState,
         ctx: &EvalContext<'_>,
     ) -> Result<crate::simulation::StateKey, super::ModelKeyError> {
-        let layout = self.layout(state.discrete(), None).map_err(|_| {
-            fsl_foundation::diagnostic::EncodingRefusal::NoEncoding(
+        let scope = super::key_budget::KeyScope::new(Default::default(), ctx);
+        let read = (|| {
+            let layout = self.layout(state.discrete(), &scope)?;
+            let mut live = Vec::new();
+            reserve(Some(&scope), &mut live, self.places.len())?;
+            for place in &self.places {
+                live.push(
+                    place.is_nested_bank()
+                        || self.live_in_policy(place, state.discrete().state(), &scope)?,
+                );
+            }
+            Ok((layout, live))
+        })();
+        scope.settle()?;
+        // A layout that is no clock state of this subject has no encoding;
+        // a kernel stop keeps its cause.
+        let (layout, live) = read.map_err(|stop: ExpansionStop| match stop.into_kernel_stop() {
+            Ok(stop) => super::ModelKeyError::Stopped(stop),
+            Err(_) => fsl_foundation::diagnostic::EncodingRefusal::NoEncoding(
                 "nested clock layout".to_owned(),
             )
+            .into(),
         })?;
         Ok(crate::simulation::key::canonical_state_key(
-            &self.state_key_encoding(state, &layout, ctx)?,
+            &self.state_key_encoding(state, &layout, &live, ctx)?,
             super::identity_limits(),
         )?)
     }
@@ -5265,10 +5386,10 @@ impl<L: crate::model_subject::ModelLetters> crate::temporal::TemporalLetters
     fn begin_position(
         &mut self,
         position: crate::temporal::TemporalPosition,
-        _ctx: &EvalContext<'_>,
+        ctx: &EvalContext<'_>,
     ) -> Result<(), crate::temporal::LetterStop> {
         self.letters
-            .begin_temporal_position(self.state_at(position), position)
+            .begin_temporal_position(self.state_at(position), position, ctx)
     }
 
     fn atom(

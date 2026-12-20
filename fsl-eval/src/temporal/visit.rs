@@ -63,8 +63,9 @@ pub(crate) enum Kernel {
     /// The allocator refused, or the size is not representable: the requested
     /// bytes, as far as they are known.
     Allocation(usize),
-    /// A semantic refusal of the operation itself.
-    Refused(Stop),
+    /// A semantic refusal of the operation itself: on operands the evaluator
+    /// admitted, a broken invariant, which every reader reports as a fault.
+    Refused,
 }
 
 /// Read a kernel `stop` that arose at this point of the evaluation.
@@ -75,7 +76,7 @@ pub(crate) fn kernel(ctx: &EvalContext<'_>, stop: Stop) -> Kernel {
             Kernel::Allocation(requested_bytes)
         }
         Err(Stop::Physical(PhysicalStop::Capacity { .. })) => Kernel::Allocation(usize::MAX),
-        Err(other) => Kernel::Refused(other),
+        Err(_) => Kernel::Refused,
     }
 }
 
@@ -88,7 +89,7 @@ pub(crate) fn refusal(ctx: &EvalContext<'_>, stop: Stop) -> super::TemporalRefus
         Kernel::Allocation(requested) => super::TemporalRefusal::Encoding(
             fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
         ),
-        Kernel::Refused(_) => super::TemporalRefusal::Fault(super::plan::fault(
+        Kernel::Refused => super::TemporalRefusal::Fault(super::plan::fault(
             "kernel-operation-refused-an-admitted-operand",
         )),
     }

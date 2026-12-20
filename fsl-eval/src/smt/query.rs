@@ -26,7 +26,7 @@ use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_checked::model::temporal::TemporalProfile;
 use filament_checked::CheckedNode;
-use filament_exact::{Bounds, Integer, StorageBudget};
+use filament_exact::{length_amount, Bounds, Integer, Stop, StorageBudget, StorageLease};
 use filament_semantic_value::fairness::PropertyForm;
 use fsl_package_read::source_read::PackageTerminalDeclaration;
 
@@ -47,19 +47,25 @@ use crate::smt::{Measure, Refusal, SmtEncodingRefusal, SmtQueryKind};
 
 // A known false object settles the conjunction even if another object's
 // reading is undefined (FR-124). The empty conjunction is true and defined.
-fn terminal_conjunction(readings: impl IntoIterator<Item = (Term, Term)>) -> (Term, Term) {
+fn terminal_conjunction(
+    readings: impl IntoIterator<Item = (Term, Term)>,
+    (bounds, storage): (&Bounds, &StorageBudget),
+) -> Result<(Term, Term), Stop> {
     let mut holds = Vec::new();
     let mut defined = Vec::new();
     let mut false_objects = Vec::new();
     for (value, definition) in readings {
-        false_objects.push(Term::all([definition.clone(), value.clone().not()]));
+        false_objects.push(Term::all([
+            definition.checked_copy(bounds, storage)?,
+            value.checked_copy(bounds, storage)?.not(),
+        ]));
         holds.push(value);
         defined.push(definition);
     }
-    (
+    Ok((
         Term::all(holds),
         Term::any([Term::any(false_objects), Term::all(defined)]),
-    )
+    ))
 }
 
 #[cfg(test)]
@@ -91,7 +97,9 @@ mod terminal_tests {
                         Term::truth(reading.is_some()),
                     )
                 });
-                let (value, defined) = terminal_conjunction(encoded);
+                let (bounds, storage) = crate::test_support::context();
+                let (value, defined) =
+                    terminal_conjunction(encoded, (&bounds, &storage)).expect("the fixture copies");
                 assert_eq!(defined, Term::truth(expected.is_some()), "{readings:?}");
                 if let Some(expected) = expected {
                     assert_eq!(value, Term::truth(expected), "{readings:?}");
@@ -157,6 +165,7 @@ impl Atoms<'_, '_> {
             Vec::new(),
             &views,
             vec![Some(Sym::Object(self.instances[instance]))],
+            (self.bounds, self.storage),
         )
         .boolean(condition)
     }
@@ -208,6 +217,7 @@ impl Atoms<'_, '_> {
             Vec::new(),
             &views,
             vec![Some(Sym::Object(over)), Some(Sym::Object(trigger))],
+            (bounds, storage),
         )
         .boolean(guard)
     }
@@ -237,43 +247,50 @@ fn ended_constant(position: u64) -> Term {
 
 /// The literals of `letter` over `terms`: each atom's term when its bit is
 /// set, its negation otherwise.
-pub(super) fn letter_term(letter: u64, terms: &[Term]) -> Term {
-    Term::all(terms.iter().enumerate().map(|(index, term)| {
-        if letter >> index & 1 == 1 {
-            term.clone()
+pub(super) fn letter_term(
+    letter: u64,
+    terms: &[Term],
+    (bounds, storage): (&Bounds, &StorageBudget),
+) -> Result<Term, Stop> {
+    let mut literals = Vec::new();
+    for (index, term) in terms.iter().enumerate() {
+        let term = term.checked_copy(bounds, storage)?;
+        literals.push(if letter >> index & 1 == 1 {
+            term
         } else {
-            term.clone().not()
-        }
-    }))
-}
-
-/// The printed disjunctions and conjunctions of FR-315 "Canonical printing":
-/// one operand prints as itself and none as the constant.
-pub(super) fn joined(head: &str, parts: &[String], empty: &str) -> String {
-    match parts {
-        [] => empty.to_owned(),
-        [only] => only.clone(),
-        _ => format!("({head} {})", parts.join(" ")),
+            term.not()
+        });
     }
+    Ok(Term::all(literals))
 }
 
 /// The printed disjuncts of one disjunction, each equal to an earlier one
-/// printed once, stopping at the first byte past the script limit.
-pub(super) struct Disjuncts {
+/// printed once, stopping at the first byte past the script limit. Both
+/// copies of each text are reserved from the caller's storage.
+pub(super) struct Disjuncts<'r> {
     pub(super) parts: Vec<String>,
     seen: HashSet<String>,
     bytes: usize,
     max_bytes: u64,
+    held: StorageLease,
+    bounds: &'r Bounds,
+    storage: &'r StorageBudget,
 }
 
-impl Disjuncts {
-    pub(super) fn new(max_bytes: u64) -> Self {
-        Self {
+impl<'r> Disjuncts<'r> {
+    pub(super) fn new(
+        max_bytes: u64,
+        (bounds, storage): (&'r Bounds, &'r StorageBudget),
+    ) -> Result<Self, Stop> {
+        Ok(Self {
             parts: Vec::new(),
             seen: HashSet::new(),
             bytes: 0,
             max_bytes,
-        }
+            held: storage.reserve(0)?,
+            bounds,
+            storage,
+        })
     }
 
     pub(super) fn push(&mut self, term: &Term) -> Result<(), SmtEncodingRefusal> {
@@ -281,7 +298,7 @@ impl Disjuncts {
         if term.is_truth(false) {
             return Ok(());
         }
-        let text = term.text();
+        let text = term.text(self.bounds, self.storage)?;
         if self.seen.contains(&text) {
             return Ok(());
         }
@@ -292,6 +309,8 @@ impl Disjuncts {
                 self.max_bytes,
             ));
         }
+        self.held
+            .resize(length_amount(self.bytes).saturating_mul(2))?;
         self.seen.insert(text.clone());
         self.parts.push(text);
         Ok(())
@@ -427,8 +446,11 @@ pub fn encode_smt_query(
     // Only a TP-2 item is read past the end of a finite behaviour.
     let infinite = bounded.is_none();
     // Row 4: the subject's admission.
-    let system = ModelSystem::new(subject.simulation.clone(), ctx)
-        .map_err(|failure| Refusal::SubjectAdmission(Box::new(failure)))?;
+    let system = ModelSystem::new(subject.simulation.clone(), ctx).map_err(|failure| {
+        SmtEncodingRefusal::admission(failure, |failure| {
+            Refusal::SubjectAdmission(Box::new(failure)).into()
+        })
+    })?;
     // Rows 5 to 8: FR-125's instancing outcomes in its order, from the one
     // `claim_instances`, before the subject rows that follow them.
     let claimed = match clause {
@@ -438,16 +460,16 @@ pub fn encode_smt_query(
             }
             Some(
                 system
-                    .claim_instances(&clause.over().1)
-                    .map_err(Refusal::from)?,
+                    .claim_instances(&clause.over().1, ctx.bounds(), ctx.builder())
+                    .map_err(SmtEncodingRefusal::instancing)?,
             )
         }
         None => None,
     };
     // Rows 9 to 13: the subject.
-    let symbolic = system.symbolic()?;
+    let symbolic = system.symbolic(ctx)?;
     let (bounds, storage) = (ctx.bounds(), ctx.builder());
-    let layout = StateLayout::of(&symbolic)?;
+    let layout = StateLayout::of(&symbolic, bounds, storage)?;
     // Row 12: parameter-domain.
     check_domains(&symbolic)?;
     // Row 13: field-domain. The copy-0 reading expands what the query
@@ -456,16 +478,21 @@ pub fn encode_smt_query(
     let mut apps = None;
     let mut first = None;
     if count_applications(&symbolic) <= limits.max_applications {
-        let built = applications(&symbolic, limits.max_applications)?;
+        let built = applications(&symbolic, limits.max_applications, (bounds, storage))?;
         let read = CopyFacts::read(
-            &symbolic,
-            &layout,
+            (&symbolic, &layout),
             &built,
             &StateCopy::at(0),
             expands,
             limits.max_candidates,
+            (bounds, storage),
         );
-        if let Err(refusal @ SmtEncodingRefusal::Refused(Refusal::FieldDomain { .. })) = &read {
+        // A stop ends the encoding here: no later row's refusal replaces it.
+        if let Err(
+            refusal @ (SmtEncodingRefusal::Refused(Refusal::FieldDomain { .. })
+            | SmtEncodingRefusal::Stopped(_)),
+        ) = &read
+        {
             return Err(refusal.clone());
         }
         first = Some(read);
@@ -573,7 +600,7 @@ pub fn encode_smt_query(
     let first = first?;
     let terminals = fsl_package_read::source_read::resolve_terminals(symbolic.package)
         .map_err(|_| SmtEncodingRefusal::fault("the package's terminal nodes did not resolve"))?;
-    Query {
+    let script = Query {
         kind,
         layout: &layout,
         subject: &symbolic,
@@ -595,8 +622,8 @@ pub fn encode_smt_query(
         bounds,
         storage,
     }
-    .script()
-    .map(Script::render)
+    .script()?;
+    Ok(script.render()?)
 }
 
 /// One query under construction.
@@ -620,7 +647,12 @@ struct Query<'q, 'a> {
     storage: &'q StorageBudget,
 }
 
-impl Query<'_, '_> {
+impl<'q> Query<'q, '_> {
+    /// The limits and storage the query's terms are built under.
+    fn route(&self) -> (&'q Bounds, &'q StorageBudget) {
+        (self.bounds, self.storage)
+    }
+
     fn monitor(&self) -> Option<&MonitorTable> {
         match &self.property {
             Property::Monitor { table, .. } => Some(table),
@@ -680,15 +712,15 @@ impl Query<'_, '_> {
     /// The facts of copy `position`.
     fn facts(&self, position: u64) -> Result<CopyFacts, SmtEncodingRefusal> {
         if position == 0 {
-            return Ok(self.first.clone());
+            return Ok(self.first.checked_copy(self.bounds, self.storage)?);
         }
         CopyFacts::read(
-            self.subject,
-            self.layout,
+            (self.subject, self.layout),
             &self.apps,
             &StateCopy::at(position),
             !self.infinite || matches!(self.property, Property::Deadlock),
             self.limits.max_candidates,
+            self.route(),
         )
     }
 
@@ -753,38 +785,48 @@ impl Query<'_, '_> {
 
     fn script(&self) -> Result<Script, SmtEncodingRefusal> {
         let depth = self.kind.depth();
-        let mut script = Script::with_max_bytes(self.limits.max_script_bytes);
+        let (bounds, storage) = self.route();
+        let mut script = Script::with_max_bytes(self.limits.max_script_bytes, storage)?;
         for position in 0..=depth {
             let copy = StateCopy::at(position);
-            self.layout.declare(&copy, &mut script);
+            self.layout.declare(&copy, &mut script)?;
             if self.monitor().is_some() {
                 for instance in 0..self.monitor_count() {
-                    script.declare(&self.monitor_symbol_for(position, instance), Sort::Int);
+                    script.declare(&self.monitor_symbol_for(position, instance), Sort::Int)?;
                 }
             }
             if !self.infinite {
-                script.declare(&format!("h{position}"), Sort::Bool);
+                script.declare(&format!("h{position}"), Sort::Bool)?;
             }
             self.check_size(&script)?;
         }
         for position in 0..=depth {
-            for range in self.layout.ranges(&StateCopy::at(position)) {
-                script.assert(&range);
+            for range in self
+                .layout
+                .ranges(&StateCopy::at(position), bounds, storage)?
+            {
+                script.assert(&range, bounds, storage)?;
             }
             if let Some(table) = self.monitor() {
                 for instance in 0..self.monitor_count() {
-                    script.assert(&self.monitor_value_for(position, instance).within(
+                    let range = self.monitor_value_for(position, instance).within(
                         &Integer::zero(),
                         &Integer::from(table.states().saturating_sub(1)),
-                    ));
+                        bounds,
+                        storage,
+                    )?;
+                    script.assert(&range, bounds, storage)?;
                 }
             }
             self.check_size(&script)?;
         }
         if self.kind.starts_initial() {
-            script.assert(&self.layout.initial(&StateCopy::at(0), self.subject)?);
+            let initial = self
+                .layout
+                .initial(&StateCopy::at(0), self.subject, bounds, storage)?;
+            script.assert(&initial, bounds, storage)?;
             if let Some(ended) = self.ended(0) {
-                script.assert(&ended.not());
+                script.assert(&ended.not(), bounds, storage)?;
             }
         }
         if depth > 0 && matches!(self.kind, SmtQueryKind::InductionStep { .. }) {
@@ -795,9 +837,9 @@ impl Query<'_, '_> {
                 self.subject,
                 self.layout,
                 &self.apps,
-                &StateCopy::at(0),
-                &StateCopy::at(1),
+                (&StateCopy::at(0), &StateCopy::at(1)),
                 self.infinite,
+                self.route(),
             )?;
             let facts = self.facts(0)?;
             self.disjuncts_at(0, &facts)?;
@@ -808,11 +850,11 @@ impl Query<'_, '_> {
                 self.subject,
                 self.layout,
                 &self.apps,
-                &StateCopy::at(step),
-                &StateCopy::at(step + 1),
+                (&StateCopy::at(step), &StateCopy::at(step + 1)),
                 self.infinite,
+                self.route(),
             )?;
-            script.assert(&self.step(step, &relation)?);
+            script.assert(&self.step(step, &relation)?, bounds, storage)?;
             self.check_size(&script)?;
         }
         if let Some(table) = self.monitor() {
@@ -822,13 +864,13 @@ impl Query<'_, '_> {
             self.assert_distinct(&mut script)?;
             for position in 0..depth {
                 let facts = self.facts(position)?;
-                let mut parts = Disjuncts::new(self.limits.max_script_bytes);
+                let mut parts = Disjuncts::new(self.limits.max_script_bytes, self.route())?;
                 for disjunct in self.disjuncts_at(position, &facts)? {
                     if !disjunct.is_truth(false) {
                         parts.push(&disjunct.not())?;
                     }
                 }
-                script.assert_text(&joined("and", &parts.parts, "true"));
+                script.assert_joined("and", &parts.parts, "true")?;
                 self.check_size(&script)?;
             }
         }
@@ -845,17 +887,19 @@ impl Query<'_, '_> {
 
     /// The step assertion from `step` to `step + 1`.
     fn step(&self, step: u64, relation: &StepRelation) -> Result<Term, SmtEncodingRefusal> {
+        let (bounds, storage) = self.route();
         if self.infinite {
-            return Ok(relation.transition());
+            return Ok(relation.transition(bounds, storage)?);
         }
         let (was, is) = (ended_constant(step), ended_constant(step + 1));
         let terminal = self
             .facts(step)?
-            .terminal()
+            .terminal(bounds, storage)?
             .ok_or_else(|| SmtEncodingRefusal::fault("a terminal read that was not asked for"))?;
         Ok(Term::all([
-            is.clone().equal(Term::any([was, terminal])),
-            Term::any([is, relation.operation_step()]),
+            is.checked_copy(bounds, storage)?
+                .equal(Term::any([was, terminal])),
+            Term::any([is, relation.operation_step(bounds, storage)?]),
         ]))
     }
 
@@ -885,7 +929,7 @@ impl Query<'_, '_> {
                             SmtEncodingRefusal::fault("an end letter without a finite trace")
                         })?
                     } else {
-                        letter_term(step.letter, &letter)
+                        letter_term(step.letter, &letter, self.route())?
                     };
                     let reached = self
                         .monitor_value_for(position, instance)
@@ -905,7 +949,7 @@ impl Query<'_, '_> {
                                 })?));
                         Term::all([before, reads])
                     };
-                    script.assert(&condition.implies(reached));
+                    script.assert(&condition.implies(reached), self.bounds, self.storage)?;
                 }
             }
             self.check_size(script)?;
@@ -926,9 +970,12 @@ impl Query<'_, '_> {
                     .agreements(&StateCopy::at(right), &StateCopy::at(left));
                 if !self.infinite {
                     let later_ended = ended_constant(right);
-                    agreements.insert(0, later_ended.clone().equal(ended_constant(left)));
+                    agreements.insert(0, ended_constant(right).equal(ended_constant(left)));
                     for agreement in &mut agreements[1..] {
-                        *agreement = Term::any([later_ended.clone(), agreement.clone()]);
+                        *agreement = Term::any([
+                            later_ended.checked_copy(self.bounds, self.storage)?,
+                            agreement.take(),
+                        ]);
                     }
                 }
                 for instance in 0..self.monitor_count() {
@@ -937,7 +984,7 @@ impl Query<'_, '_> {
                             .equal(self.monitor_value_for(left, instance)),
                     );
                 }
-                script.assert(&Term::all(agreements).not());
+                script.assert(&Term::all(agreements).not(), self.bounds, self.storage)?;
                 self.check_size(script)?;
             }
         }
@@ -979,7 +1026,7 @@ impl Query<'_, '_> {
                 }
             }
             Property::Deadlock => {
-                let terminal = facts.terminal().ok_or_else(|| {
+                let terminal = facts.terminal(self.bounds, self.storage)?.ok_or_else(|| {
                     SmtEncodingRefusal::fault("a terminal read that was not asked for")
                 })?;
                 let (intended, _) = self.intended(position)?;
@@ -1024,18 +1071,20 @@ impl Query<'_, '_> {
                             Vec::new(),
                             &views,
                             binding,
+                            self.route(),
                         )
                         .boolean(predicate.body())?;
                         readings.push((value, definition));
                     }
-                    terminal_conjunction(readings)
+                    terminal_conjunction(readings, self.route())?
                 }
             };
             // An undefined `P` fails only where no earlier declaration
             // already intended the state.
+            let (bounds, storage) = self.route();
             failure.push(Term::all([
-                Term::any(value.iter().cloned()).not(),
-                defined.clone().not(),
+                Term::any(Term::copies(&value, bounds, storage)?).not(),
+                defined.checked_copy(bounds, storage)?.not(),
             ]));
             value.push(Term::all([defined, holds]));
         }
@@ -1082,14 +1131,16 @@ impl Query<'_, '_> {
                 Property::Deadlock => {}
             }
         }
-        for failure in facts.precondition_failures() {
-            disjuncts.push(self.live(position, failure.clone()));
-        }
-        for failure in facts.postcondition_failures() {
-            disjuncts.push(self.live(position, failure.clone()));
+        for failure in facts
+            .precondition_failures()
+            .iter()
+            .chain(facts.postcondition_failures())
+        {
+            let failure = failure.checked_copy(self.bounds, self.storage)?;
+            disjuncts.push(self.live(position, failure));
         }
         if matches!(self.property, Property::Deadlock) {
-            let terminal = facts.terminal().ok_or_else(|| {
+            let terminal = facts.terminal(self.bounds, self.storage)?.ok_or_else(|| {
                 SmtEncodingRefusal::fault("a terminal read that was not asked for")
             })?;
             disjuncts.push(Term::all([terminal, self.intended(position)?.1]));
@@ -1106,7 +1157,7 @@ impl Query<'_, '_> {
         } else {
             0..=depth
         };
-        let mut parts = Disjuncts::new(self.limits.max_script_bytes);
+        let mut parts = Disjuncts::new(self.limits.max_script_bytes, self.route())?;
         if let Property::Bounded(BoundedKind::Eventually, _, atom) = &self.property {
             // Per instance, the atom is false or past the end at every
             // position of the horizon.
@@ -1125,7 +1176,7 @@ impl Query<'_, '_> {
                 parts.push(&disjunct)?;
             }
         }
-        script.assert_text(&joined("or", &parts.parts, "false"));
+        script.assert_joined("or", &parts.parts, "false")?;
         Ok(())
     }
 }

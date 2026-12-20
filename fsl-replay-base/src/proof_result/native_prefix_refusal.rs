@@ -42,18 +42,20 @@ pub enum NativeProtocolPrefixRefusal {
     /// A different request token cannot replace the original handle.
     #[error("native prefix cancellation handle is foreign")]
     ForeignCancellation,
-    /// The exact original cancellation reason.
-    #[error("native prefix cancelled: {0:?}")]
-    Cancelled(filament_exact::CancelCause),
-    /// The first native-join denial, with unchanged original limits/counters.
-    #[error("native prefix original allowance exhausted: {denied:?}")]
-    Budget {
-        /// The full first attempted charge.
-        denied: filament_contract_model::NativeJoinDeniedCharge,
-        /// Previously admitted cumulative work/storage.
-        consumed: filament_contract_model::NativeJoinCharge,
-        /// Original configured limits, not a fresh remaining allowance.
-        limits: filament_contract_model::NativeJoinCharge,
+    /// The original route stopped the prefix: a value limit, its storage
+    /// bound, a cancellation (with its exact cause) or a physical failure.
+    #[error("native prefix stopped: {stop:?}")]
+    Stopped {
+        /// The kernel stop, as it arose.
+        stop: filament_exact::Stop,
+        /// Original non-owning first-denial location.
+        locus: Option<filament_contract_model::NativeJoinLocus>,
+    },
+    /// The original join's discrete visit limit refused a step.
+    #[error("native prefix original visit limit refused: {denied:?}")]
+    Visits {
+        /// The first refused visit.
+        denied: filament_contract_model::NativeJoinVisitDenial,
         /// Original non-owning first-denial location.
         locus: Option<filament_contract_model::NativeJoinLocus>,
     },
@@ -89,18 +91,6 @@ pub enum NativeProtocolPrefixRefusal {
         /// Original live-instance-bound cut.
         instances: bool,
     },
-    /// The original native reader already refused its physical storage.
-    #[error("native prefix original read storage exhausted: {attempted}")]
-    ReadStorage {
-        /// First attempted byte charge, never a reconstructed remaining limit.
-        attempted: u128,
-        /// Original native-read consumed bytes.
-        consumed: u64,
-        /// Original native-read configured byte ceiling.
-        limit: u64,
-        /// Original non-owning first-denial location.
-        locus: Option<filament_contract_model::NativeJoinLocus>,
-    },
     /// The actual original ledger mutex is poisoned.
     #[error("native prefix original ledger is poisoned")]
     Poisoned,
@@ -130,83 +120,79 @@ impl From<fsl_eval::simulation::model::ModelKeyError> for NativeProtocolPrefixRe
     }
 }
 
-/// Charge producer-owned recording reads and native protocol work without
-/// entering certificate-checker admission code.
-#[implements("FR-895-AC-56", "FR-895-AC-57")]
-pub fn admit_recording_read_charge(
-    original: &fsl_eval::simulation::model::ReferenceBudget,
-    cancel: &filament_exact::Cancel,
-    kind: filament_contract_model::NativeJoinChargeKind,
-    amount: u128,
-    locus: filament_contract_model::NativeJoinLocus,
-) -> Result<(), NativeProtocolPrefixRefusal> {
-    charge_original_budget(original, cancel, kind, amount, locus)
+impl NativeProtocolPrefixRefusal {
+    /// The exact original cancellation cause, if the prefix was cancelled.
+    #[must_use]
+    pub fn cancellation(&self) -> Option<filament_exact::CancelCause> {
+        match self {
+            Self::Stopped {
+                stop: filament_exact::Stop::Cancelled { cause },
+                ..
+            } => Some(*cause),
+            _ => None,
+        }
+    }
 }
 
-/// Charge the original native-join ledger, preserving its first denial and
-/// cancellation.
-fn charge_original_budget(
+/// Observe the original native-join owner before and after producer-owned
+/// recording work: its first visit denial, its route bounds and the system's
+/// request token.
+///
+/// # Errors
+/// The original visit denial, or the stop the route or token raised.
+#[implements("FR-895-AC-56", "FR-895-AC-57")]
+pub fn admit_recording_read_work(
     original: &fsl_eval::simulation::model::ReferenceBudget,
     cancel: &filament_exact::Cancel,
-    kind: filament_contract_model::NativeJoinChargeKind,
-    amount: u128,
     locus: filament_contract_model::NativeJoinLocus,
 ) -> Result<(), NativeProtocolPrefixRefusal> {
     use NativeProtocolPrefixRefusal as Refusal;
+    let budget = original.0.lock().map_err(|_| Refusal::Poisoned)?;
+    if let Some(denied) = budget.visit_denial() {
+        return Err(Refusal::Visits {
+            denied,
+            locus: budget.denial_locus(),
+        });
+    }
+    let stopped = |stop| Refusal::Stopped {
+        stop,
+        locus: Some(locus),
+    };
+    budget.bounds().poll().map_err(stopped)?;
+    if cancel.poll() {
+        if let Some(cause) = cancel.cause() {
+            return Err(stopped(filament_exact::Stop::Cancelled { cause }));
+        }
+    }
+    Ok(())
+}
 
-    let stop = |budget: &filament_contract_model::NativeJoinBudget| {
-        if let Some(denied) = budget.first_unpaid() {
-            Some(Refusal::Budget {
-                denied,
-                consumed: budget.consumed(),
-                limits: filament_contract_model::NativeJoinCharge {
-                    work: budget.work_limit(),
-                    storage: budget.storage_limit(),
-                },
-                locus: budget.first_unpaid_locus(),
-            })
-        } else {
-            budget
-                .first_unpaid_read_storage()
-                .map(|attempted| Refusal::ReadStorage {
-                    attempted,
-                    consumed: budget.read_storage_consumed(),
-                    limit: budget.read_storage_limit(),
-                    locus: budget.first_unpaid_locus(),
-                })
-        }
+/// Reserve `bytes` of producer-owned recording storage from the original
+/// native-join owner. The caller holds the lease for as long as the bytes
+/// stay live.
+///
+/// # Errors
+/// As [`admit_recording_read_work`], or the owner's storage stop.
+#[implements("FR-895-AC-56", "FR-895-AC-57")]
+pub fn reserve_recording_read(
+    original: &fsl_eval::simulation::model::ReferenceBudget,
+    cancel: &filament_exact::Cancel,
+    bytes: usize,
+    locus: filament_contract_model::NativeJoinLocus,
+) -> Result<filament_exact::StorageLease, NativeProtocolPrefixRefusal> {
+    use NativeProtocolPrefixRefusal as Refusal;
+    admit_recording_read_work(original, cancel, locus)?;
+    let stopped = |stop| Refusal::Stopped {
+        stop,
+        locus: Some(locus),
     };
-    let check_stop = || {
-        let budget = original.0.lock().map_err(|_| Refusal::Poisoned)?;
-        stop(&budget).map_or(Ok(()), Err)
-    };
-    let poll = || {
-        check_stop()?;
-        cancel.poll();
-        check_stop()?;
-        cancel
-            .tripped()
-            .map_or(Ok(()), |cause| Err(Refusal::Cancelled(cause)))
-    };
-    poll()?;
-    let result = {
-        let mut budget = original.0.lock().map_err(|_| Refusal::Poisoned)?;
-        if let Some(refusal) = stop(&budget) {
-            Err(refusal)
-        } else {
-            budget
-                .accounted_charge(kind, amount, locus)
-                .map_err(|denied| Refusal::Budget {
-                    denied,
-                    consumed: budget.consumed(),
-                    limits: filament_contract_model::NativeJoinCharge {
-                        work: budget.work_limit(),
-                        storage: budget.storage_limit(),
-                    },
-                    locus: budget.first_unpaid_locus(),
-                })
-        }
-    };
-    result?;
-    poll()
+    let bytes = u64::try_from(bytes).map_err(|_| {
+        stopped(filament_exact::Stop::Physical(
+            filament_exact::PhysicalStop::Capacity {
+                requested: filament_exact::Needed::Unrepresentable,
+            },
+        ))
+    })?;
+    let budget = original.0.lock().map_err(|_| Refusal::Poisoned)?;
+    budget.storage().reserve(bytes).map_err(stopped)
 }

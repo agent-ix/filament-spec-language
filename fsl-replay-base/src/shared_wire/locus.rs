@@ -31,24 +31,40 @@ impl WireNode {
     }
 }
 
+impl WireNode {
+    /// Read the structural node object `value` holds under the caller's
+    /// bounds, reserving its key from `storage`.
+    ///
+    /// # Errors
+    /// The kernel stop: a semantic stop for a malformed node object, or the
+    /// bound, cancellation or storage stop the read raised.
+    pub fn read_json(
+        value: &serde_json::Value,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, filament_exact::Stop> {
+        fsl_foundation::node_wire::node_key_from_json(value, bounds, storage).map(Self)
+    }
+}
+
 impl<'de> serde::Deserialize<'de> for WireNode {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         // `discard_node_json` drops the value iteratively, so a deep key
-        // meets no recursion limit on the way out.
+        // meets no recursion limit on the way out. A serde impl takes no
+        // reader context: the key is built under the fixed serde context.
         let value = <serde_json::Value as serde::Deserialize>::deserialize(deserializer)?;
-        let key = fsl_foundation::node_wire::node_key_from_json(&value);
+        let (bounds, storage) = super::serde_context();
+        let key = Self::read_json(&value, bounds, storage);
         fsl_foundation::node_wire::discard_node_json(value);
-        key.map(Self).map_err(serde::de::Error::custom)
+        key.map_err(|stop| serde::de::Error::custom(format_args!("node key: {stop:?}")))
     }
 }
 
 impl Serialize for WireNode {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let value = fsl_foundation::node_wire::node_key_to_json(&self.0)
-            .map_err(serde::ser::Error::custom)?;
-        let written = Serialize::serialize(&value, serializer);
-        fsl_foundation::node_wire::discard_node_json(value);
-        written
+        // The shared structural writer walks a borrowed view; the key clone
+        // shares the same node data and allocates nothing.
+        fsl_foundation::node_wire::WireNodeId(self.0.clone()).serialize(serializer)
     }
 }
 
@@ -83,6 +99,36 @@ pub(super) fn read_occurrence_role<'de, D: serde::Deserializer<'de>>(
 }
 
 impl WireLocus {
+    /// Read the closed `{node, occurrence}` object `value` holds under the
+    /// caller's bounds; `None` when it is not a well-formed locus.
+    ///
+    /// # Errors
+    /// The bound, cancellation or storage stop the node read raised.
+    #[implements("FSpec-FR-331-AC-80")]
+    pub fn read_json(
+        value: &serde_json::Value,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Option<Self>, filament_exact::Stop> {
+        let Some(map) = value.as_object() else {
+            return Ok(None);
+        };
+        if map.len() != 2 {
+            return Ok(None);
+        }
+        let (Some(node), Some(occurrence)) = (map.get("node"), map.get("occurrence")) else {
+            return Ok(None);
+        };
+        let Ok(occurrence) = WireOccurrence::deserialize(occurrence) else {
+            return Ok(None);
+        };
+        match WireNode::read_json(node, bounds, storage) {
+            Ok(node) => Ok(Some(Self { node, occurrence })),
+            Err(filament_exact::Stop::Semantic(_)) => Ok(None),
+            Err(stop) => Err(stop),
+        }
+    }
+
     #[implements("FR-069-AC-4")]
     pub(crate) fn diagnostic_payload_bytes<E>(
         &self,
@@ -92,7 +138,6 @@ impl WireLocus {
             .saturating_add(u128::try_from(self.occurrence.role.len()).unwrap_or(u128::MAX))
             .saturating_add(u128::try_from(std::mem::size_of::<Self>()).unwrap_or(u128::MAX)))
     }
-
 
     #[implements("FSpec-FR-331-AC-80")]
     pub(crate) fn of_parts(node: &NodeKey, origin: &filament_exact::Origin) -> Self {

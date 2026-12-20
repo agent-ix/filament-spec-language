@@ -99,7 +99,7 @@ impl Source<'_> {
         } = self;
         let mut selected = None;
         for expression in keys.expressions() {
-            work(owner, 1)?;
+            work(owner)?;
             if expression.location() == body.root().location() {
                 selected = Some(expression);
                 break;
@@ -118,7 +118,7 @@ impl Source<'_> {
         let origin_entry =
             u64::try_from(std::mem::size_of::<ReferenceOrigins>()).map_err(|_| overflow())?;
         for binding in slots {
-            work(owner, 1)?;
+            work(owner)?;
             let (value, origin) = match binding {
                 Binding::Produced(index) => producers.frame_value(*index)?.ok_or_else(|| {
                     SourceStop::Invariant(ProtocolRefusal::fault(
@@ -143,7 +143,7 @@ impl Source<'_> {
         }
         let mut unavailable = BTreeMap::new();
         for binder in selected.binders() {
-            work(owner, 1)?;
+            work(owner)?;
             match slots.get(binder.level()) {
                 Some(Binding::Produced(_)) => {}
                 Some(Binding::Rejected | Binding::Unvisited) | None => {
@@ -152,10 +152,7 @@ impl Source<'_> {
                     // resolved below only if this binder is actually read.
                     producers.retain_node(binder.node())?;
                     owner.retain(256 + 8 + 8).map_err(ProjectionStop::Owned)?;
-                    work(
-                        owner,
-                        unavailable.len().checked_add(1).ok_or_else(overflow)?,
-                    )?;
+                    work(owner)?;
                     unavailable.insert(
                         binder.level(),
                         (binder.node().clone(), unavailable_marker()),
@@ -246,8 +243,7 @@ fn resolve_availability(
 fn unavailable_marker() -> CatalogCode {
     CatalogCode::new("unavailable_observation", "missing-required-artifact")
 }
-fn work(owner: &DiagnosticBudget, units: usize) -> Result<(), ProjectionStop> {
-    let units = u64::try_from(units).map_err(|_| overflow())?;
+fn work(owner: &DiagnosticBudget) -> Result<(), ProjectionStop> {
     owner
         .bounds()
         .poll()

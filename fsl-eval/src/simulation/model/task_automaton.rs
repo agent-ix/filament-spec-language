@@ -1026,6 +1026,7 @@ impl<'t, 's, 'a> TaskAutomaton<'t, 's, 'a> {
             let (_, source_key) = self.product.source().system().state_key(
                 state.discrete(),
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &*ctx,
             )?;
             let location = TaskLocation {
                 source: state.discrete().clone(),
@@ -1043,7 +1044,11 @@ impl<'t, 's, 'a> TaskAutomaton<'t, 's, 'a> {
             }
             let mut live = vec![true; self.clocks.len() + 1];
             for (index, place) in self.product.source().places().iter().enumerate() {
-                live[index + 1] = self.product.source().live(place, &location.source);
+                live[index + 1] = self
+                    .product
+                    .source()
+                    .live(place, &location.source, ctx)
+                    .map_err(|stop| TaskAutomatonRefusal::Source(stop.into()))?;
             }
             for (index, value) in v.iter_mut().enumerate() {
                 if !live[index] {
@@ -1110,7 +1115,9 @@ impl<'t, 's, 'a> TaskAutomaton<'t, 's, 'a> {
         let mut live = vec![false; self.clocks.len() + 1];
         live[0] = true;
         for (index, place) in source.places().iter().enumerate() {
-            live[index + 1] = source.live(place, &location.source);
+            live[index + 1] = source
+                .live(place, &location.source, ctx)
+                .map_err(|stop| TaskAutomatonRefusal::Source(stop.into()))?;
         }
         for (task_index, started) in location.control.arrival_started.iter().enumerate() {
             let Some(clock) = self.arrival_clock(task_index) else {
@@ -1252,6 +1259,7 @@ impl<'t, 's, 'a> TaskAutomaton<'t, 's, 'a> {
         let (_, source_key) = self.product.source().system().state_key(
             state.source().discrete(),
             filament_semantic_value::identity_limits::IdentityLimits::default(),
+            &*ctx,
         )?;
         let mut order: Vec<usize> = (0..state.jobs().len()).collect();
         try_sort_by(&mut order, |left, right| {
@@ -1502,6 +1510,7 @@ impl<'t, 's, 'a> TaskAutomaton<'t, 's, 'a> {
             let (_, source_key) = self.product.source().system().state_key(
                 step.post(),
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &*ctx,
             )?;
             let target = TaskLocation {
                 source: step.post().clone(),

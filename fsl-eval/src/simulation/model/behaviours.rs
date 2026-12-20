@@ -62,7 +62,7 @@ pub fn model_behaviours<B>(
     ctx: &mut EvalContext<'_>,
     mut visit: impl FnMut(&[BehaviourState], &[ModelTransition], &mut EvalContext<'_>) -> ControlFlow<B>,
 ) -> Result<BehavioursEnd<B>, NotSimulated> {
-    check_model_bounds(system, crate::simulation::BOUND_POSITIONS)?;
+    check_model_bounds(system, crate::simulation::BOUND_POSITIONS, ctx)?;
     let initial = sorted_initial(system, identity_limits(), ctx)?;
     for steps in 1..=max_steps {
         for root in &initial {

@@ -8,6 +8,8 @@
 //! feature; `cargo test --all-features` turns it on. Gating the `mod` line
 //! keeps a default-feature build from compiling them at all.
 
+#[path = "../support/kernel.rs"]
+mod kernel;
 #[path = "../support/reward_evaluator.rs"]
 mod reward_evaluator;
 #[cfg(feature = "test-support")]
@@ -89,3 +91,15 @@ mod source_objects;
 mod tc235_business_meanings;
 #[cfg(feature = "test-support")]
 mod type_environment_model;
+
+/// A checked copy of a value type under the roomy limits.
+pub(crate) fn type_copy(value: &filament_exact::ValueType) -> filament_exact::ValueType {
+    kernel::built(value.checked_copy(&kernel::bounds(), &kernel::storage()))
+}
+
+/// A checked copy of an operation declaration under the roomy limits.
+pub(crate) fn operation_copy(
+    declaration: &filament_checked::model::operation::OperationDeclaration,
+) -> filament_checked::model::operation::OperationDeclaration {
+    kernel::built(declaration.checked_copy(&kernel::bounds(), &kernel::storage()))
+}

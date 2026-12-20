@@ -41,7 +41,6 @@ use filament_checked::model::temporal::AggregateKind;
 use filament_checked::model::temporal::AggregateWindow;
 use filament_checked::model::temporal::CheckedAggregate;
 use filament_exact::{ComparisonOperator, Integer, OrderingOperator, Rational, StorageBox};
-use filament_semantic_value::catalog::InternalFault;
 
 use super::finite_window::Valuation;
 use super::letters::{AtomReading, LetterStop, UndefinedCause};
@@ -68,9 +67,9 @@ pub enum PastWindow {
     /// Time stamps `t_i - b` to `t_i - a`, under timestamped-event.
     Duration {
         /// The shortest age, non-negative.
-        a: Rational,
+        a: Box<Rational>,
         /// The longest age, at least `a`.
-        b: Rational,
+        b: Box<Rational>,
     },
 }
 
@@ -133,8 +132,10 @@ impl AggregateTerm {
         kind: AggregateKind,
         window: PastWindow,
         min_count: u64,
-        numbers: &Numbers<'_>,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<Self, TermError> {
+        let numbers = &Numbers::under(bounds, storage);
         let zero = numbers.zero()?;
         match &window {
             PastWindow::Positions { a, b } if a > b => return Err(TermRefusal::EmptyWindow.into()),
@@ -633,7 +634,7 @@ impl Gathered {
         let stopped = |stop| LetterStop::of_kernel(ctx, stop);
         let missing = || LetterStop::from(fault("aggregate-has-a-gathered-value"));
         match self {
-            Self::Count => numbers.from_count(count).map_err(stopped),
+            Self::Count => numbers.count(count).map_err(stopped),
             Self::Sum(total) => Ok(total),
             Self::Min(value) | Self::Max(value) => value.ok_or_else(missing),
             Self::Fraction { holding } => numbers
@@ -671,7 +672,7 @@ fn nearest_rank(
     n: u64,
     numbers: &Numbers<'_>,
 ) -> Result<Option<u64>, filament_exact::Stop> {
-    let scaled = numbers.mul(q, &numbers.from_count(n)?)?;
+    let scaled = numbers.mul(q, &numbers.count(n)?)?;
     Ok(numbers.ceiling(&scaled)?.to_u64())
 }
 
@@ -687,8 +688,10 @@ impl AggregateAtom {
     pub fn of_checked(
         checked: &CheckedAggregate,
         threshold: Rational,
-        numbers: &Numbers<'_>,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<Self, TermError> {
+        let numbers = &Numbers::under(bounds, storage);
         let kind = match checked.kind() {
             AggregateKind::Count => AggregateKind::Count,
             AggregateKind::Sum => AggregateKind::Sum,
@@ -703,8 +706,8 @@ impl AggregateAtom {
                 b: *upper,
             },
             AggregateWindow::Duration(window) => PastWindow::Duration {
-                a: numbers.copy(window.lower())?,
-                b: numbers.copy(window.upper())?,
+                a: Box::new(numbers.copy(window.lower())?),
+                b: Box::new(numbers.copy(window.upper())?),
             },
         };
         let operator = match checked.comparison() {
@@ -715,7 +718,7 @@ impl AggregateAtom {
             ClockOp::Greater => ComparisonOperator::Greater,
         };
         Ok(Self::new(
-            AggregateTerm::new(kind, window, checked.min_count(), numbers)?,
+            AggregateTerm::new(kind, window, checked.min_count(), bounds, storage)?,
             operator,
             threshold,
         ))

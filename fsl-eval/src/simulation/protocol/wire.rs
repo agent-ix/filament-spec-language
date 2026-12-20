@@ -12,9 +12,9 @@ use super::fairness::ProtocolFairness;
 use super::identity::{BlockedThread, ProtocolTransition, SendRecord, WaitCause};
 use super::over_value;
 use crate::model_subject::ModelInstance;
+use crate::simulation::expansion::ExpansionStop;
 use crate::simulation::model::encode::Enc;
 use crate::simulation::model::{ModelSimulationRequest, ModelSystem};
-use crate::simulation::expansion::ExpansionStop;
 use crate::simulation::Location;
 use ix_trace_rs::implements;
 
@@ -115,15 +115,24 @@ pub fn over_reference(
     if input.evaluator.package_protocol(protocol).is_none() {
         return Ok(None);
     }
-    let Ok(program) = super::PackageProtocolProgram::new(&input, protocol, &[]) else {
-        return Ok(None);
+    let program = match super::PackageProtocolProgram::new(&input, protocol, &[], ctx) {
+        Ok(program) => program,
+        Err(super::PackageProgramRefusal::Stopped(stop)) => {
+            return Err(ExpansionStop::from_stop(stop));
+        }
+        Err(_) => return Ok(None),
     };
     let ValueType::Reference(object_type) = &program.over_type else {
         return Ok(None);
     };
-    let instances = match model.instances(&program.over_type) {
+    let instances = match model.instances(&program.over_type, ctx.bounds(), ctx.builder()) {
         Ok(instances) => instances,
-        Err(crate::simulation::NotSimulated::Stopped(stop)) => {
+        Err(
+            crate::simulation::NotSimulated::Stopped(stop)
+            | crate::simulation::NotSimulated::Extent(
+                fsl_semantics::family::ClassifyFailure::Stopped(stop),
+            ),
+        ) => {
             return Err(ExpansionStop::from_stop(stop));
         }
         Err(_) => return Ok(None),
@@ -131,7 +140,10 @@ pub fn over_reference(
     if !instances.contains(over) {
         return Ok(None);
     }
-    Ok(model.written_reference(object_type.clone(), over).ok())
+    Ok(model
+        .written_reference(object_type.clone(), over, ctx.bounds(), ctx.builder())
+        .map_err(ExpansionStop::from_stop)?
+        .ok())
 }
 
 /// A native transition identity through its original borrowed codec and controls.

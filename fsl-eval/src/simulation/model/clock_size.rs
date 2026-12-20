@@ -122,7 +122,13 @@ impl ModelSystem<'_> {
                     };
                     if !self
                         .types
-                        .conforms(owner.clone(), selected.field.owner().clone())
+                        .conforms(
+                            owner,
+                            selected.field.owner(),
+                            policy.bounds(),
+                            policy.storage(),
+                        )
+                        .map_err(|stop| key_stop(policy, stop))?
                     {
                         continue;
                     }
@@ -134,8 +140,18 @@ impl ModelSystem<'_> {
                     )?;
                     let owner = self
                         .model
-                        .object_reference(&stored.type_identity, name)
-                        .map_err(|_| stop(BROKEN))?;
+                        .object_reference(
+                            &stored.type_identity,
+                            name,
+                            policy.bounds(),
+                            policy.storage(),
+                        )
+                        .map_err(|failure| match failure {
+                            fsl_semantics::model::observation::AdmissionFailure::Stopped(stop) => {
+                                key_stop(policy, stop)
+                            }
+                            _ => stop(BROKEN),
+                        })?;
                     reserve(Some(policy), &mut rows, 1)?;
                     rows.push(ClockSizeObservation {
                         place: selected.key.clone(),
@@ -265,7 +281,8 @@ impl ModelSystem<'_> {
             if selected.field.field() != &field.key || !selected.needs_snapshot_shape() {
                 continue;
             }
-            let Some(Value::Collection(previous)) = before.fields.get(&selected.cell) else {
+            let Some(Value::Collection(previous)) = before.fields.get(&selected.cell).map(|v| &**v)
+            else {
                 continue;
             };
             let missing = || {
@@ -295,7 +312,9 @@ impl ModelSystem<'_> {
                             && from.field.path().get(1..) == selected.field.path().get(1..)
                             && from.field.owner() == selected.field.owner()
                         {
-                            if let Some(Value::Collection(rows)) = before.fields.get(&from.cell) {
+                            if let Some(Value::Collection(rows)) =
+                                before.fields.get(&from.cell).map(|v| &**v)
+                            {
                                 original_shape = Some(rows);
                                 break;
                             }
@@ -317,10 +336,12 @@ impl ModelSystem<'_> {
                 ctx.bounds(),
                 ctx.builder(),
             );
-            *target = match formed {
+            let shape = match formed {
                 Outcome::Completed(shape) => shape,
                 Outcome::Stopped(stop) => return Err(key_stop(policy, stop)),
             };
+            *target = filament_exact::StorageBox::admitted(shape, ctx.bounds(), ctx.builder())
+                .map_err(|stop| key_stop(policy, stop))?;
         }
         Ok(())
     }
@@ -337,7 +358,7 @@ impl ModelSystem<'_> {
         for selected in &self.clock_size_places {
             work(policy)?;
             if std::ptr::eq(selected.field, field) && selected.needs_snapshot_map() {
-                return match object.fields.get(&selected.cell) {
+                return match object.fields.get(&selected.cell).map(|v| &**v) {
                     Some(Value::Map(map)) => Ok(Some(map)),
                     None => Ok(None),
                     _ => Err(stop(BROKEN)),
@@ -357,19 +378,16 @@ impl ModelSystem<'_> {
         for selected in &self.clock_size_places {
             work(policy)?;
             if std::ptr::eq(selected.field, field) && selected.needs_snapshot_shape() {
-                return Ok(object.fields.get(&selected.cell));
+                return Ok(object.fields.get(&selected.cell).map(|v| &**v));
             }
         }
         Ok(None)
     }
 }
 
-/// A kernel stop as the key policy's stop: cancellation keeps its cause.
+/// A kernel stop as the key policy's stop, carried as it arose.
 fn key_stop(policy: &dyn KeyPolicy, stop: Stop) -> ExpansionStop {
-    match stop {
-        Stop::Cancelled { cause } => policy.fail(ModelKeyError::Cancelled(cause)),
-        other => policy.fail(ModelKeyError::Stopped(other)),
-    }
+    policy.fail(ModelKeyError::Stopped(stop))
 }
 
 fn work(policy: Option<&dyn KeyPolicy>) -> Result<(), ExpansionStop> {

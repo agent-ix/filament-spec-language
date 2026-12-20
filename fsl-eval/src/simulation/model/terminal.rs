@@ -226,14 +226,18 @@ impl ModelSystem<'_> {
     ) -> Result<Reading, ExpansionStop> {
         let walk = walk_of(self, state, None, ctx)?;
         let mut objects: Vec<_> = if let Some(context) = predicate.context() {
-            walk.rows
-                .iter()
-                .filter(|row| {
-                    self.types
-                        .conforms(row.reference.object_type().clone(), context.clone())
-                })
-                .map(|row| Some(row.reference.clone()))
-                .collect()
+            let mut conforming = Vec::new();
+            for row in &walk.rows {
+                if self.types.conforms(
+                    row.reference.object_type(),
+                    context,
+                    walk.ctx().bounds(),
+                    walk.ctx().builder(),
+                )? {
+                    conforming.push(Some(row.reference.clone()));
+                }
+            }
+            conforming
         } else {
             vec![None]
         };
@@ -247,7 +251,7 @@ impl ModelSystem<'_> {
                     predicate,
                     &walk.observation.environment,
                     object,
-                    &mut **walk.ctx(),
+                    &mut walk.ctx(),
                 )
                 .map_err(|_| stop(BROKEN))?;
             match verdict(evaluation.outcome, evaluation.location.as_ref()) {

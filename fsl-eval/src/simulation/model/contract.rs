@@ -24,15 +24,17 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use filament_checked::key::DeclarationKey;
-use filament_exact::{EffectiveId, NodeKey, ObjectReference, Value};
+use filament_exact::{EffectiveId, NodeKey, ObjectReference, Stop, StorageBox, Value};
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_semantics::model::observation::{AnchorKind, SelectedAnchor};
 use fsl_semantics::model::state::{ModelState, StateObject};
 use ix_trace_rs::implements;
 
 use super::application::OperationRef;
+use super::clock_domain::construction_stop;
 use super::domain::{Domain, Odometer};
 use super::frames;
+use super::key_budget::ModelKeyExpansionError;
 use super::walk::{rows_of, walk_of, Applied};
 use super::SharedClauseOutcome;
 use super::{ClauseInfo, ModelFinding, ModelSimState, ModelSystem};
@@ -79,6 +81,9 @@ pub enum DeclaredStatesRefusal {
         /// The field's declared name.
         field: String,
     },
+    /// The enumeration stopped under the route's bounds before it began:
+    /// the stop, carried as it arose, is neither a refusal nor a fault.
+    Stopped(ExpansionStop),
 }
 
 /// One universe key a declared state may hold an object under.
@@ -99,19 +104,26 @@ struct Dimension {
 }
 
 impl Dimension {
-    fn radix(&self) -> u128 {
-        self.domain.len().saturating_add(u128::from(self.optional))
+    fn radix(&self, ctx: &EvalContext<'_>) -> Result<u128, ModelKeyExpansionError> {
+        Ok(self
+            .domain
+            .len(ctx)?
+            .saturating_add(u128::from(self.optional)))
     }
 
     /// The value at `index`: `Some(None)` for an absent `?` field.
-    fn value(&self, index: u128) -> Option<Option<Value>> {
+    fn value(
+        &self,
+        index: u128,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<Option<Value>>, ModelKeyExpansionError> {
         if self.optional {
             match index.checked_sub(1) {
-                None => Some(None),
-                Some(position) => self.domain.nth(position).map(Some),
+                None => Ok(Some(None)),
+                Some(position) => Ok(self.domain.nth(position, ctx)?.map(Some)),
             }
         } else {
-            self.domain.nth(index).map(Some)
+            Ok(self.domain.nth(index, ctx)?.map(Some))
         }
     }
 }
@@ -126,6 +138,10 @@ struct Fields {
 /// Every declared pre-state of a system (FSpec FR-485 "Common premises"
 /// premise 1), memberships in odometer order (the last universe key
 /// fastest, absent first), then field values in FR-120's domain order.
+///
+/// Each state is built under the route's context, so the enumeration is
+/// driven by [`DeclaredStates::next_state`] and not by an iterator that
+/// would build values with no bounds.
 pub struct DeclaredStates<'s, 'a> {
     system: &'s ModelSystem<'a>,
     anchor: SelectedAnchor,
@@ -134,29 +150,38 @@ pub struct DeclaredStates<'s, 'a> {
     current: Option<Fields>,
 }
 
-impl Iterator for DeclaredStates<'_, '_> {
-    type Item = Result<ModelSimState, ExpansionStop>;
-
-    fn next(&mut self) -> Option<Self::Item> {
+impl DeclaredStates<'_, '_> {
+    /// The next declared pre-state, built under `ctx`; `None` once every
+    /// state has been given.
+    ///
+    /// # Errors
+    ///
+    /// An [`ExpansionStop`] when building the state stops under `ctx`.
+    pub fn next_state(
+        &mut self,
+        ctx: &EvalContext<'_>,
+    ) -> Option<Result<ModelSimState, ExpansionStop>> {
         loop {
             if let Some(fields) = &mut self.current {
                 if let Some(digits) = fields.values.next_digits() {
-                    return Some(self.build(&digits));
+                    return Some(self.build(&digits, ctx));
                 }
                 self.current = None;
             }
             let membership = self.memberships.next_digits()?;
-            match self.fields_of(&membership) {
+            match self.fields_of(&membership, ctx) {
                 Ok(fields) => self.current = Some(fields),
                 Err(stop) => return Some(Err(stop)),
             }
         }
     }
-}
 
-impl DeclaredStates<'_, '_> {
     /// The objects and field dimensions of one membership choice.
-    fn fields_of(&self, membership: &[u128]) -> Result<Fields, ExpansionStop> {
+    fn fields_of(
+        &self,
+        membership: &[u128],
+        ctx: &EvalContext<'_>,
+    ) -> Result<Fields, ExpansionStop> {
         let system = self.system;
         let mut objects: BTreeMap<DeclarationKey, Arc<fsl_semantics::model::state::StateObjects>> =
             BTreeMap::new();
@@ -172,8 +197,13 @@ impl DeclaredStates<'_, '_> {
                 .ok_or_else(broken)?;
             let reference = system
                 .model
-                .object_reference(&type_key, &slot.key)
-                .map_err(|_| broken())?;
+                .object_reference(&type_key, &slot.key, ctx.bounds(), ctx.builder())
+                .map_err(|failure| match failure {
+                    fsl_semantics::model::observation::AdmissionFailure::Stopped(stop) => {
+                        super::walk::stopped(stop)
+                    }
+                    _ => broken(),
+                })?;
             Arc::make_mut(objects.entry(slot.population.clone()).or_default()).insert(
                 Arc::<str>::from(slot.key.as_str()),
                 Arc::new(StateObject {
@@ -192,7 +222,7 @@ impl DeclaredStates<'_, '_> {
             let fields = system.fields.get(type_key).ok_or_else(broken)?;
             for field in fields.iter() {
                 let domain = system
-                    .field_domain(type_key, field, &references)?
+                    .field_domain(type_key, field, &references, ctx)?
                     .ok_or_else(broken)?;
                 dimensions.push(Dimension {
                     population: slot.population.clone(),
@@ -203,7 +233,13 @@ impl DeclaredStates<'_, '_> {
                 });
             }
         }
-        let values = Odometer::new(dimensions.iter().map(Dimension::radix).collect());
+        let values = Odometer::new(
+            dimensions
+                .iter()
+                .map(|dimension| dimension.radix(ctx))
+                .collect::<Result<_, _>>()
+                .map_err(construction_stop)?,
+        );
         Ok(Fields {
             objects,
             dimensions,
@@ -212,18 +248,29 @@ impl DeclaredStates<'_, '_> {
     }
 
     /// The state `digits` selects from the current membership.
-    fn build(&self, digits: &[u128]) -> Result<ModelSimState, ExpansionStop> {
+    fn build(
+        &self,
+        digits: &[u128],
+        ctx: &EvalContext<'_>,
+    ) -> Result<ModelSimState, ExpansionStop> {
         let fields = self.current.as_ref().ok_or_else(broken)?;
         let mut populations = fields.objects.clone();
         for (dimension, digit) in fields.dimensions.iter().zip(digits) {
-            let value = dimension.value(*digit).ok_or_else(broken)?;
+            let value = dimension
+                .value(*digit, ctx)
+                .map_err(construction_stop)?
+                .ok_or_else(broken)?;
             let object = populations
                 .get_mut(&dimension.population)
                 .and_then(|objects| Arc::make_mut(objects).get_mut(dimension.key.as_str()))
                 .map(Arc::make_mut)
                 .ok_or_else(broken)?;
             if let Some(value) = value {
-                object.fields.insert(dimension.field.clone(), value);
+                object.fields.insert(
+                    dimension.field.clone(),
+                    StorageBox::admitted(value, ctx.bounds(), ctx.builder())
+                        .map_err(super::walk::stopped)?,
+                );
             }
         }
         Ok(self.system.pre_state(
@@ -242,7 +289,7 @@ fn broken() -> ExpansionStop {
 
 /// One successor of one application at a pre-state (FSpec FR-485 "The
 /// oracle": a behaviour of the contract relation).
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct OperationStep {
     /// The FR-120 transition identity.
     pub transition: ModelTransition,
@@ -289,7 +336,7 @@ pub struct UndecidedContract {
 /// The one application a received counterexample records (FSpec FR-485
 /// "Replay"): its receiver, when it names one, and its argument vector in
 /// parameter order.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct BoundApplication {
     /// The receiver `context_object` names; `None` binds the one object a
     /// model with no population holds.
@@ -371,28 +418,46 @@ impl<'a> ModelSystem<'a> {
             .collect()
     }
 
-    /// Whether the object type `object` conforms to `ancestor`.
-    pub fn conforms(&self, object: EffectiveId, ancestor: EffectiveId) -> bool {
-        self.types.conforms(object, ancestor)
+    /// Whether the object type `object` conforms to `ancestor`, decided
+    /// under `ctx`.
+    ///
+    /// # Errors
+    ///
+    /// The kernel stop of the conformance walk.
+    pub fn conforms(
+        &self,
+        object: &EffectiveId,
+        ancestor: &EffectiveId,
+        ctx: &EvalContext<'_>,
+    ) -> Result<bool, Stop> {
+        self.types
+            .conforms(object, ancestor, ctx.bounds(), ctx.builder())
     }
 
     /// Every operation an object of the type `context`, or of a type that
     /// conforms to it, applies: its declaring type and name, in ascending
-    /// order, each once.
-    pub fn context_operations(&self, context: EffectiveId) -> Vec<(EffectiveId, String)> {
-        let mut operations: Vec<(EffectiveId, String)> = self
-            .applications
-            .iter()
-            .filter(|(type_id, _)| {
-                self.types
-                    .conforms(EffectiveId::clone(type_id), context.clone())
-            })
-            .flat_map(|(_, applications)| applications)
-            .map(|application| (application.declaring.clone(), application.name.clone()))
-            .collect();
+    /// order, each once, conformance decided under `ctx`.
+    ///
+    /// # Errors
+    ///
+    /// The kernel stop of a conformance walk.
+    pub fn context_operations(
+        &self,
+        context: &EffectiveId,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Vec<(EffectiveId, String)>, Stop> {
+        let mut operations: Vec<(EffectiveId, String)> = Vec::new();
+        for (type_id, applications) in &self.applications {
+            if !self.conforms(type_id, context, ctx)? {
+                continue;
+            }
+            for application in applications {
+                operations.push((application.declaring.clone(), application.name.clone()));
+            }
+        }
         operations.sort();
         operations.dedup();
-        operations
+        Ok(operations)
     }
 
     /// `state` as a pre-state anchored at `anchor`, reached by no step.
@@ -420,8 +485,13 @@ impl<'a> ModelSystem<'a> {
     /// # Errors
     ///
     /// [`DeclaredStatesRefusal`] when the model has a relationship or a clock
-    /// member, or a member type's field has no finite domain.
-    pub fn declared_states(&self) -> Result<DeclaredStates<'_, 'a>, DeclaredStatesRefusal> {
+    /// member, or a member type's field has no finite domain;
+    /// [`DeclaredStatesRefusal::Stopped`] when reading the domains stops
+    /// under `ctx`.
+    pub fn declared_states(
+        &self,
+        ctx: &EvalContext<'_>,
+    ) -> Result<DeclaredStates<'_, 'a>, DeclaredStatesRefusal> {
         if self
             .initial_base
             .iter()
@@ -437,7 +507,9 @@ impl<'a> ModelSystem<'a> {
             let Some(keys) = self.universes.get(&population.key) else {
                 continue;
             };
-            let types = self.instantiable(&population.member_types);
+            let types = self
+                .instantiable(&population.member_types, ctx)
+                .map_err(|stop| DeclaredStatesRefusal::Stopped(super::walk::stopped(stop)))?;
             for type_key in &types {
                 for field in self.fields_of(type_key).into_iter().flatten() {
                     if super::domain::Domain::of(
@@ -445,9 +517,11 @@ impl<'a> ModelSystem<'a> {
                         &[],
                         self.types,
                         &self.record_orders,
+                        ctx,
                     )
+                    .map_err(|error| DeclaredStatesRefusal::Stopped(construction_stop(error)))?
                     .is_none()
-                        && !matches!(field.value_type, filament_exact::ValueType::Reference(_))
+                        && !matches!(*field.value_type, filament_exact::ValueType::Reference(_))
                     {
                         return Err(DeclaredStatesRefusal::Field {
                             field: field.name.clone(),
@@ -479,8 +553,12 @@ impl<'a> ModelSystem<'a> {
     }
 
     /// The non-abstract object types that conform to one of `members`, in
-    /// ascending declaration-key order.
-    fn instantiable(&self, members: &[DeclarationKey]) -> Vec<DeclarationKey> {
+    /// ascending declaration-key order, conformance decided under `ctx`.
+    fn instantiable(
+        &self,
+        members: &[DeclarationKey],
+        ctx: &EvalContext<'_>,
+    ) -> Result<Vec<DeclarationKey>, Stop> {
         let mut instantiable = Vec::new();
         for declaration in self.types.object_types() {
             let Some(key) = self.model.type_key(declaration.key()) else {
@@ -489,18 +567,19 @@ impl<'a> ModelSystem<'a> {
             if self.model.is_abstract(key) {
                 continue;
             }
-            let conforms = members.iter().any(|member| {
-                self.model
-                    .type_identity(member)
-                    .is_some_and(|target| self.types.conforms(declaration.key(), target))
-            });
-            if conforms {
-                instantiable.push(key.clone());
+            for member in members {
+                let Some(target) = self.model.type_identity(member) else {
+                    continue;
+                };
+                if self.conforms(&declaration.key(), &target, ctx)? {
+                    instantiable.push(key.clone());
+                    break;
+                }
             }
         }
         instantiable.sort();
         instantiable.dedup();
-        instantiable
+        Ok(instantiable)
     }
 
     /// FR-120 "Invariants": the invariant and unit-bound findings of
@@ -534,7 +613,17 @@ impl<'a> ModelSystem<'a> {
         select: &dyn Fn(NodeKey) -> bool,
         ctx: &mut EvalContext<'_>,
     ) -> Result<OperationCases, ExpansionStop> {
-        self.operation_cases_of(state, declaring, name, receiver, None, select, ctx)
+        self.operation_cases_of(
+            state,
+            OperationRef {
+                declaring,
+                name,
+                receiver,
+            },
+            None,
+            select,
+            ctx,
+        )
     }
 
     /// FSpec FR-485 "Replay": [`Self::operation_cases`] of the one recorded
@@ -549,14 +638,12 @@ impl<'a> ModelSystem<'a> {
     pub fn operation_cases_bound(
         &self,
         state: &ModelSimState,
-        declaring: EffectiveId,
-        name: &str,
-        receiver: EffectiveId,
+        operation: OperationRef<'_>,
         bound: &BoundApplication,
         select: &dyn Fn(NodeKey) -> bool,
         ctx: &mut EvalContext<'_>,
     ) -> Result<OperationCases, ExpansionStop> {
-        self.operation_cases_of(state, declaring, name, receiver, Some(bound), select, ctx)
+        self.operation_cases_of(state, operation, Some(bound), select, ctx)
     }
 
     /// Check the effective precondition of a supplied, typed operation
@@ -575,7 +662,7 @@ impl<'a> ModelSystem<'a> {
         (receiver, arguments): (&ObjectReference, &[(String, Value)]),
         ctx: &mut EvalContext<'_>,
     ) -> Result<super::ContractEntryOutcome, ExpansionStop> {
-        let mut walk = match root {
+        let walk = match root {
             Some(root) => {
                 let mut walk = super::walk::walk_with_observation(
                     self,
@@ -624,12 +711,12 @@ impl<'a> ModelSystem<'a> {
             if &row.reference != receiver {
                 continue;
             }
-            let Some(application) = self.application_at(row, &operation) else {
+            let Some(application) = self.application_at(row, &operation, &walk.ctx())? else {
                 continue;
             };
-            let clauses = walk.model_selected(row, application, |_| true);
+            let clauses = walk.model_selected(row, application, |_| true)?;
             let ordinary = super::contracts::conjunction(&walk, &clauses.preconditions, |info| {
-                Ok(frames::pre_observations(&walk, info, row, arguments))
+                frames::pre_observations(&walk, info, row, arguments)
             })?;
             let population = walk.observation.environment.population_node(
                 &fsl_semantics::model::key::PopulationKey::from_declaration(&row.population),
@@ -663,18 +750,11 @@ impl<'a> ModelSystem<'a> {
     fn operation_cases_of(
         &self,
         state: &ModelSimState,
-        declaring: EffectiveId,
-        name: &str,
-        receiver: EffectiveId,
+        operation: OperationRef<'_>,
         bound: Option<&BoundApplication>,
         select: &dyn Fn(NodeKey) -> bool,
         ctx: &mut EvalContext<'_>,
     ) -> Result<OperationCases, ExpansionStop> {
-        let operation = OperationRef {
-            declaring,
-            name,
-            receiver,
-        };
         let walk = walk_of(self, state, None, ctx)?;
         let mut budget = self.budget();
         let mut contract = Vec::new();
@@ -684,10 +764,10 @@ impl<'a> ModelSystem<'a> {
             if bound.is_some_and(|bound| !bound.binds(&row.reference)) {
                 continue;
             }
-            let Some(application) = self.application_at(row, &operation) else {
+            let Some(application) = self.application_at(row, &operation, &walk.ctx())? else {
                 continue;
             };
-            let clauses = walk.selected(row, application, select);
+            let clauses = walk.selected(row, application, select)?;
             let outputs = frames::Outputs {
                 recommendations: None,
                 contract: &mut contract,
@@ -806,11 +886,11 @@ impl<'a> ModelSystem<'a> {
             if bound.is_some_and(|bound| !bound.binds(&row.reference)) {
                 continue;
             }
-            let Some(application) = self.application_at(row, &operation) else {
+            let Some(application) = self.application_at(row, &operation, &walk.ctx())? else {
                 continue;
             };
             if walk
-                .selected(row, application, |identity| identity == info.identity)
+                .selected(row, application, |identity| identity == info.identity)?
                 .preconditions
                 .is_empty()
             {

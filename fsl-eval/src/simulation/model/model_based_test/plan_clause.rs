@@ -126,6 +126,7 @@ where
             instance,
             states,
             capture_values: Vec::new(),
+            capture_lease: None,
             selected_activation: None,
             plan_stutter,
         };
@@ -161,6 +162,9 @@ pub(super) struct ModelTemporalLetters<'l, 's, 'a> {
     pub(super) states: &'l [ModelSimState],
     /// Capture values fixed at each origin or activating position.
     pub(super) capture_values: Vec<(u64, Vec<Value>)>,
+    /// The builder storage held for `capture_values`' slots, grown before
+    /// the vector grows and released with it.
+    pub(super) capture_lease: Option<filament_exact::StorageLease>,
     /// The on-each activation whose captures subsequent atoms read.
     pub(super) selected_activation: Option<u64>,
     /// Only the plan adapter maps transient/periodic positions to final state.
@@ -202,12 +206,13 @@ impl crate::temporal::TemporalLetters for ModelTemporalLetters<'_, '_, '_> {
     fn begin_position(
         &mut self,
         position: crate::temporal::TemporalPosition,
-        _ctx: &EvalContext<'_>,
+        ctx: &EvalContext<'_>,
     ) -> Result<(), crate::temporal::LetterStop> {
         crate::model_subject::ModelLetters::begin_temporal_position(
             self.letters,
             self.state(position)?,
             position,
+            ctx,
         )
     }
 
@@ -272,6 +277,7 @@ impl crate::temporal::TemporalLetters for ModelTemporalLetters<'_, '_, '_> {
             .map_err(crate::temporal::LetterStop::from)?;
         super::capture_storage::retain_capture(
             &mut self.capture_values,
+            &mut self.capture_lease,
             position.index(),
             values,
             ctx,

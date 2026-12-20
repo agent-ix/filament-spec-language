@@ -12,6 +12,7 @@ use filament_exact::{
     StorageBudget, Timestamp, UnitId, Uuid, Value, VariantId,
 };
 use filament_semantic_value::declaration::{CompositeDeclaration, CompositeShape, TypeEnvironment};
+use filament_semantic_value::enumeration::{EnumMemberIndex, EnumValue};
 use fsl_semantics::model::state::{ModelState, StateField, StateModel, StateObject};
 use ix_trace_rs::implements;
 
@@ -65,11 +66,6 @@ fn write_hex(output: &mut impl std::fmt::Write, bytes: &[u8]) -> std::fmt::Resul
         output.write_char(char::from(HEX[usize::from(*byte & 0x0f)]))?;
     }
     Ok(())
-}
-fn hex_bytes(bytes: &[u8]) -> String {
-    let mut text = String::with_capacity(bytes.len().saturating_mul(2));
-    write_hex(&mut text, bytes).expect("writing hexadecimal to String succeeds");
-    text
 }
 struct HexBytes<'a>(&'a [u8]);
 impl std::fmt::Display for HexBytes<'_> {
@@ -135,6 +131,13 @@ pub(super) trait ValueSink: StructuralSink {
         types: &'t TypeEnvironment,
         key: &NodeKey,
     ) -> Result<Option<&'t CompositeDeclaration>, Self::Error>;
+    /// The enumeration member `value` names among `members`, resolved under
+    /// this sink's bounds.
+    fn enum_member<'t>(
+        &mut self,
+        members: &'t EnumMemberIndex,
+        value: &VariantId,
+    ) -> Result<Option<&'t EnumValue>, Self::Error>;
     /// Whether `value` is the member `case` of the enumeration declared by
     /// `owner`.
     fn variant(
@@ -223,8 +226,12 @@ struct Retained<'w, 'a> {
 impl<'w, 'a> Retained<'w, 'a> {
     fn funded(funded: &'w Funded<'a>) -> Self {
         Self {
+            stack: Vec::new(),
+            root: None,
             funded: Some(funded),
-            ..Self::default()
+            ordinary: std::cell::OnceCell::new(),
+            cleanup: Vec::new(),
+            cleanup_slots: 0,
         }
     }
 
@@ -538,10 +545,13 @@ impl ValueSink for Retained<'_, '_> {
                 object_type,
                 object,
                 names,
-            } => match names.reference(model, object_type, object) {
-                Some(named) => return self.push_named(named),
-                None => Enc::Unencodable("an object whose reference does not resolve"),
-            },
+            } => {
+                let (bounds, storage) = self.kernel();
+                match names.reference(model, object_type, object, bounds, storage)? {
+                    Some(named) => return self.push_named(named),
+                    None => Enc::Unencodable("an object whose reference does not resolve"),
+                }
+            }
             Scalar::PopulationName { population, names } => {
                 return self.push_named(names.population(population))
             }
@@ -646,7 +656,17 @@ impl ValueSink for Retained<'_, '_> {
         types: &'t TypeEnvironment,
         key: &NodeKey,
     ) -> Result<Option<&'t CompositeDeclaration>, Self::Error> {
-        Ok(types.composite(key.clone()))
+        let (bounds, storage) = self.kernel();
+        Ok(types.composite(key, bounds, storage)?)
+    }
+
+    fn enum_member<'t>(
+        &mut self,
+        members: &'t EnumMemberIndex,
+        value: &VariantId,
+    ) -> Result<Option<&'t EnumValue>, Self::Error> {
+        let (bounds, storage) = self.kernel();
+        Ok(members.resolve(value, bounds, storage)?)
     }
 
     fn variant(
@@ -663,7 +683,18 @@ impl ValueSink for Retained<'_, '_> {
         model: &StateModel,
         object_type: &DeclarationKey,
     ) -> Result<Option<Vec<StateField>>, Self::Error> {
-        Ok(model.fields(object_type).ok().flatten())
+        let (bounds, storage) = self.kernel();
+        match model.fields(object_type, bounds, storage) {
+            Ok(fields) => Ok(fields),
+            Err(fsl_semantics::model::observation::AdmissionFailure::Stopped(stop)) => {
+                Err(ModelKeyError::Stopped(stop))
+            }
+            // A field owner with no declaration key is a model fault: the
+            // key has no encoding rather than a silently omitted field.
+            Err(_) => Err(ModelKeyError::Unsupported(
+                "an object type whose field owner has no declaration",
+            )),
+        }
     }
 
     fn cached_fields<'t>(
@@ -679,7 +710,10 @@ impl ValueSink for Retained<'_, '_> {
         object: &'v StateObject,
         key: &DeclarationKey,
     ) -> Result<Option<Field<'v>>, Self::Error> {
-        Ok(object.fields.get(key).map(Field::Borrowed))
+        Ok(object
+            .fields
+            .get(key)
+            .map(|value| Field::Borrowed(value)))
     }
 
     fn declaration_equal(
@@ -763,35 +797,60 @@ impl StructuralSink for Retained<'_, '_> {
     }
 }
 
-struct InitialProjectionSink<'a> {
-    retained: Retained<'static, 'static>,
+struct InitialProjectionSink<'a, 'w, 'f> {
+    retained: Retained<'w, 'f>,
     overrides: &'a InitialOverrides,
     selected: Option<&'a BTreeMap<DeclarationKey, Value>>,
     renaming: &'a InitialRenaming,
 }
 
-impl InitialProjectionSink<'_> {
-    fn renamed(&self, reference: &ObjectReference) -> Option<ObjectReference> {
+impl InitialProjectionSink<'_, '_, '_> {
+    /// The reference this projection's renaming gives `reference`, built
+    /// under the retained bounds; `None` when no renaming applies.
+    fn renamed(
+        &self,
+        reference: &ObjectReference,
+    ) -> Result<Option<ObjectReference>, ModelKeyError> {
         let key = reference.object().as_str();
-        self.renaming.iter().find_map(|(universes, mapping)| {
+        let Some(identity) = self.renaming.iter().find_map(|(universes, mapping)| {
             if !universes.contains(reference.universe()) {
                 return None;
             }
-            let identity = mapping.get(key)?;
-            Some(ObjectReference::new(
-                reference.universe().clone(),
-                reference.object_type().clone(),
-                filament_exact::ObjectId::new(identity.clone()).ok()?,
-            ))
-        })
+            mapping.get(key)
+        }) else {
+            return Ok(None);
+        };
+        let (bounds, storage) = self.retained.kernel();
+        let object = filament_exact::ObjectId::construct(identity.clone(), bounds, storage)?;
+        Ok(Some(ObjectReference::construct(
+            reference.universe().clone(),
+            reference.object_type().clone(),
+            object,
+            bounds,
+            storage,
+        )?))
     }
 
-    fn finish(self) -> Enc {
-        self.retained.finish()
+    /// Read the projected root while the funded tree stays owned by its
+    /// cleanup scope.
+    fn inspect<T>(
+        &self,
+        inspect: impl FnOnce(&Enc) -> Result<T, ModelKeyError>,
+    ) -> Result<T, ModelKeyError> {
+        assert!(
+            self.retained.stack.is_empty(),
+            "the private projection closes every container"
+        );
+        inspect(
+            self.retained
+                .root
+                .as_ref()
+                .expect("the private projection emits one root"),
+        )
     }
 }
 
-impl StructuralSink for InitialProjectionSink<'_> {
+impl StructuralSink for InitialProjectionSink<'_, '_, '_> {
     type Error = ModelKeyError;
 
     fn begin_object(&mut self) -> Result<(), Self::Error> {
@@ -817,7 +876,7 @@ impl StructuralSink for InitialProjectionSink<'_> {
     }
 }
 
-impl ValueSink for InitialProjectionSink<'_> {
+impl ValueSink for InitialProjectionSink<'_, '_, '_> {
     #[implements("FR-120-AC-4")]
     fn empty_map(&mut self) -> Result<(), Self::Error> {
         project_empty_map(self)
@@ -830,7 +889,7 @@ impl ValueSink for InitialProjectionSink<'_> {
     }
     fn reference(&mut self, value: &ObjectReference) -> Result<(), Self::Error> {
         self.retained
-            .reference(&self.renamed(value).unwrap_or_else(|| value.clone()))
+            .reference(&self.renamed(value)?.unwrap_or_else(|| value.clone()))
     }
     fn scalar(&mut self, source: Scalar<'_>) -> Result<(), Self::Error> {
         match source {
@@ -840,8 +899,18 @@ impl ValueSink for InitialProjectionSink<'_> {
                 object,
                 names,
             } => {
-                if let Ok(reference) = model.object_reference(object_type, object) {
-                    if let Some(renamed) = self.renamed(&reference) {
+                let (bounds, storage) = self.retained.kernel();
+                let resolved = match model.object_reference(object_type, object, bounds, storage) {
+                    Ok(reference) => Some(reference),
+                    Err(fsl_semantics::model::observation::AdmissionFailure::Stopped(stop)) => {
+                        return Err(ModelKeyError::Stopped(stop))
+                    }
+                    // An unresolved reference writes as the retained sink
+                    // writes it: unencodable.
+                    Err(_) => None,
+                };
+                if let Some(reference) = resolved {
+                    if let Some(renamed) = self.renamed(&reference)? {
                         return self.retained.scalar(Scalar::ModelReference {
                             model,
                             object_type,
@@ -872,6 +941,13 @@ impl ValueSink for InitialProjectionSink<'_> {
         key: &NodeKey,
     ) -> Result<Option<&'t CompositeDeclaration>, Self::Error> {
         self.retained.composite(types, key)
+    }
+    fn enum_member<'t>(
+        &mut self,
+        members: &'t EnumMemberIndex,
+        value: &VariantId,
+    ) -> Result<Option<&'t EnumValue>, Self::Error> {
+        self.retained.enum_member(members, value)
     }
     fn variant(
         &mut self,
@@ -910,7 +986,10 @@ impl ValueSink for InitialProjectionSink<'_> {
     ) -> Result<Option<Field<'v>>, Self::Error> {
         if let Some(value) = self.selected.and_then(|fields| fields.get(key)) {
             let (bounds, storage) = self.retained.kernel();
-            return Ok(Some(Field::Copied(value.checked_copy(bounds, storage)?)));
+            let copied = value.checked_copy(bounds, storage)?;
+            return Ok(Some(Field::Copied(filament_exact::StorageBox::admitted(
+                copied, bounds, storage,
+            )?)));
         }
         self.retained.field(object, key)
     }
@@ -1118,47 +1197,53 @@ pub(super) fn object(
     retained(|sink| project_object(sink, model, source, typing, Some(placeholder)))
 }
 
+/// Project the initial record of one object under the route `funded` and
+/// read it with `inspect` while its tree stays owned by the cleanup scope.
 #[implements("FR-120-AC-37", "FR-126-AC-26")]
-pub(super) fn initial_object(
-    model: &StateModel,
-    source: &StateObject,
+pub(super) fn with_initial_object<T>(
+    source: (&StateModel, &StateObject),
     identity: (&DeclarationKey, &str),
     typing: Typing<'_>,
     placeholder: &Placeholder<'_>,
-    overrides: &InitialOverrides,
-    renaming: &InitialRenaming,
-) -> Enc {
+    (overrides, renaming): (&InitialOverrides, &InitialRenaming),
+    funded: &Funded<'_>,
+    inspect: impl FnOnce(&Enc) -> Result<T, ModelKeyError>,
+) -> Result<T, ModelKeyError> {
+    let (model, source) = source;
     let mut sink = InitialProjectionSink {
-        retained: Retained::default(),
+        retained: Retained::funded(funded),
         overrides,
         selected: None,
         renaming,
     };
     sink.select_object(identity.0, identity.1);
-    let _ = project_object(&mut sink, model, source, typing, Some(placeholder));
-    sink.finish()
+    project_object(&mut sink, model, source, typing, Some(placeholder))?;
+    sink.inspect(inspect)
 }
 
 pub(super) fn model_state(model: &StateModel, state: &ModelState, typing: Typing<'_>) -> Enc {
     retained(|sink| project_model_state(sink, model, state, typing))
 }
 
+/// Project the initial model state under the route `funded` and read it with
+/// `inspect` while its tree stays owned by the cleanup scope.
 #[implements("FR-120-AC-37", "FR-126-AC-26")]
-pub(super) fn initial_model_state(
+pub(super) fn with_initial_model_state<T>(
     model: &StateModel,
     state: &ModelState,
     typing: Typing<'_>,
-    overrides: &InitialOverrides,
-    renaming: &InitialRenaming,
-) -> Enc {
+    (overrides, renaming): (&InitialOverrides, &InitialRenaming),
+    funded: &Funded<'_>,
+    inspect: impl FnOnce(&Enc) -> Result<T, ModelKeyError>,
+) -> Result<T, ModelKeyError> {
     let mut sink = InitialProjectionSink {
-        retained: Retained::default(),
+        retained: Retained::funded(funded),
         overrides,
         selected: None,
         renaming,
     };
-    let _ = project_model_state(&mut sink, model, state, typing);
-    sink.finish()
+    project_model_state(&mut sink, model, state, typing)?;
+    sink.inspect(inspect)
 }
 
 fn tagged<S: StructuralSink>(
@@ -1550,12 +1635,11 @@ fn enum_member<'t, S: ValueSink>(
             }
         }
     }
-    if let Some(member) = typing
-        .enum_members
-        .and_then(|members| members.resolve(value.clone()))
-    {
-        sink.visit()?;
-        return Ok(Some((member.declaration(), member.case())));
+    if let Some(members) = typing.enum_members {
+        if let Some(member) = sink.enum_member(members, value)? {
+            sink.visit()?;
+            return Ok(Some((member.declaration(), member.case())));
+        }
     }
     Ok(None)
 }

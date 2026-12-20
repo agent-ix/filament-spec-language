@@ -703,9 +703,10 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
         let (_, source_key) = self.source.system().state_key(
             state.source.discrete(),
             filament_semantic_value::identity_limits::IdentityLimits::default(),
+            ctx,
         )?;
         let mut key = source_key.hex();
-        self.push_source_clocks(&mut key, state, &numbers)?;
+        self.push_source_clocks(&mut key, state, &numbers, ctx)?;
         // The vector reflects source-transition ordering; that order does
         // not change future scheduling, so key live jobs by their stable
         // task slot to merge equivalent release interleavings.
@@ -772,6 +773,7 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
         key: &mut String,
         state: &TaskProductState,
         numbers: &Numbers<'_>,
+        ctx: &EvalContext<'_>,
     ) -> Result<(), TaskProductStateKeyRefusal> {
         for (place, value) in self
             .source
@@ -780,7 +782,18 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
             .zip(state.source.clocks().values())
         {
             key.push('|');
-            if !self.source.live(place, state.source.discrete()) {
+            let live = self
+                .source
+                .live(place, state.source.discrete(), ctx)
+                .map_err(|stop| match stop.into_kernel_stop() {
+                    Ok(stop) => TaskProductStateKeyRefusal::Stopped(stop),
+                    Err(_) => TaskProductStateKeyRefusal::Source(
+                        fsl_foundation::diagnostic::EncodingRefusal::NoEncoding(
+                            "timed source clock place".to_owned(),
+                        ),
+                    ),
+                })?;
+            if !live {
                 key.push('-');
                 continue;
             }
@@ -817,9 +830,10 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
         let (_, source_key) = self.source.system().state_key(
             state.source.discrete(),
             filament_semantic_value::identity_limits::IdentityLimits::default(),
+            ctx,
         )?;
         let mut key = source_key.hex();
-        self.push_source_clocks(&mut key, state, &numbers)?;
+        self.push_source_clocks(&mut key, state, &numbers, ctx)?;
         key.push('|');
         key.push(match state.criticality_mode {
             CriticalityMode::Lo => 'l',

@@ -75,11 +75,12 @@ impl GuardedMemo {
         &self,
         system: &ModelSystem<'_>,
         key: &StateKey,
-        anchor: Option<&SelectedAnchor>,
         state: &ModelSimState,
         steps: &GuardedSteps,
         candidates: u64,
-    ) {
+        ctx: &crate::context::EvalContext<'_>,
+    ) -> Result<(), filament_exact::Stop> {
+        let anchor = state.anchor();
         let base = {
             let entries = self.entries.lock().expect("task-source memo lock");
             if entries.get(key).is_some_and(|rows| {
@@ -87,7 +88,7 @@ impl GuardedMemo {
                     held.as_ref() == anchor && same_custody(custody.as_ref(), state)
                 })
             }) {
-                return;
+                return Ok(());
             }
             entry_units(
                 entries.get(key).map_or(0, Vec::capacity),
@@ -95,23 +96,24 @@ impl GuardedMemo {
                 anchor,
                 state,
                 steps,
-            )
+                ctx,
+            )?
         };
         let Some(mut admitted) = base else {
-            return;
+            return Ok(());
         };
         if !system.try_retain_model_result(admitted) {
-            return;
+            return Ok(());
         }
         // A prepared key is also reachable through application-state clones.
         // Admit its storage before publishing it into the shared OnceLock,
         // even when subsequent memo insertion is declined.
         for step in &steps.steps {
-            let Some((_, units)) = system.optional_source_key(&step.post) else {
-                return;
+            let Some((_, units)) = system.optional_source_key(&step.post, ctx)? else {
+                return Ok(());
             };
             let Some(total) = admitted.checked_add(units) else {
-                return;
+                return Ok(());
             };
             admitted = total;
         }
@@ -121,7 +123,7 @@ impl GuardedMemo {
                 held.as_ref() == anchor && same_custody(custody.as_ref(), state)
             })
         }) {
-            return;
+            return Ok(());
         }
         // Other callers can have populated shared keys or inserted anchor
         // rows during preparation. Recount and admit the current delta.
@@ -131,15 +133,17 @@ impl GuardedMemo {
             anchor,
             state,
             steps,
-        ) else {
-            return;
+            ctx,
+        )?
+        else {
+            return Ok(());
         };
         if !system.try_retain_model_result(required.saturating_sub(admitted)) {
-            return;
+            return Ok(());
         }
         let rows = entries.entry(key.clone()).or_default();
         if rows.try_reserve_exact(1).is_err() {
-            return;
+            return Ok(());
         }
         rows.push((
             anchor.cloned(),
@@ -152,6 +156,7 @@ impl GuardedMemo {
                 candidates,
             }),
         ));
+        Ok(())
     }
 
     #[cfg(feature = "test-support")]
@@ -172,12 +177,16 @@ fn entry_units(
     anchor: Option<&SelectedAnchor>,
     state: &ModelSimState,
     steps: &GuardedSteps,
-) -> Option<u64> {
-    let bytes = retained_bytes(key, anchor, state, steps)?.checked_add(
-        rows.checked_add(1)?
-            .checked_mul(std::mem::size_of::<Anchored>())?,
-    )?;
-    u64::try_from(bytes).ok()
+    ctx: &crate::context::EvalContext<'_>,
+) -> Result<Option<u64>, filament_exact::Stop> {
+    let Some(bytes) = retained_bytes(key, anchor, state, steps, ctx)? else {
+        return Ok(None);
+    };
+    let total = rows
+        .checked_add(1)
+        .and_then(|rows| rows.checked_mul(std::mem::size_of::<Anchored>()))
+        .and_then(|rows| bytes.checked_add(rows));
+    Ok(total.and_then(|total| u64::try_from(total).ok()))
 }
 
 #[implements("FR-277-AC-1")]
@@ -186,7 +195,16 @@ fn retained_bytes(
     anchor: Option<&SelectedAnchor>,
     state: &ModelSimState,
     steps: &GuardedSteps,
-) -> Option<usize> {
+    ctx: &crate::context::EvalContext<'_>,
+) -> Result<Option<usize>, filament_exact::Stop> {
+    let (bounds, storage) = (ctx.bounds(), ctx.builder());
+    let custody = match state.origin_custody() {
+        Some((indices, writes)) => retained::origin_custody(indices, writes, bounds, storage)?,
+        None => Some(0),
+    };
+    let Some(custody) = custody else {
+        return Ok(None);
+    };
     let mut bytes = std::mem::size_of::<Cached>()
         .saturating_add(4 * std::mem::size_of::<usize>())
         .saturating_add(std::mem::align_of::<std::sync::atomic::AtomicUsize>() - 1)
@@ -194,23 +212,30 @@ fn retained_bytes(
         .saturating_add(key.as_bytes().len())
         .saturating_add(anchor.map_or(0, |anchor| anchor.name.capacity()))
         .saturating_add(retained::vector(&steps.steps))
-        .saturating_add(match state.origin_custody() {
-            Some((indices, writes)) => retained::origin_custody(indices, writes)?,
-            None => 0,
-        });
+        .saturating_add(custody);
     for step in &steps.steps {
-        bytes = bytes.saturating_add(step_bytes(step)?);
+        let Some(step) = step_bytes(step, ctx)? else {
+            return Ok(None);
+        };
+        bytes = bytes.saturating_add(step);
     }
-    (bytes != usize::MAX).then_some(bytes)
+    Ok((bytes != usize::MAX).then_some(bytes))
 }
 
 #[implements("FR-277-AC-1")]
-fn step_bytes(step: &GuardedStep) -> Option<usize> {
+fn step_bytes(
+    step: &GuardedStep,
+    ctx: &crate::context::EvalContext<'_>,
+) -> Result<Option<usize>, filament_exact::Stop> {
+    let (bounds, storage) = (ctx.bounds(), ctx.builder());
+    let Some(post) = step.post.retained_bytes(bounds, storage)? else {
+        return Ok(None);
+    };
     let mut bytes = std::mem::size_of::<GuardedStep>()
         .saturating_add(retained::transition(&step.transition))
-        .saturating_add(retained::reference(&step.receiver))
+        .saturating_add(retained::reference(&step.receiver, bounds, storage)?)
         .saturating_add(step.operation.capacity())
-        .saturating_add(step.post.retained_bytes()?)
+        .saturating_add(post)
         .saturating_add(retained::vector(&step.parts))
         .saturating_add(retained::vector(&step.resets))
         .saturating_add(retained::vector(&step.carries))
@@ -219,11 +244,11 @@ fn step_bytes(step: &GuardedStep) -> Option<usize> {
     for part in &step.parts {
         bytes = bytes.saturating_add(retained::vector(part));
         for constraint in part {
-            bytes = bytes.saturating_add(retained::rational(constraint.bound()));
+            bytes = bytes.saturating_add(retained::rational(constraint.bound(), bounds, storage)?);
         }
     }
     for (_, value) in &step.resets {
-        bytes = bytes.saturating_add(retained::rational(value));
+        bytes = bytes.saturating_add(retained::rational(value, bounds, storage)?);
     }
     for guard in &step.guards {
         bytes = bytes.saturating_add(guard.capacity());
@@ -234,7 +259,7 @@ fn step_bytes(step: &GuardedStep) -> Option<usize> {
             .saturating_add(release.task.capacity())
             .saturating_add(retained::declaration(&release.operation));
     }
-    (bytes != usize::MAX).then_some(bytes)
+    Ok((bytes != usize::MAX).then_some(bytes))
 }
 
 #[cfg(test)]

@@ -1154,9 +1154,11 @@ fn contract_target_operation_cases(
         match contract_target_bound(target, recorded, declaring, name, anchor) {
             Some(bound) => target.concrete.operation_cases_bound(
                 state,
-                declaring.clone(),
-                name,
-                receiver,
+                fsl_eval::simulation::model::OperationRef {
+                    declaring: declaring.clone(),
+                    name,
+                    receiver,
+                },
                 &bound,
                 select,
             )?,

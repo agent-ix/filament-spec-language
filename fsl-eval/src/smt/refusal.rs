@@ -382,6 +382,30 @@ impl From<filament_exact::Stop> for SmtEncodingRefusal {
     }
 }
 
+impl SmtEncodingRefusal {
+    /// The refusal of a subject that did not admit, as `refused` names it; a
+    /// stop met during admission stays a stop.
+    pub(crate) fn admission(
+        failure: AdmissionFailure,
+        refused: impl FnOnce(AdmissionFailure) -> Self,
+    ) -> Self {
+        match failure {
+            AdmissionFailure::Stopped(stop) => Self::Stopped(stop),
+            other => refused(other),
+        }
+    }
+
+    /// The refusal of the instancing outcome `failure` (FR-315 rows 5 to 8);
+    /// a stop met while instancing stays a stop.
+    pub(crate) fn instancing(failure: crate::simulation::model::NoClaimInstances) -> Self {
+        use crate::simulation::model::NoClaimInstances;
+        match failure {
+            NoClaimInstances::NotSimulated(NotSimulated::Stopped(stop)) => Self::Stopped(stop),
+            other => Refusal::from(other).into(),
+        }
+    }
+}
+
 /// FR-315 rows 5 to 8: the refusal of each of FR-125's instancing outcomes,
 /// in the one order [`crate::simulation::model::ModelSystem::claim_instances`]
 /// reports them.

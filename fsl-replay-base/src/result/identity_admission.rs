@@ -3,21 +3,32 @@
 
 use crate::result::CauseCodecError;
 use filament_canonical::{Document, Node, NodeRef, ReservationRequest};
-use filament_contract_model::{CheckedTraversalBudget, CheckedTraversalCharge};
-use filament_exact::{EffectiveId, IntegerDecimalBudget};
+use filament_contract_model::CheckedTraversalBudget;
+use filament_exact::{Bounds, EffectiveId, StorageBudget};
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
 use ix_trace_rs::implements;
 
+/// The request's output owner beside the caller's bounds and storage owner:
+/// canonical reads charge the output owner, and kernel and checked-package
+/// reads run under the bounds and storage.
 #[doc(hidden)]
 pub struct IdentityAdmission<'a> {
     pub(crate) owner: &'a mut OutputAdmission,
+    bounds: &'a Bounds,
+    storage: &'a StorageBudget,
     denied: Option<OutputAdmissionFailure>,
 }
 impl<'a> IdentityAdmission<'a> {
     #[doc(hidden)]
-    pub fn new(owner: &'a mut OutputAdmission) -> Self {
+    pub fn new(
+        owner: &'a mut OutputAdmission,
+        bounds: &'a Bounds,
+        storage: &'a StorageBudget,
+    ) -> Self {
         Self {
             owner,
+            bounds,
+            storage,
             denied: None,
         }
     }
@@ -60,71 +71,11 @@ impl filament_canonical::Reservation for IdentityAdmission<'_> {
 }
 impl CheckedTraversalBudget for IdentityAdmission<'_> {
     type Error = CauseCodecError;
-    fn charge(&mut self, event: CheckedTraversalCharge) -> Result<(), Self::Error> {
-        match event {
-            CheckedTraversalCharge::Work { units, .. } => self.owner.admit_work(
-                u64::try_from(units).map_err(|_| CauseCodecError::PathAdmissionSizeOverflow)?,
-            ),
-            CheckedTraversalCharge::Storage { footprint, .. } => {
-                self.owner.admit_output_materialization(
-                    usize::try_from(footprint.owned_bytes)
-                        .map_err(|_| CauseCodecError::PathAdmissionSizeOverflow)?,
-                )
-            }
-            CheckedTraversalCharge::AllocationReservation { bytes, .. } => {
-                self.owner.admit_output_materialization(bytes)
-            }
-        }
-        .map_err(CauseCodecError::OutputAdmission)
+    fn bounds(&self) -> &Bounds {
+        self.bounds
     }
-}
-impl filament_exact::Reservation for IdentityAdmission<'_> {
-    fn reserve(&mut self, bytes: usize) -> Result<(), filament_exact::ReservationDenied> {
-        let result = self.owner.admit_output_materialization(bytes);
-        self.remember(result)
-            .map_err(|()| filament_exact::ReservationDenied)
-    }
-    #[implements("FSpec-FR-331-AC-87")]
-    fn mechanical_work(&mut self, units: u64) -> Result<(), filament_exact::ReservationDenied> {
-        let result = self.owner.admit_work(units);
-        self.remember(result)
-            .map_err(|()| filament_exact::ReservationDenied)
-    }
-    #[implements("FSpec-FR-331-AC-87")]
-    fn initialize_integer(
-        &mut self,
-        previous_limbs32: usize,
-        initialized_limbs32: usize,
-    ) -> Result<(), filament_exact::ReservationDenied> {
-        let result = self.owner.admit_value_funding(
-            filament_exact::ValueFundingRequest::InitializeInteger {
-                previous_limbs32,
-                initialized_limbs32,
-            },
-        );
-        self.remember(result)
-            .map_err(|()| filament_exact::ReservationDenied)
-    }
-    fn initialize_payload(
-        &mut self,
-        retention: filament_exact::ValueRetention,
-        bytes: usize,
-    ) -> Result<(), filament_exact::ReservationDenied> {
-        let result = self.owner.admit_value_funding(
-            filament_exact::ValueFundingRequest::InitializePayload {
-                retention,
-                initialized_bytes: bytes,
-            },
-        );
-        self.remember(result)
-            .map_err(|()| filament_exact::ReservationDenied)
-    }
-}
-impl IntegerDecimalBudget for IdentityAdmission<'_> {
-    fn work(&mut self, units: u64) -> Result<(), filament_exact::ReservationDenied> {
-        let result = self.owner.admit_work(units);
-        self.remember(result)
-            .map_err(|()| filament_exact::ReservationDenied)
+    fn storage(&self) -> &StorageBudget {
+        self.storage
     }
 }
 
@@ -133,10 +84,12 @@ pub(crate) fn identity_document(
     text: &str,
     owner: &mut OutputAdmission,
     canonical: bool,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<Document, CauseCodecError> {
     let bound =
         u64::try_from(text.len()).map_err(|_| CauseCodecError::PathAdmissionSizeOverflow)?;
-    let mut admission = IdentityAdmission::new(owner);
+    let mut admission = IdentityAdmission::new(owner, bounds, storage);
     let document =
         filament_canonical::read_with_reservation(text.as_bytes(), bound, &mut admission);
     admission.stopped()?;

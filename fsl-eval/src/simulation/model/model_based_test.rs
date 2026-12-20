@@ -752,7 +752,7 @@ pub const MAX_CASES_COUNT: u64 = (1 << 53) - 1;
 #[derive(Clone)]
 pub enum ModelBasedTestInput<'a> {
     /// An S4 source package.
-    Source(ModelCheckInput<'a>),
+    Source(Box<ModelCheckInput<'a>>),
     /// A model input prepared from admitted package facts and original supply.
     Package(&'a super::PackageModelInput<'a>),
 }
@@ -760,7 +760,7 @@ pub enum ModelBasedTestInput<'a> {
 impl ModelBasedTestInput<'_> {
     fn input(&self) -> ModelCheckInput<'_> {
         match self {
-            Self::Source(input) => input.clone(),
+            Self::Source(input) => ModelCheckInput::clone(input),
             Self::Package(package) => package.input(),
         }
     }
@@ -808,7 +808,14 @@ fn run_model_based_test_with_model(
     let mut record = match &package {
         ModelBasedTestInput::Source(input) => {
             let source = source_owner(input).map_err(request_error)?;
-            run_selected_clause(source, input.clone(), request, model, admission, ctx)?
+            run_selected_clause(
+                source,
+                ModelCheckInput::clone(input),
+                request,
+                model,
+                admission,
+                ctx,
+            )?
         }
         ModelBasedTestInput::Package(input) => {
             run_selected_package_clause(input, request, model, admission, ctx)?
@@ -1591,7 +1598,7 @@ fn run_model_based_test_with_system_and_admission(
         }
     }
     let reached = match &outcome {
-        Err(ModelBasedTestError::Expansion(stop)) => ReachedBound::of_expansion(system, stop),
+        Err(ModelBasedTestError::Expansion(stop)) => ReachedBound::of_expansion(ctx, system, stop),
         Err(ModelBasedTestError::Stopped(stop)) => ReachedBound::of_stop(ctx, stop),
         Err(ModelBasedTestError::TemporalLetters(crate::temporal::LetterStop::Incomplete(
             record,
@@ -1697,12 +1704,18 @@ impl ReachedBound {
 
     /// The bound a stopped expansion reached; `None` when it stopped for
     /// another reason.
-    fn of_expansion(system: &ModelSystem<'_>, stop: &ExpansionStop) -> Option<Self> {
+    fn of_expansion(
+        ctx: &EvalContext<'_>,
+        system: &ModelSystem<'_>,
+        stop: &ExpansionStop,
+    ) -> Option<Self> {
         match stop.limit.as_ref()? {
             ExpansionLimit::MaxCandidates => Some(Self::candidates(system)),
-            // The expansion stop keeps the limit, not the kernel stop whose
-            // setting and bound the portable record reads.
-            ExpansionLimit::ValueLimit(_) | ExpansionLimit::Storage(_) => None,
+            // The carried kernel stop has the setting and bound the portable
+            // record reads; a limit without one names no configured bound.
+            ExpansionLimit::ValueLimit(_) | ExpansionLimit::Storage(_) => {
+                Self::of_stop(ctx, stop.kernel_stop()?)
+            }
         }
     }
 }
@@ -2613,7 +2626,9 @@ fn run_model_based_value_function(
                     choice: u32::try_from(parameter_index).unwrap_or(u32::MAX),
                 },
                 &count,
-            )
+                ctx.bounds(),
+                ctx.builder(),
+            )?
             .ok_or_else(|| ModelBasedTestError::ValueDomain {
                 parameter: parameter.clone(),
             })?;
@@ -2933,7 +2948,6 @@ fn run_model_based_contract_clause(
     let partitions = match contract_partition_cases(
         system,
         clause,
-        &identity,
         max_trace_length,
         reachability_limits,
         admission,
@@ -3173,8 +3187,7 @@ where
                 system,
                 position_limit,
                 sampler,
-                seed,
-                current_case,
+                (seed, current_case),
                 max_trace_length,
                 omitted_clause.clone(),
                 ctx,
@@ -3814,6 +3827,7 @@ fn contract_result(
                     .state_key(
                         &states[index + 1],
                         filament_semantic_value::identity_limits::IdentityLimits::default(),
+                        &*ctx,
                     )?
                     .1;
                 let mut undefined_here = false;
@@ -3822,7 +3836,7 @@ fn contract_result(
                         continue;
                     }
                     undefined_here |= match &undecided.post {
-                        Some((post, _)) => system.state_key_of(post)?.1 == post_key,
+                        Some((post, _)) => system.state_key_of(post, &*ctx)?.1 == post_key,
                         None => true,
                     };
                 }
@@ -3871,6 +3885,15 @@ struct ContractSite<'a> {
     context: &'a EffectiveId,
     declaring: &'a EffectiveId,
     operation: &'a str,
+}
+
+/// A contract state that could not be spelled: a kernel stop stays the stop;
+/// any other cause leaves the evidence unspelled.
+fn contract_state_failure(failure: super::ContractStateError) -> ModelBasedTestError {
+    match failure {
+        super::ContractStateError::Stopped(stop) => stop.into(),
+        _ => ModelBasedTestError::Unspelled,
+    }
 }
 
 /// FSpec FR-485 "Counterexample" for the clause undefined at `pre`, applying
@@ -3926,10 +3949,12 @@ fn contract_evidence(
             result,
             abstract_arguments: None,
             reads: &system
-                .contract_clause_reads(identity)
-                .map_err(|_| ModelBasedTestError::Unspelled)?,
-        })
-        .map_err(|_| ModelBasedTestError::Unspelled)?;
+                .contract_clause_reads(identity, ctx)
+                .map_err(contract_state_failure)?,
+        },
+        ctx,
+    )
+    .map_err(contract_state_failure)?;
     let contract = ModelBasedContractEvidence {
         operation: (declaring.clone(), operation.to_owned()),
         operation_anchor: None,
@@ -4055,13 +4080,13 @@ struct PartitionPath {
 fn contract_partition_cases(
     system: &ModelSystem<'_>,
     clause: &ContractClause,
-    identity: &NodeKey,
     max_trace_length: usize,
     limits: ExplorationLimits,
     admission: &dyn RootAdmission,
     stops: &RunStops,
     ctx: &mut EvalContext<'_>,
 ) -> Result<Vec<PartitionRunCase>, ModelBasedTestError> {
+    let identity = &clause.identity;
     let mut cases = Vec::new();
     for mut partition in system.boundary_partitions(ctx)? {
         let refusal = matches!(
@@ -4166,7 +4191,13 @@ fn contract_partition_cases(
                 };
                 let attempt = |state: &ModelSimState, ctx: &mut EvalContext<'_>| {
                     partition_attempt(
-                        system, state, identity, &operation, parameter, &partition, stops, ctx,
+                        system,
+                        state,
+                        identity,
+                        (&operation, parameter),
+                        &partition,
+                        stops,
+                        ctx,
                     )
                 };
                 let result = if clause.kind == ContractClauseKind::Precondition {
@@ -4540,6 +4571,7 @@ fn shortest_partition_path(
                             .state_key(
                                 &current.state,
                                 filament_semantic_value::identity_limits::IdentityLimits::default(),
+                                &*ctx,
                             )?
                             .1,
                         depth: current.depth,
@@ -4549,7 +4581,7 @@ fn shortest_partition_path(
                 successors
             }
             Ok(Expanded::Stopped(stop)) => {
-                let Some(reached) = ReachedBound::of_expansion(system, &stop) else {
+                let Some(reached) = ReachedBound::of_expansion(ctx, system, &stop) else {
                     return Err(ModelBasedTestError::Expansion(stop));
                 };
                 if matches!(stop.limit, Some(ExpansionLimit::MaxCandidates)) {
@@ -4719,10 +4751,10 @@ fn ordered_initial_states(
     max_states: usize,
     ctx: &mut EvalContext<'_>,
 ) -> Result<Vec<crate::simulation::order::InitialState<ModelSimState>>, ModelBasedTestError> {
-    let states = system
-        .generated_initial_for_check(max_states, None)
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|error| match error {
+    let mut admitted = system.generated_initial_for_check(max_states, None);
+    let mut states = Vec::new();
+    while let Some(state) = admitted.pull(ctx) {
+        let state = state.map_err(|error| match error {
             crate::simulation::InitialStateRefusal::Encoding(error) => {
                 ModelBasedTestError::Key(error)
             }
@@ -4731,8 +4763,14 @@ fn ordered_initial_states(
             }
             other => ModelBasedTestError::InitialStates(other),
         })?;
-    crate::simulation::order::sort_initial(system, super::identity_limits(), states)
-        .map_err(ModelBasedTestError::Key)
+        super::timed::initial_nested::funded(ctx, |policy| {
+            super::key_budget::reserve(Some(policy), &mut states, 1)
+        })
+        .map_err(ModelBasedTestError::Expansion)?;
+        states.push(state);
+    }
+    crate::simulation::order::sort_initial(system, super::identity_limits(), states, ctx)
+        .map_err(ModelBasedTestError::from)
 }
 
 #[implements("FR-752-AC-22")]
@@ -4795,6 +4833,7 @@ fn build_partition_trace(
                 .state_key(
                     &final_state,
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    &*ctx,
                 )?
                 .1,
             depth: steps.len(),
@@ -4932,8 +4971,7 @@ fn partition_attempt(
     system: &ModelSystem<'_>,
     state: &ModelSimState,
     clause: &NodeKey,
-    operation: &str,
-    parameter: usize,
+    (operation, parameter): (&str, usize),
     partition: &ModelBoundaryPartition,
     stops: &RunStops,
     ctx: &mut EvalContext<'_>,
@@ -5186,7 +5224,8 @@ fn temporal_result(
         ));
     };
     // FR-125-AC-13: the typed empty claim names its outcome.
-    let instances = match system.claim_instances(&node.clause().over().1) {
+    let over = &node.clause().over().1;
+    let instances = match system.claim_instances(over, ctx.bounds(), ctx.builder()) {
         Ok(instances) => instances.as_slice().to_vec(),
         Err(NoClaimInstances::NotSimulated(error)) => return Err(error.into()),
         Err(empty) => {
@@ -5218,7 +5257,7 @@ fn temporal_result(
         };
     let open = truncated || (infinite && !terminal);
     for instance in instances {
-        let mut letters = node.letters(system)?;
+        let mut letters = node.letters(system, ctx)?;
         let mut temporal_letters = ModelTemporalLetters {
             letters: &mut letters,
             instance: instance.clone(),
@@ -5269,7 +5308,12 @@ fn temporal_result(
                 let over = match &node.clause().over().1 {
                     ValueType::Reference(parameter) => Some(
                         system
-                            .written_reference(parameter.clone(), &instance)
+                            .written_reference(
+                                parameter.clone(),
+                                &instance,
+                                ctx.bounds(),
+                                ctx.builder(),
+                            )?
                             .map_err(|_| ModelBasedTestError::Coverage)?,
                     ),
                     _ => None,
@@ -5347,10 +5391,10 @@ fn read_temporal_target(
         outcome,
     };
     let len = u64::try_from(states.len()).map_err(|_| undetermined("trace length".to_owned()))?;
-    let instances = system.instances(&node.clause().over().1)?;
+    let instances = system.instances(&node.clause().over().1, ctx.bounds(), ctx.builder())?;
     let mut reading = ClauseReading::Holds;
     for instance in instances {
-        let mut letters = node.letters(system)?;
+        let mut letters = node.letters(system, ctx)?;
         let mut temporal_letters = ModelTemporalLetters {
             letters: &mut letters,
             instance,
@@ -5446,12 +5490,13 @@ impl crate::temporal::TemporalLetters for ModelTemporalLetters<'_, '_, '_, '_> {
     fn begin_position(
         &mut self,
         position: crate::temporal::TemporalPosition,
-        _ctx: &EvalContext<'_>,
+        ctx: &EvalContext<'_>,
     ) -> Result<(), crate::temporal::LetterStop> {
         crate::model_subject::ModelLetters::begin_temporal_position(
             self.letters,
             self.state(position)?,
             position,
+            ctx,
         )
     }
 
@@ -5616,6 +5661,7 @@ fn sampled_truncation(
         &trace.trace,
         &trace.initial_context,
         omitted_clause.cloned(),
+        &*ctx,
     )?;
     let Some(mut state) =
         crate::simulation::order::sorted_initial(&view, super::identity_limits(), ctx)?
@@ -5707,6 +5753,7 @@ fn operation_reachability(
         let (key, _) = system.state_key(
             &initial.state,
             filament_semantic_value::identity_limits::IdentityLimits::default(),
+            &*ctx,
         )?;
         if visited.contains_key(&key) {
             continue;
@@ -5793,6 +5840,7 @@ fn operation_reachability(
             let (key, _) = system.state_key(
                 &successor.state,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &*ctx,
             )?;
             let depth = current.steps.len().saturating_add(1);
             if visited.contains_key(&key) {
@@ -5899,6 +5947,7 @@ fn first_value_bound_cut(
         let (key, _) = system.state_key(
             &initial.state,
             filament_semantic_value::identity_limits::IdentityLimits::default(),
+            &*ctx,
         )?;
         if visited.len() >= limits.max_states || !visited.insert(key) {
             continue;
@@ -5963,6 +6012,7 @@ fn first_value_bound_cut(
             let (key, _) = system.state_key(
                 &successor.state,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &*ctx,
             )?;
             if visited.len() >= limits.max_states || !visited.insert(key) {
                 continue;
@@ -6015,8 +6065,7 @@ fn first_sampled_cut(
             system,
             sampled.position_limit,
             sampled.sampler,
-            sampled.seed,
-            case,
+            (sampled.seed, case),
             max_depth,
             sampled.omitted_clause.cloned(),
             ctx,

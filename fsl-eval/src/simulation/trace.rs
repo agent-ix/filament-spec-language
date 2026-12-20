@@ -207,8 +207,15 @@ where
         .map_err(|refusal| NotSimulated::initial(refusal.into()))?;
     // An initial key with no RFC 8785 encoding is replay's own key refusal
     // (FR-101-AC-11), not a failure of initial construction.
-    let mut current = sort_initial(system, identity, initial)
-        .map_err(ReplayError::KeyEncoding)?
+    let mut current = sort_initial(system, identity, initial, ctx)
+        .map_err(|error| match error {
+            crate::simulation::StateKeyError::Encoding(refusal) => {
+                ReplayError::KeyEncoding(refusal)
+            }
+            crate::simulation::StateKeyError::Stopped(stop) => {
+                ReplayError::Initial(NotSimulated::Stopped(stop))
+            }
+        })?
         .into_iter()
         .find(|item| item.key == trace.initial)
         .map(|item| item.state)
@@ -248,7 +255,28 @@ where
                 );
             }
             Expanded::Stopped(stop) if recorded == Some(stop.cause) => {
-                check.expanded(index, system.findings_at_stop(&current, ctx))?;
+                let findings = match system.findings_at_stop(&current, ctx) {
+                    Ok(findings) => findings,
+                    Err(ExpansionStop {
+                        allocation_requested: Some(requested),
+                        ..
+                    }) => {
+                        return Err(ReplayError::KeyEncoding(EncodingRefusal::Allocation {
+                            requested,
+                        })
+                        .into());
+                    }
+                    // Reading the recorded stop's findings stopped in turn.
+                    Err(later) => {
+                        return Err(ReplayError::Stopped {
+                            step: index,
+                            recorded,
+                            replayed: Some(later.cause),
+                        }
+                        .into());
+                    }
+                };
+                check.expanded(index, findings)?;
                 break;
             }
             Expanded::Stopped(stop) => {

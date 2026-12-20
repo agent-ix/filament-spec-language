@@ -179,7 +179,11 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                         &value,
                         variant_type,
                         self.model.value_typing(),
-                    ) {
+                        ctx.bounds(),
+                        ctx.builder(),
+                    )
+                    .map_err(ExpansionStop::from_stop)?
+                    {
                         Some(std::cmp::Ordering::Greater) => {}
                         Some(_) => {
                             instance.loop_proof_violation.get_or_insert(
@@ -201,7 +205,11 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                         previous,
                         variant_type,
                         self.model.value_typing(),
-                    ) {
+                        ctx.bounds(),
+                        ctx.builder(),
+                    )
+                    .map_err(ExpansionStop::from_stop)?
+                    {
                         instance.loop_proof_violation.get_or_insert(
                             super::ProtocolLoopProofViolation {
                                 repeat: node,
@@ -297,13 +305,6 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                             .ok_or_else(|| ProtocolRefusal::fault("a-choice-has-cases"))?;
                         let mut entered = None;
                         for (case, guard) in cases {
-                            #[cfg(feature = "test-support")]
-                            {
-                                use crate::simulation::model::finite_replay_probe::{
-                                    visit, ReplayWorkEvent,
-                                };
-                                visit(&self.model, ReplayWorkEvent::Guard);
-                            }
                             let decision = match guard {
                                 super::program::ChoiceGuard::Source(guard) => {
                                     self.decide(instance, path, node, guard, model, ctx)?

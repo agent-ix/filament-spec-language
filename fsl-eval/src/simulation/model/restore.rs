@@ -8,11 +8,12 @@ use filament_canonical::{Node, NodeRef};
 use filament_checked::key::DeclarationKey;
 use filament_exact::{
     ClockPlaceReference, CollectionType, FieldValue, Integer, MapType, NodeKey, Outcome, Presence,
-    Rational, Stop, UnionMember, UnionValue, Value, ValueType,
+    Rational, Stop, StorageBox, UnionMember, UnionValue, Value, ValueType,
 };
 use filament_semantic_value::declaration::CompositeShape;
 use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::relationship_extent::{RelationshipInstance, RelationshipPositions};
+use fsl_semantics::model::observation::AdmissionFailure;
 use fsl_semantics::model::state::{ModelState, StateObject};
 use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
@@ -23,17 +24,29 @@ mod clock_size;
 /// interface: integers render under its bounds and builder storage.
 pub struct ProbabilisticKeyBudgetAdapter<'a> {
     ctx: &'a EvalContext<'a>,
+    stopped: Option<Stop>,
 }
 
 impl<'a> ProbabilisticKeyBudgetAdapter<'a> {
     /// Wrap the context the surrounding key writer runs under.
     pub fn new(ctx: &'a EvalContext<'a>) -> Self {
-        Self { ctx }
+        Self { ctx, stopped: None }
     }
 }
 
-fn denied() -> filament_canonical::Error {
-    filament_canonical::Error::ReservationDenied { requested: 0 }
+/// Render `value` under the route's bounds. A stop is kept in `stopped` for
+/// the caller to take; the canonical encoder sees only a denied reservation.
+fn integer_text(
+    ctx: &EvalContext<'_>,
+    stopped: &mut Option<Stop>,
+    value: &Integer,
+    max_bytes: u64,
+) -> Result<String, filament_canonical::Error> {
+    fsl_foundation::scalar_wire::integer_text(value, max_bytes, ctx.bounds(), ctx.builder())
+        .map_err(|stop| {
+            stopped.get_or_insert(stop);
+            filament_canonical::Error::ReservationDenied { requested: 0 }
+        })
 }
 
 impl fsl_eval_kernel::probabilistic::ProbabilisticKeyBudget for ProbabilisticKeyBudgetAdapter<'_> {
@@ -43,13 +56,7 @@ impl fsl_eval_kernel::probabilistic::ProbabilisticKeyBudget for ProbabilisticKey
         value: &Integer,
         max_bytes: u64,
     ) -> Result<String, filament_canonical::Error> {
-        fsl_foundation::scalar_wire::integer_text(
-            value,
-            max_bytes,
-            self.ctx.bounds(),
-            self.ctx.builder(),
-        )
-        .map_err(|_| denied())
+        integer_text(self.ctx, &mut self.stopped, value, max_bytes)
     }
 
     #[implements("FR-196-AC-6", "FR-196-AC-9")]
@@ -60,12 +67,17 @@ impl fsl_eval_kernel::probabilistic::ProbabilisticKeyBudget for ProbabilisticKey
     ) -> Result<(), filament_canonical::Error> {
         super::encode::encode_reference(reference, writer)
     }
+
+    fn take_stop(&mut self) -> Option<Stop> {
+        self.stopped.take()
+    }
 }
 
 /// Adapts the route's context to the source-free fraction decoder.
 pub struct ProbabilisticRestoreBudgetAdapter<'a> {
     ctx: &'a EvalContext<'a>,
     held: Vec<filament_exact::StorageLease>,
+    stopped: Option<Stop>,
 }
 
 impl<'a> ProbabilisticRestoreBudgetAdapter<'a> {
@@ -74,6 +86,7 @@ impl<'a> ProbabilisticRestoreBudgetAdapter<'a> {
         Self {
             ctx,
             held: Vec::new(),
+            stopped: None,
         }
     }
 }
@@ -87,13 +100,7 @@ impl fsl_eval_kernel::probabilistic::ProbabilisticKeyBudget
         value: &Integer,
         max_bytes: u64,
     ) -> Result<String, filament_canonical::Error> {
-        fsl_foundation::scalar_wire::integer_text(
-            value,
-            max_bytes,
-            self.ctx.bounds(),
-            self.ctx.builder(),
-        )
-        .map_err(|_| denied())
+        integer_text(self.ctx, &mut self.stopped, value, max_bytes)
     }
 
     #[implements("FR-196-AC-6", "FR-196-AC-9")]
@@ -104,6 +111,10 @@ impl fsl_eval_kernel::probabilistic::ProbabilisticKeyBudget
     ) -> Result<(), filament_canonical::Error> {
         super::encode::encode_reference(reference, writer)
     }
+
+    fn take_stop(&mut self) -> Option<Stop> {
+        self.stopped.take()
+    }
 }
 
 impl fsl_eval_kernel::probabilistic::ProbabilisticRestoreBudget
@@ -113,10 +124,9 @@ impl fsl_eval_kernel::probabilistic::ProbabilisticRestoreBudget
         &mut self,
         _units: u64,
     ) -> Result<(), fsl_eval_kernel::probabilistic::ProbabilisticRestoreBudgetError> {
-        self.ctx
-            .bounds()
-            .poll()
-            .map_err(|_| fsl_eval_kernel::probabilistic::ProbabilisticRestoreBudgetError::Denied)
+        self.ctx.bounds().poll().map_err(|stop| {
+            fsl_eval_kernel::probabilistic::ProbabilisticRestoreBudgetError::Stopped(Box::new(stop))
+        })
     }
 
     fn reserve(
@@ -126,10 +136,9 @@ impl fsl_eval_kernel::probabilistic::ProbabilisticRestoreBudget
         let bytes = u64::try_from(bytes).map_err(|_| {
             fsl_eval_kernel::probabilistic::ProbabilisticRestoreBudgetError::SizeOverflow
         })?;
-        let lease =
-            self.ctx.builder().reserve(bytes).map_err(|_| {
-                fsl_eval_kernel::probabilistic::ProbabilisticRestoreBudgetError::Denied
-            })?;
+        let lease = self.ctx.builder().reserve(bytes).map_err(|stop| {
+            fsl_eval_kernel::probabilistic::ProbabilisticRestoreBudgetError::Stopped(Box::new(stop))
+        })?;
         self.held.push(lease);
         Ok(())
     }
@@ -232,9 +241,25 @@ fn completed<T>(outcome: Outcome<T>) -> Result<T, ModelRestoreError> {
         Outcome::Stopped(stop) => Err(stopped(stop)),
     }
 }
-fn stopped(stop: Stop) -> ModelRestoreError {
+/// The refusal of a parser over the key's own text: a spelling the parser
+/// rejects is malformed input, every other stop stays the stop.
+fn unreadable(stop: Stop) -> ModelRestoreError {
     match stop {
         Stop::Semantic(_) => bad(),
+        stop => stopped(stop),
+    }
+}
+/// A model observation or reference admission: a refused or incomplete one is
+/// a malformed key, a stop stays the stop.
+fn refused_key(failure: AdmissionFailure) -> ModelRestoreError {
+    match failure {
+        AdmissionFailure::Stopped(stop) => stopped(stop),
+        AdmissionFailure::Fault(fault) => ModelKeyError::Fault(fault.into()).into(),
+        AdmissionFailure::Refused(_) | AdmissionFailure::Incomplete(_) => bad(),
+    }
+}
+fn stopped(stop: Stop) -> ModelRestoreError {
+    match stop {
         Stop::Physical(filament_exact::PhysicalStop::Allocation { requested_bytes }) => {
             ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
                 requested: requested_bytes,
@@ -271,9 +296,7 @@ impl Restore<'_, '_, '_> {
             };
             if shape.is_map()
                 && field.key == *selected.field.field()
-                && system.model.type_identity(owner).is_some_and(|owner| {
-                    system.types.conforms(owner, selected.field.owner().clone())
-                })
+                && self.owner_conforms(owner, selected.field.owner())?
             {
                 return self.clock_map(raw, selected.field.field(), *shape);
             }
@@ -292,7 +315,7 @@ impl Restore<'_, '_, '_> {
             if n < *min || max.is_some_and(|max| n > max) {
                 return Err(bad());
             }
-            let ValueType::Collection(sequence) = &field.value_type else {
+            let ValueType::Collection(sequence) = &*field.value_type else {
                 return self.clock_length(&elements);
             };
             let mut inner = None;
@@ -371,6 +394,25 @@ impl Restore<'_, '_, '_> {
     fn tick(&mut self) -> Result<(), ModelRestoreError> {
         Ok(self.admission.poll()?)
     }
+    /// Whether the declared type `owner` conforms to `target`, decided under
+    /// the caller's bounds.
+    fn owner_conforms(
+        &self,
+        owner: &DeclarationKey,
+        target: &filament_exact::EffectiveId,
+    ) -> Result<bool, ModelRestoreError> {
+        let Some(own) = self.system.model.type_identity(owner) else {
+            return Ok(false);
+        };
+        self.system
+            .types
+            .conforms(&own, target, self.ctx.bounds(), self.ctx.builder())
+            .map_err(stopped)
+    }
+    fn copy_type(&self, ty: &ValueType) -> Result<ValueType, ModelRestoreError> {
+        ty.checked_copy(self.ctx.bounds(), self.ctx.builder())
+            .map_err(stopped)
+    }
     fn retain(&mut self, bytes: usize) -> Result<(), ModelRestoreError> {
         Ok(self.admission.reserve(bytes)?)
     }
@@ -427,10 +469,8 @@ impl Restore<'_, '_, '_> {
         let n = spelling.len();
         self.retain(n.checked_mul(4).ok_or(ModelKeyError::SizeOverflow)?)?;
         self.tick()?;
-        let value: Integer = spelling.parse().map_err(|_| bad())?;
-        value
-            .checked_copy(self.ctx.bounds(), self.ctx.builder())
-            .map_err(stopped)
+        Integer::parse_canonical(spelling, self.ctx.bounds(), self.ctx.builder())
+            .map_err(unreadable)
     }
     fn rational(&mut self, node: NodeRef<'_>) -> Result<Rational, ModelRestoreError> {
         let numerator = self.integer(member(node, "numerator")?)?;
@@ -441,7 +481,7 @@ impl Restore<'_, '_, '_> {
             self.ctx.bounds(),
             self.ctx.builder(),
         )
-        .map_err(stopped)
+        .map_err(unreadable)
     }
     fn canonical(&mut self, node: NodeRef<'_>) -> Result<Vec<u8>, ModelRestoreError> {
         super::encode::bounded::node_bytes(node, self.identity, self.ctx)
@@ -470,22 +510,27 @@ impl Restore<'_, '_, '_> {
                 .checked_mul(4)
                 .ok_or(ModelKeyError::SizeOverflow)?,
         )?;
-        self.system
-            .clock_reference_candidates(None)
+        let candidates = self
+            .system
+            .clock_reference_candidates(None, self.ctx)
             .map_err(|failure| match failure {
-                super::ClockDomainRefusal::NativeConstruction(
-                    filament_exact::ClockPlaceReferenceError::Reservation(
-                        filament_exact::ClockPlaceReferenceReserveError::Allocation { requested },
-                    ),
-                ) => ModelRestoreError::Key(ModelKeyError::Encoding(
-                    fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
-                )),
+                super::ClockDomainRefusal::Stopped(expansion) => match expansion.kernel_stop() {
+                    Some(stop) => stopped(stop.clone()),
+                    None => match expansion.allocation_requested {
+                        Some(requested) => ModelRestoreError::Key(ModelKeyError::Encoding(
+                            fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
+                        )),
+                        None => bad(),
+                    },
+                },
                 _ => bad(),
-            })?
+            })?;
+        candidates
             .iter()
             .find(|reference| reference.text() == place_id)
-            .cloned()
-            .ok_or_else(bad)
+            .ok_or_else(bad)?
+            .checked_copy(self.ctx.bounds(), self.ctx.builder())
+            .map_err(stopped)
     }
     fn declaration(&mut self, node: NodeRef<'_>) -> Result<DeclarationKey, ModelRestoreError> {
         let spelling = text(node)?;
@@ -516,8 +561,16 @@ impl Restore<'_, '_, '_> {
             (Value::Reference(reference), ValueType::Reference(expected)) => self
                 .system
                 .types
-                .conforms(reference.object_type().clone(), expected.clone()),
-            _ => expected.admits(&value),
+                .conforms(
+                    reference.object_type(),
+                    expected,
+                    self.ctx.bounds(),
+                    self.ctx.builder(),
+                )
+                .map_err(stopped)?,
+            _ => expected
+                .admits(&value, self.ctx.bounds(), self.ctx.builder())
+                .map_err(stopped)?,
         };
         if admitted {
             Ok(value)
@@ -581,10 +634,14 @@ impl Restore<'_, '_, '_> {
                             .collect::<Result<Vec<_>, _>>()
                     };
                     let value = match finish {
-                        Finish::Option(ty, _) => filament_exact::OptionValue::from_admitted(
-                            ty.clone(),
-                            present(slots)?.into_iter().next(),
-                        ),
+                        Finish::Option(ty, _) => {
+                            completed(filament_exact::OptionValue::construct(
+                                self.copy_type(ty)?,
+                                present(slots)?.into_iter().next(),
+                                self.ctx.bounds(),
+                                self.ctx.builder(),
+                            ))?
+                        }
                         Finish::Collection(ty, _) => completed(filament_exact::form(
                             ty,
                             present(slots)?,
@@ -598,7 +655,8 @@ impl Restore<'_, '_, '_> {
                                 self.push(&mut entries, (key, items.next().ok_or_else(bad)?))?;
                             }
                             filament_exact::from_admitted_map(
-                                ty.clone(),
+                                ty.checked_copy(self.ctx.bounds(), self.ctx.builder())
+                                    .map_err(stopped)?,
                                 entries,
                                 self.ctx.bounds(),
                                 self.ctx.builder(),
@@ -606,11 +664,19 @@ impl Restore<'_, '_, '_> {
                             .map_err(stopped)?
                         }
                         Finish::Composite(key, _) => {
-                            filament_exact::from_admitted_slots(key, slots.into_boxed_slice())
+                            completed(filament_exact::from_admitted_slots(
+                                key,
+                                slots.into_boxed_slice(),
+                                self.ctx.bounds(),
+                                self.ctx.builder(),
+                            ))?
                         }
-                        Finish::Union(member, _) => {
-                            UnionValue::from_admitted(member, present(slots)?)
-                        }
+                        Finish::Union(member, _) => completed(UnionValue::construct_admitted(
+                            member,
+                            present(slots)?,
+                            self.ctx.bounds(),
+                            self.ctx.builder(),
+                        ))?,
                     };
                     self.push(&mut values, FieldValue::Present(value))?;
                 }
@@ -669,10 +735,17 @@ impl Restore<'_, '_, '_> {
                             ))
                         }
                         ValueType::Decimal(_) if tag == "decimal" => {
-                            Value::Decimal(filament_exact::Decimal::new(
-                                self.integer(member(node, "coefficient")?)?,
-                                text(member(node, "scale")?)?.parse().map_err(|_| bad())?,
-                            ))
+                            let coefficient = self.integer(member(node, "coefficient")?)?;
+                            let scale = text(member(node, "scale")?)?.parse().map_err(|_| bad())?;
+                            Value::Decimal(
+                                filament_exact::Decimal::from_coefficient(
+                                    coefficient,
+                                    scale,
+                                    self.ctx.bounds(),
+                                    self.ctx.builder(),
+                                )
+                                .map_err(stopped)?,
+                            )
                         }
                         ValueType::Float(float) => {
                             let bits = u64::from_str_radix(text(member(node, "bits")?)?, 16)
@@ -689,15 +762,22 @@ impl Restore<'_, '_, '_> {
                                 _ => return Err(bad()),
                             })
                         }
-                        ValueType::String if tag == "string" => {
-                            Value::String(text(member(node, "value")?)?.to_owned())
-                        }
+                        ValueType::String if tag == "string" => Value::string(
+                            text(member(node, "value")?)?,
+                            self.ctx.bounds(),
+                            self.ctx.builder(),
+                        )
+                        .map_err(unreadable)?,
                         ValueType::Text(declared) if tag == "text" => {
+                            let payload = filament_exact::TextPayload::construct(
+                                text(member(node, "value")?)?,
+                                None,
+                                self.ctx.bounds(),
+                                self.ctx.builder(),
+                            )
+                            .map_err(unreadable)?;
                             Value::Text(completed(filament_exact::admit_text(
-                                &filament_exact::TextPayload::from_utf8(
-                                    text(member(node, "value")?)?.as_bytes(),
-                                )
-                                .map_err(|_| bad())?,
+                                &payload,
                                 declared,
                                 self.ctx.bounds(),
                                 self.ctx.builder(),
@@ -718,13 +798,16 @@ impl Restore<'_, '_, '_> {
                                         .ok_or_else(bad)
                                 })
                                 .collect::<Result<Vec<_>, _>>()?;
-                            Value::Bytes(bytes)
+                            Value::bytes(&bytes, self.ctx.bounds(), self.ctx.builder())
+                                .map_err(unreadable)?
                         }
                         ValueType::JsonObject if tag == "json_object" => Value::JsonObject(
-                            filament_exact::JsonObject::from_json_text(text(member(
-                                node, "value",
-                            )?)?)
-                            .map_err(|_| bad())?,
+                            filament_exact::JsonObject::from_json_text(
+                                text(member(node, "value")?)?,
+                                self.ctx.bounds(),
+                                self.ctx.builder(),
+                            )
+                            .map_err(unreadable)?,
                         ),
                         ValueType::Uuid if tag == "uuid" => Value::Uuid(
                             filament_exact::Uuid::from_canonical_text(text(member(
@@ -733,11 +816,12 @@ impl Restore<'_, '_, '_> {
                             .map_err(|_| bad())?,
                         ),
                         ValueType::Timestamp if tag == "timestamp" => Value::Timestamp(
-                            filament_exact::Timestamp::from_canonical_text(text(member(
-                                node,
-                                "nanoseconds",
-                            )?)?)
-                            .map_err(|_| bad())?,
+                            filament_exact::Timestamp::from_canonical_text(
+                                text(member(node, "nanoseconds")?)?,
+                                self.ctx.bounds(),
+                                self.ctx.builder(),
+                            )
+                            .map_err(unreadable)?,
                         ),
                         ValueType::Reference(_) if tag == "reference" => {
                             Value::Reference(self.reference(node)?)
@@ -758,10 +842,22 @@ impl Restore<'_, '_, '_> {
                                             == Some(name)
                                 })
                                 .ok_or_else(bad)?;
-                            Value::Enum(filament_exact::EnumMember::new(
-                                variant.clone(),
-                                u32::try_from(rank).map_err(|_| bad())?,
-                            ))
+                            let identity = filament_exact::VariantId::construct(
+                                variant.owner().clone(),
+                                variant.case().to_owned(),
+                                self.ctx.bounds(),
+                                self.ctx.builder(),
+                            )
+                            .map_err(stopped)?;
+                            Value::Enum(
+                                filament_exact::EnumMember::construct(
+                                    identity,
+                                    u32::try_from(rank).map_err(|_| bad())?,
+                                    self.ctx.bounds(),
+                                    self.ctx.builder(),
+                                )
+                                .map_err(stopped)?,
+                            )
                         }
                         ValueType::Option(payload) if tag == "option" => {
                             let inner = member(node, "value")?;
@@ -837,7 +933,16 @@ impl Restore<'_, '_, '_> {
                                         == Some(named)
                                 })
                                 .ok_or_else(bad)?;
-                            if !system.types.composite_conforms(own.key(), expected.clone()) {
+                            if !system
+                                .types
+                                .composite_conforms(
+                                    &own.key(),
+                                    expected,
+                                    self.ctx.bounds(),
+                                    self.ctx.builder(),
+                                )
+                                .map_err(stopped)?
+                            {
                                 return Err(bad());
                             }
                             match (tag, own.shape()) {
@@ -1040,19 +1145,37 @@ impl Restore<'_, '_, '_> {
                     .clone();
                 let expected_reference = system
                     .model
-                    .object_reference(&object_type, reference.object().as_str())
-                    .map_err(|_| bad())?;
+                    .object_reference(
+                        &object_type,
+                        reference.object().as_str(),
+                        self.ctx.bounds(),
+                        self.ctx.builder(),
+                    )
+                    .map_err(refused_key)?;
                 if reference != expected_reference || system.model.is_abstract(&object_type) {
                     return Err(bad());
                 }
                 self.tick()?;
-                if !declared.member_types.iter().any(|member| {
-                    system.model.type_identity(member).is_some_and(|expected| {
-                        system
-                            .types
-                            .conforms(reference.object_type().clone(), expected)
-                    })
-                }) {
+                let mut admitted = false;
+                for member in &declared.member_types {
+                    let Some(expected) = system.model.type_identity(member) else {
+                        continue;
+                    };
+                    if system
+                        .types
+                        .conforms(
+                            reference.object_type(),
+                            &expected,
+                            self.ctx.bounds(),
+                            self.ctx.builder(),
+                        )
+                        .map_err(stopped)?
+                    {
+                        admitted = true;
+                        break;
+                    }
+                }
+                if !admitted {
                     return Err(bad());
                 }
                 self.tick()?;
@@ -1103,12 +1226,18 @@ impl Restore<'_, '_, '_> {
                 self.retain(
                     size_of::<StateObject>().saturating_add(reference.object().as_str().len()),
                 )?;
+                let mut fields = BTreeMap::new();
+                for (key, value) in values {
+                    let value = StorageBox::admitted(value, self.ctx.bounds(), self.ctx.builder())
+                        .map_err(stopped)?;
+                    fields.insert(key, value);
+                }
                 if objects
                     .insert(
                         std::sync::Arc::<str>::from(reference.object().as_str()),
                         std::sync::Arc::new(StateObject {
                             type_identity: object_type,
-                            fields: values,
+                            fields,
                         }),
                     )
                     .is_some()
@@ -1148,9 +1277,14 @@ impl Restore<'_, '_, '_> {
                 .checked_mul(size_of::<Value>().max(size_of::<FieldValue>()))
                 .ok_or(ModelKeyError::SizeOverflow)?,
         )?;
-        let observation = system.model.observation(&state, super::state_document());
+        let observation = system.model.observation(
+            &state,
+            super::state_document(),
+            self.ctx.bounds(),
+            self.ctx.builder(),
+        );
         self.tick()?;
-        observation.map_err(|_| bad())?;
+        observation.map_err(refused_key)?;
         Ok(state)
     }
 }
@@ -1357,5 +1491,23 @@ mod scalar_stop_tests {
             stopped(stop),
             ModelRestoreError::Key(ModelKeyError::Stopped(Stop::ValueLimit { .. }))
         ));
+    }
+}
+
+#[cfg(test)]
+mod semantic_stop_tests {
+    use super::*;
+    use filament_exact::SemanticStop;
+
+    /// A semantic stop of a construction stays that stop; only a parser over
+    /// the key's own text reads it as a malformed key.
+    #[test]
+    fn a_semantic_stop_is_malformed_only_from_a_key_text_parser() {
+        let stop = Stop::Semantic(SemanticStop::IntegerSpelling);
+        assert_eq!(
+            stopped(stop.clone()),
+            ModelRestoreError::Key(ModelKeyError::Stopped(stop.clone()))
+        );
+        assert_eq!(unreadable(stop), bad());
     }
 }

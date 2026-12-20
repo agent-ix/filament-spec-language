@@ -9,15 +9,14 @@ use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::check::{
-    CheckCause, ModelConformanceFailure, PackageDeclarations, RefinementObligation,
-    SemanticCheckRefusal,
+    CheckCause, ModelConformanceFailure, RefinementObligation, SemanticCheckRefusal,
 };
 use fsl_semantics::model::accounting::{
     ModelNormalizationLimits, NormalizationChargePoint, NormalizationIncomplete,
     NormalizationLimitKind,
 };
 use fsl_semantics::model::domain_package::ValueTypeRef;
-use fsl_semantics::model::intake::{admit_unit, UnitIntakeCause};
+use fsl_semantics::model::intake::UnitIntakeCause;
 use fsl_semantics::model::normalize::{EffectiveParameterType, ModelRefusalCause};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -213,7 +212,7 @@ struct Run {
 
 fn admit_n(unit: &str, packages: &fsl_semantics::model::intake::ModelPackageInput) -> u64 {
     let built = parse_and_build(unit);
-    admit_unit(
+    crate::kernel::admit_unit(
         &built.selections().models,
         packages,
         ModelNormalizationLimits::UNLIMITED,
@@ -241,7 +240,7 @@ fn run_unit(
         ..ModelNormalizationLimits::UNLIMITED
     };
     let built = parse_and_build(unit);
-    let selected = admit_unit(&built.selections().models, packages, limits)
+    let selected = crate::kernel::admit_unit(&built.selections().models, packages, limits)
         .expect("normalization fits before the conformance stage")
         .with_parsed_operation_clauses(|text| {
             fsl_forms::parse_clause_form(
@@ -265,7 +264,7 @@ fn run_unit(
         fsl_cst::SyntaxLimits::default(),
     )
     .expect("source");
-    let outcome = PackageDeclarations::assemble(
+    let outcome = crate::kernel::assemble(
         raw.source().reference().clone(),
         crate::TEST_PACKAGE_NAME.to_owned(),
         built,
@@ -581,7 +580,7 @@ pub(super) fn malformed_numeric_domain() {
     });
     let (unit, packages) = config_unit_with_body(&bytes, NOOP);
     let built = parse_and_build(&unit);
-    let refusal = admit_unit(
+    let refusal = crate::kernel::admit_unit(
         &built.selections().models,
         &packages,
         ModelNormalizationLimits::UNLIMITED,
@@ -1522,7 +1521,7 @@ fn contested_field_and_operation_targets_refuse_at_intake_with_one_structural_au
         });
         let (unit, packages) = config_unit_with_body(&bytes, NOOP);
         let built = parse_and_build(&unit);
-        let refused = admit_unit(
+        let refused = crate::kernel::admit_unit(
             &built.selections().models,
             &packages,
             ModelNormalizationLimits::UNLIMITED,
@@ -1570,7 +1569,7 @@ fn one_actual_member_can_subset_and_redefine_the_same_parent() {
         });
         let (unit, packages) = config_unit_with_body(&bytes, NOOP);
         let built = parse_and_build(&unit);
-        let selected = admit_unit(
+        let selected = crate::kernel::admit_unit(
             &built.selections().models,
             &packages,
             ModelNormalizationLimits::UNLIMITED,
@@ -1677,44 +1676,6 @@ fn diamond_redefinition_walks_every_lineage_and_reports_each_verdict() {
                 && failure.cause == ModelRefusalCause::VarianceResult
                 && failure.axis == "value-type"));
         }
-    }
-}
-
-/// FR-110-AC-3: the staged admission spends the work strict admission spends.
-#[trace("FSpec-FR-110-AC-3", "FSpec-TC-196")]
-#[test]
-fn staged_admission_spends_the_work_of_strict_admission() {
-    let qsl3309_parser_context = fsl_cst::ParserContext::new();
-    for bytes in [chain(3), diamond(3, false)] {
-        let (unit, packages) = config_unit_with_body(&bytes, NOOP);
-        let built = parse_and_build(&unit);
-        let selected = admit_unit(
-            &built.selections().models,
-            &packages,
-            ModelNormalizationLimits::UNLIMITED,
-        )
-        .expect("admits");
-        let raw = fsl_cst::parse(
-            &qsl3309_parser_context,
-            fsl_foundation::SourceIdentity::new("test", "tc-196"),
-            "unit.native",
-            unit.as_bytes(),
-            fsl_cst::SyntaxLimits::default(),
-        )
-        .expect("source");
-        let declarations = PackageDeclarations::assemble(
-            raw.source().reference().clone(),
-            crate::TEST_PACKAGE_NAME.to_owned(),
-            built,
-            selected,
-            Vec::new(),
-        )
-        .expect("assembles");
-        assert_eq!(
-            declarations.staged_work_units(),
-            Some(declarations.types.spent())
-        );
-        assert!(declarations.types.spent() > 0);
     }
 }
 
