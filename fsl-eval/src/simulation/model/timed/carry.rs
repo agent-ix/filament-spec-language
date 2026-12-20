@@ -26,6 +26,7 @@ impl TimedSystem<'_, '_> {
         resets: &mut Vec<(usize, Rational)>,
         (before, after): (&Layout, &Layout),
         policy: Option<&dyn KeyPolicy>,
+        ctx: &EvalContext<'_>,
     ) -> Result<Vec<(usize, usize)>, ExpansionStop> {
         let mut carries = Vec::new();
         let Some(effect) = post.reached_by() else {
@@ -48,10 +49,13 @@ impl TimedSystem<'_, '_> {
                                         .carried_clock(place.clock, &written.field, &written.field)
                                         .is_some()
                                 {
-                                    let value = clocks
+                                    let value = match clocks
                                         .iter()
                                         .find(|(clock, _)| *clock == place.clock)
-                                        .map_or_else(zero, |(_, value)| value.clone());
+                                    {
+                                        Some((_, value)) => copied(value, ctx)?,
+                                        None => zero(ctx)?,
+                                    };
                                     reserve(policy, resets, 1)?;
                                     resets.push((to, value));
                                 }
@@ -62,7 +66,7 @@ impl TimedSystem<'_, '_> {
                                 .ok()
                                 .and_then(|slot| self.place_at(receiver, *clock, &[slot]))
                             {
-                                resets.push((place, value.clone()));
+                                resets.push((place, copied(value, ctx)?));
                             }
                         }
                     }
@@ -91,7 +95,7 @@ impl TimedSystem<'_, '_> {
                                 carries.push((to, source));
                             } else if place.is_nested_bank() {
                                 reserve(policy, resets, 1)?;
-                                resets.push((to, zero()));
+                                resets.push((to, zero(ctx)?));
                             }
                         }
                     }
@@ -199,7 +203,7 @@ impl TimedSystem<'_, '_> {
                 // live is zeroed with every newly live clock.
                 None if place.is_nested_bank() || self.live(place, state) => {
                     reserve(policy, resets, 1)?;
-                    resets.push((to, zero()));
+                    resets.push((to, zero(ctx)?));
                 }
                 None => {}
             }
@@ -247,6 +251,7 @@ impl TimedSystem<'_, '_> {
                 .iter()
                 .find(|declared| declared.name == first)
                 .and_then(|declared| stored.fields.get(&declared.key))
+                .map(|value| &**value)
         }
         let typing = self.system.typing();
         let Some(mut post_value) = read(self.system, after, first) else {
