@@ -11,7 +11,6 @@ use ix_trace_rs::trace;
 
 use crate::temporal_laws::assert_temporal_outcome;
 use filament_checked::model::temporal::CheckedTemporalClause;
-use fsl_semantics::source::{ClauseCheck, TemporalClauseFacts};
 use filament_checked::model::temporal::FormulaNode;
 use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::{Integer, Rational};
@@ -21,11 +20,10 @@ use fsl_eval::temporal::{
 };
 use fsl_foundation::SourceIdentity;
 use fsl_package::ClockConfiguration;
-use fsl_semantics::check::{
-    check_clauses, PackageDeclarations, 
-};
+use fsl_semantics::check::{check_clauses, PackageDeclarations};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::admit_unit;
+use fsl_semantics::source::{ClauseCheck, TemporalClauseFacts};
 
 /// `Ack` over the record trace subject `r: Reading` on the clock role
 /// `"plant"` (FR-642-AC-1).
@@ -61,8 +59,12 @@ fn check(text: &str, timed_unit: Option<&str>) -> Vec<Result<ClauseCheck, String
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let built = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
-    let packages =
-        fsl_model_intake::package_input(std::iter::empty::<&[u8]>(), crate::shared_bounds(), &crate::builder()).expect("no packages");
+    let packages = fsl_model_intake::package_input(
+        std::iter::empty::<&[u8]>(),
+        crate::shared_bounds(),
+        &crate::builder(),
+    )
+    .expect("no packages");
     let models = admit_unit(
         &built.selections().models,
         &packages,
@@ -236,7 +238,8 @@ fn timed_intervals_compare_rational_stamps_exactly() {
         other => panic!("one admitted clause, not {other:?}"),
     };
     let third = |numerator: i64| {
-        crate::support::kernel::rational(Integer::from(numerator), Integer::from(3_i64)).expect("a rational stamp")
+        crate::support::kernel::rational(Integer::from(numerator), Integer::from(3_i64))
+            .expect("a rational stamp")
     };
     let run = |late: Rational| {
         let trace = TimedTrace::new(vec![ms(0), late], &crate::ctx()).unwrap();

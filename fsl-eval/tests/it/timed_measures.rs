@@ -71,7 +71,9 @@ fn elapsed(trace: &TimedTrace, from: &[bool], until: &[bool], horizon: u64) -> M
 #[trace("FSpec-FR-407-AC-21")]
 #[test]
 fn a_time_window_fraction_divides_by_the_positions_of_the_window() {
-    let value = |n: u64, d: u64| Value(crate::num::div(&number(n), &number(d)).expect("a non-zero divisor"));
+    let value = |n: u64, d: u64| {
+        Value(crate::num::div(&number(n), &number(d)).expect("a non-zero divisor"))
+    };
     // Stamps 0, 1, 5, 6 with P at 1 and 5, over [0, 5]: 2 of 3, not 2 of 6.
     let trace = complete(&[0, 1, 5, 6], 9);
     assert_eq!(fraction(&trace, 0, &only(4, &[1, 2]), 5), value(2, 3));
@@ -119,7 +121,8 @@ fn elapsed_starts_where_the_first_predicate_holds_however_late() {
     assert_eq!(elapsed(&late, &a, &b, 4), Value(number(3)));
     assert_eq!(steps(&late, &a, &b, 4), NotActivated);
     // No A at any position of a behaviour that loops on its last one.
-    let looping = TimedTrace::lasso(stamps(&[0, 9, 12]), 2, number(1), &crate::ctx()).expect("a lasso");
+    let looping =
+        TimedTrace::lasso(stamps(&[0, 9, 12]), 2, number(1), &crate::ctx()).expect("a lasso");
     assert_eq!(elapsed(&looping, &only(3, &[]), &b, 4), NotActivated);
 }
 
@@ -167,7 +170,9 @@ fn accumulate_sums_the_rewards_of_the_steps_between_the_two_positions() {
 #[trace("FSpec-FR-407-AC-20", "FSpec-FR-407-AC-22")]
 #[test]
 fn a_weighted_fraction_weighs_the_step_or_the_delay_that_leaves_a_position() {
-    let value = |n: u64, d: u64| Value(crate::num::div(&number(n), &number(d)).expect("a non-zero divisor"));
+    let value = |n: u64, d: u64| {
+        Value(crate::num::div(&number(n), &number(d)).expect("a non-zero divisor"))
+    };
     let weighted = |trace: &TimedTrace, holds: &[bool], weights: &[u64]| {
         timed_weighted_fraction(
             trace,
@@ -200,9 +205,7 @@ fn a_weighted_fraction_weighs_the_step_or_the_delay_that_leaves_a_position() {
 }
 
 fn value(numerator: u64, denominator: u64) -> MeasureReading {
-    Value(
-        crate::num::div(&number(numerator), &number(denominator)).expect("a non-zero divisor"),
-    )
+    Value(crate::num::div(&number(numerator), &number(denominator)).expect("a non-zero divisor"))
 }
 
 #[trace("FSpec-FR-407-AC-19")]
@@ -231,7 +234,8 @@ fn a_delay_weight_clips_the_step_that_crosses_the_horizon() {
 fn a_tick_pins_the_positions_of_a_fraction() {
     // `time tick O period 2`: positions stamped 0, 0, 2, 4, 6, ...; P is
     // false only at the first.
-    let trace = TimedTrace::lasso(stamps(&[0, 0, 2, 4]), 3, number(2), &crate::ctx()).expect("a tick behaviour");
+    let trace = TimedTrace::lasso(stamps(&[0, 0, 2, 4]), 3, number(2), &crate::ctx())
+        .expect("a tick behaviour");
     let holds = only(4, &[1, 2, 3]);
     assert_eq!(fraction(&trace, 0, &holds, 5), value(3, 4));
     assert_eq!(fraction(&trace, 0, &holds, 4), value(3, 4));

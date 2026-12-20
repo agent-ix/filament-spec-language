@@ -44,7 +44,12 @@ pub(super) fn deep_world(
     objects: Json,
     levels: usize,
 ) -> World {
-    let packages = fsl_model_intake::package_input([document.as_slice()], crate::shared_bounds(), &crate::builder()).unwrap();
+    let packages = fsl_model_intake::package_input(
+        [document.as_slice()],
+        crate::shared_bounds(),
+        &crate::builder(),
+    )
+    .unwrap();
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\

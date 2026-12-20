@@ -13,7 +13,6 @@
 //! whose terminal state stutters the last real letter for ever.
 
 use filament_checked::model::temporal::FormulaNodeId;
-use filament_exact::{Origin, Role};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::automaton::{BoundedState, BoundedTranslation, OnEachStep, StateContext};
 use fsl_eval::temporal::{

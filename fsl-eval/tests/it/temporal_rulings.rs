@@ -189,11 +189,18 @@ fn a_faulted_instance_is_retained_and_the_instances_counter_counts_creations_onl
     ]);
     later.ledger = Some(first.ledger.clone());
     let mut meter = unlimited();
-    let mut call_meter =
-        fsl_eval::temporal::evidence::CallCounters::new(TemporalEvidenceLimits::default(), &mut meter);
+    let mut call_meter = fsl_eval::temporal::evidence::CallCounters::new(
+        TemporalEvidenceLimits::default(),
+        &mut meter,
+    );
     let activation = fsl_eval::temporal::evidence::activate(
         &fsl_eval::temporal::evidence::ClauseShape::of(
-            &fsl_eval::temporal::evidence::ClauseFacts::of_checked(&env.fixture.clause, crate::shared_bounds(), &crate::builder()).expect("admitted"),
+            &fsl_eval::temporal::evidence::ClauseFacts::of_checked(
+                &env.fixture.clause,
+                crate::shared_bounds(),
+                &crate::builder(),
+            )
+            .expect("admitted"),
         ),
         &env.obligation(),
         later,
@@ -254,7 +261,12 @@ fn one_evicted_visit_is_charged_per_hit() {
         one.evicted = evicted;
         fsl_eval::temporal::evidence::activate(
             &fsl_eval::temporal::evidence::ClauseShape::of(
-                &fsl_eval::temporal::evidence::ClauseFacts::of_checked(&env.fixture.clause, crate::shared_bounds(), &crate::builder()).expect("admitted"),
+                &fsl_eval::temporal::evidence::ClauseFacts::of_checked(
+                    &env.fixture.clause,
+                    crate::shared_bounds(),
+                    &crate::builder(),
+                )
+                .expect("admitted"),
             ),
             &env.obligation(),
             one,
@@ -1217,10 +1229,7 @@ fn package_twin_occurrences_authenticate_clock_rows_by_key() {
     use filament_semantic_value::checking::{CheckMode, CheckingLimits};
     use fsl_eval::temporal::evidence::EvidencePackage;
     use fsl_foundation::SourceIdentity;
-    use fsl_package::{
-        read_evaluation_emission, ClockConfiguration,
-        V2ReadLimits,
-    };
+    use fsl_package::{read_evaluation_emission, ClockConfiguration, V2ReadLimits};
     use fsl_semantics::check::PackageDeclarations;
     use fsl_semantics::library::LibraryName;
     use fsl_semantics::model::intake::SelectedModels;
@@ -1403,8 +1412,12 @@ fn package_twin_occurrences_authenticate_clock_rows_by_key() {
             .unwrap_or_else(|_| panic!("the emission has one holder"))
             .with_package_bytes(serde_json::to_vec(&wire).expect("the package re-encodes")),
     );
-    let no_domains =
-        fsl_model_intake::package_input(std::iter::empty::<&[u8]>(), crate::shared_bounds(), &crate::builder()).expect("empty model closure");
+    let no_domains = fsl_model_intake::package_input(
+        std::iter::empty::<&[u8]>(),
+        crate::shared_bounds(),
+        &crate::builder(),
+    )
+    .expect("empty model closure");
     let read = read_evaluation_emission(
         &package,
         &forged,

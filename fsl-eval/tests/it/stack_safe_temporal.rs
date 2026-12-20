@@ -14,7 +14,7 @@ use filament_checked::model::temporal::{
     Activation, CaptureSite, CheckedFormula, CheckedTemporalClause, FormulaNode, FormulaNodeId,
     TemporalProfile, UnaryTemporal,
 };
-use filament_exact::{Integer, NodeKey, PathSegment, Rational, ValueType};
+use filament_exact::{Integer, PathSegment, ValueType};
 use fsl_eval::temporal::{
     AtomReading, ClauseStream, LetterStop, TemporalLetters, TemporalOutcome, TemporalOutcomeView,
     TemporalPosition, TickBound, TickMonitorReference, TickMonitorSpec, TickOutcome, TickStep,
@@ -108,7 +108,12 @@ fn reading(reading: u64, atom: usize, value: bool) -> TickStep {
 fn tick_monitor_steps_a_deep_boolean_formula_on_a_small_stack() {
     on_small_stack(|| {
         let formula = formula(not_and_chain(DEPTH));
-        let mut monitor = TickMonitorReference::new(tick_spec(&formula, BTreeMap::new()), crate::shared_bounds(), &crate::builder()).expect("admitted");
+        let mut monitor = TickMonitorReference::new(
+            tick_spec(&formula, BTreeMap::new()),
+            crate::shared_bounds(),
+            &crate::builder(),
+        )
+        .expect("admitted");
         let results = monitor
             .step(&reading(0, DEPTH, true))
             .expect("the atom has a value");
@@ -141,7 +146,9 @@ fn nested_eventually(depth: usize) -> (Vec<FormulaNode>, BTreeMap<usize, TickBou
             TickBound {
                 lower: crate::boxed(crate::support::kernel::whole(Integer::from(0_i64))),
                 lower_closed: true,
-                upper: Some(crate::boxed(crate::support::kernel::whole(Integer::from(1_i64)))),
+                upper: Some(crate::boxed(crate::support::kernel::whole(Integer::from(
+                    1_i64,
+                )))),
                 upper_closed: true,
             },
         );
@@ -157,7 +164,12 @@ fn nested_eventually(depth: usize) -> (Vec<FormulaNode>, BTreeMap<usize, TickBou
 fn nested_outcomes(depth: usize) -> [Option<TickOutcome>; 4] {
     let (nodes, bounds) = nested_eventually(depth);
     let formula = formula(nodes);
-    let mut monitor = TickMonitorReference::new(tick_spec(&formula, bounds), crate::shared_bounds(), &crate::builder()).expect("admitted");
+    let mut monitor = TickMonitorReference::new(
+        tick_spec(&formula, bounds),
+        crate::shared_bounds(),
+        &crate::builder(),
+    )
+    .expect("admitted");
     monitor
         .step(&reading(0, depth + 1, false))
         .expect("the atom has a value");
@@ -230,7 +242,8 @@ impl TemporalLetters for Fixed {
 }
 
 fn clause(formula: CheckedFormula) -> CheckedTemporalClause {
-    let key = crate::support::kernel::node_key("fixture", vec![PathSegment::Text("c".into())], 0).expect("a key");
+    let key = crate::support::kernel::node_key("fixture", vec![PathSegment::Text("c".into())], 0)
+        .expect("a key");
     construct::checked_temporal_clause(
         "deep".into(),
         TemporalProfile::EventPositionFalseExtension,
@@ -251,7 +264,8 @@ fn clause(formula: CheckedFormula) -> CheckedTemporalClause {
         false,
         crate::shared_bounds(),
         &crate::builder(),
-    ).expect("admitted")
+    )
+    .expect("admitted")
 }
 
 /// `and` and `or` alternating `depth` levels deep, each also reading one of

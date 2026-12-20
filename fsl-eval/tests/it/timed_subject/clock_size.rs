@@ -3,8 +3,8 @@
 
 use super::*;
 use filament_exact::Value;
-use fsl_eval::context::EvalContext;
 use filament_semantic_value::identity_limits::IdentityLimits;
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{GuardedStep, ModelSimState};
 use fsl_eval::simulation::StateKey;
 use fsl_semantics::model::observation::{AdmissionFailure, PathStep};
@@ -26,8 +26,7 @@ fn with_routes<R: Eq + std::fmt::Debug>(
             request.initial.clear();
         }
         let mut ctx = crate::ctx();
-        let system =
-            ModelSystem::new(request, &mut ctx).expect("the clock-size subject admits");
+        let system = ModelSystem::new(request, &mut ctx).expect("the clock-size subject admits");
         check(&system, &mut ctx)
     }
     let source = run(
@@ -60,7 +59,8 @@ fn checked_subject<'s, 'a>(system: &'s ModelSystem<'a>) -> TimedSystem<'s, 'a> {
     let [model] = system.input().timed_models else {
         panic!("one original timed model")
     };
-    TimedSystem::new(system, model.model(), &crate::ctx()).expect("the original timed subject admits")
+    TimedSystem::new(system, model.model(), &crate::ctx())
+        .expect("the original timed subject admits")
 }
 
 fn guards(size: &str, presence: &str) -> String {
@@ -174,7 +174,9 @@ fn clock_size_counts_direct_and_optional_slots_on_source_and_strict_package() {
                     vec![true; usize::try_from(count.to_u64().unwrap()).unwrap()]
                 };
                 assert_eq!(
-                    timed.live_clocks(state.discrete(), &crate::ctx()).expect("admitted"),
+                    timed
+                        .live_clocks(state.discrete(), &crate::ctx())
+                        .expect("admitted"),
                     u64::try_from(3 + bits.iter().filter(|&&present| present).count()).unwrap()
                 );
                 let read = exact_size_step(&timed, &state, bits.len(), ctx);
@@ -314,11 +316,7 @@ fn clock_size_selected_inner_lower_bound_without_maximum() {
             .unwrap();
         inner["value"]["elements"] = json!([]);
         assert!(matches!(
-            system.restore_state_key(
-                &canonical(&malformed),
-                IdentityLimits::default(),
-                ctx,
-            ),
+            system.restore_state_key(&canonical(&malformed), IdentityLimits::default(), ctx,),
             Err(fsl_eval::simulation::model::ModelRestoreError::Malformed(_))
         ));
         key
@@ -366,8 +364,12 @@ fn clock_size_round_trips_kind_and_record_shape_association() {
             .unwrap();
         assert_eq!(model_key(system, &restored, ctx), original);
         assert_eq!(
-            timed.live_clocks(&restored, &crate::ctx()).expect("admitted"),
-            timed.live_clocks(state.discrete(), &crate::ctx()).expect("admitted")
+            timed
+                .live_clocks(&restored, &crate::ctx())
+                .expect("admitted"),
+            timed
+                .live_clocks(state.discrete(), &crate::ctx())
+                .expect("admitted")
         );
         let steps = timed
             .guarded_steps_with_budget(&restored, IdentityLimits::default(), ctx)
@@ -453,7 +455,8 @@ fn clock_size_reads_the_selected_record_shape_on_source_and_strict_package() {
         "size(self.ts[0].ys) = 2",
         "size(self.ts[0].ys) = 2 and self.ts[0].ys[1] <= 1 ms",
     );
-    let mut keys = BTreeSet::new();
+    // A state key holds storage leases, so the keys are held in a list.
+    let mut keys = Vec::new();
     for count in 0..=2 {
         let world = world_holding(
             nested_document(),
@@ -470,15 +473,15 @@ fn clock_size_reads_the_selected_record_shape_on_source_and_strict_package() {
                 .unwrap_or_else(|states: Vec<_>| panic!("one supplied state: {states:?}"));
             let (_, key) = exact_size_step(&timed, &state, count, ctx);
             let mut discrete: Json =
-                serde_json::from_slice(&model_key(system, state.discrete(), ctx))
-                    .unwrap();
+                serde_json::from_slice(&model_key(system, state.discrete(), ctx)).unwrap();
             let [selected] = nested_key_fields(&mut discrete).as_slice() else {
                 panic!("one selected Timer");
             };
             assert_timer_key(selected, 1, count);
             key
         });
-        assert!(keys.insert(key));
+        assert!(!keys.contains(&key), "each size has its own key");
+        keys.push(key);
     }
     assert_eq!(keys.len(), 3);
 }
@@ -516,9 +519,7 @@ fn clock_size_preserves_the_outer_slot_presence_rule_on_both_routes() {
             .expect("the empty outer sequence admits")
             .try_into()
             .unwrap_or_else(|states: Vec<_>| panic!("one supplied state: {states:?}"));
-        assert!(run_steps(&timed, &state, ctx)
-            .unwrap()
-            .is_empty());
+        assert!(run_steps(&timed, &state, ctx).unwrap().is_empty());
     });
 }
 
@@ -634,12 +635,11 @@ fn clock_size_counts_only_actual_map_keys_on_source_and_strict_package() {
     let mut ctx = crate::ctx();
     let timed = TimedSystem::new(&held, "M", &crate::ctx()).unwrap();
     let state = timed
-        .initial_with_budget(IdentityLimits::default(), &mut ctx)
+        .initial_with_budget(IdentityLimits::default(), &ctx)
         .unwrap()
         .remove(0);
-    let base: Json =
-        serde_json::from_slice(&model_key(&held, state.discrete(), &mut ctx))
-            .expect("canonical owner row");
+    let base: Json = serde_json::from_slice(&model_key(&held, state.discrete(), &mut ctx))
+        .expect("canonical owner row");
     let world = world_over(map_document(), "", &guards("size(self.keyed)", ""));
     with_routes(&world, false, |system, ctx| {
         let missing = ModelSystem::new(
@@ -681,7 +681,10 @@ fn clock_size_counts_only_actual_map_keys_on_source_and_strict_package() {
                 .restore_state_key(&key, IdentityLimits::default(), ctx)
                 .expect("the model's native Text keys and Clock shells restore");
             assert_eq!(model_key(system, &state, ctx), key);
-            assert_eq!(timed.live_clocks(&state, &crate::ctx()).expect("admitted"), names.len() as u64);
+            assert_eq!(
+                timed.live_clocks(&state, &crate::ctx()).expect("admitted"),
+                names.len() as u64
+            );
             assert_eq!(
                 timed
                     .places()
@@ -693,15 +696,21 @@ fn clock_size_counts_only_actual_map_keys_on_source_and_strict_package() {
             if names.len() == 2 {
                 use std::num::NonZeroU64;
                 let model = system.input().timed_models[0].model();
-                let exact =
-                    TimedSystem::with_max_clocks(system, model, NonZeroU64::new(2).unwrap(), &crate::ctx())
-                        .unwrap();
+                let exact = TimedSystem::with_max_clocks(
+                    system,
+                    model,
+                    NonZeroU64::new(2).unwrap(),
+                    &crate::ctx(),
+                )
+                .unwrap();
                 let exact_steps = exact
                     .guarded_steps_with_budget(&state, IdentityLimits::default(), ctx)
                     .unwrap()
                     .unwrap();
                 assert_eq!(exact_steps.len(), 1);
-                let short = TimedSystem::with_max_clocks(system, model, NonZeroU64::MIN, &crate::ctx()).unwrap();
+                let short =
+                    TimedSystem::with_max_clocks(system, model, NonZeroU64::MIN, &crate::ctx())
+                        .unwrap();
                 let refused = short
                     .guarded_steps_with_budget(&state, IdentityLimits::default(), ctx)
                     .unwrap();
@@ -736,11 +745,7 @@ fn clock_size_counts_only_actual_map_keys_on_source_and_strict_package() {
             key_fields(&mut key).push(json!({
                 "name": "keyed", "value": {"type": "map", "entries": entries}
             }));
-            let result = system.restore_state_key(
-                &canonical(&key),
-                IdentityLimits::default(),
-                ctx,
-            );
+            let result = system.restore_state_key(&canonical(&key), IdentityLimits::default(), ctx);
             assert!(
                 matches!(
                     result,
@@ -768,12 +773,11 @@ fn clock_size_restores_actual_bytes_map_keys_on_source_and_strict_package() {
     let mut ctx = crate::ctx();
     let initial = TimedSystem::new(&held, "M", &crate::ctx())
         .unwrap()
-        .initial_with_budget(IdentityLimits::default(), &mut ctx)
+        .initial_with_budget(IdentityLimits::default(), &ctx)
         .unwrap()
         .remove(0);
     let mut key: Json =
-        serde_json::from_slice(&model_key(&held, initial.discrete(), &mut ctx))
-            .unwrap();
+        serde_json::from_slice(&model_key(&held, initial.discrete(), &mut ctx)).unwrap();
     key_fields(&mut key).push(json!({"name": "keyed", "value": {
         "type": "map", "entries": [
             {"key": {"type": "bytes", "value": "0001"}, "value": clock_shell()},
@@ -791,7 +795,12 @@ fn clock_size_restores_actual_bytes_map_keys_on_source_and_strict_package() {
             .restore_state_key(&bytes, IdentityLimits::default(), ctx)
             .expect("the native Bytes map restores");
         let timed = checked_subject(system);
-        assert_eq!(timed.live_clocks(&restored, &crate::ctx()).expect("admitted"), 2);
+        assert_eq!(
+            timed
+                .live_clocks(&restored, &crate::ctx())
+                .expect("admitted"),
+            2
+        );
         assert_eq!(model_key(system, &restored, ctx), bytes);
         let steps = timed
             .guarded_steps_with_budget(&restored, IdentityLimits::default(), ctx)
@@ -807,11 +816,7 @@ fn clock_size_restores_actual_bytes_map_keys_on_source_and_strict_package() {
         let map = fields.last_mut().expect("keyed map field");
         map["value"]["entries"][0]["key"] = json!({"type": "string", "value": "0001"});
         assert!(matches!(
-            system.restore_state_key(
-                &canonical(&wrong_key),
-                IdentityLimits::default(),
-                ctx,
-            ),
+            system.restore_state_key(&canonical(&wrong_key), IdentityLimits::default(), ctx,),
             Err(fsl_eval::simulation::model::ModelRestoreError::Malformed(_))
         ));
         (
@@ -841,12 +846,17 @@ fn a_frame_granted_clock_map_requires_bound_on_both_routes() {
         &guards("size(self.keyed)", ""),
     );
     with_routes(&world, false, |system, _| {
-        let Err(NotSimulated::RequiresBound(bound)) = check_model_bounds(system, BOUND_POSITIONS, &crate::ctx())
+        let Err(NotSimulated::RequiresBound(bound)) =
+            check_model_bounds(system, BOUND_POSITIONS, &crate::ctx())
         else {
             panic!("a frame cannot generate a clock-bearing Map");
         };
-        let owner = fsl_semantics::model::key::object_type_node_key(&clock_fixture_key("Call"), crate::shared_bounds(), &crate::builder())
-            .expect("the original Call type");
+        let owner = fsl_semantics::model::key::object_type_node_key(
+            &clock_fixture_key("Call"),
+            crate::shared_bounds(),
+            &crate::builder(),
+        )
+        .expect("the original Call type");
         let domains = bound
             .domains
             .expect("the original Map member's collection domain");
@@ -898,10 +908,10 @@ fn clock_size_follows_a_real_source_filter_into_its_exact_post_guard() {
     );
     let mut ctx = crate::ctx();
     let system = ModelSystem::new(model_request(&world, &["c"], 1_000_000), &mut ctx)
-    .expect("the source write subject admits");
+        .expect("the source write subject admits");
     let timed = TimedSystem::new(&system, "M", &crate::ctx()).expect("dense source");
     let [state] = timed
-        .initial_with_budget(IdentityLimits::default(), &mut ctx)
+        .initial_with_budget(IdentityLimits::default(), &ctx)
         .expect("one supplied set of shapes")
         .try_into()
         .unwrap_or_else(|states: Vec<_>| panic!("one supplied state: {states:?}"));
@@ -914,11 +924,7 @@ fn clock_size_follows_a_real_source_filter_into_its_exact_post_guard() {
     }
     rows.remove(0);
     let expansion = timed
-        .guarded_expansion_with_budget(
-            state.discrete(),
-            IdentityLimits::default(),
-            &mut ctx,
-        )
+        .guarded_expansion_with_budget(state.discrete(), IdentityLimits::default(), &mut ctx)
         .expect("the original caller funds the Source filter")
         .expect("the Source filter expansion completes");
     assert!(expansion.undefined.is_none() && expansion.refused.is_none());
@@ -927,10 +933,7 @@ fn clock_size_follows_a_real_source_filter_into_its_exact_post_guard() {
         .first()
         .expect("the Source filter is enabled");
     let expected = canonical(&expected);
-    assert_eq!(
-        model_key(&system, step.post(), &mut ctx),
-        expected
-    );
+    assert_eq!(model_key(&system, step.post(), &mut ctx), expected);
     let written = [fsl_eval::simulation::model::WrittenSlots {
         field: "ts".into(),
         provenance: crate::boxed(Vec::from([1, 2].map(|slot| {
@@ -940,11 +943,21 @@ fn clock_size_follows_a_real_source_filter_into_its_exact_post_guard() {
             }
         }))),
     }];
-    assert_eq!(timed.live_clocks(state.discrete(), &crate::ctx()).expect("admitted"), 12);
+    assert_eq!(
+        timed
+            .live_clocks(state.discrete(), &crate::ctx())
+            .expect("admitted"),
+        12
+    );
     for candidate in &expansion.steps {
         assert_operation(candidate, "reply");
         assert_eq!(candidate.post().reached_by().unwrap().written, written);
-        assert_eq!(timed.live_clocks(candidate.post(), &crate::ctx()).expect("admitted"), 10);
+        assert_eq!(
+            timed
+                .live_clocks(candidate.post(), &crate::ctx())
+                .expect("admitted"),
+            10
+        );
     }
     let after = timed
         .guarded_expansion_with_budget(step.post(), IdentityLimits::default(), &mut ctx)
@@ -966,7 +979,12 @@ fn clock_size_keeps_the_filter_write_excluded_from_the_package() {
     use fsl_semantics::check::{CheckCause, ExcludedClauseForm, TemporalCause};
 
     let document = filter_document();
-    let packages = fsl_model_intake::package_input([document.as_slice()], crate::shared_bounds(), &crate::builder()).unwrap();
+    let packages = fsl_model_intake::package_input(
+        [document.as_slice()],
+        crate::shared_bounds(),
+        &crate::builder(),
+    )
+    .unwrap();
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\
@@ -1148,7 +1166,9 @@ fn clock_size_reaches_an_absent_dynamic_outer_selection_on_both_routes() {
                     ctx,
                 )
                 .unwrap();
-            let admission = system.observe(state.discrete().state(), &crate::ctx()).unwrap();
+            let admission = system
+                .observe(state.discrete().state(), &crate::ctx())
+                .unwrap();
             let mut environment = admission.environment().clone();
             environment.set_place_presence(observations);
             let [observed] = environment.clock_size_observations() else {
@@ -1163,11 +1183,7 @@ fn clock_size_reaches_an_absent_dynamic_outer_selection_on_both_routes() {
                 Err(filament_exact::Undefined::NoElement)
             ));
             assert!(timed
-                .guarded_steps_with_budget(
-                    state.discrete(),
-                    IdentityLimits::default(),
-                    ctx,
-                )
+                .guarded_steps_with_budget(state.discrete(), IdentityLimits::default(), ctx,)
                 .unwrap()
                 .unwrap()
                 .is_empty());

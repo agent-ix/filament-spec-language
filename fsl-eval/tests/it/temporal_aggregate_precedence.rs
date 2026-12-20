@@ -16,7 +16,7 @@
 
 use filament_checked::model::temporal::FormulaNode;
 use filament_checked::model::temporal::FormulaNodeId;
-use filament_exact::{Integer, Rational, Undefined};
+use filament_exact::{Integer, Undefined};
 use filament_semantic_value::catalog::Category;
 use fsl_eval::temporal::{
     evaluate, AggregateAtom, AggregateSample, AtomReading, InsufficientData, LetterStop,

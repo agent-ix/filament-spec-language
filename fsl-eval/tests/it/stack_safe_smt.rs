@@ -151,8 +151,12 @@ struct World {
 
 fn world(formula: &str) -> World {
     let document = document();
-    let packages =
-        fsl_model_intake::package_input([document.as_slice()], crate::shared_bounds(), &crate::builder()).expect("the domain admits");
+    let packages = fsl_model_intake::package_input(
+        [document.as_slice()],
+        crate::shared_bounds(),
+        &crate::builder(),
+    )
+    .expect("the domain admits");
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
@@ -269,8 +273,14 @@ impl World {
             max_script_bytes: 1 << 30,
             ..SmtEncodingLimits::default()
         };
-        let script = encode_smt_query(&subject, SmtItem::Clause(&self.clause), kind, &limits, &mut crate::ctx())
-            .unwrap_or_else(|refusal| panic!("the query encodes: {refusal:?}"));
+        let script = encode_smt_query(
+            &subject,
+            SmtItem::Clause(&self.clause),
+            kind,
+            &limits,
+            &mut crate::ctx(),
+        )
+        .unwrap_or_else(|refusal| panic!("the query encodes: {refusal:?}"));
         String::from_utf8(script).expect("a script is UTF-8")
     }
 }

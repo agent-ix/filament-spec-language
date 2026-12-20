@@ -20,7 +20,6 @@ use fsl_foundation::diagnostic::StageFailure;
 use fsl_foundation::SourceIdentity;
 use fsl_semantics::check::{
     admit_integer_division, check_hyper_clauses, CheckCause, CheckedHyper, PackageDeclarations,
-    
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::admit_unit;
@@ -85,7 +84,12 @@ fn fixture_package(
 ) -> (String, PackageDeclarations) {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let document = counters_document(operations, false);
-    let packages = fsl_model_intake::package_input([document.as_slice()], crate::shared_bounds(), &crate::builder()).unwrap();
+    let packages = fsl_model_intake::package_input(
+        [document.as_slice()],
+        crate::shared_bounds(),
+        &crate::builder(),
+    )
+    .unwrap();
     let text = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\

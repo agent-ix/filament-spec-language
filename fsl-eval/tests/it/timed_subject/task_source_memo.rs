@@ -18,8 +18,12 @@ fn task_world(extra: &str) -> World {
 }
 
 fn product<'s, 'a>(system: &'s ModelSystem<'a>) -> TaskProductSystem<'s, 'a> {
-    TaskProductSystem::new(TimedSystem::new(system, "M", &crate::ctx()).expect("timed"), "OneFp", &crate::ctx())
-        .expect("task product")
+    TaskProductSystem::new(
+        TimedSystem::new(system, "M", &crate::ctx()).expect("timed"),
+        "OneFp",
+        &crate::ctx(),
+    )
+    .expect("task product")
 }
 
 fn relation(steps: &GuardedSteps) -> String {
@@ -146,7 +150,9 @@ fn stable_source_reuse_keeps_anchor_identity_and_warms_retained_post_keys() {
         encoded,
         "retained shared lazy keys are already materialized"
     );
-    let second = timed.guarded_expansion(initial.discrete(), &mut crate::ctx()).expect("cached");
+    let second = timed
+        .guarded_expansion(initial.discrete(), &mut crate::ctx())
+        .expect("cached");
     assert_eq!(relation(&first), relation(&second));
     assert_eq!(timed.task_source_expansion_count(), 1);
 
@@ -164,7 +170,9 @@ fn stable_source_reuse_keeps_anchor_identity_and_warms_retained_post_keys() {
         .state_key(&other, IdentityLimits::default(), &crate::ctx())
         .expect("same state key");
     assert_eq!(first_key, other_key);
-    timed.guarded_expansion(&other, &mut crate::ctx()).expect("different anchor");
+    timed
+        .guarded_expansion(&other, &mut crate::ctx())
+        .expect("different anchor");
     assert_eq!(timed.task_source_expansion_count(), 2);
     assert_eq!(timed.task_source_memo_entries(), 2);
 
@@ -202,13 +210,17 @@ fn cached_symbolic_guards_filter_each_concrete_clock_valuation() {
         .find(|(step, _)| step.operation().contains("Call/send"))
         .expect("send")
         .1;
-    let early = timed.steps(&waiting, &mut crate::ctx()).expect("waiting at zero");
+    let early = timed
+        .steps(&waiting, &mut crate::ctx())
+        .expect("waiting at zero");
     let expanded = timed.task_source_expansion_count();
     let delayed = timed
         .delay(&waiting, &exact(1, 1), &mut crate::ctx())
         .expect("delay")
         .expect("admitted");
-    let later = timed.steps(&delayed, &mut crate::ctx()).expect("waiting at one");
+    let later = timed
+        .steps(&delayed, &mut crate::ctx())
+        .expect("waiting at one");
     assert!(!early
         .iter()
         .any(|(step, _)| step.operation().contains("Call/reply")));
@@ -280,11 +292,15 @@ fn a_warm_source_memo_observes_requested_and_deadline_cancellation() {
             .initial(&crate::ctx())
             .expect("the fixture native initial domain constructs")
             .remove(0);
-        timed.guarded_expansion(initial.discrete(), &mut crate::ctx()).expect("warm");
+        timed
+            .guarded_expansion(initial.discrete(), &mut crate::ctx())
+            .expect("warm");
         assert_eq!(timed.task_source_memo_entries(), 1);
         let bounds = crate::support::route::cancelled(cause);
-        let stopped =
-            timed.guarded_expansion(initial.discrete(), &mut crate::support::route::root(&bounds));
+        let stopped = timed.guarded_expansion(
+            initial.discrete(),
+            &mut crate::support::route::root(&bounds),
+        );
         assert!(
             matches!(&stopped, Err(TimedStop::Expansion(stop))
                 if matches!(stop.kernel_stop(), Some(filament_exact::Stop::Cancelled { cause: actual }) if *actual == cause)),
@@ -339,7 +355,8 @@ fn stopped_candidate_expansions_are_not_retained_and_exact_boundary_reuses() {
             assert_eq!(timed.task_source_memo_entries(), 1);
         } else {
             for _ in 0..2 {
-                let Err(TimedStop::Expansion(stop)) = timed.guarded_expansion(initial.discrete(), &mut crate::ctx())
+                let Err(TimedStop::Expansion(stop)) =
+                    timed.guarded_expansion(initial.discrete(), &mut crate::ctx())
                 else {
                     panic!("one below the candidate boundary must stop");
                 };
@@ -422,8 +439,5 @@ fn concurrent_anchor_insertion_keeps_the_shared_retention_ledger_bounded() {
         }
     });
     assert_eq!(timed.task_source_memo_entries(), 4);
-    assert!(
-        system.optional_result_retention_units()
-            <= IdentityLimits::default().input_bytes
-    );
+    assert!(system.optional_result_retention_units() <= IdentityLimits::default().input_bytes);
 }

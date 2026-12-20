@@ -85,18 +85,23 @@ impl Plan {
                 );
             }
         }
-        TickMonitorReference::new(TickMonitorSpec {
-            formula: self.evaluator_clause.formula(),
-            activation: self.evaluator_clause.activation(),
-            bounds,
-            uncertainty: crate::boxed(crate::num::copy(&self.uncertainty)),
-            width_bits: self.width_bits,
-            max_reading_gap: self.max_gap,
-            capacities,
-            activation_capacity: 8,
-            unprojectable: Default::default(),
-            exact: false,
-        }, crate::shared_bounds(), &crate::builder()).expect("admitted")
+        TickMonitorReference::new(
+            TickMonitorSpec {
+                formula: self.evaluator_clause.formula(),
+                activation: self.evaluator_clause.activation(),
+                bounds,
+                uncertainty: crate::boxed(crate::num::copy(&self.uncertainty)),
+                width_bits: self.width_bits,
+                max_reading_gap: self.max_gap,
+                capacities,
+                activation_capacity: 8,
+                unprojectable: Default::default(),
+                exact: false,
+            },
+            crate::shared_bounds(),
+            &crate::builder(),
+        )
+        .expect("admitted")
     }
 }
 

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-use filament_exact::{Integer, Rational, Undefined};
+use filament_exact::{Integer, Undefined};
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_eval::temporal::evidence::{
@@ -8,10 +8,7 @@ use fsl_eval::temporal::evidence::{
 };
 use fsl_eval::temporal::{AggregateSample, UndefinedCause};
 use fsl_foundation::SourceIdentity;
-use fsl_package::{
-    read_evaluation_emission, ClockConfiguration,
-    V2ReadLimits,
-};
+use fsl_package::{read_evaluation_emission, ClockConfiguration, V2ReadLimits};
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::intake::SelectedModels;
@@ -95,8 +92,12 @@ fn with_routes<R>(
             })
         })
         .expect("the checked package emits");
-    let no_domains =
-        fsl_model_intake::package_input(std::iter::empty::<&[u8]>(), crate::shared_bounds(), &crate::builder()).expect("empty model closure");
+    let no_domains = fsl_model_intake::package_input(
+        std::iter::empty::<&[u8]>(),
+        crate::shared_bounds(),
+        &crate::builder(),
+    )
+    .expect("empty model closure");
     let read = read_evaluation_emission(
         &package,
         &emission,
@@ -180,9 +181,9 @@ fn values(values: &[i64]) -> Vec<Option<AggregateSample>> {
     values
         .iter()
         .map(|value| {
-            Some(AggregateSample::Value(crate::boxed(crate::support::kernel::whole(
-                Integer::from(*value),
-            ))))
+            Some(AggregateSample::Value(crate::boxed(
+                crate::support::kernel::whole(Integer::from(*value)),
+            )))
         })
         .collect()
 }

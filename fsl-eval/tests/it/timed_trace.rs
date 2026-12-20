@@ -28,9 +28,7 @@ use fsl_eval::temporal::{
     TemporalOutcome, TemporalPosition, TemporalRefusal, TemporalTrace, TimedTrace, UndefinedCause,
 };
 use fsl_foundation::SourceIdentity;
-use fsl_semantics::check::{
-    check_clauses, ModelTimeSource, PackageDeclarations, 
-};
+use fsl_semantics::check::{check_clauses, ModelTimeSource, PackageDeclarations};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::admit_unit;
 
@@ -60,7 +58,12 @@ pub(crate) fn timed(body: &str) -> Fixture {
 pub(crate) fn timed_on(activation: &str, body: &str) -> Fixture {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let document = counters_document(vec![increment()], false);
-    let packages = fsl_model_intake::package_input([document.as_slice()], crate::shared_bounds(), &crate::builder()).unwrap();
+    let packages = fsl_model_intake::package_input(
+        [document.as_slice()],
+        crate::shared_bounds(),
+        &crate::builder(),
+    )
+    .unwrap();
     let text = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"{VALUE}\";\n\
@@ -105,10 +108,14 @@ pub(crate) fn timed_on(activation: &str, body: &str) -> Fixture {
         declared_in: None,
         // The model node of `M`'s state object, which names the timed
         // model's package.
-        model_node: fsl_semantics::model::key::object_type_node_key(&filament_checked::key::DeclarationKey {
+        model_node: fsl_semantics::model::key::object_type_node_key(
+            &filament_checked::key::DeclarationKey {
                 package: PACKAGE.to_owned(),
                 node: format!("ix://{PACKAGE}/Counter"),
-            }, crate::shared_bounds(), &crate::builder())
+            },
+            crate::shared_bounds(),
+            &crate::builder(),
+        )
         .expect("a model node key"),
         tick_operation_key: None,
         source: TimeSourceKind::Dense,
@@ -139,7 +146,12 @@ pub(crate) fn timed_on(activation: &str, body: &str) -> Fixture {
 pub(crate) fn timed_bodies(bodies: &[String]) -> Vec<CheckedTemporalClause> {
     let parser = fsl_cst::ParserContext::new();
     let document = counters_document(vec![increment()], false);
-    let packages = fsl_model_intake::package_input([document.as_slice()], crate::shared_bounds(), &crate::builder()).unwrap();
+    let packages = fsl_model_intake::package_input(
+        [document.as_slice()],
+        crate::shared_bounds(),
+        &crate::builder(),
+    )
+    .unwrap();
     let mut text = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile t0 = \"{TIMED}\";\n\
@@ -187,10 +199,14 @@ pub(crate) fn timed_bodies(bodies: &[String]) -> Vec<CheckedTemporalClause> {
         model: "M".to_owned(),
         span: fsl_foundation::Span { start: 0, end: 1 },
         declared_in: None,
-        model_node: fsl_semantics::model::key::object_type_node_key(&filament_checked::key::DeclarationKey {
+        model_node: fsl_semantics::model::key::object_type_node_key(
+            &filament_checked::key::DeclarationKey {
                 package: PACKAGE.to_owned(),
                 node: format!("ix://{PACKAGE}/Counter"),
-            }, crate::shared_bounds(), &crate::builder())
+            },
+            crate::shared_bounds(),
+            &crate::builder(),
+        )
         .expect("the counter model node has a key"),
         tick_operation_key: None,
         source: TimeSourceKind::Dense,
@@ -368,7 +384,8 @@ fn timed_population_denial_cannot_be_replaced_by_formula_work() {
 /// The value of `body` at `position` of the trace with `stamps` (in `ms`)
 /// and `c.level` `levels`.
 fn at_fixture(fixture: &Fixture, stamps: &[u64], levels: &[i64], position: u64) -> TemporalOutcome {
-    let trace = TimedTrace::new(stamps.iter().copied().map(ms).collect(), &crate::ctx()).expect("a timed trace");
+    let trace = TimedTrace::new(stamps.iter().copied().map(ms).collect(), &crate::ctx())
+        .expect("a timed trace");
     let mut letters = Levels {
         fixture,
         levels: levels.to_vec(),
@@ -649,8 +666,13 @@ fn lasso_run(
     undefined_at: Option<usize>,
 ) -> Result<TemporalOutcome, TemporalRefusal> {
     let fixture = timed(body);
-    let trace = TimedTrace::lasso(stamps.iter().copied().map(ms).collect(), loop_start, delay, &crate::ctx())
-        .expect("a timed lasso");
+    let trace = TimedTrace::lasso(
+        stamps.iter().copied().map(ms).collect(),
+        loop_start,
+        delay,
+        &crate::ctx(),
+    )
+    .expect("a timed lasso");
     let mut letters = Levels {
         fixture: &fixture,
         levels: levels.to_vec(),
@@ -726,7 +748,13 @@ fn a_timed_lasso_stops_on_a_cancelled_handle() {
 fn a_timed_lasso_refuses_an_unrolling_that_overflows() {
     let tiny = crate::support::kernel::rational(
         Integer::one(),
-        Integer::from(10_u64).pow(&Integer::from(30_u64), crate::shared_bounds(), &crate::builder()).expect("admitted"),
+        Integer::from(10_u64)
+            .pow(
+                &Integer::from(30_u64),
+                crate::shared_bounds(),
+                &crate::builder(),
+            )
+            .expect("admitted"),
     )
     .expect("a non-zero denominator");
     assert!(matches!(
@@ -786,12 +814,9 @@ fn the_position_negation_answers_to_the_timed_evaluator() {
     ];
     for body in bodies {
         let fixture = timed(body);
-        let mut property = translate_position_negation(
-            &fixture.clause,
-            1 << 16,
-            filament_exact::Cancel::new(),
-        )
-        .unwrap_or_else(|why| panic!("{body}: {why}"));
+        let mut property =
+            translate_position_negation(&fixture.clause, 1 << 16, filament_exact::Cancel::new())
+                .unwrap_or_else(|why| panic!("{body}: {why}"));
         let gba = property
             .explore()
             .unwrap_or_else(|why| panic!("{body}: {why}"));
@@ -991,7 +1016,8 @@ fn random_formula(stream: &mut Stream, depth: u32) -> String {
 }
 
 fn quarters(value: u64) -> Rational {
-    crate::support::kernel::rational(Integer::from(value), Integer::from(4_u64)).expect("a rational")
+    crate::support::kernel::rational(Integer::from(value), Integer::from(4_u64))
+        .expect("a rational")
 }
 
 /// Whether `claim` accepts the timed lasso of `stamps` (quarters of a ms),
@@ -1035,7 +1061,9 @@ fn claim_accepts(
     type Read = (usize, Vec<(usize, ClockOp, u64)>, u64);
     let mut reads: HashMap<(usize, usize), Vec<Read>> = HashMap::new();
     type Key = (usize, usize, Vec<u8>);
-    let start = claim.initial(crate::shared_bounds(), &crate::builder()).expect("the initial state");
+    let start = claim
+        .initial(crate::shared_bounds(), &crate::builder())
+        .expect("the initial state");
     let mut numbers: HashMap<Key, usize> = HashMap::new();
     let mut nodes: Vec<Key> = Vec::new();
     let mut edges: Vec<Vec<usize>> = Vec::new();
@@ -1049,7 +1077,12 @@ fn claim_accepts(
         let transitions = reads.entry((q, position)).or_insert_with(|| {
             let state = claim.reached_state(q).expect("a reached state");
             claim
-                .successors(state, word[position], crate::shared_bounds(), &crate::builder())
+                .successors(
+                    state,
+                    word[position],
+                    crate::shared_bounds(),
+                    &crate::builder(),
+                )
                 .expect("the automaton reads the letter")
                 .into_iter()
                 .map(|edge| {
@@ -1209,9 +1242,16 @@ fn the_timed_claim_automaton_agrees_with_the_evaluator_on_random_lassos() {
             continue;
         }
         let fixture = timed(&body);
-        let mut claim = match TimedClaim::new(&fixture.clause, 1 << 20, crate::shared_bounds(), &crate::builder()) {
+        let mut claim = match TimedClaim::new(
+            &fixture.clause,
+            1 << 20,
+            crate::shared_bounds(),
+            &crate::builder(),
+        ) {
             Ok(claim) => claim,
-            Err(TimedClaimError::Automaton(AutomatonError::ProfileNotTranslated { .. })) => continue,
+            Err(TimedClaimError::Automaton(AutomatonError::ProfileNotTranslated { .. })) => {
+                continue
+            }
             Err(TimedClaimError::Automaton(AutomatonError::RepeatedPunctualInterval)) => {
                 assert!(body.contains("[1 ms, 1 ms]"), "{body}");
                 refused += 1;
@@ -1381,8 +1421,16 @@ fn the_repeated_interval_forms_agree_with_the_evaluator() {
         "eventually (holds(c.level = 2) and once[1 ms, 1 ms] holds(c.level = 1))",
     ] {
         assert_eq!(
-            TimedClaim::new(&timed(body).clause, 1 << 20, crate::shared_bounds(), &crate::builder()).err(),
-            Some(TimedClaimError::Automaton(AutomatonError::RepeatedPunctualInterval)),
+            TimedClaim::new(
+                &timed(body).clause,
+                1 << 20,
+                crate::shared_bounds(),
+                &crate::builder()
+            )
+            .err(),
+            Some(TimedClaimError::Automaton(
+                AutomatonError::RepeatedPunctualInterval
+            )),
             "{body}"
         );
     }
@@ -1395,8 +1443,17 @@ fn the_repeated_interval_forms_agree_with_the_evaluator() {
         ("eventually always[100 ms, 101 ms] holds(c.level = 2)", 200),
     ] {
         assert_eq!(
-            TimedClaim::new(&timed(body).clause, 1 << 20, crate::shared_bounds(), &crate::builder()).err(),
-            Some(TimedClaimError::Automaton(AutomatonError::ClockLimit { clocks, limit: 64 })),
+            TimedClaim::new(
+                &timed(body).clause,
+                1 << 20,
+                crate::shared_bounds(),
+                &crate::builder()
+            )
+            .err(),
+            Some(TimedClaimError::Automaton(AutomatonError::ClockLimit {
+                clocks,
+                limit: 64
+            })),
             "{body}"
         );
     }
@@ -1419,7 +1476,13 @@ fn the_mitl_vectors_agree_with_the_evaluator() {
         "always (holds(c.level = 1) implies eventually[0 ms, 2 ms] holds(c.level = 2))",
     ] {
         let fixture = timed(body);
-        let mut claim = TimedClaim::new(&fixture.clause, 1 << 20, crate::shared_bounds(), &crate::builder()).expect("the clause translates");
+        let mut claim = TimedClaim::new(
+            &fixture.clause,
+            1 << 20,
+            crate::shared_bounds(),
+            &crate::builder(),
+        )
+        .expect("the clause translates");
         let atom_levels = levels_of(&fixture, claim.atoms());
         let (mut held, mut violated) = (0, 0);
         for _ in 0..1_000 {
@@ -1583,7 +1646,13 @@ fn agreement(
     lassos: usize,
     max_length: u64,
 ) -> (usize, usize) {
-    let mut claim = TimedClaim::new(&fixture.clause, 1 << 20, crate::shared_bounds(), &crate::builder()).expect("the clause translates");
+    let mut claim = TimedClaim::new(
+        &fixture.clause,
+        1 << 20,
+        crate::shared_bounds(),
+        &crate::builder(),
+    )
+    .expect("the clause translates");
     let atom_levels = levels_of(fixture, claim.atoms());
     let (mut held, mut violated) = (0, 0);
     for _ in 0..lassos {
@@ -1657,7 +1726,12 @@ fn the_timed_claim_automaton_agrees_under_each_activation() {
     while formulas < 100 {
         let body = random_formula(&mut stream, 3);
         let fixture = timed_on("on each (q: M::Counter)", &body);
-        match TimedClaim::new(&fixture.clause, 1 << 20, crate::shared_bounds(), &crate::builder()) {
+        match TimedClaim::new(
+            &fixture.clause,
+            1 << 20,
+            crate::shared_bounds(),
+            &crate::builder(),
+        ) {
             Ok(_) => {}
             Err(TimedClaimError::Automaton(
                 AutomatonError::ProfileNotTranslated { .. }
@@ -1737,8 +1811,13 @@ fn an_open_upper_interval_takes_one_clock_with_its_lower_bound() {
         "eventually always[2 ms, *] holds(c.level = 2)",
         "eventually (holds(c.level = 2) and once[2 ms, *] holds(c.level = 1))",
     ] {
-        let claim = TimedClaim::new(&timed(body).clause, 1 << 20, crate::shared_bounds(), &crate::builder())
-            .unwrap_or_else(|why| panic!("{body}: {why}"));
+        let claim = TimedClaim::new(
+            &timed(body).clause,
+            1 << 20,
+            crate::shared_bounds(),
+            &crate::builder(),
+        )
+        .unwrap_or_else(|why| panic!("{body}: {why}"));
         assert_eq!(claim.clock_count(), 1, "{body}");
         assert_eq!(
             claim
@@ -1781,8 +1860,13 @@ fn an_open_upper_until_kept_pending_with_its_witness_is_fulfilled() {
         ),
     ] {
         let fixture = timed(body);
-        let mut claim =
-            TimedClaim::new(&fixture.clause, 1 << 20, crate::shared_bounds(), &crate::builder()).unwrap_or_else(|why| panic!("{body}: {why}"));
+        let mut claim = TimedClaim::new(
+            &fixture.clause,
+            1 << 20,
+            crate::shared_bounds(),
+            &crate::builder(),
+        )
+        .unwrap_or_else(|why| panic!("{body}: {why}"));
         let atom_levels = levels_of(&fixture, claim.atoms());
         let word: Vec<Letter> = levels
             .iter()

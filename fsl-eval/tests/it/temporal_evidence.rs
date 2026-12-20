@@ -921,7 +921,8 @@ fn a_context_stop_leaves_every_counter_at_its_last_value() {
     let mut ctx = crate::support::route::root(&bounds);
     let mut call = CallCounters::new(TemporalEvidenceLimits::default(), &mut ctx);
     call.assess(b"t1".to_vec());
-    call.visit(Visit::Scan).expect("the context admits one visit");
+    call.visit(Visit::Scan)
+        .expect("the context admits one visit");
     let admitted = call.usage();
     assert_eq!(admitted.get(EvidenceCounter::Positions), 1);
     assert_eq!(admitted.get(EvidenceCounter::EvaluationSteps), 1);

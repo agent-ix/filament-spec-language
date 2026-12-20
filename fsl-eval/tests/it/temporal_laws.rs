@@ -46,10 +46,14 @@ pub(crate) fn assert_temporal_outcome(actual: &TemporalOutcome, expected: &Tempo
                 work_units: 1_000_000,
                 output_bytes: 1_000_000,
             });
-            assert!(
-                semantic_incomplete_equal(actual, expected, crate::shared_bounds(), &crate::support::route::builder(1 << 24), &mut owner)
-                    .expect("finite retained-cause comparison funding")
-            );
+            assert!(semantic_incomplete_equal(
+                actual,
+                expected,
+                crate::shared_bounds(),
+                &crate::support::route::builder(1 << 24),
+                &mut owner
+            )
+            .expect("finite retained-cause comparison funding"));
         }
         (
             TemporalOutcome::WindowLimitReached(actual),
@@ -543,14 +547,14 @@ mod operator_laws {
                 .formula()
                 .nodes()
                 .get(atom.index())
-        else {
-            panic!("the letter reads only holds atoms");
-        };
-        let span = self
-            .fixture
-            .facts
-            .atom_span(atom.index())
-            .expect("a holds atom has its source span");
+            else {
+                panic!("the letter reads only holds atoms");
+            };
+            let span = self
+                .fixture
+                .facts
+                .atom_span(atom.index())
+                .expect("a holds atom has its source span");
             let text = &self.fixture.text[span.start..span.end];
             let bit = if text.ends_with("= 1)") {
                 0
@@ -669,7 +673,12 @@ mod operator_laws {
         let mut units = NoopWindowCharge;
         let mut meter = crate::ctx();
         evaluate_finite_window_at(
-            &fsl_eval::temporal::evidence::ClauseFacts::of_checked(&fixture.clause, crate::shared_bounds(), &crate::builder()).expect("admitted"),
+            &fsl_eval::temporal::evidence::ClauseFacts::of_checked(
+                &fixture.clause,
+                crate::shared_bounds(),
+                &crate::builder(),
+            )
+            .expect("admitted"),
             &trace,
             usize::try_from(position).expect("a short trace"),
             &mut letters,

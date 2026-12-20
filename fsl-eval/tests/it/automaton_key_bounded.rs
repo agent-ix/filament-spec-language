@@ -9,7 +9,6 @@
 //! nested-interval and Büchi alternatives, which no EN-1 phase certifies
 //! yet (Remaining work: QSL-878).
 
-use filament_exact::{Origin, Role};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::automaton::{
     bounded_shape, closure_shape, BoundedKind, BoundedState, BoundedTranslation, KeyRefusal,
@@ -480,7 +479,7 @@ fn source_policy_keys_match_the_shared_canonical_translations() {
         );
         for holds in [false, true] {
             let mut meter = crate::ctx();
-            let state = policy.advance(None, holds, &mut meter).unwrap();
+            let state = policy.advance(None, holds, &meter).unwrap();
             let expected = match state {
                 PolicyState::Safety(state) => {
                     SafetyTranslation::reachable_invariant(&fixture.clause, &context)
@@ -498,23 +497,20 @@ fn source_policy_keys_match_the_shared_canonical_translations() {
                     panic!("safety and bounded fixtures must not produce eventuality states")
                 }
             };
-            let bytes = policy.encode(&contexts, &[state], &mut meter).unwrap();
+            let bytes = policy.encode(&contexts, &[state], &meter).unwrap();
             assert_eq!(&bytes[16..], expected.as_bytes());
-            assert_eq!(
-                policy.admit(&contexts, &bytes, &mut meter).unwrap(),
-                [state]
-            );
+            assert_eq!(policy.admit(&contexts, &bytes, &meter).unwrap(), [state]);
             let foreign = [PolicyContext {
                 instance: "other",
                 ..contexts[0]
             }];
-            assert!(policy.admit(&foreign, &bytes, &mut meter).is_err());
+            assert!(policy.admit(&foreign, &bytes, &meter).is_err());
             let mut trailing = bytes.clone();
             trailing.push(0);
-            assert!(policy.admit(&contexts, &trailing, &mut meter).is_err());
+            assert!(policy.admit(&contexts, &trailing, &meter).is_err());
             let mut omitted = bytes.clone();
             omitted[0] = 0;
-            assert!(policy.admit(&contexts, &omitted, &mut meter).is_err());
+            assert!(policy.admit(&contexts, &omitted, &meter).is_err());
         }
     }
 }
@@ -538,7 +534,7 @@ fn source_policy_terminal_stutter_matches_the_batch_lasso() {
         let policy = StepPolicy::new(&fixture.clause).unwrap();
         for value in [0, 1] {
             let mut meter = crate::ctx();
-            let state = policy.advance(None, value >= 1, &mut meter).unwrap();
+            let state = policy.advance(None, value >= 1, &meter).unwrap();
             let expected = outcome(
                 &fixture,
                 TemporalTrace::Lasso {
@@ -548,7 +544,7 @@ fn source_policy_terminal_stutter_matches_the_batch_lasso() {
                 counters(&[value]),
             );
             assert_eq!(
-                policy.terminal(state, value >= 1, &mut meter).unwrap(),
+                policy.terminal(state, value >= 1, &meter).unwrap(),
                 matches!(expected, TemporalOutcome::Holds),
                 "{formula}, {value}: {expected:?}"
             );
@@ -579,9 +575,7 @@ fn source_policy_key_encoding_reports_the_original_cancel_cause() {
         parameter: &parameter,
         instance: "c",
     }];
-    let state = policy
-        .advance(None, true, &mut crate::ctx())
-        .unwrap();
+    let state = policy.advance(None, true, &crate::ctx()).unwrap();
     let expected = policy.encode(&contexts, &[state], &crate::ctx()).unwrap();
     assert_eq!(
         policy.admit(&contexts, &expected, &crate::ctx()).unwrap(),
@@ -639,9 +633,7 @@ fn compact_eventual_source_monitors_preserve_order_and_reject_tampering() {
         PolicyState::Eventually(true),
     ];
     let mut meter = crate::ctx();
-    let bytes = policy
-        .encode_source_monitor(2, &states, &mut meter)
-        .unwrap();
+    let bytes = policy.encode_source_monitor(2, &states, &meter).unwrap();
     let header = b"fsl-eventual-monitor/v1";
     let mut expected = header.to_vec();
     expected.extend_from_slice(&2_u64.to_le_bytes());
@@ -649,7 +641,7 @@ fn compact_eventual_source_monitors_preserve_order_and_reject_tampering() {
     assert_eq!(bytes, expected);
     assert_eq!(
         policy
-            .admit_source_monitor(2, &bytes, &mut crate::ctx())
+            .admit_source_monitor(2, &bytes, &crate::ctx())
             .unwrap(),
         states
     );
@@ -657,32 +649,32 @@ fn compact_eventual_source_monitors_preserve_order_and_reject_tampering() {
     let reversed = [states[1], states[0]];
     assert_ne!(
         policy
-            .encode_source_monitor(2, &reversed, &mut crate::ctx())
+            .encode_source_monitor(2, &reversed, &crate::ctx())
             .unwrap(),
         bytes,
         "instance order contributes to monitor identity"
     );
     assert!(matches!(
-        policy.encode_source_monitor(1, &states, &mut crate::ctx()),
+        policy.encode_source_monitor(1, &states, &crate::ctx()),
         Err(PolicyStateError::Invalid)
     ));
 
     let mut malformed = bytes.clone();
     malformed[0] ^= 1;
     assert!(matches!(
-        policy.admit_source_monitor(2, &malformed, &mut crate::ctx()),
+        policy.admit_source_monitor(2, &malformed, &crate::ctx()),
         Err(PolicyStateError::Invalid)
     ));
     let mut malformed = bytes.clone();
     malformed[header.len()] = 3;
     assert!(matches!(
-        policy.admit_source_monitor(2, &malformed, &mut crate::ctx()),
+        policy.admit_source_monitor(2, &malformed, &crate::ctx()),
         Err(PolicyStateError::Invalid)
     ));
     let mut malformed = bytes;
     *malformed.last_mut().unwrap() = 2;
     assert!(matches!(
-        policy.admit_source_monitor(2, &malformed, &mut crate::ctx()),
+        policy.admit_source_monitor(2, &malformed, &crate::ctx()),
         Err(PolicyStateError::Invalid)
     ));
 }
@@ -705,14 +697,12 @@ fn compact_safety_source_monitors_resume_ordered_instances_and_violations() {
     let policy = StepPolicy::new(&fixture.clause).unwrap();
     assert!(policy.uses_compact_source_monitor());
     let mut meter = crate::ctx();
-    let safe = policy.advance(None, true, &mut meter).unwrap();
-    let rejected = policy.advance(None, false, &mut meter).unwrap();
+    let safe = policy.advance(None, true, &meter).unwrap();
+    let rejected = policy.advance(None, false, &meter).unwrap();
     assert_eq!(safe, PolicyState::Safety(SafetyState::Carried));
     assert_eq!(rejected, PolicyState::Safety(SafetyState::Rejected));
     let states = [safe, rejected];
-    let bytes = policy
-        .encode_source_monitor(2, &states, &mut meter)
-        .unwrap();
+    let bytes = policy.encode_source_monitor(2, &states, &meter).unwrap();
     let header = b"fsl-safety-monitor/v1";
     let mut expected = header.to_vec();
     expected.extend_from_slice(&2_u64.to_le_bytes());
@@ -735,35 +725,35 @@ fn compact_safety_source_monitors_resume_ordered_instances_and_violations() {
         bytes
     );
     assert!(bytes.len() < full.len());
-    assert_eq!(policy.admit(&contexts, &full, &mut meter).unwrap(), states);
-    let resumed = policy.admit_source_monitor(2, &bytes, &mut meter).unwrap();
+    assert_eq!(policy.admit(&contexts, &full, &meter).unwrap(), states);
+    let resumed = policy.admit_source_monitor(2, &bytes, &meter).unwrap();
     assert_eq!(resumed, states);
     assert_eq!(
-        policy.advance(Some(resumed[0]), true, &mut meter).unwrap(),
+        policy.advance(Some(resumed[0]), true, &meter).unwrap(),
         safe
     );
-    let violation = policy.advance(Some(resumed[0]), false, &mut meter).unwrap();
+    let violation = policy.advance(Some(resumed[0]), false, &meter).unwrap();
     assert_eq!(violation, rejected);
     assert!(policy.rejects(violation));
     assert_eq!(
-        policy.advance(Some(resumed[1]), true, &mut meter).unwrap(),
+        policy.advance(Some(resumed[1]), true, &meter).unwrap(),
         rejected
     );
-    assert!(policy.terminal(safe, false, &mut meter).unwrap());
-    assert!(!policy.terminal(rejected, true, &mut meter).unwrap());
+    assert!(policy.terminal(safe, false, &meter).unwrap());
+    assert!(!policy.terminal(rejected, true, &meter).unwrap());
     assert_ne!(
         policy
-            .encode_source_monitor(2, &[rejected, safe], &mut meter)
+            .encode_source_monitor(2, &[rejected, safe], &meter)
             .unwrap(),
         bytes,
         "instance positions contribute to monitor identity"
     );
     assert!(matches!(
-        policy.encode_source_monitor(1, &states, &mut meter),
+        policy.encode_source_monitor(1, &states, &meter),
         Err(PolicyStateError::Invalid)
     ));
     assert!(matches!(
-        policy.encode_source_monitor(1, &[PolicyState::Eventually(false)], &mut meter),
+        policy.encode_source_monitor(1, &[PolicyState::Eventually(false)], &meter),
         Err(PolicyStateError::Invalid)
     ));
     let mut unknown_version = bytes.clone();
@@ -776,7 +766,7 @@ fn compact_safety_source_monitors_resume_ordered_instances_and_violations() {
         [&bytes[..], &[0]].concat(),
     ] {
         assert!(matches!(
-            policy.admit_source_monitor(2, &malformed, &mut meter),
+            policy.admit_source_monitor(2, &malformed, &meter),
             Err(PolicyStateError::Invalid)
         ));
     }
@@ -800,17 +790,17 @@ fn compact_source_monitor_kinds_are_not_interchangeable() {
     let eventual = StepPolicy::new(&eventual.clause).unwrap();
     let mut meter = crate::ctx();
     let safety_bytes = safety
-        .encode_source_monitor(1, &[PolicyState::Safety(SafetyState::Carried)], &mut meter)
+        .encode_source_monitor(1, &[PolicyState::Safety(SafetyState::Carried)], &meter)
         .unwrap();
     let eventual_bytes = eventual
-        .encode_source_monitor(1, &[PolicyState::Eventually(false)], &mut meter)
+        .encode_source_monitor(1, &[PolicyState::Eventually(false)], &meter)
         .unwrap();
     assert!(matches!(
-        safety.admit_source_monitor(1, &eventual_bytes, &mut meter),
+        safety.admit_source_monitor(1, &eventual_bytes, &meter),
         Err(PolicyStateError::Invalid)
     ));
     assert!(matches!(
-        eventual.admit_source_monitor(1, &safety_bytes, &mut meter),
+        eventual.admit_source_monitor(1, &safety_bytes, &meter),
         Err(PolicyStateError::Invalid)
     ));
     for formula in ["always[0,2] holds(true)", "eventually[0,2] holds(true)"] {
@@ -818,7 +808,7 @@ fn compact_source_monitor_kinds_are_not_interchangeable() {
         let bounded = StepPolicy::new(&bounded.clause).unwrap();
         assert!(bounded.uses_compact_source_monitor());
         assert!(matches!(
-            bounded.admit_source_monitor(1, &safety_bytes, &mut meter),
+            bounded.admit_source_monitor(1, &safety_bytes, &meter),
             Err(PolicyStateError::Invalid)
         ));
     }
@@ -849,12 +839,10 @@ fn compact_source_monitors_report_the_original_cancellation() {
         let policy = StepPolicy::new(&fixture.clause).unwrap();
         let mut meter = crate::ctx();
         let states = [
-            policy.advance(None, true, &mut meter).unwrap(),
-            policy.advance(None, false, &mut meter).unwrap(),
+            policy.advance(None, true, &meter).unwrap(),
+            policy.advance(None, false, &meter).unwrap(),
         ];
-        let bytes = policy
-            .encode_source_monitor(2, &states, &mut meter)
-            .unwrap();
+        let bytes = policy.encode_source_monitor(2, &states, &meter).unwrap();
         for admit in [false, true] {
             let run = |meter: &mut fsl_eval::context::EvalContext<'_>| {
                 if admit {
@@ -902,7 +890,7 @@ fn compact_bounded_source_monitors_preserve_distance_and_reject_tampering() {
         PolicyState::Bounded(BoundedState::Open { remaining: 0 }),
     ];
     let bytes = policy
-        .encode_source_monitor(4, &states, &mut crate::ctx())
+        .encode_source_monitor(4, &states, &crate::ctx())
         .unwrap();
     let header = b"fsl-bounded-monitor/v1";
     let mut expected = header.to_vec();
@@ -911,7 +899,7 @@ fn compact_bounded_source_monitors_preserve_distance_and_reject_tampering() {
     assert_eq!(bytes, expected);
     assert_eq!(
         policy
-            .admit_source_monitor(4, &bytes, &mut crate::ctx())
+            .admit_source_monitor(4, &bytes, &crate::ctx())
             .unwrap(),
         states
     );
@@ -920,7 +908,7 @@ fn compact_bounded_source_monitors_preserve_distance_and_reject_tampering() {
         let mut malformed = bytes.clone();
         *malformed.last_mut().unwrap() = tag;
         assert!(matches!(
-            policy.admit_source_monitor(4, &malformed, &mut crate::ctx()),
+            policy.admit_source_monitor(4, &malformed, &crate::ctx()),
             Err(PolicyStateError::Invalid)
         ));
     }
@@ -928,7 +916,7 @@ fn compact_bounded_source_monitors_preserve_distance_and_reject_tampering() {
         policy.encode_source_monitor(
             1,
             &[PolicyState::Bounded(BoundedState::Open { remaining: 3 })],
-            &mut crate::ctx()
+            &crate::ctx()
         ),
         Err(PolicyStateError::Invalid)
     ));

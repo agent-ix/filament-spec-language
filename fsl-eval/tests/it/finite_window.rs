@@ -10,9 +10,9 @@
 
 use std::collections::HashMap;
 
+use core::num::NonZeroU64;
 use filament_checked::model::temporal::FormulaNode;
 use filament_checked::model::temporal::FormulaNodeId;
-use core::num::NonZeroU64;
 
 use filament_eval::StopAtStep;
 use filament_exact::{CancelCause, Undefined};
@@ -374,7 +374,12 @@ fn run_with(
         None => crate::ctx(),
     };
     let result = evaluate_finite_window(
-        &fsl_eval::temporal::evidence::ClauseFacts::of_checked(&fixture.clause, crate::shared_bounds(), &crate::builder()).expect("admitted"),
+        &fsl_eval::temporal::evidence::ClauseFacts::of_checked(
+            &fixture.clause,
+            crate::shared_bounds(),
+            &crate::builder(),
+        )
+        .expect("admitted"),
         &trace,
         &mut letters,
         &mut ctx,
@@ -533,7 +538,12 @@ fn a_same_position_guard_refusal_wins_over_an_unreached_lower_class_undefined() 
         };
         let mut window_meter = crate::ctx();
         let window_result = evaluate_finite_window(
-            &fsl_eval::temporal::evidence::ClauseFacts::of_checked(&source.clause, crate::shared_bounds(), &crate::builder()).expect("admitted"),
+            &fsl_eval::temporal::evidence::ClauseFacts::of_checked(
+                &source.clause,
+                crate::shared_bounds(),
+                &crate::builder(),
+            )
+            .expect("admitted"),
             &trace,
             &mut window_letters,
             &mut window_meter,
@@ -587,7 +597,12 @@ fn a_same_position_capture_refusal_wins_over_an_unreached_lower_class_undefined(
     };
     let mut window_meter = crate::ctx();
     let window_result = evaluate_finite_window(
-        &fsl_eval::temporal::evidence::ClauseFacts::of_checked(&source.clause, crate::shared_bounds(), &crate::builder()).expect("admitted"),
+        &fsl_eval::temporal::evidence::ClauseFacts::of_checked(
+            &source.clause,
+            crate::shared_bounds(),
+            &crate::builder(),
+        )
+        .expect("admitted"),
         &trace,
         &mut window_letters,
         &mut window_meter,
@@ -953,9 +968,7 @@ fn the_inclusive_deadline_participates_and_silence_settles() {
         assert_eq!(*actual_at, at(0));
         assert_eq!(*deadline, 3);
     };
-    let report = run_with(&silent, &half_open, None)
-        .0
-        .expect("readable");
+    let report = run_with(&silent, &half_open, None).0.expect("readable");
     assert_eq!(report.premises.watermark, 2);
 }
 
@@ -1027,13 +1040,9 @@ fn equal_stamps_need_comparable_order_keys() {
     };
     let until = clause("on origin", "holds(p) until[0,1] holds(q)");
     let one_authority = keyed_rows(1, 2, "A");
-    let forward = run_with(&until, &one_authority, None)
-        .0
-        .expect("evaluates");
+    let forward = run_with(&until, &one_authority, None).0.expect("evaluates");
     let swapped = keyed_rows(2, 1, "A");
-    let reordered = run_with(&until, &swapped, None)
-        .0
-        .expect("evaluates");
+    let reordered = run_with(&until, &swapped, None).0.expect("evaluates");
     assert_window_verdict(&(forward.verdict), &(reordered.verdict), &mut oracle);
     assert_eq!(
         swapped.admit(&until).expect("admits").supplied_index(at(1)),
@@ -1041,11 +1050,9 @@ fn equal_stamps_need_comparable_order_keys() {
         "the key order, not the supply order, is the admitted order"
     );
     let two_authorities = keyed_rows(1, 2, "B");
-    assert!(
-        matches!(&(run_with(&until, &two_authorities, None)
+    assert!(matches!(&(run_with(&until, &two_authorities, None)
             .0
-            .err()), Some(TemporalRefusal::UnorderedTie { position }) if *position == at(2))
-    );
+            .err()), Some(TemporalRefusal::UnorderedTie { position }) if *position == at(2)));
 }
 
 /// FR-501-AC-8 (row 19): a past operator reaching before a history cutoff is
@@ -1350,9 +1357,7 @@ fn the_report_gives_basis_and_decision_support() {
     let atom = atom_id(&always);
     let stamps = [0, 2, 5];
     let closed = request(rows(&stamps, &["T", "F", "T"]), 5, Some(5));
-    let report = run_with(&always, &closed, None)
-        .0
-        .expect("r");
+    let report = run_with(&always, &closed, None).0.expect("r");
     {
         let actual = &(report.verdict);
         let WindowVerdict::Violated { at: actual_at } = actual else {
@@ -1380,9 +1385,7 @@ fn the_report_gives_basis_and_decision_support() {
     assert_eq!(open.support, report.support);
     let eventually = origin("eventually[0,5] holds(p)");
     let witnessed = request(rows(&stamps, &["F", "F", "T"]), 5, Some(5));
-    let report = run_with(&eventually, &witnessed, None)
-        .0
-        .expect("r");
+    let report = run_with(&eventually, &witnessed, None).0.expect("r");
     assert!(matches!(&(report.verdict), WindowVerdict::Holds));
     assert_eq!(report.basis, Basis::ClosedScope);
     assert_eq!(report.support.len(), 1);
@@ -1432,12 +1435,8 @@ fn the_four_dimensions_stay_independent() {
 
     let always = origin("always[0,5] holds(p)");
     let base = request(rows(&[0, 2, 5], &["T", "F", "T"]), 5, Some(5));
-    let closed = run_with(&always, &base, None)
-        .0
-        .expect("r");
-    let open = run_with(&always, &base.clone().open(), None)
-        .0
-        .expect("r");
+    let closed = run_with(&always, &base, None).0.expect("r");
+    let open = run_with(&always, &base.clone().open(), None).0.expect("r");
     assert_window_verdict(&(open.verdict), &(closed.verdict), &mut oracle);
     assert_eq!(open.support, closed.support);
     assert_ne!(open.basis, closed.basis);
@@ -1448,9 +1447,7 @@ fn the_four_dimensions_stay_independent() {
     );
     let mut surrounding = base.clone();
     surrounding.execution = ProgressClosure::Open;
-    let moved = run_with(&always, &surrounding, None)
-        .0
-        .expect("r");
+    let moved = run_with(&always, &surrounding, None).0.expect("r");
     assert_eq!(moved.premises.execution, ProgressClosure::Open);
     assert_eq!(moved.premises.scope, closed.premises.scope);
     {
@@ -1660,20 +1657,12 @@ fn a_reversed_listing_gives_one_outcome() {
     let listing = vec![row(0, None), row(1, Some(1)), row(1, Some(2))];
     let mut reversed = listing.clone();
     reversed.reverse();
-    let forward = run_with(
-        &until,
-        &request(listing, 1, Some(1)),
-        None,
-    )
-    .0
-    .expect("evaluates");
-    let backward = run_with(
-        &until,
-        &request(reversed, 1, Some(1)),
-        None,
-    )
-    .0
-    .expect("evaluates");
+    let forward = run_with(&until, &request(listing, 1, Some(1)), None)
+        .0
+        .expect("evaluates");
+    let backward = run_with(&until, &request(reversed, 1, Some(1)), None)
+        .0
+        .expect("evaluates");
     assert_window_verdict(&(forward.verdict), &(backward.verdict), &mut oracle);
     assert_eq!(forward.identity, backward.identity);
 }
@@ -1738,7 +1727,12 @@ fn a_clause_under_another_profile_is_refused() {
     let mut letters = Letters::new(&control, &request, &trace);
     let mut meter = crate::ctx();
     let refused = evaluate_finite_window(
-        &fsl_eval::temporal::evidence::ClauseFacts::of_checked(&control.clause, crate::shared_bounds(), &crate::builder()).expect("admitted"),
+        &fsl_eval::temporal::evidence::ClauseFacts::of_checked(
+            &control.clause,
+            crate::shared_bounds(),
+            &crate::builder(),
+        )
+        .expect("admitted"),
         &trace,
         &mut letters,
         &mut meter,
@@ -2086,12 +2080,8 @@ fn a_repeated_key_of_one_authority_is_not_a_usable_order() {
         }
     }
     let eventually = clause("on origin", "eventually[0,1] holds(p)");
-    let first = run_with(&eventually, &forward, None)
-        .0
-        .expect("evaluates");
-    let second = run_with(&eventually, &backward, None)
-        .0
-        .expect("evaluates");
+    let first = run_with(&eventually, &forward, None).0.expect("evaluates");
+    let second = run_with(&eventually, &backward, None).0.expect("evaluates");
     assert!(matches!(&(first.verdict), WindowVerdict::Holds));
     assert_window_verdict(&(first.verdict), &(second.verdict), &mut oracle);
     assert_eq!(first.identity, second.identity);
@@ -2125,8 +2115,12 @@ fn carried_equals_batch(fixture: &Fixture, full: &Request, scope: ProgressClosur
     };
     let mut oracle = fsl_foundation::budget::OutputAdmission::new(oracle_limits);
 
-    let facts = fsl_eval::temporal::evidence::ClauseFacts::of_checked(&fixture.clause, crate::shared_bounds(), &crate::builder())
-        .expect("admitted");
+    let facts = fsl_eval::temporal::evidence::ClauseFacts::of_checked(
+        &fixture.clause,
+        crate::shared_bounds(),
+        &crate::builder(),
+    )
+    .expect("admitted");
     let whole = full.admit(fixture).expect("the trace admits");
     let mut letters = Letters::new(fixture, full, &whole);
     let mut state =
@@ -2473,8 +2467,12 @@ fn a_carried_window_state_with_every_guard_false_reports_the_batch_result() {
         "on each (q: Counter) when (q.value = 1)",
         "eventually[0,2] holds(p)",
     );
-    let facts = fsl_eval::temporal::evidence::ClauseFacts::of_checked(&fixture.clause, crate::shared_bounds(), &crate::builder())
-        .expect("admitted");
+    let facts = fsl_eval::temporal::evidence::ClauseFacts::of_checked(
+        &fixture.clause,
+        crate::shared_bounds(),
+        &crate::builder(),
+    )
+    .expect("admitted");
     let rows: Vec<Row> = (0..8).map(|index| p(index * 3, "F")).collect();
     let full = request(rows, 0, None);
     for scope in [ProgressClosure::Open, ProgressClosure::Closed] {

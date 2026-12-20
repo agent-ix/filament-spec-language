@@ -41,13 +41,9 @@ fn paid_timed_initial_preserves_count_distribution_order_and_bound_sentinel() {
     );
     let held = system(&world);
     let ctx = crate::ctx();
-    let timed = TimedSystem::with_max_clocks(
-        &held,
-        "M",
-        std::num::NonZeroU64::new(5).unwrap(),
-        &ctx,
-    )
-    .expect("the two unbounded clock counts share the original bound");
+    let timed =
+        TimedSystem::with_max_clocks(&held, "M", std::num::NonZeroU64::new(5).unwrap(), &ctx)
+            .expect("the two unbounded clock counts share the original bound");
     let legacy = timed
         .initial(&ctx)
         .expect("the fixture initial domain constructs");
@@ -66,7 +62,12 @@ fn paid_timed_initial_preserves_count_distribution_order_and_bound_sentinel() {
         "stable original distribution order and sentinel"
     );
     assert!(admitted.len() > 3, "both count holders actually expand");
-    assert!(timed.live_clocks(admitted.last().unwrap().discrete(), &ctx).unwrap() > 5);
+    assert!(
+        timed
+            .live_clocks(admitted.last().unwrap().discrete(), &ctx)
+            .unwrap()
+            > 5
+    );
 
     let bounds = crate::support::route::bounds();
     let refused = timed.initial_with_budget(IdentityLimits::default(), &starved(&bounds));
@@ -120,7 +121,9 @@ fn paid_timed_initial_and_state_copy_preserve_optional_presence_and_provenance()
         assert_eq!(copy.anchor(), model.anchor());
         assert_eq!(copy.reached_by(), model.reached_by());
         assert_eq!(
-            timed.state_key(&TimedState::new(copy, clocks), &ctx).unwrap(),
+            timed
+                .state_key(&TimedState::new(copy, clocks), &ctx)
+                .unwrap(),
             timed.state_key(expected, &ctx).unwrap()
         );
         let refused =

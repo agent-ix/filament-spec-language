@@ -85,7 +85,9 @@ fn nested_stages_admit_the_snapshot_and_presence_bits_before_pulling() {
         ))
     ));
     let held = system(&world);
-    let timed = TimedSystem::with_max_clocks(&held, "M", NonZeroU64::new(2).unwrap(), &crate::ctx()).unwrap();
+    let timed =
+        TimedSystem::with_max_clocks(&held, "M", NonZeroU64::new(2).unwrap(), &crate::ctx())
+            .unwrap();
     #[cfg(feature = "test-support")]
     let before = held.generated_initial_count();
     let bounds = crate::support::route::bounds();
@@ -102,9 +104,11 @@ fn nested_stages_admit_the_snapshot_and_presence_bits_before_pulling() {
         if cause == CancelCause::Deadline {
             assert!(matches!(
                 timed.initial_with_budget(IdentityLimits::default(), &cancelled),
-                Err(ModelKeyExpansionError::Key(ModelKeyError::Stopped(Stop::Cancelled {
-                    cause: CancelCause::Deadline
-                })))
+                Err(ModelKeyExpansionError::Key(ModelKeyError::Stopped(
+                    Stop::Cancelled {
+                        cause: CancelCause::Deadline
+                    }
+                )))
             ));
         } else {
             let result = timed.visit_initials(|_| Ok::<_, ()>(()), &cancelled);
@@ -156,7 +160,9 @@ fn nested_stages_admit_the_snapshot_and_presence_bits_before_pulling() {
 fn nested_stages_preserve_the_order_of_independent_optional_sequences() {
     let world = staged_world(true);
     let held = system(&world);
-    let timed = TimedSystem::with_max_clocks(&held, "M", NonZeroU64::new(4).unwrap(), &crate::ctx()).unwrap();
+    let timed =
+        TimedSystem::with_max_clocks(&held, "M", NonZeroU64::new(4).unwrap(), &crate::ctx())
+            .unwrap();
     let mut seen = Vec::new();
     let result = visit(&timed, |state| {
         if !lengths(&state).is_empty() {
@@ -215,8 +221,13 @@ fn nested_lengths_reach_the_first_real_excess_and_restore_by_shape() {
     ];
     // Call.x and Timer.x,y already account for three live clocks.
     for (limit, end) in [(4, 5), (5, 9)] {
-        let timed =
-            TimedSystem::with_max_clocks(&held, "M", NonZeroU64::new(limit).unwrap(), &crate::ctx()).unwrap();
+        let timed = TimedSystem::with_max_clocks(
+            &held,
+            "M",
+            NonZeroU64::new(limit).unwrap(),
+            &crate::ctx(),
+        )
+        .unwrap();
         let initials = timed.initial(&crate::ctx()).unwrap();
         assert_eq!(
             initials.iter().map(lengths).collect::<Vec<_>>(),
@@ -226,7 +237,11 @@ fn nested_lengths_reach_the_first_real_excess_and_restore_by_shape() {
         for state in &initials {
             let key = bytes(&held, state);
             let restored = held
-                .restore_state_key_for_reconstruction(&key, IdentityLimits::default(), &crate::ctx())
+                .restore_state_key_for_reconstruction(
+                    &key,
+                    IdentityLimits::default(),
+                    &crate::ctx(),
+                )
                 .expect("typed nested shape");
             assert_eq!(
                 held.state_key(&restored, IdentityLimits::default(), &crate::ctx())
@@ -265,7 +280,9 @@ fn nested_lengths_reach_the_first_real_excess_and_restore_by_shape() {
 fn nested_joint_layers_order_holders_and_respect_declared_row_bound() {
     let world = fixture(true, Some(shape(None, true, false)), Some(2), &[]);
     let held = system(&world);
-    let timed = TimedSystem::with_max_clocks(&held, "M", NonZeroU64::new(5).unwrap(), &crate::ctx()).unwrap();
+    let timed =
+        TimedSystem::with_max_clocks(&held, "M", NonZeroU64::new(5).unwrap(), &crate::ctx())
+            .unwrap();
     let initials = timed.initial(&crate::ctx()).unwrap();
     let counts = initials
         .iter()
@@ -286,13 +303,22 @@ fn nested_joint_layers_order_holders_and_respect_declared_row_bound() {
     );
     let open = fixture(true, None, None, &[]);
     let system_open = system(&open);
-    let timed_open =
-        TimedSystem::with_max_clocks(&system_open, "M", NonZeroU64::new(5).unwrap(), &crate::ctx()).unwrap();
+    let timed_open = TimedSystem::with_max_clocks(
+        &system_open,
+        "M",
+        NonZeroU64::new(5).unwrap(),
+        &crate::ctx(),
+    )
+    .unwrap();
     let three_empty = bytes(&system_open, &timed_open.initial(&crate::ctx()).unwrap()[7]);
     let bounded = fixture(true, None, Some(2), &[]);
     let bounded = system(&bounded);
     assert!(matches!(
-        bounded.restore_state_key_for_reconstruction(&three_empty, IdentityLimits::default(), &crate::ctx()),
+        bounded.restore_state_key_for_reconstruction(
+            &three_empty,
+            IdentityLimits::default(),
+            &crate::ctx()
+        ),
         Err(ModelRestoreError::Malformed(_))
     ));
     let mut impossible = shape(Some(5), false, true);
@@ -348,10 +374,7 @@ fn nested_cursor_stops_before_a_later_layer() {
         cancelled_by(&cancelled, CancelCause::Deadline),
         "{cancelled:?}"
     );
-    assert!(matches!(
-        visit(&timed, |_| Err(7)),
-        Ok(Err(7))
-    ));
+    assert!(matches!(visit(&timed, |_| Err(7)), Ok(Err(7))));
 }
 
 #[trace("FR-230-AC-78")]
@@ -381,7 +404,9 @@ fn flat_clock_keys_keep_the_original_sequence_of_shells() {
         filament_canonical::to_vec(&expected, filament_canonical::Limits::new(u64::MAX)).unwrap();
     let world = fixture(false, Some(shape(None, true, false)), None, &[]);
     let held = system(&world);
-    let timed = TimedSystem::with_max_clocks(&held, "M", NonZeroU64::new(5).unwrap(), &crate::ctx()).unwrap();
+    let timed =
+        TimedSystem::with_max_clocks(&held, "M", NonZeroU64::new(5).unwrap(), &crate::ctx())
+            .unwrap();
     let key = bytes(&held, &timed.initial(&crate::ctx()).unwrap()[2]);
     assert_eq!(key, expected);
     held.restore_state_key_for_reconstruction(&key, IdentityLimits::default(), &crate::ctx())
@@ -428,9 +453,15 @@ fn nested_clock_domain_uses_actual_selectors_and_retains_inactive_seeds() {
             fields,
         );
         let held = system(&world);
-        let timed = TimedSystem::with_max_clocks(&held, "M", NonZeroU64::MIN, &crate::ctx()).unwrap();
+        let timed =
+            TimedSystem::with_max_clocks(&held, "M", NonZeroU64::MIN, &crate::ctx()).unwrap();
         let initial = timed.initial(&crate::ctx()).unwrap().remove(0);
-        assert_eq!(timed.live_clocks(initial.discrete(), &crate::ctx()).expect("admitted"), 1);
+        assert_eq!(
+            timed
+                .live_clocks(initial.discrete(), &crate::ctx())
+                .expect("admitted"),
+            1
+        );
         timed
             .steps(&initial, &mut crate::ctx())
             .unwrap()

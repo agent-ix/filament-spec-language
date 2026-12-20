@@ -16,7 +16,7 @@ use filament_checked::model::temporal::{
     Activation, CaptureSite, CheckedFormula, CheckedInterval, CheckedTemporalClause, FormulaNode,
     FormulaNodeId, TemporalProfile, UnaryTemporal,
 };
-use filament_exact::{Integer, NodeKey, PathSegment, Rational, ValueType};
+use filament_exact::{Integer, PathSegment, Rational, ValueType};
 use filament_semantic_value::bound::TimedInterval;
 use fsl_eval::automaton::{bounded_formula_verdict, Letter, TimedClaim};
 use fsl_eval::temporal::{AtomReading, TemporalOutcome};
@@ -72,7 +72,9 @@ impl Arena {
 /// accepting, and its edges under each letter.
 fn explored(claim: &mut TimedClaim) -> Vec<(bool, Vec<Vec<crate::EdgeView>>)> {
     let mut seen = Vec::new();
-    let mut frontier = vec![claim.initial(crate::shared_bounds(), &crate::builder()).expect("the initial state")];
+    let mut frontier = vec![claim
+        .initial(crate::shared_bounds(), &crate::builder())
+        .expect("the initial state")];
     for _ in 0..3 {
         let mut next = Vec::new();
         for state in frontier {
@@ -124,7 +126,8 @@ fn timed_clause(formula: CheckedFormula) -> CheckedTemporalClause {
         true,
         crate::shared_bounds(),
         &crate::builder(),
-    ).expect("admitted")
+    )
+    .expect("admitted")
 }
 
 /// `TimedClaim::new` lowers a 100,000-deep boolean formula (its negation's
@@ -142,14 +145,24 @@ fn timed_claim_reads_deep_formulas_on_a_small_stack() {
         let holds = arena.push(FormulaNode::Holds);
         let chain = arena.chain(holds, DEPTH);
         let root = arena.push(FormulaNode::Not(chain));
-        let mut claim = TimedClaim::new(&timed_clause(arena.formula(root)), 1 << 20, crate::shared_bounds(), &crate::builder())
-            .expect("the deep boolean formula translates");
+        let mut claim = TimedClaim::new(
+            &timed_clause(arena.formula(root)),
+            1 << 20,
+            crate::shared_bounds(),
+            &crate::builder(),
+        )
+        .expect("the deep boolean formula translates");
         // The chain is `holds`, so the claim reads as the one of `not holds`.
         let mut shallow = Arena::default();
         let holds = shallow.push(FormulaNode::Holds);
         let root = shallow.push(FormulaNode::Not(holds));
-        let mut expected = TimedClaim::new(&timed_clause(shallow.formula(root)), 1 << 20, crate::shared_bounds(), &crate::builder())
-            .expect("the shallow formula translates");
+        let mut expected = TimedClaim::new(
+            &timed_clause(shallow.formula(root)),
+            1 << 20,
+            crate::shared_bounds(),
+            &crate::builder(),
+        )
+        .expect("the shallow formula translates");
         let read = explored(&mut claim);
         assert!(read
             .iter()
@@ -166,8 +179,13 @@ fn timed_claim_reads_deep_formulas_on_a_small_stack() {
             interval: None,
             operand: past,
         });
-        let mut claim = TimedClaim::new(&timed_clause(arena.formula(root)), 1 << 20, crate::shared_bounds(), &crate::builder())
-            .expect("the deep past formula translates");
+        let mut claim = TimedClaim::new(
+            &timed_clause(arena.formula(root)),
+            1 << 20,
+            crate::shared_bounds(),
+            &crate::builder(),
+        )
+        .expect("the deep past formula translates");
         // The past chain is `holds`, so the claim reads as `once holds`.
         let mut shallow = Arena::default();
         let holds = shallow.push(FormulaNode::Holds);
@@ -176,8 +194,13 @@ fn timed_claim_reads_deep_formulas_on_a_small_stack() {
             interval: None,
             operand: holds,
         });
-        let mut expected = TimedClaim::new(&timed_clause(shallow.formula(root)), 1 << 20, crate::shared_bounds(), &crate::builder())
-            .expect("the shallow past formula translates");
+        let mut expected = TimedClaim::new(
+            &timed_clause(shallow.formula(root)),
+            1 << 20,
+            crate::shared_bounds(),
+            &crate::builder(),
+        )
+        .expect("the shallow past formula translates");
         assert_eq!(explored(&mut claim), explored(&mut expected));
         drop(claim);
     });
@@ -197,17 +220,27 @@ fn window_claim_reads_deep_formulas_on_a_small_stack() {
         let eventually = arena.push(FormulaNode::Unary {
             operator: UnaryTemporal::Eventually,
             interval: Some(CheckedInterval::Timed(
-                TimedInterval::new(rational(0), true, rational(2), true, crate::shared_bounds(), &crate::builder()).expect("an interval"),
+                TimedInterval::new(
+                    rational(0),
+                    true,
+                    rational(2),
+                    true,
+                    crate::shared_bounds(),
+                    &crate::builder(),
+                )
+                .expect("an interval"),
             )),
             operand: predicate,
         });
         let root = arena.chain(eventually, DEPTH);
         let formula = arena.formula(root);
-        let outcome =
-            bounded_formula_verdict(&formula, &[rational(0), rational(1)], &mut |_, _| {
-                AtomReading::True
-            }, &crate::ctx())
-            .expect("the deep window formula reads");
+        let outcome = bounded_formula_verdict(
+            &formula,
+            &[rational(0), rational(1)],
+            &mut |_, _| AtomReading::True,
+            &crate::ctx(),
+        )
+        .expect("the deep window formula reads");
         assert!(matches!(outcome, TemporalOutcome::Holds));
     });
 }

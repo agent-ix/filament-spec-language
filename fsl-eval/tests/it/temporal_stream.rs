@@ -31,10 +31,14 @@ fn assert_stream_matches_batch(
                 work_units: 1_000_000,
                 output_bytes: 1_000_000,
             });
-            assert!(
-                semantic_incomplete_equal(&actual, &expected, crate::shared_bounds(), &crate::support::route::builder(1 << 24), &mut owner)
-                    .expect("finite retained-cause comparison funding")
-            );
+            assert!(semantic_incomplete_equal(
+                &actual,
+                &expected,
+                crate::shared_bounds(),
+                &crate::support::route::builder(1 << 24),
+                &mut owner
+            )
+            .expect("finite retained-cause comparison funding"));
         }
         (
             Err(TemporalRefusal::ConditionRefused { at: actual }),
@@ -368,10 +372,14 @@ fn a_stream_restored_from_its_state_form_reads_on_as_the_original() {
                         work_units: 1_000_000,
                         output_bytes: 1_000_000,
                     });
-                    assert!(
-                        semantic_incomplete_equal(&resumed, &whole, crate::shared_bounds(), &crate::support::route::builder(1 << 24), &mut owner)
-                            .expect("finite retained-cause comparison funding")
-                    );
+                    assert!(semantic_incomplete_equal(
+                        &resumed,
+                        &whole,
+                        crate::shared_bounds(),
+                        &crate::support::route::builder(1 << 24),
+                        &mut owner
+                    )
+                    .expect("finite retained-cause comparison funding"));
                 }
                 _ => panic!("resumed and uninterrupted stream outcomes differ"),
             }

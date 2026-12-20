@@ -9,10 +9,10 @@
 //! that reads each atom from its source text, the seam the one clause
 //! evaluator (FR-107) fills.
 
+use core::num::NonZeroU64;
 use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_checked::model::temporal::FormulaNode;
 use filament_checked::model::temporal::FormulaNodeId;
-use core::num::NonZeroU64;
 
 use filament_eval::StopAtStep;
 use filament_exact::{CancelCause, Undefined};
@@ -48,7 +48,13 @@ pub(crate) struct Fixture {
 }
 
 pub(crate) fn fixture(profile: &str, over: &str, activation: &str, body: &str) -> Fixture {
-    fixture_within(profile, over, activation, body, fsl_cst::SyntaxLimits::default())
+    fixture_within(
+        profile,
+        over,
+        activation,
+        body,
+        fsl_cst::SyntaxLimits::default(),
+    )
 }
 
 /// [`fixture`] with the S1 `limits` the unit is read under.
@@ -127,7 +133,12 @@ pub(crate) fn modelled(body: &str) -> Fixture {
 fn modelled_with(operations: Vec<serde_json::Value>, body: &str) -> Fixture {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let document = counters_document(operations, false);
-    let packages = fsl_model_intake::package_input([document.as_slice()], crate::shared_bounds(), &crate::builder()).unwrap();
+    let packages = fsl_model_intake::package_input(
+        [document.as_slice()],
+        crate::shared_bounds(),
+        &crate::builder(),
+    )
+    .unwrap();
     let text = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"{VALUE}\";\n\
@@ -477,13 +488,8 @@ fn a_closed_trace_settles_bounded_clauses_with_false_extension_past_its_end() {
 fn counted(fixture: &Fixture) -> TemporalOutcome {
     let mut letters = Letters::new(fixture, counters(&[0, 1, 2, 3, 4]));
     letters.uncounted = vec![1, 3];
-    evaluate(
-        &fixture.clause,
-        finite(5),
-        &mut letters,
-        &mut crate::ctx(),
-    )
-    .expect("the trace is readable")
+    evaluate(&fixture.clause, finite(5), &mut letters, &mut crate::ctx())
+        .expect("the trace is readable")
 }
 
 /// ADR-027 PB-3: an interval measures distance in
@@ -571,13 +577,8 @@ fn a_lasso_with_an_uncounted_step_is_read_in_counted_steps() {
         let mut letters = Letters::new(&fixture, counters(&[0, 1, 2]));
         letters.uncounted = uncounted;
         letters.uncounted_loop_edge = edge;
-        evaluate(
-            &fixture.clause,
-            lasso,
-            &mut letters,
-            &mut crate::ctx(),
-        )
-        .expect("the lasso is readable")
+        evaluate(&fixture.clause, lasso, &mut letters, &mut crate::ctx())
+            .expect("the lasso is readable")
     };
     assert!(matches!(&(at(vec![1], false)), TemporalOutcome::Holds));
     {
@@ -641,13 +642,8 @@ fn a_loop_without_a_counted_step_meets_no_interval_that_needs_one() {
         let mut letters = Letters::new(&fixture, counters(&[0, 1, 2]));
         letters.uncounted = uncounted;
         letters.uncounted_loop_edge = edge;
-        evaluate(
-            &fixture.clause,
-            lasso,
-            &mut letters,
-            &mut crate::ctx(),
-        )
-        .expect("the lasso is readable")
+        evaluate(&fixture.clause, lasso, &mut letters, &mut crate::ctx())
+            .expect("the lasso is readable")
     };
     // Steps 1 and 2 are the prefix's step into the loop and the loop's own;
     // the closing step is the third.
@@ -896,12 +892,7 @@ fn a_visit_bound_below_the_visits_returns_no_truth_value() {
 #[test]
 fn an_undefined_atom_at_a_position_the_clause_reads_is_returned_with_its_cause() {
     let fx = counter(EVENT, "always[0,2] holds(2 / (2 - c.level) >= 1)");
-    let (settled, _, _) = run(
-        &fx,
-        finite(3),
-        counters(&[0, 1, 2]),
-        None,
-    );
+    let (settled, _, _) = run(&fx, finite(3), counters(&[0, 1, 2]), None);
     {
         let actual = &(settled);
         let TemporalOutcome::Undefined(undefined) = actual else {
@@ -916,12 +907,7 @@ fn an_undefined_atom_at_a_position_the_clause_reads_is_returned_with_its_cause()
     assert_eq!(settled.category(), Category::Violation);
 
     let fx = counter(EVENT, "eventually[0,1] holds(2 / (2 - c.level) = 2)");
-    let (settled, _, reads) = run(
-        &fx,
-        finite(3),
-        counters(&[0, 1, 2]),
-        None,
-    );
+    let (settled, _, reads) = run(&fx, finite(3), counters(&[0, 1, 2]), None);
     assert!(matches!(&(settled), TemporalOutcome::Holds));
     assert_eq!(reads, [0, 1]);
 }
@@ -1187,12 +1173,7 @@ fn a_lasso_with_an_empty_loop_and_an_empty_finite_trace_are_refused() {
 #[test]
 fn a_lasso_one_visit_short_returns_incomplete() {
     let fx = config(RECURRENT_ZERO_AFTER_TWO);
-    let (settled, total, _) = run(
-        &fx,
-        lasso(0, 3),
-        versions(&[0, 1, 2]),
-        None,
-    );
+    let (settled, total, _) = run(&fx, lasso(0, 3), versions(&[0, 1, 2]), None);
     assert!(matches!(&(settled), TemporalOutcome::Holds));
     assert!(total > 0);
     let (short, _, _) = run(&fx, lasso(0, 3), versions(&[0, 1, 2]), visits(total - 1));
@@ -1364,12 +1345,7 @@ fn the_unrolling_follows_the_past_reach_and_reads_past_it_by_congruence() {
 #[test]
 fn the_letter_is_read_up_to_its_first_undefined_position_and_a_bounded_origin_to_its_horizon() {
     let fx = counter(INFINITE, "always holds(6 / (2 - c.level) >= 0)");
-    let (settled, _, reads) = run(
-        &fx,
-        finite(4),
-        counters(&[0, 1, 2, 3]),
-        None,
-    );
+    let (settled, _, reads) = run(&fx, finite(4), counters(&[0, 1, 2, 3]), None);
     {
         let actual = &(settled);
         let TemporalOutcome::Undefined(undefined) = actual else {
@@ -1384,12 +1360,7 @@ fn the_letter_is_read_up_to_its_first_undefined_position_and_a_bounded_origin_to
     assert_eq!(reads, [0, 1, 2]);
 
     let fx = counter(EVENT, "eventually[0,1] holds(6 / (2 - c.level) = 6)");
-    let (settled, _, reads) = run(
-        &fx,
-        finite(4),
-        counters(&[0, 1, 2, 3]),
-        None,
-    );
+    let (settled, _, reads) = run(&fx, finite(4), counters(&[0, 1, 2, 3]), None);
     assert!(matches!(&(settled), TemporalOutcome::Holds));
     assert_eq!(reads, [0, 1]);
 }
@@ -1482,12 +1453,7 @@ fn a_node_visit_is_charged_once_per_position() {
         EVENT,
         "eventually[0,1] eventually[0,1] eventually[0,1] holds(c.level > 5)",
     );
-    let (settled, spent, reads) = run(
-        &fx,
-        finite(3),
-        counters(&[0, 1, 2]),
-        None,
-    );
+    let (settled, spent, reads) = run(&fx, finite(3), counters(&[0, 1, 2]), None);
     {
         let actual = &(settled);
         let TemporalOutcome::Violated { at: actual_at } = actual else {

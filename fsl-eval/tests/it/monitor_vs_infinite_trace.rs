@@ -28,7 +28,10 @@ fn atom_level(fixture: &Fixture, index: usize, node: &FormulaNode) -> i64 {
     let FormulaNode::Holds = node else {
         panic!("a holds atom");
     };
-    let span = fixture.facts.atom_span(index).expect("a holds atom has its source span");
+    let span = fixture
+        .facts
+        .atom_span(index)
+        .expect("a holds atom has its source span");
     let text = &fixture.text[span.start..span.end];
     let digits: String = text.chars().filter(char::is_ascii_digit).collect();
     digits.parse().expect("a level")
@@ -47,7 +50,9 @@ fn agree(body: &str, levels: &[i64]) {
                 bounds.insert(
                     operator.node.index(),
                     TickBound {
-                        lower: crate::boxed(int(i64::try_from(interval.lower()).expect("a small bound"))),
+                        lower: crate::boxed(int(
+                            i64::try_from(interval.lower()).expect("a small bound")
+                        )),
                         lower_closed: true,
                         upper: None,
                         upper_closed: false,
@@ -59,18 +64,23 @@ fn agree(body: &str, levels: &[i64]) {
     let root = formula.root().index();
     let mut capacities = BTreeMap::new();
     capacities.insert(root, 64);
-    let mut monitor = TickMonitorReference::new(TickMonitorSpec {
-        formula,
-        activation: evaluator_clause.activation(),
-        bounds,
-        uncertainty: crate::boxed(int(0)),
-        width_bits: 20,
-        max_reading_gap: 1,
-        capacities,
-        activation_capacity: 8,
-        unprojectable: Default::default(),
-        exact: true,
-    }, crate::shared_bounds(), &crate::builder()).expect("admitted");
+    let mut monitor = TickMonitorReference::new(
+        TickMonitorSpec {
+            formula,
+            activation: evaluator_clause.activation(),
+            bounds,
+            uncertainty: crate::boxed(int(0)),
+            width_bits: 20,
+            max_reading_gap: 1,
+            capacities,
+            activation_capacity: 8,
+            unprojectable: Default::default(),
+            exact: true,
+        },
+        crate::shared_bounds(),
+        &crate::builder(),
+    )
+    .expect("admitted");
     let atoms: Vec<(usize, i64)> = source_formula
         .nodes()
         .iter()
@@ -180,25 +190,33 @@ fn monitor_and_batch(
     let root = formula.root().index();
     let mut capacities = BTreeMap::new();
     capacities.insert(root, 64);
-    let mut monitor = TickMonitorReference::new(TickMonitorSpec {
-        formula,
-        activation: evaluator_clause.activation(),
-        bounds: BTreeMap::new(),
-        uncertainty: crate::boxed(int(0)),
-        width_bits: 20,
-        max_reading_gap: 1,
-        capacities,
-        activation_capacity: 8,
-        unprojectable: Default::default(),
-        exact: true,
-    }, crate::shared_bounds(), &crate::builder()).expect("admitted");
+    let mut monitor = TickMonitorReference::new(
+        TickMonitorSpec {
+            formula,
+            activation: evaluator_clause.activation(),
+            bounds: BTreeMap::new(),
+            uncertainty: crate::boxed(int(0)),
+            width_bits: 20,
+            max_reading_gap: 1,
+            capacities,
+            activation_capacity: 8,
+            unprojectable: Default::default(),
+            exact: true,
+        },
+        crate::shared_bounds(),
+        &crate::builder(),
+    )
+    .expect("admitted");
     let atoms: Vec<(usize, &str)> = source_formula
         .nodes()
         .iter()
         .enumerate()
         .filter_map(|(index, node)| match node {
             FormulaNode::Holds => {
-                let span = fixture.facts.atom_span(index).expect("a holds atom has its source span");
+                let span = fixture
+                    .facts
+                    .atom_span(index)
+                    .expect("a holds atom has its source span");
                 Some((index, &fixture.text[span.start..span.end]))
             }
             _ => None,

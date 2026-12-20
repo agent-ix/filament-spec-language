@@ -22,7 +22,8 @@ use ix_trace_rs::trace;
 use crate::temporal_trace::{fixture, EVENT};
 
 fn ratio(numerator: i64, denominator: i64) -> Rational {
-    crate::support::kernel::rational(Integer::from(numerator), Integer::from(denominator)).expect("a nonzero divisor")
+    crate::support::kernel::rational(Integer::from(numerator), Integer::from(denominator))
+        .expect("a nonzero divisor")
 }
 
 /// The reading of `term` compared with `threshold` at `position` over
@@ -45,7 +46,13 @@ fn read(
         .iter()
         .next()
         .expect("the clause has one aggregate atom");
-    let atom = AggregateAtom::of_checked(checked, threshold, crate::shared_bounds(), &crate::builder()).expect("a well-formed term");
+    let atom = AggregateAtom::of_checked(
+        checked,
+        threshold,
+        crate::shared_bounds(),
+        &crate::builder(),
+    )
+    .expect("a well-formed term");
     assert!(
         samples.iter().all(|sample| sample.is_taken_by(atom.kind())),
         "{term}"
@@ -112,7 +119,11 @@ fn timestamped<R>(
 fn values(values: &[i64]) -> Vec<AggregateSample> {
     values
         .iter()
-        .map(|value| AggregateSample::Value(crate::boxed(crate::support::kernel::whole(Integer::from(*value)))))
+        .map(|value| {
+            AggregateSample::Value(crate::boxed(crate::support::kernel::whole(Integer::from(
+                *value,
+            ))))
+        })
         .collect()
 }
 
@@ -251,7 +262,13 @@ fn a_sample_of_another_kind_is_not_taken_by_the_term() {
             .iter()
             .next()
             .expect("an aggregate");
-        let atom = AggregateAtom::of_checked(checked, ratio(1, 1), crate::shared_bounds(), &crate::builder()).expect("well formed");
+        let atom = AggregateAtom::of_checked(
+            checked,
+            ratio(1, 1),
+            crate::shared_bounds(),
+            &crate::builder(),
+        )
+        .expect("well formed");
         [
             AggregateSample::Counted,
             AggregateSample::Value(crate::boxed(ratio(1, 1))),
@@ -372,8 +389,13 @@ fn a_duration_window_reads_the_checked_terms_bounds_in_order() {
                     .map(|stamp| crate::support::kernel::whole(Integer::from(stamp)))
                     .into_iter()
                     .collect::<Vec<_>>();
-                let atom =
-                    AggregateAtom::of_checked(checked, ratio(expected, 1), crate::shared_bounds(), &crate::builder()).expect("well formed");
+                let atom = AggregateAtom::of_checked(
+                    checked,
+                    ratio(expected, 1),
+                    crate::shared_bounds(),
+                    &crate::builder(),
+                )
+                .expect("well formed");
                 truth(
                     &atom
                         .evaluate(
@@ -422,7 +444,13 @@ fn an_unsupplied_position_and_a_sample_of_another_kind_are_faults() {
             .iter()
             .next()
             .expect("an aggregate");
-        let atom = AggregateAtom::of_checked(checked, ratio(0, 1), crate::shared_bounds(), &crate::builder()).expect("well formed");
+        let atom = AggregateAtom::of_checked(
+            checked,
+            ratio(0, 1),
+            crate::shared_bounds(),
+            &crate::builder(),
+        )
+        .expect("well formed");
         atom.evaluate(
             &WindowTrace::positions(len),
             &mut SampledWindow::new(samples, atom.kind()),
@@ -590,7 +618,13 @@ fn read_clause(
         .iter()
         .next()
         .expect("the clause has one aggregate atom");
-    let atom = AggregateAtom::of_checked(checked, threshold, crate::shared_bounds(), &crate::builder()).expect("a well-formed term");
+    let atom = AggregateAtom::of_checked(
+        checked,
+        threshold,
+        crate::shared_bounds(),
+        &crate::builder(),
+    )
+    .expect("a well-formed term");
     atom.evaluate(
         &WindowTrace::positions(u64::try_from(samples.len()).expect("small")),
         &mut SampledWindow::new(samples, atom.kind()),

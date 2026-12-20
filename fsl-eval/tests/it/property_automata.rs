@@ -42,12 +42,8 @@ struct Subject {
 
 fn subject_with(profile: &str, activation: &str, body: &str) -> Subject {
     let fixture = fixture(profile, "c: Counter", activation, body);
-    let mut property = translate(
-        &fixture.clause,
-        LIMIT,
-        filament_exact::Cancel::new(),
-    )
-    .unwrap_or_else(|why| panic!("{body}: {why}"));
+    let mut property = translate(&fixture.clause, LIMIT, filament_exact::Cancel::new())
+        .unwrap_or_else(|why| panic!("{body}: {why}"));
     let gba = property
         .explore()
         .unwrap_or_else(|why| panic!("{body}: {why}"));
@@ -71,12 +67,8 @@ fn bounded(body: &str) -> Subject {
 /// by kind (ADR-027 PB-3).
 fn counted(body: &str) -> Subject {
     let fixture = fixture(EVENT, "c: Counter", ORIGIN, body);
-    let mut property = translate_counted(
-        &fixture.clause,
-        LIMIT,
-        filament_exact::Cancel::new(),
-    )
-    .unwrap_or_else(|why| panic!("{body}: {why}"));
+    let mut property = translate_counted(&fixture.clause, LIMIT, filament_exact::Cancel::new())
+        .unwrap_or_else(|why| panic!("{body}: {why}"));
     let gba = property
         .explore()
         .unwrap_or_else(|why| panic!("{body}: {why}"));
@@ -90,12 +82,8 @@ fn counted(body: &str) -> Subject {
 
 fn counted_infinite(body: &str) -> Subject {
     let fixture = fixture(INFINITE, "c: Counter", ORIGIN, body);
-    let mut property = translate_counted(
-        &fixture.clause,
-        LIMIT,
-        filament_exact::Cancel::new(),
-    )
-    .unwrap_or_else(|why| panic!("{body}: {why}"));
+    let mut property = translate_counted(&fixture.clause, LIMIT, filament_exact::Cancel::new())
+        .unwrap_or_else(|why| panic!("{body}: {why}"));
     let gba = property
         .explore()
         .unwrap_or_else(|why| panic!("{body}: {why}"));
@@ -559,12 +547,8 @@ fn a_counted_lasso_answers_to_counted_distance() {
         ("eventually always[0,1] holds(p)", AutomatonKind::Liveness),
     ] {
         let fixture = fixture(INFINITE, "c: Counter", ORIGIN, body);
-        let mut property = translate_counted(
-            &fixture.clause,
-            LIMIT,
-            filament_exact::Cancel::new(),
-        )
-        .unwrap_or_else(|why| panic!("{body}: {why}"));
+        let mut property = translate_counted(&fixture.clause, LIMIT, filament_exact::Cancel::new())
+            .unwrap_or_else(|why| panic!("{body}: {why}"));
         let gba = property
             .explore()
             .unwrap_or_else(|why| panic!("{body}: {why}"));
@@ -879,12 +863,8 @@ fn the_automaton_state_limit_counts_the_states_the_product_reaches() {
         }
         Ok(next)
     };
-    let mut property = translate(
-        &fixture.clause,
-        100,
-        filament_exact::Cancel::new(),
-    )
-    .expect("translation reaches no state");
+    let mut property = translate(&fixture.clause, 100, filament_exact::Cancel::new())
+        .expect("translation reaches no state");
     assert_eq!(property.reached_states(), 0);
     let start = BTreeSet::from([property.initial().expect("within the limit")]);
     let mut states = start.clone();
@@ -907,12 +887,8 @@ fn the_automaton_state_limit_counts_the_states_the_product_reaches() {
     assert_eq!(property.reached_states(), 100);
 
     // The whole reachable graph does not fit under that limit.
-    let mut whole = translate(
-        &fixture.clause,
-        100,
-        filament_exact::Cancel::new(),
-    )
-    .expect("translation reaches no state");
+    let mut whole = translate(&fixture.clause, 100, filament_exact::Cancel::new())
+        .expect("translation reaches no state");
     assert_eq!(
         whole.explore().unwrap_err(),
         AutomatonError::StateLimit { limit: 100 }

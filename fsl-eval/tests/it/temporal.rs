@@ -118,11 +118,6 @@ pub(crate) mod num {
         arithmetic(RationalArithmetic::Add(left, right)).expect("an admitted sum")
     }
 
-    /// `left - right`.
-    pub(crate) fn sub(left: &Rational, right: &Rational) -> Rational {
-        arithmetic(RationalArithmetic::Subtract(left, right)).expect("an admitted difference")
-    }
-
     /// `left / right`, or `None` for a zero divisor.
     pub(crate) fn div(left: &Rational, right: &Rational) -> Option<Rational> {
         match arithmetic(RationalArithmetic::Divide(left, right)) {

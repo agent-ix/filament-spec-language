@@ -256,10 +256,9 @@ fn an_unreadable_formula_graph_is_refused_before_anything_is_charged() {
     ];
 
     let mut subject = env.subject(&[]);
-    subject.facts = subject
-        .facts
-        .clone()
-        .with_formula(ClauseFormula::of_graph(&numbered(readable), &crate::ctx()).expect("admitted"));
+    subject.facts = subject.facts.clone().with_formula(
+        ClauseFormula::of_graph(&numbered(readable), &crate::ctx()).expect("admitted"),
+    );
     // The readable formula is not the clause's own, so the request's atom
     // keys name none of its atoms: the twin reads it with no valuation.
     let mut unvalued = asked.clone();
@@ -299,10 +298,9 @@ fn an_unreadable_formula_graph_is_refused_before_anything_is_charged() {
         use_of(HOLDS, None, &[]),
     ];
     let mut subject = env.subject(&[]);
-    subject.facts = subject
-        .facts
-        .clone()
-        .with_formula(ClauseFormula::of_graph(&numbered(overflow), &crate::ctx()).expect("admitted"));
+    subject.facts = subject.facts.clone().with_formula(
+        ClauseFormula::of_graph(&numbered(overflow), &crate::ctx()).expect("admitted"),
+    );
     let result = evaluate_temporal_evidence(
         &crate::temporal_activation::producer(),
         &subject,
@@ -562,13 +560,13 @@ fn each_cause_refuses_with_nothing_charged_and_its_unmet_twin_is_evaluated() {
     let reach = env("on origin", "eventually[0, 2] holds(p)");
     let reach_p = reach.atom("p");
     let mut unreadable = reach.subject(&[]);
-    unreadable.facts = unreadable
-        .facts
-        .clone()
-        .with_formula(ClauseFormula::of_graph(&numbered(vec![
-            use_of(ALWAYS, None, &[1]),
-            use_of(HOLDS, None, &[]),
-        ]), &crate::ctx()).expect("admitted"));
+    unreadable.facts = unreadable.facts.clone().with_formula(
+        ClauseFormula::of_graph(
+            &numbered(vec![use_of(ALWAYS, None, &[1]), use_of(HOLDS, None, &[])]),
+            &crate::ctx(),
+        )
+        .expect("admitted"),
+    );
     let asked = origin_request(&reach, reach_p);
     let mut meter = unlimited();
     expect_refusal(

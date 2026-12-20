@@ -230,7 +230,9 @@ fn world_with_edited_graph(
     formulas: &[&str],
     start: &[(&str, Json)],
 ) -> SmtQuery {
-    let packages = fsl_model_intake::package_input([document], crate::shared_bounds(), &crate::builder()).unwrap();
+    let packages =
+        fsl_model_intake::package_input([document], crate::shared_bounds(), &crate::builder())
+            .unwrap();
     let clauses: String = formulas
         .iter()
         .enumerate()
@@ -2559,10 +2561,10 @@ fn the_tp3_item_table_is_the_constructors_table() {
         &["always (holds(c.value = 3) implies always holds(c.value = 3))"],
     );
     let clause = &world.clauses[0];
-    let evaluator_clause = clause.clone();
+    let evaluator_clause = clause;
     let limits = SmtEncodingLimits::default();
     let of = MonitorTable::of(
-        &evaluator_clause,
+        evaluator_clause,
         limits.max_monitor_atoms,
         limits.max_monitor_states,
     )

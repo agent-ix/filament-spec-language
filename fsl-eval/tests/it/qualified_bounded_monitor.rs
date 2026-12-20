@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Qualified bounded-event keys, real monitor debt and terminal closure.
 
-use filament_exact::{Origin, Role};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::automaton::{
     translate_body, BoundedState, BoundedTranslation, ContextBinding, Letter, Monitor,
@@ -363,7 +362,6 @@ fn qualified_bounded_monitor_closes_a_full_u64_horizon_without_stutter_states() 
 #[test]
 fn over_instance_keys_and_ordinary_reference_arguments_have_distinct_context_forms() {
     use crate::support::ids::{effective_id, node_key, universe_id};
-    use filament_exact::{ObjectId, ObjectReference};
     let fixture = fixture(
         EVENT,
         "c: Counter",

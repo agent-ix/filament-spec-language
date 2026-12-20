@@ -7,20 +7,20 @@ use filament_checked::model::expression::ExpressionRecord;
 use filament_checked::model::temporal::AggregateKind;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{
-    ComparisonOperator, EffectiveId, FieldValue, Integer, IntegerInterval,
-    CancelCause, ObjectId, ObjectReference, Presence, Rational, RationalDomain,
+    ComparisonOperator, EffectiveId, FieldValue, Integer,
+    CancelCause, ObjectReference, Presence, Rational, RationalDomain,
     Undefined, Value, ValueType,
 };
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use filament_semantic_value::declaration::{
-    FieldDeclaration, ObjectTypeDeclaration, TypeEnvironment,
+    FieldDeclaration, ObjectTypeDeclaration,
 };
 use filament_semantic_value::object_closure::ObjectClosure;
 use fsl_eval::temporal::{
     evaluate, AggregateAtom, AggregateTerm, AtomReading, HoldsStop, InsufficientData, LetterStop,
     ObservedWindowExpressions, ObservedWindowSource, PastWindow, TemporalLetters, TemporalOutcome,
-    TemporalPosition, TemporalTrace, TermRefusal, UndefinedCause, UndefinedEvaluation,
+    TemporalPosition, TemporalTrace, TermError, TermRefusal, UndefinedCause, UndefinedEvaluation,
     WindowLimitReached, WindowRead, WindowRefusal, WindowSource, WindowTrace,
     DEFAULT_MAX_WINDOW_VALUES, MAX_WINDOW_VALUES_SETTING,
 };
@@ -105,7 +105,9 @@ impl WindowSource for Rows {
                 Undefined::DivisionByZero,
             )));
         }
-        Ok(WindowRead::Defined(row(&self.value, position)))
+        Ok(WindowRead::Defined(crate::num::copy(
+            &self.value[usize::try_from(position.index()).expect("small index")],
+        )))
     }
 
     fn predicate(
@@ -123,8 +125,8 @@ fn term(kind: AggregateKind, window: PastWindow, min_count: u64) -> AggregateTer
 
 fn seconds(a: i64, b: i64) -> PastWindow {
     PastWindow::Duration {
-        a: whole(a),
-        b: whole(b),
+        a: Box::new(whole(a)),
+        b: Box::new(whole(b)),
     }
 }
 
@@ -447,7 +449,7 @@ fn a_quantile_of_one_and_a_zero_min_count_are_refused() {
     let positions = || PastWindow::Positions { a: 0, b: 3 };
     assert!(matches!(
         AggregateTerm::new(AggregateKind::Quantile(whole(1)), positions(), 1, crate::shared_bounds(), &crate::builder()),
-        Err(TermRefusal::QuantileOutOfRange)
+        Err(TermError::Refused(TermRefusal::QuantileOutOfRange))
     ));
     for kind in [
         AggregateKind::Min,
@@ -457,7 +459,7 @@ fn a_quantile_of_one_and_a_zero_min_count_are_refused() {
     ] {
         assert!(matches!(
             AggregateTerm::new(kind, positions(), 0, crate::shared_bounds(), &crate::builder()),
-            Err(TermRefusal::ZeroMinCount)
+            Err(TermError::Refused(TermRefusal::ZeroMinCount))
         ));
     }
     for kind in [AggregateKind::Count, AggregateKind::Sum] {
@@ -473,7 +475,7 @@ fn other_ill_formed_terms_and_unreadable_windows_are_refused() {
     let positions = || PastWindow::Positions { a: 0, b: 3 };
     assert!(matches!(
         AggregateTerm::new(AggregateKind::Quantile(whole(0)), positions(), 1, crate::shared_bounds(), &crate::builder()),
-        Err(TermRefusal::QuantileOutOfRange)
+        Err(TermError::Refused(TermRefusal::QuantileOutOfRange))
     ));
     assert!(matches!(
         AggregateTerm::new(
@@ -483,11 +485,11 @@ fn other_ill_formed_terms_and_unreadable_windows_are_refused() {
             crate::shared_bounds(),
             &crate::builder(),
         ),
-        Err(TermRefusal::EmptyWindow)
+        Err(TermError::Refused(TermRefusal::EmptyWindow))
     ));
     assert!(matches!(
         AggregateTerm::new(AggregateKind::Count, seconds(-1, 3), 1, crate::shared_bounds(), &crate::builder()),
-        Err(TermRefusal::NegativeDuration)
+        Err(TermError::Refused(TermRefusal::NegativeDuration))
     ));
 
     let atom = AggregateAtom::new(
@@ -507,7 +509,7 @@ fn other_ill_formed_terms_and_unreadable_windows_are_refused() {
     ));
     assert!(matches!(
         WindowTrace::timed(vec![whole(2), whole(1)], &crate::ctx()),
-        Err(WindowRefusal::TimestampsDecrease)
+        Err(LetterStop::Window(WindowRefusal::TimestampsDecrease))
     ));
     assert!(matches!(
         read(
@@ -771,15 +773,20 @@ impl Observed {
     fn new(xs: &[i64]) -> Self {
         let qsl3309_parser_context = fsl_cst::ParserContext::new();
         let effective = crate::support::ids::effective_id(b"M::E");
-        let declaration = ObjectTypeDeclaration::new(
-            effective.clone(),
-            "M::E",
-            vec![
-                FieldDeclaration::new("x", ValueType::Integer, Presence::Required),
-                FieldDeclaration::new("one", quotient(), Presence::Required),
-            ],
-        );
-        let types = crate::support::kernel::type_environment([], vec![declaration]).expect("one object type");
+        let declaration = || {
+            ObjectTypeDeclaration::new(
+                effective.clone(),
+                "M::E",
+                vec![
+                    FieldDeclaration::new("x", ValueType::Integer, Presence::Required),
+                    FieldDeclaration::new("one", quotient(), Presence::Required),
+                ],
+            )
+        };
+        let types = || {
+            crate::support::kernel::type_environment([], vec![declaration()])
+                .expect("one object type")
+        };
         // The complete value profile, which `/` needs, is selected by a
         // function declaration.
         let text = "language \"ix:native\" edition \"1-draft\";\n\
@@ -804,7 +811,8 @@ impl Observed {
             &crate::builder(),
         )
         .expect("the unit assembles");
-        declarations.types = types.clone();
+        declarations.types = types();
+        let types = types();
         let graph = declarations
             .check(
                 CheckMode::Linked,

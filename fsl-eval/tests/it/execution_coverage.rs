@@ -81,9 +81,16 @@ fn coverage(with_let: bool) -> BackendCoverage {
 }
 
 fn within(package: &CheckedPackage, function: &str, coverage: &BackendCoverage) -> bool {
-    let name = QualifiedName::unqualified(function, crate::shared_bounds(), &crate::builder()).expect("a function name");
-    entry_within_coverage(package, &EntrySelection::function(name), coverage, crate::shared_bounds(), &crate::builder())
-        .expect("coverage traversal succeeds")
+    let name = QualifiedName::unqualified(function, crate::shared_bounds(), &crate::builder())
+        .expect("a function name");
+    entry_within_coverage(
+        package,
+        &EntrySelection::function(name),
+        coverage,
+        crate::shared_bounds(),
+        &crate::builder(),
+    )
+    .expect("coverage traversal succeeds")
 }
 
 /// A parameter/let read is the ADR-012 `name` form and is never silently
@@ -94,9 +101,15 @@ fn local_reads_require_name_form_coverage() {
     let package = package();
     let mut covered = coverage(true);
     covered.expression_forms.remove("name");
-    let outside = first_outside(&package, "inc", &covered, crate::shared_bounds(), &crate::builder())
-        .expect("coverage traversal succeeds")
-        .expect("the local read is outside coverage");
+    let outside = first_outside(
+        &package,
+        "inc",
+        &covered,
+        crate::shared_bounds(),
+        &crate::builder(),
+    )
+    .expect("coverage traversal succeeds")
+    .expect("the local read is outside coverage");
     assert_eq!(
         outside.construct,
         filament_eval::UntranslatableConstruct::ExpressionForm("name".into())
@@ -110,9 +123,15 @@ fn local_reads_require_name_form_coverage() {
 #[test]
 fn let_is_a_covered_form_only_when_explicitly_listed() {
     let package = package();
-    let outside = first_outside(&package, "inc", &coverage(false), crate::shared_bounds(), &crate::builder())
-        .expect("coverage traversal succeeds")
-        .expect("let is outside coverage");
+    let outside = first_outside(
+        &package,
+        "inc",
+        &coverage(false),
+        crate::shared_bounds(),
+        &crate::builder(),
+    )
+    .expect("coverage traversal succeeds")
+    .expect("let is outside coverage");
     assert_eq!(
         outside.construct,
         filament_eval::UntranslatableConstruct::ExpressionForm("let".into())
@@ -128,9 +147,15 @@ fn a_call_to_an_uncovered_function_is_outside_coverage() {
     let package = package();
     let mut without_let = coverage(false);
     without_let.expression_forms.insert("call".to_owned());
-    assert!(first_outside(&package, "calls_inc", &without_let, crate::shared_bounds(), &crate::builder())
-        .expect("coverage traversal succeeds")
-        .is_none());
+    assert!(first_outside(
+        &package,
+        "calls_inc",
+        &without_let,
+        crate::shared_bounds(),
+        &crate::builder()
+    )
+    .expect("coverage traversal succeeds")
+    .is_none());
     assert!(!within(&package, "calls_inc", &without_let));
 
     let mut with_let = coverage(true);
