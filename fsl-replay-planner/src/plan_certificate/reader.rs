@@ -135,7 +135,7 @@ impl From<Stop> for PlanReaderError {
 }
 
 /// One step argument in its canonical value order (FSpec FR-804).
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum ArgumentKey {
     /// A Boolean argument.
     Boolean(bool),
@@ -766,9 +766,9 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
     /// The timed value-form delay carried by a plan step, when the grammar is
     /// timed (FSpec FR-808).
     #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
-    pub fn timed_delay(&self, step: &PlanStep) -> Option<(Rational, &str)> {
+    pub fn timed_delay<'s>(&'s self, step: &'s PlanStep) -> Option<(&'s Rational, &'s str)> {
         let source = self.time_source?;
-        Some((step.delay().clone(), source.unit()))
+        Some((step.delay(), source.unit()))
     }
 
     /// The original dense native subject selected by the admitted plan.
@@ -2378,6 +2378,21 @@ impl<'a, T: PlanTerms<'a>> PlanRules for CheckedPlanReader<'a, T> {
         ),
     );
 
+    #[implements("FR-1012-AC-20")]
+    fn compare_step_keys(
+        &mut self,
+        left: &Self::StepKey,
+        right: &Self::StepKey,
+        exec: &mut EvalContext<'_>,
+    ) -> Result<std::cmp::Ordering, RuleStop> {
+        let delay = match (&left.0, &right.0) {
+            (Some(left), Some(right)) => exact_ops::order(left, right, &*exec)
+                .map_err(|stop| RuleStop::from_stop(exec, stop))?,
+            (left, right) => left.is_some().cmp(&right.is_some()),
+        };
+        Ok(delay.then_with(|| left.1.cmp(&right.1)))
+    }
+
     fn direction(&self) -> Direction {
         self.direction
     }
@@ -2445,7 +2460,9 @@ impl<'a, T: PlanTerms<'a>> PlanRules for CheckedPlanReader<'a, T> {
         exec: &mut EvalContext<'_>,
     ) -> Result<Option<PlanStep>, RuleStop> {
         if self.timed.is_none() {
-            return Ok(Some(step.clone()));
+            return step.copy(self.system, &*exec)
+                .map(Some)
+                .map_err(|error| self.policy_stop(error, exec));
         }
         let Some(source) = self.time_source else {
             self.fault
@@ -2470,7 +2487,9 @@ impl<'a, T: PlanTerms<'a>> PlanRules for CheckedPlanReader<'a, T> {
             }
             filament_checked::model::temporal::TimeSourceKind::Dense => {
                 if self.dense_timed_system().is_some() {
-                    return Ok(Some(step.clone()));
+                    return step.copy(self.system, &*exec)
+                        .map(Some)
+                        .map_err(|error| self.policy_stop(error, exec));
                 }
                 let frontier = self.timed_frontier_of_prefix(prefix, exec)?;
                 if frontier.is_empty() {
@@ -2514,7 +2533,12 @@ impl<'a, T: PlanTerms<'a>> PlanRules for CheckedPlanReader<'a, T> {
         exec: &mut EvalContext<'_>,
     ) -> Result<Option<PlanStep>, RuleStop> {
         if self.timed.is_none() {
-            return Ok((step.delay() == delay).then(|| step.clone()));
+            if step.delay() != delay {
+                return Ok(None);
+            }
+            return step.copy(self.system, &*exec)
+                .map(Some)
+                .map_err(|error| self.policy_stop(error, exec));
         }
         let frontier = self.timed_frontier_of_prefix(prefix, exec)?;
         let Some(timed) = self.timed.as_ref() else {
@@ -2539,7 +2563,9 @@ impl<'a, T: PlanTerms<'a>> PlanRules for CheckedPlanReader<'a, T> {
         }
         let exact = fsl_eval::automaton::copy_policy_delay(delay, exec)
             .map_err(|error| self.policy_stop(error, exec))?;
-        Ok(Some(step.clone().with_delay(exact)))
+        let copied = step.copy(self.system, &*exec)
+            .map_err(|error| self.policy_stop(error, exec))?;
+        Ok(Some(copied.with_delay(exact)))
     }
 
     #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]

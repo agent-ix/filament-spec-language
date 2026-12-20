@@ -172,7 +172,10 @@ fn component_contracts(
         let Some(clause) = slot.guarantee.and_then(|at| composition.clauses.get(at)) else {
             continue;
         };
-        let Ok(declared) = clause.owner.state_clause_declarations() else {
+        let Ok(declared) = clause
+            .owner
+            .state_clause_declarations(budget.bounds(), budget.storage())
+        else {
             continue;
         };
         poll(budget)?;

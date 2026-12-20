@@ -15,6 +15,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use filament_contract_model::NativeJoinBudget;
 use filament_exact::NodeKey;
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
+use fsl_foundation::exec::Exec;
 use fsl_package::CheckedPackage;
 use fsl_package_base::wire_id::WireGraph;
 use fsl_semantics::check::{composition_components, ComponentPackages, CompositionSlot};
@@ -312,6 +313,8 @@ impl SettlementRequest {
     ) -> Result<Self, RequestRefusal> {
         let context = accounting;
         context.poll()?;
+        let (bounds, storage) = context.read_context()?;
+        let exec = Exec::route_root(&bounds, storage);
         if declaration.package != package.checked().package_name() {
             return Err(Fault::invalid("/package".to_owned()).into());
         }
@@ -329,6 +332,7 @@ impl SettlementRequest {
             Some(dependencies),
             budget,
             Some(&context),
+            &exec,
         )
     }
 
@@ -350,6 +354,8 @@ impl SettlementRequest {
     ) -> Result<Self, RequestRefusal> {
         let context = accounting;
         context.poll()?;
+        let (bounds, storage) = context.read_context()?;
+        let exec = Exec::route_root(&bounds, storage);
         if declaration.package != owner.package().name() {
             return Err(Fault::invalid("/package".to_owned()).into());
         }
@@ -396,6 +402,7 @@ impl SettlementRequest {
             Some(dependencies),
             budget,
             Some(&context),
+            &exec,
         )?
         .with_original(document))
     }
@@ -975,8 +982,9 @@ pub fn read_settlement_request(
     dependencies: &DependencyGraphs,
     bytes: &[u8],
     limits: &ReadLimits,
+    exec: &Exec<'_>,
 ) -> Result<SettlementRequest, RequestRefusal> {
-    read_settlement_request_with_budget(package, dependencies, bytes, limits, Budget::default())
+    read_settlement_request_with_budget(package, dependencies, bytes, limits, Budget::default(), exec)
 }
 
 /// Read and admit one settlement request under the caller's fallback planner
@@ -991,7 +999,9 @@ pub fn read_settlement_request_with_budget(
     bytes: &[u8],
     limits: &ReadLimits,
     budget: Budget,
+    exec: &Exec<'_>,
 ) -> Result<SettlementRequest, RequestRefusal> {
+    exec.bounds().poll().map_err(|stop| RequestRefusal::stopped(stop, None))?;
     let document = parse_document(bytes, limits)?;
     let Value::Object(top) = &document else {
         return Err(Fault::new(Cause::MalformedJson, "").into());
@@ -1005,7 +1015,7 @@ pub fn read_settlement_request_with_budget(
     admit_header(composition, top, package.checked().package_name())?;
     let declaration = declare(package, top)?;
     let scope = held_scope(package, &declaration, dependencies);
-    admit_parsed(declaration, top, scope.as_ref(), None, budget, None)
+    admit_parsed(declaration, top, scope.as_ref(), None, budget, None, exec)
 }
 
 /// Read and admit one settlement request for `declaration`.
@@ -1030,7 +1040,9 @@ pub(crate) fn read_declared_with_budget(
     let Value::Object(top) = &document else {
         return Err(Fault::new(Cause::MalformedJson, "").into());
     };
-    admit_parsed(declaration.clone(), top, None, None, budget, None)
+    let bounds = fsl_replay_spine::route::test_bounds();
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
+    admit_parsed(declaration.clone(), top, None, None, budget, None, &exec)
 }
 
 #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
@@ -1103,8 +1115,10 @@ fn admit_parsed(
     bound_graphs: Option<&DependencyGraphs>,
     budget: Budget,
     context: Option<&super::accounting::AccountingContext>,
+    exec: &Exec<'_>,
 ) -> Result<SettlementRequest, RequestRefusal> {
     let declaration = &owned_declaration;
+    exec.bounds().poll().map_err(|stop| RequestRefusal::stopped(stop, None))?;
     if let Some(context) = context {
         context.json(top, "planner_request_admit")?;
     }
@@ -1153,6 +1167,7 @@ fn admit_parsed(
             declaration.original_requests.get(&index),
             bound_graphs,
             context,
+            exec,
         )?);
     }
     let mut guarantees = Vec::new();
@@ -1171,7 +1186,7 @@ fn admit_parsed(
                 }
                 None => entry,
             };
-            let (mut item, entry_value, wire) = read_premise_parts(entry, &pointer)?;
+            let (mut item, entry_value, wire) = read_premise_parts(entry, &pointer, exec)?;
             for (slot, original) in &declaration.original_requests {
                 let SlotKey::Item(key) = &declaration.slots[*slot].key else {
                     continue;
@@ -1925,6 +1940,7 @@ fn read_slot_result(
     original_request: Option<&Value>,
     bound_graphs: Option<&DependencyGraphs>,
     context: Option<&super::accounting::AccountingContext>,
+    exec: &Exec<'_>,
 ) -> Result<RequestSlot, Refusal> {
     let fill = match slot.get("result") {
         None => SlotFill::Unfilled,
@@ -1944,7 +1960,7 @@ fn read_slot_result(
                 }
                 _ => result,
             };
-            let (mut item, entry, wire) = read_premise_parts(result, &pointer)?;
+            let (mut item, entry, wire) = read_premise_parts(result, &pointer, exec)?;
             if let SlotKey::Item(key) = &derived.key {
                 if item.key.component_package.is_some()
                     && (item.key.component_package != key.component_package
@@ -1982,7 +1998,9 @@ fn read_slot_result(
 pub(super) fn read_premise_parts(
     value: &Value,
     pointer: &str,
+    exec: &Exec<'_>,
 ) -> Result<(PremiseItem, ResultEntry, Value), RequestRefusal> {
+    exec.bounds().poll().map_err(|stop| Refusal::stopped(stop, None))?;
     let members = object(value, pointer)?;
     let request_pointer = child(pointer, "request");
     let item = read_premise_item(require(members, "request", pointer)?)
@@ -1999,7 +2017,9 @@ pub(super) fn read_premise_parts(
         entry_value,
         usize::try_from(item.request_index).unwrap_or(0),
         origin,
+        exec,
     )
+    .map_err(|stop| Refusal::stopped(stop, None))?
     .map_err(|refusal| Refusal::Entry {
         pointer: entry_pointer.clone(),
         refusal: Box::new(refusal),

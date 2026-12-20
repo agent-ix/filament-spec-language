@@ -410,15 +410,16 @@ fn write_canonical(value: &Value, out: &mut String) {
 
 /// Whether a result cause's `basis` is an FR-331 plugin basis other than a
 /// reduced one; `None` when it is not a plugin basis at all.
+/// A basis whose read stopped under the wire's bounds is not admitted.
 pub(super) fn plugin_basis_admits(basis: &Value) -> Option<bool> {
-    fsl_replay_certificate_check::proof_result::plugin_read::read_plugin_basis(basis)
-        .ok()
-        .map(|read| {
-            !matches!(
-                read,
-                fsl_replay_base::proof_result::ProofBasis::Reduced { .. }
-            )
-        })
+    match fsl_replay_certificate_check::proof_result::plugin_read::read_plugin_basis(basis) {
+        Ok(Ok(read)) => Some(!matches!(
+            read,
+            fsl_replay_base::proof_result::ProofBasis::Reduced { .. }
+        )),
+        Ok(Err(_)) => None,
+        Err(_) => Some(false),
+    }
 }
 
 #[cfg(test)]
