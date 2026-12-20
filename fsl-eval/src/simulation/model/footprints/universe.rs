@@ -252,21 +252,16 @@ impl Provision for Paid<'_, '_> {
         keys: &[&DeclarationKey],
         _system: &ModelSystem<'_>,
     ) -> Result<(), Self::Error> {
-        let extent =
-            fsl_semantics::family::classify_unbounded_populations_with(keys, &mut |bytes| {
-                let mut values = self.values.borrow_mut();
-                let admitted = values.storage(bytes);
-                values.required(admitted).map_err(Into::into)
-            })
-            .map_err(|error| match error {
-                filament_exact::NodeKeyConstructionError::Policy(original) => original,
-                filament_exact::NodeKeyConstructionError::Construction(
-                    filament_exact::InvalidNodeKey::Allocation { requested },
-                ) => ModelKeyError::Encoding(EncodingRefusal::Allocation { requested }).into(),
-                filament_exact::NodeKeyConstructionError::Construction(_) => {
-                    UniverseError::Native(extent_fault("population-root-node"))
-                }
-            })?;
+        let extent = {
+            let mut values = self.values.borrow_mut();
+            let extent = fsl_semantics::family::classify_unbounded_populations_with(
+                keys,
+                values.bounds(),
+                values.budget(),
+            );
+            let extent = values.bounded(extent);
+            values.required(extent)?
+        };
         if let fsl_semantics::family::ClaimExtent::Unbounded(domains) = extent {
             return Err(
                 NotSimulated::RequiresBound(crate::simulation::RequiresBound {

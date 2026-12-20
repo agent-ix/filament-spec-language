@@ -4,22 +4,19 @@
 use super::{
     Access, DeclarationKey, ExpansionStop, InitialStage, ModelSimState, ModelSystem, Range, Value,
 };
-use crate::simulation::{
-    model::{
-        domain::Domain,
-        key_budget::{self, reserve, KeyPolicy},
-        walk::{exhausted, stop},
-        ModelKeyError, BROKEN,
-    },
-    ExpansionLimit,
+use crate::context::EvalContext;
+use crate::simulation::model::{
+    domain::Domain,
+    key_budget::{self, reserve, KeyPolicy},
+    walk::stop,
+    ModelKeyError, BROKEN,
 };
-use filament_exact::{Meter, Outcome};
+use filament_exact::Outcome;
 use ix_trace_rs::implements;
-use std::cell::RefCell;
 
-struct Timed<'a, 'm> {
+struct Timed<'a, 'b> {
     policy: &'a dyn KeyPolicy,
-    meter: &'a RefCell<&'m mut Meter>,
+    ctx: &'a EvalContext<'b>,
 }
 
 /// Preserve the original sequence domain's length order and most significant
@@ -62,13 +59,13 @@ impl Timed<'_, '_> {
                     return match filament_exact::form(
                         collection,
                         bits,
-                        &mut self.meter.borrow_mut(),
+                        self.ctx.bounds(),
+                        self.ctx.builder(),
                     ) {
                         Outcome::Completed(value) => Ok(value),
-                        Outcome::Incomplete(error) => {
-                            Err(exhausted(ExpansionLimit::EvaluationMeter(error.limit_kind)))
+                        Outcome::Stopped(stop) => {
+                            Err(self.policy.fail(ModelKeyError::Stopped(stop)))
                         }
-                        _ => Err(stop(BROKEN)),
                     };
                 }
                 Err(stop(BROKEN))
@@ -258,10 +255,10 @@ pub(in crate::simulation::model) fn write_clock_field(
 pub(in crate::simulation::model) fn visit_staged<E>(
     system: &ModelSystem<'_>,
     policy: &dyn KeyPolicy,
-    meter: &RefCell<&mut Meter>,
+    ctx: &EvalContext<'_>,
     accept: &mut impl FnMut(&ModelSimState) -> Result<Result<(), E>, ExpansionStop>,
 ) -> Result<Result<(), E>, ExpansionStop> {
-    let access = Timed { policy, meter };
+    let access = Timed { policy, ctx };
     let mut levels = Vec::new();
     for original in &system.initial_base {
         let Some(first) = system.initial_stages.first() else {

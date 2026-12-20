@@ -188,7 +188,7 @@ impl Access for Funded<'_, '_, '_> {
     #[implements("FR-226-AC-13")]
     fn visit(&self) -> Result<(), Self::Error> {
         prepare_native_values(self.system, self.construct, &mut |values| {
-            let result = values.work(1);
+            let result = values.poll();
             values.required(result)
         })
     }
@@ -227,62 +227,26 @@ impl Access for Funded<'_, '_, '_> {
     #[implements("FR-226-AC-13")]
     fn field_lookup(
         &self,
-        system: &ModelSystem<'_>,
-        row: &DeclarationKey,
+        _: &ModelSystem<'_>,
+        _: &DeclarationKey,
     ) -> Result<(), Self::Error> {
         prepare_native_values(self.system, self.construct, &mut |values| {
-            let result = values.work(1);
-            values.required(result)?;
-            let mut keys = system.fields.keys();
-            loop {
-                let result = values.work(1);
-                values.required(result)?;
-                let Some(key) = keys.next() else {
-                    break;
-                };
-                let bytes = row
-                    .package
-                    .len()
-                    .checked_add(row.node.len())
-                    .and_then(|n| n.checked_add(key.package.len()))
-                    .and_then(|n| n.checked_add(key.node.len()))
-                    .and_then(|n| n.checked_add(2))
-                    .ok_or(super::super::ModelKeyError::SizeOverflow)?;
-                let result = values.work(
-                    u64::try_from(bytes).map_err(|_| super::super::ModelKeyError::SizeOverflow)?,
-                );
-                values.required(result)?;
-            }
-            Ok(())
+            let result = values.poll();
+            values.required(result)
         })
     }
     #[implements("FR-226-AC-13")]
     fn value_type(&self, field: &StateField) -> Result<ValueType, Self::Error> {
-        use super::super::{ModelKeyError, ModelKeyExpansionError};
         prepare_native_values(self.system, self.construct, &mut |values| {
-            if field.optional {
-                let payload = values.budget.construct_type_arc(&mut |budget| {
-                    fsl_foundation::budget::admit_exact_type_copy(
-                        &field.value_type,
-                        budget,
-                        &mut || ModelKeyExpansionError::Key(ModelKeyError::Denied),
-                        &mut || ModelKeyExpansionError::Key(ModelKeyError::SizeOverflow),
-                    )?;
-                    budget.work(1).map_err(|_| ModelKeyError::Denied)?;
-                    budget.reserve(256).map_err(|_| ModelKeyError::Denied)?;
-                    budget.reserve(8).map_err(|_| ModelKeyError::Denied)?;
-                    Ok(std::sync::Arc::new(field.value_type.clone()))
-                })?;
-                Ok(ValueType::Option(payload))
-            } else {
-                fsl_foundation::budget::admit_exact_type_copy(
-                    &field.value_type,
-                    values.budget,
-                    &mut || ModelKeyExpansionError::Key(ModelKeyError::Denied),
-                    &mut || ModelKeyExpansionError::Key(ModelKeyError::SizeOverflow),
-                )?;
-                Ok(field.value_type.clone())
+            let copied = field.value_type.checked_copy(values.bounds(), values.budget());
+            let copied = values.bounded(copied);
+            let copied = values.required(copied)?;
+            if !field.optional {
+                return Ok(copied);
             }
+            let optional = ValueType::option(copied, values.bounds(), values.budget());
+            let optional = values.bounded(optional);
+            values.required(optional)
         })
     }
     #[implements("FR-226-AC-13")]
@@ -365,7 +329,6 @@ impl Access for Funded<'_, '_, '_> {
     #[implements("FR-226-AC-13")]
     fn copy(&self, original: &ModelSimState) -> Result<ModelSimState, Self::Error> {
         prepare_native_values(self.system, self.construct, &mut |values| {
-            values.budget.retain_state_inputs(original.state())?;
             original.clone_initial_with_values(values)
         })
     }
