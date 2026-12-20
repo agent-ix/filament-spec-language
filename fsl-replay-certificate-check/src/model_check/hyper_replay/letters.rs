@@ -363,6 +363,7 @@ mod tests {
     };
     use fsl_model_intake::package_input;
     use fsl_package_base::EmitLimits;
+    use fsl_replay_base::test_support::prelude::*;
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
     use fsl_semantics::model::intake::ModelPackageInput;
     use fsl_semantics::model::observation::{DocumentProvision, DocumentRef, ObservationLimits};
@@ -373,8 +374,13 @@ mod tests {
 
     /// The checked unit: one hyper clause over two traces of ConfigVersion.
     fn unit(body: &str) -> ComposedUnit {
-        let packages = package_input([crate::reference_fixture::DOMAIN_PACKAGE.as_bytes()])
-            .expect("the original ConfigVersion domain admits");
+        let fixture = FixtureContext::new();
+        let packages = package_input(
+            [crate::reference_fixture::DOMAIN_PACKAGE.as_bytes()],
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .expect("the original ConfigVersion domain admits");
         let source = format!(
             "language \"ix:native\" edition \"1-draft\";\n\
              profile inf = \"filament.temporal.infinite-trace/v1\";\n\
@@ -404,6 +410,7 @@ mod tests {
     }
 
     fn inputs(listed: &[(&str, i64)], universe: &[&str], second_population: bool) -> Inputs {
+        let fixture = FixtureContext::new();
         let mut document: Json = serde_json::from_str(crate::reference_fixture::DOMAIN_PACKAGE)
             .expect("the domain parses");
         // Creation stays finite: an absent universe key is a creatable object.
@@ -457,9 +464,13 @@ mod tests {
             "populations": listed_populations,
         });
         Inputs {
-            packages: package_input([serde_json::to_vec(&document)
-                .expect("the domain serializes")
-                .as_slice()])
+            packages: package_input(
+                [serde_json::to_vec(&document)
+                    .expect("the domain serializes")
+                    .as_slice()],
+                fixture.bounds(),
+                fixture.storage(),
+            )
             .expect("the edited domain admits"),
             provisions: DocumentProvision::from([(
                 selected.clone(),
@@ -475,24 +486,29 @@ mod tests {
     }
 
     fn system<'a>(unit: &'a ComposedUnit, inputs: &'a Inputs) -> ModelSystem<'a> {
-        ModelSystem::new(ModelSimulationRequest {
-            input: ModelCheckInput::source(&unit.package),
-            packages: &inputs.packages,
-            snapshots: &inputs.provisions,
-            initial: vec![inputs.selected.clone()],
-            universes: vec![PopulationUniverse {
-                population: inputs.population.clone(),
-                keys: inputs.universe.clone(),
-            }],
-            limits: fsl_eval::simulation::model::SubjectRunLimits {
-                normalization: ModelNormalizationLimits::default(),
-                observation: ObservationLimits::default(),
-                expansion: ExpansionLimits {
-                    max_candidates: 10_000,
+        let root = crate::exec_fixture::Root::new();
+        let mut ctx = root.ctx();
+        ModelSystem::new(
+            ModelSimulationRequest {
+                input: ModelCheckInput::source(&unit.package),
+                packages: &inputs.packages,
+                snapshots: &inputs.provisions,
+                initial: vec![inputs.selected.clone()],
+                universes: vec![PopulationUniverse {
+                    population: inputs.population.clone(),
+                    keys: inputs.universe.clone(),
+                }],
+                limits: fsl_eval::simulation::model::SubjectRunLimits {
+                    normalization: ModelNormalizationLimits::default(),
+                    observation: ObservationLimits::default(),
+                    expansion: ExpansionLimits {
+                        max_candidates: 10_000,
+                    },
+                    emit: EmitLimits::new(16_777_216),
                 },
-                emit: EmitLimits::new(16_777_216),
             },
-        })
+            &mut ctx,
+        )
         .expect("the actual source model system admits")
     }
 
@@ -500,10 +516,11 @@ mod tests {
         system: &ModelSystem<'_>,
         clause: &CheckedHyperClause,
         key: &str,
+        ctx: &EvalContext<'_>,
     ) -> ParameterBinding {
         let over = ValueType::Reference(clause.parameters()[0].object().clone());
         let instance = system
-            .instances(&over)
+            .instances(&over, ctx.bounds(), ctx.builder())
             .expect("the instances list")
             .into_iter()
             .find(|instance| instance.key == key)
@@ -541,21 +558,21 @@ mod tests {
             read: None,
         };
         let root = crate::exec_fixture::Root::new();
-        let ctx = root.ctx();
+        let mut ctx = root.ctx();
         let evaluator = subject_input(&package).evaluator;
-        let letters = ReplayLetters::new(&package, evaluator, clause, vec![&first, &second])
+        let letters = ReplayLetters::new(&package, evaluator, clause, vec![&first, &second], &ctx)
             .expect("the letters admit");
-        let bound = [instance(&first, clause, "a")];
+        let bound = [instance(&first, clause, "a", &ctx)];
         let initial = |system: &ModelSystem<'_>| {
-            system.initial_states().expect("the initial state")[0].clone()
+            system.initial_states(&ctx).expect("the initial state")[0].clone()
         };
         let (left, right) = (initial(&first), initial(&second));
         assert!(matches!(
-            letters.atom(atom_of(clause), &bound, &[&left, &left], &ctx),
+            letters.atom(atom_of(clause), &bound, &[&left, &left], &mut ctx),
             Ok(AtomReading::True)
         ));
         assert!(matches!(
-            letters.atom(atom_of(clause), &bound, &[&left, &right], &ctx),
+            letters.atom(atom_of(clause), &bound, &[&left, &right], &mut ctx),
             Ok(AtomReading::False)
         ));
     }
@@ -574,20 +591,21 @@ mod tests {
             read: None,
         };
         let root = crate::exec_fixture::Root::new();
-        let ctx = root.ctx();
+        let mut ctx = root.ctx();
         let letters = ReplayLetters::new(
             &package,
             subject_input(&package).evaluator,
             clause,
             vec![&only, &only],
+            &ctx,
         )
         .expect("the letters admit");
-        let state = only.initial_states().expect("the initial state")[0].clone();
+        let state = only.initial_states(&ctx).expect("the initial state")[0].clone();
         let reading = letters.atom(
             atom_of(clause),
-            &[instance(&with_b, clause, "b")],
+            &[instance(&with_b, clause, "b", &ctx)],
             &[&state, &state],
-            &ctx,
+            &mut ctx,
         );
         assert!(
             matches!(reading, Ok(AtomReading::Undefined(_))),
@@ -610,20 +628,21 @@ mod tests {
             read: None,
         };
         let root = crate::exec_fixture::Root::new();
-        let ctx = root.ctx();
+        let mut ctx = root.ctx();
         let letters = ReplayLetters::new(
             &package,
             subject_input(&package).evaluator,
             clause,
             vec![&own, &own],
+            &ctx,
         )
         .expect("the letters admit");
-        let foreign = other.initial_states().expect("the initial state")[0].clone();
+        let foreign = other.initial_states(&ctx).expect("the initial state")[0].clone();
         let reading = letters.atom(
             atom_of(clause),
-            &[instance(&own, clause, "a")],
+            &[instance(&own, clause, "a", &ctx)],
             &[&foreign, &foreign],
-            &ctx,
+            &mut ctx,
         );
         assert!(
             matches!(reading, Err(AtomStop::Unobservable(_))),
@@ -644,21 +663,22 @@ mod tests {
         };
         let cancel = Cancel::new();
         let root = crate::exec_fixture::Root::with_cancel(&cancel);
-        let ctx = root.ctx();
+        let mut ctx = root.ctx();
         let letters = ReplayLetters::new(
             &package,
             subject_input(&package).evaluator,
             clause,
             vec![&only, &only],
+            &ctx,
         )
         .expect("the letters admit");
-        let state = only.initial_states().expect("the initial state")[0].clone();
+        let state = only.initial_states(&ctx).expect("the initial state")[0].clone();
         cancel.cancel(CancelCause::Deadline);
         let reading = letters.atom(
             atom_of(clause),
-            &[instance(&only, clause, "a")],
+            &[instance(&only, clause, "a", &ctx)],
             &[&state, &state],
-            &ctx,
+            &mut ctx,
         );
         assert!(matches!(reading, Err(AtomStop::Stopped(_))), "{reading:?}");
     }
@@ -681,11 +701,14 @@ mod tests {
             read: None,
         };
         let evaluator = subject_input(&package).evaluator;
+        let root = crate::exec_fixture::Root::new();
+        let ctx = root.ctx();
         let refusal = ReplayLetters::new(
             &package,
             evaluator,
             clause,
             vec![&fixed_system, &created_system],
+            &ctx,
         )
         .err();
         assert!(
@@ -703,6 +726,7 @@ mod tests {
             evaluator,
             clause,
             vec![&fixed_system, &fixed_system],
+            &ctx,
         )
         .is_ok());
     }

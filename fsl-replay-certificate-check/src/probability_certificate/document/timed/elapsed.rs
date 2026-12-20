@@ -505,46 +505,46 @@ pub(super) fn replay(
     let document_limits = ProbabilityDocumentLimits::for_exact(limits);
     let own_bounds = ProbabilityBounds::new(&document_limits, cancel);
     ProbabilityCheck::within(work, &own_bounds, |meter| {
-    let timed = TimedSystem::for_subject(system, claim.subject(), &meter.ctx())
-        .map_err(|refusal| from_document(timed_refusal(meter, refusal)))?;
-    let route = super::admission::certificate_route(
-        system,
-        &timed,
-        claim,
-        ProbabilityDocumentLimits::for_exact(limits),
-        cancel,
-    )
-    .map_err(from_document)?;
-    if symbolic_eligible(system, &timed, claim) {
-        return elapsed_region::replay_paths(
+        let timed = TimedSystem::for_subject(system, claim.subject(), &meter.ctx())
+            .map_err(|refusal| from_document(timed_refusal(meter, refusal)))?;
+        let route = super::admission::certificate_route(
             system,
             &timed,
             claim,
-            witness,
-            limits,
+            ProbabilityDocumentLimits::for_exact(limits),
             cancel,
-            Some(meter),
-        );
-    }
-    if !matches!(
-        claim.scheduler(),
-        filament_checked::model::probabilistic::ProbScheduler::Every
-    ) {
-        return Err(unsupported());
-    }
-    if route == TimedProbabilityRoute::Region {
-        return Err(unsupported());
-    }
-    if (route == TimedProbabilityRoute::Region) != at_least {
-        return Err(unsupported());
-    }
-    let scale = certificate_scale(system, &timed, claim, route).map_err(from_document)?;
-    let reference = claim_binding(system, claim, meter.bounds(), meter.storage())
-        .map_err(|_| unsupported())?
-        .map(|binding| binding.reference);
-    if reference != witness.binding {
-        return Err(Error::Refused);
-    }
+        )
+        .map_err(from_document)?;
+        if symbolic_eligible(system, &timed, claim) {
+            return elapsed_region::replay_paths(
+                system,
+                &timed,
+                claim,
+                witness,
+                limits,
+                cancel,
+                Some(meter),
+            );
+        }
+        if !matches!(
+            claim.scheduler(),
+            filament_checked::model::probabilistic::ProbScheduler::Every
+        ) {
+            return Err(unsupported());
+        }
+        if route == TimedProbabilityRoute::Region {
+            return Err(unsupported());
+        }
+        if (route == TimedProbabilityRoute::Region) != at_least {
+            return Err(unsupported());
+        }
+        let scale = certificate_scale(system, &timed, claim, route).map_err(from_document)?;
+        let reference = claim_binding(system, claim, meter.bounds(), meter.storage())
+            .map_err(|_| unsupported())?
+            .map(|binding| binding.reference);
+        if reference != witness.binding {
+            return Err(Error::Refused);
+        }
         let mut storage = 0;
         let (graph, terminals, _) = enumerate(
             system,
@@ -615,8 +615,7 @@ pub(super) fn replay(
             return Ok(Replay::Parity);
         }
         // `kept` is ascending, so the kept paths keep the witness's order.
-        let mut validated =
-            super::super::super::witness::copy_evidence(witness, system, meter)?;
+        let mut validated = super::super::super::witness::copy_evidence(witness, system, meter)?;
         let listed = std::mem::take(&mut validated.paths);
         validated.paths = listed
             .into_iter()

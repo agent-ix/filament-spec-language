@@ -216,8 +216,8 @@ mod candidate_tests {
     use crate::certificate::candidate_liveness::{
         candidate_lasso_has_fair_run, candidate_lasso_has_fair_run_with_recurring_edge,
     };
-    use crate::refinement::vocabulary::{CandidateFairHop, CandidateFairState, CandidateFairStep};
     use crate::exec_fixture::Root;
+    use crate::refinement::vocabulary::{CandidateFairHop, CandidateFairState, CandidateFairStep};
     use fsl_eval::fairness::{Constraint, Identity};
     use ix_trace_rs::trace;
 
@@ -327,7 +327,7 @@ mod candidate_tests {
             &steps,
             &recurring,
             &constraints,
-            &Root::new().exec(),
+            &Root::new().ctx(),
         )
         .expect("candidate blocks are checked independently"));
     }
@@ -351,7 +351,7 @@ mod candidate_tests {
             &positions,
             &steps,
             &[Constraint::weak([fire])],
-            &Root::new().exec(),
+            &Root::new().ctx(),
         )
         .expect("the candidate graph is closed"));
     }
@@ -373,7 +373,7 @@ mod candidate_tests {
             &positions,
             &steps,
             &[Constraint::weak([fire1]), Constraint::weak([fire2])],
-            &Root::new().exec(),
+            &Root::new().ctx(),
         )
         .expect("the candidate graph is closed"));
     }
@@ -391,7 +391,7 @@ mod candidate_tests {
             &positions,
             &steps,
             &[Constraint::weak([fire])],
-            &Root::new().exec(),
+            &Root::new().ctx(),
         )
         .expect("the candidate graph is closed"));
     }
@@ -414,7 +414,7 @@ mod candidate_tests {
             &positions,
             &steps,
             &[Constraint::strong([first]), Constraint::strong([owed])],
-            &Root::new().exec(),
+            &Root::new().ctx(),
         )
         .expect("duplicate-key candidate graph is closed"));
     }
@@ -472,7 +472,7 @@ mod candidate_tests {
             &[source, target],
             &[forward, reverse],
             &[Constraint::strong([owed])],
-            &Root::new().exec(),
+            &Root::new().ctx(),
         )
         .expect("converging duplicate-key candidate graph is closed"));
     }
@@ -508,7 +508,7 @@ mod candidate_tests {
             &positions,
             &steps,
             &[Constraint::strong([owed])],
-            &Root::new().exec(),
+            &Root::new().ctx(),
         )
         .expect("the candidate graph is closed"));
         // A hop that takes it discharges the obligation.
@@ -517,7 +517,7 @@ mod candidate_tests {
             &positions,
             &steps,
             &[Constraint::strong([owed])],
-            &Root::new().exec(),
+            &Root::new().ctx(),
         )
         .expect("the candidate graph is closed"));
     }
@@ -534,7 +534,7 @@ mod candidate_tests {
             &positions,
             &steps,
             &[Constraint::weak([owed])],
-            &Root::new().exec(),
+            &Root::new().ctx(),
         )
         .expect("the candidate graph is closed"));
         // Disabled at the intermediate configuration: the class is not
@@ -544,7 +544,7 @@ mod candidate_tests {
             &positions,
             &steps,
             &[Constraint::weak([owed])],
-            &Root::new().exec(),
+            &Root::new().ctx(),
         )
         .expect("the candidate graph is closed"));
     }

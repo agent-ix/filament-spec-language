@@ -1620,7 +1620,9 @@ mod tests {
             .unwrap();
         let original_successors = graph.nodes[&incoming.0].actions[incoming.1]
             .successors
-            .clone();
+            .iter()
+            .map(|(target, probability)| (target.clone(), probability.fixture_copy()))
+            .collect::<Vec<_>>();
         {
             let action = &mut graph.nodes.get_mut(&incoming.0).unwrap().actions[incoming.1];
             action.observed = true;
@@ -2196,14 +2198,18 @@ mod tests {
                 fixture_rational(0, 1),
                 None,
                 false,
-            ),
+                meter,
+            )
+            .expect("a deterministic fixture action is admitted"),
             SourceAction::deterministic(
                 ProductAction::IdleDelay,
                 terminal.clone(),
                 fixture_rational(0, 1),
                 None,
                 true,
-            ),
+                meter,
+            )
+            .expect("a deterministic fixture action is admitted"),
         ];
         let half = fixture_rational(1, 2);
         let rows = BTreeMap::from([(
@@ -2336,7 +2342,9 @@ mod tests {
                 fixture_rational(0, 1),
                 None,
                 true,
-            )];
+                meter,
+            )
+            .expect("a deterministic fixture action is admitted")];
         }
         graph.nodes.get_mut(&keys[2]).unwrap().actions = vec![SourceAction::deterministic(
             ProductAction::IdleDelay,
@@ -2344,14 +2352,18 @@ mod tests {
             fixture_rational(0, 1),
             None,
             true,
-        )];
+            meter,
+        )
+        .expect("a deterministic fixture action is admitted")];
         graph.nodes.get_mut(&keys[3]).unwrap().actions = vec![SourceAction::deterministic(
             ProductAction::TerminalStutter,
             keys[3].clone(),
             fixture_rational(0, 1),
             None,
             false,
-        )];
+            meter,
+        )
+        .expect("a deterministic fixture action is admitted")];
         graph.roots = vec![
             (0, keys[0].clone(), None),
             (1, keys[1].clone(), None),
@@ -2433,8 +2445,8 @@ mod tests {
             .iter()
             .find(|claim| claim.name() == "Each")
             .unwrap();
-        let fixture = FixtureContext::new();
-        let mut eval = fixture_eval(&fixture);
+        let fixture_context = FixtureContext::new();
+        let mut eval = fixture_eval(&fixture_context);
         let timed = TimedSystem::for_subject(&system, original.subject(), &eval).unwrap();
         let cancel = filament_exact::Cancel::new();
         let limits =
@@ -2464,7 +2476,9 @@ mod tests {
                     fixture_rational(0, 1),
                     None,
                     false,
-                )];
+                    meter,
+                )
+                .expect("a deterministic fixture action is admitted")];
             }
         }
         let offered = crate::GeneralLongRunDocument {

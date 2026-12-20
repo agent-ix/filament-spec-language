@@ -583,7 +583,7 @@ mod tests {
             }
         };
         canonical
-            .then(|| Integer::parse_canonical(text, exec.bounds(), exec.storage()))
+            .then(|| Integer::parse_canonical(text, exec.bounds(), exec.storage().budget()))
             .and_then(Result::ok)
     }
 
@@ -769,7 +769,7 @@ mod tests {
         );
         assert_eq!(value.representation().scale(), 2);
         assert_eq!(
-            loss.exact(exec.bounds(), exec.storage())
+            loss.exact(exec.bounds(), exec.storage().budget())
                 .expect("exact loss"),
             rational("1.555", &exec).unwrap().expect("exact decimal")
         );

@@ -167,7 +167,9 @@ pub(super) fn classify<'a>(
                     )?;
                     if successors.iter().all(|target| component.contains(target)) {
                         let source = &graph.nodes[keys[*state]].actions[index];
-                        elapsed |= source.elapsed > Rational::from_integer(Integer::from(0_u64));
+                        elapsed |= budget
+                            .meter
+                            .gt(&source.elapsed, &budget.meter.integer(0)?)?;
                         observed |= source.observed;
                     }
                 }

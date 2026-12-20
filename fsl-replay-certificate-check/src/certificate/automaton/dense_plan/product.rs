@@ -38,7 +38,11 @@ pub(super) trait IdleNegation {
     ) -> Result<Self::State, Stop>;
     fn acceptance_sets(&self) -> usize;
     fn accepting(&self, state: &Self::State, set: usize) -> bool;
-    fn completed_witness(&self, state: &Self::State, owner: &mut PlanZones<'_, '_, '_>) -> Result<bool, Stop>;
+    fn completed_witness(
+        &self,
+        state: &Self::State,
+        owner: &mut PlanZones<'_, '_, '_>,
+    ) -> Result<bool, Stop>;
     fn successors(
         &mut self,
         state: &Self::State,
@@ -83,14 +87,14 @@ fn broken() -> Stop {
 }
 
 fn universe(owner: &PlanZones<'_, '_, '_>, dim: usize) -> Result<Cell, Stop> {
-    Zone::universe_with_budget(dim, &owner.exec).map_err(|original| PolicyStateError::NativeKey(original).into())
+    Zone::universe_with_budget(dim, &owner.exec)
+        .map_err(|original| PolicyStateError::NativeKey(original).into())
 }
 
 fn reindex(owner: &PlanZones<'_, '_, '_>, zone: &Cell, clocks: &[usize]) -> Result<Cell, Stop> {
-    zone
-        .reindex_with_budget(clocks, &owner.exec)
+    zone.reindex_with_budget(clocks, &owner.exec)
         .map_err(PolicyStateError::NativeKey)?
-    .map_err(|_| broken())
+        .map_err(|_| broken())
 }
 
 /// Exact projection from timestamps to clock ages at the original cut.
@@ -317,7 +321,7 @@ fn accepting<S: Eq>(
                             && node
                                 .zone
                                 .same_dense_zone(&region, &owner.exec)
-                            .map_err(PolicyStateError::NativeKey)?
+                                .map_err(PolicyStateError::NativeKey)?
                         {
                             recorded = Some(existing);
                             break;
@@ -480,7 +484,9 @@ pub(super) fn violating_word<S: Eq>(
     timestamps: &Cell,
     maximum: Option<&Integer>,
 ) -> Result<Vec<Cell>, Stop> {
-    if letters.is_empty() || timestamps.dim() != owner.cut + 1 || letters.len() > timestamps.dim()
+    if letters.is_empty()
+        || timestamps.dim() != owner.cut + 1
+        || letters.len() > timestamps.dim()
         || (maximum.is_some() && timestamps.dim() != letters.len())
     {
         return Err(broken());

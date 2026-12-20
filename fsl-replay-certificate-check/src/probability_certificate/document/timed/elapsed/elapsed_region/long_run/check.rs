@@ -455,7 +455,6 @@ mod tests {
             .iter()
             .find(|claim| claim.name() == "Lower")
             .unwrap();
-        let timed = TimedSystem::for_subject(&system, original.subject()).unwrap();
         let cancel = crate::Cancel::new();
         let mut limits = document::tests::limits();
         limits.states = 16384;
@@ -463,7 +462,10 @@ mod tests {
         limits.storage_bytes = 512_000_000;
         let own_bounds = ProbabilityBounds::new(&limits, &cancel);
         let own_check = ProbabilityCheck::start(&own_bounds);
+        let timed =
+            TimedSystem::for_subject(&system, original.subject(), &own_check.ctx()).unwrap();
         let meter = &own_check;
+        let zero = meter.integer(0).expect("zero probability");
         let mut storage = 0;
         let mut budget = Budget {
             limits,
@@ -504,7 +506,7 @@ mod tests {
                     .iter()
                     .flat_map(|action| action.successors.iter())
                     .filter(|(_, probability)| {
-                        probability > &Rational::from_integer(Integer::from(0_u64))
+                        meter.gt(probability, &zero).expect("bounded comparison")
                     })
                     .filter_map(|(target, _)| ranks.get(target))
                     .min()
@@ -529,7 +531,7 @@ mod tests {
                 .iter()
                 .find(|action| {
                     action.successors.iter().any(|(target, probability)| {
-                        probability > &Rational::from_integer(Integer::from(0_u64))
+                        meter.gt(probability, &zero).expect("bounded comparison")
                             && ranks[target] < ranks[key]
                     })
                 })
@@ -556,7 +558,7 @@ mod tests {
                     .keys()
                     .map(|key| crate::ExactProbabilityValue {
                         state: key.clone(),
-                        value: Rational::from_integer(Integer::from(0_u64)),
+                        value: meter.integer(0).expect("zero probability"),
                     })
                     .collect(),
                 components: Vec::new(),

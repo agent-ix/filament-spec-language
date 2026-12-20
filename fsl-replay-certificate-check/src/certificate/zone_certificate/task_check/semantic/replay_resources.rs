@@ -180,7 +180,10 @@ impl Scope<'_, '_> {
     fn admit_delay(&self, value: &Rational) -> Result<(), TaskReplayResourceRefusal> {
         for part in [value.numerator(), value.denominator()] {
             self.poll()?;
-            self.admit_size(filament_exact::LimitKind::IntegerBits, part.magnitude_bits())?;
+            self.admit_size(
+                filament_exact::LimitKind::IntegerBits,
+                part.magnitude_bits(),
+            )?;
         }
         Ok(())
     }
@@ -234,7 +237,6 @@ impl Scope<'_, '_> {
         self.poll()?;
         Ok(ceilings)
     }
-
 
     fn rational_debug(&self, value: &Rational) -> Result<RationalDebug, TaskReplayResourceRefusal> {
         Ok(RationalDebug {
@@ -319,7 +321,11 @@ impl ReplayResources for Scope<'_, '_> {
     ) -> Result<ModelKeyEncoder<'s, 'a>, ReplayStop<Self::Stop>> {
         self.poll().map_err(ReplayStop::Resource)?;
         let result = self.exec().read(|ctx| {
-            fsl_eval::simulation::model::ModelSystem::state_key_encoder(source, self.identity(), ctx)
+            fsl_eval::simulation::model::ModelSystem::state_key_encoder(
+                source,
+                self.identity(),
+                ctx,
+            )
         });
         result.map_err(|error| self.native_key_stop(error))
     }
@@ -497,24 +503,24 @@ mod tests {
         let cancel = Cancel::new();
         cancel.cancel(CancelCause::Deadline);
         let root = Root::with_cancel(&cancel);
-        let exec = root.exec();
-        let resources = TaskReplayResources {
-            exec: &exec,
+        let mut exec = root.ctx();
+        let mut resources = TaskReplayResources {
+            exec: &mut exec,
             identity: IdentityLimits::default(),
         };
-        let Err(TaskReplayResourceRefusal::Stopped(record)) = Scope::borrow(&resources) else {
+        let Err(TaskReplayResourceRefusal::Stopped(record)) = Scope::borrow(&mut resources) else {
             panic!("a cancelled route opens no scope");
         };
         assert_eq!(record.cause, StopCause::Deadline);
 
         let cancel = Cancel::new();
         let root = Root::with_cancel(&cancel);
-        let exec = root.exec();
-        let resources = TaskReplayResources {
-            exec: &exec,
+        let mut exec = root.ctx();
+        let mut resources = TaskReplayResources {
+            exec: &mut exec,
             identity: IdentityLimits::default(),
         };
-        let scope = Scope::borrow(&resources).expect("an uncancelled handle");
+        let scope = Scope::borrow(&mut resources).expect("an uncancelled handle");
         assert!(funding::spend(&scope, 10).is_ok());
         cancel.cancel(CancelCause::Requested);
         assert!(matches!(funding::spend(&scope, 1), Err(Stop::Work)));

@@ -15,6 +15,7 @@ use crate::execute::parity_identity::parity_obligation;
 use crate::execute::scalar_site::{equality_operator, in_body};
 use crate::execute::ParityBoundRefusal;
 use fsl_replay_base::identity::DeclaredDomain;
+use fsl_replay_base::test_support::prelude::*;
 use crate::scalar::{OperandIdentity, ScalarClaim};
 use fsl_replay_base::witness::{WitnessField, WitnessSlot};
 use crate::scalar::ScalarAgreementView;
@@ -745,8 +746,19 @@ fn tc_907_the_common_steps_refuse_for_both_entries() {
         let obligation = wire.obligation_identity.clone();
         let operands = [unit.q(1, &[2]), unit.q(1, &[3])];
         let report = replay_composite_parity_with_input(
-            wire.clone(),
-            claim.clone(),
+            wire.fixture_copy(),
+            CompositeParityClaim {
+                node: claim.node.clone(),
+                occurrence: claim.occurrence.clone(),
+                operator: claim.operator,
+                obligation_kind: claim.obligation_kind.clone(),
+                harness_bounds: claim
+                    .harness_bounds
+                    .iter()
+                    .map(FixtureCheckedCopy::fixture_copy)
+                    .collect(),
+                limits: claim.limits,
+            },
             FalsifiedParity {
                 operands,
                 shadow: outcome(false, 4),
@@ -1453,7 +1465,7 @@ fn tc_907_a_tampered_obligation_identity_refuses() {
         limits: claim.limits,
     };
     let report = replay_composite_parity_with_input(
-        wire.clone(),
+        wire.fixture_copy(),
         claim_for_report,
         falsified(unit.q(1, &[2]), unit.q(1, &[3]), outcome(false, 4)),
         ReplayLimits::default(),
@@ -1560,9 +1572,13 @@ fn tc_907_each_occurrence_of_a_shared_node_settles_under_its_own_identity() {
         first_wire.obligation_identity,
         second_wire.obligation_identity
     );
-    for (wire, claim) in [(first_wire.clone(), at(0)), (second_wire.clone(), at(1))] {
+    for (wire, index) in [
+        (first_wire.fixture_copy(), 0),
+        (second_wire.fixture_copy(), 1),
+    ] {
+        let claim = at(index);
         let report = replay_composite_parity_with_input(
-            wire.clone(),
+            wire.fixture_copy(),
             claim,
             evidence(),
             ReplayLimits::default(),
@@ -1574,7 +1590,7 @@ fn tc_907_each_occurrence_of_a_shared_node_settles_under_its_own_identity() {
         );
         let verified = settle_verified_shadow_with_input(
             wire,
-            claim,
+            at(index),
             verified(4, Refinement::Exhausted),
             ReplayLimits::default(),
         );
@@ -1600,7 +1616,7 @@ fn tc_907_each_occurrence_of_a_shared_node_settles_under_its_own_identity() {
     elsewhere.occurrence = unit.occurrence_n("f", 0);
     for claim in [absent, elsewhere] {
         let report = replay_composite_parity_with_input(
-            second_wire.clone(),
+            second_wire.fixture_copy(),
             claim,
             evidence(),
             ReplayLimits::default(),
@@ -1817,15 +1833,20 @@ fn tc_907_a_raised_replay_input_bound_admits_what_the_default_refuses() {
     let refused = |refusal: &ReplayRefusal| matches!(refusal, ReplayRefusal::LimitAboveReader(_));
 
     let report = replay_composite_parity_with_input(
-        wire.clone(),
-        claim.clone(),
+        wire.fixture_copy(),
+        unit.claim("f", EqualityOperator::Equal, unit.covering()),
         evidence(),
         ReplayLimits::default(),
     );
     assert!(matches!(report.result(),
         CompositeParityResult::Refused(refusal) if refused(refusal)));
     let report =
-        replay_composite_parity_with_input(wire.clone(), claim.clone(), evidence(), raised);
+        replay_composite_parity_with_input(
+            wire.fixture_copy(),
+            unit.claim("f", EqualityOperator::Equal, unit.covering()),
+            evidence(),
+            raised,
+        );
     assert!(matches!(
         report.result(),
         CompositeParityResult::Agrees { .. }
@@ -1833,8 +1854,8 @@ fn tc_907_a_raised_replay_input_bound_admits_what_the_default_refuses() {
 
     let proved = verified(4, Refinement::Exhausted);
     let report = settle_verified_shadow_with_input(
-        wire.clone(),
-        claim.clone(),
+        wire.fixture_copy(),
+        unit.claim("f", EqualityOperator::Equal, unit.covering()),
         proved,
         ReplayLimits::default(),
     );

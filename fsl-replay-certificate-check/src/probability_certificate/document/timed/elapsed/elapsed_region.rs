@@ -2156,11 +2156,15 @@ fn quotient(
 
 #[cfg(test)]
 fn expectation(edges: &[(usize, Rational)], values: &[Rational]) -> Rational {
-    edges
-        .iter()
-        .fold(crate::probability_certificate::document::timed::probability_fixture_integer(0), |value, (to, probability)| {
-            value.add(&probability.mul(&values[*to]))
-        })
+    edges.iter().fold(
+        crate::probability_certificate::document::timed::probability_fixture_integer(0),
+        |value, (to, probability)| {
+            fsl_replay_base::test_support::fixture_add(
+                &value,
+                &fsl_replay_base::test_support::fixture_mul(probability, &values[*to]),
+            )
+        },
+    )
 }
 
 /// Exact elimination of the selected absorbing chain, including signed rewards.
@@ -2553,8 +2557,8 @@ pub(super) fn check(
             graph.keys[initial_root].clone(),
         ));
     }
-    Ok(ExactProbabilityCertificateCheck::Accepted(
-        Box::new(ExactProbabilityAcceptance {
+    Ok(ExactProbabilityCertificateCheck::Accepted(Box::new(
+        ExactProbabilityAcceptance {
             initial_values: None,
             bound: None,
             policy: Vec::new(),
@@ -2568,8 +2572,8 @@ pub(super) fn check(
             } else {
                 ProbabilityBoundSide::AtLeast
             },
-        }),
-    ))
+        },
+    )))
 }
 
 #[string_edge]
@@ -3345,10 +3349,19 @@ pub(super) fn replay_paths(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fsl_replay_base::test_support::prelude::*;
     use ix_trace_rs::trace;
 
     fn ratio(n: i64, d: i64) -> Rational {
-        Rational::new(n.into(), d.into()).expect("positive denominator")
+        fixture_rational(n, d)
+    }
+
+    fn with_check<T>(body: impl FnOnce(&ProbabilityCheck<'_>) -> T) -> T {
+        let cancel = Cancel::new();
+        let limits = ProbabilityDocumentLimits::for_exact(&crate::ExactProbLimits::default());
+        let bounds = ProbabilityBounds::new(&limits, &cancel);
+        let check = ProbabilityCheck::start(&bounds);
+        body(&check)
     }
 
     /// Select an extremal policy on this hand model's acyclic quotient, then
@@ -3360,7 +3373,8 @@ mod tests {
     ) -> Rational {
         let mut remaining = (0..quotient.nodes.len()).collect::<BTreeSet<_>>();
         let mut policy = vec![0; quotient.nodes.len()];
-        let mut values = zeros(ctx.meter, quotient.nodes.len())?;
+        let mut values = zeros(ctx.meter, quotient.nodes.len())
+            .expect("the hand quotient fits its exact value limits");
         while !remaining.is_empty() {
             ctx.work(remaining.len())
                 .expect("the hand graph fits work limits");
@@ -3382,7 +3396,7 @@ mod tests {
             for at in ready {
                 let node = &quotient.nodes[at];
                 if let Some(reward) = &node.reward {
-                    values[at] = reward.clone();
+                    values[at] = reward.fixture_copy();
                 } else {
                     let mut best: Option<(usize, Rational)> = None;
                     for (index, choice) in node.choices.iter().enumerate() {
@@ -3391,9 +3405,9 @@ mod tests {
                             .expect("exact signed hand expectation");
                         if best.as_ref().is_none_or(|(_, old)| {
                             if maximum {
-                                value > *old
+                                fixture_less(old, &value)
                             } else {
-                                value < *old
+                                fixture_less(&value, old)
                             }
                         }) {
                             best = Some((index, value));
@@ -3421,7 +3435,11 @@ mod tests {
             }
         }
         let signed = solve(ctx, quotient, &policy, &reached, |_, node| {
-            node.reward.clone().expect("chain boundary is terminal")
+            Ok(node
+                .reward
+                .as_ref()
+                .expect("chain boundary is terminal")
+                .fixture_copy())
         })
         .expect("real checker quotient solve");
         for root in &quotient.initials {
@@ -3429,29 +3447,33 @@ mod tests {
         }
         let activation = solve(ctx, quotient, &policy, &reached, |_, node| {
             if node.activated {
-                ctx.meter.integer(1)?
+                Ok(ctx.meter.integer(1)?)
             } else {
-                ctx.meter.integer(0)?
+                Ok(ctx.meter.integer(0)?)
             }
         })
         .expect("real checker activation-mass solve");
+        let one = ctx.meter.integer(1).expect("one fits the scalar bounds");
         assert!(quotient
             .initials
             .iter()
-            .all(|root| activation[*root] == ctx.meter.integer(1)?));
-        let root_value = quotient
-            .initials
-            .iter()
-            .map(|root| &signed[*root])
-            .reduce(|left, right| {
-                if maximum {
-                    left.max(right)
-                } else {
-                    left.min(right)
-                }
-            })
-            .expect("at least one initial quotient state");
-        root_value.add(&ctx.query().expect("elapsed query").q)
+            .all(|root| activation[*root] == one));
+        let mut roots = quotient.initials.iter();
+        let first = *roots.next().expect("at least one initial quotient state");
+        let root_value = roots.fold(signed[first].fixture_copy(), |best, root| {
+            let candidate = &signed[*root];
+            let keep_candidate = if maximum {
+                fixture_less(&best, candidate)
+            } else {
+                fixture_less(candidate, &best)
+            };
+            if keep_candidate {
+                candidate.fixture_copy()
+            } else {
+                best
+            }
+        });
+        fixture_add(&root_value, &ctx.query().expect("elapsed query").q)
     }
 
     #[trace("FR-877-AC-7")]
@@ -3475,9 +3497,27 @@ mod tests {
         let system = world.system();
         let cancel = Cancel::new();
         for (name, bounds) in [
-            ("ClosedOne", [crate::probability_certificate::document::timed::probability_fixture_integer(0), ratio(1, 2)]),
-            ("ClosedHalf", [ratio(1, 2), crate::probability_certificate::document::timed::probability_fixture_integer(1)]),
-            ("StrictHalf", [crate::probability_certificate::document::timed::probability_fixture_integer(0), ratio(1, 2)]),
+            (
+                "ClosedOne",
+                [
+                    crate::probability_certificate::document::timed::probability_fixture_integer(0),
+                    ratio(1, 2),
+                ],
+            ),
+            (
+                "ClosedHalf",
+                [
+                    ratio(1, 2),
+                    crate::probability_certificate::document::timed::probability_fixture_integer(1),
+                ],
+            ),
+            (
+                "StrictHalf",
+                [
+                    crate::probability_certificate::document::timed::probability_fixture_integer(0),
+                    ratio(1, 2),
+                ],
+            ),
         ] {
             let claim = world
                 .package
@@ -3487,7 +3527,9 @@ mod tests {
                 .iter()
                 .find(|claim| claim.name() == name)
                 .expect("the real checked quantile claim");
-            let timed = TimedSystem::new(&system, &claim.subject().alias)
+            let root = crate::exec_fixture::Root::new();
+            let eval_ctx = root.ctx();
+            let timed = TimedSystem::new(&system, &claim.subject().alias, &eval_ctx)
                 .expect("the real timed subject admits");
             let limits = ProbabilityDocumentLimits::for_exact(&crate::ExactProbLimits::default());
             let route = super::super::super::admission::certificate_route(
@@ -3513,7 +3555,7 @@ mod tests {
                 &mut storage,
             )
             .expect("real independent source/objective graphs and quotient");
-            assert_eq!(ctx.query().unwrap().q, ratio(1, 2));
+            assert_eq!(ctx.query().unwrap().q.fixture_copy(), ratio(1, 2));
             // All-choice absorption is checked by build. Every reachable
             // boundary is activated, so adding q recovers a raw CDF here.
             let mut reached = quotient.initials.iter().copied().collect::<BTreeSet<_>>();
@@ -3532,7 +3574,10 @@ mod tests {
                     }
                 }
             }
-            for (maximum, expected) in [(false, bounds[0].clone()), (true, bounds[1].clone())] {
+            for (maximum, expected) in [
+                (false, bounds[0].fixture_copy()),
+                (true, bounds[1].fixture_copy()),
+            ] {
                 assert_eq!(
                     skew_policy_value(&mut ctx, &quotient, maximum),
                     expected,
@@ -3546,24 +3591,31 @@ mod tests {
     #[test]
     fn geometric_retry_preserves_both_signed_terminal_branches() {
         let edges = [(0, ratio(1, 2)), (1, ratio(1, 4)), (2, ratio(1, 4))];
-        let normalized = normalized_exit(&edges, &[0, 1, 2], Some(0))
-            .expect("valid kernel")
-            .expect("positive exit mass");
-        assert_eq!(normalized, vec![(1, ratio(1, 2)), (2, ratio(1, 2))]);
-        assert_eq!(
-            expectation(&normalized, &[crate::probability_certificate::document::timed::probability_fixture_integer(0), ratio(1, 2), ratio(-1, 2)]),
-            crate::probability_certificate::document::timed::probability_fixture_integer(0)
-        );
+        with_check(|meter| {
+            let normalized = normalized_exit(&edges, &[0, 1, 2], Some(0), meter)
+                .expect("valid kernel")
+                .expect("positive exit mass");
+            assert_eq!(normalized, vec![(1, ratio(1, 2)), (2, ratio(1, 2))]);
+            assert_eq!(
+                expectation(&normalized, &[crate::probability_certificate::document::timed::probability_fixture_integer(0), ratio(1, 2), ratio(-1, 2)]),
+                crate::probability_certificate::document::timed::probability_fixture_integer(0)
+            );
+        });
     }
 
     #[trace("FR-877-AC-18")]
     #[test]
     fn fully_internal_recipe_is_not_a_normalized_exit() {
-        assert!(
-            normalized_exit(&[(0, ratio(1, 3)), (1, ratio(2, 3))], &[0, 0], Some(0))
-                .expect("valid kernel")
-                .is_none()
-        );
+        with_check(|meter| {
+            assert!(normalized_exit(
+                &[(0, ratio(1, 3)), (1, ratio(2, 3))],
+                &[0, 0],
+                Some(0),
+                meter
+            )
+            .expect("valid kernel")
+            .is_none());
+        });
     }
 
     #[trace("FR-877-AC-14", "FR-877-AC-18")]
@@ -3575,10 +3627,12 @@ mod tests {
             (2, ratio(1, 8)),
             (3, ratio(1, 4)),
         ];
-        assert_eq!(
-            normalized_exit(&edges, &[0, 1, 1, 2], Some(0)).expect("valid kernel"),
-            Some(vec![(1, ratio(1, 2)), (2, ratio(1, 2))])
-        );
+        with_check(|meter| {
+            assert_eq!(
+                normalized_exit(&edges, &[0, 1, 1, 2], Some(0), meter).expect("valid kernel"),
+                Some(vec![(1, ratio(1, 2)), (2, ratio(1, 2))])
+            );
+        });
     }
 
     #[trace("FR-877-AC-14", "FR-877-AC-18")]
@@ -3586,15 +3640,33 @@ mod tests {
     fn signed_absorbing_cycle_is_solved_exactly() {
         // A=.5B+.5(.5); B=.5A+.5(-.5).
         let mut rows = vec![
-            vec![crate::probability_certificate::document::timed::probability_fixture_integer(1), ratio(-1, 2), ratio(1, 4)],
-            vec![ratio(-1, 2), crate::probability_certificate::document::timed::probability_fixture_integer(1), ratio(-1, 4)],
+            vec![
+                crate::probability_certificate::document::timed::probability_fixture_integer(1),
+                ratio(-1, 2),
+                ratio(1, 4),
+            ],
+            vec![
+                ratio(-1, 2),
+                crate::probability_certificate::document::timed::probability_fixture_integer(1),
+                ratio(-1, 4),
+            ],
         ];
-        eliminate(&mut rows, |_| Ok(())).expect("absorbing signed chain");
+        with_check(|meter| {
+            eliminate(&mut rows, meter, |_| Ok(())).expect("absorbing signed chain");
+        });
         assert_eq!(
             rows,
             vec![
-                vec![crate::probability_certificate::document::timed::probability_fixture_integer(1), crate::probability_certificate::document::timed::probability_fixture_integer(0), ratio(1, 6)],
-                vec![crate::probability_certificate::document::timed::probability_fixture_integer(0), crate::probability_certificate::document::timed::probability_fixture_integer(1), ratio(-1, 6)]
+                vec![
+                    crate::probability_certificate::document::timed::probability_fixture_integer(1),
+                    crate::probability_certificate::document::timed::probability_fixture_integer(0),
+                    ratio(1, 6)
+                ],
+                vec![
+                    crate::probability_certificate::document::timed::probability_fixture_integer(0),
+                    crate::probability_certificate::document::timed::probability_fixture_integer(1),
+                    ratio(-1, 6)
+                ]
             ]
         );
     }
@@ -3602,10 +3674,15 @@ mod tests {
     #[trace("FR-877-AC-18")]
     #[test]
     fn an_undetermined_closed_retry_value_is_not_a_solution() {
-        let mut rows = vec![vec![crate::probability_certificate::document::timed::probability_fixture_integer(0), crate::probability_certificate::document::timed::probability_fixture_integer(0)]];
-        assert!(matches!(
-            eliminate(&mut rows, |_| Ok(())),
-            Err(Error::Unsupported)
-        ));
+        let mut rows = vec![vec![
+            crate::probability_certificate::document::timed::probability_fixture_integer(0),
+            crate::probability_certificate::document::timed::probability_fixture_integer(0),
+        ]];
+        with_check(|meter| {
+            assert!(matches!(
+                eliminate(&mut rows, meter, |_| Ok(())),
+                Err(Error::Unsupported)
+            ));
+        });
     }
 }

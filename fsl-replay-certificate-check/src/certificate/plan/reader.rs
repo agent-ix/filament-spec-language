@@ -223,15 +223,17 @@ impl<'a> CheckedPlanReader<'a> {
             TemporalProfile::Timed => {
                 matches!(
                     time_source.map(CheckedTimeSourceRef::source),
-                    Some(filament_checked::model::temporal::TimeSourceKind::Tick { .. }
-                        | filament_checked::model::temporal::TimeSourceKind::Dense)
-                )
-                    && clause.clock() == "model-time"
+                    Some(
+                        filament_checked::model::temporal::TimeSourceKind::Tick { .. }
+                            | filament_checked::model::temporal::TimeSourceKind::Dense
+                    )
+                ) && clause.clock() == "model-time"
                     && crate::certificate::automaton::plan_word::admits(clause, true)
             }
             TemporalProfile::InfiniteTrace => !positive || clause.clock() == "model-steps",
             TemporalProfile::EventPositionFalseExtension => {
-                clause.clock() == "model-steps" && crate::certificate::automaton::plan_word::admits(clause, false)
+                clause.clock() == "model-steps"
+                    && crate::certificate::automaton::plan_word::admits(clause, false)
             }
             _ => !positive,
         };
@@ -239,7 +241,10 @@ impl<'a> CheckedPlanReader<'a> {
             Ok(())
         } else {
             Err(PlanReaderError::Policy(
-                fsl_eval::automaton::AutomatonError::ProfileNotTranslated { profile: clause.profile() }.into()
+                fsl_eval::automaton::AutomatonError::ProfileNotTranslated {
+                    profile: clause.profile(),
+                }
+                .into(),
             ))
         }
     }
@@ -528,7 +533,9 @@ impl<'a> CheckedPlanReader<'a, &'a fsl_package_read::BareSynthesis> {
             CheckedPlanReader::admit_policy(policy.clause(), positive_length, time_source)?;
         }
         let canonical_policies = positive_policies
-            && policies.iter().all(|policy| StepPolicy::new(policy.clause()).is_some());
+            && policies
+                .iter()
+                .all(|policy| StepPolicy::new(policy.clause()).is_some());
         let shape = plan.shape();
         let operations = system.operations();
         let mut operation_indices = BTreeMap::new();
@@ -536,50 +543,87 @@ impl<'a> CheckedPlanReader<'a, &'a fsl_package_read::BareSynthesis> {
         let mut native_operations = Vec::new();
         let mut deletes = false;
         for (index, operation) in shape.operations().iter().enumerate() {
-            let (_, _, identity) = operations.iter().find(|(owner, name, _)| {
-                operation.declaring() == owner && operation.name() == *name
-            }).ok_or_else(|| PlanReaderError::UnknownOperation(operation.name().to_owned()))?;
+            let (_, _, identity) = operations
+                .iter()
+                .find(|(owner, name, _)| {
+                    operation.declaring() == owner && operation.name() == *name
+                })
+                .ok_or_else(|| PlanReaderError::UnknownOperation(operation.name().to_owned()))?;
             operation_indices.insert((*identity).to_owned(), index);
-            random_parameters.push(system.random_parameter_positions(identity).collect::<Vec<_>>());
+            random_parameters.push(
+                system
+                    .random_parameter_positions(identity)
+                    .collect::<Vec<_>>(),
+            );
             native_operations.push((operation.declaring().clone(), operation.name().to_owned()));
-            let signature = system.input().operations.declared_by(operation.declaring().clone())
-                .iter().find(|declared| declared.name() == operation.name())
+            let signature = system
+                .input()
+                .operations
+                .declared_by(operation.declaring().clone())
+                .iter()
+                .find(|declared| declared.name() == operation.name())
                 .ok_or_else(|| PlanReaderError::UnknownOperation(operation.name().to_owned()))?;
             let effect = signature.effect();
-            deletes |= !effect.deletes.is_empty() || effect.deletes_receiver || !effect.deletes_arguments.is_empty();
+            deletes |= !effect.deletes.is_empty()
+                || effect.deletes_receiver
+                || !effect.deletes_arguments.is_empty();
             if let Some(result) = signature.result() {
-                if !system.has_native_result_domain(result, exec).map_err(PlanReaderError::Native)?
-                    && system.finite_package_result_values(operation.declaring(), operation.name(), result, exec)
+                if !system
+                    .has_native_result_domain(result, exec)
+                    .map_err(PlanReaderError::Native)?
+                    && system
+                        .finite_package_result_values(
+                            operation.declaring(),
+                            operation.name(),
+                            result,
+                            exec,
+                        )
                         .map_err(|original| PlanReaderError::PackageInput(Box::new(original)))?
                         .is_none()
                 {
-                    return Err(unsupported(&format!("operation {} has no complete result domain", operation.name())));
+                    return Err(unsupported(&format!(
+                        "operation {} has no complete result domain",
+                        operation.name()
+                    )));
                 }
             }
         }
-        let has_probability = random_parameters.iter().any(|positions| !positions.is_empty());
+        let has_probability = random_parameters
+            .iter()
+            .any(|positions| !positions.is_empty());
         let types = input.refinement_world().types();
         let operation_enum = operation_enum(types, shape.step(), exec)?
             .ok_or_else(|| PlanReaderError::NotAPlan(declaration.to_owned()))?;
-        let direction = if synthesis.objective().is_some_and(|objective| objective.maximizes()) {
+        let direction = if synthesis
+            .objective()
+            .is_some_and(|objective| objective.maximizes())
+        {
             Direction::Maximize
         } else {
             Direction::Minimize
         };
         let goal = synthesis.goal_node();
         let objective = synthesis.objective_node();
-        let attributes = |node| shape.inline().iter()
-            .any(|name| plan_nodes::reads_field(node, shape.state(), name));
+        let attributes = |node| {
+            shape
+                .inline()
+                .iter()
+                .any(|name| plan_nodes::reads_field(node, shape.state(), name))
+        };
         let goal_reads_final_attributes = attributes(goal);
         let objective_reads_final_attributes = objective.is_some_and(attributes);
         if goal_reads_final_attributes || objective_reads_final_attributes {
             let unique = one_grammar_object(system, types, shape.grammar(), exec)?;
             if !unique || deletes {
-                return Err(unsupported("ambiguous grammar-object state-field projection"));
+                return Err(unsupported(
+                    "ambiguous grammar-object state-field projection",
+                ));
             }
         }
         for policy in &policies {
-            if let Err(NoClaimInstances::NotSimulated(NotSimulated::ConflictingIdentity(conflict))) =
+            if let Err(NoClaimInstances::NotSimulated(NotSimulated::ConflictingIdentity(
+                conflict,
+            ))) =
                 system.claim_instances(&policy.clause().over().1, exec.bounds(), exec.builder())
             {
                 return Err(PlanReaderError::ConflictingIdentity(conflict));
@@ -590,22 +634,39 @@ impl<'a> CheckedPlanReader<'a, &'a fsl_package_read::BareSynthesis> {
         let objective_reads_probability = objective
             .is_some_and(|node| plan_nodes::reads_field(node, shape.plan(), "probability"));
         let dense = time_source.is_some_and(|source| {
-            matches!(source.source(), filament_checked::model::temporal::TimeSourceKind::Dense)
+            matches!(
+                source.source(),
+                filament_checked::model::temporal::TimeSourceKind::Dense
+            )
         });
         let elapsed_minimum = elapsed_minimum(objective, &plan, direction, dense, exec)?
-            .ok_or_else(|| unsupported("continuous-delay objective without an independent extremum proof"))?;
-        let timed = time_source.map(|source| {
-            fsl_eval::simulation::model::TimedSystem::new(system, source.model(), exec)
-                .map(fsl_eval::simulation::model::TimedSystem::retaining_plan_predicate_stops)
-                .map_err(|_| unsupported("the admitted timed model has no timed plan subject"))
-        }).transpose()?;
-        let native_timed_guards = timed.as_ref()
+            .ok_or_else(|| {
+                unsupported("continuous-delay objective without an independent extremum proof")
+            })?;
+        let timed = time_source
+            .map(|source| {
+                fsl_eval::simulation::model::TimedSystem::new(system, source.model(), exec)
+                    .map(fsl_eval::simulation::model::TimedSystem::retaining_plan_predicate_stops)
+                    .map_err(|_| unsupported("the admitted timed model has no timed plan subject"))
+            })
+            .transpose()?;
+        let native_timed_guards = timed
+            .as_ref()
             .and_then(fsl_eval::simulation::model::TimedSystem::timed_model)
-            .map(|model| model.guards().iter().map(|guard| (
-                guard.operation().declaring().clone(),
-                guard.operation().declaration().name().to_owned(),
-                guard.clause().to_owned(),
-            )).collect::<Vec<_>>().into());
+            .map(|model| {
+                model
+                    .guards()
+                    .iter()
+                    .map(|guard| {
+                        (
+                            guard.operation().declaring().clone(),
+                            guard.operation().declaration().name().to_owned(),
+                            guard.clause().to_owned(),
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .into()
+            });
         Ok(Self {
             context: input,
             synthesis,
@@ -712,7 +773,7 @@ fn elapsed_minimum<'a, N: PlanNode<'a>>(
     }
     Ok((direction == Direction::Minimize
         && super::time_expression::has_elapsed_minimum(node, shape.plan(), shape.step(), exec)?)
-        .then_some(true))
+    .then_some(true))
 }
 
 impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
@@ -779,9 +840,8 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
         let mut frontier = Vec::new();
         for state in initial {
             if self.same_state(state.discrete(), first, exec)? {
-                fsl_eval::automaton::grow_policy_storage(
-                    &mut frontier, 1, exec,
-                ).map_err(|stop| self.policy_stop(stop, exec))?;
+                fsl_eval::automaton::grow_policy_storage(&mut frontier, 1, exec)
+                    .map_err(|stop| self.policy_stop(stop, exec))?;
                 frontier.push(state);
             }
         }
@@ -814,13 +874,8 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
         right: &ModelSimState,
         exec: &EvalContext<'_>,
     ) -> Result<bool, RuleStop> {
-        fsl_eval::automaton::policy_states_equal(
-            self.system,
-            left,
-            right,
-            exec,
-        )
-        .map_err(|error| self.policy_stop(error, exec))
+        fsl_eval::automaton::policy_states_equal(self.system, left, right, exec)
+            .map_err(|error| self.policy_stop(error, exec))
     }
 
     #[implements("FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
@@ -942,12 +997,12 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
                     prefix,
                     &outcome.state,
                     &outcome.probability,
-                    std::slice::from_ref(scenario), exec)?;
-                probability = exact_ops::rational(
-                    RationalArithmetic::Add(&probability, &held),
+                    std::slice::from_ref(scenario),
                     exec,
-                )
-                .map_err(|stop| RuleStop::from_stop(exec, stop))?;
+                )?;
+                probability =
+                    exact_ops::rational(RationalArithmetic::Add(&probability, &held), exec)
+                        .map_err(|stop| RuleStop::from_stop(exec, stop))?;
             }
             worst = Some(match worst {
                 Some(kept)
@@ -1055,16 +1110,19 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
             };
             steps.push(value);
         }
-        let steps = self.complete(form_collection(
-            &CollectionType::new(
-                CollectionKind::Sequence,
-                ValueType::Composite(shape.step().clone()),
-                None,
+        let steps = self.complete(
+            form_collection(
+                &CollectionType::new(
+                    CollectionKind::Sequence,
+                    ValueType::Composite(shape.step().clone()),
+                    None,
+                ),
+                steps,
+                exec.bounds(),
+                exec.builder(),
             ),
-            steps,
-            exec.bounds(),
-            exec.builder(),
-        ), exec)?;
+            exec,
+        )?;
         let Ok(length) = i64::try_from(view.steps.len()) else {
             return Ok(None);
         };
@@ -1099,12 +1157,15 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
             };
             fields.push(FieldValue::Present(Value::Rational(probability)));
         }
-        self.complete(from_admitted_slots(
-            shape.plan().clone(),
-            fields.into_boxed_slice(),
-            exec.bounds(),
-            exec.builder(),
-        ), exec)
+        self.complete(
+            from_admitted_slots(
+                shape.plan().clone(),
+                fields.into_boxed_slice(),
+                exec.bounds(),
+                exec.builder(),
+            ),
+            exec,
+        )
         .map(Some)
     }
 
@@ -1218,12 +1279,10 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
             let mut payload = Vec::new();
             self.reserve(&mut payload, 1, exec)?;
             payload.push(value);
-            Some(self.complete(UnionValue::construct_admitted(
-                member,
-                payload,
-                exec.bounds(),
-                exec.builder(),
-            ), exec)?)
+            Some(self.complete(
+                UnionValue::construct_admitted(member, payload, exec.bounds(), exec.builder()),
+                exec,
+            )?)
         } else {
             if step.receiver().is_some() {
                 return Ok(None);
@@ -1259,12 +1318,15 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
                 ),
             )));
         }
-        self.complete(from_admitted_slots(
-            shape.step().clone(),
-            step_slots.into_boxed_slice(),
-            exec.bounds(),
-            exec.builder(),
-        ), exec)
+        self.complete(
+            from_admitted_slots(
+                shape.step().clone(),
+                step_slots.into_boxed_slice(),
+                exec.bounds(),
+                exec.builder(),
+            ),
+            exec,
+        )
         .map(Some)
     }
 
@@ -1366,23 +1428,30 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
                     };
                     let objects = state.state().populations.get(population.key());
                     let mut elements = Vec::new();
-                    self.reserve(&mut elements, objects.map_or(0, |objects| objects.len()), exec)?;
+                    self.reserve(
+                        &mut elements,
+                        objects.map_or(0, |objects| objects.len()),
+                        exec,
+                    )?;
                     for object in objects.into_iter().flat_map(|objects| objects.values()) {
                         let Some(value) = self.object_value(object, record, exec)? else {
                             return Ok(None);
                         };
                         elements.push(value);
                     }
-                    FieldValue::Present(self.complete(form_collection(
-                        &CollectionType::new(
-                            CollectionKind::Sequence,
-                            ValueType::Composite(record.clone()),
-                            None,
+                    FieldValue::Present(self.complete(
+                        form_collection(
+                            &CollectionType::new(
+                                CollectionKind::Sequence,
+                                ValueType::Composite(record.clone()),
+                                None,
+                            ),
+                            elements,
+                            exec.bounds(),
+                            exec.builder(),
                         ),
-                        elements,
-                        exec.bounds(),
-                        exec.builder(),
-                    ), exec)?)
+                        exec,
+                    )?)
                 }
                 None => match own {
                     Some(object) => self
@@ -1393,12 +1462,15 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
             };
             slots.push(slot);
         }
-        self.complete(from_admitted_slots(
-            shape.state().clone(),
-            slots.into_boxed_slice(),
-            exec.bounds(),
-            exec.builder(),
-        ), exec)
+        self.complete(
+            from_admitted_slots(
+                shape.state().clone(),
+                slots.into_boxed_slice(),
+                exec.bounds(),
+                exec.builder(),
+            ),
+            exec,
+        )
         .map(Some)
     }
 
@@ -1422,12 +1494,15 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
                     .map_or(FieldValue::Absent, FieldValue::Present),
             );
         }
-        self.complete(from_admitted_slots(
-            record.clone(),
-            slots.into_boxed_slice(),
-            exec.bounds(),
-            exec.builder(),
-        ), exec)
+        self.complete(
+            from_admitted_slots(
+                record.clone(),
+                slots.into_boxed_slice(),
+                exec.bounds(),
+                exec.builder(),
+            ),
+            exec,
+        )
         .map(Some)
     }
 
@@ -1516,12 +1591,7 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
             return Err(RuleStop::Cancelled(filament_exact::CancelCause::Requested));
         };
         *slot = Some(plan);
-        let evaluation = self.synthesis.evaluate(
-            &self.context,
-            node,
-            frame,
-            exec,
-        );
+        let evaluation = self.synthesis.evaluate(&self.context, node, frame, exec);
         match evaluation {
             Ok(evaluation) => match evaluation.outcome {
                 #[cfg(seam_probe)]
@@ -1647,10 +1717,7 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
         if let Some(letters) = self.policy_letters.get_mut(index).and_then(Option::take) {
             return Ok(letters);
         }
-        let prepared = match self
-            .system
-            .prepare_plan_clause_letters(node, exec)
-        {
+        let prepared = match self.system.prepare_plan_clause_letters(node, exec) {
             Ok(letters) => letters,
             Err(fsl_eval::simulation::model::LettersPreparationError::Policy(error)) => {
                 return Err(self.policy_stop(error, exec));
@@ -1709,7 +1776,8 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
             } else {
                 let (identity, claim, parameter) = node.monitor_context().ok_or_else(|| {
                     RuleStop::Fault(filament_semantic_value::catalog::InternalFault::new(
-                        "plan-policy", "monitor-retains-its-actual-claim-and-binder",
+                        "plan-policy",
+                        "monitor-retains-its-actual-claim-and-binder",
                     ))
                 })?;
                 let mut contexts = Vec::new();
@@ -1724,16 +1792,10 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
             };
             let before = if let Some(bytes) = previous {
                 let admitted = if compact_monitor {
-                    policy.admit_source_monitor(
-                        instances.len(),
-                        bytes,
-                        exec,
-                    )
+                    policy.admit_source_monitor(instances.len(), bytes, exec)
                 } else {
                     match contexts.as_deref() {
-                        Some(contexts) => {
-                            policy.admit(contexts, bytes, exec)
-                        }
+                        Some(contexts) => policy.admit(contexts, bytes, exec),
                         None => {
                             return Err(RuleStop::Cancelled(filament_exact::CancelCause::Requested))
                         }
@@ -1762,12 +1824,7 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
                         policy.reads(old)
                     };
                     let holds = if needs_atom {
-                        let reading = letters.atom(
-                            policy.atom(),
-                            instance,
-                            state,
-                            exec,
-                        );
+                        let reading = letters.atom(policy.atom(), instance, state, exec);
                         if let Some(original) = letters.take_use_failure() {
                             return Err(RuleStop::NativeUse(
                                 fsl_eval::value::TemporalUseFailure::Use(original),
@@ -1833,16 +1890,10 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
                     return Ok(MonitorStep::Continue(Vec::new()));
                 }
                 let encoded = if compact_monitor {
-                    policy.encode_source_monitor(
-                        instances.len(),
-                        &after,
-                        exec,
-                    )
+                    policy.encode_source_monitor(instances.len(), &after, exec)
                 } else {
                     match contexts.as_deref() {
-                        Some(contexts) => {
-                            policy.encode(contexts, &after, exec)
-                        }
+                        Some(contexts) => policy.encode(contexts, &after, exec),
                         None => {
                             return Err(RuleStop::Cancelled(filament_exact::CancelCause::Requested))
                         }
@@ -1879,11 +1930,7 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
                 .get_or_insert_with(|| "a policy monitor id is unknown".to_owned());
             return Err(RuleStop::Cancelled(filament_exact::CancelCause::Requested));
         };
-        let result = fsl_eval::automaton::copy_policy_trace(
-            self.system,
-            prefix,
-            exec,
-        );
+        let result = fsl_eval::automaton::copy_policy_trace(self.system, prefix, exec);
         result.map_err(|error| self.policy_stop(error, exec))
     }
 
@@ -1921,7 +1968,8 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
             return if closed {
                 Err(fsl_eval::automaton::AutomatonError::Invariant {
                     invariant: "checker-dense-terminal-policy-uses-independent-schedule-proof",
-                }.into())
+                }
+                .into())
             } else {
                 Ok(true)
             };
@@ -1962,16 +2010,36 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
                 counts.push(count);
                 for pair in stamps.windows(2) {
                     self.policy_visit(exec)?;
-                    count = count.checked_add(u64::from(pair[0] != pair[1])).ok_or(PolicyStateError::Invalid)?;
+                    count = count
+                        .checked_add(u64::from(pair[0] != pair[1]))
+                        .ok_or(PolicyStateError::Invalid)?;
                     counts.push(count);
                 }
-                plan_word::read(&prepared, instances, states, PlanClock::Ticks { counts: &counts, period }, closed, exec)
+                plan_word::read(
+                    &prepared,
+                    instances,
+                    states,
+                    PlanClock::Ticks {
+                        counts: &counts,
+                        period,
+                    },
+                    closed,
+                    exec,
+                )
             } else if node.clause().profile() == TemporalProfile::EventPositionFalseExtension
-                && crate::certificate::automaton::plan_event_window(node.clause()).is_some() {
+                && crate::certificate::automaton::plan_event_window(node.clause()).is_some()
+            {
                 super::event_window::read(&prepared, instances, states, closed, exec)
             } else if node.clause().profile() == TemporalProfile::EventPositionFalseExtension {
                 use crate::certificate::automaton::plan_word::{self, PlanClock};
-                plan_word::read(&prepared, instances, states, PlanClock::Positions, closed, exec)
+                plan_word::read(
+                    &prepared,
+                    instances,
+                    states,
+                    PlanClock::Positions,
+                    closed,
+                    exec,
+                )
             } else {
                 read_prepared_plan_clause::<RuleStop>(&prepared, instances, states, closed, exec)
             };
@@ -2014,12 +2082,8 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
             fsl_eval::automaton::append_policy_stamp(&mut stamps, elapsed, exec)
                 .map_err(|error| self.policy_stop(error, exec))?;
         }
-        let appended = fsl_eval::automaton::append_policy_state(
-            self.system,
-            &mut prefix,
-            state,
-            exec,
-        );
+        let appended =
+            fsl_eval::automaton::append_policy_state(self.system, &mut prefix, state, exec);
         appended.map_err(|error| self.policy_stop(error, exec))?;
         if !self.history_reading(policy, &prefix, &stamps, false, exec)? {
             return Ok(MonitorStep::Reject);
@@ -2040,7 +2104,10 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
 
     fn reads_policy_time(&self, policy: usize) -> bool {
         !self.is_dense_policy(policy)
-            && self.policies.get(policy).is_some_and(|node| node.clause().profile() == TemporalProfile::Timed)
+            && self
+                .policies
+                .get(policy)
+                .is_some_and(|node| node.clause().profile() == TemporalProfile::Timed)
     }
 
     fn policy_stamps(
@@ -2233,11 +2300,9 @@ fn least_delay(
         (exact_ops::copy_rational(&lower.0, exec)?, infimum, true)
     } else {
         let two = Integer::from(2_u64);
-        let denominator =
-            exact_ops::integer(IntegerArithmetic::Multiply(grid_scale, &two), exec)?;
+        let denominator = exact_ops::integer(IntegerArithmetic::Multiply(grid_scale, &two), exec)?;
         let midpoint = exact_ops::ratio(&Integer::one(), &denominator, exec)?;
-        let candidate =
-            exact_ops::rational(RationalArithmetic::Add(&lower.0, &midpoint), exec)?;
+        let candidate = exact_ops::rational(RationalArithmetic::Add(&lower.0, &midpoint), exec)?;
         (candidate, exact_ops::copy_rational(&lower.0, exec)?, false)
     };
     match exact_ops::order(&candidate, &lower.0, exec)? {
@@ -2301,19 +2366,31 @@ impl<'a, T: PlanTerms<'a>> PlanRules for CheckedPlanReader<'a, T> {
     fn dense_policy_bounds(&self) -> impl Iterator<Item = &Rational> {
         use filament_checked::model::temporal::{CheckedInterval, FormulaNode};
         self.policies.iter().flat_map(|node| {
-            node.clause().formula().nodes().iter().filter_map(|node| {
-                match node {
-                    FormulaNode::Unary { interval: Some(CheckedInterval::Timed(interval)), .. }
-                    | FormulaNode::Binary { interval: Some(CheckedInterval::Timed(interval)), .. } => Some(interval),
+            node.clause()
+                .formula()
+                .nodes()
+                .iter()
+                .filter_map(|node| match node {
+                    FormulaNode::Unary {
+                        interval: Some(CheckedInterval::Timed(interval)),
+                        ..
+                    }
+                    | FormulaNode::Binary {
+                        interval: Some(CheckedInterval::Timed(interval)),
+                        ..
+                    } => Some(interval),
                     _ => None,
-                }
-            }).flat_map(|interval| std::iter::once(interval.lower()).chain(interval.upper()))
+                })
+                .flat_map(|interval| std::iter::once(interval.lower()).chain(interval.upper()))
         })
     }
 
     fn is_dense_policy(&self, policy: usize) -> bool {
         self.dense_timed_system().is_some()
-            && self.policies.get(policy).is_some_and(|node| node.clause().profile() == TemporalProfile::Timed)
+            && self
+                .policies
+                .get(policy)
+                .is_some_and(|node| node.clause().profile() == TemporalProfile::Timed)
     }
 
     fn dense_policy_quiescent(
@@ -2335,8 +2412,11 @@ impl<'a, T: PlanTerms<'a>> PlanRules for CheckedPlanReader<'a, T> {
         if self.policy_instances.is_none() {
             let _ = self.has_empty_policy_instance(exec)?;
         }
-        self.policy_instances.as_ref().and_then(|instances| instances.get(policy))
-            .and_then(Option::as_ref).map(Vec::len)
+        self.policy_instances
+            .as_ref()
+            .and_then(|instances| instances.get(policy))
+            .and_then(Option::as_ref)
+            .map(Vec::len)
             .ok_or_else(|| self.policy_stop(PolicyStateError::Invalid, exec))
     }
 
@@ -2349,11 +2429,21 @@ impl<'a, T: PlanTerms<'a>> PlanRules for CheckedPlanReader<'a, T> {
         prefix: bool,
         exec: &mut EvalContext<'_>,
     ) -> Result<Vec<crate::certificate::zone::Zone<Integer>>, RuleStop> {
-        let cached = self.policy_instances.take().ok_or(PolicyStateError::Invalid)?;
+        let cached = self
+            .policy_instances
+            .take()
+            .ok_or(PolicyStateError::Invalid)?;
         let result = (|| {
-            let instance = cached.get(policy).and_then(Option::as_ref).and_then(|over| over.get(instance))
+            let instance = cached
+                .get(policy)
+                .and_then(Option::as_ref)
+                .and_then(|over| over.get(instance))
                 .ok_or(PolicyStateError::Invalid)?;
-            let node = self.policies.get(policy).copied().ok_or(PolicyStateError::Invalid)?;
+            let node = self
+                .policies
+                .get(policy)
+                .copied()
+                .ok_or(PolicyStateError::Invalid)?;
             let prepared = self.prepared_policy_letters(policy, node, exec)?;
             let result = crate::certificate::automaton::dense_plan::bad_schedules(
                 owner, &prepared, instance, states, cell, prefix, exec,
@@ -2363,7 +2453,11 @@ impl<'a, T: PlanTerms<'a>> PlanRules for CheckedPlanReader<'a, T> {
         })();
         self.policy_instances = Some(cached);
         match result {
-            Err(RuleStop::TemporalOutcome(fsl_eval::temporal::TemporalOutcome::Undefined(_))) if prefix => Ok(Vec::new()),
+            Err(RuleStop::TemporalOutcome(fsl_eval::temporal::TemporalOutcome::Undefined(_)))
+                if prefix =>
+            {
+                Ok(Vec::new())
+            }
             result => result.map_err(|stop| self.policy_temporal_stop(stop)),
         }
     }
@@ -2407,7 +2501,8 @@ impl<'a, T: PlanTerms<'a>> PlanRules for CheckedPlanReader<'a, T> {
         }
         Err(fsl_eval::automaton::AutomatonError::Invariant {
             invariant: "admitted-elapsed-affine-objective-has-an-exact-endpoint",
-        }.into())
+        }
+        .into())
     }
     type StepKey = (
         Option<Rational>,
@@ -2444,10 +2539,7 @@ impl<'a, T: PlanTerms<'a>> PlanRules for CheckedPlanReader<'a, T> {
         exec: &mut EvalContext<'_>,
     ) -> Result<Self::StepKey, RuleStop> {
         let delay = if self.timed.is_some() {
-            let copied = fsl_eval::automaton::copy_policy_delay(
-                step.delay(),
-                exec,
-            );
+            let copied = fsl_eval::automaton::copy_policy_delay(step.delay(), exec);
             Some(copied.map_err(|error| self.policy_stop(error, exec))?)
         } else {
             None
@@ -2616,7 +2708,8 @@ impl<'a, T: PlanTerms<'a>> PlanRules for CheckedPlanReader<'a, T> {
             };
             if self.is_dense_policy(index) {
                 let timed = self.dense_timed_system().ok_or(PolicyStateError::Invalid)?;
-                let scale = fsl_eval::automaton::plan_clock_scale(timed, self.dense_policy_bounds(), exec)?;
+                let scale =
+                    fsl_eval::automaton::plan_clock_scale(timed, self.dense_policy_bounds(), exec)?;
                 let mut owner = super::timed_regions::PlanZones {
                     system: self.system,
                     exec: crate::certificate::exact_ops::RouteParts::of(exec),
@@ -2625,10 +2718,7 @@ impl<'a, T: PlanTerms<'a>> PlanRules for CheckedPlanReader<'a, T> {
                 };
                 crate::certificate::automaton::dense_plan::validate(policy.clause(), &mut owner)?;
             } else if policy.clause().profile() == TemporalProfile::Timed {
-                crate::certificate::automaton::plan_word::validate_ticks(
-                    policy.clause(),
-                    exec,
-                )?;
+                crate::certificate::automaton::plan_word::validate_ticks(policy.clause(), exec)?;
             }
             let over = &policy.clause().over().1;
             let instances = if matches!(over, ValueType::Reference(_)) {
@@ -2696,11 +2786,8 @@ impl<'a, T: PlanTerms<'a>> PlanRules for CheckedPlanReader<'a, T> {
                 "timed-policy-retains-original-time-source",
             ))
         })?;
-        let elapsed = fsl_eval::automaton::policy_tick_duration(
-            timed,
-            step.invocation().operation(),
-            exec,
-        );
+        let elapsed =
+            fsl_eval::automaton::policy_tick_duration(timed, step.invocation().operation(), exec);
         elapsed
             .map(Lent::Owned)
             .map_err(|error| self.policy_stop(error, exec))
@@ -2764,7 +2851,9 @@ impl<'a, T: PlanTerms<'a>> PlanRules for CheckedPlanReader<'a, T> {
             let timed = self.timed.as_ref().ok_or(PolicyStateError::Invalid)?;
             let original_last = states.last().ok_or(PolicyStateError::Invalid)?;
             if !fsl_eval::automaton::policy_plan_quiescence(timed, original_last, exec)
-                .map_err(|error| self.policy_stop(error, exec))?.map_err(RuleStop::NativeTimed)? {
+                .map_err(|error| self.policy_stop(error, exec))?
+                .map_err(RuleStop::NativeTimed)?
+            {
                 return Ok(false);
             }
         }
@@ -2863,9 +2952,9 @@ impl<'a, T: PlanTerms<'a>> PlanRules for CheckedPlanReader<'a, T> {
                     carried: Some(value),
                 }))
             }
-            Err(Halt::Stop(Stop::Semantic(SemanticStop::Undefined(_))) | Halt::SumSeedOutOfDomain) => {
-                Ok(None)
-            }
+            Err(
+                Halt::Stop(Stop::Semantic(SemanticStop::Undefined(_))) | Halt::SumSeedOutOfDomain,
+            ) => Ok(None),
             Err(Halt::Stop(Stop::Semantic(_)) | Halt::Fault(_) | Halt::OnlyNotOne { .. }) => {
                 self.fault.get_or_insert_with(|| {
                     "a checked objective addition refused its evaluation contract".to_owned()

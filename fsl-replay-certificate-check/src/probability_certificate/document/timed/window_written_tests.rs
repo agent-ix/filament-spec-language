@@ -4,7 +4,6 @@ use super::*;
 use filament_checked::model::probabilistic::CheckedTemporalFormula;
 use filament_checked::model::temporal::CheckedInterval;
 use filament_checked::model::temporal::UnaryTemporal;
-use filament_exact::{Origin, Role};
 use filament_semantic_value::{bound::TimedInterval, provenance::OccurrenceKey};
 use fsl_semantics::check::PackageFormulaNode;
 use ix_trace_rs::trace;
@@ -83,15 +82,21 @@ fn prior_window_written<'a>(
 }
 
 fn owner() -> OccurrenceKey {
-    OccurrenceKey::new(crate::fixture_node(90), Origin::new(Role::new("claim"), 0))
+    OccurrenceKey::new(
+        crate::fixture_node(90),
+        fsl_replay_base::test_support::fixture_origin("claim", 0),
+    )
 }
 fn interval(lower: u64, upper: u64) -> CheckedInterval {
+    let context = fsl_replay_base::test_support::prelude::FixtureContext::new();
     CheckedInterval::Timed(
         TimedInterval::new(
             crate::exec_fixture::fixture_rational(i64::try_from(lower).unwrap(), 1),
             true,
             crate::exec_fixture::fixture_rational(i64::try_from(upper).unwrap(), 1),
             true,
+            context.bounds(),
+            context.storage(),
         )
         .unwrap(),
     )
@@ -129,9 +134,16 @@ fn checked(nodes: &[PackageFormulaNode]) -> CheckedTemporalFormula {
             )
         })
         .collect();
-    fsl_semantics::check::package_temporal_formula(&owner, nodes, predicates)
-        .unwrap()
-        .0
+    let context = fsl_replay_base::test_support::prelude::FixtureContext::new();
+    fsl_semantics::check::package_temporal_formula(
+        &owner,
+        nodes,
+        predicates,
+        context.bounds(),
+        context.storage(),
+    )
+    .unwrap()
+    .0
 }
 
 #[trace("FR-204-AC-21")]
@@ -226,12 +238,15 @@ fn window_written_preserves_checked_predicate_order_and_option_failures() {
     ));
     // Scaling failure happens before visiting the child (and its holds predicate).
     let half = crate::exec_fixture::fixture_rational(1, 2);
+    let context = fsl_replay_base::test_support::prelude::FixtureContext::new();
     let fraction = CheckedInterval::Timed(
         TimedInterval::new(
             half,
             true,
             crate::exec_fixture::fixture_rational(1, 1),
             true,
+            context.bounds(),
+            context.storage(),
         )
         .unwrap(),
     );
@@ -262,9 +277,15 @@ fn window_written_reads_a_valid_deep_checked_arena() {
                 });
             }
             nodes.push(PackageFormulaNode::Constant(true));
-            let (formula, step_horizon) =
-                fsl_semantics::check::package_temporal_formula(&owner(), &nodes, BTreeMap::new())
-                    .unwrap();
+            let context = fsl_replay_base::test_support::prelude::FixtureContext::new();
+            let (formula, step_horizon) = fsl_semantics::check::package_temporal_formula(
+                &owner(),
+                &nodes,
+                BTreeMap::new(),
+                context.bounds(),
+                context.storage(),
+            )
+            .unwrap();
             assert_eq!(step_horizon, 0);
             let mut predicates = vec![];
             let written = window_written(&formula, 0, 1, &mut predicates).unwrap();

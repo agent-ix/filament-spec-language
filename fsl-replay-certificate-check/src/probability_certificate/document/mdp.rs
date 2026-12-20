@@ -2216,9 +2216,7 @@ fn progresses(
         cx.tick(CyclicMdpProbabilityPhase::Progress)?;
         if positive(&edge.probability)
             && (successor == ProgressSuccessor::Any
-                || values
-                    .get(&edge.target)
-                    .is_some_and(positive))
+                || values.get(&edge.target).is_some_and(positive))
             && ranks.get(&edge.target).is_some_and(|next| *next < rank)
         {
             return Ok(true);

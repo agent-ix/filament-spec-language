@@ -27,8 +27,8 @@
 //! addition is checked for overflow.
 
 pub use super::zone_certificate::vocabulary::LuBounds;
-pub use crate::certificate::exact_ops::Route;
 use crate::certificate::exact_ops;
+pub use crate::certificate::exact_ops::Route;
 use filament_exact::{Integer, IntegerArithmetic, Stop};
 use fsl_replay_base::reference_codec::ReferenceScopeExt as _;
 use ix_trace_rs::implements;
@@ -66,8 +66,11 @@ pub trait Exact: sealed::Sealed + Ord + core::fmt::Debug + Sized {
     /// A copy of `self`.
     fn copy(&self, route: &(impl Route + ?Sized)) -> Result<Self, Stop>;
     /// Admit `extra` more entries of `values` before it grows.
-    fn reserve<T>(values: &mut Vec<T>, extra: usize, route: &(impl Route + ?Sized))
-        -> Result<(), Stop>;
+    fn reserve<T>(
+        values: &mut Vec<T>,
+        extra: usize,
+        route: &(impl Route + ?Sized),
+    ) -> Result<(), Stop>;
 }
 
 impl Exact for Integer {
@@ -140,7 +143,11 @@ impl Exact for i64 {
         Ok(*self)
     }
 
-    fn reserve<T>(values: &mut Vec<T>, extra: usize, _: &(impl Route + ?Sized)) -> Result<(), Stop> {
+    fn reserve<T>(
+        values: &mut Vec<T>,
+        extra: usize,
+        _: &(impl Route + ?Sized),
+    ) -> Result<(), Stop> {
         values.reserve(extra);
         Ok(())
     }
@@ -210,7 +217,8 @@ impl Zone<Integer> {
     ) -> Result<Self, fsl_eval::simulation::model::ModelKeyError> {
         let scope = crate::product_action::key_scope::ModelKeyScope::new(
             filament_semantic_value::identity_limits::IdentityLimits::default(),
-            exec.bounds(), exec.storage()
+            exec.bounds(),
+            exec.storage(),
         );
         scope.poll()?;
         let mut cells = scope.vector(self.cells.len())?;
@@ -237,7 +245,11 @@ impl Zone<Integer> {
         use fsl_eval::simulation::model::ModelKeyError;
         let dim = self.dim.checked_add(1).ok_or(ModelKeyError::SizeOverflow)?;
         let count = dim.checked_mul(dim).ok_or(ModelKeyError::SizeOverflow)?;
-        let scope = crate::product_action::key_scope::ModelKeyScope::new(identity, exec.bounds(), exec.storage());
+        let scope = crate::product_action::key_scope::ModelKeyScope::new(
+            identity,
+            exec.bounds(),
+            exec.storage(),
+        );
         scope.poll()?;
         let mut cells = scope.vector(count)?;
         for left in 0..self.dim {
@@ -296,7 +308,8 @@ impl Zone<Integer> {
         let count = dim.checked_mul(dim).ok_or(ModelKeyError::SizeOverflow)?;
         let scope = crate::product_action::key_scope::ModelKeyScope::new(
             filament_semantic_value::identity_limits::IdentityLimits::default(),
-            exec.bounds(), exec.storage()
+            exec.bounds(),
+            exec.storage(),
         );
         scope.poll()?;
         if dim != 0 {
@@ -316,7 +329,8 @@ impl Zone<Integer> {
         use fsl_eval::simulation::model::ModelKeyError;
         let scope = crate::product_action::key_scope::ModelKeyScope::new(
             filament_semantic_value::identity_limits::IdentityLimits::default(),
-            exec.bounds(), exec.storage()
+            exec.bounds(),
+            exec.storage(),
         );
         scope.integer(&Integer::one())?;
         scope.poll()?;
@@ -343,7 +357,8 @@ impl Zone<Integer> {
     ) -> Result<Option<Self>, fsl_eval::simulation::model::ModelKeyError> {
         let scope = crate::product_action::key_scope::ModelKeyScope::new(
             filament_semantic_value::identity_limits::IdentityLimits::default(),
-            exec.bounds(), exec.storage()
+            exec.bounds(),
+            exec.storage(),
         );
         scope.poll()?;
         let one = Integer::one();
@@ -389,7 +404,11 @@ impl Zone<Integer> {
         fsl_eval::simulation::model::ModelKeyError,
     > {
         let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
-        let scope = crate::product_action::key_scope::ModelKeyScope::new(identity, exec.bounds(), exec.storage());
+        let scope = crate::product_action::key_scope::ModelKeyScope::new(
+            identity,
+            exec.bounds(),
+            exec.storage(),
+        );
         scope.poll()?;
         if let Err(error) = self.check_clock(i).and_then(|()| self.check_clock(j)) {
             return Ok(Err(error));
@@ -697,7 +716,11 @@ fn copy_cell<W: Exact>(cell: &Cell<W>, route: &(impl Route + ?Sized)) -> Result<
 
 /// The sum of two bounds: values add, and the sum is strict when either
 /// is. With `e = 2c + n` (`n` 1 for `<=`), `e1 + e2 - (n1 | n2)`.
-fn plus<W: Exact>(a: &Cell<W>, b: &Cell<W>, route: &(impl Route + ?Sized)) -> Result<Cell<W>, Stop> {
+fn plus<W: Exact>(
+    a: &Cell<W>,
+    b: &Cell<W>,
+    route: &(impl Route + ?Sized),
+) -> Result<Cell<W>, Stop> {
     let (Some(a), Some(b)) = (a, b) else {
         return Ok(None);
     };
@@ -847,7 +870,11 @@ impl<W: Exact> Zone<W> {
     /// reference clock stays first; repeated indices intentionally alias
     /// one valuation in the resulting product.
     #[implements("FSpec-FR-725-AC-16")]
-    pub fn reindex(&self, clocks: &[usize], route: &(impl Route + ?Sized)) -> Result<Self, ZoneError> {
+    pub fn reindex(
+        &self,
+        clocks: &[usize],
+        route: &(impl Route + ?Sized),
+    ) -> Result<Self, ZoneError> {
         self.reindex_in::<Stop>(
             clocks,
             |dim| {
@@ -961,7 +988,11 @@ impl<W: Exact> Zone<W> {
 
     /// Let selected clocks elapse together while all other clocks stay
     /// fixed, retaining their exact cross-clock correlation.
-    pub fn up_clocks(&mut self, clocks: &[usize], route: &(impl Route + ?Sized)) -> Result<(), ZoneError> {
+    pub fn up_clocks(
+        &mut self,
+        clocks: &[usize],
+        route: &(impl Route + ?Sized),
+    ) -> Result<(), ZoneError> {
         let selected = self.selected(clocks, ZoneError::SubtractReferenceClock, route)?;
         for i in 0..self.dim {
             if !selected[i] {
@@ -1132,7 +1163,12 @@ impl<W: Exact> Zone<W> {
     }
 
     /// Reset `clock` to `value` in a canonical zone, leaving it canonical.
-    pub fn reset(&mut self, clock: usize, value: &W, route: &(impl Route + ?Sized)) -> Result<(), ZoneError> {
+    pub fn reset(
+        &mut self,
+        clock: usize,
+        value: &W,
+        route: &(impl Route + ?Sized),
+    ) -> Result<(), ZoneError> {
         self.check_clock(clock)?;
         if clock == 0 {
             return Err(ZoneError::ResetReferenceClock);
@@ -1340,7 +1376,11 @@ impl<W: Exact> Zone<W> {
     ///
     /// [`ZoneError::DimensionMismatch`] for zones of different dimensions,
     /// and [`ZoneError::Stopped`] when the kernel stops.
-    pub fn minus(&self, other: &Self, route: &(impl Route + ?Sized)) -> Result<Vec<Self>, ZoneError> {
+    pub fn minus(
+        &self,
+        other: &Self,
+        route: &(impl Route + ?Sized),
+    ) -> Result<Vec<Self>, ZoneError> {
         self.check_dim(other)?;
         let mut pieces = Vec::new();
         if self.is_empty() {
@@ -1395,7 +1435,11 @@ impl<W: Exact> Zone<W> {
     /// compared with. A bound `x_i - x_j ≺ c` with `c > M_i` becomes `∞`,
     /// and one with `c < -M_j` becomes `< -M_j`, so the zones a run reaches
     /// are finitely many (FR-237's fresh exploration).
-    pub fn extrapolate(&mut self, max: &[Option<W>], route: &(impl Route + ?Sized)) -> Result<(), ZoneError> {
+    pub fn extrapolate(
+        &mut self,
+        max: &[Option<W>],
+        route: &(impl Route + ?Sized),
+    ) -> Result<(), ZoneError> {
         let clocks = self.dim.saturating_sub(1);
         if max.len() != clocks {
             return Err(ZoneError::ExtrapolationLength {
@@ -2182,10 +2226,8 @@ impl<W: Exact, R: Route + ?Sized> Walker<'_, W, R> {
     }
 }
 
-
 #[cfg(any(test, kani))]
 mod reference;
-
 
 #[cfg(test)]
 mod tests;
@@ -2203,10 +2245,20 @@ mod funded_bound_tests {
     use filament_exact::{Cancel, CancelCause};
     use fsl_eval::simulation::model::ModelKeyError;
     use fsl_foundation::stop_record::StopCause;
+    use fsl_replay_base::test_support::prelude::*;
     use ix_trace_rs::trace;
 
     fn stopped_by(error: &ModelKeyError, cause: StopCause) -> bool {
-        matches!(error, ModelKeyError::Stopped(record) if record.cause == cause)
+        match (error, cause) {
+            (ModelKeyError::Stopped(Stop::Physical(_)), StopCause::StorageLimit) => true,
+            (
+                ModelKeyError::Stopped(Stop::Cancelled {
+                    cause: CancelCause::Deadline,
+                }),
+                StopCause::Deadline,
+            ) => true,
+            _ => false,
+        }
     }
 
     #[trace("FR-204-AC-45", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]
@@ -2223,14 +2275,14 @@ mod funded_bound_tests {
             );
         }
         let mut signed = Zone::universe_with_signed_origins_with_budget(4, 3, &exec).unwrap();
-        assert_eq!(signed.bound(0, 1).unwrap(), None);
-        assert_eq!(signed.bound(0, 2).unwrap(), None);
+        assert_eq!(signed.bound(0, 1, &exec).unwrap(), None);
+        assert_eq!(signed.bound(0, 2, &exec).unwrap(), None);
         assert_eq!(
-            signed.bound(0, 3).unwrap(),
+            signed.bound(0, 3, &exec).unwrap(),
             Some((Integer::from(0_u64), false))
         );
         signed
-            .constrain(1, 0, &Integer::from(-1000_i64), false)
+            .constrain(1, 0, &fixture_integer_value(-1000), false, &exec)
             .unwrap();
         assert!(
             !signed.is_empty(),
@@ -2238,7 +2290,7 @@ mod funded_bound_tests {
         );
         let mut ordinary = ordinary;
         ordinary
-            .constrain(1, 0, &Integer::from(-1000_i64), false)
+            .constrain(1, 0, &fixture_integer_value(-1000), false, &exec)
             .unwrap();
         assert!(
             ordinary.is_empty(),
@@ -2258,7 +2310,7 @@ mod funded_bound_tests {
         let error = Zone::universe_with_signed_origins_with_budget(4, 3, &exec)
             .expect_err("sixteen cells exceed one retained byte");
         assert!(stopped_by(&error, StopCause::StorageLimit), "{error:?}");
-        assert_eq!(exec.builder().live(), 0);
+        assert_eq!(exec.storage().budget().live(), 0);
     }
 
     #[trace("FR-204-AC-45", "FSpec-FR-725-AC-18")]
@@ -2278,24 +2330,28 @@ mod funded_bound_tests {
     #[test]
     fn zone_bound_decode_keeps_large_strict_values_and_stops_on_a_byte_bound() {
         for (strict, negative) in [(true, false), (false, false), (true, true), (false, true)] {
-            let large = Integer::from_big(num_bigint::BigInt::from(1_u64) << 200_usize);
-            let mut zone = Zone::universe(2);
+            let large =
+                fixture_integer("1606938044258990275541962092341162602522202993782792835301376");
+            let root = Root::new();
+            let exec = root.exec();
+            let mut zone = Zone::universe(2, &exec).unwrap();
             let (left, right, value) = if negative {
-                (0, 1, large.neg())
+                (0, 1, fixture_integer_neg(&large))
             } else {
                 (1, 0, large)
             };
-            zone.constrain(left, right, &value, strict).unwrap();
-            let root = Root::new();
-            let exec = root.exec();
+            zone.constrain(left, right, &value, strict, &exec).unwrap();
             let copied = zone.clone_with_budget(&exec).unwrap();
             assert_eq!(
-                copied.bound_with_budget(left, right, &exec).unwrap().unwrap(),
-                zone.bound(left, right).unwrap()
+                copied
+                    .bound_with_budget(left, right, &exec)
+                    .unwrap()
+                    .unwrap(),
+                zone.bound(left, right, &exec).unwrap()
             );
             assert_eq!(
                 copied.bound_with_budget(0, 1, &exec).unwrap().unwrap(),
-                zone.bound(0, 1).unwrap()
+                zone.bound(0, 1, &exec).unwrap()
             );
             assert!(copied.bound_with_budget(2, 0, &exec).unwrap().is_err());
             let starved = Root::new().with_retained_bytes(0);
@@ -2320,8 +2376,10 @@ impl Zone<Integer> {
         exec: &(impl Route + ?Sized),
     ) -> Result<(), fsl_eval::simulation::model::ModelKeyError> {
         use fsl_eval::simulation::model::ModelKeyError;
-        self.check_clock(left).map_err(|_| ModelKeyError::SizeOverflow)?;
-        self.check_clock(right).map_err(|_| ModelKeyError::SizeOverflow)?;
+        self.check_clock(left)
+            .map_err(|_| ModelKeyError::SizeOverflow)?;
+        self.check_clock(right)
+            .map_err(|_| ModelKeyError::SizeOverflow)?;
         exec.bounds().poll()?;
         let doubled = sum_integer(bound, bound, false, exec)?;
         let encoded = if strict {
@@ -2453,7 +2511,9 @@ fn reference_poll(
     let (_, bounds, _) = resources.resource_identity();
     match bounds.poll() {
         Ok(()) => Ok(()),
-        Err(stop) => Err(resources
-            .resource_key_error(fsl_eval::simulation::model::ModelKeyError::Stopped(stop))),
+        Err(stop) => {
+            Err(resources
+                .resource_key_error(fsl_eval::simulation::model::ModelKeyError::Stopped(stop)))
+        }
     }
 }

@@ -138,7 +138,8 @@ impl TaskKernel<'_, '_, '_> {
                         left: right_clock,
                         right: left_clock,
                         strict: left_task.name() >= right_task.name(),
-                        bound: self.boxed_difference(right_task.deadline(), left_task.deadline())?,
+                        bound: self
+                            .boxed_difference(right_task.deadline(), left_task.deadline())?,
                     }],
                 )?)
             }

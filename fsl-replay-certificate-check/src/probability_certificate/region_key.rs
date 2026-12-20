@@ -1004,8 +1004,8 @@ fn place_events<S: Sink + ?Sized>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::probability_certificate::{ProbabilityBounds, ProbabilityCheck};
     use crate::probability_certificate::document::general_long_run::NativeGeneralLongRunControl;
+    use crate::probability_certificate::{ProbabilityBounds, ProbabilityCheck};
     use crate::{
         activated_product_key, activated_product_key_with_budget, ActivationPhase,
         ProbabilityDocumentError,
@@ -1059,11 +1059,17 @@ mod tests {
     }
 
     fn native_general() -> RegionKey {
+        let fixture = fsl_replay_base::test_support::FixtureContext::new();
         RegionKey {
             discrete: json!({"type":"simulation-state","semantic":null,"control":null,"queues":null,"roles":null,"observations":null,"bounds":null,"memory":null}),
             unit: json!([
                 "declared",
-                fsl_foundation::node_wire::node_key_to_json(&crate::fixture_node(2)).unwrap()
+                fsl_foundation::node_wire::node_key_to_json(
+                    &crate::fixture_node(2),
+                    fixture.bounds(),
+                    fixture.storage(),
+                )
+                .unwrap()
             ]),
             monitor: None,
             corner: Some(Corner {
@@ -1078,10 +1084,10 @@ mod tests {
     #[test]
     fn admitted_canonical_metadata_uses_the_same_key_bytes_without_value_staging() {
         let unit = crate::fixture_node(2);
-        let binding = ObjectReference::new(
+        let binding = fsl_replay_base::test_support::fixture_object_reference(
             crate::fixture_universe(1),
             crate::fixture_effective(2),
-            ObjectId::new("receiver").unwrap(),
+            "receiver",
         );
         let object: Value = serde_json::from_str(
             &fsl_eval::simulation::model::reference_canonical_text(&binding).unwrap(),
@@ -1165,11 +1171,8 @@ mod tests {
         let expected = key.encode().unwrap();
         let cancel = Cancel::new();
         let identity = IdentityLimits::default();
-        let encode = |bound: u64| {
-            funded(bound, &cancel, |ctx| {
-                key.encode_with_budget(identity, ctx)
-            })
-        };
+        let encode =
+            |bound: u64| funded(bound, &cancel, |ctx| key.encode_with_budget(identity, ctx));
         assert_eq!(encode(u64::MAX).unwrap(), expected);
         let required = minimal_bound(&encode);
         assert!(
@@ -1195,10 +1198,10 @@ mod tests {
         });
         let key = key.unwrap();
         assert_eq!(key, expected);
-        let instance = ObjectReference::new(
+        let instance = fsl_replay_base::test_support::fixture_object_reference(
             crate::fixture_universe(1),
             crate::fixture_effective(2),
-            ObjectId::new("receiver").unwrap(),
+            "receiver",
         );
         for phase in [ActivationPhase::Waiting, ActivationPhase::Active] {
             let expected = activated_product_key(

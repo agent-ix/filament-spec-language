@@ -56,7 +56,11 @@ impl Program {
 impl IdleNegation for Program {
     type State = Control;
 
-    fn copy_state(&self, source: &Control, owner: &mut PlanZones<'_, '_, '_>) -> Result<Control, Stop> {
+    fn copy_state(
+        &self,
+        source: &Control,
+        owner: &mut PlanZones<'_, '_, '_>,
+    ) -> Result<Control, Stop> {
         source.copy(owner)
     }
 
@@ -72,7 +76,11 @@ impl IdleNegation for Program {
         state.marks[set]
     }
 
-    fn completed_witness(&self, state: &Control, owner: &mut PlanZones<'_, '_, '_>) -> Result<bool, Stop> {
+    fn completed_witness(
+        &self,
+        state: &Control,
+        owner: &mut PlanZones<'_, '_, '_>,
+    ) -> Result<bool, Stop> {
         if !state.started || (self.each && !state.chosen) {
             return Ok(false);
         }
@@ -171,7 +179,11 @@ impl IdleNegation for Program {
     }
 }
 
-fn filled<T: Copy>(owner: &mut PlanZones<'_, '_, '_>, length: usize, value: T) -> Result<Vec<T>, Stop> {
+fn filled<T: Copy>(
+    owner: &mut PlanZones<'_, '_, '_>,
+    length: usize,
+    value: T,
+) -> Result<Vec<T>, Stop> {
     let mut values = Vec::new();
     owner.reserve(&mut values, length)?;
     values.resize(length, value);

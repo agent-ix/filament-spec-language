@@ -3385,12 +3385,13 @@ mod tests {
                 key: "c".to_owned(),
             },
             &[],
+            ctx,
         )
         .expect("the compensating protocol opens");
         let protocol = systems.abstract_protocol.as_ref().expect("a protocol side");
         let state = systems
             .concrete
-            .initial_states()
+            .initial_states(ctx)
             .expect("the fixture native initial domain constructs")[0]
             .clone();
         let StepVerdict::Passes { post: initial, .. } = check_protocol_initial(
@@ -3515,12 +3516,13 @@ mod tests {
                 key: "c".to_owned(),
             },
             &[],
+            ctx,
         )
         .expect("the compensating protocol opens");
         let protocol = systems.abstract_protocol.as_ref().expect("a protocol side");
         let state = systems
             .concrete
-            .initial_states()
+            .initial_states(ctx)
             .expect("the fixture native initial domain constructs")[0]
             .clone();
         let StepVerdict::Passes { post: initial, .. } = check_protocol_initial(

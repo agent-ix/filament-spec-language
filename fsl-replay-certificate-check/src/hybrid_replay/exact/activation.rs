@@ -338,7 +338,11 @@ impl Outcome {
     fn copy(&self, meter: &HybridCheck<'_>) -> Result<Self, HybridReplayRefusal> {
         Ok(Self {
             value: self.value,
-            record: self.record.as_ref().map(|record| record.copy(meter)).transpose()?,
+            record: self
+                .record
+                .as_ref()
+                .map(|record| record.copy(meter))
+                .transpose()?,
         })
     }
 }
@@ -386,7 +390,10 @@ enum Over {
 type Reading = Option<(Rational, Vec<Poly2>)>;
 
 /// A copy of `reading`.
-fn copy_reading(reading: &Reading, meter: &HybridCheck<'_>) -> Result<Reading, HybridReplayRefusal> {
+fn copy_reading(
+    reading: &Reading,
+    meter: &HybridCheck<'_>,
+) -> Result<Reading, HybridReplayRefusal> {
     match reading {
         Some((tau, read)) => Ok(Some((meter.copy(tau)?, copy_all(read, meter)?))),
         None => Ok(None),
@@ -515,7 +522,10 @@ impl<'a, 'c> Decider<'a, 'c> {
         let minus_one = meter.neg(&one())?;
         let mut lines: Vec<Poly2> = Vec::with_capacity(window_offsets.len());
         for c in &window_offsets {
-            lines.push(line(Poly::new(vec![meter.neg(c)?, meter.copy(&minus_one)?])));
+            lines.push(line(Poly::new(vec![
+                meter.neg(c)?,
+                meter.copy(&minus_one)?,
+            ])));
         }
         for segment in segments {
             for end in [&segment.span.low, &segment.span.high] {
@@ -1131,10 +1141,7 @@ impl<'a, 'c> Decider<'a, 'c> {
             cell.0.copy(meter)?
         };
         for separator in &separators {
-            for crossing in g
-                .at_x(separator, meter)?
-                .roots_in(floor, ceiling, meter)?
-            {
+            for crossing in g.at_x(separator, meter)?.roots_in(floor, ceiling, meter)? {
                 let nearer = if above {
                     crossing.compare(end, meter)? == Ordering::Greater
                         && crossing.compare(&bound, meter)? == Ordering::Less
@@ -1159,7 +1166,9 @@ impl<'a, 'c> Decider<'a, 'c> {
         };
         let mut gap = None;
         for (index, separator) in separators.iter().enumerate() {
-            if branch.compare(&ExactReal::Rational(meter.copy(separator)?), meter)? == Ordering::Less {
+            if branch.compare(&ExactReal::Rational(meter.copy(separator)?), meter)?
+                == Ordering::Less
+            {
                 gap = index.checked_sub(1);
                 break;
             }

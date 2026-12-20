@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 use super::*;
-use crate::probability_certificate::ProbabilityBounds;
 use crate::probability_certificate::document::general_long_run::NativeGeneralLongRunControl;
+use crate::probability_certificate::ProbabilityBounds;
 use ix_trace_rs::trace;
 
 fn whole(check: &ProbabilityCheck<'_>, value: u64) -> Rational {
@@ -71,7 +71,10 @@ fn native_guarded_query_uses_original_spent_prefix_and_cancel_owner() {
     assert_eq!(repeated.steps.len(), expansion.steps.len());
     for (original, repeated) in expansion.steps.iter().zip(&repeated.steps) {
         assert_eq!(repeated.transition(), original.transition());
-        assert_eq!(format!("{:?}", repeated.parts()), format!("{:?}", original.parts()));
+        assert_eq!(
+            format!("{:?}", repeated.parts()),
+            format!("{:?}", original.parts())
+        );
         assert_eq!(repeated.resets(), original.resets());
         assert_eq!(repeated.carries(), original.carries());
         assert_eq!(repeated.post().reached_by(), original.post().reached_by());
@@ -213,7 +216,11 @@ fn general_actual_ready_frame_keeps_fraction_order_and_original_physical_clocks(
     };
     let initial = budget.initial_states(&timed).unwrap().remove(0);
     let delayed = timed
-        .delay(&initial, &fraction(1_u64, 2_u64), &mut *budget.meter.ctx_mut())
+        .delay(
+            &initial,
+            &fraction(1_u64, 2_u64),
+            &mut *budget.meter.ctx_mut(),
+        )
         .unwrap()
         .unwrap();
     let reset = timed
@@ -222,7 +229,11 @@ fn general_actual_ready_frame_keeps_fraction_order_and_original_physical_clocks(
         .remove(0)
         .1;
     let actual = timed
-        .delay(&reset, &fraction(1_u64, 4_u64), &mut *budget.meter.ctx_mut())
+        .delay(
+            &reset,
+            &fraction(1_u64, 4_u64),
+            &mut *budget.meter.ctx_mut(),
+        )
         .unwrap()
         .unwrap();
     let caps = [3, 3];
@@ -380,7 +391,13 @@ fn general_fairness_enabledness_requires_every_original_positive_draw() {
     .unwrap()
     .unwrap();
     let point = later.physical(&timed, grid.scale, &mut budget).unwrap();
-    assert_eq!(timed.steps(&point, &mut *budget.meter.ctx_mut()).unwrap().len(), 1);
+    assert_eq!(
+        timed
+            .steps(&point, &mut *budget.meter.ctx_mut())
+            .unwrap()
+            .len(),
+        1
+    );
     assert!(physical_choices(&later, &timed, grid.scale, &mut budget)
         .unwrap()
         .is_empty());
@@ -579,7 +596,10 @@ fn general_reused_race_templates_requalify_each_actual_clock_point() {
             &mut *budget.meter.ctx_mut(),
         )
         .unwrap_err();
-    assert!(matches!(error, fsl_eval::simulation::model::ModelKeyError::Stopped(_)));
+    assert!(matches!(
+        error,
+        fsl_eval::simulation::model::ModelKeyError::Stopped(_)
+    ));
     assert_eq!(
         *budget.storage, prefix,
         "clock-copy denial precedes allocation and keeps the original spent prefix"
@@ -593,7 +613,10 @@ fn general_reused_race_templates_requalify_each_actual_clock_point() {
             &mut *budget.meter.ctx_mut(),
         )
         .unwrap_err();
-    assert!(matches!(error, fsl_eval::simulation::model::ModelKeyError::Stopped(_)));
+    assert!(matches!(
+        error,
+        fsl_eval::simulation::model::ModelKeyError::Stopped(_)
+    ));
 }
 
 fn original_node_copy_source(
@@ -994,7 +1017,10 @@ fn assert_forked_posts(
         assert_eq!(copied.transition(), source.transition());
         assert_eq!(copied.receiver(), source.receiver());
         assert_eq!(copied.operation(), source.operation());
-        assert_eq!(format!("{:?}", copied.parts()), format!("{:?}", source.parts()));
+        assert_eq!(
+            format!("{:?}", copied.parts()),
+            format!("{:?}", source.parts())
+        );
         assert_eq!(copied.resets(), source.resets());
         assert_eq!(copied.carries(), source.carries());
         assert_eq!(copied.guards(), source.guards());
@@ -1873,10 +1899,15 @@ fn general_every_free_source_graph_rereads_clock_p_on_noop_and_qualified_idle_ob
             )
             .unwrap());
         let whole_value = |value| whole(meter, value);
-        let endpoint = [whole_value(0), whole_value(1), whole_value(2), whole_value(2)];
+        let endpoint = [
+            whole_value(0),
+            whole_value(1),
+            whole_value(2),
+            whole_value(2),
+        ];
         for _ in 0..2 {
             let assignment = controller
-            .assignment(&cell, &endpoint, &[whole(meter, 1)], &mut budget)
+                .assignment(&cell, &endpoint, &[whole(meter, 1)], &mut budget)
                 .unwrap()
                 .unwrap();
             assert_eq!(
@@ -1894,7 +1925,12 @@ fn general_every_free_source_graph_rereads_clock_p_on_noop_and_qualified_idle_ob
                 "the original sole winner survives specialization"
             );
         }
-        let invalid = [whole_value(0), whole_value(1), whole_value(3), whole_value(3)];
+        let invalid = [
+            whole_value(0),
+            whole_value(1),
+            whole_value(3),
+            whole_value(3),
+        ];
         assert!(
             controller
                 .assignment(&cell, &invalid, &[whole(meter, 1)], &mut budget)
@@ -2245,10 +2281,7 @@ fn general_given_source_publishes_whole_vectors_then_waits_and_keeps_original_du
     assert_eq!(automatic.successors.len(), 4);
     let mut vectors = BTreeSet::new();
     for (target, probability) in &automatic.successors {
-        assert_eq!(
-            probability,
-            &ratio(meter, 1, 4)
-        );
+        assert_eq!(probability, &ratio(meter, 1, 4));
         let GeneralLongRunControl::Given { ready, given, .. } = &graph.nodes[target].control else {
             panic!("public full Given vector");
         };
@@ -2309,14 +2342,18 @@ fn general_given_source_publishes_whole_vectors_then_waits_and_keeps_original_du
     forged_node.control = forged_control;
     let forged_law = given_node
         .frame
-        .key(&SourceContext::new(&timed, &[2], 1), &forged_node, &mut budget)
+        .key(
+            &SourceContext::new(&timed, &[2], 1),
+            &forged_node,
+            &mut budget,
+        )
         .unwrap();
     assert!(GeneralLongRunControl::from_key_with_budget(
-            &forged_law,
-            filament_semantic_value::identity_limits::IdentityLimits::default(),
-            &budget.meter.ctx(),
-        )
-        .is_ok());
+        &forged_law,
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+        &budget.meter.ctx(),
+    )
+    .is_ok());
     let mut offered = graph
         .nodes
         .keys()
@@ -2348,12 +2385,8 @@ fn general_given_source_publishes_whole_vectors_then_waits_and_keeps_original_du
         .iter()
         .find(|claim| claim.name() == "Given")
         .unwrap();
-    let foreign_timed = TimedSystem::for_subject(
-        &foreign_system,
-        foreign_claim.subject(),
-        &meter.ctx(),
-    )
-    .unwrap();
+    let foreign_timed =
+        TimedSystem::for_subject(&foreign_system, foreign_claim.subject(), &meter.ctx()).unwrap();
     let initial = foreign_timed
         .initial(&mut *meter.ctx_mut())
         .expect("the foreign timed initial states construct")
@@ -2393,11 +2426,11 @@ fn general_given_source_publishes_whole_vectors_then_waits_and_keeps_original_du
         )
         .unwrap();
     assert!(GeneralLongRunControl::from_key_with_budget(
-            &foreign_key,
-            filament_semantic_value::identity_limits::IdentityLimits::default(),
-            &budget.meter.ctx(),
-        )
-        .is_ok());
+        &foreign_key,
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+        &budget.meter.ctx(),
+    )
+    .is_ok());
     assert!(!graph.nodes.contains_key(&foreign_key));
     let mut offered = graph.nodes.keys().collect::<Vec<_>>();
     offered.push(&foreign_key);

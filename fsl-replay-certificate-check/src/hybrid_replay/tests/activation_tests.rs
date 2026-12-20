@@ -418,7 +418,10 @@ fn undefined(graph: &Unit, name: &str, trace: &HybridTrace) -> (UndefinedCause, 
     let HybridCounterexampleKind::UndefinedEvaluation { at, cause } = &found.kind else {
         panic!("{name}: an undefined evaluation: {:?}", found.kind);
     };
-    (*cause, at.time.clone())
+    (
+        *cause,
+        with_meter(|meter| at.time.copy(meter)).expect("copy the undefined instant under bounds"),
+    )
 }
 
 /// FR-450-AC-12 (irrational critical instant): over `Ramp` the capture

@@ -347,7 +347,6 @@ mod tests {
             .iter()
             .find(|claim| claim.name() == "Upper")
             .unwrap();
-        let timed = TimedSystem::for_subject(&system, original.subject()).unwrap();
         let cancel = crate::Cancel::new();
         let mut limits = crate::probability_certificate::document::tests::limits();
         limits.states = 16384;
@@ -355,6 +354,8 @@ mod tests {
         limits.storage_bytes = 512_000_000;
         let own_bounds = ProbabilityBounds::new(&limits, &cancel);
         let own_check = ProbabilityCheck::start(&own_bounds);
+        let timed =
+            TimedSystem::for_subject(&system, original.subject(), &own_check.ctx()).unwrap();
         let meter = &own_check;
         let mut storage = 0;
         let mut budget = Budget {

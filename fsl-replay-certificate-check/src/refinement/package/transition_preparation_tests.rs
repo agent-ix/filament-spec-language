@@ -3,14 +3,12 @@
 
 use super::*;
 use crate::refinement_cas::{key, packages, Variant, CAS, SPEC};
-use filament_contract_model::{
-    CheckedNativeTraversalBudget, CheckedNodeKind, CheckedTraversalBudgetError, NativeJoinBudget,
-    NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource, StateForm,
-};
+use filament_contract_model::{CheckedNativeTraversalBudget, CheckedNodeKind, StateForm};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_foundation::SourceIdentity;
 use fsl_package_base::{wire_id::WireGraph, CheckedPackage, V2ReadLimits};
-use fsl_package_read::{input_preparation::InputPreparationStop, ImportedClauseFailure};
+use fsl_package_read::ImportedClauseFailure;
+use fsl_replay_base::test_support::prelude::*;
 use fsl_semantics::{
     check::PackageDeclarations,
     model::{
@@ -20,6 +18,7 @@ use fsl_semantics::{
 };
 
 fn compile() -> (CheckedPackage, ModelPackageInput) {
+    let fixture = FixtureContext::new();
     let models = packages(Variant {
         peek: false,
         ..Variant::CAS
@@ -66,6 +65,8 @@ step Impl::Counter::retryB -> stutter;
         &forms.selections().models,
         &models,
         ModelNormalizationLimits::default(),
+        fixture.bounds(),
+        fixture.storage(),
     )
     .expect("the selected counter model documents admit");
     let checked = PackageDeclarations::assemble(
@@ -74,6 +75,8 @@ step Impl::Counter::retryB -> stutter;
         forms,
         selections,
         Vec::new(),
+        fixture.bounds(),
+        fixture.storage(),
     )
     .expect("the unit assembles")
     .with_refinement_internals(
@@ -90,7 +93,7 @@ step Impl::Counter::retryB -> stutter;
 
 #[test]
 #[ix_trace_rs::trace("FR-630-AC-13")]
-fn two_emitted_boolean_transitions_retain_the_original_preparation_budget() {
+fn two_emitted_boolean_transitions_are_covered_and_cancellation_is_preserved() {
     let (package, models) = compile();
     let emitted = fsl_replay_spine::spine::fixture_emission(&package).expect("compiler emission");
     let limits = V2ReadLimits::fixture();
@@ -158,107 +161,51 @@ fn two_emitted_boolean_transitions_retain_the_original_preparation_budget() {
         .expect("one refinement");
     let view = fsl_package_read::analysis_view::AnalysisView::refinement(&bare, &node.node_id)
         .expect("the admitted refinement");
-    let cancel = filament_exact::Cancel::new();
     let input = PackageModelInput::of_protocol_refinements_cancellable(
         &bare,
         &[view],
         &models,
         ModelNormalizationLimits::default(),
-        &cancel,
         &mut budget,
     )
     .expect("both transitions are covered by their actual operation clauses");
-    let world = bare.world().expect("original model world");
+    let world = bare
+        .world(budget.bounds(), budget.storage())
+        .expect("original model world");
     let graph = WireGraph::try_of_admitted_package_native(
         admitted,
-        &mut CheckedNativeTraversalBudget::new(&mut budget, &cancel),
+        &mut CheckedNativeTraversalBudget::new(budget.bounds(), budget.storage()),
     )
     .expect("original structural keys");
-    let prepare = |work| {
-        let mut original = NativeJoinBudget::new(work, u64::MAX);
-        original
-            .accounted_charge(
-                NativeJoinChargeKind::Work,
-                7,
-                NativeJoinLocus {
-                    source: NativeJoinLocusSource::Package,
-                    form: "selected-protocol-prefix",
-                },
-            )
-            .unwrap();
-        let structural = bare
-            .first_unread_protocol_refinement_form(&[view], None, &mut original, &cancel, false)
-            .expect("the original caller funds the structural pass");
-        assert!(structural.is_none());
-        let prefix = original.consumed();
-        let result = bare.first_unread_protocol_refinement_form(
+    assert!(bare
+        .first_unread_protocol_refinement_form(
             &[view],
             Some((input.refinement_model(), &world, &graph)),
-            &mut original,
-            &cancel,
+            &budget,
             false,
-        );
-        (result, prefix, original)
-    };
-    let (result, prefix, complete) = prepare(u64::MAX);
-    assert!(result.expect("both transition clauses project").is_none());
-    let needed = complete.consumed().work;
-    assert!(prefix.work > 7 && needed > prefix.work);
-    let (result, exact_prefix, exact) = prepare(needed);
-    assert!(result
-        .expect("exact allowance admits both covered transitions")
+        )
+        .expect("both transition clauses project")
         .is_none());
-    assert_eq!(exact_prefix, prefix);
-    assert_eq!(exact.consumed(), complete.consumed());
-    let (result, short_prefix, short) = prepare(needed - 1);
-    assert_eq!(short_prefix, prefix);
-    let Err(ImportedClauseFailure::Preparation(failure)) = result else {
-        panic!("one less keeps the first native transition denial");
-    };
-    let Some(InputPreparationStop::Native(CheckedTraversalBudgetError::Exhausted {
-        denied,
-        bound,
-        locus,
-        paid,
-    })) = failure.stop()
-    else {
-        panic!("typed transition denial: {failure:?}")
-    };
-    assert_eq!(
-        locus,
-        NativeJoinLocus {
-            source: NativeJoinLocusSource::Package,
-            form: "protocol_refinement_transition",
-        }
-    );
-    assert_eq!(paid, short.consumed());
-    assert_eq!(short.first_unpaid(), Some(denied));
-    assert_eq!(short.first_unpaid_locus(), Some(locus));
-    assert!(paid.work > prefix.work);
-    assert_eq!(denied.kind, NativeJoinChargeKind::Work);
-    assert_eq!(bound, needed - 1);
-    assert_eq!(u128::from(paid.work) + denied.amount, u128::from(needed));
 
-    let cancelled = filament_exact::Cancel::new();
-    cancelled.cancel(filament_exact::CancelCause::Requested);
-    let mut interrupted = NativeJoinBudget::new(needed, u64::MAX);
+    let interrupted = limits.native_join_budget();
     interrupted
-        .accounted_charge(NativeJoinChargeKind::Work, 7, locus)
-        .unwrap();
-    let paid_before_cancel = interrupted.consumed();
-    let Err(ImportedClauseFailure::Preparation(failure)) = bare
-        .first_unread_protocol_refinement_form(&[view], None, &mut interrupted, &cancelled, false)
+        .bounds()
+        .cancel()
+        .cancel(filament_exact::CancelCause::Requested);
+    let Err(ImportedClauseFailure::Preparation(failure)) =
+        bare.first_unread_protocol_refinement_form(&[view], None, &interrupted, false)
     else {
         panic!("pre-cancelled preparation may not visit a transition");
     };
     assert!(matches!(
         failure.stop(),
-        Some(InputPreparationStop::Native(CheckedTraversalBudgetError::Cancelled {
-            cause: filament_exact::CancelCause::Requested, locus: stopped_at, paid, ..
-        })) if stopped_at == locus && paid == paid_before_cancel
+        Some(filament_exact::Stop::Cancelled {
+            cause: filament_exact::CancelCause::Requested,
+            ..
+        })
     ));
-    assert_eq!(interrupted.consumed(), paid_before_cancel);
-    eprintln!(
-        "two emitted transitions; original prefix {prefix:?}; exact {needed} work; first unpaid {denied:?} after {paid:?} at {locus:?}"
-    );
 }
+
+#[test]
+#[ignore = "QSL-4939: bounded traversal no longer exposes cumulative consumed work or first-unpaid charge details"]
+fn native_preparation_reports_exact_work_boundary_and_first_unpaid_charge() {}

@@ -11,6 +11,7 @@
 pub(crate) use fsl_replay_base::proof_result::certificate_refusals::CheckerResourceRefusal;
 use ix_trace_rs::implements;
 
+use crate::certificate::exact_ops::{LentRoute, Route as _, Settle as _};
 use filament_canonical::{Encode, Error, Limits, Sink, Writer};
 use filament_exact::{
     LimitKind, Needed, OrderedOperands, OrderingOperator, Outcome, PhysicalStop, Rational,
@@ -18,9 +19,8 @@ use filament_exact::{
 };
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::identity_limits::IdentityLimits;
-use fsl_eval::simulation::model::ModelKeyError;
 use fsl_eval::context::EvalContext;
-use crate::certificate::exact_ops::{LentRoute, Route as _, Settle as _};
+use fsl_eval::simulation::model::ModelKeyError;
 use fsl_foundation::stop_record::NotAStop;
 use std::cell::RefCell;
 use std::cmp::Ordering;
@@ -415,12 +415,12 @@ mod tests {
     fn retained_measurement_tracks_only_successful_reservations() {
         let _ = crate::measurement_support::take_retained_bytes_measurement();
         let root = Root::new().with_retained_bytes(56);
-        let exec = root.exec();
-        let resources = CheckerResources {
-            exec: &exec,
+        let mut exec = root.ctx();
+        let mut resources = CheckerResources {
+            exec: &mut exec,
             identity: IdentityLimits::default(),
         };
-        let scope = Scope::borrow(&resources).expect("checker resource scope");
+        let scope = Scope::borrow(&mut resources).expect("checker resource scope");
         assert_eq!(scope.retain(37), Ok(()));
         assert_eq!(scope.retain(19), Ok(()));
         assert!(matches!(
@@ -440,11 +440,11 @@ mod tests {
     #[test]
     fn a_storage_stop_is_stopped_and_dropping_the_scope_releases_the_bytes() {
         let root = Root::new().with_retained_bytes(40);
-        let exec = root.exec();
+        let mut exec = root.ctx();
         {
-            let scope = Scope::new(&exec, IdentityLimits::default()).expect("scope");
+            let scope = Scope::new(&mut exec, IdentityLimits::default()).expect("scope");
             assert_eq!(scope.retain(30), Ok(()));
-            assert_eq!(exec.builder().live(), 30);
+            assert_eq!(scope.exec.read(|ctx| ctx.builder().live()), 30);
             let denied = scope.retain(11).expect_err("over the byte bound");
             let record = stopped(&denied);
             assert_eq!(record.cause, StopCause::StorageLimit);
@@ -464,8 +464,8 @@ mod tests {
         ] {
             let cancel = Cancel::new();
             let root = Root::with_cancel(&cancel);
-            let exec = root.exec();
-            let scope = Scope::new(&exec, IdentityLimits::default()).expect("uncancelled");
+            let mut exec = root.ctx();
+            let scope = Scope::new(&mut exec, IdentityLimits::default()).expect("uncancelled");
             assert_eq!(scope.poll(), Ok(()));
             cancel.cancel(cause);
             let stop = scope.poll().expect_err("cancelled");
@@ -485,8 +485,8 @@ mod tests {
         let cancel = Cancel::new();
         cancel.cancel(CancelCause::Deadline);
         let root = Root::with_cancel(&cancel);
-        let exec = root.exec();
-        let refused = Scope::new(&exec, IdentityLimits::default())
+        let mut exec = root.ctx();
+        let refused = Scope::new(&mut exec, IdentityLimits::default())
             .err()
             .expect("cancelled before the first poll");
         assert_eq!(stopped(&refused).cause, StopCause::Deadline);
@@ -500,15 +500,16 @@ mod tests {
             ..crate::exec_fixture::LIMITS
         };
         let root = Root::with_limits(limits, &Cancel::new());
-        let exec = root.exec();
-        let scope = Scope::new(&exec, IdentityLimits::default()).expect("scope");
+        let mut exec = root.ctx();
+        let scope = Scope::new(&mut exec, IdentityLimits::default()).expect("scope");
         let refused = scope
             .integer_text(&Integer::from(1000_u64))
             .expect_err("ten bits against an eight-bit limit");
         let record = stopped(&refused);
         assert_eq!(record.cause, StopCause::ValueLimit);
         assert_eq!(record.bound, Some(8));
-        let fresh = Scope::new(&exec, IdentityLimits::default()).expect("scope");
+        drop(scope);
+        let fresh = Scope::new(&mut exec, IdentityLimits::default()).expect("scope");
         assert_eq!(
             fresh.integer_text(&Integer::from(200_u64)),
             Ok("200".to_owned())
@@ -519,13 +520,13 @@ mod tests {
     #[test]
     fn canonical_fields_keep_the_nondefault_identity_ceiling() {
         let root = Root::new();
-        let exec = root.exec();
+        let mut exec = root.ctx();
         let identity = IdentityLimits::default().with_input_bytes(4);
-        let resources = CheckerResources {
-            exec: &exec,
+        let mut resources = CheckerResources {
+            exec: &mut exec,
             identity,
         };
-        let scope = Scope::borrow(&resources).expect("original resources");
+        let scope = Scope::borrow(&mut resources).expect("original resources");
         assert_eq!(scope.identity(), identity);
         assert!(matches!(
             scope.canonical_encode(&serde_json::Value::String("abc".to_owned())),

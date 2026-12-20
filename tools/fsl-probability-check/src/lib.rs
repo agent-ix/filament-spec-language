@@ -201,16 +201,6 @@ fn check<C: Compiler>(request: Request, cancel: &Cancel) -> Result<Value, String
         named.iter().map(|source| ("source".to_owned(), source)),
     )
     .map_err(|error| error.to_string())?;
-    let node = fsl_foundation::node_wire::node_key_from_text(request.item.node_id.get())
-        .map_err(|error| error.to_string())?;
-    let item = ObligationIdentity::new(
-        node,
-        request
-            .item
-            .model
-            .map(fsl_package_base::obligation_identity::ModelIdentity::new),
-        request.item.ordinal,
-    );
     let operands = request
         .limits
         .stages
@@ -219,6 +209,28 @@ fn check<C: Compiler>(request: Request, cancel: &Cancel) -> Result<Value, String
         .collect::<Vec<_>>();
     let caller = fsl_replay::CallerLimits::from_operands(operands.iter().map(String::as_str))
         .map_err(|error| error.to_string())?;
+    let bounds = fsl_replay_spine::route::route_bounds(caller.value, cancel);
+    let ctx = fsl_replay_spine::route::route_ctx(
+        &bounds,
+        filament_eval::StorageLimits {
+            pending_bytes: request.limits.storage_bytes,
+            builder_bytes: request.limits.storage_bytes,
+        },
+    );
+    let node = fsl_foundation::node_wire::node_key_from_text(
+        request.item.node_id.get(),
+        &bounds,
+        ctx.pending(),
+    )
+    .map_err(|stop| format!("{stop:?}"))?;
+    let item = ObligationIdentity::new(
+        node,
+        request
+            .item
+            .model
+            .map(fsl_package_base::obligation_identity::ModelIdentity::new),
+        request.item.ordinal,
+    );
     let initial: Vec<DocumentRef> = request
         .initial
         .into_iter()
@@ -317,8 +329,18 @@ fn check<C: Compiler>(request: Request, cancel: &Cancel) -> Result<Value, String
     };
     Ok(match result {
         ExactProbabilityCertificateCheck::Accepted(accepted) => {
+            let numerator = accepted
+                .value()
+                .numerator()
+                .to_decimal_text(&bounds, ctx.pending())
+                .map_err(|stop| format!("{stop:?}"))?;
+            let denominator = accepted
+                .value()
+                .denominator()
+                .to_decimal_text(&bounds, ctx.pending())
+                .map_err(|stop| format!("{stop:?}"))?;
             let mut output = json!({"status":"accepted", "value": {
-                "numerator": accepted.value().numerator().to_string(), "denominator": accepted.value().denominator().to_string(),
+                "numerator": numerator.as_str(), "denominator": denominator.as_str(),
             }});
             if !accepted.policy().is_empty() {
                 output["policy"] = Value::Array(policy_rows(accepted.policy())?);
@@ -407,6 +429,14 @@ fn check_undefined<C: Compiler>(request: Request, cancel: &Cancel) -> Result<Val
         .collect::<Vec<_>>();
     let caller = CallerLimits::from_operands(stage_operands.iter().map(String::as_str))
         .map_err(|error| error.to_string())?;
+    let bounds = fsl_replay_spine::route::route_bounds(caller.value, cancel);
+    let mut ctx = fsl_replay_spine::route::route_ctx(
+        &bounds,
+        filament_eval::StorageLimits {
+            pending_bytes: request.limits.storage_bytes,
+            builder_bytes: request.limits.storage_bytes,
+        },
+    );
     let spine_limits = caller.spine;
     let source_input = ParseRequest {
         source: &identity,
@@ -420,7 +450,7 @@ fn check_undefined<C: Compiler>(request: Request, cancel: &Cancel) -> Result<Val
             .into_value();
     let packages = checker_package_input(document_bytes.iter().map(Vec::as_slice))
         .map_err(|error| format!("domain package refused: {error:?}"))?;
-    let models = spine::select(&parsed, &packages, spine_limits.model, cancel)
+    let models = spine::select(&parsed, &packages, spine_limits.model, &bounds, ctx.pending())
         .map_err(|error| format!("model selection refused: {error:?}"))?
         .into_value();
     let mut reply = None;
@@ -436,7 +466,8 @@ fn check_undefined<C: Compiler>(request: Request, cancel: &Cancel) -> Result<Val
             models: &models,
             dependencies: &DependencyInput::default(),
             limits: spine_limits,
-            cancel,
+            bounds: &bounds,
+            storage: ctx.pending(),
             integer_division: None,
             temporal_selections: &[],
             clocks: None,
@@ -449,8 +480,12 @@ fn check_undefined<C: Compiler>(request: Request, cancel: &Cancel) -> Result<Val
         .ok_or_else(|| "kernel checking returned no result".to_owned())?
         .map_err(|error| format!("kernel checking refused: {error:?}"))?;
 
-    let node = fsl_foundation::node_wire::node_key_from_text(request.item.node_id.get())
-        .map_err(|error| error.to_string())?;
+    let node = fsl_foundation::node_wire::node_key_from_text(
+        request.item.node_id.get(),
+        &bounds,
+        ctx.pending(),
+    )
+    .map_err(|stop| format!("{stop:?}"))?;
     let item = ObligationIdentity::new(
         node,
         request
@@ -485,14 +520,6 @@ fn check_undefined<C: Compiler>(request: Request, cancel: &Cancel) -> Result<Val
                 .map(|reference| (reference, bytes.clone()))
         })
         .collect();
-    let bounds = filament_exact::Bounds::new(caller.value, cancel.clone());
-    let mut ctx = fsl_replay_spine::route::route_ctx(
-        &bounds,
-        filament_eval::StorageLimits {
-            pending_bytes: request.limits.storage_bytes,
-            builder_bytes: request.limits.storage_bytes,
-        },
-    );
     let simulation = ModelSimulationRequest {
         input: ModelCheckInput::source(checked.package()),
         packages: &packages,
@@ -556,7 +583,8 @@ fn check_undefined<C: Compiler>(request: Request, cancel: &Cancel) -> Result<Val
         .iter()
         .find(|claim| checker_claim_identity(claim).is_some_and(|identity| identity == item))
         .ok_or_else(|| "claim identity refused".to_owned())?;
-    let bound = checker_claim_bound(claim.form())
+    let bound = checker_claim_bound(claim.form(), &bounds, ctx.pending())
+        .map_err(|stop| format!("{stop:?}"))?
         .ok_or_else(|| "the checked claim has no probabilistic bound".to_owned())?;
     let occurrence = claim
         .occurrence()
@@ -578,6 +606,7 @@ fn check_undefined<C: Compiler>(request: Request, cancel: &Cancel) -> Result<Val
                 .state_key(
                     state,
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    &ctx,
                 )
                 .ok()
                 .map(|(_, key)| key)
@@ -625,7 +654,11 @@ fn checker_claim_identity(claim: &CheckedProbabilisticClaim) -> Option<Obligatio
 
 /// Independently derive the exact claim-bound object expected by the checker.
 #[implements("FSpec-FR-413-AC-17")]
-fn checker_claim_bound(form: &ProbForm) -> Option<ProbabilisticBound> {
+fn checker_claim_bound(
+    form: &ProbForm,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<Option<ProbabilisticBound>, filament_exact::Stop> {
     let (form, bound, level) = match form {
         ProbForm::Reach { bound, .. } | ProbForm::Probability { bound, .. } => {
             ("probability", bound, None)
@@ -636,7 +669,7 @@ fn checker_claim_bound(form: &ProbForm) -> Option<ProbabilisticBound> {
         ProbForm::ExpectedReward { bound, .. } => ("expected-total", bound, None),
         ProbForm::MeanTime { bound, .. } => ("expected-elapsed", bound, None),
     };
-    checker_bound_from_parts(form, bound, level)
+    checker_bound_from_parts(form, bound, level, bounds, storage)
 }
 
 /// Build the checker-side bound spelling from the claim's typed components.
@@ -645,7 +678,9 @@ fn checker_bound_from_parts(
     form: &str,
     bound: &Bound,
     level: Option<&Rational>,
-) -> Option<ProbabilisticBound> {
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<Option<ProbabilisticBound>, filament_exact::Stop> {
     let (comparison, threshold) = match bound {
         Bound::AtLeast(threshold) => ("greater-or-equal", threshold),
         Bound::AtMost(threshold) => ("less-or-equal", threshold),
@@ -653,12 +688,12 @@ fn checker_bound_from_parts(
     let mut wire = json!({
         "type": form,
         "comparison": comparison,
-        "threshold": RationalObject::value(threshold),
+        "threshold": RationalObject::value(threshold, bounds, storage)?,
     });
     if let Some(level) = level {
-        wire["level"] = RationalObject::value(level);
+        wire["level"] = RationalObject::value(level, bounds, storage)?;
     }
-    ProbabilisticBound::read(&wire).ok()
+    Ok(ProbabilisticBound::read(&wire).ok())
 }
 
 /// The checker-selected policy as `{state, action}` rows: the state's
@@ -938,6 +973,7 @@ mod tests {
     use super::*;
     use filament_exact::Integer;
     use fsl_replay::{ProbabilityDocumentPathSegment, ProbabilityDocumentWireLocus};
+    use fsl_replay::test_support::prelude::*;
     use ix_trace_rs::trace;
 
     #[test]
@@ -1015,8 +1051,16 @@ mod tests {
         )
         .unwrap()
         .into_value();
+        let context = FixtureContext::new();
         assert!(
-            fsl_replay::spine::select(&parsed, &packages, limits.model, &cancel).is_err(),
+            fsl_replay::spine::select(
+                &parsed,
+                &packages,
+                limits.model,
+                context.bounds(),
+                context.storage(),
+            )
+            .is_err(),
             "FSL package selection must reject the semantically inconsistent neutral input"
         );
     }
@@ -1132,8 +1176,16 @@ mod tests {
     fn checker_derives_the_written_quantile_bound_from_its_typed_parts() {
         let threshold = Rational::new(Integer::from(3_i64), Integer::from(4_i64)).unwrap();
         let level = Rational::new(Integer::from(1_i64), Integer::from(2_i64)).unwrap();
-        let bound = checker_bound_from_parts("quantile", &Bound::AtMost(threshold), Some(&level))
-            .expect("typed quantile bound has a wire form");
+        let context = FixtureContext::new();
+        let bound = checker_bound_from_parts(
+            "quantile",
+            &Bound::AtMost(threshold),
+            Some(&level),
+            context.bounds(),
+            context.storage(),
+        )
+        .expect("fixture values fit the context")
+        .expect("typed quantile bound has a wire form");
 
         assert_eq!(
             serde_json::to_value(bound).expect("serializes"),

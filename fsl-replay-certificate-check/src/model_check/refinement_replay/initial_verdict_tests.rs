@@ -40,9 +40,12 @@ fn initial_native_allocation_keeps_its_original_mapping_and_cause() {
         unreachable!()
     };
     let original_cause = std::ptr::from_ref(cause.as_ref());
+    let root = crate::exec_fixture::Root::new();
+    let ctx = root.ctx();
     let refusal = initial_verdict(
         StepVerdict::Undetermined(Undetermined::Mapping(original)),
         0,
+        &ctx,
     )
     .expect_err("a native allocator failure cannot become semantic parity");
     assert_eq!(
@@ -76,17 +79,15 @@ fn initial_native_allocation_keeps_its_original_mapping_and_cause() {
 fn initial_native_stop_is_a_stop_never_a_verdict() {
     let cancel = Cancel::new();
     let root = crate::exec_fixture::Root::with_cancel(&cancel);
-    let exec = root.exec();
     cancel.cancel(CancelCause::Deadline);
-    let record = exec
-        .stop_record(Stop::Cancelled {
-            cause: CancelCause::Deadline,
-        })
-        .expect("a cancel is a stop");
-    let original = mapping(ClauseOutcome::Stopped(record));
+    let original = mapping(ClauseOutcome::KernelStopped(Stop::Cancelled {
+        cause: CancelCause::Deadline,
+    }));
+    let ctx = root.ctx();
     let refusal = initial_verdict(
         StepVerdict::Undetermined(Undetermined::Mapping(original)),
         0,
+        &ctx,
     )
     .expect_err("a stop settles nothing about the initial state");
     assert!(matches!(

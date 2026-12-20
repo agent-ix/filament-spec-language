@@ -11,7 +11,7 @@ use super::*;
 
 #[cfg(test)]
 pub(super) fn rational(value: i64) -> Rational {
-    Rational::new(Integer::from(value), Integer::one()).expect("a small integer rational")
+    fsl_replay_base::test_support::fixture_rational(value, 1)
 }
 
 #[cfg(feature = "test-support")]
@@ -2876,9 +2876,7 @@ fn check_document_bytes(
             let rank = ranks.get(key).ok_or(ProbabilityDocumentError::Malformed)?;
             let progress = state.choices.iter().flatten().any(|edge| {
                 positive(&edge.probability)
-                    && values
-                        .get(&edge.target)
-                        .is_some_and(positive)
+                    && values.get(&edge.target).is_some_and(positive)
                     && ranks
                         .get(&edge.target)
                         .is_some_and(|successor| successor < rank)
@@ -3544,6 +3542,7 @@ pub(super) fn certificate_identity(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fsl_replay_base::test_support::prelude::*;
     use ix_trace_rs::trace;
 
     #[trace("TC-636", "FR-282-AC-21")]
@@ -3581,10 +3580,10 @@ mod tests {
         let cancel = Cancel::new();
         let original = document();
         let probability = write_probability_certificate(&original, limits(), &cancel).unwrap();
-        let mut reward = original.clone();
+        let mut reward = document();
         reward.reward = Some(ProbabilityRewardObjective {
             model: reward.identity.node().clone(),
-            name: filament_exact::Identifier::new("cost").unwrap(),
+            name: fsl_replay_base::test_support::fixture_identifier("cost"),
             unit: None,
         });
         reward.values[0].value = rational(4);
@@ -3676,21 +3675,33 @@ mod tests {
         let mut reward = document();
         let mut node = reward.identity.node().clone();
         for _ in 0..256 {
-            node = filament_exact::NodeKey::try_new(
+            node = filament_exact::NodeKey::construct(
                 "unit".to_owned(),
                 vec![filament_exact::PathSegment::Node(node)],
                 0,
+                fsl_replay_base::test_support::fixture_bounds(),
+                fsl_replay_base::test_support::fixture_storage(),
             )
             .unwrap();
         }
         for unit in [
-            filament_exact::UnitId::declared(node.clone()),
-            filament_exact::UnitId::compound(vec![(node, Integer::from(-1_i64))]),
-            filament_exact::UnitId::compound(Vec::new()),
+            filament_exact::UnitId::Declared(node.clone()),
+            filament_exact::UnitId::from_compound_terms(
+                vec![(node, Integer::from(-1_i64))],
+                fsl_replay_base::test_support::fixture_bounds(),
+                fsl_replay_base::test_support::fixture_storage(),
+            )
+            .unwrap(),
+            filament_exact::UnitId::from_compound_terms(
+                Vec::new(),
+                fsl_replay_base::test_support::fixture_bounds(),
+                fsl_replay_base::test_support::fixture_storage(),
+            )
+            .unwrap(),
         ] {
             reward.reward = Some(ProbabilityRewardObjective {
                 model: reward.identity.node().clone(),
-                name: filament_exact::Identifier::new("cost").unwrap(),
+                name: fsl_replay_base::test_support::fixture_identifier("cost"),
                 unit: Some(unit),
             });
             let bytes = write_probability_certificate(&reward, limits(), &cancel).unwrap();
@@ -3939,9 +3950,7 @@ mod tests {
     }
 
     fn chain_document() -> ProbabilityCertificateDocument {
-        let ratio = |numerator: i64, denominator: i64| {
-            Rational::new(numerator.into(), denominator.into()).expect("nonzero denominator")
-        };
+        let ratio = |numerator: i64, denominator: i64| fixture_rational(numerator, denominator);
         let mut original = document();
         original.timed = Some(TimedProbabilityObjective {
             route: TimedProbabilityRoute::Region,
@@ -4209,10 +4218,12 @@ mod tests {
     fn structural_identity_nesting_uses_the_shared_iterative_codec() {
         let mut node = crate::fixture_node(1);
         for ordinal in 1..=200 {
-            node = filament_exact::NodeKey::new(
-                "fixture",
+            node = filament_exact::NodeKey::construct(
+                "fixture".to_owned(),
                 vec![filament_exact::PathSegment::Node(node)],
                 ordinal,
+                fsl_replay_base::test_support::fixture_bounds(),
+                fsl_replay_base::test_support::fixture_storage(),
             )
             .unwrap();
         }

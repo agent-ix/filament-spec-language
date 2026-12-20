@@ -1144,34 +1144,25 @@ impl LawCell {
         bound: u64,
         budget: &mut Budget<'_, '_>,
     ) -> Result<bool, Error> {
-        let origin = Integer::from(self.shift);
+        let origin = budget.meter.copy_integer(&Integer::from(self.shift))?;
         match place {
             ClockPlace::Integer(value) => {
-                self.equal_constant(self.winner, &origin.add(&Integer::from(value)), budget)?
+                let endpoint = budget.plus(&origin, &Integer::from(value))?;
+                self.equal_constant(self.winner, &endpoint, budget)?
             }
             ClockPlace::Open { integer, .. } => {
-                self.bound(
-                    self.winner,
-                    0,
-                    &origin.add(&Integer::from(integer).add(&Integer::from(1_u64))),
-                    true,
-                    budget,
-                )?;
-                self.bound(
-                    0,
-                    self.winner,
-                    &origin.add(&Integer::from(integer)).neg(),
-                    true,
-                    budget,
-                )?;
+                let next = budget.plus(&Integer::from(integer), &Integer::from(1_u64))?;
+                let upper = budget.plus(&origin, &next)?;
+                self.bound(self.winner, 0, &upper, true, budget)?;
+                let lower = budget.plus(&origin, &Integer::from(integer))?;
+                let lower = budget.negate(&lower)?;
+                self.bound(0, self.winner, &lower, true, budget)?;
             }
-            ClockPlace::Saturated => self.bound(
-                0,
-                self.winner,
-                &origin.add(&Integer::from(bound)).neg(),
-                true,
-                budget,
-            )?,
+            ClockPlace::Saturated => {
+                let lower = budget.plus(&origin, &Integer::from(bound))?;
+                let lower = budget.negate(&lower)?;
+                self.bound(0, self.winner, &lower, true, budget)?;
+            }
         }
         Ok(!self.relation.is_empty())
     }

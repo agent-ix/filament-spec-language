@@ -4,11 +4,12 @@
 use super::*;
 use crate::spine::{self, ComposedUnit};
 use filament_eval::FamilyOutcome;
-use filament_exact::{FieldValue, Integer, ObjectId, Outcome, UniverseId};
+use filament_exact::{FieldValue, Outcome, UniverseId};
 use filament_semantic_value::catalog::UndefinedCoded;
 use filament_semantic_value::object_closure::ObjectClosure;
 use fsl_eval::simulation::model::PackageModelInput;
 use fsl_model_intake::package_input;
+use fsl_replay_base::test_support::prelude::*;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use ix_trace_rs::trace;
 
@@ -21,8 +22,14 @@ fn fixture(
     ComposedUnit,
     fsl_semantics::model::intake::ModelPackageInput,
 ) {
-    let packages = package_input([crate::reference_fixture::DOMAIN_PACKAGE.as_bytes()])
-        .expect("the real ConfigVersion domain admits");
+    let root = crate::exec_fixture::Root::new();
+    let context = root.ctx();
+    let packages = package_input(
+        [crate::reference_fixture::DOMAIN_PACKAGE.as_bytes()],
+        context.bounds(),
+        context.builder(),
+    )
+    .expect("the real ConfigVersion domain admits");
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\
@@ -61,17 +68,40 @@ fn reference(unit: &ComposedUnit, clause: &CheckedHyperClause) -> ObjectReferenc
     let key = unit
         .package
         .checked()
-        .object_type_key(&object_type.clone())
+        .object_type_key(&object_type)
         .expect("the actual checked object type resolves");
-    let universe = fsl_semantics::model::key::object_type_node_key(key)
-        .expect("the domain declaration has its structural universe key");
-    ObjectReference::new(
-        UniverseId::new(universe),
+    let universe = fsl_semantics::model::key::object_type_node_key(
+        key,
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("the domain declaration has its structural universe key");
+    fsl_replay_base::test_support::fixture_object_reference(
+        UniverseId::construct(
+            universe,
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        )
+        .expect("the fixture universe fits"),
         object_type,
-        ObjectId::new("v").expect("nonempty key"),
+        "v",
+    )
+}
+fn with_identity(reference: &ObjectReference, identity: &str) -> ObjectReference {
+    let universe = UniverseId::construct(
+        reference.universe().root_type().clone(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("the fixture universe fits");
+    fsl_replay_base::test_support::fixture_object_reference(
+        universe,
+        reference.object_type().clone(),
+        identity,
     )
 }
 fn environment(unit: &ComposedUnit, key: &ObjectReference, version: i64) -> ObjectEnvironment {
+    let fixture = FixtureContext::new();
     ObjectEnvironment::new(
         ObjectClosure::new(
             unit.package.checked().scope().types(),
@@ -79,10 +109,12 @@ fn environment(unit: &ComposedUnit, key: &ObjectReference, version: i64) -> Obje
                 key.clone(),
                 vec![(
                     "versionNumber",
-                    FieldValue::Present(Value::Integer(Integer::from(version))),
+                    FieldValue::Present(Value::Integer(fixture_integer_value(i128::from(version)))),
                 )],
             )],
             &[],
+            fixture.bounds(),
+            fixture.storage(),
         )
         .expect("the typed model object closure admits"),
     )
@@ -109,7 +141,7 @@ fn source_atom_reads_each_actual_component_with_one_shared_reference() {
     let zero = environment(&unit, &reference, 0);
     let one = environment(&unit, &reference, 1);
     let root = crate::exec_fixture::Root::new();
-    let exec = root.exec();
+    let mut context = root.ctx();
     let package = SubjectPackage::Source {
         package: &unit.package,
         read: None,
@@ -123,7 +155,7 @@ fn source_atom_reads_each_actual_component_with_one_shared_reference() {
                 bindings(clause, &reference),
                 &components,
                 None,
-                &exec,
+                context.exec_mut(),
             )
             .expect("the real source atom evaluates"),
             expected,
@@ -156,7 +188,7 @@ fn absent_parameter_survives_helper_argument_and_let_until_its_actual_read() {
         })
         .collect();
     let root = crate::exec_fixture::Root::new();
-    let exec = root.exec();
+    let mut context = root.ctx();
     let result = evaluate_hyper_atom(
         &SubjectPackage::Source {
             package: &unit.package,
@@ -167,7 +199,7 @@ fn absent_parameter_survives_helper_argument_and_let_until_its_actual_read() {
         slots,
         &[&absent, &present],
         None,
-        &exec,
+        context.exec_mut(),
     )
     .expect("absence is a typed evaluation result");
     let FamilyOutcome::FamilyEvaluated(FamilyResult::Undefined(cause)) = result.outcome else {
@@ -230,16 +262,21 @@ fn admitted_package_atom_uses_its_own_projection_and_component_slots() {
             &mut joins,
         )
         .expect("the actual package supplies admit");
-    let input = PackageModelInput::of(&bare, &packages, ModelNormalizationLimits::default())
-        .expect("the original package model metadata admits");
+    let root = crate::exec_fixture::Root::new();
+    let mut context = root.ctx();
+    let input = PackageModelInput::of(
+        &bare,
+        &packages,
+        ModelNormalizationLimits::default(),
+        &mut joins,
+    )
+    .expect("the original package model metadata admits");
     let claim = source_clause
         .occurrence()
         .expect("the assembled source clause has its occurrence");
     let rebuilt = input
-        .hyper_clause(claim, 10000)
+        .hyper_clause(claim, 10000, context.bounds(), context.builder())
         .expect("the admitted clause rebuilds");
-    let root = crate::exec_fixture::Root::new();
-    let exec = root.exec();
     truth(
         evaluate_hyper_atom(
             &SubjectPackage::Package(&input),
@@ -248,7 +285,7 @@ fn admitted_package_atom_uses_its_own_projection_and_component_slots() {
             bindings(&rebuilt, &reference),
             &[&zero, &one],
             None,
-            &exec,
+            context.exec_mut(),
         )
         .expect("the actual bytes-only atom evaluates"),
         false,
@@ -261,11 +298,7 @@ fn an_absent_reference_naming_no_absent_parameter_faults_instead_of_naming_anoth
     let (unit, _) = fixture("v.versionNumber @ a = v.versionNumber @ b", "");
     let clause = clause(&unit);
     let named = reference(&unit, clause);
-    let other = ObjectReference::new(
-        named.universe().clone(),
-        named.object_type().clone(),
-        ObjectId::new("w").expect("nonempty key"),
-    );
+    let other = with_identity(&named, "w");
     let reads = BTreeMap::new();
     let (context, _) = Context::bind(
         vec![
@@ -274,11 +307,7 @@ fn an_absent_reference_naming_no_absent_parameter_faults_instead_of_naming_anoth
                 population: fsl_semantics::model::key::PopulationKey::decode("first".to_owned()),
             },
             HyperSlot::Absent {
-                key: ObjectReference::new(
-                    other.universe().clone(),
-                    other.object_type().clone(),
-                    ObjectId::new("x").expect("nonempty key"),
-                ),
+                key: with_identity(&other, "x"),
                 population: fsl_semantics::model::key::PopulationKey::decode("second".to_owned()),
             },
         ],
@@ -309,11 +338,14 @@ fn a_node_naming_no_component_faults_with_two_environments_and_reads_the_only_on
         matches!(context.objects(node), Err(Halt::Fault(_))),
         "a node that names no component must not read component 0 of two"
     );
+    let root = crate::exec_fixture::Root::new();
+    let mut execution = root.ctx();
     let reference_fault = context.reference(
         node,
         World::Source(unit.package.checker_record()),
         reference.object_type(),
         b"v",
+        execution.exec_mut(),
     );
     assert!(matches!(reference_fault, Err(Halt::Fault(_))));
 

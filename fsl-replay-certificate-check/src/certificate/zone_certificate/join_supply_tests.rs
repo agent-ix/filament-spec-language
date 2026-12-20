@@ -3,6 +3,7 @@
 //! the checker constructs its model input.
 
 use super::{bare_from_abstract_model_join_supply, AbstractModelJoinSupply};
+use crate::exec_fixture::Root;
 use fsl_package_base::V2ReadLimits;
 use ix_trace_rs::trace;
 use serde_json::json;
@@ -75,8 +76,11 @@ fn fixture() -> Fixture {
             }),
         ]);
     let model_document = serde_json::to_vec(&model).expect("model fixture serializes");
+    let root = Root::new();
+    let ctx = root.ctx();
     let packages =
-        fsl_model_intake::package_input([model_document.as_slice()]).expect("model fixture admits");
+        fsl_model_intake::package_input([model_document.as_slice()], ctx.bounds(), ctx.builder())
+            .expect("model fixture admits");
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
@@ -105,17 +109,26 @@ fn fixture() -> Fixture {
         crate::ReplayLimits::default(),
     ))
     .expect("the identity source compiles");
-    let package = fsl_package_read::internal::test_support::package_admission::admit_checked_package(
-        compiled.package().bytes(),
-        &packages,
-        V2ReadLimits::fixture(),
-    )
-    .expect("the checked package admits");
+    let package =
+        fsl_package_read::internal::test_support::package_admission::admit_checked_package(
+            compiled.package().bytes(),
+            &packages,
+            V2ReadLimits::fixture(),
+        )
+        .expect("the checked package admits");
     let mut join_budget = V2ReadLimits::fixture().native_join_budget();
-    let identities = fsl_package_read::source_read::identity_rows(compiled.emission(), &package, &mut join_budget)
-        .expect("identity rows");
-    let equality = fsl_package_read::source_read::equality_witness(compiled.emission(), &package, &mut join_budget)
-        .expect("equality rows");
+    let identities = fsl_package_read::source_read::identity_rows(
+        compiled.emission(),
+        &package,
+        &mut join_budget,
+    )
+    .expect("identity rows");
+    let equality = fsl_package_read::source_read::equality_witness(
+        compiled.emission(),
+        &package,
+        &mut join_budget,
+    )
+    .expect("equality rows");
     Fixture {
         package,
         supply: AbstractModelJoinSupply {
@@ -156,17 +169,26 @@ fn source_fixture(source: &str) -> (Fixture, Vec<Vec<fsl_package_base::SourceObj
         crate::ReplayLimits::default(),
     ))
     .expect("the source fixture compiles");
-    let package = fsl_package_read::internal::test_support::package_admission::admit_checked_package(
-        compiled.package().bytes(),
-        &packages,
-        V2ReadLimits::fixture(),
-    )
-    .expect("the compiled package admits");
+    let package =
+        fsl_package_read::internal::test_support::package_admission::admit_checked_package(
+            compiled.package().bytes(),
+            &packages,
+            V2ReadLimits::fixture(),
+        )
+        .expect("the compiled package admits");
     let mut join_budget = V2ReadLimits::fixture().native_join_budget();
-    let identities = fsl_package_read::source_read::identity_rows(compiled.emission(), &package, &mut join_budget)
-        .expect("identity rows");
-    let equality = fsl_package_read::source_read::equality_witness(compiled.emission(), &package, &mut join_budget)
-        .expect("equality rows");
+    let identities = fsl_package_read::source_read::identity_rows(
+        compiled.emission(),
+        &package,
+        &mut join_budget,
+    )
+    .expect("identity rows");
+    let equality = fsl_package_read::source_read::equality_witness(
+        compiled.emission(),
+        &package,
+        &mut join_budget,
+    )
+    .expect("equality rows");
     let members = compiled.emission().source_object_member_facts().to_vec();
     (
         Fixture {
@@ -186,10 +208,12 @@ fn gate(fixture: &Fixture, supply: &AbstractModelJoinSupply) -> bool {
 }
 
 fn identity_file(fixture: &Fixture) -> serde_json::Value {
+    let root = Root::new();
+    let ctx = root.ctx();
     let bytes = fixture
         .supply
         .identities
-        .to_bytes(&fixture.package)
+        .to_bytes(&fixture.package, ctx.bounds(), ctx.builder())
         .expect("fixture identity rows serialize");
     serde_json::from_slice(&bytes).expect("fixture identity rows are JSON")
 }
@@ -265,7 +289,7 @@ fn source_anchor_and_parallel_object_facts_are_required_before_model_intake() {
     wrong[0][0].presence = filament_exact::Presence::Optional;
     check_members(wrong);
     let mut wrong = members.clone();
-    wrong[0][0].value_type = Some(filament_exact::ValueType::Boolean);
+    wrong[0][0].value_type = Some(std::sync::Arc::new(filament_exact::ValueType::Boolean));
     check_members(wrong);
     let mut wrong = operations.clone();
     wrong[0][0].identity = "Node::other".into();
@@ -516,8 +540,12 @@ fn equality_requires_complete_applications_facts_occurrences_and_units() {
     let facts = rows.facts().to_vec();
     let units = rows.source_units().to_vec();
     let admits = |applications, facts, units| {
-        let equality =
-            fsl_package_read::equality_file::ReadEqualityRows::of_rows(&fixture.package, applications, facts, units);
+        let equality = fsl_package_read::equality_file::ReadEqualityRows::of_rows(
+            &fixture.package,
+            applications,
+            facts,
+            units,
+        );
         gate(
             &fixture,
             &AbstractModelJoinSupply {
@@ -646,8 +674,10 @@ fn a_well_formed_alternate_source_record_key_changes_the_admitted_mapping() {
             &mut budget,
         )
         .expect("the swapped supply stays within the native join budget");
+    let root = Root::new();
+    let ctx = root.ctx();
     let world = bare
-        .world()
+        .world(ctx.bounds(), ctx.builder())
         .expect("the accepted swapped join builds a model world");
     assert!(world.types().composites().any(|record| {
         record.name() == first_name.as_ref() && record.key() == second_record_key

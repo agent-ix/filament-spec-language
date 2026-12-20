@@ -167,6 +167,5 @@ fn candidate_lasso_has_fair_run_inner(
             [recurring_identity],
         ));
     }
-    has_fair_cycle(&graph, &reachable, &constraints, exec)
-        .map_err(CandidateLivenessError::Fairness)
+    has_fair_cycle(&graph, &reachable, &constraints, exec).map_err(CandidateLivenessError::Fairness)
 }

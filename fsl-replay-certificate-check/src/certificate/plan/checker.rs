@@ -347,12 +347,7 @@ pub fn check_plan_certificate(
         })
     })?;
     let mut rules = super::reader::CheckedPlanReader::new(
-        package,
-        synthesis,
-        &system,
-        policies,
-        exec,
-        check_work,
+        package, synthesis, &system, policies, exec, check_work,
     )
     .map_err(|error| match error {
         super::reader::PlanReaderError::Policy(original) => stop_cause(original.into()),
@@ -487,25 +482,32 @@ fn check_package_plan<'a>(
     let time = owner
         .plan_time_source(&projected, exec.bounds(), exec.builder())
         .map_err(kernel_cause)?;
-    let system = ModelSystem::over_model(
-        input,
-        &view.domain_package().model_selection.identity,
-        exec,
-    )
-    .map_err(|original| {
-        admission_failure(original, |refused| pending(PendingPackageForm::Model(refused)))
-    })?;
+    let system =
+        ModelSystem::over_model(input, &view.domain_package().model_selection.identity, exec)
+            .map_err(|original| {
+                admission_failure(original, |refused| {
+                    pending(PendingPackageForm::Model(refused))
+                })
+            })?;
     let shape = owner
-        .admit_plan_shape(&projected, view, &system, time, exec.bounds(), exec.builder())
+        .admit_plan_shape(
+            &projected,
+            view,
+            &system,
+            time,
+            exec.bounds(),
+            exec.builder(),
+        )
         .map_err(pending)?;
     let bounds = projected.population_bounds();
     if !bounds.is_empty() {
-        let initial = system
-            .try_initial(exec)
-            .map_err(|original| match expansion_stop(original) {
-                Stop::Cause(cause) => cause,
-                Stop::Error(original) => native_failure(original),
-            })?;
+        let initial =
+            system
+                .try_initial(exec)
+                .map_err(|original| match expansion_stop(original) {
+                    Stop::Cause(cause) => cause,
+                    Stop::Error(original) => native_failure(original),
+                })?;
         if let Some((population, count, maximum)) = system
             .violated_plan_population_bound(shape.shape(), bounds, &initial, exec)
             .map_err(|original| stop_cause(original.into()))?
@@ -529,12 +531,8 @@ fn check_package_plan<'a>(
         }
     }
     let mut resolved = Vec::new();
-    fsl_eval::automaton::grow_policy_storage(
-        &mut resolved,
-        policies.len(),
-        exec,
-    )
-    .map_err(|original| stop_cause(original.into()))?;
+    fsl_eval::automaton::grow_policy_storage(&mut resolved, policies.len(), exec)
+        .map_err(|original| stop_cause(original.into()))?;
     for (declaration, claim) in policies {
         let identity = owner
             .prepare_node_key(declaring, declaration, exec.bounds(), exec.builder())
@@ -567,7 +565,11 @@ fn check_package_plan<'a>(
     }
     for (policy, _) in &resolved {
         if let Some(population) = system
-            .unlisted_population_overlapping(&policy.clause().over().1, exec.bounds(), exec.builder())
+            .unlisted_population_overlapping(
+                &policy.clause().over().1,
+                exec.bounds(),
+                exec.builder(),
+            )
             .map_err(kernel_cause)?
         {
             use fsl_semantics::model::observation::{AdmissionFailure, AdmissionRecord};
@@ -587,12 +589,8 @@ fn check_package_plan<'a>(
         }
     }
     let mut policy_sources = Vec::new();
-    fsl_eval::automaton::grow_policy_storage(
-        &mut policy_sources,
-        policies.len(),
-        exec,
-    )
-    .map_err(|original| stop_cause(original.into()))?;
+    fsl_eval::automaton::grow_policy_storage(&mut policy_sources, policies.len(), exec)
+        .map_err(|original| stop_cause(original.into()))?;
     policy_sources.extend(resolved.iter().zip(policies).map(
         |((clause, parameter), (_, claim))| ClauseSource::Package {
             clause: clause.clause(),
@@ -632,9 +630,7 @@ fn check_package_plan<'a>(
         }
         other => invalid(&other.to_string()),
     })?;
-    check_with_rules(
-        &system, &mut rules, lengths, transport, exec, plan_value,
-    )
+    check_with_rules(&system, &mut rules, lengths, transport, exec, plan_value)
 }
 
 /// Check the base transport through a checker-owned rule implementation.
@@ -730,7 +726,6 @@ mod tests {
     fn fixture_lengths() -> PlanLengths {
         PlanLengths::new(0, 1).expect("the fixture's declared domain")
     }
-
 
     struct EmptyRules {
         operations: std::sync::Arc<[(filament_exact::EffectiveId, String)]>,
@@ -1002,7 +997,8 @@ mod tests {
                     .expect("inc is available at the original initial state");
                 let mut missing = missing_action.draws.remove(0);
                 missing.successors.clear();
-                missing.probability = crate::certificate::exact_ops::whole(&0_i64.into(), &exec).unwrap();
+                missing.probability =
+                    crate::certificate::exact_ops::whole(&0_i64.into(), &exec).unwrap();
                 action.draws.push(missing);
                 let cells = timing
                     .advance(&timed, &mut exec, &root, 1, &[&action])
@@ -1090,19 +1086,11 @@ mod tests {
                     .prepare_plan_clause_letters(ClauseSource::Source(clause), &mut exec)
                     .unwrap();
                 let original = read_prepared_plan_clause::<RuleStop>(
-                    &letters,
-                    &instances,
-                    &states,
-                    true,
-                    &mut exec,
+                    &letters, &instances, &states, true, &mut exec,
                 )
                 .unwrap();
                 let checked = super::super::event_window::read(
-                    &letters,
-                    &instances,
-                    &states,
-                    true,
-                    &mut exec,
+                    &letters, &instances, &states, true, &mut exec,
                 )
                 .unwrap();
                 match (expected, original, checked) {
@@ -1162,12 +1150,13 @@ temporal NonReference using positions over (c: Local) clock "events" on origin {
                         .unwrap()
                 };
                 let subject = checked_subject(request, Vec::new()).expect("the source subject");
-                let direct = |selection: &PlanCertificateSelection<'_>,
-                              check_work: u64,
-                              exec: &mut EvalContext<'_>| {
-                    let mut transport = transport(Vec::new());
-                    transport.config.max_check_work = check_work;
-                    check_plan_certificate(PlanCertificateCheckRequest {
+                let direct =
+                    |selection: &PlanCertificateSelection<'_>,
+                     check_work: u64,
+                     exec: &mut EvalContext<'_>| {
+                        let mut transport = transport(Vec::new());
+                        transport.config.max_check_work = check_work;
+                        check_plan_certificate(PlanCertificateCheckRequest {
                         subject: &subject,
                         selection,
                         transport,
@@ -1178,7 +1167,7 @@ temporal NonReference using positions over (c: Local) clock "events" on origin {
                         plan_value: None,
                     }, exec)
                     .expect_err("the requested selection must refuse before checking proof entries")
-                };
+                    };
                 let good = [policy("Good"); 32];
                 let selected = SourcePlanSelection::new(package, synthesis, &good);
 
@@ -1196,7 +1185,8 @@ temporal NonReference using positions over (c: Local) clock "events" on origin {
                 cancel.cancel(CancelCause::Deadline);
                 let root = Root::with_cancel(&cancel);
                 let mut exec = root.ctx();
-                let stop = checked_source_selection(package, &selected, &mut exec, 1 << 20).unwrap_err();
+                let stop =
+                    checked_source_selection(package, &selected, &mut exec, 1 << 20).unwrap_err();
                 assert!(matches!(
                     stop,
                     PlanStopCause::Cancelled(CancelCause::Deadline)
@@ -1266,12 +1256,12 @@ temporal NonReference using positions over (c: Local) clock "events" on origin {
                     let exec_root = crate::exec_fixture::Root::new();
                     let mut exec = exec_root.ctx();
                     let mut rules = make_rules(system);
-            let checked = check_with_rules(
+                    let checked = check_with_rules(
                         system,
                         &mut rules,
                         PlanLengths::new(0, 0).unwrap(),
                         input,
-                &mut exec,
+                        &mut exec,
                         None,
                     );
                     if bound >= exact {
@@ -1340,16 +1330,15 @@ temporal Safe using t over(c: M::Counter) clock "model-steps" on origin {
                                 .expect("the original checker subject");
                             let exec_root = crate::exec_fixture::Root::new();
                             let mut exec = exec_root.ctx();
-                            let mut reader =
-                                super::super::reader::CheckedPlanReader::new(
-                                    package,
-                                    &package.checker_record().syntheses()[0],
-                                    system,
-                                    vec![&package.checked().temporal_clauses()[0]],
-                                    &mut exec,
-                                    1 << 20,
-                                )
-                                .unwrap();
+                            let mut reader = super::super::reader::CheckedPlanReader::new(
+                                package,
+                                &package.checker_record().syntheses()[0],
+                                system,
+                                vec![&package.checked().temporal_clauses()[0]],
+                                &mut exec,
+                                1 << 20,
+                            )
+                            .unwrap();
                             let actual = reader.policy_start(0, &initial, &mut exec);
                             if bound >= exact {
                                 assert!(
@@ -1402,7 +1391,10 @@ temporal Safe using t over(c: M::Counter) clock "model-steps" on origin {
                 )
                 .expect("a closure verdict")
             };
-            assert_eq!(check(two_entry_transport(system, initial.clone())), PlanCertificateOutcome::Accepted);
+            assert_eq!(
+                check(two_entry_transport(system, initial.clone())),
+                PlanCertificateOutcome::Accepted
+            );
             let mut raised_minimum = two_entry_transport(system, initial.clone());
             raised_minimum.config.min_length = 1;
             assert_eq!(
@@ -1484,8 +1476,15 @@ temporal Safe using t over(c: M::Counter) clock "model-steps" on origin {
             let root = Root::with_cancel(&cancel);
             let mut exec = root.ctx();
             cancel.cancel(CancelCause::Deadline);
-            let stop = check_with_rules(system, &mut rules, fixture_lengths(), input, &mut exec, None)
-                .expect_err("a deadline must not become a verdict");
+            let stop = check_with_rules(
+                system,
+                &mut rules,
+                fixture_lengths(),
+                input,
+                &mut exec,
+                None,
+            )
+            .expect_err("a deadline must not become a verdict");
             assert!(matches!(
                 stop,
                 PlanCertificateCheckStop::Cancelled(CancelCause::Deadline)
@@ -1504,15 +1503,21 @@ temporal Safe using t over(c: M::Counter) clock "model-steps" on origin {
             let mut rules = make_rules(system);
             let root = Root::new();
             let mut exec = root.ctx();
-            let stop = check_with_rules(system, &mut rules, fixture_lengths(), input, &mut exec, None)
-                .expect_err("the second entry visit exceeds the bound");
+            let stop = check_with_rules(
+                system,
+                &mut rules,
+                fixture_lengths(),
+                input,
+                &mut exec,
+                None,
+            )
+            .expect_err("the second entry visit exceeds the bound");
             assert!(matches!(
                 stop,
                 PlanCertificateCheckStop::LimitReached { value: 1, .. }
             ));
         });
     }
-
 
     #[test]
     #[trace("TC-2105", "FR-755-AC-2")]
@@ -1608,9 +1613,8 @@ temporal Safe using t over(c: M::Counter) clock "model-steps" on origin {
 
             let mut accumulated = two_entry_transport(system, initial.clone());
             accumulated.objective = CertificateObjective::StepSum;
-            accumulated.entries[1].key.accumulated = Some(
-                crate::certificate::exact_ops::whole(&999_i64.into(), &exec).unwrap(),
-            );
+            accumulated.entries[1].key.accumulated =
+                Some(crate::certificate::exact_ops::whole(&999_i64.into(), &exec).unwrap());
             let mut rules = make_rules(system);
             assert_eq!(
                 check_with_rules(
@@ -1631,9 +1635,8 @@ temporal Safe using t over(c: M::Counter) clock "model-steps" on origin {
             let mut initial_value = two_entry_transport(system, initial.clone());
             initial_value.kind = CertificateKind::Potential;
             initial_value.objective = CertificateObjective::StepSum;
-            initial_value.entries[0].value = Some(
-                crate::certificate::exact_ops::whole(&(-5_i64).into(), &exec).unwrap(),
-            );
+            initial_value.entries[0].value =
+                Some(crate::certificate::exact_ops::whole(&(-5_i64).into(), &exec).unwrap());
             initial_value.entries[1].value = None;
             let mut rules = make_rules(system);
             assert_eq!(

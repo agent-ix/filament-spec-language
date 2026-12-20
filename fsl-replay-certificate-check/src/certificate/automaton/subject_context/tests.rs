@@ -59,9 +59,15 @@ fn fixture_with_selections(
     )
     .expect("the real source parses")
     .into_value();
-    let models = crate::spine::select(&parsed, &packages, limits.model, ctx.bounds(), ctx.builder())
-        .expect("the source's model inputs are admitted")
-        .into_value();
+    let models = crate::spine::select(
+        &parsed,
+        &packages,
+        limits.model,
+        ctx.bounds(),
+        ctx.builder(),
+    )
+    .expect("the source's model inputs are admitted")
+    .into_value();
     let checked = fsl_replay_spine::spine::source_fixture::fixture_check(
         (&parsed).into(),
         crate::spine::UnitCheckOptions::new(

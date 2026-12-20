@@ -255,7 +255,6 @@ impl MonitorState {
     }
 }
 
-#[derive(Clone)]
 struct Slot<'a> {
     record: MonitorRecord,
     /// How the clause settled, once it has.
@@ -319,6 +318,24 @@ fn cancelled(cancel: &Cancel) -> Result<(), Failure> {
         Some(cause) => Err(StageFailure::Cancelled(cause)),
         None => Ok(()),
     }
+}
+
+fn copy_position<'p>(
+    position: &AdmittedPosition<'p>,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<AdmittedPosition<'p>, Stop> {
+    let value = match &position.value {
+        AdmittedValue::Sample(value) => AdmittedValue::Sample(value.checked_copy(bounds, storage)?),
+        AdmittedValue::Snapshot(bytes) => AdmittedValue::Snapshot(bytes),
+    };
+    Ok(AdmittedPosition {
+        reference: position.reference.clone(),
+        stamp: position.stamp,
+        order_key: position.order_key.clone(),
+        value,
+        absent: position.absent.clone(),
+    })
 }
 
 fn limit_report(setting: &'static str, value: u64) -> ClauseRunReport {
@@ -563,15 +580,29 @@ fn stopped(exec: &fsl_foundation::exec::Exec<'_>, stop: Stop) -> Failure {
 }
 
 /// A carried clause state's refusal as the session's failure.
-fn clause_failure(refusal: ClauseRefusal) -> Failure {
+fn clause_failure(
+    refusal: ClauseRefusal,
+    accounting: filament_exact::ValueLimits,
+    cancel: &Cancel,
+) -> Failure {
     match refusal {
         ClauseRefusal::PopulationRefused { position, refusal } => {
             let Ok(position) = usize::try_from(position) else {
                 return state_fault("population-refusal-position-fits");
             };
-            let Some(record) = fsl_foundation::diagnostic::kernel_refusal_record(&refusal, None)
-            else {
-                return state_fault("population-refusal-has-a-catalog-record");
+            let bounds = fsl_replay_spine::route::route_bounds(accounting, cancel);
+            let storage = filament_exact::StorageBudget::new(
+                filament_exact::StorageClass::Pending,
+                Setting::StorageSessionBytes.default_bound().unwrap_or(0),
+            );
+            let exec = fsl_replay_spine::route::route_exec(&bounds);
+            let spelling = fsl_foundation::diagnostic::Spelling::new(&bounds, &storage);
+            let record = match fsl_foundation::diagnostic::kernel_refusal_record(
+                &refusal, None, &spelling,
+            ) {
+                Ok(Some(record)) => record,
+                Ok(None) => return state_fault("population-refusal-has-a-catalog-record"),
+                Err(stop) => return stopped(&exec, stop),
             };
             let mut fields = record.fields().clone();
             fields.insert("position", position.to_string());
@@ -711,7 +742,7 @@ impl<'a> MonitorSession<'a> {
             slots: Vec::new(),
             calls: 0,
         };
-        session.check_kind()?;
+        session.check_kind(cancel)?;
         session.slots = session.fresh_slots(cancel)?;
         cancelled(cancel)?;
         Ok(session)
@@ -793,7 +824,9 @@ impl<'a> MonitorSession<'a> {
 
     /// FR-645: refuse a clause whose profile does not read the kind, before
     /// any observation.
-    fn check_kind(&self) -> Result<(), Failure> {
+    fn check_kind(&self, cancel: &Cancel) -> Result<(), Failure> {
+        let bounds = fsl_replay_spine::route::route_bounds(self.limits.clause.accounting, cancel);
+        let context = fsl_replay_spine::route::route_ctx(&bounds, Default::default());
         let probe = self.probe_trace();
         for clause in &self.request.clauses {
             let checked = authenticate_package_trace(
@@ -803,6 +836,7 @@ impl<'a> MonitorSession<'a> {
                 self.authentication
                     .as_deref()
                     .map(PackageAuthentication::temporal),
+                &context,
             );
             if let Err(disposition) = checked {
                 return Err(request_failure(&clause.name, &disposition)
@@ -827,7 +861,7 @@ impl<'a> MonitorSession<'a> {
                 repeat: Vec::new(),
                 period: None,
                 through: None,
-                binding,
+                binding: binding.map(Box::new),
             },
             (MonitorTraceKind::Progressed, Some(binding)) => TraceInput::Progressed {
                 trace: Vec::new(),
@@ -877,8 +911,11 @@ impl<'a> MonitorSession<'a> {
             .map(|clause| {
                 cancelled(cancel)?;
                 let node = self.node(&clause.name)?;
-                let state = ClauseState::open(self.package, node, &self.clause_open(clause))
-                    .map_err(clause_failure)?;
+                let state =
+                    ClauseState::open(self.package, node, &self.clause_open(clause), cancel)
+                        .map_err(|refusal| {
+                            clause_failure(refusal, self.limits.clause.accounting, cancel)
+                        })?;
                 Ok(Slot {
                     record: record_of(
                         self.package,
@@ -1054,6 +1091,16 @@ impl<'a> MonitorSession<'a> {
         cancelled(cancel)?;
         let timed_stamp = self.timed_stamp(observation.stamp.as_ref())?;
         let position = self.admit_observation(&observation, cancel)?;
+        let bounds = fsl_replay_spine::route::route_bounds(self.limits.clause.accounting, cancel);
+        let storage = filament_exact::StorageBudget::new(
+            filament_exact::StorageClass::Pending,
+            Setting::StorageSessionBytes.default_bound().unwrap_or(0),
+        );
+        let exec = fsl_replay_spine::route::route_exec(&bounds);
+        let mut positions: Vec<Option<AdmittedPosition<'_>>> = (0..self.slots.len())
+            .map(|_| copy_position(&position, &bounds, &storage).map(Some))
+            .collect::<Result<_, _>>()
+            .map_err(|stop| stopped(&exec, stop))?;
         let stamp = position.stamp;
         let seen = self.seen.saturating_add(1);
         let previous = self.timed_newest;
@@ -1069,9 +1116,17 @@ impl<'a> MonitorSession<'a> {
             Some(&position),
             cancel,
             checkpoint,
-            |state, cancel| match timed_stamp {
-                Some(stamp) => state.advance_timed(position.clone(), stamp, cancel),
-                None => state.advance(position.clone(), cancel),
+            |index, state, cancel| {
+                let Some(position) = positions.get_mut(index).and_then(Option::take) else {
+                    return Err(ClauseRefusal::Fault(InternalFault::new(
+                        "monitor",
+                        "position-copy-exists",
+                    )));
+                };
+                match timed_stamp {
+                    Some(stamp) => state.advance_timed(position, stamp, cancel),
+                    None => state.advance(position, cancel),
+                }
             },
         );
         let (priors, ledger) = match advanced {
@@ -1153,7 +1208,7 @@ impl<'a> MonitorSession<'a> {
             None,
             cancel,
             checkpoint,
-            |state, cancel| state.assert_through(through, cancel),
+            |_, state, cancel| state.assert_through(through, cancel),
         ) {
             Ok((priors, ledger)) => self.commit(priors, ledger),
             Err(failure) => {
@@ -1201,7 +1256,7 @@ impl<'a> MonitorSession<'a> {
             None,
             cancel,
             checkpoint,
-            |state, cancel| state.assert_progress(&progress, cancel),
+            |_, state, cancel| state.assert_progress(&progress, cancel),
         )?;
         self.assertion = Some(progress);
         self.commit(priors, ledger)
@@ -1220,10 +1275,14 @@ impl<'a> MonitorSession<'a> {
         position: Option<&AdmittedPosition<'_>>,
         cancel: &Cancel,
         checkpoint: &dyn Fn(),
-        call: F,
+        mut call: F,
     ) -> Result<(Vec<Prior<'a>>, Option<ProgressLedger>), Failure>
     where
-        F: Fn(&mut ClauseState<'a>, &Cancel) -> Result<fsl_replay::spine::Advance, ClauseRefusal>,
+        F: FnMut(
+            usize,
+            &mut ClauseState<'a>,
+            &Cancel,
+        ) -> Result<fsl_replay::spine::Advance, ClauseRefusal>,
     {
         let mut priors = Vec::with_capacity(self.slots.len());
         let mut ledger = self.ledger.clone();
@@ -1231,7 +1290,7 @@ impl<'a> MonitorSession<'a> {
             .advance_slots(
                 (seen, assertion, retain_ledger),
                 cancel,
-                &call,
+                &mut call,
                 position,
                 &mut priors,
                 &mut ledger,
@@ -1277,13 +1336,17 @@ impl<'a> MonitorSession<'a> {
         &mut self,
         (seen, assertion, retain_ledger): (u64, Option<ProgressAssertion>, bool),
         cancel: &Cancel,
-        call: &F,
+        call: &mut F,
         position: Option<&AdmittedPosition<'_>>,
         priors: &mut Vec<Prior<'a>>,
         ledger: &mut Option<ProgressLedger>,
     ) -> Result<(), Failure>
     where
-        F: Fn(&mut ClauseState<'a>, &Cancel) -> Result<fsl_replay::spine::Advance, ClauseRefusal>,
+        F: FnMut(
+            usize,
+            &mut ClauseState<'a>,
+            &Cancel,
+        ) -> Result<fsl_replay::spine::Advance, ClauseRefusal>,
     {
         let step = self.calls + 1;
         let last = seen.saturating_sub(1);
@@ -1297,7 +1360,14 @@ impl<'a> MonitorSession<'a> {
                 settlement: slot.settlement.clone(),
                 limited: slot.limited,
                 usage: slot.usage.clone(),
-                mark: slot.state.as_ref().map(ClauseState::mark),
+                mark: slot
+                    .state
+                    .as_ref()
+                    .map(|state| state.mark(cancel))
+                    .transpose()
+                    .map_err(|refusal| {
+                        clause_failure(refusal, self.limits.clause.accounting, cancel)
+                    })?,
                 dropped: None,
                 progress: slot.progress.clone(),
             });
@@ -1368,7 +1438,9 @@ impl<'a> MonitorSession<'a> {
                 continue;
             };
             state.carry_ledger(ledger.clone());
-            let advanced = call(state, cancel).map_err(clause_failure)?;
+            let advanced = call(index, state, cancel).map_err(|refusal| {
+                clause_failure(refusal, self.limits.clause.accounting, cancel)
+            })?;
             let snapshot_failed = position.is_some()
                 && seen > 0
                 && state.failed_admission_position() == Some(seen - 1);
@@ -1417,7 +1489,9 @@ impl<'a> MonitorSession<'a> {
                 _ => last,
             };
             let settled = if let Some(decided) = &advanced.decided {
-                slot.decided_state = Some(state.to_bytes().map_err(clause_failure)?);
+                slot.decided_state = Some(state.to_bytes().map_err(|refusal| {
+                    clause_failure(refusal, self.limits.clause.accounting, cancel)
+                })?);
                 let mut reading = reading_of(decided, horizon);
                 if self.request.kind == MonitorTraceKind::Timed {
                     let through = self.through.filter(|_| position.is_none());
@@ -1798,6 +1872,13 @@ impl<'a> MonitorSession<'a> {
     /// The package as its checkpoint form: each source's identity and each
     /// temporal clause's checked node identity in its closed text spelling.
     fn package_identity(&self) -> Result<Json, Failure> {
+        let cancel = Cancel::new();
+        let bounds = fsl_replay_spine::route::route_bounds(self.limits.clause.accounting, &cancel);
+        let storage = filament_exact::StorageBudget::new(
+            filament_exact::StorageClass::Pending,
+            Setting::StorageSessionBytes.default_bound().unwrap_or(0),
+        );
+        let exec = fsl_replay_spine::route::route_exec(&bounds);
         let sources: Vec<Json> = self
             .request
             .sources
@@ -1813,9 +1894,9 @@ impl<'a> MonitorSession<'a> {
             .temporal_clauses()
             .iter()
             .map(|node| {
-                node_key_to_text(node.identity())
-                    .map(Json::String)
-                    .map_err(|_| state_fault("clause-identity-has-text"))
+                node_key_to_text(node.identity(), &bounds, &storage)
+                    .map(|text| Json::String(text.as_str().to_owned()))
+                    .map_err(|stop| stopped(&exec, stop))
             })
             .collect::<Result<Vec<_>, Failure>>()?;
         Ok(json!({"sources": sources, "clauses": clauses}))
@@ -1866,10 +1947,17 @@ impl<'a> MonitorSession<'a> {
     /// written; no state is returned that lacks any of them.
     #[implements("FR-643-AC-4")]
     pub fn checkpoint(&self) -> Result<MonitorState, Failure> {
+        let cancel = Cancel::new();
+        let bounds = fsl_replay_spine::route::route_bounds(self.limits.clause.accounting, &cancel);
+        let storage = filament_exact::StorageBudget::new(
+            filament_exact::StorageClass::Pending,
+            Setting::StorageSessionBytes.default_bound().unwrap_or(0),
+        );
+        let exec = fsl_replay_spine::route::route_exec(&bounds);
         let ledger = match &self.ledger {
-            Some(ledger) => {
-                write_ledger(ledger).map_err(|_| state_fault("ledger-has-its-wire-form"))?
-            }
+            Some(ledger) => write_ledger(ledger, &bounds, &storage)
+                .map_err(|stop| stopped(&exec, stop))?
+                .map_err(|_| state_fault("ledger-has-its-wire-form"))?,
             None => Json::Null,
         };
         let text = |bytes: Vec<u8>| {
@@ -1880,7 +1968,7 @@ impl<'a> MonitorSession<'a> {
             .iter()
             .map(|slot| {
                 let state = match &slot.state {
-                    Some(state) => Some(text(state.to_bytes().map_err(clause_failure)?)?),
+                    Some(state) => Some(text(state.to_bytes().map_err(|refusal| clause_failure(refusal, self.limits.clause.accounting, &Cancel::new()))?)?),
                     None => None,
                 };
                 let decided = slot.decided_state.clone().map(text).transpose()?;
@@ -1888,7 +1976,7 @@ impl<'a> MonitorSession<'a> {
                     "state": state,
                     "decided_state": decided,
                     "progress_state": slot.progress.as_ref()
-                        .map(|progress| progress.to_bytes().map_err(clause_failure).and_then(text))
+                        .map(|progress| progress.to_bytes().map_err(|refusal| clause_failure(refusal, self.limits.clause.accounting, &Cancel::new())).and_then(text))
                         .transpose()?,
                     "settled_step": slot.settlement.as_ref().map(|s| s.step),
                     "trigger": slot.settlement.as_ref().map(|s| s.trigger.as_str()),
@@ -2010,9 +2098,21 @@ impl<'a> MonitorSession<'a> {
             value => Some(assertion_of(value).ok_or_else(state_mismatch)?),
         };
         if let ledger @ Json::Object(_) = &object["ledger"] {
+            let bounds =
+                fsl_replay_spine::route::route_bounds(session.limits.clause.accounting, cancel);
+            let storage = filament_exact::StorageBudget::new(
+                filament_exact::StorageClass::Pending,
+                Setting::StorageSessionBytes.default_bound().unwrap_or(0),
+            );
+            let exec = fsl_replay_spine::route::route_exec(&bounds);
             session.ledger = Some(
-                read_ledger(&serde_json::to_vec(ledger).map_err(|_| state_mismatch())?)
-                    .map_err(|_: fsl_replay::shared_wire::LocatedReason| state_mismatch())?,
+                read_ledger(
+                    &serde_json::to_vec(ledger).map_err(|_| state_mismatch())?,
+                    &bounds,
+                    &storage,
+                )
+                .map_err(|stop| stopped(&exec, stop))?
+                .map_err(|_: fsl_replay::shared_wire::LocatedReason| state_mismatch())?,
             );
         }
         let clauses = object["clauses"].as_array().ok_or_else(state_mismatch)?;
@@ -2025,8 +2125,9 @@ impl<'a> MonitorSession<'a> {
             let node = session.node(&clause.name)?;
             let open = session.clause_open(&clause);
             let restore = |bytes: &str| {
-                ClauseState::from_bytes(package, node, &open, bytes.as_bytes(), cancel)
-                    .map_err(clause_failure)
+                ClauseState::from_bytes(package, node, &open, bytes.as_bytes(), cancel).map_err(
+                    |refusal| clause_failure(refusal, session.limits.clause.accounting, cancel),
+                )
             };
             let step = saved["settled_step"].as_u64();
             let slot = &mut session.slots[index];
@@ -2048,7 +2149,9 @@ impl<'a> MonitorSession<'a> {
                         session.seen,
                         fsl_eval::temporal::DEFAULT_COVERED_POSITIONS,
                     )
-                    .map_err(clause_failure)?,
+                    .map_err(|refusal| {
+                        clause_failure(refusal, session.limits.clause.accounting, cancel)
+                    })?,
                 ),
                 _ => return Err(state_mismatch()),
             };
@@ -2172,7 +2275,9 @@ impl<'a> MonitorSession<'a> {
                         session.request.ledger.as_ref(),
                         &binding,
                     )
-                    .map_err(clause_failure)?;
+                    .map_err(|refusal| {
+                        clause_failure(refusal, session.limits.clause.accounting, cancel)
+                    })?;
             }
         }
         cancelled(cancel)?;

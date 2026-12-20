@@ -165,11 +165,15 @@ pub(super) fn replay_protocol(
     )
     .map_err(|_| fault("concrete-protocol-fairness-resolves"))?;
     let replayed = match &owner.inner {
-        ProtocolSystemKind::Sc(system) => reexecute_protocol(system, &trace, ProtocolCandidate::Sc, ctx),
+        ProtocolSystemKind::Sc(system) => {
+            reexecute_protocol(system, &trace, ProtocolCandidate::Sc, ctx)
+        }
         ProtocolSystemKind::Tso(system) => {
             reexecute_protocol(system, &trace, ProtocolCandidate::Tso, ctx)
         }
-        ProtocolSystemKind::Ra(system) => reexecute_protocol(system, &trace, ProtocolCandidate::Ra, ctx),
+        ProtocolSystemKind::Ra(system) => {
+            reexecute_protocol(system, &trace, ProtocolCandidate::Ra, ctx)
+        }
     }?;
     if trace.fairness != fairness {
         return Err(refused(ModelTraceRefusal::ProtocolFairnessSet {
@@ -203,7 +207,11 @@ fn reexecute_protocol<M: MemoryModel>(
                             .state_key_of(state.model().state(), ctx)
                             .map(|(bytes, _)| bytes)
                             .map_err(|error| {
-                                crate::model_check::graph_replay::key_fault(ctx, error, "concrete-model-state-encodes")
+                                crate::model_check::graph_replay::key_fault(
+                                    ctx,
+                                    error,
+                                    "concrete-model-state-encodes",
+                                )
                             })
                     };
                     if model_key(&entry.state)? == model_key(&last.state)? {

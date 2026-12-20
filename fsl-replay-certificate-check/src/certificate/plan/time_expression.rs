@@ -198,9 +198,9 @@ fn factor_value<'a, N: PlanNode<'a>>(
                 let value = match N::literal(index) {
                     Value::Integer(value) => copy_policy_integer(exec, value)?,
                     Value::Rational(value) => copy_policy_delay(value, exec)?,
-                    Value::Decimal(value) => {
-                        value.normalized().to_rational(exec.bounds(), exec.builder())?
-                    }
+                    Value::Decimal(value) => value
+                        .normalized()
+                        .to_rational(exec.bounds(), exec.builder())?,
                     _ => return Ok(None),
                 };
                 if negative {

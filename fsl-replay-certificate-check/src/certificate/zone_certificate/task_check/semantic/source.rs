@@ -19,7 +19,10 @@ use fsl_foundation::task_transition::TaskTransitionAction;
 use super::guard;
 use super::kernel::TaskKernel;
 
-fn place_atoms(kernel: &TaskKernel<'_, '_, '_>, constraint: &PlaceConstraint) -> Checked<Vec<ClockAtom>> {
+fn place_atoms(
+    kernel: &TaskKernel<'_, '_, '_>,
+    constraint: &PlaceConstraint,
+) -> Checked<Vec<ClockAtom>> {
     let clock = constraint.place() + 1;
     let upper = |strict| -> Checked<ClockAtom> {
         Ok(ClockAtom {
@@ -107,8 +110,9 @@ impl TaskKernel<'_, '_, '_> {
     fn clock_info(&self, at: &TaskLocation) -> Checked<LocationInfo> {
         funding::spend(self.funding, 1)?;
         let mut invariant = Vec::new();
-        for constraint in funding::eval(self.funding, |ctx| self.source.invariants(at.source(), ctx))
-            .map_err(TaskAutomatonRefusal::Source)?
+        for constraint in
+            funding::eval(self.funding, |ctx| self.source.invariants(at.source(), ctx))
+                .map_err(TaskAutomatonRefusal::Source)?
         {
             funding::spend(self.funding, 1)?;
             let atoms = place_atoms(self, &constraint)?;
@@ -119,8 +123,10 @@ impl TaskKernel<'_, '_, '_> {
         live[0] = true;
         for (index, place) in self.source.places().iter().enumerate() {
             funding::spend(self.funding, 1)?;
-            live[index + 1] = funding::eval(self.funding, |ctx| self.source.live(place, at.source(), ctx))
-                .map_err(|stop| TaskAutomatonRefusal::Source(stop.into()))?;
+            live[index + 1] = funding::eval(self.funding, |ctx| {
+                self.source.live(place, at.source(), ctx)
+            })
+            .map_err(|stop| TaskAutomatonRefusal::Source(stop.into()))?;
         }
         for (task_index, started) in at.control().arrival_started.iter().enumerate() {
             funding::spend(self.funding, 1)?;
@@ -231,8 +237,9 @@ impl TaskKernel<'_, '_, '_> {
                 }
             }
         }
-        info.time_stopped = funding::eval(self.funding, |ctx| self.source.is_urgent(at.source(), ctx))
-            .map_err(TaskAutomatonRefusal::Source)?;
+        info.time_stopped =
+            funding::eval(self.funding, |ctx| self.source.is_urgent(at.source(), ctx))
+                .map_err(TaskAutomatonRefusal::Source)?;
         Ok(())
     }
 
@@ -267,8 +274,10 @@ impl TaskKernel<'_, '_, '_> {
             edges: Vec::new(),
             overflows: Vec::new(),
         };
-        for step in funding::eval(self.funding, |ctx| self.source.guarded_steps(at.source(), ctx))
-            .map_err(TaskAutomatonRefusal::Source)?
+        for step in funding::eval(self.funding, |ctx| {
+            self.source.guarded_steps(at.source(), ctx)
+        })
+        .map_err(TaskAutomatonRefusal::Source)?
         {
             funding::spend(self.funding, 1)?;
             if step.parts().is_empty() {

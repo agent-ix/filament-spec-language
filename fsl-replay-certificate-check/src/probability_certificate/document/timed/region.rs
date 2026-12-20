@@ -7,8 +7,8 @@
 //! with rank 0 for a zero fraction and ranks compacted to `1..=K`. The only
 //! thing shared with the producer is the wire type [`ClockPlace`].
 
-use crate::ClockPlace;
 use crate::probability_certificate::{ProbabilityCheck, ProbabilityDocumentError};
+use crate::ClockPlace;
 use filament_exact::{Integer, Rational};
 use ix_trace_rs::implements;
 
@@ -914,19 +914,24 @@ mod tests {
     #[test]
     #[trace("FR-204-AC-9", "FR-202-AC-8")]
     fn a_race_class_replays_from_the_actual_fraction_and_projects_away_its_timer() {
+        let meter = crate::probability_certificate::document::timed::unbounded_probability_check();
         let third = crate::exec_fixture::fixture_rational(1, 3);
         let before = vec![third, crate::exec_fixture::fixture_rational(0, 1)];
-        let start = CheckerRegion::from_valuation(&before[..1], &[3], 1)
+        let start = CheckerRegion::from_valuation(&before[..1], &[3], 1, meter)
+            .expect("the valuation is admitted")
             .and_then(|region| region.with_race_clock(2))
             .expect("a fresh race clock");
         let open = start.successor();
         assert_eq!(
-            open.delay_from(&before, 1),
+            open.delay_from(&before, 1, meter)
+                .expect("the exact delay is admitted"),
             Some(crate::exec_fixture::fixture_rational(1, 3))
         );
         let boundary = open.successor();
         assert_eq!(
-            boundary.delay_from(&before, 1),
+            boundary
+                .delay_from(&before, 1, meter)
+                .expect("the exact delay is admitted"),
             Some(crate::exec_fixture::fixture_rational(2, 3))
         );
         assert_eq!(
@@ -951,6 +956,7 @@ mod tests {
     #[test]
     #[trace("FR-204-AC-11")]
     fn an_unbounded_race_class_is_open_and_never_recovers_a_saturated_fraction() {
+        let meter = crate::probability_certificate::document::timed::unbounded_probability_check();
         let start = CheckerRegion::from_places(&[1], &[ClockPlace::Saturated])
             .and_then(|region| region.with_race_clock(1))
             .expect("one saturated model clock");
@@ -965,13 +971,16 @@ mod tests {
             Some(vec![3])
         );
         assert_eq!(
-            future.delay_from(
-                &[
-                    crate::exec_fixture::fixture_rational(2, 1),
-                    crate::exec_fixture::fixture_rational(0, 1)
-                ],
-                1
-            ),
+            future
+                .delay_from(
+                    &[
+                        crate::exec_fixture::fixture_rational(2, 1),
+                        crate::exec_fixture::fixture_rational(0, 1)
+                    ],
+                    1,
+                    meter,
+                )
+                .expect("the exact delay is admitted"),
             Some(crate::exec_fixture::fixture_rational(1, 1))
         );
     }

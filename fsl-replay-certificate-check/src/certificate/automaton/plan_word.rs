@@ -11,12 +11,9 @@ use filament_semantic_value::bound::TemporalUpper;
 use fsl_eval::automaton::{grow_policy_storage, Atom};
 use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters};
-use fsl_eval::simulation::model::{
-    ClauseLetters, ModelSimState, PreparedClauseLetters,
-};
+use fsl_eval::simulation::model::{ClauseLetters, ModelSimState, PreparedClauseLetters};
 use fsl_eval::temporal::{
-    AtomReading, CaptureReading, TemporalOutcome, TemporalPosition, TemporalRefusal,
-    UndefinedCause,
+    AtomReading, CaptureReading, TemporalOutcome, TemporalPosition, TemporalRefusal, UndefinedCause,
 };
 use fsl_eval::value::TemporalUseFailure;
 use ix_trace_rs::implements;
@@ -326,7 +323,10 @@ impl Values<'_, '_> {
             Node::Constant(true) => Truth::True,
             Node::Atom(atom) if pos >= 0 => self
                 .letters
-                .get(usize::try_from(pos.min(self.last)).map_err(|_| TemporalRefusal::TraceTooLong)?)
+                .get(
+                    usize::try_from(pos.min(self.last))
+                        .map_err(|_| TemporalRefusal::TraceTooLong)?,
+                )
                 .map_or(Truth::Open, |letter| letter.read(atom)),
             Node::Atom(_) => Truth::False,
             Node::Not(inner) => self.read(inner, pos).negated(),
@@ -414,7 +414,10 @@ impl Values<'_, '_> {
     }
 }
 
-pub(super) fn native<T>(letters: &ClauseLetters<'_, '_>, result: Result<T, AtomStop>) -> Result<T, RuleStop> {
+pub(super) fn native<T>(
+    letters: &ClauseLetters<'_, '_>,
+    result: Result<T, AtomStop>,
+) -> Result<T, RuleStop> {
     if let Some(original) = letters.take_use_failure() {
         return Err(TemporalUseFailure::Use(original).into());
     }
@@ -424,7 +427,10 @@ pub(super) fn native<T>(letters: &ClauseLetters<'_, '_>, result: Result<T, AtomS
     result.map_err(RuleStop::from)
 }
 
-pub(super) fn undefined(position: i128, cause: UndefinedCause) -> Result<TemporalOutcome, RuleStop> {
+pub(super) fn undefined(
+    position: i128,
+    cause: UndefinedCause,
+) -> Result<TemporalOutcome, RuleStop> {
     let position = u64::try_from(position).map_err(|_| TemporalRefusal::TraceTooLong)?;
     Ok(undefined_outcome(TemporalPosition::new(position), cause))
 }

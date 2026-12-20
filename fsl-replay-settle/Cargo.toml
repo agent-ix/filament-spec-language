@@ -9,7 +9,7 @@ description = "Settlement of engine and checker outcomes into terminal records (
 
 [features]
 default = []
-test-support = ["fsl-replay-base/test-support", "fsl-replay-spine/test-support", "fsl-replay-engine/test-support"]
+test-support = ["fsl-replay-base/test-support", "fsl-replay-spine/test-support", "fsl-replay-engine/test-support", "fsl-replay-certificate-check/test-support"]
 
 [dependencies]
 # QSL-4845: settlement consumes only these issuer-owned opaque custody types;
@@ -48,6 +48,7 @@ fsl-model-intake = { path = "../fsl-model-intake" }
 fsl-replay-base = { workspace = true, features = ["test-support"] }
 fsl-replay-spine = { workspace = true, features = ["test-support"] }
 fsl-replay-engine = { workspace = true, features = ["test-support"] }
+fsl-replay-certificate-check = { workspace = true, features = ["test-support"] }
 
 [[test]]
 name = "it"

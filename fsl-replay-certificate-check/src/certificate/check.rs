@@ -8,13 +8,13 @@
 //! same causes and polls cancellation the same way, so the checkers cannot
 //! drift from each other.
 
+use crate::certificate::exact_ops::Settle;
 use filament_semantic_value::catalog::InternalFault;
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{check_model_bounds, ModelSimulationRequest, ModelSystem};
 use fsl_eval::simulation::{ExpansionLimit, ExpansionStop, BOUND_POSITIONS};
 use fsl_foundation::bound::ProofBound;
 use fsl_foundation::diagnostic::EncodingRefusal;
-use fsl_eval::context::EvalContext;
-use crate::certificate::exact_ops::Settle;
 use fsl_foundation::stop_record::StopRecord;
 use ix_trace_rs::implements;
 
@@ -98,7 +98,8 @@ fn bounded<'a>(
         .map_err(|stop| {
             ClosureRefusal::from_not_simulated(fsl_eval::simulation::NotSimulated::Stopped(stop))
         })?;
-    check_model_bounds(&system, BOUND_POSITIONS, ctx).map_err(ClosureRefusal::from_not_simulated)?;
+    check_model_bounds(&system, BOUND_POSITIONS, ctx)
+        .map_err(ClosureRefusal::from_not_simulated)?;
     Ok(system)
 }
 /// A finished check: a rejection or a stop, or a refusal.
@@ -147,9 +148,11 @@ pub(super) fn finish(
             Ok(record) => Ok(TemporalCertificateCheck::Stopped(
                 crate::certificate::exact_ops::stopped_cause(record),
             )),
-            Err(fsl_foundation::stop_record::NotAStop(stop)) => Err(
-                ClosureRefusal::from_not_simulated(fsl_eval::simulation::NotSimulated::Stopped(stop)),
-            ),
+            Err(fsl_foundation::stop_record::NotAStop(stop)) => {
+                Err(ClosureRefusal::from_not_simulated(
+                    fsl_eval::simulation::NotSimulated::Stopped(stop),
+                ))
+            }
         },
     }
 }

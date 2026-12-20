@@ -215,10 +215,12 @@ fn pending_check(
         SubjectMemory::Ra(memory) => {
             let messages = memory.max_messages();
             scan(
-                &crate::certificate::closure::new_protocol_system(model, &subject, memory, None, ctx)
-                    .map_err(built)?
-                    .with_channel_message_bound(messages)
-                    .with_max_live_instances(live),
+                &crate::certificate::closure::new_protocol_system(
+                    model, &subject, memory, None, ctx,
+                )
+                .map_err(built)?
+                .with_channel_message_bound(messages)
+                .with_max_live_instances(live),
                 request,
                 owner,
                 ctx,
@@ -475,10 +477,12 @@ fn replay_original_global(
         SubjectMemory::Ra(memory) => {
             let messages = memory.max_messages();
             replay_in(
-                &crate::certificate::closure::new_protocol_system(model, &subject, memory, None, ctx)
-                    .map_err(built)?
-                    .with_channel_message_bound(messages)
-                    .with_max_live_instances(live),
+                &crate::certificate::closure::new_protocol_system(
+                    model, &subject, memory, None, ctx,
+                )
+                .map_err(built)?
+                .with_channel_message_bound(messages)
+                .with_max_live_instances(live),
                 payload,
                 ctx,
             )

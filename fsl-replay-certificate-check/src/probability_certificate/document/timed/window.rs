@@ -530,7 +530,10 @@ impl WindowQuery {
             (_, Monitor::Unactivated) => Some(Payoff::Value(int(meter, 0)?)),
             (WindowKind::Steps(op, _) | WindowKind::Accumulate(op, _), Monitor::Censored(_))
             | (WindowKind::Steps(op, _) | WindowKind::Accumulate(op, _), Monitor::Reached(None)) => {
-                Some(Payoff::Value(truth(meter, matches!(op, MeasureComparison::Ge))?))
+                Some(Payoff::Value(truth(
+                    meter,
+                    matches!(op, MeasureComparison::Ge),
+                )?))
             }
             (
                 WindowKind::Steps(op, threshold) | WindowKind::Accumulate(op, threshold),
@@ -788,7 +791,13 @@ pub(super) struct WindowClaim<'a> {
 #[implements("FR-204-AC-56")]
 pub(super) fn claim_measure(
     claim: &CheckedProbabilisticClaim,
-) -> Option<(&Rational, StatedKind<'_>, MeasureReads<'_>, StatedBound<'_>, bool)> {
+) -> Option<(
+    &Rational,
+    StatedKind<'_>,
+    MeasureReads<'_>,
+    StatedBound<'_>,
+    bool,
+)> {
     fn weighted(
         fraction: &FractionMeasure,
     ) -> Option<(FractionWeight, Option<&Identifier>, &Rational)> {
@@ -992,7 +1001,10 @@ impl StatedBound<'_> {
     /// # Errors
     ///
     /// The check's stop record when the copy reaches a bound.
-    pub(super) fn copy(&self, meter: &ProbabilityCheck<'_>) -> Result<Bound, ProbabilityDocumentError> {
+    pub(super) fn copy(
+        &self,
+        meter: &ProbabilityCheck<'_>,
+    ) -> Result<Bound, ProbabilityDocumentError> {
         match self {
             Self::Stated(bound) => crate::probability_certificate::copy_bound(bound, meter),
             Self::AtLeast(q) => Ok(Bound::AtLeast(meter.copy(q)?)),
@@ -1144,7 +1156,10 @@ pub(super) fn window_claim<'a>(
 /// # Errors
 ///
 /// The check's stop record when the text reaches a bound.
-fn decimal(value: &Integer, meter: &ProbabilityCheck<'_>) -> Result<String, ProbabilityDocumentError> {
+fn decimal(
+    value: &Integer,
+    meter: &ProbabilityCheck<'_>,
+) -> Result<String, ProbabilityDocumentError> {
     Ok(meter.integer_text(value)?.as_str().to_owned())
 }
 
@@ -2296,62 +2311,72 @@ pub(in crate::probability_certificate) fn replay(
     let document_limits = ProbabilityDocumentLimits::for_exact(limits);
     let own_bounds = ProbabilityBounds::new(&document_limits, cancel);
     ProbabilityCheck::within(work, &own_bounds, |meter| {
-    let timed = TimedSystem::for_subject(system, claim.subject(), &meter.ctx())
-        .map_err(|refusal| from_document(super::timed_refusal(meter, refusal)))?;
-    let route = super::admission::certificate_route(system, &timed, claim, document_limits, cancel)
-        .map_err(from_document)?;
-    if route != TimedProbabilityRoute::Digital {
-        return Err(unsupported());
-    }
-    let scale = super::certificate_scale(system, &timed, claim, route).map_err(from_document)?;
-    let mut storage = 0;
-    let measure = window_claim(system, claim, scale, document_limits, cancel, &mut storage, meter)
+        let timed = TimedSystem::for_subject(system, claim.subject(), &meter.ctx())
+            .map_err(|refusal| from_document(super::timed_refusal(meter, refusal)))?;
+        let route =
+            super::admission::certificate_route(system, &timed, claim, document_limits, cancel)
+                .map_err(from_document)?;
+        if route != TimedProbabilityRoute::Digital {
+            return Err(unsupported());
+        }
+        let scale =
+            super::certificate_scale(system, &timed, claim, route).map_err(from_document)?;
+        let mut storage = 0;
+        let measure = window_claim(
+            system,
+            claim,
+            scale,
+            document_limits,
+            cancel,
+            &mut storage,
+            meter,
+        )
         .map_err(from_document)?
         .ok_or_else(unsupported)?;
-    if measure.mean {
-        return Err(unsupported());
-    }
-    let binding = claim_binding(system, claim, meter.bounds(), meter.storage())
-        .map_err(|_| unsupported())?
-        .map(|binding| binding.reference);
-    if binding != witness.binding {
-        return Err(Error::Refused);
-    }
-    let activation = match claim.activation().value_type() {
-        None if witness.instance.is_none() => None,
-        Some(value_type) => {
-            let Some(instance) = witness.instance.as_ref() else {
-                return Err(Error::Refused);
-            };
-            let filament_exact::ValueType::Reference(object) = value_type else {
-                return Err(Error::Refused);
-            };
-            // A stop is the check's stop; any other refusal leaves the
-            // instance unknown.
-            let members = match system.instances(value_type, meter.bounds(), meter.storage()) {
-                Ok(members) => members,
-                Err(fsl_eval::simulation::NotSimulated::Stopped(stop)) => {
-                    return Err(from_document(meter.stop_error(stop)));
-                }
-                Err(_) => return Err(Error::Refused),
-            };
-            let mut known = false;
-            for member in &members {
-                let written = system
-                    .written_reference(object.clone(), member, meter.bounds(), meter.storage())
-                    .map_err(|stop| from_document(meter.stop_error(stop)))?;
-                if written.is_ok_and(|reference| &reference == instance) {
-                    known = true;
-                    break;
-                }
-            }
-            if !known {
-                return Err(Error::Refused);
-            }
-            Some(instance.clone())
+        if measure.mean {
+            return Err(unsupported());
         }
-        _ => return Err(Error::Refused),
-    };
+        let binding = claim_binding(system, claim, meter.bounds(), meter.storage())
+            .map_err(|_| unsupported())?
+            .map(|binding| binding.reference);
+        if binding != witness.binding {
+            return Err(Error::Refused);
+        }
+        let activation = match claim.activation().value_type() {
+            None if witness.instance.is_none() => None,
+            Some(value_type) => {
+                let Some(instance) = witness.instance.as_ref() else {
+                    return Err(Error::Refused);
+                };
+                let filament_exact::ValueType::Reference(object) = value_type else {
+                    return Err(Error::Refused);
+                };
+                // A stop is the check's stop; any other refusal leaves the
+                // instance unknown.
+                let members = match system.instances(value_type, meter.bounds(), meter.storage()) {
+                    Ok(members) => members,
+                    Err(fsl_eval::simulation::NotSimulated::Stopped(stop)) => {
+                        return Err(from_document(meter.stop_error(stop)));
+                    }
+                    Err(_) => return Err(Error::Refused),
+                };
+                let mut known = false;
+                for member in &members {
+                    let written = system
+                        .written_reference(object.clone(), member, meter.bounds(), meter.storage())
+                        .map_err(|stop| from_document(meter.stop_error(stop)))?;
+                    if written.is_ok_and(|reference| &reference == instance) {
+                        known = true;
+                        break;
+                    }
+                }
+                if !known {
+                    return Err(Error::Refused);
+                }
+                Some(instance.clone())
+            }
+            _ => return Err(Error::Refused),
+        };
         let (graph, _, _) = rebuild(
             system,
             claim,
@@ -2480,60 +2505,72 @@ pub(in crate::probability_certificate) fn replay_undefined(
     let document_limits = ProbabilityDocumentLimits::for_exact(limits);
     let own_bounds = ProbabilityBounds::new(&document_limits, cancel);
     ProbabilityCheck::within(work, &own_bounds, |meter| {
-    let timed = TimedSystem::for_subject(system, claim.subject(), &meter.ctx())
-        .map_err(|refusal| from_document(super::timed_refusal(meter, refusal)))?;
-    let route = super::admission::certificate_route(system, &timed, claim, document_limits, cancel)
-        .map_err(from_document)?;
-    if route != TimedProbabilityRoute::Digital {
-        return Err(unsupported());
-    }
-    let scale = super::certificate_scale(system, &timed, claim, route).map_err(from_document)?;
-    let mut storage = 0;
-    let measure = window_claim(system, claim, scale, document_limits, cancel, &mut storage, meter)
+        let timed = TimedSystem::for_subject(system, claim.subject(), &meter.ctx())
+            .map_err(|refusal| from_document(super::timed_refusal(meter, refusal)))?;
+        let route =
+            super::admission::certificate_route(system, &timed, claim, document_limits, cancel)
+                .map_err(from_document)?;
+        if route != TimedProbabilityRoute::Digital {
+            return Err(unsupported());
+        }
+        let scale =
+            super::certificate_scale(system, &timed, claim, route).map_err(from_document)?;
+        let mut storage = 0;
+        let measure = window_claim(
+            system,
+            claim,
+            scale,
+            document_limits,
+            cancel,
+            &mut storage,
+            meter,
+        )
         .map_err(from_document)?
         .ok_or_else(unsupported)?;
-    let binding = claim_binding(system, claim, meter.bounds(), meter.storage())
-        .map_err(|_| unsupported())?
-        .map(|binding| binding.reference);
-    if binding != evidence.binding {
-        return Err(Error::Refused);
-    }
-    let site = &witness.evaluation.site;
-    let steps = u64::try_from(path.steps.len()).unwrap_or(u64::MAX);
-    let last = path.steps.last();
-    let (_, final_state_key) = match system.state_key(
-        last.map_or(&evidence.initial, |step| &step.post),
-        filament_semantic_value::identity_limits::IdentityLimits::default(),
-        &meter.ctx(),
-    ) {
-        Ok(key) => key,
-        // A stop is the check's stop; a state the system cannot key is no
-        // evidence.
-        Err(error) => {
-            return match super::state_key_error(meter, error) {
-                ProbabilityDocumentError::Malformed | ProbabilityDocumentError::Unsupported => {
-                    Err(Error::Refused)
-                }
-                error => Err(from_document(error)),
-            }
+        let binding = claim_binding(system, claim, meter.bounds(), meter.storage())
+            .map_err(|_| unsupported())?
+            .map(|binding| binding.reference);
+        if binding != evidence.binding {
+            return Err(Error::Refused);
         }
-    };
-    let mut stamp = int(meter, 0)?;
-    for step in &path.steps {
-        stamp = meter.add(&stamp, &step.elapsed)?;
-    }
-    if site.locus != crate::UndefinedLocus::FractionValue
-        || !matches!(
-            witness.evaluation.cause,
-            fsl_eval::temporal::UndefinedCause::Kernel(filament_exact::Undefined::DivisionByZero)
-        )
-        || site.position != steps
-        || site.state_key != final_state_key
-        || site.time.as_ref().is_none_or(|point| point.stamp != stamp)
-        || &witness.product_state != last.map_or(&evidence.initial_key, |step| &step.post_key)
-    {
-        return Ok(None);
-    }
+        let site = &witness.evaluation.site;
+        let steps = u64::try_from(path.steps.len()).unwrap_or(u64::MAX);
+        let last = path.steps.last();
+        let (_, final_state_key) = match system.state_key(
+            last.map_or(&evidence.initial, |step| &step.post),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+            &meter.ctx(),
+        ) {
+            Ok(key) => key,
+            // A stop is the check's stop; a state the system cannot key is no
+            // evidence.
+            Err(error) => {
+                return match super::state_key_error(meter, error) {
+                    ProbabilityDocumentError::Malformed | ProbabilityDocumentError::Unsupported => {
+                        Err(Error::Refused)
+                    }
+                    error => Err(from_document(error)),
+                }
+            }
+        };
+        let mut stamp = int(meter, 0)?;
+        for step in &path.steps {
+            stamp = meter.add(&stamp, &step.elapsed)?;
+        }
+        if site.locus != crate::UndefinedLocus::FractionValue
+            || !matches!(
+                witness.evaluation.cause,
+                fsl_eval::temporal::UndefinedCause::Kernel(
+                    filament_exact::Undefined::DivisionByZero
+                )
+            )
+            || site.position != steps
+            || site.state_key != final_state_key
+            || site.time.as_ref().is_none_or(|point| point.stamp != stamp)
+            || &witness.product_state != last.map_or(&evidence.initial_key, |step| &step.post_key)
+        {
+            return Ok(None);
+        }
         let (graph, _, _) = rebuild(
             system,
             claim,

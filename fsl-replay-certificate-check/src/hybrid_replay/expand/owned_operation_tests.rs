@@ -16,8 +16,8 @@ fn q(value: i64) -> Rational {
 
 fn copy_range(range: &ValueRange) -> ValueRange {
     ValueRange {
-        lower: range.lower.as_ref().map(FixtureNumberExt::fixture_copy),
-        upper: range.upper.as_ref().map(FixtureNumberExt::fixture_copy),
+        lower: range.lower.as_ref().map(|value| value.fixture_copy()),
+        upper: range.upper.as_ref().map(|value| value.fixture_copy()),
     }
 }
 
@@ -157,7 +157,7 @@ fn recursive_copy(node: &Exp) -> Exp {
             locus,
         } => Exp::Ranged {
             value: child(value),
-            range: copy_range(range),
+            range: Box::new(copy_range(range)),
             role: *role,
             locus: locus.clone(),
         },
@@ -183,10 +183,10 @@ fn call(arguments: Vec<Exp>) -> RecursiveCall {
         function: CheckedFunctionRef::new(17),
         arguments,
         measured: vec![false, true],
-        result: ResultKind::Number(ValueRange {
+        result: ResultKind::Number(Box::new(ValueRange {
             lower: Some(q(-17)),
             upper: None,
-        }),
+        })),
         locus: locus(),
     }
 }
@@ -210,10 +210,10 @@ fn mixed(depth: usize) -> Exp {
             10 => Exp::Conditional(leaf(), leaf(), child, locus()),
             11 => Exp::Ranged {
                 value: child,
-                range: ValueRange {
+                range: Box::new(ValueRange {
                     lower: None,
                     upper: Some(q(31)),
-                },
+                }),
                 role: RangeRole::Result {
                     function: CheckedFunctionRef::new(255),
                 },
@@ -288,10 +288,10 @@ fn expanded_owned_operations_match_the_prior_shallow_forms() {
         }),
         Exp::Ranged {
             value: Box::new(Exp::Boolean(true)),
-            range: ValueRange {
+            range: Box::new(ValueRange {
                 lower: None,
                 upper: None,
-            },
+            }),
             role: RangeRole::Parameter {
                 function: CheckedFunctionRef::new(17),
                 parameter: 31,

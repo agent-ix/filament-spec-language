@@ -51,9 +51,9 @@ use fsl_eval::temporal::{AtomReading, CaptureReading};
 use ix_trace_rs::implements;
 
 use super::{
-    at_edge, at_node, fault, reject, AcceptanceSet, CertificateLocus, CertificateRule,
-    Checker, CheckerFault, ComponentReason, Components, FairnessMember, ProductMark, SilentMove,
-    Step, Successor, UNDEFINED_POSITION_STATE,
+    at_edge, at_node, fault, reject, AcceptanceSet, CertificateLocus, CertificateRule, Checker,
+    CheckerFault, ComponentReason, Components, FairnessMember, ProductMark, SilentMove, Step,
+    Successor, UNDEFINED_POSITION_STATE,
 };
 use crate::certificate::exact_ops::{self, Route};
 use crate::certificate::zone::Zone;
@@ -567,13 +567,20 @@ impl<O> Checker<'_, '_, '_, '_, O> {
     fn idles_at(&self, state: &ModelSimState) -> Step<bool, O> {
         Ok(match self.timed.tick_period() {
             Some(_) => self.live_steps(state)?.is_empty(),
-            None => self.exec.eval(|ctx| self.timed.is_quiescent(state, ctx)).map_err(|stop| super::timed_halt(stop, self.exec))? && self.elapses(state)?,
+            None => {
+                self.exec
+                    .eval(|ctx| self.timed.is_quiescent(state, ctx))
+                    .map_err(|stop| super::timed_halt(stop, self.exec))?
+                    && self.elapses(state)?
+            }
         })
     }
 
     #[implements("FR-230-AC-78")]
     fn live_steps(&self, state: &ModelSimState) -> Step<Vec<GuardedStep>, O> {
-        self.exec.eval(|ctx| self.timed.guarded_steps(state, ctx)).map_err(|stop| super::timed_halt(stop, self.exec))
+        self.exec
+            .eval(|ctx| self.timed.guarded_steps(state, ctx))
+            .map_err(|stop| super::timed_halt(stop, self.exec))
     }
 
     /// FR-240's product successors of node `node`, at `state` with
@@ -604,8 +611,10 @@ impl<O> Checker<'_, '_, '_, '_, O> {
                 self.count_live_work(1)?;
                 let target = self.invariants(step.post())?;
                 let post_state_key = self.state_key(step.post())?;
-                let tick =
-                    self.timed.tick_of(step.operation()).is_some_and(exact_ops::is_positive);
+                let tick = self
+                    .timed
+                    .tick_of(step.operation())
+                    .is_some_and(exact_ops::is_positive);
                 for (part, constraints) in step.parts().iter().enumerate() {
                     self.count_live_work(1)?;
                     let mut next = zone.copy(self.exec)?;
@@ -694,7 +703,13 @@ impl<O> Checker<'_, '_, '_, '_, O> {
         if dense {
             let z = self.z_clock();
             let mut reset = zone.copy(self.exec)?;
-            reset.constrain(0, z, &self.negated(self.divergence_bound()?)?, false, self.exec)?;
+            reset.constrain(
+                0,
+                z,
+                &self.negated(self.divergence_bound()?)?,
+                false,
+                self.exec,
+            )?;
             if !reset.is_empty() {
                 reset.reset(z, &Integer::zero(), self.exec)?;
                 if let Some(entered) = self.close(state, reset, &own)? {

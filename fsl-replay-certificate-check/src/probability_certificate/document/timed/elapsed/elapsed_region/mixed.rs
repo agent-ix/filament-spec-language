@@ -1609,12 +1609,8 @@ mod tests {
         let limits = ProbabilityDocumentLimits::for_exact(&crate::ExactProbLimits::default());
         let model_bounds = ProbabilityBounds::new(&limits, &cancel);
         let model_check = ProbabilityCheck::start(&model_bounds);
-        let timed = TimedSystem::new(
-            &system,
-            &claim.subject().alias,
-            &model_check.ctx(),
-        )
-        .expect("timed model");
+        let timed = TimedSystem::new(&system, &claim.subject().alias, &model_check.ctx())
+            .expect("timed model");
         let scale =
             certificate_scale(&system, &timed, claim, TimedProbabilityRoute::Region).expect("LCD");
         let delays = super::super::super::super::admission::delays_of(&system, claim)
@@ -1715,12 +1711,8 @@ mod tests {
         let route = TimedProbabilityRoute::Region;
         let model_bounds = ProbabilityBounds::new(&limits, &cancel);
         let model_check = ProbabilityCheck::start(&model_bounds);
-        let timed = TimedSystem::new(
-            &system,
-            &claim.subject().alias,
-            &model_check.ctx(),
-        )
-        .expect("the timed hand model");
+        let timed = TimedSystem::new(&system, &claim.subject().alias, &model_check.ctx())
+            .expect("the timed hand model");
         let scale = certificate_scale(&system, &timed, claim, route).expect("exact LCD");
         let own_bounds = ProbabilityBounds::new(&limits, &cancel);
         let own_check = ProbabilityCheck::start(&own_bounds);
@@ -1762,7 +1754,10 @@ mod tests {
                     aliases: Vec::new(),
                     edges: vec![
                         (1, fixture_mul(mass, win)),
-                        (2, fixture_mul(mass, &fixture_sub(&fixture_rational(1, 1), win))),
+                        (
+                            2,
+                            fixture_mul(mass, &fixture_sub(&fixture_rational(1, 1), win)),
+                        ),
                     ],
                     tick: false,
                     positive_targets: BTreeSet::new(),
@@ -1771,9 +1766,12 @@ mod tests {
         }
         let public = Network {
             positions: vec![
-                ctx.position_copy(&source.positions[0]).expect("bounded position copy"),
-                ctx.position_copy(&source.positions[0]).expect("bounded position copy"),
-                ctx.position_copy(&source.positions[0]).expect("bounded position copy"),
+                ctx.position_copy(&source.positions[0])
+                    .expect("bounded position copy"),
+                ctx.position_copy(&source.positions[0])
+                    .expect("bounded position copy"),
+                ctx.position_copy(&source.positions[0])
+                    .expect("bounded position copy"),
             ],
             initials: vec![2, 0],
             initial_states: vec![source.initial_states[0].clone(); 2],
@@ -1825,7 +1823,9 @@ mod tests {
                     choice
                         .edges
                         .iter()
-                        .fold(fixture_rational(0, 1), |sum, (_, mass)| fixture_add(&sum, mass)),
+                        .fold(fixture_rational(0, 1), |sum, (_, mass)| fixture_add(
+                            &sum, mass
+                        )),
                     fixture_rational(1, 1)
                 );
             }

@@ -225,9 +225,9 @@ impl Direction<'_> {
             crate::certificate::task_product::wire::IDENTITY_LIMITS,
             |r| Limits::new(r.resource_identity().0.input_bytes),
         );
-        if let Some(index) = Admission::run(resources, at, |budget| {
-            self.apply(source, budget, limits)
-        })? {
+        if let Some(index) =
+            Admission::run(resources, at, |budget| self.apply(source, budget, limits))?
+        {
             let arguments = resources.child(at, "arguments")?;
             return Err(ZoneCertificateWireError::Shape(TaskProductShapeRefusal {
                 pointer: resources.child(&arguments, index)?,

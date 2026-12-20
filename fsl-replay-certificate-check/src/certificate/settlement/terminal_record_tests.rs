@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Terminal records that carry a certificate rejection.
 
-use fsl_replay_base::proof_result::tests::source;
-use fsl_replay_base::proof_result::*;
 use crate::{CertificateLocus, CertificateRule, ReplayLimits};
 use filament_semantic_value::catalog::Category;
 use fsl_foundation::RequestIndex;
+use fsl_replay_base::proof_result::tests::source;
+use fsl_replay_base::proof_result::*;
 use ix_trace_rs::trace;
 
 #[trace("TC-522", "FR-127-AC-2", "FR-127-AC-9")]

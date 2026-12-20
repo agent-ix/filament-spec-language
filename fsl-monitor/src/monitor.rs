@@ -56,7 +56,7 @@ pub struct MonitorClause {
 }
 
 /// The trace a `monitor` request supplies (FR-283 Inputs).
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub enum MonitorTrace<'a> {
     /// The bytes of a `filament.monitor-trace/1` trace document.
     Document(&'a [u8]),
@@ -586,6 +586,9 @@ pub fn monitor_with_evaluator(
     limits: &MonitorLimits,
     cancel: &Cancel,
 ) -> Result<Staged<MonitorOutcome>, Failure> {
+    let route_bounds =
+        fsl_replay_spine::route::route_bounds(fsl_foundation::default_value_limits(), cancel);
+    let route_context = fsl_replay_spine::route::route_ctx(&route_bounds, Default::default());
     let document;
     let input = match &request.trace {
         MonitorTrace::Document(bytes) => {
@@ -607,6 +610,7 @@ pub fn monitor_with_evaluator(
         request,
         limits,
         cancel,
+        context: &route_context,
     };
     let mut records = Vec::with_capacity(request.clauses.len());
     match input {
@@ -639,6 +643,7 @@ pub(crate) struct Runs<'a> {
     request: &'a MonitorRequest<'a>,
     limits: &'a MonitorLimits,
     cancel: &'a Cancel,
+    context: &'a fsl_eval::context::EvalContext<'a>,
 }
 
 impl Runs<'_> {
@@ -687,6 +692,7 @@ impl Runs<'_> {
                 &clause.name,
                 input,
                 Some(authentication.temporal()),
+                self.context,
             ) {
                 return Err(
                     request_failure(&clause.name, &disposition).unwrap_or_else(|| {
@@ -789,6 +795,8 @@ impl Runs<'_> {
                     document,
                     self.limits.clause.observation,
                     &named,
+                    self.context.bounds(),
+                    self.context.pending(),
                 );
                 match admitted {
                     Ok(_) => {}
