@@ -436,12 +436,18 @@ fn text_outcome_renders_execute_results_and_indeterminate_exit_code() {
     .expect("non-semantic outcome serializes");
     let incomplete = OutcomeDocument::from_call(
         &mut CallOutcome::Incomplete(CallIncomplete {
-            record: filament_exact::Incomplete {
-                limit_kind: filament_exact::LimitKind::WorkUnits,
-                limit: 0,
-                consumed: 0,
-                next_charge: filament_exact::Integer::from(1_u64),
-                charge_point: filament_exact::ChargePoint::FunctionCall,
+            stop: fsl_foundation::stop_record::StopRecord {
+                cause: fsl_foundation::stop_record::StopCause::ValueLimit,
+                setting: Some("value.integer_bits"),
+                bound: Some(0),
+                needed: Some(fsl_foundation::stop_record::StopNeeded {
+                    amount: filament_exact::Needed::Exact(1),
+                    unit: fsl_foundation::stop_record::StopUnit::Bits,
+                }),
+                location: None,
+                call_stack: Vec::new(),
+                position: None,
+                steps: None,
             },
             location: None,
         }),
@@ -459,7 +465,7 @@ fn text_outcome_renders_execute_results_and_indeterminate_exit_code() {
         "{incomplete_text}"
     );
     assert!(
-        incomplete_text.contains("accounting.work_units"),
+        incomplete_text.contains("value.integer_bits"),
         "{incomplete_text}"
     );
 

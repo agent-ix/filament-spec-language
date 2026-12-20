@@ -1521,7 +1521,7 @@ normal = [
     "fsl-semantics",
     "filament-canonical",
 ]
-dev = ["fsl-cst", "fsl-forms"]
+dev = ["filament-eval", "fsl-cst", "fsl-forms", "fsl-replay-spine"]
 build = []
 
 [[packages]]
