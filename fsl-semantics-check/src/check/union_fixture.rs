@@ -170,7 +170,9 @@ pub fn tree(depth: usize) -> Value {
     let one = || Value::Integer(Integer::one());
     let mut tree = value("Tree", "Leaf", vec![one()]);
     for _ in 1..depth {
-        let child = completed(OptionValue::construct(
+        // The union value carries its settled key, not the declaration handle
+        // the payload type names; that conformance is the seal's, admitted here.
+        let child = completed(OptionValue::construct_admitted(
             union_type("Tree"),
             Some(tree),
             bounds(),
