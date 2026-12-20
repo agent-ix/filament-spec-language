@@ -951,7 +951,9 @@ fn entry_of(
         .next()
         .unwrap_or_else(|| panic!("no effective declaration for {original:?}"));
     assert!(found.next().is_none(), "one effective entry per original");
-    entry.to_entry()
+    entry
+        .to_entry(&crate::kernel::bounds(), &crate::kernel::storage())
+        .expect("the roomy test limits stop nothing")
 }
 
 /// The single phase-2 qualify fact `[original]` and nothing else.
@@ -1036,7 +1038,11 @@ fn cases_differing_in_letter_case_have_distinct_effective_identities() {
     let ids: std::collections::BTreeSet<EffectiveId> = view
         .declarations()
         .iter()
-        .map(|entry| entry.effective_id().clone())
+        .map(|entry| {
+            entry
+                .effective_id(&crate::kernel::bounds(), &crate::kernel::storage())
+                .expect("the roomy test limits stop nothing")
+        })
         .collect();
     assert_eq!(ids.len(), view.declarations().len());
 }

@@ -1586,7 +1586,8 @@ fn one_actual_member_can_subset_and_redefine_the_same_parent() {
             })
             .expect("the member's effective entry");
         let rules: Vec<_> = entry
-            .derivation()
+            .derivation(&crate::kernel::bounds(), &crate::kernel::storage())
+            .expect("the roomy test limits stop nothing")
             .iter()
             .map(|fact| fact.rule.clone())
             .collect();
